@@ -290,7 +290,20 @@ The rule applies to:
   argument's `'"'"'` counts as one `'`. Otherwise the value ends
   with its line, as before, and no line is left out: a log line or a
   traceback frame, with words or other punctuation in it, never goes with
-  it (#3105);
+  it (#3105). Each line is filtered by two passes, never less than by the
+  first alone (#3088):
+  - the first is the line scrub described above, unchanged;
+  - the second filters, to the next ` name=` or the line's end, a
+    secret-named `name=` glued to a quote, an `...`, an escaped `\n` or a
+    non-ASCII letter (`x'auth=`, `'x'...password=`, `a=1\napi_key=`,
+    `épassword=`), and, to the line's end, the first secret-named
+    `name: ` of the line, even one inside a value the first filters only
+    up to a ` name=` (`password=x secret: key=...`). An ASCII letter still
+    starts no name: `xauth=` and `élane_key=` are kept;
+  - what the two filter is filtered, and a value goes on to the furthest
+    line a quote either leaves open does. A text scrubbed again after (a
+    `repr()` read back, then its escapes) takes the second pass only on
+    the last scrub, so that scrub reads what it read before;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed).

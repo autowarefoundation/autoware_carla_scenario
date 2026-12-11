@@ -450,9 +450,9 @@ def _scrub_literal(text: str, closer: str) -> str:
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
         return text if closer else _scrub_log_text(text)
-    # Not continued when scrubbed again after (#3105): that scrub is then
-    # never short of what it was.
-    scrubbed = _scrub_log_text(plain, continued=not closer)
+    # Not continued, nor more than before #3088, when scrubbed again after
+    # (#3105): that scrub is then never short of what it was.
+    scrubbed = _scrub_log_text(plain, continued=not closer, last=not closer)
     if scrubbed == plain:
         return text
     return _written(value, scrubbed) + (_CUT if cut else "")
@@ -462,7 +462,8 @@ def _scrub_unread_literal(text: str) -> str:
     """*text*, a literal's ``repr()`` that cannot be read back, scrubbed as
     it is, then with its escaped line breaks and tabs as what they stand
     for (when it holds none itself), one pass on the other's output."""
-    scrubbed = _scrub_log_text(text)
+    # Read again after unless it holds a line break (#3088).
+    scrubbed = _scrub_log_text(text, last="\n" in text)
     if "\n" in text:
         return scrubbed
     plain = scrubbed.replace("\\n", "\n")

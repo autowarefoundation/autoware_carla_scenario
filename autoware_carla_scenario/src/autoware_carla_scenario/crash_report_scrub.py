@@ -722,12 +722,10 @@ def _find_quote(line: str, quote: str, start: int) -> int:
     return found
 
 
-def _scrub_log_assignments(line: str) -> tuple[str, str]:
-    """*line* with the value of every secret-named ``name=`` in it
-    ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
-    up to the closing quote -- and that quote, when the line has none
-    (``""`` otherwise): the value goes on to the next line (#3105)."""
-    out: list[str] = []
+def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
+    """The values :func:`_scrub_log_assignments` filters in *line*, as
+    ``(start, end)`` spans, and the quote it leaves open at the end."""
+    spans: list[tuple[int, int]] = []
     pos = 0
     open_quote = ""
     shell_from, shell_to = -1, -1
@@ -755,16 +753,143 @@ def _scrub_log_assignments(line: str) -> tuple[str, str]:
             end = len(line) if following is None else following.start()
             if following is None:
                 open_quote = _open_quote(line, name_end, end, rest=True)
-        out.append(line[pos:name_end])
-        out.append(_FILTERED)
+        spans.append((name_end, end))
         pos = end
-    if not out:
-        return line, ""
+    return spans, open_quote
+
+
+def _render(line: str, spans: list[tuple[int, int]]) -> str:
+    """*line* with each of *spans* (``(start, end)``) ``[Filtered]``, the
+    ones that overlap as one."""
+    out: list[str] = []
+    pos = 0
+    for first, last in sorted(spans):
+        if out and first < pos:
+            pos = max(pos, last)  # overlaps the one before: merged
+            continue
+        out.append(line[pos:first])
+        out.append(_FILTERED)
+        pos = last
     out.append(line[pos:])
-    return "".join(out), open_quote
+    return "".join(out)
 
 
-def _scrub_log_text(text: str, continued: bool = True) -> str:
+def _scrub_log_assignments(line: str) -> tuple[str, str]:
+    """*line* with the value of every secret-named ``name=`` in it
+    ``[Filtered]`` up to the next `` name=`` or the line's end; or, quoted,
+    up to the closing quote -- and that quote, when the line has none
+    (``""`` otherwise): the value goes on to the next line (#3105)."""
+    spans, open_quote = _log_assignment_spans(line)
+    return (_render(line, spans) if spans else line), open_quote
+
+
+def _log_name_span(line: str) -> tuple[int, str] | None:
+    """Where the value of the first secret-named ``name: `` of *line*
+    (:data:`_LOG_NAME`) starts -- it runs to the line's end -- and the quote
+    it leaves open there (:func:`_open_quote`); ``None`` when there is none."""
+    for match in _LOG_NAME.finditer(line):
+        if _log_name_is_secret(match.group(1)):
+            return match.end(), _open_quote(line, match.end(), len(line), rest=True)
+    return None
+
+
+def _line_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
+    """What the line scrub before #3088 filters in *line*, as spans of it,
+    and the quotes it leaves open at its end: the secret-named ``name=``
+    values (:func:`_log_assignment_spans`), then the first secret-named
+    ``name: `` of the line they leave, to its end."""
+    spans, quote = _log_assignment_spans(line)
+    quotes = [quote] if quote else []
+    rewritten = _render(line, spans) if spans else line
+    found = _log_name_span(rewritten)
+    if found is not None:
+        at, opening = found
+        # Back to where `at` is in `line`: never inside a `[Filtered]`,
+        # as `at` follows the blank after a `:`, and a `[Filtered]` a `=`.
+        shift = 0
+        for first, last in spans:
+            if first - shift >= at:
+                break
+            shift += last - first - len(_FILTERED)
+        spans.append((at + shift, len(line)))
+        if opening:
+            quotes.append(opening)
+    return spans, quotes
+
+
+def _may_start_a_name(line: str, i: int) -> bool:
+    """Whether :func:`_log_assignments` may start a ``name=`` (or the quote
+    before one) at *i* of *line*: after no ``[\\w'".\\-/@]``."""
+    return i == 0 or not (_is_word(line[i - 1]) or line[i - 1] in _LOG_NAME_NOT_AFTER)
+
+
+#: Where a ``name=`` may start that the scrub before #3088 starts none at
+#: (:func:`_glued_spans`): after a quote, an ``...``, an escaped ``\n`` or
+#: a non-ASCII letter (a word character), and the ``+``, ``~`` and ``-``
+#: after it.
+_GLUED_NAME = re.compile(
+    r"""(?:(?<=['"])|(?<=\.\.\.)|(?<=\\n)|(?<=[^\W\x00-\x7f]))[+~-]*[A-Za-z_]"""
+)
+
+#: The rest of a ``name=``'s name (:data:`_NEXT_ASSIGN`).
+_NAME_REST = re.compile(r"[\w.\-/@]*")
+
+
+def _glued_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
+    """What the line scrub filters in *line* besides :func:`_line_spans`
+    (#3088), as spans and open quotes: the value of a secret-named
+    ``name=`` glued to a quote, an ``...``, an escaped ``\\n`` or a
+    non-ASCII letter (:data:`_GLUED_NAME`: ``x'auth=``, ``'x'...password=``,
+    ``a=1\\napi_key=``, ``épassword=``), up to the next `` name=`` or the
+    line's end; and of the first secret-named ``name: `` of the line, to its
+    end, wherever it is -- inside a value filtered up to a `` name=`` too
+    (``password=x secret: key=...``).
+
+    In linear time: the names that start in one run of name characters end
+    at the same ``=``, which is found once; the first is checked whole, and
+    of each after it (after a non-ASCII letter of it) only what the first
+    does not hold: the name itself and its first ``.``- or ``/``-separated
+    part, when short enough to be one of :data:`_DENYLIST`."""
+    spans: list[tuple[int, int]] = []
+    quotes: list[str] = []
+    pos = 0
+    run_end = -1
+    for match in _GLUED_NAME.finditer(line):
+        start = match.end() - 1
+        if start < pos:
+            continue  # inside a value filtered already
+        opening = match.start() - 1
+        if opening >= 0 and line[opening] in "'\"" and _may_start_a_name(line, opening):
+            continue  # a quoted name= :func:`_log_assignments` finds
+        first = start >= run_end
+        if first:
+            run = _NAME_REST.match(line, match.end())
+            run_end = match.end() if run is None else run.end()
+        if line[run_end : run_end + 1] != "=" or line[run_end + 1 : run_end + 2] == "=":
+            continue
+        if first or run_end - start <= _LONGEST_DENYLISTED:
+            secret = _key_named_like_a_secret(line[start:run_end])
+        else:
+            parts = re.split(r"[./]", line[start : start + _LONGEST_DENYLISTED + 1])
+            secret = len(parts) > 1 and _name_is_secret(parts[0])
+        if not secret:
+            continue
+        following = _NEXT_ASSIGN.search(line, run_end + 1)
+        pos = len(line) if following is None else following.start()
+        spans.append((run_end + 1, pos))
+        if following is None:
+            quote = _open_quote(line, run_end + 1, pos, rest=True)
+            if quote:
+                quotes.append(quote)
+    found = _log_name_span(line)
+    if found is not None:
+        spans.append((found[0], len(line)))
+        if found[1]:
+            quotes.append(found[1])
+    return spans, quotes
+
+
+def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
     ``name: value``, whose value runs to the end of the line -- what a run
@@ -781,7 +906,14 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
     and the closing line up to its quote; the rest of it is scrubbed as a
     line of its own, unless only ``,``, closing brackets and blanks (#3105).  Otherwise the value ends with its line and no line is left
     out.  Not when *continued* is false: for a text scrubbed again after,
-    whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`)."""
+    whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`).
+
+    Each line filters what the scrub before #3088 does (:func:`_line_spans`)
+    and what :func:`_glued_spans` does, together, and goes on to the furthest
+    line any quote either leaves open does: never less than before #3088.
+    Unless *last* is false, for a text another scrub reads after: then it
+    filters what it did before #3088 alone, so that the later scrub, which
+    does both, reads what it read before and filters no less."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
         left_out = []
@@ -804,16 +936,14 @@ def _scrub_log_text(text: str, continued: bool = True) -> str:
             if _CLOSERS.fullmatch(line):
                 skip = followed.get(index, skip)
                 continue
-        line, quote = _scrub_log_assignments(line)
-        quotes = [quote] if quote else []
-        for match in _LOG_NAME.finditer(line):
-            if _log_name_is_secret(match.group(1)):
-                opening = _open_quote(line, match.end(), len(line), rest=True)
-                if opening:
-                    quotes.append(opening)
-                line = line[: match.end()] + _FILTERED
-                break
+        # Never less than before #3088: what it filters and the quotes it
+        # leaves open, and what the new pass does, together.
+        spans, quotes = _line_spans(line)
+        more, more_quotes = _glued_spans(line) if last else ([], [])
+        if spans or more:
+            line = _render(line, spans + more)
         kept.append(line)
+        quotes += more_quotes
         goes_to = followed.get(index, (index, 0))
         if continued and index + 1 < len(lines):
             for quote in quotes:

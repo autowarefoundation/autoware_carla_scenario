@@ -2798,6 +2798,200 @@ def test_the_punctuation_after_a_filtered_value_is_filtered_too(text: str) -> No
     assert _scrubbed_frame_vars({"v": text}) == {"v": f"{name}=[Filtered]"}
 
 
+def _assert_no_marker_is_sent(text: str, marker: str = "SEK") -> None:
+    """*text* sends no *marker* as a log line, a context string, a
+    breadcrumb or a frame local (as it is, its ``repr()`` and, ASCII, its
+    bytes': in bytes, a non-ASCII letter is read back as none)."""
+    assert marker not in crash_report._scrub_log_text(text)
+    event: dict[str, Any] = {
+        "contexts": {"run": {"note": text}},
+        "breadcrumbs": {"values": [{"message": text}]},
+    }
+    crash_report._scrub_event(event)
+    assert marker not in event["contexts"]["run"]["note"]
+    assert marker not in event["breadcrumbs"]["values"][0]["message"]
+    frame_vars = {"v": text, "r": repr(text)}
+    if text.isascii():
+        frame_vars["b"] = repr(text.encode())
+    got = _scrubbed_frame_vars(frame_vars)
+    assert not any(marker in value for value in got.values()), got
+
+
+#: A secret-named ``name=`` glued to a quote, an ``...``, a non-ASCII letter
+#: or an escaped ``\n``, and the text it is scrubbed to (#3088).
+_GLUED_NAMES = [
+    ("'q'secret=horse SEK", "'q'secret=[Filtered]"),
+    ("x'auth=a SEK", "x'auth=[Filtered]"),
+    ('x"token=a SEK', 'x"token=[Filtered]'),
+    ("'x'...password=correct SEK", "'x'...password=[Filtered]"),
+    ("'épassword=SEK z'", "'épassword=[Filtered]"),
+    ("'éauth=SEK z'", "'éauth=[Filtered]"),
+    ("日cookie=SEK z", "日cookie=[Filtered]"),
+    ("ééxéauth=v SEK", "ééxéauth=[Filtered]"),
+    (
+        json.dumps({"env": "a=1\napi_key=SEK z"}),
+        '{"env": "a=1\\napi_key=[Filtered]',
+    ),
+    ("a\\nsession=SEK z b=1", "a\\nsession=[Filtered] b=1"),
+]
+
+
+@pytest.mark.parametrize(("text", "want"), _GLUED_NAMES)
+def test_a_name_glued_to_a_quote_an_ellipsis_or_a_letter_is_filtered_whole(
+    text: str, want: str
+) -> None:
+    """Only the first word of such a value was filtered, or none of it: a
+    name did not start after a quote, an ``...`` or an escaped line break,
+    and an exact-only name after a non-ASCII letter (``éauth``) or an
+    ``\\n`` (``napi_key``) was no secret's (#3088)."""
+    assert crash_report._scrub_log_text(text) == want
+    _assert_no_marker_is_sent(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # An escaped `\n` before `.`, `/` or `@`: the name starts at its
+        # `n`, and `n.password` is named like a secret as `password` is.
+        (
+            json.dumps({"env": "a=1\n/token=v SEK z"}),
+            '{"env": "a=1\\n/token=[Filtered]',
+        ),
+        ("a=1\\n@secret=v SEK z", "a=1\\n@secret=[Filtered]"),
+        ("a\\n-.password=v SEK", "a\\n-.password=[Filtered]"),
+        # After an escaped `\n` and signs: `-auth`, not `n-auth`.
+        ("a\\n-auth=v SEK", "a\\n-auth=[Filtered]"),
+        # A secret-named `name: ` inside a filtered `name=` value: to the
+        # line's end, not up to a `name=` in that pair's value.
+        ("x'auth=a secret: key=SEK2", "x'auth=[Filtered] [Filtered]"),
+        ("password=x secret: key=SEK2", "password=[Filtered] [Filtered]"),
+        (
+            json.dumps({"env": "a=1\napi_key=v secret: key=SEK"}),
+            '{"env": "a=1\\napi_key=[Filtered] [Filtered]',
+        ),
+        (
+            "+key: b'db.password=secret': 'token: SEK0xauth='",
+            "+key: b'db.password=[Filtered] [Filtered]",
+        ),
+        (
+            json.dumps({"env": "'secret=Knapi_key: SEK0\\db.password=secret='SEK1"}),
+            '{"env": "\'secret=[Filtered]',
+        ),
+        # A quote glued to a quote, an `...`, an escaped `\n` or a non-ASCII
+        # letter: the signed name after it is filtered to the line's end.
+        ("''+token=x'SEK", "''+token=[Filtered]"),
+        ("\"'+AUTH=x'SEK", "\"'+AUTH=[Filtered]"),
+        ("\"'+db.password=pa'ss\"", "\"'+db.password=[Filtered]"),
+        ("\\n'+cookie=y'SEK", "\\n'+cookie=[Filtered]"),
+        ("...'+token=d'SEK", "...'+token=[Filtered]"),
+        ("é'+token=Z'SEK", "é'+token=[Filtered]"),
+        ('..."+apikey=h"SEK', '..."+apikey=[Filtered]'),
+        ('\'"+passwd=Z"SEK', "'\"+passwd=[Filtered]"),
+        ("x'+token=x'SEK", "x'+token=[Filtered]"),
+        # A quoted name where one opens is filtered to its closing quote.
+        ("'db.password=a b' x=1", "'db.password=[Filtered]' x=1"),
+        # One not named like a secret leaves the next `name=` as it was.
+        ("password=x lane: key=y", "password=[Filtered] key=y"),
+    ],
+)
+def test_a_backslash_n_path_and_a_secret_name_colon_in_a_value_are_filtered(
+    text: str, want: str
+) -> None:
+    """A name started after an escaped ``\\n`` lost the secret of
+    ``n.password=``; a secret ``name: `` inside a secret ``name=`` value
+    was filtered only up to the next `` name=`` (#3088)."""
+    assert crash_report._scrub_log_text(text) == want
+    _assert_no_marker_is_sent(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Read back as a repr(), its `\\n` is a line break, and a name after
+        # the `.` that starts a line is none.
+        "'a=1\\n.password=correct SEK'",
+        # A value runs to the next ` name=`, whatever that name is.
+        "'\\nsession=' SEK0a='token: ",
+        '"\\ncookie=[ n=SEK',
+        '"\\ncookie=x( r=SEK',
+        '"...apikey= secret:\\t s=SEK',
+        "\"\\\\ncookie='(secret=Z' r=SEK",
+        "\"\\nprivatekey='\\aPasswd=, n=SEK",
+        # A quoted value ends at its closing quote.
+        "x 'secret=Kn SEK0\\db.password=secret='SEK1",
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="sent before #3088 too, and not fixed by it")
+def test_a_secret_sent_before_3088_too(text: str) -> None:
+    _assert_no_marker_is_sent(text)
+
+
+@pytest.mark.parametrize("text", ["é'+token=Z'SEK", "étoken='secret: '\nSEK'"])
+@pytest.mark.xfail(strict=True, reason="sent before #3088 too, and not fixed by it")
+def test_a_secret_after_a_non_ascii_letter_in_bytes_sent_before_3088_too(
+    text: str,
+) -> None:
+    """In bytes, the letter's UTF-8 is read back as no letter."""
+    got = _scrubbed_frame_vars({"b": repr(text.encode())})
+    assert "SEK" not in got["b"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Inner quotes left open at the line's end by what the scrub before
+        # #3088 filters: the value goes on to the line they close on.
+        "x'auth=+'token=\nSEK'",
+        "étoken='secret: '\nSEK'",
+        "...passwd= '['token=\nSEK'",
+        '...apikey=-"auth=\nSEK"',
+    ],
+)
+def test_a_glued_name_keeps_the_quotes_left_open_before(text: str) -> None:
+    """The quotes the scrub before #3088 leaves open still carry the value
+    on to the next line, past the glued name's filtered value (#3088)."""
+    assert crash_report._scrub_log_text(text).count("\n") == 0
+    _assert_no_marker_is_sent(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A word ending in an exact-only name is no secret's name.
+        "xauth=a b",
+        "'q'xauth=a b",
+        "author=a b",
+        "élane_key=a b",
+        "a\\nauthor=me z",
+        "x...lane_key=a b",
+        "a.b...c=1",
+    ],
+)
+def test_a_glued_name_not_named_like_a_secret_is_kept(text: str) -> None:
+    assert crash_report._scrub_log_text(text) == text
+
+
+def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:
+    """Whatever the line, it sends no marker the line scrub before #3088
+    (``last=False``) filters: that scrub's spans and open quotes are taken
+    with the new pass's, never instead of them (#3088)."""
+    import random
+    import re
+
+    pieces = [
+        "password=", "auth=", "token: ", "'", '"', "...", "\\n", "é", " ",
+        "x", "=", "+", "-", ":", ",", "[", "{", "(", "\n", "SEK", "n", "\\t",
+    ]  # fmt: skip
+    rng = random.Random(3088)
+    for _ in range(3000):
+        line = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 14)))
+        line = re.sub("SEK", lambda _: f"SEK{rng.randrange(10**6)}Z", line)
+        before = crash_report._scrub_log_text(line, last=False)
+        after = crash_report._scrub_log_text(line)
+        for marker in re.findall(r"SEK\d+Z", line):
+            assert marker in before or marker not in after, line
+
+
 @pytest.mark.parametrize(
     "text",
     [
