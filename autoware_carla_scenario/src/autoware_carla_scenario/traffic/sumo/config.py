@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Union
 
 from ...config_flags import check_flag
 from ...constants import (
@@ -32,11 +32,23 @@ __all__ = [
     "PedestrianConfig",
     "SumoBackendConfig",
     "check_file",
+    "check_sumo_path",
     "check_text",
     "resolve_cache_dir",
 ]
 
 _LIGHT_AUTHORITIES = ("carla", "sumo", "none")
+#: What a SUMO cache directory with a comma is refused as: the option, and
+#: its default when it is null.
+_CACHE_DIR_KEY = (
+    "traffic.options.cache_dir (or, when null, its default under the user's "
+    "cache directory)"
+)
+#: What a run's output directory with a comma is refused as.
+_OUTPUT_DIR_KEY = (
+    "the run's output directory (Hydra's run directory, or ScenarioQueue's "
+    "output_dir)"
+)
 _SCENARIO_VEHICLE_DRIVERS = ("traffic_manager", "sumo")
 _SCENARIO_PEDESTRIAN_DRIVERS = ("traffic_manager", "sumo")
 _VEHICLE_CONTROLS = ("physics", "teleport")
@@ -131,12 +143,39 @@ def check_text(key: str, value: Optional[str], optional: bool = False) -> None:
         raise ValueError(f"{key} must be {requirement} (got {value!r})")
 
 
+def check_sumo_path(key: str, path: Union[str, Path]) -> None:
+    """Refuse a path SUMO is handed -- a file, or a directory it writes or
+    reads files in -- that holds a comma.
+
+    SUMO reads every file option as a comma-separated list, even one naming a
+    single file (``--log``, ``--fcd-output``) and even quoted, so it splits
+    such a path at the comma and opens neither part (#3366).
+
+    Args:
+        key: What the path is, for the error: an option's full name, or what
+            the framework derived it from.
+        path: The path as SUMO would be handed it.
+
+    Raises:
+        ValueError: naming *key* and the path.
+    """
+    text = str(path)
+    if "," in text:
+        raise ValueError(
+            f"{key} must not contain a comma (got {text!r}): SUMO reads its "
+            "file options as comma-separated lists, so it would split the "
+            "path at the comma and open neither part"
+        )
+
+
 def check_file(key: str, value: Optional[str]) -> None:
     """Refuse a path option that is set but names no existing file, as the
     backend reads it (``Path(value).expanduser()``, a relative one from the
     working directory), after :func:`check_text`; null passes.  Without this
     a missing network or demand was refused only by ``prepare()``, once per
-    case, after CARLA was up and the world loaded (#3233).
+    case, after CARLA was up and the world loaded (#3233).  A path with a
+    comma, which SUMO can never open, is refused too
+    (:func:`check_sumo_path`).
 
     Raises:
         ValueError: naming *key* and the path.
@@ -147,6 +186,7 @@ def check_file(key: str, value: Optional[str]) -> None:
     if not path.is_file():
         where = "" if path.is_absolute() else f", resolved to {path.absolute()}"
         raise ValueError(f"{key} must be an existing file (got {value!r}{where})")
+    check_sumo_path(key, path)
 
 
 def resolve_cache_dir(cache_dir: Optional[str]) -> Path:
@@ -659,6 +699,10 @@ class SumoBackendConfig:
         check_text("traffic.options.blueprint", self.blueprint)
         check_text("traffic.options.binary", self.binary)
         check_text("traffic.options.cache_dir", self.cache_dir, optional=True)
+        if self.net_path is None:
+            # The network is converted into the cache, by netconvert: refused
+            # now, not by SUMO's tools once CARLA is up (#3366).
+            check_sumo_path(_CACHE_DIR_KEY, self.resolved_cache_dir())
         self.feedback_distance_m = _check_not_negative(
             "traffic.options.feedback_distance_m", self.feedback_distance_m
         )

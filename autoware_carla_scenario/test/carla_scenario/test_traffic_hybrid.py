@@ -375,6 +375,41 @@ def test_a_net_path_that_is_no_file_is_refused_by_the_config(tmp_path: Path) -> 
     assert HybridBackendConfig(net_path=str(net)).net_path == str(net)
 
 
+def test_sumo_paths_with_a_comma_are_refused_before_carla_starts(
+    tmp_path: Path,
+) -> None:
+    """SUMO splits every file option at a comma (#3366): a net_path, or a
+    cache a network is converted into, is refused by the config, and an
+    output directory SUMO's mesoscopic model logs in by check_output_dir();
+    neither when no SUMO tool would be handed it."""
+    from autoware_carla_scenario.traffic.sumo.hybrid import (
+        HybridBackendConfig,
+        HybridTrafficBackend,
+    )
+
+    comma = tmp_path / "Doe, Jane"
+    comma.mkdir()
+    net = comma / "map.net.xml"
+    net.touch()
+    refusal = "SUMO reads its file options as comma-separated lists"
+    with pytest.raises(ValueError, match=r"traffic\.options\.net_path.*" + refusal):
+        HybridBackendConfig.from_mapping({"net_path": str(net)})
+    with pytest.raises(ValueError, match=r"traffic\.options\.cache_dir.*" + refusal):
+        HybridBackendConfig.from_mapping({"cache_dir": str(comma)})
+    off = {"cache_dir": str(comma), "mesoscopic": {"enabled": False}}
+    assert HybridBackendConfig.from_mapping(off).cache_dir == str(comma)
+
+    backend = HybridTrafficBackend(HybridBackendConfig(cache_dir=str(tmp_path)))
+    with pytest.raises(ValueError, match=r"the run's output directory.*" + refusal):
+        backend.check_output_dir(comma)
+    backend.check_output_dir(tmp_path)
+    for mesoscopic in ({"engine": "queue"}, {"enabled": False}):
+        config = HybridBackendConfig.from_mapping(
+            {"cache_dir": str(tmp_path), "mesoscopic": mesoscopic}
+        )
+        HybridTrafficBackend(config).check_output_dir(comma)
+
+
 def test_the_hydra_group_builds_it() -> None:
     from hydra import compose, initialize_config_dir
     from omegaconf import OmegaConf

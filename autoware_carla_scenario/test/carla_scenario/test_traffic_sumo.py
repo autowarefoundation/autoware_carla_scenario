@@ -267,6 +267,137 @@ def test_prepare_refuses_a_tick_that_is_not_whole_milliseconds(
     assert backend._traci is None
 
 
+# #3366: SUMO reads every file option as a comma-separated list.
+_COMMA_REFUSED = "SUMO reads its file options as comma-separated lists"
+
+
+def _comma_dir(tmp_path: Path) -> Path:
+    """An existing directory whose path holds a comma, as a user's might."""
+    directory = tmp_path / "Doe, Jane"
+    directory.mkdir()
+    return directory
+
+
+@pytest.mark.parametrize("key", ["net_path", "route_path"])
+def test_a_sumo_file_with_a_comma_is_refused_by_the_config(
+    key: str, tmp_path: Path
+) -> None:
+    """An existing file SUMO can never open: refused before CARLA starts, not
+    by SUMO splitting it at the comma once the world is loaded (#3366)."""
+    path = _comma_dir(tmp_path) / "file.xml"
+    path.touch()
+    with pytest.raises(ValueError) as refused:
+        SumoBackendConfig.from_mapping({key: str(path)})
+    assert str(refused.value) == (
+        f"traffic.options.{key} must not contain a comma (got {str(path)!r}): "
+        "SUMO reads its file options as comma-separated lists, so it would "
+        "split the path at the comma and open neither part"
+    )
+    plain = tmp_path / "file.xml"
+    plain.touch()
+    assert getattr(SumoBackendConfig.from_mapping({key: str(plain)}), key) == str(plain)
+
+
+def test_a_cache_dir_with_a_comma_is_refused_when_a_network_is_converted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """netconvert writes the converted network into the cache: refused when
+    the config is read, the option and its default alike (#3366), but not
+    when net_path names the network and the cache is never used."""
+    cache = _comma_dir(tmp_path)
+    with pytest.raises(ValueError, match=r"traffic\.options\.cache_dir.*comma"):
+        SumoBackendConfig.from_mapping({"cache_dir": str(cache)})
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    with pytest.raises(ValueError, match=_COMMA_REFUSED):
+        SumoBackendConfig()
+    net = tmp_path / "map.net.xml"
+    net.touch()
+    assert SumoBackendConfig(net_path=str(net)).net_path == str(net)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert SumoBackendConfig().resolved_cache_dir().parent.parent == tmp_path
+
+
+def test_an_output_dir_with_a_comma_is_refused_before_sumo_starts(
+    tmp_path: Path,
+) -> None:
+    """check_output_dir() is the queue's check before CARLA starts; prepare()
+    refuses the run's own directory -- a stem with a comma among them --
+    before SUMO is looked for or anything is built (#3366)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    out = _comma_dir(tmp_path)
+    with pytest.raises(ValueError, match=r"the run's output directory.*comma"):
+        backend.check_output_dir(out)
+    backend.check_output_dir(tmp_path)
+    for context in (
+        TrafficContext(output_dir=out),
+        TrafficContext(output_dir=tmp_path, file_stem="Doe, Jane"),
+    ):
+        with pytest.raises(ValueError, match=_COMMA_REFUSED):
+            backend.prepare(context)
+        assert backend._traci is None
+
+
+def test_sumo_splits_even_a_single_file_option_at_a_comma(tmp_path: Path) -> None:
+    """The behaviour the refusals guard against, with the real SUMO: a route
+    file and a log under a directory with a comma, quoting or not, are opened
+    as two paths (#3366).  If a SUMO ever stops splitting, the refusals can
+    go."""
+    sumo = pytest.importorskip("sumo")
+    binary = Path(sumo.SUMO_HOME) / "bin" / "sumo"
+    directory = _comma_dir(tmp_path)
+    net = tmp_path / "grid.net.xml"
+    made = subprocess.run(
+        [
+            str(binary.with_name("netgenerate")),
+            "--grid",
+            "--grid.number=2",
+            "-o",
+            str(net),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+    route = directory / "demand.rou.xml"
+    route.write_text("<routes/>", encoding="utf-8")
+    for args in (
+        ["-r", str(route)],
+        ["-r", f'"{route}"'],
+        ["--log", str(directory / "sumo.log")],
+    ):
+        ran = subprocess.run(
+            [str(binary), "-n", str(net), "--end", "1", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert ran.returncode != 0, args
+    plain = tmp_path / "demand.rou.xml"
+    plain.write_text("<routes/>", encoding="utf-8")
+    ran = subprocess.run(
+        [
+            str(binary),
+            "-n",
+            str(net),
+            "--end",
+            "1",
+            "-r",
+            str(plain),
+            "--log",
+            str(tmp_path / "sumo.log"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert ran.returncode == 0, ran.stderr
+
+
 @pytest.mark.parametrize(
     ("net", "prefix"),
     [

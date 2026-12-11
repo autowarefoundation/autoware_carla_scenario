@@ -299,7 +299,9 @@ class ScenarioQueue:
             traffic_backend: What drives the vehicles the scenarios did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*.
                 One backend serves every scenario in the queue, the same way
-                one CARLA server does.
+                one CARLA server does.  Its
+                :meth:`~.traffic.TrafficBackend.check_output_dir` refuses
+                *output_dir* here, before CARLA starts.
             odd: The ODD every run is measured against: an
                 :class:`OddDefinition`, or what :func:`resolve_odd` reads (a
                 registered name, an OpenODD YAML path, ``module:function``).
@@ -399,6 +401,10 @@ class ScenarioQueue:
                 "ScenarioQueue: cooldown_max_retries must be >= 0, "
                 f"got {cooldown_max_retries}."
             )
+        if traffic_backend is not None:
+            # An output directory the traffic backend cannot write under (one
+            # with a comma, for SUMO): refused before CARLA starts (#3366).
+            traffic_backend.check_output_dir(output_dir)
         # Refused before the server is made too, not once start() has
         # launched CARLA and connected a runner to it (#2584): a CARLA town,
         # whose OpenDRIVE is derived, has no xodr_path to install.
