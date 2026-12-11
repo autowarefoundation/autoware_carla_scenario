@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
@@ -71,7 +72,8 @@ class EntityDistanceCondition(CompositionCondition):
         label: Human-readable identifier for this condition.
 
     Raises:
-        ValueError: If *tolerance* is negative, or if a combination asks for
+        ValueError: If *tolerance* is negative, if *distance_type* or
+            *coordinate_system* names no member, or if a combination asks for
             two incompatible measurements at once:
 
             * *vertical* with a directional *distance_type*, or in the lane
@@ -113,6 +115,14 @@ class EntityDistanceCondition(CompositionCondition):
         label: str,
         signed: bool = False,
     ) -> None:
+        # A name as text ("LANE") matched no member and measured the entity
+        # frame (#3296).
+        distance_type = enum_setting(
+            "distance_type", RelativeDistanceType, distance_type
+        )
+        coordinate_system = enum_setting(
+            "coordinate_system", DistanceCoordinateSystem, coordinate_system
+        )
         in_lane = coordinate_system is DistanceCoordinateSystem.LANE
         if signed and not in_lane:
             raise ValueError(

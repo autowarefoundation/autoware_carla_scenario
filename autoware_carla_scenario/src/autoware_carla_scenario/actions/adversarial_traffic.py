@@ -44,6 +44,7 @@ from ..adversity.snapshot import scene_at
 from ..adversity.triggers import DEFAULT_THRESHOLDS, AdversityKind, TriggerThresholds
 from ..conditions.base import BaseCondition, find_actor_by_role_name
 from ..constants import EGO_ROLE_NAME
+from ..enum_settings import enum_setting
 from ..seed import check_seed, resolve_seed
 from ..traffic.base import TrafficBackend
 from ..trajectory.model import TrajectoryFollowingMode
@@ -100,7 +101,8 @@ class AdversarialTrafficAction(BaseAction):
             ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or is
             negative.  The error names the parameter.  (An adversity's
             probability outside [0, 1] is refused when the
-            :class:`NadeAdversity` is built.)
+            :class:`NadeAdversity` is built.)  Or if *following_mode* names
+            no :class:`TrajectoryFollowingMode`.
     """
 
     REISSUES_BY_DEFAULT = True
@@ -135,6 +137,10 @@ class AdversarialTrafficAction(BaseAction):
         following_mode: TrajectoryFollowingMode = TrajectoryFollowingMode.FOLLOW,
         drive_background: bool = True,
     ) -> None:
+        # A name as text ("POSITION") matched no mode (#3296).
+        following_mode = enum_setting(
+            "following_mode", TrajectoryFollowingMode, following_mode
+        )
         forever: BaseCondition = NeverCondition()
         super().__init__(
             label=label,

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from ..adversity.triggers import AdversityKind
 from ..adversity_activity import ActiveAdversity, active_adversities
+from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult
 from .entity_filter import EntityFilter
 
@@ -34,6 +35,9 @@ class AdversityActiveCondition(BaseCondition):
         include_responses: Count a victim's response to another's adversity
             too (NADE's avoid or accept), as the adversity it responds to.
         label: Human-readable identifier.
+
+    Raises:
+        ValueError: If one of *kinds* names no :class:`AdversityKind`.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -50,6 +54,11 @@ class AdversityActiveCondition(BaseCondition):
         *,
         label: str,
     ) -> None:
+        # A name as text ("CUT_IN") has no .value (#3296).
+        values: list[str] = []
+        if kinds is not None:
+            for kind in kinds:
+                values.append(enum_setting("kinds", AdversityKind, kind).value)
         super().__init__(label=label)
         chosen = EntityFilter()
         if entities is not None:
@@ -57,10 +66,6 @@ class AdversityActiveCondition(BaseCondition):
             given.validate()
             chosen = given
         self._entities = chosen
-        values: list[str] = []
-        if kinds is not None:
-            for kind in kinds:
-                values.append(kind.value)
         self._kinds = values
         self._include_responses = include_responses
         self._active = []
