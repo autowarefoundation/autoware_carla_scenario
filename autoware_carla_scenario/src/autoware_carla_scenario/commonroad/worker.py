@@ -43,7 +43,7 @@ from .worker_start import _EXCERPT_CHARS as _EXCERPT_CHARS
 from .worker_start import WORKER_ENV, CommonRoadWorkerError, worker_command
 from .worker_start import WORKER_SCRIPT as WORKER_SCRIPT
 from .worker_start import _checkout_project as _checkout_project
-from .worker_start import _excerpt
+from .worker_start import _excerpt, worker_environment
 
 __all__ = [
     "WORKER_ENV",
@@ -161,6 +161,9 @@ class CommonRoadWorker:
                 text=True,
                 bufsize=1,
                 start_new_session=True,
+                # Not the framework's VIRTUAL_ENV/UV_PROJECT_ENVIRONMENT
+                # (#3351): `uv run --project` would sync it to the worker's lock.
+                env=worker_environment(),
             )
         except OSError as exc:
             raise CommonRoadWorkerError(
