@@ -34,6 +34,9 @@ Frames (docs/t4_dataset.md): the map frame is Autoware's (the Lanelet2 map's:
 CARLA's with ``y`` flipped, plus the map's MGRS and elevation offsets); the
 ego's frame (``base_link``) is at its rear axle, as the driver policy's rig.
 
+With ``t4.mcap=true`` the finished dataset is also written as a ROS 2 bag in
+MCAP, in its ``input_bag/`` (:mod:`autoware_carla_scenario.t4_bag`).
+
 Recording is best effort, like the trajectory log: an error is logged and the
 dataset stops, it never fails the scenario.
 """
@@ -65,6 +68,7 @@ from .kinematics.walker_motion import WalkerVelocities, is_walker
 from .sensor.base import sensor_tick_s
 from .sensor.carla_camera import CarlaCameraSensorConfig, configure_camera_blueprint
 from .sensor.carla_lidar import CarlaLidarSensor
+from .t4_bag import INSTALL_HINT, BagUnavailableError, require_bag_writer, write_bag
 from .t4_settings import (
     DATASET_SUFFIX,
     FED_KEPT,
@@ -116,8 +120,6 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: How to install what this module needs.
-INSTALL_HINT = "pip install 'autoware-carla-scenario[t4]'"
 #: The package that writes the datasets.
 _WRITER_MODULE = "autoware_carla_scenario_t4"
 #: The dataset version a run writes (T4's ``<dataset id>/<version>/``).
@@ -327,8 +329,13 @@ class T4Recording:
         description: str = "",
         location: str = "",
         lanelet2_path: Optional[Path] = None,
+        bag_modules: Optional[tuple[ModuleType, ModuleType]] = None,
     ) -> None:
         self.path = Path(path)
+        self._scene_name = scene_name
+        #: The MCAP writer and its CDR encoders, when ``t4.mcap`` asks for the
+        #: dataset's bag, written as it closes.
+        self._bag_modules = bag_modules
         self.start_frame = int(start_frame)
         self._settings = settings
         self._ego = ego
@@ -1037,6 +1044,11 @@ class T4Recording:
             summary["instances"],
             self.path,
         )
+        if self._bag_modules is not None:
+            # From the finished dataset, so the bag holds what it does.
+            bag = write_bag(self.path / _VERSION, self._scene_name, self._bag_modules)
+            if bag is not None:
+                logger.info("T4 MCAP bag written to %s", bag)
         return self.path
 
 
@@ -1057,6 +1069,13 @@ class T4Recorder:
     ) -> None:
         self.settings = settings
         self._writer = writer if writer is not None else require_writer()
+        #: The MCAP writer and its CDR encoders, when the bag is asked for.
+        self._bag_modules: Optional[tuple[ModuleType, ModuleType]] = None
+        if settings.mcap:
+            try:
+                self._bag_modules = require_bag_writer()
+            except BagUnavailableError as error:
+                raise T4UnavailableError(str(error)) from error
 
     def start(
         self,
@@ -1085,6 +1104,7 @@ class T4Recorder:
                 description=description,
                 location=location,
                 lanelet2_path=lanelet2_path,
+                bag_modules=self._bag_modules,
             )
         except Exception:
             logger.exception(

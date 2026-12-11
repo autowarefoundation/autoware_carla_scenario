@@ -74,6 +74,7 @@ writer still refuses (a velocity that is not finite, within
 |-----------|------|---------|-------------|
 | `t4.enabled` | bool | `false` | Write each run as `{ScenarioName}.t4/` |
 | `t4.max_distance_m` | float or null | `100.0` | Annotate the vehicles and pedestrians within this distance of the ego, a positive, finite distance (another value is refused); `null` annotates all of them. An actor parked out of the world (a hidden spawn, a trajectory entity before its start) is never annotated; revealed, it is annotated from the frame it appears |
+| `t4.mcap` | bool | `false` | Also write the key frames as a ROS 2 bag in MCAP, in the dataset's `input_bag/` ([MCAP](#mcap)); `true` or `false` only |
 | `t4.workers` | int | `4` | Threads writing the files, counting the boxes' points and encoding the recorder's own camera frames; a positive integer (`true` or `2.5`, even `2.0`, is refused rather than read as a count) |
 | `driver.lidars`, `driver.cameras` | list | | The sensors and their mounts |
 | `driver.policy_timestep_s` | float | `0.1` | Seconds from one key frame to the next |
@@ -114,6 +115,9 @@ costs the run's thread about 0.3 ms.
     data/CAMERA_FRONT_WIDE_120FOV/00000.jpg
     map/lanelet2_map.osm      the Lanelet2 map the run was on, when it had one
     map/map_projector_info.yaml
+    input_bag/                with t4.mcap: the ROS 2 bag (see MCAP)
+      {ScenarioName}_0.mcap
+      metadata.yaml
     status.json
 ```
 
@@ -184,11 +188,66 @@ points = LidarPointCloud.from_file(path).points                    # (4, N): x, 
 ```
 
 `t4sanity` passes every check of severity ERROR. It warns of two things a
-simulated run does not have: the ROS bag (`input_bag/`, STR005) and the point
+simulated run does not have: the ROS bag (`input_bag/`, STR005; with
+`t4.mcap: true` the dataset has one, and only STR009 is left) and the point
 cloud map (`map/pointcloud_map.pcd`, STR009). The tests read every dataset they
 write back with t4-devkit v0.8.0, its latest release, and run its sanity
 checker on it (`test_t4_dataset.py`). t4-devkit supports Python 3.10-3.12, and
 its sanity checker needs `colorama`, which it does not declare.
+
+## MCAP
+
+With `t4.mcap=true` the dataset also holds its key frames as a ROS 2 bag, in
+[MCAP](https://mcap.dev), where a T4 dataset keeps the bag it was made from:
+`input_bag/{ScenarioName}_0.mcap` (the `ros2` profile, CDR messages, zstd
+chunks) beside rosbag2's `metadata.yaml` (version 5, Humble's, which every
+later rosbag2 reads). `ros2 bag info`/`ros2 bag play` (with
+`rosbag2_storage_mcap`), Foxglove and the `mcap` CLI read it; it needs no ROS 2
+install to write.
+
+```bash
+uv run scenario scenario=cut_in/left ego.entity=carla_driver t4.enabled=true t4.mcap=true \
+  'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]'
+ros2 bag info outputs/.../CutInScenario.t4/0/input_bag
+```
+
+It is written from the finished dataset, its tables and files, once the run
+ends: it holds the dataset's samples, no more and no differently, and nothing
+of it runs while the scenario does. Every message of a sample is stamped
+(header and log time) with the sample's timestamp, in nanoseconds.
+
+| Topic | Type | What it holds |
+|---|---|---|
+| `/tf_static` | `tf2_msgs/msg/TFMessage` | `base_link` to each camera's optical frame (`<logical_id>/camera_optical_link`, the channel lower-cased), its `calibrated_sensor`; once, on the first sample, transient local (latched) |
+| `/tf` | `tf2_msgs/msg/TFMessage` | `map` to `base_link`: the sample's `ego_pose` |
+| `/localization/kinematic_state` | `nav_msgs/msg/Odometry` | The same pose, and the twist of `base_link` in its own frame (`ego_pose`'s `twist`) |
+| `/sensing/lidar/concatenated/pointcloud` | `sensor_msgs/msg/PointCloud2` | `LIDAR_CONCAT`'s sweep in `base_link`, its `.pcd.bin` as it is: `x, y, z, intensity` float32 fields (intensity on the 0-255 scale), the ring after them padding (a run with a LiDAR) |
+| `/sensing/camera/<logical_id>/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` | The camera's `.jpg`, byte for byte |
+| `/sensing/camera/<logical_id>/camera_info` | `sensor_msgs/msg/CameraInfo` | Beside each frame: its size, and the dataset's intrinsics and distortion (`plumb_bob`, or `rational_polynomial` for a camera with a lens) |
+| `/perception/object_recognition/ground_truth/objects` | `autoware_perception_msgs/msg/TrackedObjects` | The sample's annotations in `map`, as Autoware's tracker reports objects: `object_id` the instance token's 16 bytes, the class from the category (probability 1), the box's pose (`orientation_availability` AVAILABLE) and its velocity turned into its own frame, a `BOUNDING_BOX` of `(length, width, height)`; no covariance, acceleration or angular velocity |
+
+The message definitions are ROS 2 Humble's and `autoware_perception_msgs`'
+(autowarefoundation/autoware_msgs 1.13.0, whose `TrackedObjects` is unchanged
+on the wire since its 2024 releases), embedded in the package
+(`_ros2_msgdefs.py`), and each type's definition is in the file as its schema,
+so a reader decodes it without either installed. The bag is best effort as the
+dataset is: a failure is logged and the bag removed, the dataset stays. It
+uses the `t4` extra's `mcap` and `mcap-ros2-support`; a run asking for a bag
+without them is refused before anything starts. Any finished T4 dataset can be
+given its bag the same way: `autoware_carla_scenario.t4_bag.write_bag(
+"Run.t4/0", "Run")`.
+
+```python
+from mcap.reader import make_reader
+from mcap_ros2.decoder import DecoderFactory
+
+with open("CutInScenario.t4/0/input_bag/CutInScenario_0.mcap", "rb") as f:
+    reader = make_reader(f, decoder_factories=[DecoderFactory()])
+    for _, channel, message, msg in reader.iter_decoded_messages(
+        topics=["/localization/kinematic_state"]
+    ):
+        print(message.log_time, msg.pose.pose.position)
+```
 
 ## The writer
 
