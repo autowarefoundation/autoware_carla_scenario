@@ -377,7 +377,7 @@ class _Kept:
 class _Draws:
     """One vehicle's own draws, as last drawn (:meth:`TrafficManagerBackend._draw_for`):
     what a background vehicle that leaves CARLA and comes back
-    (``traffic.backend=hybrid``) is given again, rather than draw anew and
+    (``traffic=hybrid``) is given again, rather than draw anew and
     shift every later vehicle's draws (#2823)."""
 
     #: The actor id it was first drawn under: where it stands among the

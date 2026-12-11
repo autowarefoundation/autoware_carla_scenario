@@ -6,8 +6,9 @@ classes as its structured schema, yet ``MapConfig`` refused
 every map sets, and ``DriverConfig`` refused ``driver/default.yaml``'s
 ``bridge`` and ``t4_scene*`` keys.  Every block of a shipped config that a
 public class describes must merge into it, the default groups must set the
-class's defaults, and the docs' parameter tables must name fields with their
-defaults.
+class's defaults and declare every field (else Hydra's struct mode refuses
+``<group>.<field>=...``, #3337), and the docs' parameter tables must name
+fields with their defaults.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import yaml
 from omegaconf import OmegaConf
 
 from autoware_carla_scenario import (
+    AutowareBridgeConfig,
     DriverConfig,
     EgoVehicleConfig,
     EntityConfig,
@@ -30,6 +32,8 @@ from autoware_carla_scenario import (
     TrafficManagerBackendConfig,
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
+from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
+from autoware_carla_scenario.ros2.config import Ros2EgoConfig
 
 _PACKAGE = Path(__file__).resolve().parents[2]
 _CONF = _PACKAGE / "src" / "autoware_carla_scenario" / "examples" / "conf"
@@ -43,6 +47,23 @@ _SCHEMAS: dict[str, type] = {
     "entity": EntityConfig,
     "driver": DriverConfig,
     "traffic_manager": TrafficManagerBackendConfig,
+    "autoware": AutowareBridgeConfig,
+    "hils": HilsEgoConfig,
+    "ros2": Ros2EgoConfig,
+}
+
+#: Keys of a block that are not fields of its class: sub-blocks read on their
+#: own, which the class's reader ignores too (``autoware.launcher`` builds the
+#: launcher, ``ros2.control`` the controller).
+_SUB_BLOCKS: dict[str, set[str]] = {
+    "autoware": {"launcher"},
+    "ros2": {"control"},
+}
+
+#: Fields the default groups leave out on purpose: deprecated ones, which a
+#: config should not set (``autoware.timeout_s`` never had an effect).
+_DEPRECATED: dict[str, set[str]] = {
+    "autoware": {"timeout_s"},
 }
 
 #: The shipped files whose blocks are the defaults of their classes.
@@ -53,6 +74,8 @@ _DEFAULT_FILES = {
     "entity/default.yaml",
     "server/localhost.yaml",
     "traffic_manager/default.yaml",
+    "hils/default.yaml",
+    "ros2/default.yaml",
 }
 
 #: The docs whose parameter tables document these keys.
@@ -66,6 +89,8 @@ def _shipped_blocks() -> list[tuple[str, str, dict[str, Any]]]:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for key, block in document.items():
             if key in _SCHEMAS and isinstance(block, dict):
+                ignored = _SUB_BLOCKS.get(key, set())
+                block = {k: v for k, v in block.items() if k not in ignored}
                 out.append((path.relative_to(_CONF).as_posix(), key, block))
     return out
 
@@ -113,6 +138,26 @@ def test_the_shipped_block_merges_into_its_public_class(
         assert OmegaConf.to_container(merged) == OmegaConf.to_container(
             schema
         ), f"{name} sets a {key} value other than {_SCHEMAS[key].__name__}'s default"
+
+
+@pytest.mark.parametrize("key", sorted(_SCHEMAS))
+def test_the_default_groups_declare_every_field(key: str) -> None:
+    # Hydra's struct mode refuses an override of a key the composed config
+    # does not have, so a field the default groups leave out cannot be set
+    # with `<key>.<field>=...` though the class takes it (#3337).
+    declared = {
+        field
+        for name, block_key, block in _BLOCKS
+        if name in _DEFAULT_FILES and block_key == key
+        for field in block
+    }
+    fields = {f.name for f in dataclasses.fields(_SCHEMAS[key])}
+    assert _DEPRECATED.get(key, set()) <= fields - declared
+    missing = fields - declared - _DEPRECATED.get(key, set())
+    assert not missing, (
+        f"the default config declares no {key}.{', '.join(sorted(missing))}: "
+        f"add {_SCHEMAS[key].__name__}'s default to the shipped YAML"
+    )
 
 
 def test_the_docs_tables_are_parsed() -> None:

@@ -190,6 +190,13 @@ autoware:
   # Wall-clock seconds a launched stack has to reach the bridge: to start,
   # load its maps and localize (the world is paced to about real time).
   boot_timeout_s: 300.0
+  # Wall-clock seconds each tick waits while a launched stack is starting, so
+  # the world runs at about real time until it is there; 0 does not wait.
+  boot_tick_period_s: 0.05
+  # Metres from the CARLA actor's origin forward to Autoware's base_link (the
+  # rear axle; negative), which the initial pose and the goal are moved by;
+  # null derives it from the vehicle.
+  base_link_offset_m: null
   # Wall-clock seconds a ready stack may go without asking for the mission
   # before the run ends (its scenario_bridge node or AD API is gone); 0 is off.
   # At least 2 * (route_watch_period_s + mission_poll_timeout_s) of the node.
