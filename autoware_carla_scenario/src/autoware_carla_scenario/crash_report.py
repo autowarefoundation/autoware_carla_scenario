@@ -172,7 +172,7 @@ from .crash_report_scrub import _scrub_text as _scrub_text
 from .crash_report_scrub import _STRING_PREFIXES as _STRING_PREFIXES
 from .crash_report_scrub import _string_prefix_length as _string_prefix_length
 from .crash_report_scrub import _value_end as _value_end
-from .maps.source import redacted_url, redacted_url_across_lines
+from .maps.source import redacted_url, redacted_url_in_any_form
 from .slurm.settings import snapshot_environment
 
 __all__ = [
@@ -584,9 +584,9 @@ def _scrubbed_config_yaml(text: str) -> str:
     _scrub_dict(scrubbed, depth=None)
     if scrubbed == data:
         return text
-    # Written anew, a value's line breaks may no longer be escaped as in
-    # *text*, and end a URL's authority they did not: its credentials are
-    # redacted as either form reads them (#3088).
+    # Written anew, a value's line breaks may be escaped, and its lines
+    # broken, elsewhere than in *text*, which moves where a URL's authority
+    # ends: its credentials are redacted as any form reads them (#3088).
     _redact_urls_in(scrubbed)
     return yaml.safe_dump(scrubbed, sort_keys=False, allow_unicode=True)
 
@@ -594,7 +594,7 @@ def _scrubbed_config_yaml(text: str) -> str:
 def _redact_urls_in(node: object) -> None:
     """Redact, in place, the credentials of every URL in the strings of
     *node*, a YAML document, however they are written
-    (:func:`~.maps.source.redacted_url_across_lines`); each container once,
+    (:func:`~.maps.source.redacted_url_in_any_form`); each container once,
     for a document whose aliases make it hold itself."""
     seen: set[int] = set()
     todo = [node]
@@ -611,7 +611,7 @@ def _redact_urls_in(node: object) -> None:
             continue
         for key, value in items:
             if isinstance(value, str):
-                current[key] = redacted_url_across_lines(value)
+                current[key] = redacted_url_in_any_form(value)
             else:
                 todo.append(value)
 

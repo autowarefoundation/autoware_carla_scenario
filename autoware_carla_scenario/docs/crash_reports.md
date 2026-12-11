@@ -316,23 +316,30 @@ first alone (#3088):
 
 | Pass | Filters | Decides |
 | --- | --- | --- |
-| First: the line scrub above, unchanged | its `name=`, `name: ` and `repr()` values | which lines a value goes on over, and where the line it closes on is read from |
-| Second | a secret `name=` glued to a quote, `...`, an escaped `\n`, a non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`, `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`), to the next ` name=` or the line's end; the first secret `name: ` of the line, to its end, even inside a value the first filters only up to a ` name=` | nothing: a value only it leaves open filters more (the lines it goes on over, its closing line up to its quote) |
+| First | what the line scrub above filters, unchanged | which lines a value goes on over, and where its closing line is read from |
+| Second | a secret `name=` glued to what the first starts none after (below); the first secret `name: ` of a line, even inside a value | nothing: a value only it leaves open filters more lines |
 
+- The second pass starts a `name=` after a quote, `...`, an escaped `\n`, a
+  non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`,
+  `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`); its value runs to the next
+  ` name=` or the line's end. An ASCII letter still starts none: `xauth=`
+  and `élane_key=` are kept.
 - What either pass filters on a line is filtered.
-- An ASCII letter still starts no name: `xauth=` and `élane_key=` are kept.
 - The second pass filters nothing of a URL, from its scheme through the
   end of its authority (`https://user:password@host/`), as the first pass
   leaves the text: a value that would reach one ends before it, and one
   that would start inside one is kept. The credentials of a URL are
   redacted after the scrub, and would be sent, the URL cut. A line break
   or tab does not end the authority there, as a `repr()` written after
-  makes it `\n` or `\t`; and every `://` starts a URL, one inside an
-  authority that goes on over a line break too.
-- A `config.yaml` the scrub changes is written anew, where a line break the
-  config escaped may no longer be: the credentials of its URLs are redacted
-  first with line breaks and tabs ending no authority, as either form reads
-  them.
+  makes it `\n` or `\t`; and every `://` starts a URL, one inside another's
+  authority too.
+- Only when the scrub changes `config.yaml` is it written anew, and YAML
+  may then escape a line break or break a line somewhere else than the
+  config did, so that an authority ends elsewhere. Before it is written,
+  the credentials of the URLs in its strings are redacted as any such
+  form reads them: every `://` starts an authority, which no line break
+  or tab ends, and all of its userinfo goes but a user name a shorter
+  authority keeps too. A config the scrub leaves alone is sent as it is.
 
 A text scrubbed more than once takes the second pass only on its last
 scrub, so that the last scrub reads what it read before:
