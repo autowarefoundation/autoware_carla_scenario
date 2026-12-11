@@ -546,7 +546,10 @@ class NpcCollisionMonitor:
                 contact.record(self._frame, elapsed, "start", None, self._ego_role)
             )
         for pair, contact in list(self._contacts.items()):
-            if elapsed - contact.last <= REPEAT_S:
+            # A gap of exactly REPEAT_S reads 0.9999999999999998 or
+            # 1.0000000000000002 on the run's clock, as the server's clock
+            # started: the 1e-9 s the run's clocks allow (#3327).
+            if elapsed - contact.last <= REPEAT_S + 1e-9:
                 continue
             del self._contacts[pair]
             out.append(
