@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -257,6 +258,15 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     parser = _parser(PROG)
     args = parser.parse_args(argv)
     _check_numbers(parser, args)
+    if (
+        args.json is not None
+        and args.markdown is not None
+        and os.path.realpath(args.json) == os.path.realpath(args.markdown)
+    ):
+        # The JSON was written over the Markdown report, silently (#3340), as
+        # scenario-gate's was (#3251). realpath, not Path.resolve: that raises
+        # on a symlink loop on Python 3.10-3.12.
+        parser.error(f"--json and --markdown name the same file ({args.json})")
     try:
         base = parse_side("base", args.base)
         candidate = parse_side("candidate", args.candidate)
