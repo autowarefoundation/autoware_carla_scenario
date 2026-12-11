@@ -2236,6 +2236,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Choosing what a report holds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-line-passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two line passes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2629,6 +2646,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Choosing what a report holds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-line-passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two line passes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2999,10 +3033,12 @@ fixed list counts written with <code>-</code> as with <code>_</code>: <code>api-
   argument's <code>'"'"'</code> counts as one <code>'</code>. Otherwise the value ends
   with its line, as before, and no line is left out: a log line or a
   traceback frame, with words or other punctuation in it, never goes with
-  it (#3105);</li>
+  it (#3105). Each line then takes a second pass too (#3088), described
+  under <a href="#two-line-passes">Two line passes</a> below;</li>
 <li><code>config.yaml</code>, whose values under a key named like a secret become
   <code>[Filtered]</code> however deep the key is nested (a config that holds none is
-  written as composed).</li>
+  written as composed), then filtered as text by the second line pass
+  (#3088, <a href="#two-line-passes">Two line passes</a>).</li>
 </ul>
 <p>It filters the event once, before it is written, so <code>event.json</code> and the
 sent event are filtered alike, and <code>config.yaml</code> is the same file written
@@ -3015,6 +3051,92 @@ whole either way, so you can keep everything locally and send a narrower
 report. For example, leaving out <code>environment</code> from the sent items drops it
 from the sent <code>context.json</code> and sends a <code>repro.sh</code> written without the
 <code>export</code> lines.</p>
+<h3 id="two-line-passes">Two line passes<a class="headerlink" href="#two-line-passes" title="Permanent link">&para;</a></h3>
+<p>Each line of a text is filtered by two passes (#3088). A report sends no
+more of any text than with the first pass alone -- after the URL redaction
+and size limit that follow too:</p>
+<table>
+<thead>
+<tr>
+<th>Pass</th>
+<th>Filters</th>
+<th>Decides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>First</td>
+<td>what the line scrub above filters, unchanged</td>
+<td>which lines a value goes on over, and where its closing line is read from</td>
+</tr>
+<tr>
+<td>Second</td>
+<td>a secret <code>name=</code> glued to what the first starts none after (below); the first secret <code>name:</code> of a line, even inside a value</td>
+<td>nothing: a value only it leaves open filters more lines</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The second pass starts a <code>name=</code> after a quote, <code>...</code>, an escaped <code>\n</code>, a
+  non-ASCII letter or an escaped byte (<code>x'auth=</code>, <code>'x'...password=</code>,
+  <code>a=1\napi_key=</code>, <code>épassword=</code>, <code>b'\xe9auth=</code>); its value runs to the next
+  <code>name=</code> or the line's end. An ASCII letter still starts none: <code>xauth=</code>
+  and <code>élane_key=</code> are kept.</li>
+<li>What either pass filters on a line is filtered.</li>
+<li>The second pass filters nothing of a URL, from its scheme through the
+  end of its authority (<code>https://user:password@host/</code>), as the first pass
+  leaves the text: a value that would reach one ends before it, and one
+  that would start inside one is kept. The credentials of a URL are
+  redacted after the scrub, and would be sent, the URL cut. A line break
+  or tab does not end the authority there, as a <code>repr()</code> written after
+  makes it <code>\n</code> or <code>\t</code>; and every <code>://</code> starts a URL, one inside another's
+  authority too.</li>
+<li><code>config.yaml</code> takes the first pass on its values, as before: it is
+  written anew only when that pass changed one, and sent as written
+  otherwise; its URLs' credentials are then redacted and it is cut to its
+  size limit. The second pass then filters that text, line by line,
+  without reading or writing it anew (written anew, YAML may escape a
+  string or break its lines elsewhere, which moves where a URL's authority
+  ends), and leaves a value that is <code>[Filtered]</code> already as it is. So it
+  sends what it sent before #3088, with spans of it <code>[Filtered]</code>, cut
+  again should that make it longer than its limit.</li>
+</ul>
+<p>A text scrubbed more than once takes the second pass only on its last
+scrub, so that the last scrub reads what it read before:</p>
+<table>
+<thead>
+<tr>
+<th>Text</th>
+<th>Scrubbed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a <code>repr()</code> left unclosed, as an argument's filter cuts one</td>
+<td>read back as if closed, then as one that cannot be read back: as it is, then with its escapes read</td>
+</tr>
+<tr>
+<td>a <code>repr()</code> that cannot be read back</td>
+<td>as it is, then with its escapes read</td>
+</tr>
+<tr>
+<td>an event's <code>sys.argv</code></td>
+<td>as extra data, then as an argument, then as the log</td>
+</tr>
+<tr>
+<td>an event's log record message</td>
+<td>as extra data, then as the log</td>
+</tr>
+<tr>
+<td>the request's headers, cookies and data</td>
+<td>as the request, then as each part</td>
+</tr>
+<tr>
+<td>the run's overrides and <code>repro.sh</code> command in the contexts</td>
+<td>as arguments (unchanged since before #3088), then once with both passes</td>
+</tr>
+</tbody>
+</table>
 <h2 id="size-limits">Size limits<a class="headerlink" href="#size-limits" title="Permanent link">&para;</a></h2>
 <p>The defaults keep a report useful while bounding what a failing batch can
 write:</p>
@@ -3059,7 +3181,7 @@ write:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 03:45:05 UTC"><span class="timeago" datetime="2026-12-10T03:45:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 03:45:05 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 12:42:02 UTC"><span class="timeago" datetime="2026-12-11T12:42:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 12:42:02 UTC">2026-12-11</span>
   </span>
 
     
