@@ -321,10 +321,24 @@ class BaseAction(ABC):
         (the default).  Read as the action fires."""
         return self._overrides
 
-    def _stop_overridden(self, world: "carla.World", by: str) -> None:
+    def _stop_overridden(
+        self, world: "carla.World", by: str, *, despawned: str = ""
+    ) -> None:
         """Stop the run, overridden by the action *by*: OpenSCENARIO's stop
-        transition, to ``completeState``; what it held is given back."""
-        logger.info("%s overridden by %s", self._control_name, by)
+        transition, to ``completeState``; what it held is given back.
+
+        With *despawned*, the entity of that name the run held left the
+        scenario instead (:func:`stop_control_of`, #3317): stopped the same
+        way, logged as such."""
+        if despawned:
+            logger.info(
+                "%s stopped: its entity '%s' was despawned (%s)",
+                self._control_name,
+                despawned,
+                by,
+            )
+        else:
+            logger.info("%s overridden by %s", self._control_name, by)
         self._lifecycle = ActionState.COMPLETE
         self._stopped(world)
 
@@ -749,10 +763,18 @@ def stop_control_of(world: "carla.World", entity: str, by: str) -> list[BaseActi
         _SLOTS.release(run)
     for run in stopped:
         try:
-            run._stop_overridden(world, by)
+            run._stop_overridden(world, by, despawned=entity)
+        except ControlConflictError:
+            raise
         except RuntimeError:
-            # A hook commanding the destroyed actor: it is gone all the same.
-            logger.debug("%s: stopped with its entity gone", run._control_name)
+            # A hook commanding the destroyed actor: the run is stopped all
+            # the same, but say what failed (#3317).
+            logger.warning(
+                "%s: stopping it for '%s', despawned, failed",
+                run._control_name,
+                entity,
+                exc_info=True,
+            )
     return stopped
 
 

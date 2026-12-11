@@ -877,7 +877,9 @@ which one CARLA would end up doing is an accident of the tick order.
 An entity taken out of the world (a `DespawnAction`, a fallen walker removed)
 ends the runs holding its domains the same way an override does (#3317): each
 is stopped, to `completeState`, and gives back every domain it held, of other
-entities too. Otherwise a run waiting on the entity (a lane change settling, a
+entities too. There is nothing to hand back to a driver: the stop hooks find
+the entity gone. A repeating action stopped this way stays complete, and does
+not fire again for an entity spawned again under the same name. Otherwise a run waiting on the entity (a lane change settling, a
 speed reached) would never end, and would keep its domains from an entity
 spawned again under the same name. A run that held a domain for its trigger's
 tick alone has nothing to stop and is left as it is.
