@@ -478,6 +478,16 @@ at least 1) is refused the same way, naming its type and the key. Each is the
 one line `Error: <scenario>: ...` that the sweeper, `scenario-expand` and a
 batch print for an invalid sweep.
 
+A `sweep:` takes these keys and no others: `constraints`, `bindings`,
+`exclude`, `route`, `odd_sample`, `samples`, `seed`, `relations`,
+`distinct`, `derived`, `defaults`, `tags`, `case_tags_filter`, `case_index`,
+`job_timeout_seconds` and `resume_from`. Any other key is refused the same
+way when the sweep is expanded, naming it and the closest of these
+(`sweep has unknown key constraint (did you mean constraints?); a sweep
+takes ...`), rather than read as a missing section: a misspelled
+`constraint:` ran the scenario once, as if it were concrete, a `relation:`
+ran every case and a `sample: 5` one case instead of five (#3342).
+
 A `stop_line_offset` binding places a spawn `offset` metres before the pick's
 stop line. When that does not fit on the pick, it walks back through
 predecessor lanelets, and moves **its own spawn's** lanelet with it: the

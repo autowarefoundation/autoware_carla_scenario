@@ -50,6 +50,7 @@ elsewhere -- e.g. a test suite fanning them out over a cluster.
 
 from __future__ import annotations
 
+import difflib
 import logging
 import random
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
@@ -1232,6 +1233,59 @@ def _refuse_overridden(
     raise ValueError(_overridden_message(clashes, settings))
 
 
+#: Every key a ``sweep`` section takes, each read by the sweeper or a batch:
+#: ``constraints``, ``bindings``, ``exclude``, ``route``, ``odd_sample``,
+#: ``samples``, ``seed``, ``relations`` and ``distinct`` by
+#: :func:`expand_sweep`; ``derived``, ``defaults``, ``tags`` and
+#: ``case_tags_filter`` by its grid (:func:`.grid.parse_grid`);
+#: ``case_index`` by :func:`expand_sweep` too; ``job_timeout_seconds`` and
+#: ``resume_from`` by the lanelet sweeper
+#: (:mod:`.lanelet_constraint_sweeper`).  Any other key is refused
+#: (:func:`check_sweep_keys`, #3342).
+SWEEP_KEYS: tuple[str, ...] = (
+    "constraints",
+    "bindings",
+    "exclude",
+    "route",
+    "odd_sample",
+    "samples",
+    "seed",
+    "relations",
+    "distinct",
+    "derived",
+    "defaults",
+    "tags",
+    "case_tags_filter",
+    "case_index",
+    "job_timeout_seconds",
+    "resume_from",
+)
+
+
+def check_sweep_keys(sweep: Mapping[Any, Any]) -> None:
+    """Refuse a ``sweep`` holding a key that nothing reads, rather than
+    ignore it (#3342): a misspelled ``constraint:`` ran the scenario once, as
+    if it were concrete, a ``relation:`` ran every case and a ``sample: 5``
+    one case, not five.  The error names each unknown key, the closest
+    known one where there is one, and the keys a sweep takes
+    (:data:`SWEEP_KEYS`).
+
+    Raises:
+        ValueError: If *sweep* has a key not in :data:`SWEEP_KEYS`.
+    """
+    unknown = [str(key) for key in sweep if key not in SWEEP_KEYS]
+    if not unknown:
+        return
+    named = []
+    for key in unknown:
+        close = difflib.get_close_matches(key, SWEEP_KEYS, n=1, cutoff=0.6)
+        named.append(f"{key} (did you mean {close[0]}?)" if close else key)
+    raise ValueError(
+        f"sweep has unknown key{'s' if len(unknown) > 1 else ''} "
+        f"{', '.join(named)}; a sweep takes {', '.join(SWEEP_KEYS)}"
+    )
+
+
 def check_sweep_shape(sweep_cfg: Any) -> None:
     """Refuse a config's ``sweep`` value (``OmegaConf.select(cfg, "sweep")``)
     that is neither null nor a mapping, resolving nothing in it.
@@ -1281,9 +1335,10 @@ def check_constraint_keys(
     *,
     expands: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Refuse a ``sweep.constraints`` with more than one target key, and a
+    """Refuse a ``sweep.constraints`` with more than one target key, a
     ``sweep.constraints``, ``sweep.bindings``, ``sweep.exclude``,
-    ``sweep.route`` or ``sweep.odd_sample`` of the wrong shape.
+    ``sweep.route`` or ``sweep.odd_sample`` of the wrong shape, and a key
+    a sweep does not take (:func:`check_sweep_keys`, #3342).
 
     A sweep enumerates one parameter; the others a case needs are derived from
     its lanelet by ``sweep.bindings``.  A second key used to be ANDed into the
@@ -1319,7 +1374,8 @@ def check_constraint_keys(
         most one), and the keys drawn from a distribution, each parsed.
 
     Raises:
-        ValueError: If ``sweep.constraints`` has more than one key, or one of
+        ValueError: If *sweep* has a key a sweep does not take (#3342), or
+            ``sweep.constraints`` has more than one key, or one of
             those sections is not shaped as above (#1951), or a route search
             has bindings, or bindings, ``exclude``, ``samples`` or
             ``distinct`` would be ignored (#2607), or ``seed`` would
@@ -1327,6 +1383,9 @@ def check_constraint_keys(
             or ``case_tags_filter`` would (#2813), or ``distinct`` is not a
             list of keys.
     """
+    # Before anything is read from it: a misspelled key would read as a
+    # missing section (#3342).
+    check_sweep_keys(sweep)
     # Only a missing section or null is empty: [], 0, false or "" is not a
     # mapping (#2134).
     for key, what in (("route", "a route search"), ("odd_sample", "its settings")):
@@ -2111,7 +2170,9 @@ def environment_rules(cfg: DictConfig) -> Any:
 
 __all__ = [
     "EMPTY_SWEEP_MESSAGE",
+    "SWEEP_KEYS",
     "check_constraint_keys",
+    "check_sweep_keys",
     "environment_rules",
     "expand_config",
     "expand_route",
