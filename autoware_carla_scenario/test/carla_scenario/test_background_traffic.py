@@ -957,6 +957,37 @@ class TestConstraintsFromText:
             {"type": "not", "constraint": leaf}
         ]
 
+    @pytest.mark.parametrize("type_id", ["and", "or", "previous_of", "following_of"])
+    def test_a_bool_field_is_read_inside_a_composite(self, type_id: str) -> None:
+        """#3344: the walk goes into a ``constraints`` list as into a
+        ``not``'s ``constraint``."""
+        text = (
+            f"- type: {type_id}\n  constraints:\n    - type: has_adjacent\n"
+            "      value: left\n      include_forks: yes\n"
+        )
+        assert background_traffic.constraints_from_text(text) == [
+            {
+                "type": type_id,
+                "constraints": [
+                    {"type": "has_adjacent", "value": "left", "include_forks": True}
+                ],
+            }
+        ]
+
+    @pytest.mark.parametrize(("word", "flag"), [("Yes", True), ("OFF", False)])
+    def test_a_bool_field_takes_a_capitalised_word(self, word: str, flag: bool) -> None:
+        text = f"[{{type: has_adjacent, value: left, include_forks: {word}}}]"
+        (constraint,) = background_traffic.constraints_from_text(text)
+        assert constraint["include_forks"] is flag
+
+    def test_a_self_referencing_alias_is_refused_as_no_constraint(self) -> None:
+        """A list holding itself is refused as an item that is no mapping, as
+        it was before #3344 -- the bool walk does not recurse into it."""
+        with pytest.raises(
+            ValueError, match=r"^constraints\[0\]: A constraint must be a mapping"
+        ):
+            background_traffic.constraints_from_text("- &a [*a]\n")
+
     def test_a_word_in_a_bool_field_that_spells_neither_is_refused(self) -> None:
         with pytest.raises(ValueError, match="include_forks must be true or false"):
             background_traffic.constraints_from_text(

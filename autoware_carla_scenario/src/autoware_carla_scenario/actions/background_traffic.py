@@ -114,8 +114,7 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
         loaded = [loaded]
     if not isinstance(loaded, list) or not loaded:
         raise ValueError(f"expected a list of lanelet constraints, got {text!r}")
-    for item in loaded:
-        _read_bool_fields(item)
+    _read_bool_fields(loaded)
     # Parsed before dict() is asked to read an item: "- is_junction" or "- 5"
     # is refused as no constraint (a ValueError), not as a sequence dict()
     # cannot read (#2191).
@@ -123,7 +122,7 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
     return [dict(item) for item in loaded]
 
 
-def _read_bool_fields(item: Any) -> None:
+def _read_bool_fields(item: Any, seen: Optional[set[int]] = None) -> None:
     """Read, in place, each ``bool`` field of the constraint mapping *item*
     and of the constraints it holds (a ``not``'s ``constraint``, an
     ``and``'s or an ``or``'s ``constraints``), as a document's ``bool``
@@ -136,12 +135,22 @@ def _read_bool_fields(item: Any) -> None:
     (``ConstraintNode.to_sweep_dict``).  Only the fields the constraint's
     spec marks ``bool`` are read; a word that spells neither, an unknown
     type and an unknown key are left as written for the sweeper to refuse.
+
+    Each list and mapping is walked once (*seen*, by ``id``): YAML aliases
+    share one object, so a self-referencing one (``- &a [*a]``) is left for
+    the sweeper to refuse rather than recursed into without end, and an
+    alias repeated many times is not walked as often.
     """
+    if not isinstance(item, (list, dict)):
+        return
+    if seen is None:
+        seen = set()
+    if id(item) in seen:
+        return
+    seen.add(id(item))
     if isinstance(item, list):
         for child in item:
-            _read_bool_fields(child)
-        return
-    if not isinstance(item, dict):
+            _read_bool_fields(child, seen)
         return
     from ..authoring.registry import (  # noqa: PLC0415
         get_constraint_spec,
@@ -158,7 +167,7 @@ def _read_bool_fields(item: Any) -> None:
                 item[field.name] = flag
     for key in ("constraint", "constraints"):
         if key in item:
-            _read_bool_fields(item[key])
+            _read_bool_fields(item[key], seen)
 
 
 def parse_constraints(constraints: Any, key: str = "constraints") -> list[Any]:
