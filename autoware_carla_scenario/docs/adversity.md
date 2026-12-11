@@ -398,7 +398,8 @@ past its lanelet's end on along the straightest successors. These are the zones:
 
 `spacing` (20 m) is the distance between objects, scaled by 0.7 in a taper
 and 0.8 in the buffer. With `use_dynamic_spacing` and `speed_limit_mph`,
-MUTCD's spacings apply instead. A taper can be `linear` or `curved` (an
+MUTCD's spacings apply instead. Each zone's objects step from its start and
+stop short of its end, where the next zone's first object stands. A taper can be `linear` or `curved` (an
 s-curve). The zone closes in from `side`, `"right"` by default; TeraSim instead
 picked the side from the SUMO lane's index.
 

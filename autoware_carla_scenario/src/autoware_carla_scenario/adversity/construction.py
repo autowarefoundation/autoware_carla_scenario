@@ -473,7 +473,7 @@ def construction_layout(
         ValueError: *start* or *end* not finite, *end* not after *start*, a
             spacing that is not positive, a zone of more than
             :data:`MAX_ZONE_OBJECTS` objects, a spacing too fine to step
-            from where the zone starts, or a layout that is neither
+            along the zone, or a layout that is neither
             :data:`HIGHWAY` nor :data:`URBAN`.
     """
     _check_span(start, end)
@@ -489,15 +489,22 @@ def construction_layout(
         step = _spacing(zone, settings)
         _check_steps(zone, zone_end - zone_start, step)
         kinds = _kinds(zone, settings)
+        # Each s from the zone's start, not a running sum, and short of its
+        # end by the steps' rounding: a running sum stops a few ulps short of
+        # an end a whole number of steps away, and the next zone's first
+        # object would stand on top of an extra one there (#3314).  A zone
+        # shorter than that still has its first object.
+        rounding = 8.0 * math.ulp(max(abs(zone_start), abs(zone_end)))
+        last = zone_end - max(_EPSILON_M, rounding)
         s = zone_start
         index = 0
-        while s < zone_end:
+        while index == 0 or s < last:
             kind = kinds[index % len(kinds)]
             t = shoulder
             if kind != SIGN:
                 t = _offset(zone, s, zone_start, zone_end, half, sign, settings)
             objects.append(ConstructionObject(kind, zone, s, t))
-            following = s + step
+            following = zone_start + (index + 1) * step
             if not following > s:
                 # Far along a lane a step can be below the float's resolution.
                 raise ValueError(
