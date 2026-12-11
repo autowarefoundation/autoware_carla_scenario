@@ -779,25 +779,42 @@ def test_a_device_name_repeated_through_an_alias_is_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "text"),
+    ("first", "second", "message"),
     [
-        (1, "1", "the int 1 and the str '1' are both the text '1'"),
-        ("1", 1, "the str '1' and the int 1 are both the text '1'"),
-        (1.5, "1.5", "the float 1.5 and the str '1.5' are both the text '1.5'"),
-        (True, "True", "the bool True and the str 'True' are both the text 'True'"),
-        (None, "None", "the NoneType None and the str 'None' are both the text"),
+        (1, "1", "devices.d.options.1: the keys 1 and '1' are both the text '1'"),
+        ("1", 1, "devices.d.options.1: the keys '1' and 1 are both the text '1'"),
+        (
+            1.5,
+            "1.5",
+            "devices.d.options.1.5: the keys 1.5 and '1.5' are both the text '1.5'",
+        ),
+        (
+            True,
+            "True",
+            "devices.d.options.True: the keys true and 'True' are both the text "
+            "'True'",
+        ),
+        (
+            None,
+            "None",
+            "devices.d.options.None: the keys null and 'None' are both the text "
+            "'None'",
+        ),
+        (
+            math.inf,
+            "inf",
+            "devices.d.options.inf: the keys .inf and 'inf' are both the text 'inf'",
+        ),
     ],
 )
 def test_option_keys_of_one_text_are_refused(
-    first: Any, second: Any, text: str
+    first: Any, second: Any, message: str
 ) -> None:
     # Turned into text, the two keys were one, and the second value replaced
     # the first without a word (#3347).
     with pytest.raises(HilsConfigError) as info:
         parse_config(_device(options={first: "first", second: "second"}))
-    message = str(info.value)
-    assert message.startswith("devices.d.options.")
-    assert text in message
+    assert str(info.value) == f"{message}; give it once"
 
 
 def test_attribute_keys_of_one_text_are_refused() -> None:
@@ -806,27 +823,59 @@ def test_attribute_keys_of_one_text_are_refused() -> None:
     with pytest.raises(HilsConfigError) as info:
         parse_config(_lidar(attributes))
     assert str(info.value) == (
-        "devices.d.sensor.attributes.7: the keys the int 7 and the str '7' are "
-        "both the text '7'; give it once"
+        "devices.d.sensor.attributes.7: the keys 7 and '7' are both the text '7'; "
+        "give it once"
     )
 
 
-def test_keys_of_one_text_in_a_file_are_refused(tmp_path: Path) -> None:
+def test_huge_keys_of_one_text_keep_the_message_short() -> None:
+    digits = "9" * 4000
+    with pytest.raises(HilsConfigError) as info:
+        parse_config(_device(options={int(digits): "first", digits: "second"}))
+    message = str(info.value)
+    assert message.startswith("devices.d.options: the keys ")
+    assert message.count("too large to show") == 3
+    assert len(message) < 1000
+
+
+def _one_text(tmp_path: Path, device: str) -> str:
     # YAML reads 1 and "1" as two keys, so the repeated-key check lets them
     # through; the configuration refuses them once they become text.
     path = tmp_path / "hils.yaml"
-    path.write_text(
-        "devices:\n"
-        "  d:\n"
-        "    url: mem://x\n"
+    path.write_text("devices:\n  d:\n    url: mem://x\n" + device)
+    with pytest.raises(HilsConfigError) as info:
+        load_config(path)
+    return str(info.value)
+
+
+def test_option_keys_of_one_text_in_a_file_are_refused(tmp_path: Path) -> None:
+    message = _one_text(tmp_path, '    options: {1: first, "1": second}\n')
+    assert message == (
+        "devices.d.options.1: the keys 1 and '1' are both the text '1'; give it once"
+    )
+
+
+def test_attribute_keys_of_one_text_in_a_file_are_refused(tmp_path: Path) -> None:
+    message = _one_text(
+        tmp_path,
         "    codec: lidar:vlp16\n"
-        '    options: {1: first, "1": second}\n'
         "    sensor:\n"
         "      blueprint: sensor.lidar.ray_cast\n"
-        '      attributes: {7: a, "7": b}\n'
+        '      attributes: {7: a, "7": b}\n',
     )
-    with pytest.raises(HilsConfigError, match=r"devices\.d\.options\.1: the keys"):
-        load_config(path)
+    assert message == (
+        "devices.d.sensor.attributes.7: the keys 7 and '7' are both the text '7'; "
+        "give it once"
+    )
+
+
+def test_a_merged_option_key_of_one_text_is_refused(tmp_path: Path) -> None:
+    # A mapping's own key overrides a merged one only when YAML reads them as
+    # one key: 1 and '1' are two, which become one text.
+    message = _one_text(tmp_path, "    options: {<<: {1: a}, '1': b}\n")
+    assert message == (
+        "devices.d.options.1: the keys 1 and '1' are both the text '1'; give it once"
+    )
 
 
 def test_distinct_option_and_attribute_keys_keep_their_text() -> None:

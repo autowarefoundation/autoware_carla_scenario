@@ -447,14 +447,14 @@ def _repr_fits(value: Any, limit: int = _SHOWN_LIMIT) -> bool:
     return True
 
 
-def _shown(value: Any) -> str:
+def _shown(value: Any, limit: int = _SHOWN_LIMIT) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
     ``repr()`` (:func:`_huge`) or a value holding one, a description of it;
     or for a value nested too deep for ``repr()`` (YAML aliases nest a list
     without nesting the document, #2970), or whose ``repr()`` would be longer
-    than an error message shows (:data:`_SHOWN_LIMIT`, #2973)."""
+    than an error message shows (*limit*, :data:`_SHOWN_LIMIT`, #2973)."""
     try:
-        if not _repr_fits(value):
+        if not _repr_fits(value, limit):
             return f"a {type(value).__name__} too large to show"
         return repr(value)
     except ValueError:
@@ -494,6 +494,26 @@ def _key_text(key: Any, where: str) -> str:
     return str(key)
 
 
+#: The longest a key or its text is shown in :func:`_named`'s message, which
+#: shows them four times and stays within :data:`_SHOWN_LIMIT`.
+_KEY_SHOWN_LIMIT = _SHOWN_LIMIT // 8
+
+
+def _yaml_key(key: Any) -> str:
+    """*key* as YAML writes it, for an error message: ``null``, ``true``,
+    ``.inf``, ``1`` or ``'1'``; one too long to show, a description of it
+    (:data:`_KEY_SHOWN_LIMIT`)."""
+    if key is None:
+        return "null"
+    if isinstance(key, bool):
+        return "true" if key else "false"
+    if isinstance(key, float) and not math.isfinite(key):
+        if math.isnan(key):
+            return ".nan"
+        return ".inf" if key > 0 else "-.inf"
+    return _shown(key, _KEY_SHOWN_LIMIT)
+
+
 def _named(section: Mapping[Any, Any], where: str) -> List[Tuple[Any, str, Any]]:
     """*section*'s pairs as ``(key, name, value)``, each *name* its key's text
     (:func:`_key_text`), refusing two keys that become one text (#3347).
@@ -507,9 +527,11 @@ def _named(section: Mapping[Any, Any], where: str) -> List[Tuple[Any, str, Any]]
     for key, value in section.items():
         name = _key_text(key, where)
         if name in firsts:
+            text = _shown(name, _KEY_SHOWN_LIMIT)
+            place = f"{where}.{name}" if len(name) <= _KEY_SHOWN_LIMIT else where
             raise HilsConfigError(
-                f"{where}.{name}: the keys {_described(firsts[name])} and "
-                f"{_described(key)} are both the text {name!r}; give it once"
+                f"{place}: the keys {_yaml_key(firsts[name])} and {_yaml_key(key)} "
+                f"are both the text {text}; give it once"
             )
         firsts[name] = key
         pairs.append((key, name, value))
