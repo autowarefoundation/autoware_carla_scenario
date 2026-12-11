@@ -320,9 +320,9 @@ def read_devcontainer(
             # text "yes", not True (#2736); and no base 60: `A: 1:30` is the
             # text "1:30", not 90 (#3254).
             document = (
-                yaml.load(
+                yaml.load(  # noqa: S506 - a SafeLoader
                     compose_path.read_text(encoding="utf-8"), Loader=_ComposeLoader
-                )  # noqa: S506 - a SafeLoader
+                )
                 or {}
             )
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
