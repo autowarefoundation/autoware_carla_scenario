@@ -318,14 +318,26 @@ def test_a_work_zone_a_whole_number_of_steps_long_stops_short_of_its_end() -> No
     assert _stacked(objects) == []
 
 
-@pytest.mark.parametrize("work", [20.0, 40.0, 60.0, 80.0, 100.0])
-def test_no_highway_layout_stacks_objects_at_a_zone_boundary(work: float) -> None:
+_MUTCD_45 = ConstructionSettings(use_dynamic_spacing=True, speed_limit_mph=45.0)
+
+
+@pytest.mark.parametrize(
+    ("settings", "work"),
+    [(ConstructionSettings(), w) for w in (20.0, 40.0, 60.0, 80.0, 100.0)]
+    # MUTCD's work zone spacing at 45 mph: twice 45 ft.
+    + [(_MUTCD_45, k * 2 * 45 * 0.3048) for k in (1, 2)],
+)
+def test_no_highway_layout_stacks_objects_at_a_zone_boundary(
+    settings: ConstructionSettings, work: float
+) -> None:
     """A sweep of decimal starts, with a work zone a whole number of steps
     long after the default 100 m of tapers and buffer (#3314)."""
     stacked = [
         (start, pair)
         for start in (round(i * 0.1, 1) for i in range(1001))
-        for pair in _stacked(construction_layout(start, start + 100.0 + work, 3.5))
+        for pair in _stacked(
+            construction_layout(start, start + 100.0 + work, 3.5, settings)
+        )
     ]
     assert stacked == []
 

@@ -473,7 +473,7 @@ def construction_layout(
         ValueError: *start* or *end* not finite, *end* not after *start*, a
             spacing that is not positive, a zone of more than
             :data:`MAX_ZONE_OBJECTS` objects, a spacing too fine to step
-            from where the zone starts, or a layout that is neither
+            along the zone, or a layout that is neither
             :data:`HIGHWAY` nor :data:`URBAN`.
     """
     _check_span(start, end)
@@ -493,11 +493,12 @@ def construction_layout(
         # end by the steps' rounding: a running sum stops a few ulps short of
         # an end a whole number of steps away, and the next zone's first
         # object would stand on top of an extra one there (#3314).  A zone
-        # shorter than that still has its first object, as before.
-        last = zone_end - max(_EPSILON_M, 8.0 * math.ulp(zone_end))
+        # shorter than that still has its first object.
+        rounding = 8.0 * math.ulp(max(abs(zone_start), abs(zone_end)))
+        last = zone_end - max(_EPSILON_M, rounding)
         s = zone_start
         index = 0
-        while s < zone_end and (index == 0 or s < last):
+        while index == 0 or s < last:
             kind = kinds[index % len(kinds)]
             t = shoulder
             if kind != SIGN:
