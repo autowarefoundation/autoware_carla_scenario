@@ -1141,9 +1141,9 @@ class TrajectoryRun(BaseAction):
         along the origin's path put the origin 0.1-0.17 m outside a junction's
         8 m corner.  On a closed path *distance* may run past the lap (a
         speed profile's is the distance driven across laps, the plan's
-        horizon runs past the seam): it is taken a lap at a time, as
-        :meth:`ResolvedTrajectory.at_distance` takes it, or the rear axle's
-        heading froze at the end of the lap's (#3321)."""
+        horizon runs past the seam): it is taken modulo the lap, as
+        :meth:`ResolvedTrajectory.at_distance` takes it; clamped, the rear
+        axle's heading froze at the lap's end (#3321)."""
         from carla_driver_interface.geometry import Pose  # noqa: PLC0415
 
         if self._rig_offset == 0.0:
@@ -1157,7 +1157,7 @@ class TrajectoryRun(BaseAction):
         track: _SmoothPath = self._rear_track
         if resolved.closed and track.length > 1e-9:
             # The track runs over the resolved path's points, the closing
-            # one included: one lap of it is one lap of the path.
+            # one included, so track.length == resolved.length.
             distance = distance % track.length
         return rear_axle_pose(track, self._rig_offset, distance, sample)
 
