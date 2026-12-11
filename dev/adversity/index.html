@@ -3065,7 +3065,8 @@ past its lanelet's end on along the straightest successors. These are the zones:
 </table>
 <p><code>spacing</code> (20 m) is the distance between objects, scaled by 0.7 in a taper
 and 0.8 in the buffer. With <code>use_dynamic_spacing</code> and <code>speed_limit_mph</code>,
-MUTCD's spacings apply instead. A taper can be <code>linear</code> or <code>curved</code> (an
+MUTCD's spacings apply instead. Each zone's objects step from its start and
+stop short of its end, where the next zone's first object stands. A taper can be <code>linear</code> or <code>curved</code> (an
 s-curve). The zone closes in from <code>side</code>, <code>"right"</code> by default; TeraSim instead
 picked the side from the SUMO lane's index.</p>
 <p>A zone shorter than <code>taper_length_in + buffer_zone_length + taper_length_out</code>
@@ -3308,7 +3309,7 @@ action starts from these values.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 16:55:15 UTC"><span class="timeago" datetime="2026-12-07T16:55:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 16:55:15 UTC">2026-12-07</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 01:23:05 UTC"><span class="timeago" datetime="2026-12-11T01:23:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 01:23:05 UTC">2026-12-11</span>
   </span>
 
     
