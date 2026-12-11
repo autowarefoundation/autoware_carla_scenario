@@ -243,6 +243,10 @@ autoware:
     gpus: all
     user: null
     docker_args: []
+    # The Docker CLI (podman, say), and what the stack's container names
+    # start with.
+    docker: docker
+    container_prefix: acs-autoware
     # command: the command line, with {bridge_address}, {index}, {name} and
     # {scenario_bridge} (a shell command running the bridge node; run it beside
     # the launch: "source ... && ({scenario_bridge} &) && exec ros2 launch ...").
