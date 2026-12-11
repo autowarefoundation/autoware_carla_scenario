@@ -1173,7 +1173,6 @@ class _Reporter:
             self.context.report_dir / f"native-{_timestamp()}-{host}-{os.getpid()}"
         )
         made_parent = not directory.parent.exists()
-        log: IO[str] | None = None
         try:
             directory.mkdir(parents=True, exist_ok=True)
             self._write_native_files(directory)
@@ -1183,11 +1182,6 @@ class _Reporter:
             faulthandler.enable(all_threads=True)
             # Nothing will disarm it: remove what was made of it, as a
             # normal end would (#3361).
-            if log is not None:
-                try:
-                    log.close()
-                except OSError:
-                    pass
             _remove_native_directory(directory, made_parent)
             return
         faulthandler.enable(file=log, all_threads=True)
