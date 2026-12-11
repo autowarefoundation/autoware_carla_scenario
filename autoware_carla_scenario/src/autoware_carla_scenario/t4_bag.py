@@ -194,7 +194,9 @@ def _rotation(wxyz: Sequence[float]) -> npt.NDArray[np.float64]:
 
 def _table(root: Path, name: str) -> list[dict[str, Any]]:
     path = root / "annotation" / f"{name}.json"
-    rows: list[dict[str, Any]] = json.loads(path.read_text()) if path.exists() else []
+    rows: list[dict[str, Any]] = (
+        json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    )
     return rows
 
 
