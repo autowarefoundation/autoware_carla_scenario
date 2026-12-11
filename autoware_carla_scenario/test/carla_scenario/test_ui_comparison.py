@@ -168,6 +168,22 @@ def test_a_metric_delta_is_between_the_sessions_means() -> None:
     assert matched.significant("min_gap_m")
 
 
+def test_a_metric_delta_just_over_the_threshold_is_significant() -> None:
+    """Significance is judged on the true delta, not the one rounded for
+    display: 1.0 -> 1.0505 is 0.0505, over 0.05, though it shows as 0.05
+    (#3358)."""
+    runs: list[list[comparison.ComparedCase]] = [
+        [_case(0, "a", True, metrics={"min_gap_m": 1.0})],
+        [
+            _case(1, "a", True, metrics={"min_gap_m": 1.050}),
+            _case(2, "a", True, metrics={"min_gap_m": 1.051}),
+        ],
+    ]
+    matched = comparison.MatchedCase("a", runs)
+    assert matched.delta("min_gap_m") == 0.05
+    assert matched.significant("min_gap_m")
+
+
 def test_a_match_no_session_ran_has_no_first() -> None:
     with pytest.raises(StopIteration):
         comparison.MatchedCase("a", [[], []]).first
