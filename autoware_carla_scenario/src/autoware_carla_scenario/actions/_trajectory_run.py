@@ -1994,13 +1994,18 @@ def rear_axle_track(
     runs along while the origin keeps to *resolved*, for
     :func:`rear_axle_pose`: from behind its start on the path's first
     tangent, or on *start_heading_deg* (deg, CARLA's yaw), the heading the
-    vehicle really has there, where given."""
+    vehicle really has there, where given.  On a closed path, with no
+    *start_heading_deg*, from where the axle is at the end of a lap, so
+    that its track runs on across the seam (#3323); the track still runs
+    over *resolved*'s points, the closing one included, so its length is
+    *resolved*'s."""
     from ._path_crossing import _SmoothPath  # noqa: PLC0415
 
     return _SmoothPath(
         [(float(x), float(y)) for x, y in zip(resolved.xs, resolved.ys)],
         -rig_offset,
         start_heading_deg,
+        lap=resolved.closed and start_heading_deg is None,
     )
 
 

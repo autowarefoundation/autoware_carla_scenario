@@ -916,6 +916,26 @@ class TestFollow:
             1e-6
         )
 
+    def test_a_closed_loop_s_rear_axle_runs_on_across_the_seam(self) -> None:
+        # The rear axle's track starts where the axle is at the end of a lap,
+        # not on the first tangent: the pose steps across the seam as far as
+        # it does along the lap, not 0.2 m back onto the tangent (#3323).
+        run, resolved = self._loop_run()
+        length = resolved.length
+        step = 0.05
+
+        def at(distance: float) -> tuple[float, float]:
+            pose = run._rig_pose(distance, resolved.at_distance(distance))
+            return float(pose.position[0]), float(pose.position[1])
+
+        def gap(a: tuple[float, float], b: tuple[float, float]) -> float:
+            return math.hypot(a[0] - b[0], a[1] - b[1])
+
+        normal = gap(at(40.0), at(40.0 + step))
+        across = gap(at(length - step), at(length))
+        assert across == pytest.approx(normal, abs=0.005)
+        assert gap(at(length - step), at(0.0)) == pytest.approx(normal, abs=0.005)
+
     def test_told_not_to_it_drives_on_through_a_walker(
         self, entity: _Entity, monkeypatch: pytest.MonkeyPatch
     ) -> None:
