@@ -2800,16 +2800,23 @@ def test_the_punctuation_after_a_filtered_value_is_filtered_too(text: str) -> No
 
 def _assert_no_marker_is_sent(text: str, marker: str = "SEK") -> None:
     """*text* sends no *marker* as a log line, a context string, a
-    breadcrumb or a frame local (as it is, its ``repr()`` and, ASCII, its
-    bytes': in bytes, a non-ASCII letter is read back as none)."""
+    breadcrumb, an argument or a frame local (as it is, its ``repr()`` and,
+    ASCII, its bytes': in bytes, a non-ASCII letter is read back as none).
+
+    Not as a log record's message (``extra["message"]``): scrubbed twice,
+    the first time as before #3088, which may leave less for the second to
+    find; no less than before #3088, as
+    :func:`test_an_event_is_filtered_no_less_than_before_3088` checks."""
     assert marker not in crash_report._scrub_log_text(text)
     event: dict[str, Any] = {
         "contexts": {"run": {"note": text}},
         "breadcrumbs": {"values": [{"message": text}]},
+        "extra": {"sys.argv": [text]},
     }
     crash_report._scrub_event(event)
     assert marker not in event["contexts"]["run"]["note"]
     assert marker not in event["breadcrumbs"]["values"][0]["message"]
+    assert marker not in event["extra"]["sys.argv"][0]
     frame_vars = {"v": text, "r": repr(text)}
     if text.isascii():
         frame_vars["b"] = repr(text.encode())
@@ -2969,6 +2976,106 @@ def test_a_glued_name_keeps_the_quotes_left_open_before(text: str) -> None:
 )
 def test_a_glued_name_not_named_like_a_secret_is_kept(text: str) -> None:
     assert crash_report._scrub_log_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("x'token=a {password:S1\nLEAK", "x'token=[Filtered]"),
+        ("étoken=a {password:S1\nLEAK", "étoken=[Filtered]"),
+        ("x'auth=a, token: S1\nLEAK'", "x'auth=[Filtered]"),
+    ],
+)
+def test_an_argument_scrubbed_twice_is_filtered_no_less_than_before_3088(
+    text: str, want: str
+) -> None:
+    """An argument is scrubbed as the extra data, then whole, then as the
+    log: the glued pass only on the last, or the first hides the dict key
+    whose value the whole scrub filters to the argument's end (#3088)."""
+    event: dict[str, Any] = {"extra": {"sys.argv": [text]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [want]
+
+
+def _event_with(text: str) -> dict[str, Any]:
+    """An event with *text* in every field :func:`crash_report._scrub_event`
+    scrubs as text."""
+    frame = {
+        "function": "f",
+        "vars": {"v": text, "r": repr(text), "b": repr(text.encode())},
+    }
+    return {
+        "contexts": {"run": {"note": text}},
+        "extra": {"sys.argv": [text], "message": text, "note": text},
+        "breadcrumbs": {"values": [{"message": text, "data": {"d": text}}]},
+        "exception": {
+            "values": [{"type": "E", "value": text, "stacktrace": {"frames": [frame]}}]
+        },
+        "user": {"u": text},
+        "request": {"data": {"d": text}},
+        "spans": [{"data": {"d": text}}],
+    }
+
+
+def _leaves(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    """Every string of *node*, with where it is."""
+    if isinstance(node, str):
+        yield path, node
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _leaves(value, f"{path}.{key}")
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            yield from _leaves(value, f"{path}[{i}]")
+
+
+def test_an_event_is_filtered_no_less_than_before_3088(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every field of an event sends no marker that the scrub before #3088
+    filters: a run with ``last=False`` on every scrub is that scrub, and
+    the full one filters each marker it does (#3088)."""
+    import random
+    import re
+
+    from autoware_carla_scenario import crash_report_scrub
+
+    pieces = [
+        "x'", "é", "...", "\\n", "'", '"', " ", "a", ",", "\n", "password=",
+        "token=", "auth=", " {password:", " token: ", "SEK", "b'", "\\t", "+",
+        "-", ":", "=", "[", "(",
+    ]  # fmt: skip
+    rng = random.Random(30882)
+    texts = []
+    for _ in range(600):
+        # Random pieces, then a glued name= with a secret key or name: in
+        # its value, whose value goes on.
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 4)))
+        text += rng.choice(["x'", "é", "...", "a=1\\n", "", "'"])
+        text += rng.choice(["token", "auth", "password", "lane"]) + "="
+        text += rng.choice(["a", "a b", "'a", "a,"])
+        text += rng.choice([" {password:", ", token: ", " c={secret:", " secret: "])
+        text += (
+            "SEK" + rng.choice(["\n", "\\n", " "]) + "SEK" + rng.choice(["", "'", "}"])
+        )
+        texts.append(re.sub("SEK", lambda _: f"SEK{rng.randrange(10**6)}Z", text))
+    after = []
+    for text in texts:
+        event = _event_with(text)
+        crash_report._scrub_event(event)
+        after.append(dict(_leaves(event)))
+    scrub = crash_report_scrub._scrub_log_text
+    monkeypatch.setattr(
+        crash_report,
+        "_scrub_log_text",
+        lambda text, continued=True, last=True: scrub(text, continued, last=False),
+    )
+    for text, scrubbed in zip(texts, after):
+        event = _event_with(text)
+        crash_report._scrub_event(event)
+        for path, before in _leaves(event):
+            for marker in re.findall(r"SEK\d+Z", text):
+                assert marker in before or marker not in scrubbed[path], (text, path)
 
 
 def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:

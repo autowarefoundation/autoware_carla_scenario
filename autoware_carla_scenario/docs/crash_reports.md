@@ -302,8 +302,10 @@ The rule applies to:
     starts no name: `xauth=` and `élane_key=` are kept;
   - what the two filter is filtered, and a value goes on to the furthest
     line a quote either leaves open does. A text scrubbed again after (a
-    `repr()` read back, then its escapes) takes the second pass only on
-    the last scrub, so that scrub reads what it read before;
+    `repr()` read back, then its escapes; an event's `sys.argv` and log
+    record message, scrubbed as extra data, then as an argument or as the
+    log) takes the second pass only on the last scrub, so that scrub reads
+    what it read before;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed).

@@ -408,7 +408,7 @@ def _decoded_literal(text: str) -> tuple[str | bytes | bytearray | None, bool]:
     return None, False
 
 
-def _scrub_string(text: str) -> str:
+def _scrub_string(text: str, last: bool = True) -> str:
     """*text*, a string value of an event, scrubbed as the log is
     (:func:`_scrub_log_text`): its ``repr()`` pairs and its lines'
     ``name=value`` and ``name: value`` named like a secret filtered, an
@@ -421,27 +421,30 @@ def _scrub_string(text: str) -> str:
     its ``repr()`` again, cut short if it was.  One left unclosed, as an
     argument's filter leaves one it cut short (#3102), is read as if closed,
     then scrubbed as one that cannot be read back is
-    (:func:`_scrub_unread_literal`)."""
+    (:func:`_scrub_unread_literal`).
+
+    *last* is false for a text scrubbed again after
+    (:func:`~autoware_carla_scenario.crash_report_scrub._scrub_log_text`)."""
     match = _LITERAL_START.match(text)
     if match is None:
-        return _scrub_log_text(text)
+        return _scrub_log_text(text, last=last)
     value, cut = _decoded_literal(text)
     if value is None and not text.endswith(_CUT):
         # One an argument's filter cut short (#3102): read as if closed,
         # then as it is, so that it loses no less than it did whole.
         closer = match.group(1) + (")" if text.startswith("bytearray(") else "")
         closed = _scrub_literal(text + closer, closer)
-        return _scrub_unread_literal(closed[: len(closed) - len(closer)])
-    return _scrub_literal(text, "")
+        return _scrub_unread_literal(closed[: len(closed) - len(closer)], last)
+    return _scrub_literal(text, "", last)
 
 
-def _scrub_literal(text: str, closer: str) -> str:
+def _scrub_literal(text: str, closer: str, last: bool = True) -> str:
     """*text*, a literal's ``repr()`` (ending in *closer* when that was
     added to close it), scrubbed as what it stands for where it reads back
-    whole."""
+    whole; *last* as :func:`_scrub_string` takes it."""
     value, cut = _decoded_literal(text)
     if value is None:
-        return text if closer else _scrub_unread_literal(text)
+        return text if closer else _scrub_unread_literal(text, last)
     plain = (
         value
         if isinstance(value, str)
@@ -449,28 +452,29 @@ def _scrub_literal(text: str, closer: str) -> str:
     )
     if not _accounts_for(text, _written(value, plain), cut):
         # Not all of the text was read back: scrubbed as it is.
-        return text if closer else _scrub_log_text(text)
+        return text if closer else _scrub_log_text(text, last=last)
     # Not continued, nor more than before #3088, when scrubbed again after
     # (#3105): that scrub is then never short of what it was.
-    scrubbed = _scrub_log_text(plain, continued=not closer, last=not closer)
+    scrubbed = _scrub_log_text(plain, continued=not closer, last=last and not closer)
     if scrubbed == plain:
         return text
     return _written(value, scrubbed) + (_CUT if cut else "")
 
 
-def _scrub_unread_literal(text: str) -> str:
+def _scrub_unread_literal(text: str, last: bool = True) -> str:
     """*text*, a literal's ``repr()`` that cannot be read back, scrubbed as
     it is, then with its escaped line breaks and tabs as what they stand
-    for (when it holds none itself), one pass on the other's output."""
+    for (when it holds none itself), one pass on the other's output; *last*
+    as :func:`_scrub_string` takes it."""
     # Read again after unless it holds a line break (#3088).
-    scrubbed = _scrub_log_text(text, last="\n" in text)
+    scrubbed = _scrub_log_text(text, last=last and "\n" in text)
     if "\n" in text:
         return scrubbed
     plain = scrubbed.replace("\\n", "\n")
     tabs = "\t" not in plain
     if tabs:
         plain = plain.replace("\\t", "\t")
-    scrubbed = _scrub_log_text(plain)
+    scrubbed = _scrub_log_text(plain, last=last)
     if tabs:
         scrubbed = scrubbed.replace("\t", "\\t")
     return scrubbed.replace("\n", "\\n")
@@ -506,7 +510,9 @@ def _written(value: str | bytes | bytearray, text: str) -> str:
     return repr(text.encode("ascii", "surrogateescape"))
 
 
-def _scrub_dict(d: object, depth: int | None = _SCRUB_DEPTH) -> None:
+def _scrub_dict(
+    d: object, depth: int | None = _SCRUB_DEPTH, again: tuple[str, ...] = ()
+) -> None:
     """Filter, in place, *d*'s values whose key is named like a secret
     (:func:`_named_like_a_secret`), and those of the dicts nested in it -- as
     values, or in lists and tuples -- down to *depth* levels (``None``: at
@@ -514,11 +520,16 @@ def _scrub_dict(d: object, depth: int | None = _SCRUB_DEPTH) -> None:
     its string values (:func:`_scrub_string`).  On an event already
     serialized, so a filtered value is the text ``[Filtered]``, as the SDK's
     own scrubber writes it (#2725).  Walked without recursion, so a config
-    nested however deep is filtered throughout (#3214)."""
+    nested however deep is filtered throughout (#3214).
+
+    The strings of *again*, keys of *d* whose value (a string, or a list of
+    them) the caller scrubs again after, are scrubbed with ``last=False``
+    (:func:`_scrub_string`, #3088)."""
     seen: set[int] = set()
-    stack: list[tuple[object, int | None]] = [(d, depth)]
+    # (node, levels left, whether its strings are scrubbed again after)
+    stack: list[tuple[object, int | None, bool]] = [(d, depth, False)]
     while stack:
-        node, left = stack.pop()
+        node, left, later = stack.pop()
         if left is not None and left <= 0:
             continue
         if not isinstance(node, (list, tuple, dict)):
@@ -531,20 +542,21 @@ def _scrub_dict(d: object, depth: int | None = _SCRUB_DEPTH) -> None:
         if isinstance(node, list):
             for i, v in enumerate(node):
                 if isinstance(v, str):
-                    node[i] = _scrub_string(v)
+                    node[i] = _scrub_string(v, last=not later)
                 else:
-                    stack.append((v, below))
+                    stack.append((v, below, False))
         elif isinstance(node, tuple):
-            stack.extend((v, below) for v in node)
+            stack.extend((v, below, False) for v in node)
         else:
             for k in list(node):
                 v = node[k]
+                twice = node is d and k in again
                 if _named_like_a_secret(k):
                     node[k] = _FILTERED
                 elif isinstance(v, str):
-                    node[k] = _scrub_string(v)
+                    node[k] = _scrub_string(v, last=not twice)
                 else:
-                    stack.append((v, below))
+                    stack.append((v, below, twice))
 
 
 def _scrubbed_config_yaml(text: str) -> str:
@@ -596,8 +608,19 @@ def _scrub_event(event: Any) -> None:
     if isinstance(request, dict):
         for part in ("headers", "cookies", "data"):
             _scrub_dict(request.get(part))
-    _scrub_dict(event.get("extra"))
     extra = event.get("extra")
+    # The two scrubbed again below: first as before #3088 only, so that the
+    # last scrub reads what it read before and filters no less.
+    again = (
+        tuple(
+            key
+            for key, kind in (("sys.argv", list), ("message", str))
+            if isinstance(extra.get(key), kind)
+        )
+        if isinstance(extra, dict)
+        else ()
+    )
+    _scrub_dict(extra, again=again)
     if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
         # Each argument whole, as context.json sends it: the dict scrub
         # filtered only the first word of `db.password=correct horse` (#2937),

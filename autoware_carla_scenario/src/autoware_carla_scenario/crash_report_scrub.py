@@ -760,12 +760,12 @@ def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
 
 def _render(line: str, spans: list[tuple[int, int]]) -> str:
     """*line* with each of *spans* (``(start, end)``) ``[Filtered]``, the
-    ones that overlap as one."""
+    ones that overlap or touch as one."""
     out: list[str] = []
     pos = 0
     for first, last in sorted(spans):
-        if out and first < pos:
-            pos = max(pos, last)  # overlaps the one before: merged
+        if out and first <= pos:
+            pos = max(pos, last)  # overlaps or touches the one before
             continue
         out.append(line[pos:first])
         out.append(_FILTERED)
@@ -913,7 +913,20 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     line any quote either leaves open does: never less than before #3088.
     Unless *last* is false, for a text another scrub reads after: then it
     filters what it did before #3088 alone, so that the later scrub, which
-    does both, reads what it read before and filters no less."""
+    does both, reads what it read before and filters no less.  Each chain
+    of scrubs runs all but its last step so (``last=False``):
+
+    - a ``repr()`` left unclosed (:func:`~autoware_carla_scenario.crash_report._scrub_string`):
+      read back as if closed, then scrubbed as one that cannot be read back;
+    - a ``repr()`` that cannot be read back, without a line break
+      (:func:`~autoware_carla_scenario.crash_report._scrub_unread_literal`):
+      as it is, then with its escapes read;
+    - an event's ``extra["sys.argv"]`` strings
+      (:func:`~autoware_carla_scenario.crash_report._scrub_event`): as the
+      extra data, then each as an argument, then as the log again;
+    - an event's ``extra["message"]``: as the extra data, then as the log.
+
+    Every other text is scrubbed once, with *last* true."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
         left_out = []
