@@ -3033,12 +3033,158 @@ def _leaves(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
             yield from _leaves(value, f"{path}[{i}]")
 
 
+def _url_with_credentials(rng: Any) -> str:
+    """A URL with credentials, some with a glued secret ``name=`` in them,
+    over a line break, or after a glued value."""
+    glue = rng.choice(["", "é", "\\xe9", "\\n", "\n", "'", "x", "\nxé"])
+    name = rng.choice(["auth", "cookie", "api_key", "lane"])
+    secret = "SEK" + rng.choice(["", glue + name + "=x", glue + name + ":x"])
+    return (
+        rng.choice(["", "fetch ", "x'", "éauth=", "a=1\\napi_key=x ", "'q'token= "])
+        + rng.choice(["https://", "git+https://", "ssh://"])
+        + rng.choice(["u:", "", "u:a@"])
+        + secret
+        + "@host/p"
+        + rng.choice(["", " failed", "?token=SEK"])
+    )
+
+
+_URLS_WITH_A_GLUED_NAME = [
+    "fetch https://u:SEKéauth=x@host/p failed",
+    "fetch https://SEKécookie=x@github.com/o/r failed",
+    "fetch https://u:SEK\\xe9auth=x@host/p failed",
+    "fetch https://u:SEK\\napi_key=x@host/p failed",
+    "fetch https://u:SEKésession=x@host/p failed",
+    "fetch https://u:a@SEKéauth=x@host/p failed",
+]
+
+
+@pytest.mark.parametrize("text", _URLS_WITH_A_GLUED_NAME)
+def test_a_url_s_credentials_with_a_glued_name_are_still_redacted(text: str) -> None:
+    """The glued pass starts no name inside a URL's credentials: it would
+    take the ``@host`` with the value, and the credentials before it,
+    redacted after the scrub, would be sent (#3088)."""
+    frame = {"function": "f", "vars": {"v": repr(text)}}
+    event: dict[str, Any] = {
+        "exception": {
+            "values": [{"type": "E", "value": text, "stacktrace": {"frames": [frame]}}]
+        },
+        "breadcrumbs": {"values": [{"message": text}]},
+        "extra": {"x": text, "sys.argv": [text], "message": text},
+        "contexts": {"run": {"note": text}},
+    }
+    sent = crash_report._redact_event(event, None)
+    for path, value in _leaves(sent):
+        assert "SEK" not in value, (path, value)
+        if path not in (
+            ".exception.values[0].type",
+            ".exception.values[0].stacktrace.frames[0].function",
+        ):
+            assert "***@" in value, (path, value)
+
+
+@pytest.mark.parametrize("text", _URLS_WITH_A_GLUED_NAME)
+def test_a_config_url_s_credentials_with_a_glued_name_are_still_redacted(
+    text: str,
+) -> None:
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    config = f"map:\n  source: {text.split()[1]}\n"
+    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
+    assert "SEK" not in sent and "***@" in sent
+
+
+#: A glued value before a URL, or on a line of one a ``repr()`` joins.
+_URLS_BY_A_GLUED_VALUE = [
+    "'q'token= git+https://git@SEK\\napi_key=x@host/p' https://git@\\nlane=xSEK@github.com/x",
+    "'q'password=SEK ssh://u:a@SEK\\ncookie:SEK@a@b/p failed",
+    "'s3://u:a@SEK\\nauthor:\\xe9auth=@github.com#f",
+    "a=1\\napi_key=SEK https://u:SEK@github.com/o/r failed",
+]
+
+
+@pytest.mark.parametrize("text", _URLS_BY_A_GLUED_VALUE)
+def test_a_glued_value_by_a_url_leaves_its_credentials_redacted(text: str) -> None:
+    """A glued value never takes anything of a URL, from its scheme through
+    the end of its authority, as the text is sent -- escaped line breaks
+    and all: it ends before the URL, or is not filtered (#3088)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    sent = crash_report._redact_event({"extra": {"x": text}}, None)["extra"]["x"]
+    assert "SEK" not in sent and "***@" in sent, sent
+    config = redacted_url(
+        crash_report._scrubbed_config_yaml(f"map:\n  source: {json.dumps(text)}\n")
+    )
+    assert "SEK" not in config and "***@" in config, config
+
+
+def test_a_glued_value_on_a_line_of_a_url_a_repr_joins_is_not_filtered() -> None:
+    """A frame local's lines are scrubbed as lines, then written as its
+    ``repr()``, where a URL's authority goes on over the ``\\n``: the glued
+    pass filters nothing of it (#3088)."""
+    text = "fetch https://u:SEK\nxéauth=x@host/p\nyécookie=SEK"
+    sent = crash_report._redact_event({"extra": {"r": repr(text)}}, None)
+    assert sent["extra"]["r"] == "'fetch https://u:***@host/p\\nyécookie=[Filtered]'"
+
+
+def test_a_url_whose_scheme_is_inside_another_s_authority_is_kept_whole() -> None:
+    """Every ``://`` is a URL's, the one inside an authority that goes on
+    over a line break too: sent as a log, the line break ends the first,
+    and the second's credentials are redacted (#3088)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    text = (
+        "ésession='http://u:\\xe9token=x@h:8080/x\"\n"
+        "x=s3://u:SEK\\xc3\\xa9session=x@a@b/o/r.git"
+    )
+    sent = redacted_url(crash_report._scrub_log_text(text))
+    assert "SEK" not in sent and "s3://u:***@b/o/r.git" in sent, sent
+
+
+def test_a_config_written_anew_has_its_urls_redacted_as_before() -> None:
+    """A config the scrub changes is written anew, where a line break the
+    config escaped may no longer be: the credentials of its URLs are
+    redacted with line breaks ending no authority, as in the config
+    (#3088)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    value = "\\xe9session='http://u:a@b#f'\nx=ssh://u:a@\nxécookie=SEK=@github.com/o"
+    config = f"map:\n  source: {json.dumps(value)}\n"
+    assert "SEK" not in redacted_url(config)
+    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
+    assert "session=[Filtered]" in sent and "SEK" not in sent, sent
+    # A token as the user name, before a ':' of the authority read over the
+    # line breaks: redacted as the line breaks end it first.
+    value = '"http://SEK@h:8080éx=1\ntoken= x\nxéauth:@github.com/x'
+    config = f"map:\n  source: {json.dumps(value)}\n"
+    sent = redacted_url(crash_report._scrubbed_config_yaml(config))
+    assert sent == "map:\n  source: '\"http://***@h:***@github.com/x'\n", sent
+
+
+def test_a_glued_value_ends_before_a_url() -> None:
+    """The URL kept, with the blanks before it (#3088)."""
+    assert crash_report._scrub_string("a=1\\napi_key=SEK  https://h/p") == (
+        "a=1\\napi_key=[Filtered]  https://h/p"
+    )
+
+
+@pytest.mark.xfail(strict=True, reason="sent before #3088 too, and not fixed by it")
+def test_a_url_s_credentials_after_an_ellipsis_sent_before_3088_too() -> None:
+    """``\\bauth=`` of a ``repr()`` pair filters ``...auth=``'s first word,
+    the ``@host`` with it, as before #3088."""
+    sent = crash_report._redact_event(
+        {"extra": {"x": "fetch https://u:SEK...auth=x@host/p failed"}}, None
+    )
+    assert "SEK" not in sent["extra"]["x"]
+
+
 def test_an_event_is_filtered_no_less_than_before_3088(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every field of an event sends no marker that the scrub before #3088
     filters: a run with ``last=False`` on every scrub is that scrub, and
-    the full one filters each marker it does (#3088)."""
+    the full one filters each marker it does, its URLs' credentials
+    redacted after (:func:`crash_report._redact_event`, #3088)."""
     import random
     import re
 
@@ -3063,11 +3209,12 @@ def test_an_event_is_filtered_no_less_than_before_3088(
         text += (
             "SEK" + rng.choice(["\n", "\\n", " "]) + "SEK" + rng.choice(["", "'", "}"])
         )
+        if rng.random() < 0.4:
+            text = _url_with_credentials(rng) + rng.choice([" ", "\n", ""]) + text
         texts.append(re.sub("SEK", lambda _: f"SEK{rng.randrange(10**6)}Z", text))
     after = []
     for text in texts:
-        event = _event_with(text)
-        crash_report._scrub_event(event)
+        event = crash_report._redact_event(_event_with(text), None)
         after.append(dict(_leaves(event)))
     scrub = crash_report_scrub._scrub_log_text
     monkeypatch.setattr(
@@ -3076,8 +3223,7 @@ def test_an_event_is_filtered_no_less_than_before_3088(
         lambda text, continued=True, last=True: scrub(text, continued, last=False),
     )
     for text, scrubbed in zip(texts, after):
-        event = _event_with(text)
-        crash_report._scrub_event(event)
+        event = crash_report._redact_event(_event_with(text), None)
         for path, before in _leaves(event):
             for marker in re.findall(r"SEK\d+Z", text):
                 assert marker in before or marker not in scrubbed[path], (text, path)
@@ -3214,9 +3360,12 @@ def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:
     (``last=False``) filters: that scrub's spans are taken with the new
     pass's, and it alone decides which lines a value goes on over and where
     the line it closes on is read from (#3088).  Values quoted over several
-    lines too: key lines, then a line the quote closes on."""
+    lines too: key lines, then a line the quote closes on; and URLs with
+    credentials."""
     import random
     import re
+
+    from autoware_carla_scenario.maps.source import redacted_url
 
     pieces = [
         "password=", "auth=", "token: ", "'", '"', "...", "\\n", "é", " ",
@@ -3250,9 +3399,12 @@ def test_a_log_line_is_filtered_no_less_than_before_3088() -> None:
             line = value_over_lines()
         else:
             line = "\n".join(piece_line() for _ in range(rng.randint(1, 3)))
+        if rng.random() < 0.2:
+            line = _url_with_credentials(rng) + rng.choice([" ", ""]) + line
         line = re.sub("SEK", lambda _: f"SEK{rng.randrange(10**6)}Z", line)
-        before = crash_report._scrub_log_text(line, last=False)
-        after = crash_report._scrub_log_text(line)
+        # With its URLs' credentials redacted after, as an event's are.
+        before = redacted_url(crash_report._scrub_log_text(line, last=False))
+        after = redacted_url(crash_report._scrub_log_text(line))
         for marker in re.findall(r"SEK\d+Z", line):
             assert marker in before or marker not in after, line
 
@@ -3573,6 +3725,19 @@ def test_a_log_line_of_signs_is_scrubbed_in_linear_time() -> None:
         "+~" * 40000 + "password=leak",
         "x " + "+~" * 40000 + "db.password=leak",
     ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+def test_a_log_line_of_urls_by_glued_values_is_scrubbed_in_linear_time() -> None:
+    """A glued value cut before a URL leaves the rest of the line to be
+    read: the next `` name=`` is not searched for again from each (#3088)."""
+    import time
+
+    for unit in ("x'token=a https://u@h/ ", "https://u:éauth=x@h ", "a://"):
+        line = unit * (160000 // len(unit)) + "x'password=leak"
         start = time.monotonic()
         scrubbed = crash_report._scrub_log_text(line)
         assert time.monotonic() - start < 2.0

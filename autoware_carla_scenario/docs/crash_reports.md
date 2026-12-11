@@ -290,29 +290,8 @@ The rule applies to:
   argument's `'"'"'` counts as one `'`. Otherwise the value ends
   with its line, as before, and no line is left out: a log line or a
   traceback frame, with words or other punctuation in it, never goes with
-  it (#3105). Each line is filtered by two passes, never less than by the
-  first alone (#3088):
-  - the first is the line scrub described above, unchanged;
-  - the second filters, to the next ` name=` or the line's end, a
-    secret-named `name=` glued to a quote, an `...`, an escaped `\n`, a
-    non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`,
-    `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`). An ASCII letter still
-    starts no name: `xauth=` and `élane_key=` are kept;
-  - the second also filters, to the line's end, the first secret-named
-    `name: ` of the line, even one inside a value the first filters only
-    up to a ` name=` (`password=x secret: key=...`);
-  - what either filters on a line is filtered;
-  - the first alone decides which lines a value goes on over and where
-    the line it closes on is read from. A value the second alone leaves
-    open only filters more: the lines it goes on over, and its closing
-    line up to its quote;
-  - a text scrubbed again after takes the second pass only on its last
-    scrub, so that scrub reads what it read before: a `repr()` read back,
-    then its escapes; an event's `sys.argv` and log record message (as
-    extra data, then as an argument or as the log); the request's
-    headers, cookies and data (as the request, then each part);
-  - the run's overrides and `repro.sh` command in the contexts are first
-    filtered as arguments, as before, then scrubbed once with both passes;
+  it (#3105). Each line then takes a second pass too (#3088), described
+  under [Two line passes](#two-line-passes) below;
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed).
@@ -329,6 +308,42 @@ whole either way, so you can keep everything locally and send a narrower
 report. For example, leaving out `environment` from the sent items drops it
 from the sent `context.json` and sends a `repro.sh` written without the
 `export` lines.
+
+### Two line passes
+
+Each line of a text is filtered by two passes, and never less than by the
+first alone (#3088):
+
+| Pass | Filters | Decides |
+| --- | --- | --- |
+| First: the line scrub above, unchanged | its `name=`, `name: ` and `repr()` values | which lines a value goes on over, and where the line it closes on is read from |
+| Second | a secret `name=` glued to a quote, `...`, an escaped `\n`, a non-ASCII letter or an escaped byte (`x'auth=`, `'x'...password=`, `a=1\napi_key=`, `épassword=`, `b'\xe9auth=`), to the next ` name=` or the line's end; the first secret `name: ` of the line, to its end, even inside a value the first filters only up to a ` name=` | nothing: a value only it leaves open filters more (the lines it goes on over, its closing line up to its quote) |
+
+- What either pass filters on a line is filtered.
+- An ASCII letter still starts no name: `xauth=` and `élane_key=` are kept.
+- The second pass filters nothing of a URL, from its scheme through the
+  end of its authority (`https://user:password@host/`), as the first pass
+  leaves the text: a value that would reach one ends before it, and one
+  that would start inside one is kept. The credentials of a URL are
+  redacted after the scrub, and would be sent, the URL cut. A line break
+  or tab does not end the authority there, as a `repr()` written after
+  makes it `\n` or `\t`; and every `://` starts a URL, one inside an
+  authority that goes on over a line break too.
+- A `config.yaml` the scrub changes is written anew, where a line break the
+  config escaped may no longer be: the credentials of its URLs are redacted
+  first with line breaks and tabs ending no authority, as either form reads
+  them.
+
+A text scrubbed more than once takes the second pass only on its last
+scrub, so that the last scrub reads what it read before:
+
+| Text | Scrubbed |
+| --- | --- |
+| a `repr()` that cannot be read back | as it is, then with its escapes read |
+| an event's `sys.argv` | as extra data, then as an argument, then as the log |
+| an event's log record message | as extra data, then as the log |
+| the request's headers, cookies and data | as the request, then as each part |
+| the run's overrides and `repro.sh` command in the contexts | as arguments (unchanged since before #3088), then once with both passes |
 
 ## Size limits
 

@@ -119,6 +119,9 @@ _TOKEN_USER_SCHEMES = ("http", "https", "git+http", "git+https", "ftp", "ftps")
 #: Characters that end a URL's authority (``user@host:port``) in a text.
 _AUTHORITY_END = "/?# \t\r\n'\"<>"
 
+#: :data:`_AUTHORITY_END` but for the line breaks and tabs.
+_AUTHORITY_END_ACROSS_LINES = "/?# '\"<>"
+
 
 def _scheme_before(text: str, mark: int) -> str:
     """The scheme that ends at *mark* (the ``://`` at that index) in *text*."""
@@ -128,14 +131,17 @@ def _scheme_before(text: str, mark: int) -> str:
     return text[start:mark]
 
 
-def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) -> str:
+def _rewrite_userinfo(
+    text: str, redact: bool, drop_token_user: bool = False, ends: str = _AUTHORITY_END
+) -> str:
     """*text* with the userinfo of every ``scheme://user:password@host`` in it
     rewritten.
 
     With *redact*, a password becomes ``***``, and so does a user name with
     no password where a token can stand in for one (:data:`_TOKEN_USER_SCHEMES`).
     Without, only the password goes, with its ``:``; with *drop_token_user*
-    as well, such a user name goes too, with its ``@``.
+    as well, such a user name goes too, with its ``@``.  An authority ends
+    at the first of *ends*.
     """
     pieces: list[str] = []
     start = 0
@@ -145,7 +151,7 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
             break
         authority_start = mark + 3
         end = authority_start
-        while end < len(text) and text[end] not in _AUTHORITY_END:
+        while end < len(text) and text[end] not in ends:
             end += 1
         authority = text[authority_start:end]
         at = authority.rfind("@")
@@ -184,6 +190,16 @@ def redacted_url(text: str) -> str:
     URL without credentials comes back unchanged.
     """
     return _rewrite_userinfo(text, True)
+
+
+def redacted_url_across_lines(text: str) -> str:
+    """:func:`redacted_url`, then again with no line break or tab ending an
+    authority: *text* without the credentials either redacts, whether it
+    is written with its line breaks escaped (``\\n``) or not.  In that
+    order: an authority read over a line break keeps the user name before
+    its first ``:``, which the first, a shorter authority, redacts when
+    that is a token's."""
+    return _rewrite_userinfo(redacted_url(text), True, ends=_AUTHORITY_END_ACROSS_LINES)
 
 
 def url_without_password(url: str) -> str:

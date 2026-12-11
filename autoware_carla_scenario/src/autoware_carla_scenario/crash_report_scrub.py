@@ -758,15 +758,24 @@ def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
     return spans, open_quote
 
 
+def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """*spans* (``(start, end)``) in order, those that overlap or touch as
+    one: each a ``[Filtered]`` of :func:`_render`."""
+    merged: list[tuple[int, int]] = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+        else:
+            merged.append((first, last))
+    return merged
+
+
 def _render(line: str, spans: list[tuple[int, int]]) -> str:
     """*line* with each of *spans* (``(start, end)``) ``[Filtered]``, the
-    ones that overlap or touch as one."""
+    ones that overlap or touch as one (:func:`_merged`)."""
     out: list[str] = []
     pos = 0
-    for first, last in sorted(spans):
-        if out and first <= pos:
-            pos = max(pos, last)  # overlaps or touches the one before
-            continue
+    for first, last in _merged(spans):
         out.append(line[pos:first])
         out.append(_FILTERED)
         pos = last
@@ -836,7 +845,80 @@ _GLUED_NAME = re.compile(
 _NAME_REST = re.compile(r"[\w.\-/@]*")
 
 
-def _glued_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
+#: What ends a URL's authority (``user:password@host``) in any form a
+#: scrubbed text is sent in: what ends it in
+#: :func:`~autoware_carla_scenario.maps.source.redacted_url`, but for the
+#: line breaks and tabs, which a ``repr()`` written after writes as
+#: ``\\n`` and ``\\t``.
+_URL_END = re.compile(r"[/?# '\"<>]")
+
+
+def _urls(text: str) -> list[tuple[int, int]]:
+    """Where each ``scheme://authority`` of *text* is, from its scheme
+    through the character that ends its authority (:data:`_URL_END`), as
+    ``(start, end)`` spans in order, those that overlap or touch as one:
+    what :func:`~autoware_carla_scenario.maps.source.redacted_url` reads to
+    redact a URL's credentials after the scrub, whichever ``://`` it reads
+    from -- one inside an authority that ends at a line break when sent
+    too.  In linear time: an authority ends at the next ``://`` at the
+    latest."""
+    urls: list[tuple[int, int]] = []
+    mark = text.find("://")
+    while mark >= 0:
+        start = mark
+        while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "+.-"):
+            start -= 1
+        found = _URL_END.search(text, mark + 3)
+        end = len(text) if found is None else found.end()
+        if urls and urls[-1][1] >= start:
+            urls[-1] = (urls[-1][0], max(urls[-1][1], end))
+        else:
+            urls.append((start, end))
+        mark = text.find("://", mark + 1)
+    return urls
+
+
+def _in_line(
+    ranges: list[tuple[int, int]], spans: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Where each of *ranges*, in order, of a line rendered with *spans*
+    (:func:`_merged`) is in the line: a ``[Filtered]`` in one stands for its
+    whole span.  In linear time, one walk over both."""
+    found: list[tuple[int, int]] = []
+    shift = 0  # how much longer the rendered line is up to `spans[k]`
+    k = 0
+
+    def at(offset: int, end: bool) -> int:
+        nonlocal shift, k
+        while k < len(spans) and offset > spans[k][0] + shift:
+            first, last = spans[k]
+            if offset < first + shift + len(_FILTERED):
+                return last if end else first
+            shift += len(_FILTERED) - (last - first)
+            k += 1
+        return offset - shift
+
+    for start, end in ranges:
+        found.append((at(start, False), at(end, True)))
+    return found
+
+
+def _clear_of(first: int, last: int, urls: list[tuple[int, int]], at: int = 0) -> int:
+    """Where a span of a line from *first* to *last* has to end so that it
+    holds nothing of *urls* (:func:`_urls`, spans of the line, from the
+    one at *at*, the first that may end after *first*): *last*, or where
+    the first it would reach starts; -1 when it starts inside one -- an
+    empty span, which writes a ``[Filtered]`` at *first*, too."""
+    while at < len(urls) and urls[at][1] <= first:
+        at += 1
+    if at < len(urls) and urls[at][0] < max(last, first + 1):
+        return urls[at][0] if urls[at][0] > first else -1
+    return last
+
+
+def _glued_spans(
+    line: str, urls: list[tuple[int, int]]
+) -> tuple[list[tuple[int, int]], list[str]]:
     """What the line scrub filters in *line* besides :func:`_line_spans`
     (#3088), as spans and open quotes: the value of a secret-named
     ``name=`` glued to a quote, an ``...``, an escaped ``\\n`` or a
@@ -846,6 +928,11 @@ def _glued_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
     end, wherever it is -- inside a value filtered up to a `` name=`` too
     (``password=x secret: key=...``).
 
+    No value holds anything of *urls* (:func:`_urls`, spans of *line*): one
+    that would ends where the first starts, and one that would start inside
+    one is not filtered.  The credentials of a URL are redacted after the
+    scrub, and would not be, the URL cut (#3088).
+
     In linear time: the names that start in one run of name characters end
     at the same ``=``, which is found once; the first is checked whole, and
     of each after it (after a non-ASCII letter of it) only what the first
@@ -853,6 +940,9 @@ def _glued_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
     part, when short enough to be one of :data:`_DENYLIST`."""
     spans: list[tuple[int, int]] = []
     quotes: list[str] = []
+    at = 0  # the first of `urls` that may end after a value from here on
+    following: re.Match[str] | None = None
+    searched = -1  # where `following` was searched from
     pos = 0
     run_end = -1
     for match in _GLUED_NAME.finditer(line):
@@ -875,17 +965,33 @@ def _glued_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
             secret = len(parts) > 1 and _name_is_secret(parts[0])
         if not secret:
             continue
-        following = _NEXT_ASSIGN.search(line, run_end + 1)
-        pos = len(line) if following is None else following.start()
+        if searched < 0 or (following is not None and following.start() < run_end + 1):
+            # The first `` name=`` from a position is the one from any before
+            # it, unless before it: searched again only then, in linear time
+            # though a value cut before a URL leaves the rest to be read.
+            following = _NEXT_ASSIGN.search(line, run_end + 1)
+            searched = run_end + 1
+        end = len(line) if following is None else following.start()
+        while at < len(urls) and urls[at][1] <= run_end + 1:
+            at += 1
+        clear = _clear_of(run_end + 1, end, urls, at)
+        if clear < 0:
+            continue  # starts inside a URL
+        if clear < end:
+            while clear > run_end + 1 and line[clear - 1] in " \t":
+                clear -= 1  # the blanks before the URL kept
+        pos = clear
         spans.append((run_end + 1, pos))
-        if following is None:
+        if following is None and clear == end:
             quote = _open_quote(line, run_end + 1, pos, rest=True)
             if quote:
                 quotes.append(quote)
     found = _log_name_span(line)
     if found is not None:
-        spans.append((found[0], len(line)))
-        if found[1]:
+        clear = _clear_of(found[0], len(line), urls)
+        if clear >= 0:
+            spans.append((found[0], clear))
+        if found[1] and clear == len(line):
             quotes.append(found[1])
     return spans, quotes
 
@@ -909,35 +1015,41 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     out.  Not when *continued* is false: for a text scrubbed again after,
     whose scrub is then the same as before #3105 (:func:`~autoware_carla_scenario.crash_report._scrub_string`).
 
-    Each line filters what the scrub before #3088 does (:func:`_line_spans`)
-    and what :func:`_glued_spans` does, together: never less than before
-    #3088.  Which lines are left out, and where the line a value closes on
-    is read from, the scrub before #3088 decides alone, from its own open
-    quotes; a value only the new pass leaves open filters more, never
-    moves those: the lines it goes on over are left out too, and its
-    closing line is filtered up to its quote, the whole line read as
-    before.
-    Unless *last* is false, for a text another scrub reads after: then it
-    filters what it did before #3088 alone, so that the later scrub, which
-    does both, reads what it read before and filters no less.  Each chain
-    of scrubs runs all but its last step so (``last=False``):
+    Two passes, never less than the first alone (#3088;
+    ``docs/crash_reports.md``, "Two line passes"):
 
-    - a ``repr()`` left unclosed (:func:`~autoware_carla_scenario.crash_report._scrub_string`):
-      read back as if closed, then scrubbed as one that cannot be read back;
-    - a ``repr()`` that cannot be read back, without a line break
-      (:func:`~autoware_carla_scenario.crash_report._scrub_unread_literal`):
-      as it is, then with its escapes read;
-    - an event's ``extra["sys.argv"]`` strings
-      (:func:`~autoware_carla_scenario.crash_report._scrub_event`): as the
-      extra data, then each as an argument, then as the log again;
-    - an event's ``extra["message"]``: as the extra data, then as the log;
-    - an event's ``request`` headers, cookies and data, every string nested
-      in them: as the request, then as each part.
+    =====================  ==========================  =====================
+    Pass                   Filters on a line           Decides
+    =====================  ==========================  =====================
+    :func:`_line_spans`    as before #3088             which lines are left
+                                                       out, where a closing
+                                                       line is read from
+    :func:`_glued_spans`   more (glued names, inner    nothing: what only it
+                           ``name: ``)                 leaves open filters
+                                                       more lines
+    =====================  ==========================  =====================
 
-    Every other text is scrubbed once, with *last* true.  The run's
-    overrides, command line and ``repro.sh`` command in the contexts went
-    through :func:`_scrub_argument` before, which is as before #3088: the
-    one scrub after it reads what it read before."""
+    The second filters nothing of a URL in what the first sends
+    (:func:`_urls`), whose credentials are redacted after.
+
+    *last* false runs the first alone, for a text another scrub reads
+    after, so that the later scrub reads what it read before.  The chains,
+    each with ``last=False`` on all but its last step:
+
+    =================================  =====================================
+    Text                               Steps
+    =================================  =====================================
+    an unclosed ``repr()``             read back as if closed, then as one
+                                       that cannot be read back
+    an unread ``repr()`` on one line   as it is, then its escapes read
+    ``extra["sys.argv"]``              extra data, argument, log
+    ``extra["message"]``               extra data, log
+    ``request`` parts, nested too      the request, then each part
+    =================================  =====================================
+
+    Every other text is scrubbed once, with *last* true; the run's
+    overrides and ``repro.sh`` command went through :func:`_scrub_argument`
+    before, which is as before #3088."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
         left_out = []
@@ -965,10 +1077,10 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
                     to = max(to, (line_at, closing + 1 - starts[line_at]))
         return to
 
-    kept: list[str] = []
+    # The scrub before #3088 decides alone which lines are left out and
+    # where each line is read from: the line, from where, and its spans.
+    read: list[tuple[int, int, str, list[tuple[int, int]]]] = []
     skip = (-1, 0)
-    # Where a value the new pass alone leaves open goes on to (#3088).
-    glued_to = (-1, 0)
     for index, line in enumerate(lines):
         if index < skip[0]:
             continue  # inside a value that goes on
@@ -979,23 +1091,51 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
             if _CLOSERS.fullmatch(line):
                 skip = followed.get(index, skip)
                 continue
-        # The scrub before #3088 decides alone which lines are left out and
-        # where each line is read from; the new pass only filters more: of
-        # the lines it reads, and the lines a value it alone leaves open
-        # goes on over, whole, up to that value's closing quote (#3088).
         spans, quotes = _line_spans(line)
-        more, more_quotes = _glued_spans(line) if last else ([], [])
+        skip = continued_to(quotes, index, followed.get(index, (index, 0)))
+        read.append((index, cut, line, _merged(spans)))
+    kept = [_render(line, spans) if spans else line for _, _, line, spans in read]
+    if not last:
+        return "\n".join(kept)
+    # The new pass only filters more: of the lines read, and the lines a
+    # value it alone leaves open goes on over, whole, up to that value's
+    # closing quote; never anything of a URL in what the scrub before #3088
+    # sends, whose credentials are redacted after (#3088).
+    before = "\n".join(kept)
+    urls = _urls(before) if "://" in before else []
+    at = 0  # the first of `urls` that may reach this line or one after
+    start = 0  # where the line starts in `before`
+    glued_to = (-1, 0)  # where a value the new pass alone leaves open goes
+    sent: list[str | None] = list(kept)
+    for row, (index, cut, line, spans) in enumerate(read):
+        end = start + len(kept[row])
+        while at < len(urls) and urls[at][1] <= start:
+            at += 1
+        # The URLs of the line, in it; from its line break before.
+        reach = at
+        while reach < len(urls) and urls[reach][0] <= end:
+            reach += 1
+        inline = _in_line(
+            [
+                (max(first - start, 0), min(last - start, end - start))
+                for first, last in urls[at:reach]
+            ],
+            spans,
+        )
+        # Whether the line, or a line break by it, holds anything of one.
+        touches = reach > at or (at > 0 and urls[at - 1][1] >= start)
+        more, more_quotes = _glued_spans(line, inline)
         inside = index < glued_to[0]
         if index == glued_to[0] and glued_to[1] > cut:
-            more.append((0, glued_to[1] - cut))
-        skip = continued_to(quotes, index, followed.get(index, (index, 0)))
+            if _clear_of(0, glued_to[1] - cut, inline) == glued_to[1] - cut:
+                more.append((0, glued_to[1] - cut))
         glued_to = continued_to(more_quotes, index, glued_to)
-        if inside:
-            continue
-        if spans or more:
-            line = _render(line, spans + more)
-        kept.append(line)
-    return "\n".join(kept)
+        if inside and not touches:
+            sent[row] = None
+        elif more:
+            sent[row] = _render(line, spans + more)
+        start = end + 1
+    return "\n".join(line for line in sent if line is not None)
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,
