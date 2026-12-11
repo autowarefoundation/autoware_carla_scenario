@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 import typesafe_carla.carla as carla
 import pytest
+import yaml
 
 from autoware_carla_scenario import (
     BaseCondition,
@@ -934,11 +935,40 @@ class TestConstraintsFromText:
 
     def test_a_repeated_key_is_refused(self) -> None:
         """#3344: not read as its last value, as the document refuses it."""
-        import yaml
-
         with pytest.raises(yaml.YAMLError, match="duplicate key 'value'"):
             background_traffic.constraints_from_text(
                 "[{type: has_adjacent, value: left, value: right}]"
+            )
+
+    @pytest.mark.parametrize(
+        ("word", "flag"), [("yes", True), ("on", True), ("no", False), ("off", False)]
+    )
+    def test_a_bool_field_takes_yes_no_on_off(self, word: str, flag: bool) -> None:
+        """#3344: as a document's bool field does, at any depth -- the text's
+        YAML 1.2 booleans keep the word as text."""
+        leaf = {"type": "has_adjacent", "value": "left", "include_forks": flag}
+        text = f"[{{type: has_adjacent, value: left, include_forks: {word}}}]"
+        assert background_traffic.constraints_from_text(text) == [leaf]
+        text = (
+            "- type: not\n  constraint:\n    type: has_adjacent\n"
+            f"    value: left\n    include_forks: {word}\n"
+        )
+        assert background_traffic.constraints_from_text(text) == [
+            {"type": "not", "constraint": leaf}
+        ]
+
+    def test_a_word_in_a_bool_field_that_spells_neither_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="include_forks must be true or false"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: left, include_forks: maybe}]"
+            )
+
+    def test_a_word_in_a_text_field_stays_text(self) -> None:
+        """Only the spec's bool fields are read as bools: has_adjacent's side
+        is no flag, so its ``on`` is refused as a side, not read as True."""
+        with pytest.raises(ValueError, match="'on'"):
+            background_traffic.constraints_from_text(
+                "[{type: has_adjacent, value: on}]"
             )
 
     @pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])

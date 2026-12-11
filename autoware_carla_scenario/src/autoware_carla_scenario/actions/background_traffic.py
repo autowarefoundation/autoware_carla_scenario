@@ -96,10 +96,13 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
     (:func:`~autoware_carla_scenario.authoring.persistence.load_yaml`): YAML
     1.2's numbers, so ``0123`` is lanelet 123 and ``1e1`` is 10.0, and a key
     given twice in a mapping is refused rather than keeping its last value
-    (#3344).
+    (#3344).  Only ``true`` / ``false`` are YAML booleans there, and a
+    constraint's ``bool`` field takes ``yes`` / ``no`` / ``on`` / ``off`` as
+    the document's own ``bool`` fields do (:func:`_read_bool_fields`).
 
     Raises:
-        yaml.YAMLError: If *text* is not YAML, or repeats a key.
+        yaml.YAMLError: If *text* is not YAML, repeats a key, or holds a
+            value that cannot be built (an impossible date among them).
         ValueError: If it is blank, or holds no list of constraints.
     """
     # Imported when called, as yaml was: the authoring package (the editor's
@@ -111,11 +114,51 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
         loaded = [loaded]
     if not isinstance(loaded, list) or not loaded:
         raise ValueError(f"expected a list of lanelet constraints, got {text!r}")
+    for item in loaded:
+        _read_bool_fields(item)
     # Parsed before dict() is asked to read an item: "- is_junction" or "- 5"
     # is refused as no constraint (a ValueError), not as a sequence dict()
     # cannot read (#2191).
     parse_constraints(loaded)
     return [dict(item) for item in loaded]
+
+
+def _read_bool_fields(item: Any) -> None:
+    """Read, in place, each ``bool`` field of the constraint mapping *item*
+    and of the constraints it holds (a ``not``'s ``constraint``, an
+    ``and``'s or an ``or``'s ``constraints``), as a document's ``bool``
+    field is read
+    (:func:`~autoware_carla_scenario.authoring.registry.read_bool`).
+
+    The text is read with YAML 1.2's booleans, so a ``yes`` / ``no`` /
+    ``on`` / ``off`` stays a word, which the sweeper refuses for a flag
+    (#3344); a structured constraint's params read it as a bool
+    (``ConstraintNode.to_sweep_dict``).  Only the fields the constraint's
+    spec marks ``bool`` are read; a word that spells neither, an unknown
+    type and an unknown key are left as written for the sweeper to refuse.
+    """
+    if isinstance(item, list):
+        for child in item:
+            _read_bool_fields(child)
+        return
+    if not isinstance(item, dict):
+        return
+    from ..authoring.registry import (  # noqa: PLC0415
+        get_constraint_spec,
+        read_bool,
+    )
+
+    spec = (
+        get_constraint_spec(item["type"]) if isinstance(item.get("type"), str) else None
+    )
+    for field in spec.fields if spec is not None else ():
+        if field.kind == "bool" and field.name in item:
+            flag = read_bool(item[field.name])
+            if flag is not None:
+                item[field.name] = flag
+    for key in ("constraint", "constraints"):
+        if key in item:
+            _read_bool_fields(item[key])
 
 
 def parse_constraints(constraints: Any, key: str = "constraints") -> list[Any]:

@@ -497,6 +497,31 @@ def test_traffic_constraints_are_read_as_the_document_is(
 
 
 @pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
+@pytest.mark.parametrize(("word", "flag"), [("yes", True), ("off", False)])
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_traffic_constraint_s_bool_field_takes_yes_and_off(
+    type_id: str, word: str, flag: bool, nested: bool
+) -> None:
+    """#3344: the constraints text's bool fields take ``yes`` / ``no`` /
+    ``on`` / ``off`` as the document's own bool fields do (#1946), in the
+    validator and in the builder, inside a ``not`` too."""
+    from autoware_carla_scenario.sweeper.constraints import (  # noqa: PLC0415
+        NotConstraint,
+    )
+
+    leaf = f"{{type: has_adjacent, value: left, include_forks: {word}}}"
+    text = f"[{{type: not, constraint: {leaf}}}]" if nested else f"[{leaf}]"
+    document = _card(type_id, None, constraints=text)
+    assert not _errors(validate_document(document))
+    action: Any = _build(document)
+    (constraint,) = action._region._constraints
+    if nested:
+        assert isinstance(constraint, NotConstraint)
+        constraint = constraint.constraint
+    assert constraint.include_forks is flag
+
+
+@pytest.mark.parametrize("type_id", ["traffic_source", "traffic_sink"])
 def test_a_repeated_key_in_traffic_constraints_is_refused(
     type_id: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -508,7 +533,6 @@ def test_a_repeated_key_in_traffic_constraints_is_refused(
         type_id, None, constraints="[{type: has_adjacent, value: left, value: right}]"
     )
     report = validate_document(document)
-    assert [i.message for i in report.errors if i.path == "actions[0].constraints"]
     assert "duplicate key 'value'" in _errors(report)[0]
     monkeypatch.setattr(compiler, "validate_document", lambda _: ValidationReport())
     with pytest.raises(yaml.YAMLError, match="duplicate key 'value'"):

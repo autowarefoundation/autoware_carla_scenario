@@ -1277,7 +1277,11 @@ does not fit: `!!bool maybe`, `!!int ''`, a bare `!!float`, `!!timestamp foo`)
 is refused too: the route search reports it inline, and the draft list skips
 the file with a warning. The list also skips, with a warning, a draft whose
 document the models refuse (a typo'd key such as `timeout_secs:`). Opening or deleting such a draft answers "not found" while
-its file stays; fix it by hand.
+its file stays; fix it by hand. A Traffic Source's or Sink's constraints text
+is read the way the document is: a leading zero is still decimal (`0123` is
+lanelet 123), `1e1` is 10.0, a repeated key is refused, and a constraint's
+`bool` field (such as `has_adjacent`'s `include_forks`) takes `yes` / `no` /
+`on` / `off` as a `bool` field of the document does.
 
 **Export Wheelhouse** produces a `.zip` **the browser downloads**, holding every
 wheel the scenario needs:
