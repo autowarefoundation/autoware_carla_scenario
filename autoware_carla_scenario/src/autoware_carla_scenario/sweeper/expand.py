@@ -42,10 +42,12 @@ as it picks the settings.
 ``scenario-expand`` lists them.
 
 A config without a sweep is already concrete and expands to itself (one empty
-override list). Its ``controls`` are still checked, as a sweep's are
-(:func:`scenario_controls`). The Hydra sweeper (``hydra/sweeper=lanelet_constraint``) runs
-these in one process; ``scenario-expand`` hands them to a caller that runs them
-elsewhere -- e.g. a test suite fanning them out over a cluster.
+override list): a ``sweep.case_index`` of 0 keeps that case, and one past it
+is refused, as a logical sweep's is. Its ``controls`` are still checked, as a
+sweep's are (:func:`scenario_controls`). The Hydra sweeper
+(``hydra/sweeper=lanelet_constraint``) runs these in one process;
+``scenario-expand`` hands them to a caller that runs them elsewhere -- e.g. a
+test suite fanning them out over a cluster.
 """
 
 from __future__ import annotations
@@ -343,14 +345,24 @@ def expand_sweep(
         )
     if grid.tags and base_cases:
         base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
-    if index is not None:
-        if not 0 <= index < len(base_cases):
-            raise ValueError(
-                f"sweep.case_index {index} is out of range: the sweep expands "
-                f"to {len(base_cases)} case(s)"
-            )
-        base_cases = [base_cases[index]]
+    base_cases = _keep_case(base_cases, index)
     return [[*case, *arguments] for case in base_cases]
+
+
+def _keep_case(cases: list[list[str]], index: int | None) -> list[list[str]]:
+    """*cases*, or only the one at ``sweep.case_index`` *index* when it is set.
+
+    Raises:
+        ValueError: If *index* is past *cases*.
+    """
+    if index is None:
+        return cases
+    if not 0 <= index < len(cases):
+        raise ValueError(
+            f"sweep.case_index {index} is out of range: the sweep expands "
+            f"to {len(cases)} case(s)"
+        )
+    return [cases[index]]
 
 
 def _with_defaults(
@@ -1974,8 +1986,9 @@ def expand_config(
             not it has a sweep -- as ``scenario-check`` refuses them
             (:func:`scenario_controls`).
         ValueError: When the sweep itself is invalid -- not a mapping
-            (:func:`sweep_section`), a ``case_index`` out
-            of range, a route search beside constraints, more than one
+            (:func:`sweep_section`), a ``case_index`` that is not a whole
+            number >= 0 or is out of range (a concrete config has one
+            case), a route search beside constraints, more than one
             constraint key, an empty constraints section, or a constraint or
             binding the parsers refuse (:func:`expand_sweep`) -- or when the
             run's ``seed``, or ``sweep.odd_sample``'s ``seed`` or ``count``,
@@ -2000,7 +2013,10 @@ def expand_config(
     # shape, not an empty sweep (#2134).
     lanelet_constraints = check_constraint_keys(sweep)[0]
     if not (sweep.get("constraints") or sweep.get("route") or sweep.get("odd_sample")):
-        return [list(arguments)]  # already concrete
+        # Already concrete: its one case.  A ``case_index`` is still checked
+        # and applied, as a logical sweep's is, rather than ignored (#3438):
+        # 0 keeps that case, 1 or more is past it.
+        return _keep_case([list(arguments)], _case_index(sweep.get("case_index")))
 
     odd = OmegaConf.select(cfg, "odd")
     # Before any map is read, as the constraint keys are.
