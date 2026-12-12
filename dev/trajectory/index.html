@@ -3079,7 +3079,14 @@ on it, a re-route, needs <code>overrides=True</code>.</p>
 logged when reached -- when it was due (its time; the moment its condition
 first held) against when the entity arrived -- as a <code>waypoint_arrival</code>
 record of the <a href="../trajectory_log/">trajectory log</a>, so a run can be scored on
-its timing.</p>
+its timing. A waypoint before the point the run starts from
+(<code>initial_distance_offset</code>, or where a <code>driver</code> run finds its entity) is
+passed already, not reached, and no arrival is logged for it -- on a
+closed path not on a later lap either, as a run logs each waypoint once at
+most. In <code>follow</code> and <code>position</code> modes one at the offset itself is the
+run's first: a time there is due when the run starts on a relative <code>time_reference</code> (the trajectory's clock starts at the
+offset), and a condition there is logged against the moment it first
+holds -- the run's first tick if it holds already.</p>
 <p><strong>Keeping to the recorded lanes.</strong> A vehicle's written-out waypoints are not
 routed one by one onto the nearest lane: the whole track between them is
 sampled every 2 m and matched to the lanes it runs along -- road lanelets
@@ -4031,7 +4038,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 15:12:22 UTC"><span class="timeago" datetime="2026-12-12T15:12:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 15:12:22 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 23:11:35 UTC"><span class="timeago" datetime="2026-12-12T23:11:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 23:11:35 UTC">2026-12-12</span>
   </span>
 
     
