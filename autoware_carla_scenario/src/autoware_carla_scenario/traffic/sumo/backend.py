@@ -1042,9 +1042,24 @@ class SumoTrafficBackend(TrafficBackend):
         if arriving is None:
             return False
         actor, entity = arriving
-        # Released as it came up: published until resume() (_join).
-        drives = self._drives_on_arrival(actor, entity)
-        return not drives or id(entity) in self._released
+        return self._publishes_on_join(
+            entity, published=int(actor.id) in self._published_ids
+        )
+
+    def _publishes_outright(self, entity: Any, *, published: bool) -> bool:
+        """Whether :meth:`_join` publishes a vehicle that came up for
+        *entity* for good: *published* (driven elsewhere), not the
+        scenario's, or one the TrafficManager drives."""
+        return published or entity is None or self._tm_drives_scenario
+
+    def _publishes_on_join(self, entity: Any, *, published: bool) -> bool:
+        """Whether :meth:`_join` has CARLA's side drive a vehicle that came
+        up for *entity*: published outright, or released -- published until
+        resume() hands it to SUMO."""
+        return (
+            self._publishes_outright(entity, published=published)
+            or id(entity) in self._released
+        )
 
     @property
     def _follows_visibility(self) -> bool:
@@ -1386,9 +1401,9 @@ class SumoTrafficBackend(TrafficBackend):
         TrafficManager drives.  A released entity's is published for now,
         and driven by SUMO when resume() says so."""
         tc = self._traci
-        if published or entity is None or self._tm_drives_scenario:
+        if self._publishes_outright(entity, published=published):
             self._publish(sumo_id, actor)
-        elif id(entity) in self._released:
+        elif self._publishes_on_join(entity, published=published):  # released
             modes = self._hand_over(sumo_id, actor)
             if modes is None:
                 modes = (_SPEED_MODE_DEFAULT, _LANE_CHANGE_MODE_DEFAULT)

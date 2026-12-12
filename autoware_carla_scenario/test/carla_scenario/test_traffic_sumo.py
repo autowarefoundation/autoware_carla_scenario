@@ -3492,7 +3492,6 @@ def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
     world.id = 31  # type: ignore[attr-defined]
     (npc_id,) = backend._driven
-    npc_entity = backend._driven[npc_id]
     hidden = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
     hidden.transform.location.z = -500.0
     entity = _Entity(hidden, "late")
@@ -3510,21 +3509,56 @@ def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
         assert late_id not in backend._max_speeds
         assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
 
-        backend.set_desired_speed(npc_entity, world, 60.0)
         backend.set_desired_speed(entity, world, 60.0)
         forget_visibility()
-        # Both speed up alike, short of the junction (one held to the fog
-        # would stay at about 9 m/s).
-        for i in range(90):
+        # Past the fog speed (about 9 m/s) it was held to, short of the
+        # junction it brakes for.
+        for i in range(80):
             backend.tick(world, (2 + i) * 0.05)
         assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
-        assert tc.vehicle.getSpeed(npc_id) > 11.0
-        assert tc.vehicle.getSpeed(late_id) == pytest.approx(
-            tc.vehicle.getSpeed(npc_id), abs=0.3
-        )
+        assert tc.vehicle.getSpeed(late_id) > 10.0
     finally:
         backend.close()
         forget_visibility()
+
+
+@needs_sumo
+@pytest.mark.parametrize("published", [False, True])
+def test_a_vehicle_that_comes_up_draws_the_parameters_only_if_sumo_drives_it(
+    crossroads: Path, tmp_path: Path, published: bool
+) -> None:
+    """A parked NPC that joins SUMO mid-run draws the run's parameters as it
+    departs when SUMO is to drive it, as the NPC there from the start does;
+    one to be published, CARLA's side drives, keeps its own (#3416)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, vehicles=VehicleParameters(min_gap_m=Spread(4.0))
+    )
+    hidden = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
+    hidden.transform.location.z = -500.0
+    entity = _Entity(hidden, "late")
+    tc = backend._traci
+    try:
+        backend.adopt(entity)
+        backend._parked[hidden.id] = (hidden, entity)
+        if published:
+            backend._published_ids.add(int(hidden.id))
+        backend.tick(world, 0.0)
+        hidden.transform = _carla_transform(-60.0, 5.25, 0.0)
+        backend.tick(world, 0.05)
+        if published:
+            (late_id,) = (
+                i for i, actor in backend._external.items() if actor is hidden
+            )
+            assert late_id not in backend._driven
+        else:
+            late_id = backend._id_of(entity)
+            assert late_id in backend._driven
+        drawn = tc.vehicle.getMinGap(late_id) == pytest.approx(4.0)
+        assert drawn is not published
+    finally:
+        backend.close()
 
 
 @needs_sumo
