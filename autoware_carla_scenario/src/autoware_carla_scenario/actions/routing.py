@@ -398,7 +398,9 @@ class RoutingAction(TrajectoryRun):
             limit there, or *speed* if lower).  With it, a road user
             replayed from a recording waits where it was last seen going.
             A route to a goal is then followed to its end, as a timed one is:
-            the run goes on until the vehicle arrives.
+            the run goes on until the vehicle arrives.  For an externally
+            driven ego nothing is held: its stack stops it, and the run only
+            watches for its arrival.
         initial_speed: ``follow``/``position``, with *acceleration*: the
             speed (m/s) the run's pace ramps from; ``None`` (default) takes
             the speed the entity has when the run starts.
@@ -1054,6 +1056,15 @@ class RoutingAction(TrajectoryRun):
         try:
             poses = route_poses(route, mm.lanelet_map, mm.routing_graph, _PACE_STEP_M)
         except RouteError as error:
+            if self._external:
+                logger.warning(
+                    "%s: '%s' cannot be watched along its route until it "
+                    "arrives, so its run ends now: %s",
+                    self.label,
+                    str(self._entity_name),
+                    error,
+                )
+                return
             unstopped = ""
             if self._stop_at_goal:
                 unstopped = ", nor stopped at its goal"
@@ -1167,8 +1178,8 @@ class RoutingAction(TrajectoryRun):
             self._sent = speed
 
     def _vehicle_gone(self) -> None:
-        """The vehicle a ``driver`` run watches is gone from the world: its
-        run ends."""
+        """End the ``driver`` run, whose vehicle is gone from the world:
+        there is nothing left to watch or pace."""
         logger.warning(
             "%s: '%s' is gone; its route ends here",
             self.label,

@@ -293,12 +293,19 @@ every tick, sets the driver's speed to meet them (`TrafficManager`
     condition on a moving ego seldom holds it; a condition that cannot be
     predicted does. Place waypoints that wait for the ego out of its path.
 
-**An Autoware ego** takes no speed: it is given the route only, and the action
-warns once that its waypoints' times and conditions cannot be met. Its run
-still ends as below (**When it ends**): one with `stop_at_goal`, or a route
-written out, is watched until the ego is within 1 m of the end of the path
-planned through its waypoints -- with no speed and no `finish_at`, as the
-stack stops at its goal itself -- or its actor is gone.
+**An externally driven ego** -- Autoware, a `CarlaDriverEntity` policy, a
+ROS 2 or a HILS ego -- takes no speed: it is given the route only, and the
+action warns once that its waypoints' times and conditions cannot be met. A
+ROS 2 or HILS ego is not even given the goal (its `route_to` does nothing):
+its stack drives where it drives. Its run still ends as below (**When it
+ends**): one with `stop_at_goal`, or a route written out, is watched until
+the ego is within 1 m of the end of the path planned through its waypoints
+-- which a ROS 2 or HILS ego reaches only if its stack happens to drive there
+-- or its actor is gone. Nothing is held: it is sent no speed and no
+`finish_at`, as the stack stops where it stops. A route that cannot be
+planned on the map cannot be watched, and its run ends at once, with a
+warning. The watched run holds the ego's movement, so a later routing action
+on it, a re-route, needs `overrides=True`.
 
 **Arrivals.** In every mode, each waypoint with a time or a condition is
 logged when reached -- when it was due (its time; the moment its condition
