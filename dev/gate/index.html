@@ -3057,7 +3057,12 @@ record:</p>
   replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs
   (result, gate record, coverage file, ...) the earlier sweep left in its job
   directory, so each job is judged on its new run alone, not counted twice
-  (<a href="../usage/#lanelet-constraint-sweeping">Lanelet Constraint Sweeping</a>). A
+  (<a href="../usage/#lanelet-constraint-sweeping">Lanelet Constraint Sweeping</a>). An
+  earlier sweep's numbered job directory the sweep has no job in (a rerun
+  that now expands to fewer jobs) loses its runs' outputs, its marker, the
+  services' logs, Hydra's job log and <code>.hydra/</code> configs, and goes when
+  nothing else is left in it, so its records are not judged as runs of this
+  sweep (#3427). A
   job the rerun planned but never reached (it was killed first) still holds
   the earlier sweep's outputs: each plan entry records when it was planned,
   and a record or result older than that does not count, so the job counts as
@@ -3312,7 +3317,7 @@ whatever its <code>gate_record(result, file_stem)</code> method returns (a
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 14:13:14 UTC"><span class="timeago" datetime="2026-12-10T14:13:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 14:13:14 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 12:48:49 UTC"><span class="timeago" datetime="2026-12-12T12:48:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 12:48:49 UTC">2026-12-12</span>
   </span>
 
     

@@ -4997,6 +4997,22 @@ and is left as it is -- so an earlier run of a case run again there stays
 beside the new one, and <code>scenario-gate</code> and the coverage merge read both.
 (A retry still removes every output its failed attempt left there, but for
 the services' logs.)</p>
+<p>A sweep run again into the same directory that now expands to fewer cases
+(or a new sweep into it) has no case in the earlier sweep's job directories
+past its last: after writing its plan, the sweeper removes from each
+numbered job directory (<code>&lt;sweep&gt;/&lt;n&gt;</code>) that is no case of this sweep -- the
+cases a <code>--resume-from</code> skips are cases of it -- the earlier runs' outputs,
+the case's <code>case_errored.json</code>, the services' logs, Hydra's job log and
+<code>.hydra/</code> configs, and then the directory, so that <code>scenario-gate</code>, the
+coverage merge and the viewer read this sweep's cases alone (#3427). Any
+other file stays, and with it the directory, which the viewer then lists as
+a case without a result. Nothing is removed unless every case of the sweep,
+skipped or run, writes in the job directory named by its own number
+(<code>&lt;sweep&gt;/&lt;n&gt;</code>, the default <code>hydra.sweep.subdir</code>), nor when the directory of
+a case cannot be told. The earlier jobs are removed as soon as the plan is
+written, before any case runs. Two sweeps sharing one <code>hydra.sweep.dir</code> at
+the same time are not supported: each removes the other's jobs beyond its
+own.</p>
 <p>A case given up -- it raised, timed out or crashed on every attempt, or was
 refused -- leaves <code>case_errored.json</code> in its job directory (its overrides,
 last exit code, attempts and why): it wrote no result, so no gate record, and
@@ -8527,7 +8543,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 09:19:27 UTC"><span class="timeago" datetime="2026-12-12T09:19:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 09:19:27 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 12:48:49 UTC"><span class="timeago" datetime="2026-12-12T12:48:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 12:48:49 UTC">2026-12-12</span>
   </span>
 
     
