@@ -4160,12 +4160,17 @@ same action means "every lane outside a junction" on any map:</p>
   none, with a warning.</li>
 <li><strong>Where they go</strong> is a driving lane. Both backends put a vehicle on the lane
   nearest the spot asked for, facing along it (the TrafficManager would turn
-  one put askew onto its lane at once). Under <code>traffic_manager</code>, where that
-  lane runs against the spot's heading (near a two-way road's centre line) the
-  lane beside it running the spot's way is taken instead, or the spot is
-  refused. Both refuse a spot more than 5 m
+  one put askew onto its lane at once). Where that lane runs more than 90
+  degrees from the spot's heading (near a two-way road's centre line) the
+  nearest lane running the spot's way is taken instead (under <code>sumo</code>, one
+  within 5 m), or the spot is refused: a vehicle is never put facing
+  traffic. Both refuse a spot more than 5 m
   (<code>BACKGROUND_MAX_OFFSET_M</code> in <code>traffic/base.py</code>) from any driving lane -- a
-  crosswalk, a footway -- with an info message; the source tries elsewhere.</li>
+  crosswalk, a footway -- with an info message; the source tries elsewhere.
+  Under <code>sumo</code> a spot inside a junction is measured to the junction's own
+  lane, and the vehicle starts at the beginning of the lane that one leads
+  to, beyond the junction, which can be some way from the spot: SUMO starts
+  no vehicle inside a junction.</li>
 <li><strong><code>speed_kmh</code></strong> is the speed they drive at, and they enter at no more.
   Under <code>traffic_manager</code> (and <code>hybrid</code>) it is the vehicle's exact desired
   speed (<code>set_desired_speed</code>): LibCarla uses it as it is, not capped by the
@@ -4558,9 +4563,11 @@ OpenDRIVE the world runs (the file the run installed, or
 plain-XML input and builds it with netconvert. The result is cached under
 <code>$XDG_CACHE_HOME/autoware_carla_scenario/sumo/</code> (<code>~/.cache/autoware_carla_scenario/sumo/</code>
 when <code>XDG_CACHE_HOME</code> is unset), keyed by the OpenDRIVE as roadgen is given it
-(the backend's fixes below applied), the roadgen and SUMO package versions and
+(the backend's fixes below applied), the roadgen and SUMO package versions,
 what the netconvert that builds it says it is (<code>netconvert --version</code>, the one
-in <code>$SUMO_HOME/bin</code> when that is set), so a map is converted once. roadgen writes the network without offset
+in <code>$SUMO_HOME/bin</code> when that is set) and a revision of how the backend builds
+it (a network an older one built, such as a backwards one of a left-hand map,
+is built anew), so a map is converted once. roadgen writes the network without offset
 normalisation, so SUMO's x/y are OpenDRIVE's and CARLA's are the same with y
 mirrored. <code>traffic.options.net_path</code> runs on an existing <code>.net.xml</code> instead.</p>
 <div class="admonition note">
@@ -4568,16 +4575,32 @@ mirrored. <code>traffic.options.net_path</code> runs on an existing <code>.net.x
 <p>CARLA's maps bend the OpenDRIVE schema in a few places roadgen's strict
 parser refuses (<code>&lt;userData&gt;</code> without <code>code</code>, <code>&lt;roadMark&gt;</code> without <code>color</code>,
 objects of type <code>-1</code>, <code>&lt;cornerLocal&gt;</code> without <code>height</code>); the backend
-strips or fills those before converting. A map roadgen still refuses
+strips or fills those before converting. A road both of whose ends meet
+the same junction -- the Nishishinjuku map has eight, spread over five
+of its junctions -- becomes an edge from a node to itself in roadgen's
+network, which netconvert cannot build; the backend splits each in two
+at its middle (the second half <code>&lt;edge&gt;#2</code>, which the edge's connections
+onward and its traffic-light links, with their indices, leave from). A
+short one lies inside the shape netconvert gives its junction, which
+would cut its halves down to stubs joined backwards, so it is folded
+into the junction instead: each way through it becomes one way across
+the junction, along the road (to the nearest lane with a way out where
+the way in's own lane has none), under the light of the way in, or of
+the way out where the way in has no light (the other link is left
+unused, so every other link keeps the index roadgen's trace gives it). A warning names both kinds. A map
+roadgen still refuses
 (Town13's geometry fails its validation), or whose roadgen network
-netconvert fails to build (the Nishishinjuku map's, with roadgen 0.45.0
-and SUMO 1.27.1), is converted by netconvert's own OpenDRIVE import
-instead, with a warning. That network is the kind a <code>net_path</code> gives:
-without roadgen's traces (CARLA's lights are matched to SUMO's by
-position), its safe weights (ambient demand is weighted by
+netconvert still fails to build, is converted by netconvert's own
+OpenDRIVE import instead, with a warning. That network is the kind a
+<code>net_path</code> gives: without roadgen's traces (CARLA's lights are matched
+to SUMO's by position), its safe weights (ambient demand is weighted by
 <code>ambient.fringe_factor</code>) or its options (<code>curve_lateral_acceleration</code>,
 <code>cycle_on_sidewalks</code>). It is cached like any other; when netconvert's own
-import fails too, the error names both failures.</p>
+import fails too, the error names both failures. A map that drives on
+the left (<code>rule="LHT"</code>, as the Nishishinjuku map does) is never imported
+that way: netconvert's import ignores the rule and builds every lane of
+it backwards, so the build fails with a <code>TrafficBackendError</code> saying so
+rather than run traffic the wrong way.</p>
 </div>
 <p><strong>Ownership</strong> follows the seam's rule: the scenario owns what it authored.</p>
 <table>
@@ -5265,7 +5288,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 18:32:16 UTC"><span class="timeago" datetime="2026-12-12T18:32:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 18:32:16 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 19:43:18 UTC"><span class="timeago" datetime="2026-12-12T19:43:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 19:43:18 UTC">2026-12-12</span>
   </span>
 
     
