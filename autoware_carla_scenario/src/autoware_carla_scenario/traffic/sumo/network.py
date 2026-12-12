@@ -234,16 +234,21 @@ def build_network(
             roadgen traces every ride a light controls to that light.
 
     A map roadgen refuses -- one whose geometry fails its validation, as
-    CARLA's Town13 does -- is converted by netconvert's own OpenDRIVE import
-    instead, with a warning: the network a ``net_path`` would give, without
-    roadgen's traces (the ``sumo`` backend then matches CARLA's lights to
-    SUMO's by position) and without *curve_lateral_acceleration* and
-    *cycle_on_sidewalks*.
+    CARLA's Town13 does -- or whose roadgen network netconvert fails to build
+    -- as the Nishishinjuku map's, with roadgen 0.45.0 (#3445) -- is converted
+    by netconvert's own OpenDRIVE import instead, with a warning: the network
+    a ``net_path`` would give, without roadgen's traces (the ``sumo`` backend
+    then matches CARLA's lights to SUMO's by position) or safe weights, and
+    without *curve_lateral_acceleration* and *cycle_on_sidewalks*.  It is
+    cached under the same key: which path builds a map depends on nothing
+    the key does not hold.  A netconvert that does not finish, or cannot be
+    run, is no reason to fall back, and fails the build.
 
     Raises:
         TrafficBackendUnavailable: roadgen or SUMO is not installed.
-        TrafficBackendError: Neither roadgen nor netconvert could convert the
-            map, or netconvert failed on roadgen's network.
+        TrafficBackendError: Neither roadgen's network nor netconvert's own
+            import could be built (the message names both failures), or
+            netconvert did not finish or could not be run.
     """
     try:
         import roadgen  # noqa: PLC0415
@@ -281,6 +286,7 @@ def build_network(
         netconvert = _binary("netconvert")
         prefix = ""
         refused = ""
+        neither = ""
         try:
             road_map = roadgen.read_opendrive(str(xodr))
             prefix = road_map.export_sumo(
@@ -293,16 +299,46 @@ def build_network(
             for warning in road_map.sumo_warnings():
                 logger.debug("roadgen: %s", warning)
         except Exception as exc:  # roadgen raises ValueError, among others
-            refused = _first_line(exc)
+            refused = f"roadgen could not convert the map ({_first_line(exc)})"
+            neither = "neither could netconvert"
+        if not refused:
+            try:
+                _run_netconvert(
+                    netconvert,
+                    [
+                        "-c",
+                        f"{prefix}.netccfg",
+                        *(["--crossings.guess"] if pedestrian_crossings else []),
+                    ],
+                    tmp,
+                    f"{prefix}.net.xml",
+                    "netconvert failed",
+                )
+            except _NetconvertFailed as exc:
+                # roadgen converted the map, but netconvert cannot build what
+                # it wrote -- on the Nishishinjuku map, roadgen 0.45.0's
+                # sidewalk edges of self-looped roads (#3445).
+                refused = (
+                    "netconvert could not build roadgen's network "
+                    f"({exc.returncode}: {_first_error(exc.stderr)})"
+                )
+                neither = "neither could its own OpenDRIVE import"
         if refused:
             # roadgen refuses a map it cannot vouch for -- Town13's junctions
             # join lanes up to 0.8 m apart -- where netconvert's own OpenDRIVE
             # import builds one: the network a `net_path` gives, without
-            # roadgen's traces (CARLA's lights are then matched by position)
-            # or its options.
+            # roadgen's traces (CARLA's lights are then matched by position),
+            # its safe weights or its options.  Nothing roadgen wrote is kept:
+            # its traces and weights name edges this network does not have.
+            for path in tmp.iterdir():
+                if path != xodr:
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
             logger.warning(
-                "roadgen could not convert the map (%s); building the SUMO "
-                "network with netconvert's own OpenDRIVE import instead%s",
+                "%s; building the SUMO network with netconvert's own OpenDRIVE "
+                "import instead, without roadgen's traces or safe weights%s",
                 refused,
                 _unapplied(curve_lateral_acceleration, cycle_on_sidewalks),
             )
@@ -318,29 +354,16 @@ def build_network(
                 ],
                 tmp,
                 network.net_file.name,
-                f"roadgen could not convert the map ({refused}), "
-                "and neither could netconvert",
+                f"{refused}, and {neither}",
             )
-        else:
-            _run_netconvert(
-                netconvert,
-                [
-                    "-c",
-                    f"{prefix}.netccfg",
-                    *(["--crossings.guess"] if pedestrian_crossings else []),
-                ],
-                tmp,
-                f"{prefix}.net.xml",
-                "netconvert failed",
-            )
-            if prefix != "network":
-                # roadgen names what it writes after the map, which may itself
-                # be `map`; the OpenDRIVE and its read trace are this
-                # function's own.
-                own = {xodr.name, f"{xodr.name}.trace.json"}
-                for path in tmp.glob(f"{prefix}.*"):
-                    if path.name not in own:
-                        path.rename(tmp / path.name.replace(prefix, "network", 1))
+        elif prefix != "network":
+            # roadgen names what it writes after the map, which may itself
+            # be `map`; the OpenDRIVE and its read trace are this
+            # function's own.
+            own = {xodr.name, f"{xodr.name}.trace.json"}
+            for path in tmp.glob(f"{prefix}.*"):
+                if path.name not in own:
+                    path.rename(tmp / path.name.replace(prefix, "network", 1))
         # Replaces an entry that lost its network (#3374).
         publish_entry(tmp, target, network.net_file.name)
     finally:
@@ -370,6 +393,16 @@ def _first_line(exc: Exception) -> str:
     return str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
 
 
+def _first_error(stderr: str) -> str:
+    """netconvert's first ``Error:`` line of *stderr* (its last line when it
+    has none): it repeats one error per edge, and warns before it."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith("Error:"):
+            return line
+    return lines[-1] if lines else "no output"
+
+
 def _unapplied(
     curve_lateral_acceleration: float | None, cycle_on_sidewalks: bool
 ) -> str:
@@ -383,14 +416,23 @@ def _unapplied(
     return f" ({', '.join(lost)}: roadgen's, not applied)" if lost else ""
 
 
+class _NetconvertFailed(TrafficBackendError):
+    """netconvert ran and failed: it exited with an error, or wrote nothing."""
+
+    def __init__(self, message: str, returncode: int, stderr: str) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+        self.stderr = stderr
+
+
 def _run_netconvert(
     netconvert: str, args: list[str], cwd: Path, output: str, failure: str
 ) -> None:
     """Run *netconvert* with *args* in *cwd*, which must write *output* there.
 
     Raises:
-        TrafficBackendError: It did not finish, could not be run, or failed;
-            a failure says *failure* first.
+        TrafficBackendError: It did not finish or could not be run.
+        _NetconvertFailed: It failed; the message says *failure* first.
     """
     timeout = _NETCONVERT_TIMEOUT_S
     try:
@@ -414,8 +456,10 @@ def _run_netconvert(
             f"Could not run SUMO's netconvert ({netconvert}): {exc}"
         ) from exc
     if proc.returncode != 0 or not (cwd / output).is_file():
-        raise TrafficBackendError(
-            f"{failure} ({proc.returncode}): {proc.stderr.strip()[-2000:]}"
+        raise _NetconvertFailed(
+            f"{failure} ({proc.returncode}): {proc.stderr.strip()[-2000:]}",
+            proc.returncode,
+            proc.stderr,
         )
 
 
