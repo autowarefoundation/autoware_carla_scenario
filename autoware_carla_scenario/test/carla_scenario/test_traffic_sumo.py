@@ -2486,6 +2486,77 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert "247.fwd" in [e.getID() for e in net.getEdge("245.fwd").getOutgoing()]
 
 
+@pytest.mark.slow
+@needs_sumo
+def test_each_nishishinjuku_link_follows_the_light_of_its_own_movement(
+    tmp_path: Path,
+) -> None:
+    """#3450: roadgen traces each of the map's lights, which stand on the
+    junctions' connecting roads, to every link leaving its lane, and the last
+    light in actor order won.  Lights standing where CARLA has them (their
+    stop and exit points, read off mini-carla) now each switch their own."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+    from autoware_carla_scenario.traffic.sumo.network import build_network
+
+    xodr = Path(__file__).parents[3] / "data" / "nishishinjuku_carla.xodr"
+    network = build_network(xodr.read_text(encoding="utf-8"), tmp_path / "cache")
+    net = sumolib.net.readNet(str(network.net_file))
+
+    def controlled(tls: str) -> list[list[tuple[str, str, str]]]:
+        links: dict[int, list[tuple[str, str, str]]] = {}
+        for in_lane, out_lane, index in net.getTLS(tls).getConnections():
+            links.setdefault(index, []).append((in_lane.getID(), out_lane.getID(), ""))
+        return [links.get(i, []) for i in range(max(links) + 1)]
+
+    def light(
+        opendrive_id: str, stop: tuple[float, float], out: tuple[float, float]
+    ) -> SimpleNamespace:
+        exit_point = _Waypoint(*out, in_junction=False)
+        middle = _Waypoint(*stop, in_junction=True, ahead=[exit_point])
+        start = _Waypoint(*stop, in_junction=True, ahead=[middle])
+        return SimpleNamespace(
+            get_opendrive_id=lambda: opendrive_id,
+            get_affected_lane_waypoints=lambda: [start],
+        )
+
+    # Junction 1010: from road 85 onto road 66 (light 58) and 67 (210);
+    # junction 1029: from road 256 onto 249 (265) and 248 (266, 268 a lane on).
+    stop_1010, stop_1029 = (-122.88, -227.76), (252.37, -347.01)
+    lights = {
+        "58": light("58", stop_1010, (-132.27, -278.88)),
+        "210": light("210", stop_1010, (-129.47, -279.30)),
+        "265": light("265", stop_1029, (281.79, -325.18)),
+        "266": light("266", stop_1029, (281.67, -328.36)),
+        "268": light("268", stop_1029, (281.82, -331.31)),
+    }
+    backend = SumoTrafficBackend()
+    backend._network = network
+    backend._net = net
+    backend._offset = (0.0, 0.0)
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(getControlledLinks=controlled)
+    )
+    for order in (list(lights.values()), list(reversed(lights.values()))):
+        world = SimpleNamespace(
+            get_actors=lambda order=order: SimpleNamespace(filter=lambda _: order)
+        )
+        matched = backend._match_signals(world)
+        leading = {
+            link: [
+                tl.get_opendrive_id()
+                for tl in matched[link][: backend._signal_leads.get(link, 99)]
+            ]
+            for link in matched
+        }
+        assert leading[("j_1010", 7)] == ["58"]
+        assert leading[("j_1010", 8)] == ["210"]
+        assert leading[("j_1029", 2)] == ["265"]
+        assert leading[("j_1029", 0)] == ["268"]
+        assert leading[("j_1029", 1)] == ["266"]
+
+
 @needs_sumo
 def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
     crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -5523,11 +5594,11 @@ def test_carla_light_states_reach_sumo_as_typesafe_carla_reports_them() -> None:
     backend._permissive_links = {}
     backend._own_programs = {}
     backend._signals = {
-        ("tls", 0): light(carla.TrafficLightState.Green),
-        ("tls", 1): light(carla.TrafficLightState.Yellow),
-        ("tls", 2): light(carla.TrafficLightState.Unknown),  # no SUMO state: kept
+        ("tls", 0): (light(carla.TrafficLightState.Green),),
+        ("tls", 1): (light(carla.TrafficLightState.Yellow),),
+        ("tls", 2): (light(carla.TrafficLightState.Unknown),),  # no SUMO state: kept
         # A dark light is SUMO's "off, blinking": its vehicles give way (#2061).
-        ("tls", 3): light(carla.TrafficLightState.Off),
+        ("tls", 3): (light(carla.TrafficLightState.Off),),
     }
     backend._signals_to_sumo()
     assert backend._traci.trafficlight.states["tls"] == "Gyro"
@@ -5555,10 +5626,10 @@ def test_a_crossing_walks_only_while_the_roads_it_crosses_are_red() -> None:
     backend._permissive_links = {}
     backend._own_programs = {}
     backend._signals = {
-        ("tls", 0): green,
-        ("tls", 1): red,
-        ("tls", 2): red,
-        ("tls", 3): red,
+        ("tls", 0): (green,),
+        ("tls", 1): (red,),
+        ("tls", 2): (red,),
+        ("tls", 3): (red,),
     }
     backend._signals_to_sumo()
     assert states["tls"] == "GrrrrG"
@@ -5749,7 +5820,7 @@ def _program_backend(
     )
     backend._crossing_links = crossings or {}
     backend._bicycle_rides = rides or {}
-    backend._signals = {("tls", index): light for index, light in lights.items()}
+    backend._signals = {("tls", index): (light,) for index, light in lights.items()}
     backend._permissive_links = backend._match_permissive()
     backend._own_programs = backend._match_own_programs()
     return backend, states, clock
@@ -5838,7 +5909,7 @@ def _permissive_backend(
     backend._traci = SimpleNamespace(trafficlight=trafficlight)
     backend._crossing_links = {}
     backend._bicycle_rides = {}
-    backend._signals = {("tls", index): light for index, light in lights.items()}
+    backend._signals = {("tls", index): (light,) for index, light in lights.items()}
     backend._permissive_links = backend._match_permissive()
     backend._own_programs = {}
     return backend, states
@@ -5931,9 +6002,9 @@ def test_sumo_light_states_are_sent_to_carla_only_when_they_change() -> None:
     backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
     backend._traci = SimpleNamespace(trafficlight=lights)
     backend._signals = {
-        ("tls", 0): two_links,
-        ("tls", 1): two_links,
-        ("tls", 2): one_link,
+        ("tls", 0): (two_links,),
+        ("tls", 1): (two_links,),
+        ("tls", 2): (one_link,),
     }
     backend._light_states = {}
     backend._held_lights = set()
@@ -5985,7 +6056,8 @@ def _sumo_driven_lights(
     lights = SimpleNamespace(getRedYellowGreenState=lambda tls: states[tls])
     backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
     backend._traci = SimpleNamespace(trafficlight=lights)
-    backend._signals = signals
+    # Each link claimed by one light, as _match_signals keeps them.
+    backend._signals = {link: (light,) for link, light in signals.items()}
     backend._light_states = {}
     backend._held_lights = set()
     backend._overridden_lights = set()
@@ -6140,10 +6212,10 @@ def test_a_scenario_light_is_set_back_with_a_warning_only_under_sumo_authority(
     )
     tc = backend._traci
 
-    def match(world: Any) -> dict[tuple[str, int], Any]:
+    def match(world: Any) -> dict[tuple[str, int], tuple[Any, ...]]:
         tls = tc.trafficlight.getIDList()[0]
         links = len(tc.trafficlight.getRedYellowGreenState(tls))
-        return {(tls, index): light for index in range(links)}
+        return {(tls, index): (light,) for index in range(links)}
 
     monkeypatch.setattr(backend, "_match_signals", match)
     world = _FakeWorld([])
@@ -6218,8 +6290,277 @@ def test_carla_lights_are_matched_to_sumo_links_by_their_opendrive_id(
     backend._network = SumoNetwork(Path("network.net.xml"), Path("network.safe"))
     with caplog.at_level("WARNING"):
         matched = backend._match_signals(world)
-    assert matched == {("j_189", 12): lights[0], ("j_189", 13): lights[0]}
+    assert matched == {("j_189", 12): (lights[0],), ("j_189", 13): (lights[0],)}
     assert "light(s) 1" in caplog.text
+
+
+class _Waypoint:
+    """A CARLA waypoint at (*x*, *y*), *in_junction* or not; ``next()`` steps
+    to *ahead* (none: the lane forks), ``previous()`` back to *behind*."""
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        *,
+        in_junction: bool,
+        ahead: list[_Waypoint] | None = None,
+        behind: list[_Waypoint] | None = None,
+    ) -> None:
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=y))
+        self.is_junction = in_junction
+        self._ahead = ahead or []
+        self._behind = behind or []
+
+    def next(self, distance: float) -> list[_Waypoint]:
+        return self._ahead
+
+    def previous(self, distance: float) -> list[_Waypoint]:
+        return self._behind
+
+
+def _movement_light(
+    opendrive_id: str, exit_xy: tuple[float, float] | None
+) -> SimpleNamespace:
+    """A CARLA light standing at (0, 0) on a junction's connecting road that
+    leaves the junction at *exit_xy*; ``None``: one standing before the
+    junction, governing its whole lane."""
+    approach = _Waypoint(-2.0, 0.0, in_junction=False)
+    if exit_xy is None:
+        stop = _Waypoint(0.0, 0.0, in_junction=False, behind=[approach])
+    else:
+        out = _Waypoint(*exit_xy, in_junction=False)
+        middle = _Waypoint(
+            exit_xy[0] / 2, exit_xy[1] / 2, in_junction=True, ahead=[out]
+        )
+        stop = _Waypoint(0.0, 0.0, in_junction=True, ahead=[middle], behind=[approach])
+    return SimpleNamespace(
+        get_opendrive_id=lambda: opendrive_id,
+        get_affected_lane_waypoints=lambda: [stop],
+        id=int(opendrive_id),
+    )
+
+
+def _movement_backend(
+    out_lanes: dict[int, tuple[str, tuple[float, float]]],
+) -> Any:
+    """A backend whose junction ``j`` has one link per *out_lanes* entry, from
+    lane ``in_0`` into the lane given, which starts at the CARLA point given."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    starts = {
+        lane: [carla_xy_to_sumo(*xy, (0.0, 0.0))] for lane, xy in out_lanes.values()
+    }
+    backend = SumoTrafficBackend()
+    backend._offset = (0.0, 0.0)
+    backend._net = SimpleNamespace(
+        getLane=lambda lane: SimpleNamespace(getShape=lambda: starts[lane])
+    )
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(
+            getIDList=lambda: ["j"],
+            getControlledLinks=lambda tls: [
+                [("in_0", out_lanes[i][0], f":j_{i}_0")] for i in sorted(out_lanes)
+            ],
+        ),
+        simulation=SimpleNamespace(convertRoad=lambda x, y, geo, vclass: ("in", 0, 0)),
+    )
+    return backend
+
+
+class _LaneTrace:
+    """roadgen's per-lane answer: every signal switches every link of ``j``."""
+
+    def __init__(self, links: int) -> None:
+        self._links = links
+
+    def translate(self, fmt: str, element: str, *, to: str) -> list[dict[str, Any]]:
+        return [{"ref": f"tls:j/{i}", "role": "link"} for i in range(self._links)]
+
+
+def test_a_light_on_a_connecting_road_switches_only_its_own_movements_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """roadgen's traces give each light every link leaving its lane: on the
+    Nishishinjuku map, light 210 (onto road 67) lost j_1010/8 to light 58 (onto
+    road 66), which won by actor order (#3450)."""
+    from autoware_carla_scenario.traffic.sumo.network import SignalTable, SumoNetwork
+
+    backend = _movement_backend(
+        {
+            0: ("66_0", (10.0, 10.0)),
+            1: ("67_0", (10.0, -10.0)),
+            2: ("67_1", (10.0, -13.0)),
+        }
+    )
+    backend._network = SumoNetwork(Path("network.net.xml"), Path("network.safe"))
+    monkeypatch.setattr(
+        SignalTable, "load", classmethod(lambda cls, network: cls(_LaneTrace(3)))
+    )
+    to_66 = _movement_light("58", (10.0, 9.5))
+    to_67 = _movement_light("210", (10.5, -10.0))
+    for lights in ([to_66, to_67], [to_67, to_66]):  # whatever the actor order
+        world = SimpleNamespace(
+            get_actors=lambda lights=lights: SimpleNamespace(filter=lambda _: lights)
+        )
+        assert backend._match_signals(world) == {
+            ("j", 0): (to_66,),
+            ("j", 1): (to_67,),
+            ("j", 2): (to_67,),
+        }
+    # One standing before the junction governs the whole lane, as does one
+    # whose movement leads onto none of its links' lanes.
+    before = _movement_light("1", None)
+    elsewhere = _movement_light("2", (100.0, 100.0))
+    for light in (before, elsewhere):
+        world = SimpleNamespace(
+            get_actors=lambda light=light: SimpleNamespace(filter=lambda _: [light])
+        )
+        assert backend._match_signals(world) == {("j", i): (light,) for i in range(3)}
+
+
+def test_a_link_several_movements_claim_follows_the_nearest_one(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two connecting roads onto one road, from a lane SUMO has as one: each
+    light keeps both links into that road, and each link follows the light
+    whose movement leaves the junction nearest its lane, by position as by the
+    traces -- not the light both claim it in their most restrictive state,
+    which would hold it red while the other is green."""
+    import typesafe_carla.carla as carla
+
+    backend = _movement_backend({0: ("248_0", (20.0, 0.0)), 1: ("248_1", (20.0, 3.0))})
+    lane_0 = _movement_light("266", (20.0, 0.2))
+    lane_1 = _movement_light("268", (20.0, 3.2))
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [lane_1, lane_0])
+    )
+    matched = backend._match_signals_by_position(world)
+    assert matched == {("j", 0): (lane_0, lane_1), ("j", 1): (lane_1, lane_0)}
+    assert backend._signal_leads == {("j", 0): 1, ("j", 1): 1}
+
+    states = {"j": "rr"}
+    backend._traci.trafficlight.getRedYellowGreenState = lambda tls: states[tls]
+    backend._traci.trafficlight.setRedYellowGreenState = (
+        lambda tls, state: states.__setitem__(tls, state)
+    )
+    lane_0.get_state = lambda: int(carla.TrafficLightState.Green)
+    lane_1.get_state = lambda: int(carla.TrafficLightState.Red)
+    backend._signals = matched
+    with caplog.at_level("WARNING"):
+        backend._signals_to_sumo()
+    assert states["j"] == "Gr"
+    assert "switched by CARLA lights" not in caplog.text
+
+
+def test_lights_of_no_known_movement_switch_a_link_in_their_most_restrictive_state(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Lights standing before the junction say nothing of which link is
+    theirs: a link they share takes the most restrictive state they show,
+    with one warning while they disagree, and none while they agree."""
+    import typesafe_carla.carla as carla
+
+    backend = _movement_backend({0: ("out_0", (20.0, 0.0))})
+    first, second = _movement_light("1", None), _movement_light("2", None)
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [first, second])
+    )
+    backend._signals = backend._match_signals_by_position(world)
+    assert backend._signals == {("j", 0): (first, second)}
+    assert backend._signal_leads == {}
+
+    states = {"j": "G"}
+    backend._traci.trafficlight.getRedYellowGreenState = lambda tls: states[tls]
+    backend._traci.trafficlight.setRedYellowGreenState = (
+        lambda tls, state: states.__setitem__(tls, state)
+    )
+    shown = {"first": "Green", "second": "Green"}
+    first.get_state = lambda: int(getattr(carla.TrafficLightState, shown["first"]))
+    second.get_state = lambda: int(getattr(carla.TrafficLightState, shown["second"]))
+    with caplog.at_level("WARNING"):
+        backend._signals_to_sumo()
+        assert states["j"] == "G"
+        assert "switched by CARLA lights" not in caplog.text
+        shown["second"] = "Yellow"
+        backend._signals_to_sumo()
+        assert states["j"] == "y"
+        shown["first"] = "Red"
+        backend._signals_to_sumo()
+        assert states["j"] == "r"
+    assert caplog.text.count("switched by CARLA lights 1, 2") == 1
+
+
+def test_a_light_whose_movement_cannot_be_followed_keeps_its_whole_lane() -> None:
+    backend = _movement_backend({0: ("66_0", (10.0, 10.0)), 1: ("67_0", (10.0, -10.0))})
+    light = _movement_light("1", (10.0, -10.0))
+    stop = light.get_affected_lane_waypoints()[0]
+
+    def broken(distance: float) -> list[_Waypoint]:
+        raise RuntimeError("the server went away")
+
+    stop.next = broken
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [light])
+    )
+    assert backend._match_signals_by_position(world) == {
+        ("j", 0): (light,),
+        ("j", 1): (light,),
+    }
+
+
+def test_a_light_with_several_links_shows_them_in_link_order() -> None:
+    """Under ``traffic_light_authority=sumo``, whatever order the links were
+    matched in: the last link's regular state, by (tls, index)."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    class _Light:
+        state = int(carla.TrafficLightState.Red)
+
+        def get_state(self) -> int:
+            return self.state
+
+        def set_state(self, state: Any) -> None:
+            self.state = int(state)
+
+    for keys in ([("j", 0), ("j", 1)], [("j", 1), ("j", 0)]):
+        light = _Light()
+        backend = SumoTrafficBackend()
+        backend._traci = SimpleNamespace(
+            trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tls: "rG")
+        )
+        backend._signals = {key: (light,) for key in keys}
+        backend._signals_to_carla()
+        assert light.state == int(carla.TrafficLightState.Green), keys
+
+
+def test_sumo_drives_every_light_claiming_a_link() -> None:
+    """Under ``traffic_light_authority=sumo``, a light whose link follows
+    another's movement still shows that link's state."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    class _Light:
+        state = int(carla.TrafficLightState.Red)
+
+        def get_state(self) -> int:
+            return self.state
+
+        def set_state(self, state: Any) -> None:
+            self.state = int(state)
+
+    leading, other = _Light(), _Light()
+    backend = SumoTrafficBackend()
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tls: "G")
+    )
+    backend._signals = {("j", 0): (leading, other)}
+    backend._signal_leads = {("j", 0): 1}
+    backend._signals_to_carla()
+    assert leading.state == other.state == int(carla.TrafficLightState.Green)
 
 
 @needs_sumo
@@ -7829,7 +8170,7 @@ def test_signalled_bicycle_rides_go_with_the_traffic_carlas_lights_let_go(
         red = SimpleNamespace(get_state=lambda: int(carla.TrafficLightState.Red))
         vehicles = {c for cs in onto.values() for c in cs}
         backend._signals = {
-            (tls, i): green if i == companions[0] else red for i in vehicles
+            (tls, i): (green,) if i == companions[0] else (red,) for i in vehicles
         }
         backend._signals_to_sumo()
         now = tc.trafficlight.getRedYellowGreenState(tls)

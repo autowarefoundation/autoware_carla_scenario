@@ -249,9 +249,12 @@ from .signal_states import (
     first_lanes,
     green_together,
     lane_edge,
+    leading_claims,
     link_states,
+    movement_links,
     permissive_links,
     program_state,
+    restrictive_state,
     sumo_step,
     unfollowed_links,
     vehicle_links,
@@ -361,6 +364,18 @@ _MIRROR_PREFIX = "sumo:"
 _DRIVEN_COLOR = (30, 90, 220, 255)
 #: TraCI's variable of a signal's state string (``TL_RED_YELLOW_GREEN_STATE``).
 _TL_RED_YELLOW_GREEN_STATE = 0x20
+#: How far a light's movement is followed through its junction (m), in steps of
+#: :data:`_MOVEMENT_STEP_M`, to where it leaves it.
+_MOVEMENT_LENGTH_M = 200.0
+_MOVEMENT_STEP_M = 2.0
+#: How far from the SUMO lane it leads onto a light's movement may leave its
+#: junction (m) and still be matched to it (:func:`.signal_states.movement_links`).
+_MOVEMENT_EXIT_M = 5.0
+#: How much further from a link's lanes than the nearest one a light's movement
+#: may leave its junction and still switch the link with it (m;
+#: :func:`.signal_states.leading_claims`): the other heads of one movement,
+#: whose stop waypoints are the same.
+_MOVEMENT_SLACK_M = 0.01
 #: moveToXY's keepRoute for a person: placed exactly where it is (2), on
 #: whatever lane is there whoever may use it (4).  Without the 4 a pedestrian
 #: crossing the road is put on the nearest footway, where no vehicle sees it.
@@ -654,8 +669,14 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets: dict[str, int] = {}
         #: Lane changes asked for at a place or over a length, by vehicle.
         self._lane_change_requests: dict[str, _LaneChangeRequest] = {}
-        #: (tls id, link index) -> the CARLA traffic light controlling it.
-        self._signals: dict[tuple[str, int], Any] = {}
+        #: (tls id, link index) -> the CARLA traffic lights claiming it,
+        #: usually one; the one whose movement it is first.
+        self._signals: dict[tuple[str, int], tuple[Any, ...]] = {}
+        #: How many of a link's lights switch it, when not all of them do: the
+        #: first, whose movement it is (:meth:`_claimed_signals`).
+        self._signal_leads: dict[tuple[str, int], int] = {}
+        #: The links whose lights have been said, once, to disagree.
+        self._disagreeing: set[tuple[str, int]] = set()
         #: With ``traffic_light_authority=sumo``: id() of a matched light -> the
         #: state it was last set to (or found showing) from SUMO's, to tell a
         #: light something else switched since (#3451).
@@ -1455,7 +1476,9 @@ class SumoTrafficBackend(TrafficBackend):
                     self._bicycle_rides = self._match_bicycle_rides()
                 self._own_programs = self._match_own_programs()
             if self._config.traffic_light_authority == "sumo":
-                for light in {id(tl): tl for tl in self._signals.values()}.values():
+                # Every light switching a link: SUMO drives them all.
+                every = {id(tl): tl for tls in self._signals.values() for tl in tls}
+                for light in every.values():
                     # Frozen already: the scenario holds it (its init actions ran
                     # and the world ticked since, so is_frozen() shows it).
                     if light.is_frozen():
@@ -1902,6 +1925,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._light_states = {}
         self._held_lights = set()
         self._overridden_lights = set()
+        self._signal_leads = {}
+        self._disagreeing = set()
         self._permissive_links = {}
         self._crossing_links = {}
         self._bicycle_rides = {}
@@ -5607,14 +5632,18 @@ class SumoTrafficBackend(TrafficBackend):
     # Internals: traffic lights
     # ------------------------------------------------------------------
 
-    def _match_signals(self, world: Any) -> dict[tuple[str, int], Any]:
-        """Each SUMO signal link, and the CARLA light that switches it.
+    def _match_signals(self, world: Any) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """Each SUMO signal link, and the CARLA lights that switch it.
 
         Read off roadgen's traces when the network was built here: a CARLA light
         is the OpenDRIVE signal of its ``get_opendrive_id()``, and the traces
-        follow that signal through the map to the SUMO links of every movement
-        it governs.  A network given as ``net_path`` has no traces, and is
-        matched by where each light's lanes fall in it instead.
+        follow that signal through the map to the SUMO links leaving the lane
+        its movement starts from.  A network given as ``net_path`` has no
+        traces, and is matched by where each light's lanes fall in it instead.
+        Either way a light standing on a junction's connecting road keeps only
+        the links of its own movement (:meth:`_movement_links`), and a link
+        several lights still claim follows the one whose movement it is
+        (:meth:`_claimed_signals`).
         """
         table = SignalTable.load(self._network) if self._network else None
         if table is None:
@@ -5623,34 +5652,41 @@ class SumoTrafficBackend(TrafficBackend):
                 "to SUMO signal links by position"
             )
             return self._match_signals_by_position(world)
-        matched: dict[tuple[str, int], Any] = {}
+        claimed: dict[tuple[str, int], list[Any]] = {}
+        exits: dict[int, list[tuple[float, float]]] = {}
         unmatched = []
         for light in world.get_actors().filter("traffic.traffic_light"):
             links = table.links(light.get_opendrive_id())
             if not links:
                 unmatched.append(light.get_opendrive_id())
-            for link in links:
-                matched[link] = light
+                continue
+            exits[id(light)] = self._movement_exits(light)
+            for link in self._movement_links(links, exits[id(light)]):
+                claimed.setdefault(link, []).append(light)
         if unmatched:
             logger.warning(
                 "No SUMO signal link for CARLA light(s) %s; SUMO keeps its own "
                 "program there",
                 ", ".join(sorted(unmatched)),
             )
-        logger.info("Matched %d SUMO signal link(s) to CARLA lights", len(matched))
-        return matched
+        return self._claimed_signals(claimed, exits)
 
-    def _match_signals_by_position(self, world: Any) -> dict[tuple[str, int], Any]:
-        """Each SUMO signal link the CARLA light standing over its lane controls."""
+    def _match_signals_by_position(
+        self, world: Any
+    ) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """Each SUMO signal link the CARLA lights standing over its lane control."""
         tc = self._traci
-        links: dict[str, tuple[str, int]] = {}
+        links: dict[str, list[tuple[str, int]]] = {}
         for tls in tc.trafficlight.getIDList():
             for index, controlled in enumerate(tc.trafficlight.getControlledLinks(tls)):
                 for in_lane, _out, _via in controlled:
-                    links.setdefault(in_lane, (tls, index))
-                    links[f"{in_lane}#{index}"] = (tls, index)
-        matched: dict[tuple[str, int], Any] = {}
+                    lane_links = links.setdefault(in_lane, [])
+                    if (tls, index) not in lane_links:
+                        lane_links.append((tls, index))
+        claimed: dict[tuple[str, int], list[Any]] = {}
+        exits: dict[int, list[tuple[float, float]]] = {}
         for light in world.get_actors().filter("traffic.traffic_light"):
+            own: list[tuple[str, int]] = []
             for waypoint in light.get_affected_lane_waypoints():
                 back = waypoint.previous(2.0)
                 where = (back[0] if back else waypoint).transform.location
@@ -5661,20 +5697,145 @@ class SumoTrafficBackend(TrafficBackend):
                     )
                 except Exception:  # noqa: BLE001
                     continue
-                lane_id = f"{edge}_{lane}"
-                for key, (tls, index) in links.items():
-                    if key == lane_id or key.startswith(f"{lane_id}#"):
-                        matched[(tls, index)] = light
-        logger.info("Matched %d SUMO signal link(s) to CARLA lights", len(matched))
+                own += [li for li in links.get(f"{edge}_{lane}", []) if li not in own]
+            if not own:
+                continue
+            exits[id(light)] = self._movement_exits(light)
+            for link in self._movement_links(own, exits[id(light)]):
+                claimed.setdefault(link, []).append(light)
+        return self._claimed_signals(claimed, exits)
+
+    def _claimed_signals(
+        self,
+        claimed: dict[tuple[str, int], list[Any]],
+        exits: dict[int, list[tuple[float, float]]],
+    ) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """*claimed*, each link's lights once each, the one whose movement it
+        is first.
+
+        Lights of movements SUMO does not tell apart can claim one link, and
+        are rarely green together: the link follows the light whose movement
+        leaves the junction nearest its outgoing lanes
+        (:func:`.signal_states.leading_claims`; :attr:`_signal_leads` counts
+        those leading where not all do), and all of them only when no light's
+        movement is known -- then in the most restrictive state they show
+        (:meth:`_signals_to_sumo`).  Under ``traffic_light_authority=sumo``
+        every light claiming a link shows its state.
+        """
+        matched: dict[tuple[str, int], tuple[Any, ...]] = {}
+        self._signal_leads = {}
+        for link, claims in claimed.items():
+            lights = list({id(light): light for light in claims}.values())
+            if len(lights) > 1:
+                outs = self._link_outs([link]).get(link, [])
+                order, lead = leading_claims(
+                    outs,
+                    [exits.get(id(light), []) for light in lights],
+                    _MOVEMENT_SLACK_M,
+                )
+                lights = [lights[i] for i in order]
+                if lead < len(lights):
+                    self._signal_leads[link] = lead
+            matched[link] = tuple(lights)
+        logger.info(
+            "Matched %d SUMO signal link(s) to CARLA lights; %d claimed by "
+            "several, %d of them followed by one",
+            len(matched),
+            sum(1 for lights in matched.values() if len(lights) > 1),
+            sum(1 for lead in self._signal_leads.values() if lead == 1),
+        )
         return matched
+
+    def _link_outs(
+        self, links: list[tuple[str, int]]
+    ) -> dict[tuple[str, int], list[tuple[str, tuple[float, float]]]]:
+        """Each of *links*' connections' outgoing lanes, as ``(edge, the lane's
+        first point)`` in SUMO's coordinates; none for a link SUMO or
+        sumolib cannot say."""
+        outs: dict[tuple[str, int], list[tuple[str, tuple[float, float]]]] = {}
+        controlled: dict[str, list[list[tuple[str, str, str]]]] = {}
+        for tls, index in links:
+            lanes: list[tuple[str, tuple[float, float]]] = []
+            outs[(tls, index)] = lanes
+            if tls not in controlled:
+                try:
+                    controlled[tls] = self._controlled_links(tls)
+                except Exception as exc:  # noqa: BLE001 - no lanes to say
+                    logger.debug("SUMO: reading %s's links: %s", tls, exc)
+                    controlled[tls] = []
+            connections = controlled[tls][index] if index < len(controlled[tls]) else []
+            for _in, out_lane, _via in connections:
+                try:
+                    first = self._net.getLane(out_lane).getShape()[0]
+                except Exception:  # noqa: BLE001 - a lane sumolib lacks
+                    continue
+                lanes.append((lane_edge(out_lane), (float(first[0]), float(first[1]))))
+        return outs
+
+    def _movement_links(
+        self, links: list[tuple[str, int]], exits: list[tuple[float, float]]
+    ) -> list[tuple[str, int]]:
+        """Those of a light's *links* that make its own movement, which leaves
+        its junction at *exits* (:meth:`_movement_exits`).
+
+        roadgen's traces, as a match by position, give a light every link
+        leaving the lane it stands at; at a junction whose lights stand on its
+        connecting roads, one per movement, those are the links of every
+        movement from that lane, the others' lights' too.  Only the links into
+        the SUMO edge where the light's movement leaves the junction are kept
+        (:func:`.signal_states.movement_links`).  A light standing before its
+        junction governs the whole lane, and keeps every link, as does one
+        whose movement matches none of them.
+        """
+        if len(links) < 2 or not exits or self._net is None:
+            return links
+        return movement_links(self._link_outs(links), exits, _MOVEMENT_EXIT_M)
+
+    def _movement_exits(self, light: Any) -> list[tuple[float, float]]:
+        """Where *light*'s movements leave their junction, in SUMO's
+        coordinates: from each of its stop waypoints on a junction's connecting
+        road, the first waypoint past the junction.  None when a waypoint is
+        not in a junction (the light governs the whole lane) or its way
+        through the junction forks or does not end."""
+        exits: list[tuple[float, float]] = []
+        try:
+            waypoints = list(light.get_affected_lane_waypoints())
+        except Exception as exc:  # noqa: BLE001 - keep the whole lane
+            logger.debug("CARLA light's lanes: %s", exc)
+            return []
+        try:
+            for waypoint in waypoints:
+                if not waypoint.is_junction:
+                    return []
+                here = waypoint
+                for _ in range(int(_MOVEMENT_LENGTH_M / _MOVEMENT_STEP_M)):
+                    ahead = here.next(_MOVEMENT_STEP_M)
+                    if len(ahead) != 1:
+                        return []
+                    here = ahead[0]
+                    if not here.is_junction:
+                        break
+                else:
+                    return []
+                where = here.transform.location
+                exits.append(carla_xy_to_sumo(where.x, where.y, self._offset))
+        except Exception as exc:  # noqa: BLE001 - keep the whole lane
+            logger.debug("CARLA light's movement: %s", exc)
+            return []
+        return exits
 
     def _signals_to_sumo(self) -> None:
         tc = self._traci
         by_tls: dict[str, dict[int, str]] = {}
-        for (tls, index), light in self._signals.items():
-            by_tls.setdefault(tls, {})[index] = traffic_light_state_name(
-                light.get_state()
-            )
+        for (tls, index), lights in self._signals.items():
+            if len(lights) > 1:
+                # The lights whose movement the link is, in the most
+                # restrictive state they show.
+                lights = lights[: self._signal_leads.get((tls, index), len(lights))]
+            names = [traffic_light_state_name(light.get_state()) for light in lights]
+            if len(names) > 1 and (tls, index) not in self._disagreeing:
+                self._say_disagreeing((tls, index), lights, names)
+            by_tls.setdefault(tls, {})[index] = restrictive_state(names)
         now = float(tc.simulation.getTime()) if self._own_programs else 0.0
         for tls, carla in by_tls.items():
             own = ""
@@ -5690,6 +5851,34 @@ class SumoTrafficBackend(TrafficBackend):
                 own,
             )
             tc.trafficlight.setRedYellowGreenState(tls, state)
+
+    def _say_disagreeing(
+        self, link: tuple[str, int], lights: tuple[Any, ...], names: list[str]
+    ) -> None:
+        """Warn, once per *link*, when the *lights* switching it -- none of
+        whose movements is known -- show different states (*names*): the link
+        takes the most restrictive, so one light's movement may be held at
+        its green.  Lights that always agree -- two heads of one signal
+        controller -- say nothing."""
+        shown = {name for name in names if name != "Unknown"}
+        if len(shown) < 2:
+            return
+        self._disagreeing.add(link)
+        ids = []
+        for light in lights:
+            try:
+                ids.append(str(light.get_opendrive_id()))
+            except Exception:  # noqa: BLE001 - a light without one
+                ids.append(f"actor {getattr(light, 'id', '?')}")
+        logger.warning(
+            "SUMO signal link %s/%d is switched by CARLA lights %s, which show "
+            "%s: it takes the most restrictive state; check the map's signals "
+            "of that movement",
+            link[0],
+            link[1],
+            ", ".join(ids),
+            "/".join(names),
+        )
 
     def _match_own_programs(
         self,
@@ -5925,14 +6114,16 @@ class SumoTrafficBackend(TrafficBackend):
 
         tc = self._traci
         states: dict[str, str] = {}
-        # Each light once, with the states of all its links, in order ...
+        # Each light once, with the states of all its links, in the links'
+        # order (not the order the lights were matched in) ...
         links: dict[int, tuple[Any, str]] = {}
-        for (tls, index), light in self._signals.items():
+        for (tls, index), lights in sorted(self._signals.items(), key=lambda i: i[0]):
             if tls not in states:
                 states[tls] = tc.trafficlight.getRedYellowGreenState(tls)
-            shown = links.get(id(light))
-            seen = shown[1] if shown is not None else ""
-            links[id(light)] = (light, seen + states[tls][index])
+            for light in lights:
+                shown = links.get(id(light))
+                seen = shown[1] if shown is not None else ""
+                links[id(light)] = (light, seen + states[tls][index])
         # ... showing what they say together (carla_light_state: the last
         # regular one, a light switched several times having been set once
         # per link) ...

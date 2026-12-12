@@ -31,9 +31,12 @@ from autoware_carla_scenario.traffic.sumo.signal_states import (
     crossing_links,
     first_lanes,
     lane_edge,
+    leading_claims,
     link_states,
+    movement_links,
     permissive_links,
     program_state,
+    restrictive_state,
     ride_state,
     unfollowed_links,
     vehicle_links,
@@ -174,7 +177,7 @@ def test_a_carla_light_over_several_sumo_links_shows_their_regular_state() -> No
     ):
         backend = SumoTrafficBackend()
         light = Light()
-        backend._signals = {("j", 0): light, ("j", 1): light}
+        backend._signals = {("j", 0): (light,), ("j", 1): (light,)}
         backend._traci = SimpleNamespace(
             trafficlight=SimpleNamespace(
                 getRedYellowGreenState=lambda tls, links=links: links
@@ -587,3 +590,45 @@ def test_crossing_links_wait_for_the_traffic_over_the_road_crossed() -> None:
     ]
     crossings = {":J_c0": frozenset({"a_b"}), ":J_c1": frozenset({"c", "zz"})}
     assert crossing_links(controlled, crossings) == [(2, [0, 4]), (4, [0, 4])]
+
+
+def test_a_link_several_lights_switch_takes_their_most_restrictive_state() -> None:
+    assert restrictive_state(["Green"]) == "Green"
+    assert restrictive_state(["Green", "Yellow"]) == "Yellow"
+    assert restrictive_state(["Yellow", "Red", "Green"]) == "Red"
+    # A dark light has the link give way: more than a green, less than a red.
+    assert restrictive_state(["Green", "Off"]) == "Off"
+    assert restrictive_state(["Off", "Red"]) == "Red"
+    # Unknown says nothing: it decides only alone.
+    assert restrictive_state(["Unknown", "Green"]) == "Green"
+    assert restrictive_state(["Unknown"]) == "Unknown"
+    assert restrictive_state([]) == "Unknown"
+
+
+def test_a_light_keeps_the_links_into_the_edge_its_movement_leaves_onto() -> None:
+    links = {
+        0: [("66", (10.0, 10.0))],
+        1: [("67", (10.0, -10.0))],
+        2: [("67", (10.0, -13.0)), ("67", (10.0, -16.0))],
+    }
+    assert movement_links(links, [(10.0, -9.0)], 5.0) == [1, 2]
+    assert movement_links(links, [(10.0, 10.0)], 5.0) == [0]
+    assert movement_links(links, [(10.0, 10.0), (10.0, -15.0)], 5.0) == [0, 1, 2]
+    # No movement, or none near a lane: the whole lane.
+    assert movement_links(links, [], 5.0) == [0, 1, 2]
+    assert movement_links(links, [(50.0, 0.0)], 5.0) == [0, 1, 2]
+    assert movement_links({}, [(0.0, 0.0)], 5.0) == []
+
+
+def test_a_shared_link_is_led_by_the_movement_leaving_nearest_its_lanes() -> None:
+    outs = [("248", (20.0, 0.0))]
+    # Nearest first; the order given among equals.
+    assert leading_claims(outs, [[(20.0, 3.0)], [(20.0, 0.5)]], 0.01) == ([1, 0], 1)
+    # Two heads of one movement both lead.
+    assert leading_claims(outs, [[(20.0, 0.5)], [(20.0, 0.5)]], 0.01) == ([0, 1], 2)
+    # A light standing before the junction does not lead one whose movement
+    # is known ...
+    assert leading_claims(outs, [[], [(30.0, 0.0)]], 0.01) == ([1, 0], 1)
+    # ... and when none is known, all of them do.
+    assert leading_claims(outs, [[], []], 0.01) == ([0, 1], 2)
+    assert leading_claims([], [[(20.0, 0.0)], [(1.0, 1.0)]], 0.01) == ([0, 1], 2)

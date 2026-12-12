@@ -16,7 +16,9 @@ Pure functions of plain values, so they are tested without either simulator.
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Optional, TypeVar
+
+_Link = TypeVar("_Link")
 
 __all__ = [
     "CARLA_TO_SUMO_SIGNAL",
@@ -29,9 +31,12 @@ __all__ = [
     "first_lanes",
     "green_together",
     "lane_edge",
+    "leading_claims",
     "link_states",
+    "movement_links",
     "permissive_links",
     "program_state",
+    "restrictive_state",
     "ride_state",
     "sumo_step",
     "unfollowed_links",
@@ -101,6 +106,109 @@ def carla_light_state(states: str) -> Optional[str]:
         else:
             regular = name
     return regular if regular is not None else secondary
+
+
+#: CARLA's light states from the most restrictive down, as
+#: :func:`restrictive_state` ranks those of the lights sharing one SUMO link:
+#: a light switched ``Off`` has the link give way, which holds back more than
+#: a ``Green`` that gives it the right of way.
+_RESTRICTIVE_ORDER = ("Red", "Yellow", "Off", "Green")
+
+
+def restrictive_state(names: list[str]) -> str:
+    """The state of a SUMO link several CARLA lights switch: the most
+    restrictive of their state *names* (``Red``, then ``Yellow``, ``Off``
+    and ``Green``).
+
+    ``Unknown`` -- or any other name -- says nothing of what a light shows,
+    so it decides only when no light shows anything else; a single light's
+    state is its own.
+    """
+    for name in _RESTRICTIVE_ORDER:
+        if name in names:
+            return name
+    return names[-1] if names else "Unknown"
+
+
+def movement_links(
+    links: dict[_Link, list[tuple[str, tuple[float, float]]]],
+    exits: list[tuple[float, float]],
+    tolerance: float,
+) -> list[_Link]:
+    """Those of a light's SUMO *links* that make its own movement.
+
+    A light's links are every link leaving the lane it stands at -- roadgen's
+    traces answer per lane, as does a match by position -- but a light standing
+    on one connecting road of a junction governs only the movement onto the
+    road that one leads to.  *exits* are where its movements leave the junction
+    (SUMO coordinates); each picks the edge of the outgoing lane starting
+    nearest it, within *tolerance* metres, and the links into such an edge are
+    kept.
+
+    Args:
+        links: Each link -> its connections' outgoing lanes, as ``(edge, the
+            lane's first point)``.
+        exits: Where the light's movements leave the junction; none for a light
+            that governs its whole lane, standing before the junction.
+        tolerance: How far an exit may be from the lane it is matched to.
+
+    Returns:
+        The links kept, in the order given: all of them when there are no
+        *exits*, or none of them lies within *tolerance* of a lane.
+    """
+    lanes = [lane for outs in links.values() for lane in outs]
+    edges: set[str] = set()
+    for exit_point in exits:
+        if not lanes:
+            break
+        edge, start = min(lanes, key=lambda lane: math.dist(lane[1], exit_point))
+        if math.dist(start, exit_point) <= tolerance:
+            edges.add(edge)
+    if not edges:
+        return list(links)
+    return [link for link, outs in links.items() if any(e in edges for e, _ in outs)]
+
+
+def leading_claims(
+    outs: list[tuple[str, tuple[float, float]]],
+    exits: list[list[tuple[float, float]]],
+    slack: float,
+) -> tuple[list[int], int]:
+    """The lights claiming one SUMO link, the one whose movement it is first.
+
+    Lights of movements SUMO does not tell apart -- two connecting roads onto
+    one road, from a lane SUMO has as one -- can claim one link; they are
+    rarely green together, so the link cannot take the state of all of them
+    without being held red for good.  It follows the light whose movement
+    leaves the junction nearest the link's outgoing lanes instead, and those
+    within *slack* metres of it: the other heads of the same movement.  Only
+    lights none of whose movements is known all lead.
+
+    Args:
+        outs: The link's connections' outgoing lanes, as ``(edge, the lane's
+            first point)``.
+        exits: Each claiming light's exits from the junction
+            (:func:`movement_links`); none for a light standing before it.
+        slack: How much further than the nearest a light's movement may leave
+            the junction and still switch the link.
+
+    Returns:
+        The lights' indices, nearest first (in the order given among equals),
+        and how many lead -- switch the link; all of them when no light's
+        movement is known.
+    """
+    distances = [
+        min(
+            (math.dist(start, point) for _edge, start in outs for point in points),
+            default=math.inf,
+        )
+        for points in exits
+    ]
+    order = sorted(range(len(exits)), key=lambda i: distances[i])
+    if not order or math.isinf(distances[order[0]]):
+        return order, len(order)
+    best = distances[order[0]]
+    return order, sum(1 for d in distances if d <= best + slack)
 
 
 def sumo_step(tick: float, step_length: Optional[float]) -> tuple[float, int]:
