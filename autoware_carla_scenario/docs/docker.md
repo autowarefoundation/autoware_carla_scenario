@@ -156,7 +156,8 @@ split fails the build rather than the container.
 Stacking can only add files: a layer cannot take away what an earlier one
 installed. So an install step that removes files — uninstalling or replacing a
 package an earlier step installed — fails its capture, naming the layer and a
-few of the removed paths, instead of leaving the image with the old files beside the new ones.
+few of the removed paths, instead of leaving the image with the old files
+beside the new ones.
 
 ### Sharing the build cache
 
@@ -262,9 +263,10 @@ installs, and — with a `name==version` pin for each framework wheel added,
 read off the wheel's file name — what constrains the two installs after it.
 The export leaves the framework out on purpose, since the dependency layer
 must not install it; the added pins are what keep the scenario install from
-replacing it with another version from the index (see the top of this page). This buys reproducibility rather than size — and, with the
-timestamps normalised, it is what lets an unchanged dependency layer keep its
-digest across rebuilds. Constraints only bound what is resolved, so a scenario
+replacing it with another version from the index (see the top of this page).
+This buys reproducibility rather than size — and, with the timestamps
+normalised, it is what lets an unchanged dependency layer keep its digest
+across rebuilds. Constraints only bound what is resolved, so a scenario
 package that brings dependencies of its own still installs — they are the one
 part that floats, and they land in the scenario layer.
 

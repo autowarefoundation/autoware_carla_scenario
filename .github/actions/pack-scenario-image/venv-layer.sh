@@ -6,12 +6,13 @@
 # CARLA client (typesafe-carla, with its prebuilt CPython package, and its
 # Codon toolchain), the rest of the framework's third-party dependency
 # closure, the framework wheels, the scenario wheel -- and calls `capture`
-# after each one.  Everything the step
-# added to (or rewrote in) the virtualenv is exported into <export-root>/<name>
-# -- a step that removed something an earlier one installed fails the capture
-# instead, since a layer cannot express a removal -- and the runtime stage lays those trees back on top of one another with one
-# COPY, and so one layer, each.  `stack` does the same reassembly on disk, which
-# is how the build checks that the layers really do add up to the virtualenv.
+# after each one.  Everything the step added to (or rewrote in) the
+# virtualenv is exported into <export-root>/<name> -- a step that removed
+# something an earlier one installed fails the capture instead, since a layer
+# cannot express a removal -- and the runtime stage lays those trees back on
+# top of one another with one COPY, and so one layer, each.  `stack` does the
+# same reassembly on disk, which is how the build checks that the layers
+# really do add up to the virtualenv.
 #
 # The point of the split is the pull rather than the build.  A layer whose
 # inputs did not change keeps its digest, so a client that already holds an
