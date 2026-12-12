@@ -81,6 +81,10 @@ class _RolloutMemory:
     #: Last step's reading of the light, so a stop margin that had to give way
     #: stays given way for the same line (`read_traffic_light`).
     light: TrafficLight | None = None
+    #: Set once this session's map has failed to say where the road is, so it
+    #: is reported once and not asked again (`EgoPolicy._offsets_on_road`).
+    #: Per session, not per policy: the next session's map may well say.
+    road_unreadable: bool = False
 
 
 class EgoPolicy(BaseDriver):
@@ -140,8 +144,6 @@ class EgoPolicy(BaseDriver):
         # only for reads and writes, never across the search.
         self._rollouts: OrderedDict[str, _RolloutMemory] = OrderedDict()
         self._rollouts_lock = threading.Lock()
-        #: Set once the map has failed to say where the road is.
-        self._road_unreadable = False
 
     # -- session hooks -----------------------------------------------------
 
@@ -263,7 +265,7 @@ class EgoPolicy(BaseDriver):
         offset = lateral_offset_m(ctx.renderer_data)
         offset_here = offset
         if offset != 0.0:
-            offsets = self._offsets_on_road(route, anchor, offset, ctx)
+            offsets = self._offsets_on_road(route, anchor, offset, ctx, memory)
             offset_here = float(offsets[0])
             route = shift_route(route, offsets)
 
@@ -331,17 +333,27 @@ class EgoPolicy(BaseDriver):
     # -- plumbing ----------------------------------------------------------
 
     def _offsets_on_road(
-        self, route: np.ndarray, anchor: Pose, offset: float, ctx: DriveContext
+        self,
+        route: np.ndarray,
+        anchor: Pose,
+        offset: float,
+        ctx: DriveContext,
+        memory: _RolloutMemory,
     ) -> np.ndarray:
         """The lateral offset at each route waypoint, kept on the road the map shows.
 
         Without a map (``map_dir`` unset, or no map from the runtime) the
         offset is driven as asked; a map that cannot say (not Lanelet2) is
-        reported once and treated the same.
+        reported once per session and treated the same for the rest of it
+        (`_RolloutMemory.road_unreadable`). A later session asks its own map
+        afresh.
         """
         asked = np.full(len(route), offset)
-        if ctx.map is None or self._road_unreadable:
+        if ctx.map is None:
             return asked
+        with self._rollouts_lock:
+            if memory.road_unreadable:
+                return asked
         limits = self.config.limits
         try:
             return offsets_on_road(
@@ -353,11 +365,15 @@ class EgoPolicy(BaseDriver):
                 margin_m=limits.road_edge_margin_m,
             )
         except ValueError:
-            self._road_unreadable = True
-            logger.warning(
-                "the map cannot say where the road is; lateral offsets are driven as asked",
-                exc_info=True,
-            )
+            # Two steps of one session can both get here; one reports it.
+            with self._rollouts_lock:
+                first = not memory.road_unreadable
+                memory.road_unreadable = True
+            if first:
+                logger.warning(
+                    "the map cannot say where the road is; lateral offsets are driven as asked",
+                    exc_info=True,
+                )
             return asked
 
     def _plausible_acceleration(
