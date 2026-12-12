@@ -1840,8 +1840,10 @@ lights sets them for SUMO's traffic too; `sumo` drives CARLA's lights from
 SUMO's programs; `none` leaves each alone. Under `sumo`, a light SUMO switches
 is set back to SUMO's state on the next tick, and every tick after, whatever the
 scenario set it to: a `TrafficSignalAction` or `TrafficSignalControllerAction`
-on such a light is undone (the run logs a warning naming the lights it set back;
-lights SUMO does not switch keep the scenario's state). A scenario that sets
+on such a light is undone (the run logs a warning naming the lights it set back).
+Only lights with no SUMO link (none of its signals matched) keep the scenario's
+state; a matched light whose SUMO signal stays the same still shows SUMO's
+state, not the scenario's. A scenario that sets
 traffic lights, or judges the ego by them (running a red, stopping at one),
 needs `carla`, the default. CARLA's lights are applied while
 SUMO warms up too, so the queues it starts with are the ones they would build.

@@ -551,8 +551,8 @@ class SumoBackendConfig:
             ``carla``: SUMO's signals take the states of CARLA's lights every
             step, so SUMO traffic obeys the lights the ego sees and a scenario
             that sets them (``TrafficSignalAction``) sets them for SUMO too.
-            ``sumo``: CARLA's lights follow SUMO's programs: a light SUMO
-            switches is set back to SUMO's state every tick, so a scenario's
+            ``sumo``: CARLA's lights follow SUMO's programs: a light matched
+            to a SUMO signal is set back to SUMO's state every tick, so a scenario's
             ``TrafficSignalAction`` or ``TrafficSignalControllerAction`` on it
             is undone (with a warning naming the lights set back); a scenario
             that sets or judges traffic lights needs ``carla``.  ``none``:

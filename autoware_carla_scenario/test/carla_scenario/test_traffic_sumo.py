@@ -6032,8 +6032,10 @@ def test_a_light_the_scenario_held_when_sumo_took_over_is_named(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An init action (``set_all_red``) runs before the backend starts: a light
-    frozen then is the scenario's, and named when SUMO first sets it back; one
-    CARLA's own cycle left showing another state is not."""
+    frozen then is the scenario's, and named when SUMO first sets it back --
+    on the first tick, or, where SUMO showed the same state then, when SUMO
+    first changes it; one SUMO never changes is never named, nor one CARLA's
+    own cycle left showing another state."""
     import typesafe_carla.carla as carla
 
     held = _SwitchedLight("201", carla.TrafficLightState.Red)
@@ -6051,6 +6053,56 @@ def test_a_light_the_scenario_held_when_sumo_took_over_is_named(
     # The held light SUMO showed the same state anyway was not set back.
     assert "1 traffic light(s)" in record.getMessage()
     assert "OpenDRIVE signal 201" in record.getMessage()
+
+
+def test_a_held_light_sumo_agreed_with_is_named_when_sumo_changes_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``set_all_red`` holds the ego's light red, SUMO shows red too at first
+    and turns it green later: the scenario's red is replaced then, and named
+    once.  A held light SUMO never changes is never named."""
+    import typesafe_carla.carla as carla
+
+    ego_light = _SwitchedLight("201", carla.TrafficLightState.Red, frozen=True)
+    steady = _SwitchedLight("202", carla.TrafficLightState.Red, frozen=True)
+    states = {"tls": "rr"}
+    backend, _ = _sumo_driven_lights(
+        {("tls", 0): ego_light, ("tls", 1): steady}, states
+    )
+    backend._held_lights = {id(ego_light), id(steady)}
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()  # SUMO agrees: nothing set back
+        assert caplog.records == []
+        states["tls"] = "Gr"
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Green)
+        (record,) = caplog.records
+        assert "1 traffic light(s)" in record.getMessage()
+        assert "OpenDRIVE signal 201" in record.getMessage()
+        # SUMO's own program goes on: named once only.
+        states["tls"] = "yr"
+        backend._signals_to_carla()
+        states["tls"] = "rr"
+        backend._signals_to_carla()
+    assert len(caplog.records) == 1
+    assert steady.state == int(carla.TrafficLightState.Red)
+
+
+def test_lights_are_named_in_order_of_their_number() -> None:
+    from autoware_carla_scenario.traffic.sumo.backend import _name_order
+
+    names = [
+        "OpenDRIVE signal 10",
+        "actor 7",
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal x",
+    ]
+    assert sorted(names, key=_name_order) == [
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal 10",
+        "OpenDRIVE signal x",
+        "actor 7",
+    ]
 
 
 @needs_sumo

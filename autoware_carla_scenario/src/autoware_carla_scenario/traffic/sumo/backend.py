@@ -5959,16 +5959,15 @@ class SumoTrafficBackend(TrafficBackend):
     def _switched_elsewhere(self, key: int, shown: int) -> bool:
         """Whether the light *key* (its id()), showing *shown*, was switched by
         something else than this backend -- a scenario's action or signal
-        controller -- and is first set back to SUMO's state now: it shows
-        another state than it was last set to, or it was held (frozen) when
-        SUMO took it over and is set for the first time."""
+        controller -- and is first set back to SUMO's state now: it was held
+        (frozen) when SUMO took it over, or it shows another state than it was
+        last set to.  Asked only of a light about to be set: a held light SUMO
+        showed the same state anyway is named when SUMO first changes it, one
+        SUMO never changes never."""
         if key in self._overridden_lights:
             return False
         last = self._light_states.get(key)
-        if last is None:
-            switched = key in self._held_lights
-        else:
-            switched = shown != last
+        switched = key in self._held_lights or (last is not None and shown != last)
         if switched:
             self._overridden_lights.add(key)
         return switched
@@ -5976,10 +5975,7 @@ class SumoTrafficBackend(TrafficBackend):
     def _warn_overridden(self, lights: list[Any]) -> None:
         """Say that *lights*, switched by the scenario, were set back to SUMO's
         states: once per light, as each is first set back."""
-        # Numbers in order: signal 9 before signal 10.
-        names = sorted(
-            (_light_name(light) for light in lights), key=lambda n: (len(n), n)
-        )
+        names = sorted((_light_name(light) for light in lights), key=_name_order)
         shown = ", ".join(names[:10])
         if len(names) > 10:
             shown += f", ... ({len(names) - 10} more)"
@@ -5988,7 +5984,7 @@ class SumoTrafficBackend(TrafficBackend):
             "scenario (a TrafficSignalAction or signal controller) were set back "
             "to SUMO's state, as they are every tick: %s.  A scenario that sets "
             "or judges traffic lights needs traffic_light_authority=carla (the "
-            "default); lights SUMO does not switch keep the scenario's state",
+            "default); only lights with no SUMO link keep the scenario's state",
             len(names),
             shown,
         )
@@ -6040,6 +6036,13 @@ def _light_name(light: Any) -> str:
         return f"OpenDRIVE signal {light.get_opendrive_id()}"
     except Exception:  # noqa: BLE001 - only a name for the log
         return f"actor {getattr(light, 'id', '?')}"
+
+
+def _name_order(name: str) -> tuple[str, int, str]:
+    """A :func:`_light_name` sort key: by kind, then by number (signal 9
+    before signal 10), a non-numeric id last."""
+    kind, _, ident = name.rpartition(" ")
+    return (kind, int(ident) if ident.isdigit() else 1 << 62, ident)
 
 
 def _carla_road_height(world: Any, x: float, y: float) -> Optional[float]:
