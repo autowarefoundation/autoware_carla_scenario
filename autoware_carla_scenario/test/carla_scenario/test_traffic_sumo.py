@@ -674,6 +674,15 @@ class _DrawnVehicles(_HeldVehicles):
     def setParameter(self, sumo_id: str, key: str, value: str) -> None:
         pass
 
+    def setLaneChangeMode(self, sumo_id: str, mode: int) -> None:
+        self._give(sumo_id, "lane_change_mode", mode)
+
+    def setSpeedMode(self, sumo_id: str, mode: int) -> None:
+        pass
+
+    def setColor(self, sumo_id: str, color: Any) -> None:
+        pass
+
 
 class _LeavingQueueModel(_QueueModel):
     """:class:`_QueueModel` that answers what it took out, as SUMO's does."""
@@ -858,10 +867,9 @@ def test_an_entitys_own_override_while_mesoscopic_draws_where_it_would_have(
 
 
 def test_a_released_vehicle_back_from_the_queue_model_keeps_its_draws() -> None:
-    """Put back and published before it departs (released to CARLA), it is
-    still given its draws, for when SUMO drives it again; a run-wide
-    override meanwhile does not draw for it, as for any vehicle CARLA
-    drives (#3444)."""
+    """Put back and published before it departs (released to CARLA), it
+    keeps its draws, sent nothing; a run-wide override meanwhile does not
+    draw for it, as for any vehicle CARLA drives (#3444)."""
     from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
 
     backend, vehicles, _meso, departing = _drawing_backend(
@@ -877,7 +885,32 @@ def test_a_released_vehicle_back_from_the_queue_model_keeps_its_draws() -> None:
     backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6)))
     assert backend._meso_draws["bg1"] == first
     _depart(backend, vehicles, departing, "bg1")
-    assert vehicles.given["bg1"] == first
+    assert "bg1" not in vehicles.given
+    assert backend._vehicle_draws["bg1"] == first
+
+
+def test_a_published_vehicle_back_from_the_queue_model_is_sent_nothing() -> None:
+    """Published before it departs again, CARLA drives it: its kept draws
+    are not sent -- ``lane_changes`` would undo the lane-change mode 0
+    :meth:`_publish` gave it -- nor is anything new drawn, and it keeps
+    them for a later round trip (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        lane_changes=False, speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "e1")
+    kept = dict(backend._vehicle_draws["e1"])
+    state = backend._draws.getstate()
+    assert backend._to_mesoscopic("e1", 0.0)
+    assert backend._to_microscopic(None, "e1", 1.0)
+    backend._publish("e1", SimpleNamespace(id=1))
+    assert vehicles.given["e1"]["lane_change_mode"] == 0
+    given = dict(vehicles.given["e1"])
+    _depart(backend, vehicles, departing, "e1")
+    assert vehicles.given["e1"] == given
+    assert backend._draws.getstate() == state
+    assert backend._vehicle_draws["e1"] == kept
 
 
 def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:

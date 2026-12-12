@@ -537,8 +537,10 @@ class SumoTrafficBackend(TrafficBackend):
         self._released_overrides: dict[str, VehicleParameters] = {}
         #: SUMO id of a scenario's vehicle -> the vehicle overrides given it
         #: alone (override_entity_parameters), layered (the one given last
-        #: wins): drawn for it again each time it departs into SUMO, after
-        #: the run's, so a mesoscopic round trip keeps them (#2592).
+        #: wins): drawn for it, after the run's, when it departs into SUMO
+        #: with no draws kept for it; back from the queue model, its kept
+        #: draws (:attr:`_meso_draws`) carry them, so a round trip keeps
+        #: them without drawing again (#2592, #3444).
         self._own_overrides: dict[str, VehicleParameters] = {}
         #: SUMO id -> the vehicle parameters last sent to it (field ->
         #: value, as :meth:`_draw_vehicle` drew it), while SUMO has it: what
@@ -5272,19 +5274,24 @@ class SumoTrafficBackend(TrafficBackend):
         if draws or sublane or own or returning:
             for sumo_id in self._departed_ids():
                 kept = returning.pop(sumo_id, None)
-                if kept is not None:
-                    # Back from the queue model: the draws it had, its own
-                    # overrides' among them, not new ones from the run's
-                    # stream (#3444, #2592) -- also when released, so that
-                    # SUMO drives it with them again at resume().
-                    self._send_vehicle_draws(sumo_id, kept)
                 if self._published_here(sumo_id):  # CARLA's side drives those
+                    if kept is not None:
+                        # Sent nothing -- its lane-change mode is CARLA's
+                        # (_publish) -- but still its own, for a later round
+                        # trip to give it again and draw nothing new.
+                        self._vehicle_draws.setdefault(sumo_id, {}).update(kept)
                     continue
                 if sublane:
                     self._no_sidestep_standing(sumo_id)
-                if kept is None and draws:
+                if kept is not None:
+                    # Back from the queue model: the draws it had, its own
+                    # overrides' among them, not new ones from the run's
+                    # stream (#3444, #2592).
+                    self._send_vehicle_draws(sumo_id, kept)
+                    continue
+                if draws:
                     self._draw_vehicle(sumo_id, parameters)
-                if kept is None and sumo_id in own:
+                if sumo_id in own:
                     # Its own over the run's, given it after the run's draw.
                     self._draw_vehicle(sumo_id, own[sumo_id])
         overrides = self._pedestrian_overrides
@@ -5339,6 +5346,8 @@ class SumoTrafficBackend(TrafficBackend):
             if value is not None:
                 values[name] = value.draw(rng, VEHICLE_BOUNDS[name])
         if parameters.lane_changes is not None:
+            # The one field that is no spread: a bool, sent as a
+            # lane-change mode (_send_vehicle_draws), not a number.
             values["lane_changes"] = bool(parameters.lane_changes)
         return values
 
