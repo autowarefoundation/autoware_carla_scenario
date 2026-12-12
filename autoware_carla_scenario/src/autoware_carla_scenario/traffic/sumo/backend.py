@@ -594,6 +594,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._settling: set[str] = set()
         #: Vehicles driven to their goal in CARLA, published (finish_at).
         self._approaches: dict[str, Any] = {}
+        #: Those of them warned of, on their way and stopped (_held_at_goal).
+        self._goal_warned: set[tuple[str, bool]] = set()
         #: Vehicles put on their route's junction lane once (_onto_route_lane).
         self._rerouted: set[str] = set()
         #: Actors CARLA drives (skipped at start, or finished in CARLA): one
@@ -1631,6 +1633,29 @@ class SumoTrafficBackend(TrafficBackend):
     def _approaching(self, entity: Any) -> bool:
         return self._published_id(getattr(entity, "actor", None)) in self._approaches
 
+    def _held_at_goal(self, entity: Any, what: str, paced: bool = False) -> bool:
+        """Whether *entity*'s vehicle is driven to its goal in CARLA and
+        stopped there (:meth:`finish_at`), where nothing it is asked to do
+        moves it again: SUMO no longer drives it.  *what* it was asked to do
+        is warned of (once on its way, once stopped) rather than dropped
+        silently (#3463); with *paced* (a speed), only once it has stopped:
+        on its way there a speed is the route's own pacing, dropped quietly."""
+        sumo_id = self._published_id(getattr(entity, "actor", None))
+        if sumo_id is None or sumo_id not in self._approaches:
+            return False
+        stopped = bool(self._approaches[sumo_id].done)
+        if (stopped or not paced) and (sumo_id, stopped) not in self._goal_warned:
+            self._goal_warned.add((sumo_id, stopped))
+            logger.warning(
+                "SUMO: %s %s its goal (stop_at_goal), driven there in CARLA "
+                "and no longer by SUMO; %s is not carried out, nor anything "
+                "else that would move it",
+                sumo_id,
+                "stopped at" if stopped else "is stopping at",
+                what,
+            )
+        return True
+
     def _forget_handed(self, sumo_id: str) -> None:
         """Drop what release() handed over of *sumo_id*: a resume() is not to
         take it back."""
@@ -1897,6 +1922,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._held_back = set()
         self._settling = set()
         self._approaches = {}
+        self._goal_warned = set()
         self._rerouted = set()
         self._published_ids = set()
         self._standing_since = {}
@@ -2035,6 +2061,8 @@ class SumoTrafficBackend(TrafficBackend):
         between it and the lane's centre.  Vehicles beside and behind it are not
         looked at, and a marking that forbids the change refuses it.
         """
+        if self._held_at_goal(entity, f"a lane change to the {direction.value}"):
+            return
         if self._id_of(entity) is None and self._tm_drives_scenario:
             self._tm.change_lane(
                 entity, world, direction, start_after_m, lane_change_length_m
@@ -2340,7 +2368,12 @@ class SumoTrafficBackend(TrafficBackend):
             self._meso.set_speed_cap(meso_id, speed, self._now())
             self._commanded[meso_id] = speed
             return
-        if self._approaching(entity):
+        if speed > 0.0:
+            if self._held_at_goal(
+                entity, f"a speed of {speed_kmh:.0f} km/h", paced=True
+            ):
+                return  # driven to its goal in CARLA, and stopped there
+        elif self._approaching(entity):
             return  # driven to its goal in CARLA, and stopped there
         if self._waits(entity, settling=False):
             # Not on SUMO's road yet: held for when SUMO drives it.  (Moving
@@ -2363,6 +2396,8 @@ class SumoTrafficBackend(TrafficBackend):
         self, entity: Any, world: Any, direction: TurnDirection, **kwargs: Any
     ) -> None:
         """Route *entity* *direction* at the next junction offering that turn."""
+        if self._held_at_goal(entity, f"a {direction.value} turn"):
+            return
         if self._id_of(entity) is None and self._tm_drives_scenario:
             self._tm.turn_at_junction(entity, world, direction, **kwargs)
             return
@@ -3679,6 +3714,8 @@ class SumoTrafficBackend(TrafficBackend):
         """Take published *sumo_id* out of SUMO: its *actor* left the world.
         Parked again, it is brought back in when it comes up."""
         self._external.pop(sumo_id, None)
+        self._goal_warned.discard((sumo_id, False))
+        self._goal_warned.discard((sumo_id, True))
         if self._approaches.pop(sumo_id, None) is not None:
             # Driven in CARLA: published again when it comes back up.
             self._published_ids.add(int(actor.id))

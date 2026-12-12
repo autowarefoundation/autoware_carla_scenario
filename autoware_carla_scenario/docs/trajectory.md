@@ -346,6 +346,16 @@ arrives, or `speed` if that is lower -- as its desired speed, which a
 TrafficManager keeps as a fixed target through later speed zones rather than
 going back to its own); a pedestrian's ends when it arrives.
 
+A vehicle stopped at its goal by `stop_at_goal` stands there, braked, until
+it is asked to drive again. On the TrafficManager, once the route is over (it
+arrived, or the action was stopped), a speed above 0 (a `SetSpeedAction`) or
+a lane change drops the stop and puts the vehicle back on autopilot from
+where it stands; a turn does so at any time, as it gives the vehicle a new
+route. A lane change or turn after the stop leaves it the 0 km/h it stopped
+with, so it stands until given a speed (warned of), and a lane change asked
+for while it is still being driven to its goal is not made (warned of). SUMO no longer drives a vehicle it stopped at its goal in CARLA: a
+speed, lane change or turn asked of it is not carried out, with a warning.
+
 ### Who drives in follow and position modes, and when it ends
 
 For the length of the run the action is the entity's only driver. A vehicle is
