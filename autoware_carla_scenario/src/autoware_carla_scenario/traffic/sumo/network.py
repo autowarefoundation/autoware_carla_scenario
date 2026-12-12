@@ -22,10 +22,11 @@ imported by netconvert's own OpenDRIVE reader instead (:func:`build_network`):
 that network has neither the safe weights (demand is then weighted by the
 fringe factor) nor the traces (CARLA's lights are then matched by position).
 
-The network and what goes with it are cached under a directory named after a hash of the OpenDRIVE text as
-roadgen is given it (:func:`sanitize_opendrive`'s), of the roadgen and SUMO
-package versions and of what the netconvert that builds it says it is
-(``--version``), so a map is converted once per machine.
+The network and what goes with it are cached under a directory named after a
+hash of the OpenDRIVE text as roadgen is given it
+(:func:`sanitize_opendrive`'s), of the roadgen and SUMO package versions and of
+what the netconvert that builds it says it is (``--version``), so a map is
+converted once per machine.
 """
 
 from __future__ import annotations
@@ -475,9 +476,10 @@ def _run_netconvert(
     if proc.returncode < 0:
         # Killed (the OOM killer, a SIGKILL): says nothing of the map, so no
         # reason to fall back -- and cache -- netconvert's own import.
+        tail = proc.stderr.strip()[-2000:]
         raise TrafficBackendError(
             f"{failure}: SUMO's netconvert ({netconvert}) was killed by "
-            f"{_signal_name(-proc.returncode)}: {proc.stderr.strip()[-2000:]}"
+            f"{_signal_name(-proc.returncode)}" + (f": {tail}" if tail else "")
         )
     if proc.returncode != 0 or not (cwd / output).is_file():
         raise _NetconvertFailed(

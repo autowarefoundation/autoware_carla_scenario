@@ -1808,7 +1808,7 @@ def test_a_netconvert_killed_on_roadgens_network_does_not_fall_back(
     cache = tmp_path / "cache"
     with pytest.raises(
         TrafficBackendError,
-        match=r"^netconvert failed: SUMO's netconvert \(.*\) was killed by SIGKILL",
+        match=r"^netconvert failed: SUMO's netconvert \(.*\) was killed by SIGKILL$",
     ) as failed:
         network_module.build_network(crossroads.read_text(), cache)
     assert not isinstance(failed.value, network_module._NetconvertFailed)
