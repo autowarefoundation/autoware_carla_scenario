@@ -4602,7 +4602,7 @@ reading them have controls of their own:</p>
 <tr>
 <td><code>fog_visibility_range_m</code></td>
 <td><code>environment.fog_visibility_range_m</code></td>
-<td>15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600)</td>
+<td>15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600, not detectable 1600-5000, which renders no CARLA fog: <code>fog_density</code> 0, the <code>fog</code> probe's <code>none</code>)</td>
 </tr>
 <tr>
 <td><code>time_of_day</code></td>
@@ -4686,7 +4686,9 @@ precipitation and a dry road; light rain (0.1-2.5 mm/h) a <code>rain</code> of <
 (precipitation 1-30) and a wet road; moderate (2.5-7.6) <code>moderate</code> (30-70)
 and heavy (from 7.6) <code>heavy</code> (from 70), each with standing water
 (<code>road_surface_condition</code>), so no case is covered as no rain on a wet road
-(#2826). The wind's levels follow its speed buckets alike.</p>
+(#2826). The wind's levels follow its speed buckets alike. Fog not
+detectable (from 1600 m) renders a <code>fog_density</code> of 0, the <code>fog</code> probe's
+<code>none</code>: no fog (#3390).</p>
 <p>A config that sets CARLA's fields alone names no condition: the ODD's
 weather is not measured, and drivers see as they always did (a warning says
 so). Where a condition does give the visibility, a <code>sun_altitude_angle</code>
@@ -5868,7 +5870,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 22:06:36 UTC"><span class="timeago" datetime="2026-12-10T22:06:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 22:06:36 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 04:08:16 UTC"><span class="timeago" datetime="2026-12-12T04:08:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 04:08:16 UTC">2026-12-12</span>
   </span>
 
     
