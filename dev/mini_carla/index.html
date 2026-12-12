@@ -2570,25 +2570,27 @@ boxes that move kinematically on the OpenDRIVE road surface, so a scenario
 that needs no camera or LiDAR runs in seconds, on any Linux x86_64 or aarch64
 machine, without a GPU or a CARLA installation.</p>
 <h2 id="selecting-it">Selecting it<a class="headerlink" href="#selecting-it" title="Permanent link">&para;</a></h2>
-<p>Install the <code>mini-carla</code> extra, then pick the backend in the config:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"autoware-carla-scenario[mini-carla]"</span>
-</code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="nv">server</span><span class="o">=</span>mini_carla
+<p>mini-carla is a dependency of the framework: installing
+<code>autoware-carla-scenario</code> (on Linux x86_64 or aarch64, the platforms its
+wheels are built for) installs it too, whether with uv, pip or rosdep's
+<code>python3-autoware-carla-scenario-pip</code> key, which requests no extras. Pick the
+backend in the config:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="nv">server</span><span class="o">=</span>mini_carla
 </code></pre></div>
 <p><code>server=mini_carla</code> is the local server settings (<code>server/localhost.yaml</code>)
 with <code>server.backend: mini_carla</code>; <code>server.backend=mini_carla</code> on the command
 line, or in a scenario's YAML, does the same:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nt">server</span><span class="p">:</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">mini_carla</span><span class="w">       </span><span class="c1"># carla (default) | mini_carla</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">mini_carla_maps_dir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w"> </span><span class="c1"># more &lt;Name&gt;.xodr maps it offers</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">server</span><span class="p">:</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">mini_carla</span><span class="w">       </span><span class="c1"># carla (default) | mini_carla</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">mini_carla_maps_dir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w"> </span><span class="c1"># more &lt;Name&gt;.xodr maps it offers</span>
 </code></pre></div>
 <p>Like a CARLA server, a simulator that already answers at
 <code>server.host</code>:<code>server.port</code> is reused; otherwise the run starts mini-carla
 there and stops it when it ends (a batch keeps one for all its cases).</p>
 <h2 id="versions">Versions<a class="headerlink" href="#versions" title="Permanent link">&para;</a></h2>
 <p>mini-carla is released with typesafe-carla under the same version and tested
-against that client only. The framework pins both to one release (the
-dependency and the <code>mini-carla</code> extra), and a run refuses a mini-carla whose
+against that client only. The framework pins both to one release (two
+dependencies of its own), and a run refuses a mini-carla whose
 version differs from the installed typesafe-carla's. Bump them together.</p>
 <p><code>MINI_CARLA_BIN</code> names another executable (a source build, <code>cargo build
 --release</code> in typesafe_carla's <code>simulator/</code>); the version is then not
@@ -2608,7 +2610,7 @@ value, and when the cases' backends differ only a literal
 (<code>scenario=cut_in/*</code>) is decided by its first match, as without a sweep. A
 program that drives the framework itself, or a pytest suite, sets the variable
 before anything imports typesafe_carla:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">TYPESAFE_CARLA_CARLA_REF</span><span class="o">=</span>ue58-dev<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">TYPESAFE_CARLA_CARLA_REF</span><span class="o">=</span>ue58-dev<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>...
 </code></pre></div>
 <p>and the server manager refuses another client with that advice.</p>
 <h2 id="maps">Maps<a class="headerlink" href="#maps" title="Permanent link">&para;</a></h2>
@@ -2682,7 +2684,7 @@ what <code>scenario-difftest</code> compares two versions of a scenario package 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 16:35:27 UTC"><span class="timeago" datetime="2026-12-11T16:35:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 16:35:27 UTC">2026-12-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 08:17:51 UTC"><span class="timeago" datetime="2026-12-12T08:17:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 08:17:51 UTC">2026-12-12</span>
   </span>
 
     
