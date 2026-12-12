@@ -157,6 +157,9 @@ dropped, or the recorder's own sweep not delivered in time).
   z up: the driver policy's rig frame. `LIDAR_CONCAT`'s points are in it.
 - A **camera**'s frame is the optical one (x right, y down, z forward); its
   intrinsics are the pinhole of its `fov` and resolution, with no distortion.
+  Pixel coordinates are OpenCV's, as T4's: the centre of the top-left pixel
+  is (0, 0), so a `W` x `H` camera's principal point is `((W-1)/2, (H-1)/2)`
+  and its field of view's edges project to -0.5 and `W-0.5`.
   A camera with a `lens` of its own ([F-theta](driver_interface.md#a-camera-with-a-lens-of-its-own-drivercameraslens))
   is written as OpenCV's rational model fitted to the lens: its focal lengths
   and principal point, and `camera_distortion`

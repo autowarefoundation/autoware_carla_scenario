@@ -241,6 +241,9 @@ numbers, its `fps` positive and finite, its `fov` in (0, 180) degrees -- CARLA
 renders the pinhole of the horizontal `fov` -- and its mount (`position_x/y/z`,
 `roll`, `pitch`, `yaw`) finite. A camera out of these bounds is refused as the
 config is read, not when it attaches after the ego spawned.
+The pinhole sent to the driver is in OpenCV's pixel coordinates (the centre
+of the top-left pixel is (0, 0)): focal length `W / (2 tan(fov / 2))` for both
+axes, principal point `((W-1)/2, (H-1)/2)`.
 
 A camera renders at most once a 0.05 s tick, on a tick, so its frame period is
 rounded to whole ticks: an `fps` above 20 delivers 20 frames a second, and an

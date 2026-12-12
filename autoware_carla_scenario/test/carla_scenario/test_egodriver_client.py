@@ -162,7 +162,8 @@ def test_start_session_sends_the_camera_rig(policy: _StubPolicy) -> None:
     assert intrinsics.opencv_pinhole_param.focal_length_x == pytest.approx(
         960 / (2 * math.tan(math.radians(60.0))), rel=1e-6
     )
-    assert intrinsics.opencv_pinhole_param.principal_point_x == pytest.approx(480.0)
+    assert intrinsics.opencv_pinhole_param.principal_point_x == pytest.approx(479.5)
+    assert intrinsics.opencv_pinhole_param.principal_point_y == pytest.approx(301.5)
 
 
 def test_camera_specs_take_a_whole_float_size_as_ints(policy: _StubPolicy) -> None:
