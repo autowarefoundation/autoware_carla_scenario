@@ -176,6 +176,36 @@ def test_an_unreadable_recorded_result_is_an_error(
     assert [it.passed for it in items] == [True, False]
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"index": 1, "errored": False},
+        {"index": 1, "result": None},
+        {"index": 1, "result": [True]},
+        {"index": 1, "result": "passed"},
+    ],
+    ids=["no-result", "null-result", "list-result", "str-result"],
+)
+def test_a_record_without_a_result_object_is_an_error(
+    tmp_path: Path, record: dict[str, Any]
+) -> None:
+    """#3428: an outcome without a ``result`` object holds no verdict, as
+    one whose result cannot be reported does: an error, as collect has it,
+    not pending."""
+    batch = _slurm_batch(tmp_path)
+    _record(batch, 0, True, "ok", T0 + 10)
+    _write(batch / "slurm" / "results" / "1.json", record, T0 + 10)
+    found = results.load_results(tmp_path, "batch", DATE, TIME, metrics=False)
+    assert [(r.passed, r.outcome, r.pending) for r in found] == [
+        (True, "pass", False),
+        (False, "error", False),
+    ]
+    assert found[1].message.startswith("No verdict:"), found[1].message
+    assert "1.json" in found[1].message
+    items = scanner.load_session(tmp_path, "batch", DATE, TIME)
+    assert [it.passed for it in items] == [True, False]
+
+
 def test_a_duration_too_long_for_a_float_is_none() -> None:
     """#1726: ``_seconds`` reads an integer that ``float()`` overflows on as
     no duration, in the results and the session pages alike."""
