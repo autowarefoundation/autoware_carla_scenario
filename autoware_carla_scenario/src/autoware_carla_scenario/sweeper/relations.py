@@ -105,8 +105,13 @@ logger = logging.getLogger(__name__)
 MAX_REJECTIONS = 1000
 
 #: How many times a parameter drawn on its own (step 4) is drawn again before
-#: it takes the value Z3's model gives it.
+#: it takes a value Z3's models give it.
 _SEQUENTIAL_RETRIES = 32
+
+#: How many distinct values Z3's models give a parameter whose draws all
+#: failed (step 4); the case's rng picks one of them, so a key the relations
+#: leave a few values does not take Z3's first model in every case (#3409).
+_SEQUENTIAL_MODELS = 8
 
 #: The types of a relation's values.
 NUM, STR, BOOL = "number", "string", "bool"
@@ -1155,7 +1160,7 @@ class RelationSolver:
                             f"({result}: {solver.reason_unknown()})"
                         )
                     )
-                exact = solver.model().eval(case.env[key], model_completion=True)
+                exact = self._pick_model_value(case, key, solver, rng)
                 found = _as_float(z3, exact)
                 value = low if found is None else found
                 if found is None:
@@ -1173,3 +1178,26 @@ class RelationSolver:
             pinned[key] = exact
             solver.add(case.env[key] == exact)
         return drawn
+
+    @staticmethod
+    def _pick_model_value(
+        case: _Case, key: str, solver: Any, rng: random.Random
+    ) -> Any:
+        """A value of *key* Z3's models give, picked with *rng*: up to
+        ``_SEQUENTIAL_MODELS`` distinct ones, each found value blocked to find
+        the next, so a key the relations leave a few values draws among them
+        rather than always taking the first model (#3409).  *solver* is
+        satisfiable and is left as it was."""
+        z3 = _z3()
+        var = case.env[key]
+        values = [solver.model().eval(var, model_completion=True)]
+        solver.push()
+        try:
+            while len(values) < _SEQUENTIAL_MODELS:
+                solver.add(var != values[-1])
+                if solver.check() != z3.sat:
+                    break
+                values.append(solver.model().eval(var, model_completion=True))
+        finally:
+            solver.pop()
+        return values[rng.randrange(len(values))]

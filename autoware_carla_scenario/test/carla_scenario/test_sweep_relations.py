@@ -300,6 +300,34 @@ def test_an_equality_whose_solution_is_no_float_draws_every_key(
             assert lo <= drawn[k] <= hi
 
 
+@pytest.mark.parametrize(
+    "relation", ["scenario.params.x in [5, 25]", "x == 5 or x == 25"]
+)
+def test_a_key_left_a_few_values_draws_among_them(relation: str) -> None:
+    # Every candidate draw fails, so each value comes from the solver; the
+    # case's rng picks among the values the relation allows rather than every
+    # case taking Z3's first model (#3409).
+    key = relation.split(" ", 1)[0]
+    sweep = {
+        "constraints": {key: _uniform(0.0, 40.0)},
+        "relations": [relation],
+        "samples": 20,
+    }
+    cases = expand_sweep(sweep, None, scenario="s")
+    assert len(cases) == 20
+    values = [_values(c)[key] for c in cases]
+    assert set(values) == {5.0, 25.0}
+    # Deterministic per case.
+    assert expand_sweep(sweep, None, scenario="s") == cases
+    solver = RelationSolver(
+        parse_relations([relation]), {key: UniformDistribution(0.0, 40.0)}
+    )
+    seeds = range(16)
+    alone = [solver.draw({}, random.Random(seed)) for seed in seeds]
+    assert {d[key] for d in alone} == {5.0, 25.0}
+    assert [solver.draw({}, random.Random(s)) for s in reversed(seeds)] == alone[::-1]
+
+
 def test_a_solver_failure_while_drawing_is_a_value_error_naming_the_relations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
