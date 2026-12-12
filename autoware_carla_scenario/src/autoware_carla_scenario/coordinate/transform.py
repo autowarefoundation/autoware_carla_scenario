@@ -543,7 +543,7 @@ def lane_change_target_lanelets(
     different places), the lanelets of its lane before it, back to the one
     beside the position
     (:func:`~autoware_carla_scenario.trajectory.relative_lane.walk_abreast`),
-    follow (#3430): the first is still :func:`lane_beside`'s.  Empty
+    follow, nearest first (#3430): the first is still :func:`lane_beside`'s.  Empty
     when there is no lane beside on that side: a lane change there has
     nowhere to end.
 
@@ -573,9 +573,11 @@ def lane_change_target_lanelets(
 
         mm = MapManager.get_instance()
         layer = mm.lanelet_map.laneletLayer
-        point = lanelet2.geometry.interpolatedPointAtDistance(
-            lanelet2.geometry.to2D(layer[lanelet_id].centerline), s
-        )
+        centerline = lanelet2.geometry.to2D(layer[lanelet_id].centerline)
+        # Clamped, as a Lanelet2Pose's s is: a negative distance would count
+        # from the line's end.
+        along = min(max(float(s), 0.0), float(lanelet2.geometry.length(centerline)))
+        point = lanelet2.geometry.interpolatedPointAtDistance(centerline, along)
         walked = walk_abreast(
             mm.routing_graph, layer[found], float(point.x), float(point.y)
         )

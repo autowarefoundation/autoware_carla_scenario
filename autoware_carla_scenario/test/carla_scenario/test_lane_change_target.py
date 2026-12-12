@@ -383,6 +383,9 @@ class TestTargetsWhereLanesAreCutElsewhere:
         assert 141 in targets
         # Past where 145 starts, it is beside the position.
         assert 141 not in lane_change_target_lanelets(146, "left", s=15.0)
+        # An s a hair before the start reads as the start, not from the end.
+        assert 141 in lane_change_target_lanelets(146, "left", s=-1e-7)
+        assert 141 in lane_change_target_lanelets(146, "left", s=-0.5)
 
     def test_a_neighbour_that_starts_abreast_adds_nothing(
         self, loaded_map: None
