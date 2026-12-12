@@ -2987,13 +2987,16 @@ the road user is brought in where it was declared, and a prop is not added.</p>
 <li><strong><code>d_lane</code> across.</strong> At the point <code>ds</code> reached, one step per lane through
    the routing graph's left or right neighbour -- lane-changeable or not (a
    solid line still has a lane beyond it), but only lanes of the same
-   direction of travel. The point keeps abreast: its distance along the
-   neighbour is where the point projects onto it, so the outside of a bend is
-   not shortchanged. A missing neighbour is an error naming the lanelet and the
-   side. Lanelet2 only knows a neighbour that shares the lanelet's whole side,
-   so where the two lanes are split into lanelets at different points (one
-   20 m lanelet beside two 10 m ones) there is no neighbour to step to, and
-   the vertex raises the same error.</li>
+   direction of travel. The point keeps abreast: where the two lanes are
+   split into lanelets at different points, the neighbour can end before the
+   point or start after it, so the step goes on along the neighbour's lane, to
+   the lanelet that follows or precedes it, while that is nearer the point
+   (not into or out of a junction); its distance along that lanelet is where
+   the point projects onto it, so the outside of a bend is not shortchanged
+   either. A missing neighbour is an error naming the lanelet and the side: a
+   lane the routing graph does not relate to the lanelet at all (bounds of its
+   own rather than a shared line) is no neighbour to step to, and the vertex
+   raises that error.</li>
 <li><strong><code>offset</code> and <code>yaw</code></strong> are applied on that lanelet, which gives a
    <code>Lanelet2Pose</code>, converted to CARLA coordinates like any other.</li>
 </ol>
@@ -4017,7 +4020,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 05:34:25 UTC"><span class="timeago" datetime="2026-12-12T05:34:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 05:34:25 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 13:46:11 UTC"><span class="timeago" datetime="2026-12-12T13:46:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 13:46:11 UTC">2026-12-12</span>
   </span>
 
     
