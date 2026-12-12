@@ -3102,8 +3102,10 @@ def test_a_background_vehicle_taken_over_is_removed_with_its_mirror(
         mirror = backend._ambient[handle]
         backend.release_actor(world, mirror)
         assert backend._external[handle] is mirror
+        assert backend.released_background(world) == {handle}
 
         backend.remove_background(world, handle)
+        assert backend.released_background(world) == set()
         pushed.clear()
         for i in range(5):
             backend.tick(world, (5 + i) * 0.05)

@@ -271,7 +271,9 @@ carry on.
 A background vehicle NADE has taken over is not taken off the road under it
 (#3419): a `TrafficSinkAction` leaves it be while NADE drives it, and removes
 it on a later tick, once it is handed back, if it is still on the sink's
-lanelets; a construction zone's `clear_traffic` leaves it be. Should its actor
+lanelets. A construction zone's `clear_traffic`, which acts once as the zone
+appears, leaves it be, so after hand-back it stays in the zone and drives on
+through it; a sink on the zone's lanelets takes it off then. Should its actor
 be destroyed all the same (the backend or the server removing it), its path
 ends there and nothing is handed back.
 
@@ -440,7 +442,9 @@ actions, so two zones with the same label each own their own props (#2013).
 Unlike a vehicle, a prop may appear while a run is under way. When the zone appears, two things happen:
 
 - `clear_traffic` takes the backend's background vehicles in the zone off the
-  road;
+  road, but one an adversity drives then (#3419): that one is not cleared,
+  and once handed back it drives on through the zone. Pair the zone with a
+  `TrafficSinkAction` on its lanelets to keep it clear;
 - `close_lane` tells the backend the lane is closed. SUMO then disallows
   every vehicle class on it, as TeraSim's `full_lane` mode does. The
   TrafficManager cannot close a lane, and says so; a `TrafficSinkAction` on
