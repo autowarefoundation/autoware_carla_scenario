@@ -2480,10 +2480,10 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert [e.getID() for e in road.getOutgoing()] == ["9.fwd"]
     # Its roads both of whose ends meet one junction: a long one split in
     # two, a short one the junction's shape covers folded into it.
-    assert [e.getID() for e in net.getEdge("241.fwd").getOutgoing()] == ["241.fwd#2"]
-    assert net.getEdge("241.fwd#2").getToNode().getID() == "j_1025"
+    assert [e.getID() for e in net.getEdge("242.fwd").getOutgoing()] == ["242.fwd#2"]
+    assert net.getEdge("242.fwd#2").getToNode().getID() == "j_1025"
     assert not net.hasEdge("133.fwd")
-    assert "247.fwd" in [e.getID() for e in net.getEdge("245.fwd").getOutgoing()]
+    assert "248.fwd" in [e.getID() for e in net.getEdge("246.fwd").getOutgoing()]
 
 
 @pytest.mark.slow
