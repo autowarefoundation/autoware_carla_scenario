@@ -1244,6 +1244,73 @@ class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
         ]
         assert second.state is ActionState.START_TRANSITION
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"target_speed_kmh": 20.0, "rate_kmh_s": 5.0},
+            {"relative_to": "ego", "rate_kmh_s": 5.0},
+            {"target_speed_kmh": 20.0, "rate_kmh_s": 5.0, "reissue": True},
+        ],
+        ids=["absolute", "relative", "reissue"],
+    )
+    def test_a_rate_limited_one_of_no_vehicle_ends_and_frees_its_speed(
+        self, kwargs: dict
+    ) -> None:
+        """A rate-limited change of a vehicle that is not there does not wait
+        for an arrival it never makes, holding its speed (#3469): it holds it
+        for the trigger's tick alone, and its run ends."""
+        from autoware_carla_scenario.conditions.elapsed_time import (
+            ElapsedTimeCondition,
+        )
+
+        world = _FakeWorld(_reference(20.0))
+        first = SetSpeedAction("gone", **kwargs)
+        second = SetSpeedAction(
+            "gone", 30.0, condition=ElapsedTimeCondition(0.05, label="t")
+        )
+        states = []
+        for tick in range(4):
+            first.tick(world, tick * 0.1)
+            second.tick(world, tick * 0.1)  # no ControlConflictError
+            states.append(first.state)
+
+        assert states == [
+            ActionState.START_TRANSITION,
+            ActionState.END_TRANSITION,
+            ActionState.COMPLETE,
+            ActionState.COMPLETE,
+        ]
+        assert second.state is not ActionState.STANDBY
+
+    def test_a_rate_limited_one_waits_for_its_arrival_again_once_reset(
+        self,
+    ) -> None:
+        """The arrival dropped for a run with no vehicle is put back for the
+        next run: with the vehicle there, it runs until the vehicle arrives,
+        holding its speed meanwhile."""
+        from autoware_carla_scenario.control_domain import ControlConflictError
+
+        action = SetSpeedAction("npc1", 20.0, rate_kmh_s=5.0)
+        action.tick(_FakeWorld(), 0.0)
+        action.tick(_FakeWorld(), 0.1)
+        action.tick(_FakeWorld(), 0.2)
+        assert action.state is ActionState.COMPLETE
+
+        action.reset()
+        vehicle = _RecordingVehicle()
+        register_entity("npc1", vehicle)
+        try:
+            world = _FakeWorld(vehicle)
+            other = self._next_tick_action()
+            for tick in range(5):
+                action.tick(world, tick * 0.1)
+            assert action.state is ActionState.RUNNING
+            assert vehicle.commanded  # walking towards the target
+            with pytest.raises(ControlConflictError):
+                other.tick(world, 0.5)
+        finally:
+            unregister_entity("npc1")
+
     def test_reissue_true_holds_it_for_the_run(
         self, vehicle: _RecordingVehicle
     ) -> None:
