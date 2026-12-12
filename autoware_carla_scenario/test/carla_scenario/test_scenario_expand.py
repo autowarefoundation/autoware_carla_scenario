@@ -555,6 +555,49 @@ class TestExpandConfig:
         assert expand_config(cfg) == [[]]
         assert expand_config(cfg, ["ego.spawn_s=3.0"]) == [["ego.spawn_s=3.0"]]
 
+    # A concrete config is its one case, so its `sweep.case_index` is checked
+    # and applied as a logical sweep's is, not ignored (#3438): 0 keeps the
+    # case, 1 or more is past it, a value no whole number >= 0 is refused.
+    @pytest.mark.parametrize("value", [0, "0", None])
+    def test_a_concrete_scenario_keeps_its_case_at_index_0(self, value: object) -> None:
+        cfg = OmegaConf.create(
+            {
+                "scenario": {"name": "x"},
+                "map": {"name": "Town10HD_Opt"},
+                "sweep": {"case_index": value},
+            }
+        )
+        assert expand_config(cfg, ["ego.spawn_s=3.0"]) == [["ego.spawn_s=3.0"]]
+
+    @pytest.mark.parametrize(
+        ("value", "why"),
+        [
+            (1, "1 is out of range: the sweep expands to 1 case(s)"),
+            (7, "7 is out of range: the sweep expands to 1 case(s)"),
+            ("abc", "must be a whole number, got 'abc'"),
+            (-1, "must be >= 0, got -1"),
+            (1.5, "must be a whole number, got 1.5"),
+            (True, "must be a whole number, got True"),
+        ],
+    )
+    def test_a_concrete_scenario_refuses_an_invalid_case_index(
+        self, value: object, why: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _no_map(*_args, **_kwargs):
+            raise AssertionError("a concrete scenario needs no map")
+
+        monkeypatch.setattr("autoware_carla_scenario.maps.resolve_map_paths", _no_map)
+        cfg = OmegaConf.create(
+            {
+                "scenario": {"name": "x"},
+                "map": {"name": "Town10HD_Opt"},
+                "sweep": {"case_index": value},
+            }
+        )
+        with pytest.raises(ValueError) as error:
+            expand_config(cfg)
+        assert str(error.value) == f"sweep.case_index {why}"
+
     # A concrete config's `controls:` are checked as a sweep's are, and as
     # `scenario-check` checks them (#1191): they used to be read only when
     # the config had a sweep.
@@ -1361,6 +1404,42 @@ def test_the_cli_takes_a_scenario_argument_given_twice_alike(
     assert code == 0
     listing = json.loads(capsys.readouterr().out)
     assert listing == {"scenario": "intersection_passing/straight_3npc", "cases": [[]]}
+
+
+# A scenario without a sweep is one case: scenario-expand keeps it at
+# `sweep.case_index=0` and refuses an index past it, or no whole number >= 0,
+# as it refuses a logical scenario's (#3438); it used to list the case.
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ("7", "7 is out of range: the sweep expands to 1 case(s)"),
+        ("abc", "must be a whole number, got 'abc'"),
+        ("-1", "must be >= 0, got -1"),
+        ("1.5", "must be a whole number, got 1.5"),
+    ],
+)
+def test_the_cli_refuses_an_invalid_case_index_of_a_concrete_scenario(
+    capsys: pytest.CaptureFixture[str], value: str, why: str
+) -> None:
+    from autoware_carla_scenario.examples.expand import main
+
+    name = "intersection_passing/straight_3npc"
+    code = main([f"scenario={name}", f"++sweep.case_index={value}"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert f"Error: {name}: sweep.case_index {why}\n" in captured.err
+    assert "Traceback" not in captured.err
+    assert captured.out == ""
+
+
+def test_the_cli_lists_a_concrete_scenario_at_case_index_0(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from autoware_carla_scenario.examples.expand import main
+
+    name = "intersection_passing/straight_3npc"
+    assert main([f"scenario={name}", "++sweep.case_index=0"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"scenario": name, "cases": [[]]}
 
 
 # A scenario without a sweep has its `controls:` checked too (#1191).

@@ -316,6 +316,26 @@ def test_a_batch_refuses_a_concrete_scenario_with_invalid_controls(
     assert batch.configs == []
 
 
+# A scenario without a sweep is one case: a batch refuses a
+# `sweep.case_index` past it before anything runs, as it refuses a logical
+# scenario's, rather than run the case anyway (#3438).
+def test_a_batch_refuses_a_case_index_past_a_concrete_scenario(
+    batch: _Batch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    with pytest.raises(SystemExit) as exited:
+        run.run_batch([_CONCRETE], ["++sweep.case_index=1"], expand=True)
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert (
+        f"Error: {_CONCRETE}: sweep.case_index 1 is out of range: the sweep "
+        "expands to 1 case(s)"
+    ) in err
+    assert "Traceback" not in err
+    assert batch.configs == []
+
+
 # A scenario whose sweep expands to no case is refused before anything runs,
 # naming it, as the lanelet sweeper refuses it (#1407): the batch used to log
 # "0 case(s)" and run the other scenarios' cases alone.

@@ -222,6 +222,29 @@ def test_an_odd_sample_count_of_no_case_is_refused_on_the_real_config(
     assert "jobs" not in started
 
 
+# The viewer refuses a `sweep.case_index` past a concrete scenario's one
+# case, as scenario-expand and a batch do, rather than run the case (#3438).
+@pytest.mark.usefixtures("at_repo_root")
+def test_a_case_index_past_a_concrete_scenario_is_refused(
+    started: dict[str, Any], client: TestClient
+) -> None:
+    response = client.post(
+        "/api/run",
+        json={
+            "scenario": "intersection_passing/straight_3npc",
+            "extra_overrides": ["++sweep.case_index=1"],
+            "sweeper": "x",
+        },
+    )
+    data = response.json()
+    assert data["status"] == "error"
+    assert (
+        "intersection_passing/straight_3npc: ValueError: sweep.case_index 1 is "
+        "out of range: the sweep expands to 1 case(s)"
+    ) in data["message"]
+    assert "jobs" not in started
+
+
 def test_a_scenario_without_a_sweep_runs_once(
     started: dict[str, Any], client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

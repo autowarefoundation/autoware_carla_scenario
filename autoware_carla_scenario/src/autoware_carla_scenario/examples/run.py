@@ -2701,7 +2701,8 @@ def _expand_batch(
     refuses it with) or its sweep expands to no case, as the lanelet sweeper
     refuses one (#1407): every such scenario is reported, each named, since a
     batch missing a scenario it was asked for must not look like a complete
-    one. A scenario without a sweep is one case, never refused.
+    one. A scenario without a sweep is one case, never refused for
+    expanding to none; a ``sweep.case_index`` other than 0 is past it.
     ``HYDRA_FULL_ERROR=1`` raises an invalid sweep's error, or a refused
     config value's, instead.  *documents* are the scenario documents already
     loaded, by name (:func:`check_scenario_maps`), filled here;
