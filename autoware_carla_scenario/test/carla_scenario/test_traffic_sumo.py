@@ -2486,6 +2486,77 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert "247.fwd" in [e.getID() for e in net.getEdge("245.fwd").getOutgoing()]
 
 
+@pytest.mark.slow
+@needs_sumo
+def test_each_nishishinjuku_link_follows_the_light_of_its_own_movement(
+    tmp_path: Path,
+) -> None:
+    """#3450: roadgen traces each of the map's lights, which stand on the
+    junctions' connecting roads, to every link leaving its lane, and the last
+    light in actor order won.  Lights standing where CARLA has them (their
+    stop and exit points, read off mini-carla) now each switch their own."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+    from autoware_carla_scenario.traffic.sumo.network import build_network
+
+    xodr = Path(__file__).parents[3] / "data" / "nishishinjuku_carla.xodr"
+    network = build_network(xodr.read_text(encoding="utf-8"), tmp_path / "cache")
+    net = sumolib.net.readNet(str(network.net_file))
+
+    def controlled(tls: str) -> list[list[tuple[str, str, str]]]:
+        links: dict[int, list[tuple[str, str, str]]] = {}
+        for in_lane, out_lane, index in net.getTLS(tls).getConnections():
+            links.setdefault(index, []).append((in_lane.getID(), out_lane.getID(), ""))
+        return [links.get(i, []) for i in range(max(links) + 1)]
+
+    def light(
+        opendrive_id: str, stop: tuple[float, float], out: tuple[float, float]
+    ) -> SimpleNamespace:
+        exit_point = _Waypoint(*out, in_junction=False)
+        middle = _Waypoint(*stop, in_junction=True, ahead=[exit_point])
+        start = _Waypoint(*stop, in_junction=True, ahead=[middle])
+        return SimpleNamespace(
+            get_opendrive_id=lambda: opendrive_id,
+            get_affected_lane_waypoints=lambda: [start],
+        )
+
+    # Junction 1010: from road 85 onto road 66 (light 58) and 67 (210);
+    # junction 1029: from road 256 onto 249 (265) and 248 (266, 268 a lane on).
+    stop_1010, stop_1029 = (-122.88, -227.76), (252.37, -347.01)
+    lights = {
+        "58": light("58", stop_1010, (-132.27, -278.88)),
+        "210": light("210", stop_1010, (-129.47, -279.30)),
+        "265": light("265", stop_1029, (281.79, -325.18)),
+        "266": light("266", stop_1029, (281.67, -328.36)),
+        "268": light("268", stop_1029, (281.82, -331.31)),
+    }
+    backend = SumoTrafficBackend()
+    backend._network = network
+    backend._net = net
+    backend._offset = (0.0, 0.0)
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(getControlledLinks=controlled)
+    )
+    for order in (list(lights.values()), list(reversed(lights.values()))):
+        world = SimpleNamespace(
+            get_actors=lambda order=order: SimpleNamespace(filter=lambda _: order)
+        )
+        matched = backend._match_signals(world)
+        leading = {
+            link: [
+                tl.get_opendrive_id()
+                for tl in matched[link][: backend._signal_leads.get(link, 99)]
+            ]
+            for link in matched
+        }
+        assert leading[("j_1010", 7)] == ["58"]
+        assert leading[("j_1010", 8)] == ["210"]
+        assert leading[("j_1029", 2)] == ["265"]
+        assert leading[("j_1029", 0)] == ["268"]
+        assert leading[("j_1029", 1)] == ["266"]
+
+
 @needs_sumo
 def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
     crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

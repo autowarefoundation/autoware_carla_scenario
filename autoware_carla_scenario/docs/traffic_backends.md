@@ -1878,7 +1878,8 @@ every movement from it, so a light then keeps only the links of its own: its
 movement is followed through the junction to where it leaves it, and the links
 into the SUMO edge there are kept (all of them when none is within 5 m). A
 light standing before its junction governs the whole lane and keeps every
-link. A link several lights still claim -- movements SUMO does not tell apart,
+link. A link no light keeps -- a movement the map does not signal, from a lane
+it does -- runs on SUMO's own program, as any link no light switches. A link several lights still claim -- movements SUMO does not tell apart,
 such as two connecting roads onto one road from what is one lane in SUMO --
 follows the light whose movement leaves the junction nearest the link's
 outgoing lane, and the other heads of that movement: such lights are rarely
