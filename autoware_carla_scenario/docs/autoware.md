@@ -480,7 +480,10 @@ uv run scenario --multirun hydra/sweeper=lanelet_constraint \
 ```
 
 `sweep.job_timeout_seconds` (120 s by default, and when `null`; `+` adds it
-to a sweep YAML that does not set it; 0 for no timeout) is a whole job's
+to a sweep YAML that does not set it; 0 for no timeout; the lanelet sweeper's
+alone: a `--multirun` batch of a glob, `launcher=slurm` or `launcher=flyte`
+has no hard per-case timeout, and runs such a scenario with a `Warning:`
+that it does not apply it) is a whole job's
 budget, in whole seconds -- a fraction, a negative value, NaN, infinity, a
 value above 2147483647 (what `signal.alarm` takes) or text (`'900'`) is
 refused, with exit

@@ -220,7 +220,7 @@ of it runs while the scenario does. Every message of a sample is stamped
 |---|---|---|
 | `/tf_static` | `tf2_msgs/msg/TFMessage` | `base_link` to each camera's optical frame (`<logical_id>/camera_optical_link`, the channel lower-cased), its `calibrated_sensor`; once, on the first sample, transient local (latched) |
 | `/tf` | `tf2_msgs/msg/TFMessage` | `map` to `base_link`: the sample's `ego_pose` |
-| `/localization/kinematic_state` | `nav_msgs/msg/Odometry` | The same pose, and the twist of `base_link` in its own frame (`ego_pose`'s `twist`) |
+| `/localization/kinematic_state` | `nav_msgs/msg/Odometry` | The same pose, and the twist of `base_link` in its own frame (`ego_pose`'s `twist`, whose angular part is `yaw_rate, pitch_rate, roll_rate`: its `angular` is `x` the roll rate, `y` the pitch rate, `z` the yaw rate) |
 | `/sensing/lidar/concatenated/pointcloud` | `sensor_msgs/msg/PointCloud2` | `LIDAR_CONCAT`'s sweep in `base_link`, its `.pcd.bin` as it is: `x, y, z, intensity` float32 fields (intensity on the 0-255 scale), the ring after them padding (a run with a LiDAR) |
 | `/sensing/camera/<logical_id>/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` | The camera's `.jpg`, byte for byte |
 | `/sensing/camera/<logical_id>/camera_info` | `sensor_msgs/msg/CameraInfo` | Beside each frame: its size, and the dataset's intrinsics and distortion (`plumb_bob`, or `rational_polynomial` for a camera with a lens) |
