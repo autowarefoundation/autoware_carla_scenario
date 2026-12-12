@@ -51,6 +51,7 @@ from autoware_carla_scenario.coordinate.transform import (
 from autoware_carla_scenario.trajectory.relative_lane import (
     _end_heading,
     _heading_at,
+    _length,
     _straightest,
     advance_along_lane,
     reference_lane_pose,
@@ -558,6 +559,31 @@ class TestAbreastWhereLanesAreCutElsewhere:
     ) -> None:
         lanelet_id, _s = shift_lanes(*nishishinjuku, 141, 50.0, -1)
         assert lanelet_id == 142
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "at_end", "d_lane", "expected"),
+        [(144, False, -1, 145), (82, True, 1, 81), (57, False, -2, 59)],
+    )
+    def test_a_point_at_a_seam_stays_on_the_neighbour(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        lanelet_id: int,
+        at_end: bool,
+        d_lane: int,
+        expected: int,
+    ) -> None:
+        """At a lanelet's start or end, the neighbour's start or end is
+        abreast, up to float noise: the walk must not move on to the lanelet
+        before or after it, nor, two lanes over, lose the lane beyond."""
+        lanelet_map, _graph = nishishinjuku
+        s = _length(lanelet_map.laneletLayer[lanelet_id]) if at_end else 0.0
+        found, _s = shift_lanes(*nishishinjuku, lanelet_id, s, d_lane)
+        assert found == expected
+
+    def test_two_lanes_from_a_seam_in_a_junction(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        assert shift_lanes(*nishishinjuku, 3002149, 0.0, 2)[0] == 3002147
 
 
 class TestAcrossLanes:

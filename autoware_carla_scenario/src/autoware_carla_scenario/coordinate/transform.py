@@ -38,7 +38,6 @@ import numpy.typing as npt
 
 if TYPE_CHECKING:
     import lxml.etree
-    from lanelet2.core import ConstLanelet
     from pyxodr.road_objects.lane import Lane
     from pyxodr.road_objects.lane_section import LaneSection
     from pyxodr.road_objects.network import RoadNetwork
@@ -522,49 +521,6 @@ def lanelets_beside(lanelet_id: int) -> list[int]:
     return found
 
 
-def _behind_beside(lanelet_id: int, s: float, beside: int) -> list[int]:
-    """The lanelets of *beside*'s lane before it that lie beside *lanelet_id*
-    at *s*, in driving order; empty where *beside* starts abreast of that
-    point or before.
-
-    Walked back through the routing graph -- not into or out of a junction --
-    while that brings the lane's centreline nearer the point, as
-    :func:`~autoware_carla_scenario.trajectory.relative_lane.shift_lanes`
-    walks to the lanelet abreast of a point (#3430).
-    """
-    # Imported here, as in lanes_ahead_before_junction(): trajectory is
-    # outside coordinate.
-    from ..lanelet_junction import is_junction_lanelet  # noqa: PLC0415
-    from ..trajectory.relative_lane import (  # noqa: PLC0415
-        _MAX_ABREAST_HOPS,
-        _centreline,
-        _gap,
-        _point_at,
-    )
-
-    mm = MapManager.get_instance()
-    layer = mm.lanelet_map.laneletLayer
-    graph = mm.routing_graph
-    x, y = _point_at(_centreline(layer[lanelet_id]), s)
-    current = layer[beside]
-    best = _gap(current, x, y)
-    junction = is_junction_lanelet(current)
-    found: list[int] = []
-    for _hop in range(_MAX_ABREAST_HOPS):
-        nearer: Optional[ConstLanelet] = None
-        for previous in sorted(graph.previous(current), key=lambda ll: int(ll.id)):
-            if int(previous.id) in found or is_junction_lanelet(previous) != junction:
-                continue
-            gap = _gap(previous, x, y)
-            if gap < best - 1e-6:
-                best, nearer = gap, previous
-        if nearer is None:
-            break
-        found.insert(0, int(nearer.id))
-        current = nearer
-    return found
-
-
 #: How far ahead (m) :func:`lane_change_target_lanelets` looks for the
 #: lanelets that also count as the lane beside;
 #: :func:`lanes_ahead_before_junction` stops at the next junction well before.
@@ -584,8 +540,10 @@ def lane_change_target_lanelets(
     *lanelet_id*'s own lane also reaches before its junction -- a lane beside
     that merges into it.  Given *s*, a position along *lanelet_id*, and where
     the lanelet beside starts after it (the two lanes are cut into lanelets at
-    different places), the lanelets of its lane before it that lie beside the
-    position follow (#3430): the first is still :func:`lane_beside`'s.  Empty
+    different places), the lanelets of its lane before it, back to the one
+    beside the position
+    (:func:`~autoware_carla_scenario.trajectory.relative_lane.walk_abreast`),
+    follow (#3430): the first is still :func:`lane_beside`'s.  Empty
     when there is no lane beside on that side: a lane change there has
     nowhere to end.
 
@@ -609,7 +567,20 @@ def lane_change_target_lanelets(
         if lanelet not in own:
             targets.append(lanelet)
     if s is not None:
-        for lanelet in _behind_beside(lanelet_id, s, found):
+        # Imported here, as in lanes_ahead_before_junction(): trajectory is
+        # outside coordinate.
+        from ..trajectory.relative_lane import walk_abreast  # noqa: PLC0415
+
+        mm = MapManager.get_instance()
+        layer = mm.lanelet_map.laneletLayer
+        point = lanelet2.geometry.interpolatedPointAtDistance(
+            lanelet2.geometry.to2D(layer[lanelet_id].centerline), s
+        )
+        walked = walk_abreast(
+            mm.routing_graph, layer[found], float(point.x), float(point.y)
+        )
+        for walked_to in walked[1:]:
+            lanelet = int(walked_to.id)
             if lanelet not in own and lanelet not in targets:
                 targets.append(lanelet)
     return targets

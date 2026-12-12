@@ -350,3 +350,10 @@ class TestAbreastWhereLanesAreCutElsewhere:
         pose = resolve_route_pose(RouteLanePose(ds=ds, d_lane=1, anchor="start"), frame)
         assert pose.lanelet_id == 141  # type: ignore[union-attr]
         assert pose.s == pytest.approx(89.67, abs=0.01)  # type: ignore[union-attr]
+
+    def test_two_lanes_from_a_seam(self, nishishinjuku: tuple[Any, Any]) -> None:
+        """At 3002149's start the lanes beside are at their seams too: the
+        shift must not walk off them and lose the lane two over."""
+        frame = _along(*nishishinjuku, (3002149,))
+        pose = resolve_route_pose(RouteLanePose(d_lane=2, anchor="start"), frame)
+        assert pose.lanelet_id == 3002147  # type: ignore[union-attr]

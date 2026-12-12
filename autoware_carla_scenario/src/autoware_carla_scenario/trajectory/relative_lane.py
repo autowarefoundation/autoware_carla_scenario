@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from lanelet2.routing import RoutingGraph
 
 __all__ = [
+    "ABREAST_MARGIN_M",
     "LANE_PATH_MAX_LANELETS",
     "advance_along_lane",
     "lane_between",
@@ -45,6 +46,7 @@ __all__ = [
     "reference_lane_pose_of",
     "relative_lane_pose",
     "shift_lanes",
+    "walk_abreast",
 ]
 
 #: How many lanelets nearest the reference entity are weighed.
@@ -63,9 +65,14 @@ _VERTEX_TOLERANCE_M = 1e-9
 #: How many lanelets a single ``ds`` may run through before it is taken to be
 #: going round a loop with no end.
 _MAX_HOPS = 10_000
-#: How many lanelets :func:`_abreast` walks along a lane, as
+#: How many lanelets :func:`walk_abreast` walks along a lane, as
 #: :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.abreast` does.
 _MAX_ABREAST_HOPS = 20
+#: How far (m) before a lanelet's start or past its end a point must project
+#: for :func:`walk_abreast` to look further along the lane, and how much
+#: nearer the point another lanelet must be to be walked to: within it, the
+#: point is at a seam, where float noise must not move it on.
+ABREAST_MARGIN_M = 0.01
 
 
 # ---------------------------------------------------------------------------
@@ -356,18 +363,43 @@ def _gap(lanelet: Union[ConstLanelet, Lanelet], x: float, y: float) -> float:
     return math.hypot(px - x, py - y)
 
 
-def _abreast(
-    routing_graph: RoutingGraph, lanelet: ConstLanelet, x: float, y: float
-) -> ConstLanelet:
-    """The lanelet of *lanelet*'s lane that ``(x, y)`` is abreast of.
+def _overrun(lanelet: ConstLanelet, x: float, y: float) -> float:
+    """How far (m) ``(x, y)`` projects before *lanelet*'s start or past its
+    end, along the centreline's first or last direction; 0 where it projects
+    onto the centreline."""
+    points = _centreline(lanelet)
+    s, _t = _arc(lanelet, x, y)
+    if s <= _EPSILON_M:
+        heading = _heading_at(points, 0.0)
+        x0, y0 = points[0]
+        return -((x - x0) * math.cos(heading) + (y - y0) * math.sin(heading))
+    if s >= _length(lanelet) - _EPSILON_M:
+        heading = _heading_at(points, math.inf)
+        x1, y1 = points[-1]
+        return (x - x1) * math.cos(heading) + (y - y1) * math.sin(heading)
+    return 0.0
 
-    Walks the lane forwards and backwards through the routing graph -- not
-    into or out of a junction -- while that brings its centreline nearer the
-    point, as
-    :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.abreast` does:
-    where two lanes are cut into lanelets at different places, the routing
-    graph's neighbour can end before the point, or start after it (#3430).
+
+def walk_abreast(
+    routing_graph: RoutingGraph, lanelet: ConstLanelet, x: float, y: float
+) -> list[ConstLanelet]:
+    """The lanelets from *lanelet* along its lane to the one ``(x, y)`` is
+    abreast of, *lanelet* first and that one last.
+
+    Where two lanes are cut into lanelets at different places, the routing
+    graph's neighbour of a lanelet can end before a point on it, or start
+    after it (#3430).  Only where the point projects more than
+    :data:`ABREAST_MARGIN_M` before *lanelet*'s start or past its end, the
+    lane is walked forwards and backwards through the routing graph -- not
+    into or out of a junction -- while that brings its centreline at least
+    :data:`ABREAST_MARGIN_M` nearer the point, as
+    :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.abreast` walks.
+    Otherwise -- the point beside *lanelet*, or at its seam with the next --
+    it is ``[lanelet]``.
     """
+    path: list[ConstLanelet] = [lanelet]
+    if _overrun(lanelet, x, y) <= ABREAST_MARGIN_M:
+        return path
     current: ConstLanelet = lanelet
     best = _gap(lanelet, x, y)
     junction = is_junction_lanelet(lanelet)
@@ -380,13 +412,14 @@ def _abreast(
             if int(other.id) in seen or is_junction_lanelet(other) != junction:
                 continue
             gap = _gap(other, x, y)
-            if gap < best - 1e-6:
+            if gap < best - ABREAST_MARGIN_M:
                 best, nearer = gap, other
         if nearer is None:
             break
         seen.add(int(nearer.id))
+        path.append(nearer)
         current = nearer
-    return current
+    return path
 
 
 def shift_lanes(
@@ -401,7 +434,7 @@ def shift_lanes(
     Each step goes to the routing graph's neighbour of the lanelet, on along
     that lane to its lanelet abreast of the point on the centreline (the
     neighbour's predecessor or successor where the two lanes are cut into
-    lanelets at different places, :func:`_abreast`), and puts ``s`` where the
+    lanelets at different places, :func:`walk_abreast`), and puts ``s`` where the
     point projects onto that lanelet's centreline, so a lane on the outside of
     a bend -- longer than the inside one -- keeps the point abreast rather than
     at the same distance from its start.
@@ -421,7 +454,7 @@ def shift_lanes(
                 f"{side} (after {step} of {abs(d_lane)} lane changes)"
             )
         x, y = _point_at(_centreline(lanelet), s)
-        lanelet = _abreast(routing_graph, neighbour, x, y)
+        lanelet = walk_abreast(routing_graph, neighbour, x, y)[-1]
         s, _t = _arc(lanelet, x, y)
     return int(lanelet.id), s
 
