@@ -196,9 +196,13 @@ class SetSpeedAction(BaseAction):
     there rather than that the commands stopped.  On arriving the target itself
     is commanded, so that is what the vehicle is left holding.  A vehicle that
     never gets there never completes, which is the same answer a lane change
-    that does not happen gives.  A vehicle that is not there (despawned) is
-    not waited for: the run ends, holding its control for the trigger's tick
-    alone, as an immediate change of no vehicle does (#3469).
+    that does not happen gives.  Without an *until* given, a vehicle that is
+    not there (despawned) when it fires is not waited for: the run holds its
+    control for the trigger's tick alone and ends, passing
+    ``endTransition`` as a reissuing action does (#3469).  A vehicle that is
+    there again before the run has ended is walked to the target after all,
+    the run holding its control again, unless another action took it
+    meanwhile.  An *until* given is still waited for.
 
     Args:
         entity_name: ``role_name`` of the vehicle to command.
@@ -534,6 +538,20 @@ class SetSpeedAction(BaseAction):
                 if self._lifecycle is not ActionState.RUNNING:
                     self._hold_for_the_trigger_tick()
             return
+
+        if (
+            self._until is None
+            and self._rate_kmh_s is not None
+            and self._dropped_without_vehicle is not None
+        ):
+            # The arrival was dropped on the trigger's tick, the vehicle not
+            # there then, and it is now, with the run not over yet (a reissue
+            # before its end): the run walks it to the target after all,
+            # holding its speed again -- unless another action took it
+            # meanwhile, which this run then leaves alone, ending.
+            if not self._resume_control():
+                return
+            self._until = self._dropped_without_vehicle
 
         found = self._target_kmh(world)
         if found is None:
