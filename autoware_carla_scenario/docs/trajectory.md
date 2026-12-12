@@ -204,10 +204,15 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
    elevation, then the lowest id. `to_lanelet2` chooses by the same rule.
 2. **`ds` along the lane.** Past a lanelet's end the distance carries on into
    the lanelet that follows it in the routing graph; a negative `ds` past its
-   start into the one before it. Where several follow (a fork) or precede (a
-   merge), the one that **turns least** is taken, then the lowest id -- the
-   "straight on" a route most often takes, and deterministic. A `ds` that runs
-   off a lanelet nothing follows is an error naming that lanelet.
+   start into the one before it. Where several follow (a fork), the one that
+   **turns least** is taken, then the lowest id -- the "straight on" a route
+   most often takes, and deterministic. Where several precede (a merge, or a
+   junction's exit), the **lane that leads in** is taken: one that is not a
+   left or right turn of the junction before, then the one that turns least,
+   then the lowest id -- every lanelet of a junction ends aligned with the
+   road it leads onto, so at its exit the turns end as straight as the
+   straight lanelet (#3400). A `ds` that runs off a lanelet nothing follows
+   is an error naming that lanelet.
 3. **`d_lane` across.** At the point `ds` reached, one step per lane through
    the routing graph's left or right neighbour -- lane-changeable or not (a
    solid line still has a lane beyond it), but only lanes of the same

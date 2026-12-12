@@ -223,7 +223,8 @@ def _straightest(
     """Of *candidates*, the one that turns least from *heading*; then lowest id.
 
     *ahead* compares each candidate's start with *heading* (a lanelet that
-    follows), otherwise its end (a lanelet that precedes).
+    follows), otherwise its end (a lanelet that precedes).  A walk back
+    chooses with :func:`_lane_behind`, which asks the turn tag first.
     """
     options = list(candidates)
     if not options:
@@ -286,7 +287,9 @@ def advance_along_lane(
 
     Past a lanelet's end the walk continues on the lanelet that follows it in
     *routing_graph*, before its start on the one that precedes it; where there
-    are several, :func:`_straightest` chooses.
+    are several, :func:`_straightest` chooses the one ahead and
+    :func:`_lane_behind` the one behind (one that is no left or right turn
+    first: #3400).
 
     Raises:
         ValueError: If the walk runs off a lanelet that nothing follows (or
@@ -311,9 +314,7 @@ def advance_along_lane(
             target -= length
             lanelet = following
         else:
-            previous = _straightest(
-                routing_graph.previous(lanelet), _start_heading(lanelet), ahead=False
-            )
+            previous = _lane_behind(routing_graph.previous(lanelet), lanelet)
             if previous is None:
                 raise ValueError(
                     f"ds={ds:g} m runs {-target:.2f} m before the start of "

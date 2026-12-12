@@ -231,7 +231,8 @@ from 0.
   (`+1` left, `-1` right, through routing-graph neighbours, lane-changeable or
   not; the lane change is made abreast, not at equal s), `offset` metres from
   that lane's centreline (positive left). Before the route's start or past its
-  end the lane is followed on (the straightest predecessor / successor).
+  end the lane is followed on (the predecessor that leads in -- no left or
+  right turn first, then the straightest -- / the straightest successor).
 * **`opposite`** -- the lane running the other way abreast of route s
   `base + ds`, on whichever side the opposite road is (left- and right-hand
   traffic alike); `lane` counts from the centre line outwards (1 = next to
@@ -249,8 +250,8 @@ from 0.
   their first junction lanelets start, across the way they come in): two
   lanes turning the same way, say. `distance` is metres along that path
   from where it enters the junction (its first junction lanelet's start):
-  negative is back on its approach road (straightest predecessors), positive
-  through the junction and beyond. `origin` moves where it counts from,
+  negative is back on its approach road (the predecessors that lead in),
+  positive through the junction and beyond. `origin` moves where it counts from,
   along the same path: `entry` (default) that junction entry; **`cross`**
   where the path's centreline crosses the route's reference line (the ego's
   way through the junction -- the conflict point of the two centrelines);
@@ -1328,9 +1329,10 @@ The ego's **entry heading** is its way's heading where it enters (the start of
 its first junction lanelet). The junction's **members** are the junction
 lanelets reachable from the ego's through the routing graph's `conflicting`
 relation (transitively), starting within **60 m** of the centroid of the
-ego's way. Each is walked back through junction predecessors (the straightest
-one, at most 4) to the first junction lanelet of its **path**, and on through
-junction successors (the straightest one, at most 4) to its last: a member is
+ego's way. Each is walked back through junction predecessors (the one that
+leads in -- no left or right turn first, then the straightest -- at most 4)
+to the first junction lanelet of its **path**, and on through junction
+successors (the straightest one, at most 4) to its last: a member is
 that path, named by its first lanelet, with the turn of the whole path
 (`straight`, or its one non-straight `turn_direction`) -- so a turn drawn as
 a lanelet tagged `straight` and then a turning one is one turning path, not
@@ -1352,18 +1354,19 @@ A whose path turns T, conflicting or not; with `path: K`, at least K of them,
 and its `before` / `after` then bound the K-th from the left. Its `before` and `after` bound the
 **reach** of the one a crossing pose takes (conflicting first, then the
 lowest id): `before` is the road before its first junction lanelet, walked
-back through the straightest predecessor to the junction before it (or a
-dead end); `after` the road after its junction lanelets, walked on through
-the straightest successor to the next junction (or a dead end); each walked
+back through the predecessor that leads in (one that is no left or right
+turn, then the straightest: #3400) to the junction before it (or a dead
+end); `after` the road after its junction lanelets, walked on through the
+straightest successor to the next junction (or a dead end); each walked
 no further than **500 m**. A crossing pose at `distance` -D (before the
 junction) or T + D (past its junction lanelets, T long) lies D m into that
 road. Its `crosses: yes` (`no`) needs that same path's centreline -- the
-lanelet before the junction, its junction lanelets, the one after, each the
-straightest, as a crossing pose walks it -- to cross (not to cross) the
-ego's way: the centrelines of the ego's junction lanelets and of the lanelets
-it enters from and leaves onto. A path from the ego's own entry lanelet
-(`same`, another turn) forks off the ego's way: the lane they share and the
-stretch they run on together from there are no crossing, so such a path
+lanelet before the junction (the one that leads in), its junction lanelets,
+the one after (each the straightest), as a crossing pose walks it -- to
+cross (not to cross) the ego's way: the centrelines of the ego's junction
+lanelets and of the lanelets it enters from and leaves onto. A path from
+the ego's own entry lanelet (`same`, another turn) forks off the ego's way:
+the lane they share and the stretch they run on together from there are no crossing, so such a path
 crosses only where it later meets the ego's way again (#3179). "From the
 opposite, straight" is not always a path that crosses a left turn: on a
 junction whose oncoming lanes split, the conflicting oncoming path may be another one, and the straight one stays
@@ -1384,7 +1387,8 @@ the length of its way through, a crosswalk whose centreline crosses the path
 at `u` is on the **entry** leg for `-10 m <= u <= J/2` and on the **exit** leg
 for `J/2 < u <= J + 10 m`. For a junction at the end of the route, the lanelet
 it leaves on is the straightest successor (and for one at the start, the
-straightest predecessor is the one it enters on).
+predecessor that leads in -- no left or right turn first, then the
+straightest -- is the one it enters on).
 
 ### Lanes beside
 

@@ -299,10 +299,11 @@ car in front is 15 m ahead", and from the map:
   to `AHEAD_RANGE_M` ahead and the lanelets behind it. Where the lane
   branches, **every branch** is the ego's lane: the measure does not know the
   route, so a vehicle ahead on either branch counts. Behind, the lane runs back
-  one way only, through the first of the lanelets before each (Lanelet2's
-  `previous(...)[0]`), where lanes merge; a lanelet joining the ego's lane
-  is not its lane, nor beside it. Its arc length `s` runs along their
-  centrelines, on from one to the next.
+  one way only, where lanes merge, through the lanelet that leads into each:
+  of those before it, one that is not a left or right turn of the junction
+  before, then the straightest, then the lowest id (#3400); a lanelet joining
+  the ego's lane is not its lane, nor beside it. Its arc length `s` runs
+  along their centrelines, on from one to the next.
 - **A vehicle counts** when its origin is on one of those lanelets, or on a
   lanelet beside one of them -- its left or right neighbour in the Lanelet2
   routing graph, whether a lane change is allowed across the line or not --
