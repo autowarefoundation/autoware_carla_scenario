@@ -4,8 +4,9 @@ them in where it places them (#2014).
 A hidden entity (``spawn.hidden``) used to be spawned at setup and parked
 under the map -- 500 m under its spawn, or under the ego's, stacked deeper
 than any other it would overlap -- and brought up by its Spawn card.  A
-simulator that keeps every actor on its ground (mini-carla) lifted the parked
-actors onto the road, in the ego's way.  Now such an entity is in the
+simulator that kept every actor on its ground (mini-carla then; 0.15 keeps an
+actor put under the map there) lifted the parked actors onto the road, in the
+ego's way.  Now such an entity is in the
 scenario from the start -- registered, so a card or a condition can name it --
 but has no place and no actor in CARLA (``pending``) until its Spawn card
 spawns it: on its own place, or with none at its declared (snapped) spawn,
@@ -680,7 +681,7 @@ class TestBroughtInWhereItWaits:
         assert "stands in the scene" in caplog.text
 
     def test_a_repeating_spawn_does_not_lift_it_on_its_second_fire(
-        self, bring_in: dict[str, Any]
+        self, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
     ) -> None:
         # The first fire brings it from under the map to the road; the
         # second used to send it 500 m above the road.
@@ -688,11 +689,30 @@ class TestBroughtInWhereItWaits:
         action = SpawnAction("npc1", once=False)
         world = _World()
         assert action.apply(world)  # type: ignore[arg-type]
-        world.frame = 4
-        assert not action.apply(world)  # type: ignore[arg-type]
-        world.frame = 5
-        assert not action.apply(world)  # type: ignore[arg-type]
+        with caplog.at_level(logging.DEBUG, logger=spawn_module.__name__):
+            world.frame = 4
+            assert not action.apply(world)  # type: ignore[arg-type]
+            world.frame = 5
+            assert not action.apply(world)  # type: ignore[arg-type]
         assert bring_in["moves"] == [("npc1", pytest.approx((10.0, 20.0, 3.0, 0.0)))]
+        # The normal case for a repeating spawn: said once, not as a warning.
+        said = [r for r in caplog.records if "stands in the scene" in r.message]
+        assert [r.levelno for r in said] == [logging.DEBUG]
+
+    def test_one_whose_own_place_fails_is_left_saying_so(
+        self, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Its place is against an entity not in the scene: it had a place,
+        # which could not be resolved.
+        _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
+        action = SpawnAction(
+            "npc1", position=RelativeLanePose(ds=5.0, entity_ref="npc77")
+        )
+        with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
+            assert not action.apply(_World())  # type: ignore[arg-type]
+        assert bring_in["moves"] == []
+        assert "its own place could not be resolved" in caplog.text
+        assert "has no place of its own" not in caplog.text
 
     def test_one_brought_in_on_this_frame_is_not_lifted_again(
         self, bring_in: dict[str, Any]
@@ -730,9 +750,10 @@ class TestBroughtInWhereItWaits:
     def test_one_kept_on_its_ground_while_parked_is_not_lifted(
         self, bring_in: dict[str, Any]
     ) -> None:
-        # A simulator that keeps a parked actor on the road surface shows it
-        # in the scene: it is left there, not put 500 m above it.
-        # (mini-carla keeps an actor put under the map where it is put.)
+        # A simulator that keeps a parked actor on the road surface (as
+        # mini-carla once did; 0.15 keeps it under the map, where the
+        # threshold sees it parked) shows it in the scene: it is left there,
+        # not put 500 m above it.
         _standing(bring_in, "npc1", 10.0, 20.0, 0.2)
         assert not SpawnAction("npc1").apply(_World())  # type: ignore[arg-type]
         assert bring_in["moves"] == []
@@ -740,8 +761,8 @@ class TestBroughtInWhereItWaits:
     def test_a_place_of_its_own_still_moves_one_in_the_scene(
         self, bring_in: dict[str, Any]
     ) -> None:
-        # Only the fallback asks whether it is parked: a place given is
-        # where it goes.
+        # Only the fallback asks whether it is parked: a place given and
+        # resolved is where it goes.
         _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
         action = SpawnAction("npc1", position=CarlaWorldPose(40.0, 50.0, 1.0))
         assert action.apply(_World())  # type: ignore[arg-type]

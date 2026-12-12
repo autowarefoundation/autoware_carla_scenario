@@ -273,7 +273,8 @@ class SpawnAction(BaseAction):
             or, in a scenario that declares none, right above where it
             waits under the map; one in the scene already (not parked
             under the map, or brought in on this frame) is left where it
-            stands, said once a run (a repeating spawn's later fires).  A
+            stands (said once a run per action, as a warning unless this
+            action brought it in: a repeating spawn's later fires).  A
             prop needs one.
         shift_max: How far (m) on along its lane (a Lanelet2 place, or a
             route pose on a lane counted from an anchor) it may be
@@ -326,6 +327,8 @@ class SpawnAction(BaseAction):
     _declared_lane: Optional[Lanelet2Pose]
     # Whether it was said this run that the entity stands in the scene already.
     _said_in_scene: bool
+    # The actor ids this action brought in this run.
+    _brought: set[int]
 
     def __init__(
         self,
@@ -456,6 +459,7 @@ class SpawnAction(BaseAction):
         self._declared = None
         self._declared_lane = None
         self._said_in_scene = False
+        self._brought = set()
 
     @property
     def entity_name(self) -> str:
@@ -489,6 +493,7 @@ class SpawnAction(BaseAction):
         self._ahead = 0.0
         self._spawned = []
         self._said_in_scene = False
+        self._brought = set()
 
     def take_spawns(self) -> list[tuple[str, int]]:
         """The ``(role, actor id)`` brought in since the last call, for the log."""
@@ -553,16 +558,7 @@ class SpawnAction(BaseAction):
             # second fire) was lifted 500 m and fell (#3456).
             standing = found.get_transform()
             if not self._parked(world, float(standing.location.z)):
-                if not self._said_in_scene:
-                    self._said_in_scene = True
-                    logger.warning(
-                        "%s: '%s' is not brought in: it stands in the scene "
-                        "already (z=%.1f), not parked under the map, and "
-                        "has no place of its own; left where it stands",
-                        self.label,
-                        self._entity_name,
-                        float(standing.location.z),
-                    )
+                self._say_in_scene(int(found.id), float(standing.location.z))
                 return False
             place = (
                 standing.location.x,
@@ -572,6 +568,27 @@ class SpawnAction(BaseAction):
             )
         self._enter(world, found, place)
         return True
+
+    def _say_in_scene(self, actor_id: int, z: float) -> None:
+        """Say, once a run, that the entity stands in the scene at height
+        *z* and is left there: a warning, unless this action brought it in
+        (a repeating spawn firing again, the normal case: debug)."""
+        if self._said_in_scene:
+            return
+        self._said_in_scene = True
+        why = "it has no place of its own"
+        if self._has_own_place():
+            why = "its own place could not be resolved or was taken"
+        level = logging.DEBUG if actor_id in self._brought else logging.WARNING
+        logger.log(
+            level,
+            "%s: '%s' is not brought in: it stands in the scene already "
+            "(z=%.1f), not parked under the map, and %s; left where it stands",
+            self.label,
+            self._entity_name,
+            z,
+            why,
+        )
 
     def _parked(self, world: "carla.World", z: float) -> bool:
         """Whether the entity's actor, standing at height *z*, is parked
@@ -704,6 +721,7 @@ class SpawnAction(BaseAction):
         # where it is put only from the next tick on.
         note_brought_in(world, self._entity_name, CarlaWorldPose(x, y, put_z, yaw=yaw))
         self._spawned.append((self._entity_name, int(found.id)))
+        self._brought.add(int(found.id))
         logger.info(
             "%s: '%s' spawned at (%.1f, %.1f) at %.1f m/s",
             self.label,
