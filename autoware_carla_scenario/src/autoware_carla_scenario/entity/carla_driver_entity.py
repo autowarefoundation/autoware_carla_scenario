@@ -574,9 +574,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         -- as many as the world's frame has moved on since the session's
         start frame.  The camera frames and LiDAR sweeps are stamped by
         counting back from this clock in world frames, so it must read the
-        frames' own time: lagging them, it stamped a frame from the ticks it
-        missed before an earlier one, or before 0 (#3414).  A world whose
-        frame does not move (a test double) still gets one tick per call.
+        frames' own time.  When it fell behind the frames, a frame rendered on
+        a missed tick got a time earlier than frames already sent, or a
+        negative one (#3414).  Time 0 is the session's start frame, so the
+        brake-release ticks count: without a bridge or warm-up the clock reads
+        the runner's elapsed time plus those ticks.  A world whose frame does
+        not move (a test double) still gets one tick per call.
         """
         tick_us = int(round(_FIXED_DELTA_S * _US_PER_S))
         sim_time_us = self._sim_time_us + tick_us

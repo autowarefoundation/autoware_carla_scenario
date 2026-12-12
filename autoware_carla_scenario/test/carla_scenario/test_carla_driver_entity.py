@@ -1532,12 +1532,14 @@ def test_ticks_the_entity_does_not_see_still_move_its_clock(
     assert entity._sim_time_us == 4 * tick_us
 
 
-def test_stamps_after_the_brake_release_never_go_back(
+def test_the_clock_follows_the_frames_across_the_brake_release_after_a_run_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#3414, with a run-up: frames stamped through the warm-up and frames
-    rendered on the brake-release ticks the entity does not see all carry their
-    own frame's time, so the stamps only move forward."""
+    """#3414, with a run-up: across the brake-release ticks the entity does not
+    see, the policy's clock keeps reading the world's frames, and every image is
+    stamped with its own rendered frame's time (the old clock lagged 0.1 s, so
+    a frame rendered on a release tick went out 0.1 s early, behind frames
+    already sent).  The stamps therefore only move forward."""
     _without_recordings(monkeypatch)
     entity, client = _entity(
         warmup_s=0.5,
