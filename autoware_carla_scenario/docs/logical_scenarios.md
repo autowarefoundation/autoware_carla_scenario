@@ -415,8 +415,9 @@ init phase) with the sun below the horizon -- `sun_altitude_angle: -30` in
 Euro NCAP's night tests. CARLA lights the level's street lights as the sun
 sets; `street_lights` (and `building_lights`) switch them, `unchanged` by
 default, `on` or `off` for the rest of the run (CARLA's day/night cycle is
-turned off; a soft world reset after the run loads the map instead). A night
-test "without street lights":
+turned off, and a group left `unchanged` then follows the sun as the cycle
+would; a soft world reset after the run loads the map instead). A night test
+"without street lights":
 
 ```yaml
 - id: night

@@ -17,7 +17,7 @@ docs/usage.md "Resetting the world between cases"):
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set
 
 import typesafe_carla.carla as carla
 
@@ -113,23 +113,32 @@ def episode_of(world: carla.World) -> Optional[int]:
 
 
 #: The episodes whose street or building lights a run switched
-#: (:func:`note_lights_switched`).  Every one is kept: two runners in one
-#: process, each on a server of its own, must not erase each other's.  One
-#: id per episode that switched lights, so it stays small.
-_LIGHTS_SWITCHED: Set[int] = set()
+#: (:func:`note_lights_switched`), each with the light groups
+#: (``carla.LightGroup`` values) switched in it.  Every one is kept: two
+#: runners in one process, each on a server of its own, must not erase each
+#: other's.  One entry per episode that switched lights, so it stays small; a
+#: new episode (a map load) starts without one.
+_LIGHTS_SWITCHED: Dict[int, Set[int]] = {}
 
 
-def note_lights_switched(episode: int) -> None:
+def note_lights_switched(episode: int, groups: Iterable[int] = ()) -> None:
     """Note that a run switched the street or the building lights of the
     episode *episode* (``EnvironmentAction``'s *street_lights* and
-    *building_lights*, which turn CARLA's day/night cycle off).
+    *building_lights*, which turn CARLA's day/night cycle off), the light
+    groups *groups* (``carla.LightGroup`` values) among them.
 
     A soft reset cannot put that back: the client cannot read whether the
     cycle is on, nor whether turning it on again switches every light back
     as the freshly loaded world had it.  So :func:`soft_reset_world` refuses
-    the episode, and the runner loads the map instead (#2849).
+    the episode, and the runner loads the map instead (#2849).  The groups
+    are the ones a later action keeps as switched, while it lights the others
+    with the sun as the cycle would (:func:`switched_light_groups`, #3407).
     """
-    _LIGHTS_SWITCHED.add(int(episode))
+    episode_id = int(episode)
+    if episode_id not in _LIGHTS_SWITCHED:
+        _LIGHTS_SWITCHED[episode_id] = set()
+    for group in groups:
+        _LIGHTS_SWITCHED[episode_id].add(int(group))
 
 
 def lights_switched(episode: Optional[int]) -> bool:
@@ -139,6 +148,18 @@ def lights_switched(episode: Optional[int]) -> bool:
         return False
     episode_id: int = episode
     return episode_id in _LIGHTS_SWITCHED
+
+
+def switched_light_groups(episode: Optional[int]) -> Set[int]:
+    """The light groups (``carla.LightGroup`` values) a run switched in the
+    episode *episode* (:func:`note_lights_switched`); empty for an unknown
+    one, or one whose lights nothing switched."""
+    if episode is None:
+        return set()
+    episode_id: int = episode
+    if episode_id not in _LIGHTS_SWITCHED:
+        return set()
+    return set(_LIGHTS_SWITCHED[episode_id])
 
 
 def same_episode(seen: Optional[int], loaded: Optional[int]) -> bool:

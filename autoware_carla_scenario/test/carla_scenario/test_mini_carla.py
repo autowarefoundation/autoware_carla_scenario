@@ -1,10 +1,12 @@
 """mini-carla as the simulator (``server.backend: mini_carla``, docs/mini_carla.md).
 
 The pins of typesafe-carla and mini-carla agree (they are released together
-and tested against each other only), the backend setting is read and checked,
-the queue serves the map's OpenDRIVE to mini-carla rather than installing it
-into CARLA, the CLI starts itself again with the ue58-dev client, and a
-mini-carla the server manager launches loads the served map.
+and tested against each other only), mini-carla is a core dependency (rosdep
+installs the framework with no extras) and its extra still resolves, the
+backend setting is read and checked, the queue serves the map's OpenDRIVE to
+mini-carla rather than installing it into CARLA, the CLI starts itself again
+with the ue58-dev client, and a mini-carla the server manager launches loads
+the served map.
 """
 
 from __future__ import annotations
@@ -17,10 +19,11 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from omegaconf import OmegaConf
+from packaging.requirements import Requirement
 
 from autoware_carla_scenario import server
 from autoware_carla_scenario.carla_release import (
@@ -41,6 +44,12 @@ from autoware_carla_scenario.server import (
     mini_carla_executable,
     mini_carla_version_problem,
 )
+
+# tomllib landed in 3.11, and 3.10 is still the floor of the supported range.
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - only taken on 3.10
+    import tomli as tomllib
 
 _PACKAGE = Path(__file__).resolve().parents[2]
 _REPO = _PACKAGE.parent
@@ -65,6 +74,15 @@ def _pins(text: str, name: str) -> set[str]:
 # --- versions ---------------------------------------------------------------
 
 
+def _requirements(names: list[str], name: str) -> list[Requirement]:
+    return [r for r in map(Requirement, names) if r.name == name]
+
+
+def _project() -> dict[str, Any]:
+    text = (_PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
+    return cast("dict[str, Any]", tomllib.loads(text)["project"])
+
+
 def test_typesafe_carla_and_mini_carla_are_pinned_to_one_version() -> None:
     package = (_PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
     workspace = (_REPO / "pyproject.toml").read_text(encoding="utf-8")
@@ -72,6 +90,26 @@ def test_typesafe_carla_and_mini_carla_are_pinned_to_one_version() -> None:
     simulator = _pins(package, "mini-carla") | _pins(workspace, "mini-carla")
     assert len(client) == 1, client
     assert simulator == client
+
+
+def test_mini_carla_is_a_core_dependency_pinned_with_typesafe_carla() -> None:
+    """rosdep's ``python3-autoware-carla-scenario-pip`` key installs the
+    framework with no extras, so mini-carla is one of its dependencies, at
+    typesafe-carla's version and on typesafe-carla's platforms."""
+    dependencies = _project()["dependencies"]
+    (client,) = _requirements(dependencies, "typesafe-carla")
+    (simulator,) = _requirements(dependencies, "mini-carla")
+    assert str(simulator.specifier) == str(client.specifier)
+    assert str(simulator.marker) == str(client.marker)
+
+
+def test_the_mini_carla_extra_still_resolves_to_the_same_requirement() -> None:
+    """``autoware-carla-scenario[mini-carla]`` keeps working, and asks for
+    nothing the core dependency does not."""
+    project = _project()
+    (core,) = _requirements(project["dependencies"], "mini-carla")
+    extra = project["optional-dependencies"]["mini-carla"]
+    assert [str(r) for r in map(Requirement, extra)] == [str(core)]
 
 
 def test_the_lock_holds_both_at_the_pinned_version() -> None:
@@ -101,7 +139,9 @@ def test_a_mini_carla_of_another_version_is_refused(
     assert "mini-carla 0.9.1" in problem and "mini-carla==0.9.2" in problem
 
 
-def test_a_missing_mini_carla_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_mini_carla_says_how_to_get_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv(server.MINI_CARLA_BIN_ENV, raising=False)
 
     def version(name: str) -> str:
@@ -109,7 +149,9 @@ def test_a_missing_mini_carla_names_the_extra(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(importlib.metadata, "version", version)
     problem = mini_carla_version_problem()
-    assert problem is not None and "mini-carla` extra" in problem
+    assert problem is not None
+    assert "reinstall autoware-carla-scenario" in problem
+    assert server.MINI_CARLA_BIN_ENV in problem
 
 
 def test_an_explicit_executable_is_not_version_checked(

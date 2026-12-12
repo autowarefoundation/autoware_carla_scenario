@@ -84,7 +84,7 @@ class ServerConfig:
     #: The simulator a run starts when none answers at ``host``:``port``:
     #: ``carla`` (CARLA UE5, ``CarlaUnreal.sh``) or ``mini_carla``, the
     #: rendering-free traffic simulator released with typesafe_carla (the
-    #: ``mini-carla`` extra, docs/mini_carla.md).  mini-carla runs the map's
+    #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
     #: and cached), and refuses cameras, LiDARs and the recorder.
