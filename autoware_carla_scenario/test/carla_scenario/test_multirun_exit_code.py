@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 
 #: A minimal ``@hydra.main`` app swept by LaneletConstraintSweeper, with the
-#: map loading and the expansion stubbed to two cases (none with
-#: ``+sweep.none=true``; a ``ValueError`` with ``+sweep.invalid=true``, a
+#: map loading and the expansion stubbed to two cases (one with
+#: ``+sweep.one=true``, none with ``+sweep.none=true``; a ``ValueError`` with ``+sweep.invalid=true``, a
 #: ``RuntimeError`` with ``+sweep.broken=true``).  Its task fails when ``+fail=true`` is given, writing
 #: the result JSON a scenario writes; as ``examples/run.py:_hydra_main`` does in
 #: ``--multirun``, it neither raises nor ``sys.exit``s for a failed scenario.
@@ -80,6 +80,8 @@ def expand_sweep(sweep, lanelet_map, arguments, **_):
         raise RuntimeError("an unexpected expansion bug")
     if sweep.get("none"):
         return []
+    if sweep.get("one"):
+        return [["+case=1", *arguments]]
     return [["+case=1", *arguments], ["+case=2", *arguments]]
 
 
@@ -1805,6 +1807,105 @@ def test_a_sweep_planned_again_keeps_only_the_jobs_it_skips(
         assert plan[0][1] == ["+old=0"]
     assert "+case=2" in plan[1][1]
     assert unrecorded_cases(session) == []
+
+
+def test_a_rerun_with_fewer_jobs_removes_the_earlier_sweeps_other_jobs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3427: an earlier sweep of 3 jobs, jobs 1 and 2 failing, is rerun
+    into the same ``hydra.sweep.dir`` and now expands to one job, which
+    passes.  The earlier sweep's jobs 1 and 2 are no jobs of the rerun: they
+    go, so that the gate judges 1 run, the coverage merge reads one file and
+    the viewer shows 1/1."""
+    import json
+
+    from autoware_carla_scenario.gate.evaluate import main
+    from autoware_carla_scenario.gate.record import read_gate_record
+    from autoware_carla_scenario.gate.record import write_gate_record
+    from autoware_carla_scenario.gate.sweep_plan import write_sweep_plan
+    from autoware_carla_scenario.ui import scanner
+
+    _gate_template(tmp_path)
+    record = read_gate_record(tmp_path / "gate_pass.json")
+    session = tmp_path / "multirun"
+    jobs = [(session / str(i), [f"+case={i + 1}"]) for i in range(3)]
+    write_sweep_plan(session, jobs)
+    for i, (job, overrides) in enumerate(jobs):
+        passed = i == 0
+        (job / ".hydra").mkdir(parents=True)
+        for name in ("config.yaml", "hydra.yaml", "overrides.yaml"):
+            (job / ".hydra" / name).write_text("{}")
+        (job / "app.log").write_text("Hydra's job log")
+        (job / "backend_carla.log").write_text("a backend's log")
+        record.passed = passed
+        record.message = "ok" if passed else "collision"
+        record.failure_category = None if passed else "collision"
+        record.files = {"coverage": "App_coverage.json", "result": "App_result.json"}
+        write_gate_record(job / "App_gate.json", record)
+        (job / "App_coverage.json").write_text("{}")
+        (job / "App_result.json").write_text(json.dumps({"passed": passed}))
+    # Job 2 was given up on its last attempt.
+    (session / "2" / "case_errored.json").write_text("{}")
+    # Neither a numbered job directory nor one of a job: left alone.
+    (session / "notes").mkdir()
+    (session / "notes" / "Mine_result.json").write_text('{"passed": true}')
+
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.one=true",
+        "+gated=true",
+        sweep_dir=session,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [d for d, _ in _plan(session)] == ["0"]
+    assert not (session / "1").exists()
+    assert not (session / "2").exists()
+    assert (session / "notes" / "Mine_result.json").is_file()
+
+    assert main([str(session)]) == 0
+    out = capsys.readouterr().out
+    assert "1 of 1 run(s) passed" in out, out
+    assert len(list(session.glob("*/*_coverage.json"))) == 1
+    summary = scanner._scan_multirun_session(session, "d", "t")
+    assert summary is not None
+    assert (summary.passed_count, summary.total_count) == (1, 1)
+
+
+def test_an_unplanned_job_directory_keeps_files_that_are_no_run(
+    tmp_path: Path,
+) -> None:
+    """#3427: of an earlier sweep's job directory the sweep has no job in,
+    only what a run, its job and the services it started wrote goes: a file
+    of the user's stays, and with it the directory.  A numbered directory
+    that is a symbolic link, the directories of the sweep's own jobs and
+    those of the jobs a ``--resume-from`` skips are not touched."""
+    from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
+        _remove_unplanned_jobs,
+    )
+
+    session = tmp_path / "multirun"
+    for name in ("0", "1", "2", "3", "elsewhere"):
+        (session / name).mkdir(parents=True)
+        (session / name / "App_result.json").write_text("{}")
+    (session / "2" / "notes.txt").write_text("mine")
+    (session / "2" / "app.log").write_text("")
+    (session / "2" / "case_errored.json").write_text("{}")
+    (session / "4").symlink_to(session / "elsewhere")
+    _remove_unplanned_jobs(
+        [(session, session / "1", "app.log")], [(session, session / "0", "app.log")]
+    )
+    assert sorted(p.name for p in (session / "2").iterdir()) == ["notes.txt"]
+    assert not (session / "3").exists()
+    for name in ("0", "1", "elsewhere"):
+        assert (session / name / "App_result.json").is_file()
+    # A job whose directory cannot be told may be any: nothing is removed.
+    (session / "5").mkdir()
+    (session / "5" / "App_result.json").write_text("{}")
+    _remove_unplanned_jobs([(session, session / "1", "app.log"), None], [])
+    assert (session / "5" / "App_result.json").is_file()
 
 
 def test_jobs_sharing_a_directory_keep_each_others_outputs(tmp_path: Path) -> None:

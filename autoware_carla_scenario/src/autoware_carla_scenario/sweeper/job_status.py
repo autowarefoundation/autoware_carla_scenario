@@ -12,7 +12,8 @@ was given up, in words (:func:`marker_reason`), the case
 directories no other job of the sweep shares (:func:`owned_dirs`).  The
 files a job's directory is cleared of and given are this module's too: an
 earlier run's or a failed attempt's outputs (:func:`_remove_earlier_outputs`,
-:func:`_remove_run_stems`), and the marker of a job that did not finish or
+:func:`_remove_run_stems`), an earlier sweep's job this sweep no longer has
+(:func:`_remove_unplanned_jobs`), and the marker of a job that did not finish or
 was given up (:func:`_write_unfinished_marker`, :func:`_write_marker`,
 :func:`_remove_marker`).
 """
@@ -32,6 +33,7 @@ from ..gate.errored import (
     write_case_unfinished,
 )
 from ..run_outputs import remove_run_outputs, run_output_paths, run_output_stems
+from ..ui.case_paths import job_index
 
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
@@ -256,6 +258,114 @@ def _remove_run_stems(
                 directory,
                 exc,
             )
+
+
+#: What Hydra writes into a job's directory besides its job log: the
+#: ``.hydra`` directory and the job's configs in it.
+_HYDRA_DIR = ".hydra"
+_HYDRA_FILES: tuple[str, ...] = ("config.yaml", "hydra.yaml", "overrides.yaml")
+
+
+def _remove_unplanned_jobs(
+    planned: list[Optional[tuple[Path, Path, Optional[str]]]],
+    skipped: list[Optional[tuple[Path, Path, Optional[str]]]],
+) -> None:
+    """Remove the numbered job directories (``<sweep dir>/<n>``) an earlier
+    sweep left in the sweep directories of *planned* (the jobs a sweep runs)
+    that are no job of this sweep, *skipped* (those a ``--resume-from``
+    skips) included, as ``LaneletConstraintSweeper._job_paths`` gives them
+    (#3427).  A rerun into the same ``hydra.sweep.dir`` that expands to
+    fewer jobs would otherwise leave the earlier sweep's jobs past its last
+    one, with their gate records, results and coverage files, for
+    ``scenario-gate``, the coverage merge and the viewer to read as runs of
+    this sweep: its plan no longer lists them (#3146), so they are not part
+    of it.
+
+    Each loses what :func:`_remove_unplanned_job` removes.  Only in a sweep
+    directory where one of the sweep's own jobs is a numbered job directory
+    (the default ``hydra.sweep.subdir``), and none at all when the directory
+    of a job cannot be told: it may be any of them."""
+    jobs: dict[Path, set[Path]] = {}
+    job_logs: dict[Path, Optional[str]] = {}
+    for paths in planned + skipped:
+        if paths is None:
+            return
+        jobs.setdefault(paths[0], set()).add(paths[1])
+        job_logs.setdefault(paths[0], paths[2])
+    for sweep_dir, dirs in jobs.items():
+        if not any(
+            d.parent == sweep_dir and job_index(d.name) is not None for d in dirs
+        ):
+            continue
+        try:
+            entries = sorted(sweep_dir.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if (
+                job_index(entry.name) is None
+                or entry in dirs
+                or entry.is_symlink()
+                or not entry.is_dir()
+            ):
+                continue
+            _remove_unplanned_job(entry, job_logs[sweep_dir])
+
+
+def _remove_unplanned_job(directory: Path, job_log: Optional[str]) -> None:
+    """Remove what an earlier sweep's job left in *directory*, a job
+    directory this sweep has no job in (:func:`_remove_unplanned_jobs`):
+    its runs' outputs (with :func:`..run_outputs.remove_run_outputs`, as
+    :func:`_remove_earlier_outputs` does), then its marker
+    (``case_errored.json``), the logs of the services its runs started
+    (:data:`_SERVICE_LOGS`), Hydra's job log (*job_log*) and Hydra's
+    ``.hydra`` configs, then the directory itself, so that the viewer does
+    not list it as a job of the sweep.  Any other file is left alone, and
+    with it the directory.  Logged, never raised, when something cannot be
+    removed."""
+    _remove_run_stems(
+        (directory, job_log),
+        "sweep plan",
+        "earlier sweep's run",
+        ": this sweep has no job there.",
+    )
+    # After the outputs: a sweep killed in between leaves the marker, which
+    # refuses the sweep, rather than a record judged as this sweep's run.
+    _remove_marker(directory)
+    try:
+        names = sorted(path.name for path in directory.iterdir())
+    except OSError:
+        names = []
+    files = [
+        name
+        for name in names
+        if name == job_log
+        or any(fnmatch.fnmatchcase(name, pattern) for pattern in _SERVICE_LOGS)
+    ]
+    paths = [directory / name for name in files]
+    hydra_dir = directory / _HYDRA_DIR
+    if hydra_dir.is_dir() and not hydra_dir.is_symlink():
+        paths.extend(hydra_dir / name for name in _HYDRA_FILES)
+    for path in paths:
+        if path.is_dir() and not path.is_symlink():
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Cannot remove %s (%s).", path, exc)
+    for empty in (hydra_dir, directory):
+        if empty.is_symlink() or not empty.is_dir():
+            continue
+        try:
+            empty.rmdir()
+        except OSError:
+            logger.warning(
+                "Kept %s: it holds files that are no run's output; the viewer "
+                "lists it as a job without a result.",
+                directory,
+            )
+            return
+    logger.info("Removed %s: this sweep has no job there.", directory)
 
 
 def _remove_marker(directory: Path) -> None:
