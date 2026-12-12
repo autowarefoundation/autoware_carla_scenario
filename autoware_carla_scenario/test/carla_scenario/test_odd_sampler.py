@@ -54,9 +54,11 @@ from autoware_carla_scenario.odd.sampler import (
 from autoware_carla_scenario.seed import DEFAULT_SEED
 from autoware_carla_scenario.sweeper.expand import (
     expand_config,
+    _sweep_set_keys,
     expand_sweep,
     scenario_rules,
 )
+from autoware_carla_scenario.sweeper.grid import parse_grid
 
 _EC = "environment_conditions.environment_conditions"
 _RAINFALL = f"{_EC}.weather.rain.rainfall_rate"
@@ -3682,3 +3684,12 @@ def test_a_backend_without_rules_draws_no_weather_effect() -> None:
     assert backend.active_rules is None
     assert weather_effects(default_odd(), backend.active_rules, backend=backend) == []
     assert len(OddSampler(default_odd(), backend=backend, seed=1).sample(2)) == 2
+
+
+# A base case's override that clears a key (``~``, or a null in any letter
+# case, as Hydra reads it) sets no cause of the visibility (#3391).
+def test_a_cleared_key_is_not_a_key_the_sweep_sets() -> None:
+    rain = "environment.rainfall_rate_mm_h"
+    cleared = [[f"~{rain}"], [f"{rain}=null"], [f"{rain}=NULL"], [f"{rain}= "]]
+    assert _sweep_set_keys(parse_grid({}, {}), {}, cleared) == set()
+    assert _sweep_set_keys(parse_grid({}, {}), {}, [[f"{rain}=5"]]) == {rain}

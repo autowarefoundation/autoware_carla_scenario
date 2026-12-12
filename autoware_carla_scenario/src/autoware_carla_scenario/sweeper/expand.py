@@ -1036,7 +1036,7 @@ def _sweep_set_keys(
             if override.startswith("~"):
                 continue
             key, _, value = override.partition("=")
-            if value.strip() not in ("null", ""):
+            if value.strip().lower() not in ("null", ""):
                 keys.add(_override_key(key))
     return keys
 
