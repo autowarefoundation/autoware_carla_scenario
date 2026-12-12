@@ -4199,6 +4199,27 @@ def test_the_communication_loss_action_asks_the_bridge() -> None:
         unregister_entity("Ego")
 
 
+def test_a_repeating_communication_loss_says_another_ego_once_a_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An ego not driven through the bridge is said once a run, not on every
+    firing of one that ends and fires again (#3470); the next run says it
+    again."""
+    from autoware_carla_scenario.actions import CommunicationLossAction
+
+    action = CommunicationLossAction(duration=0.1, once=False)
+    with caplog.at_level("WARNING"):
+        for tick in range(10):
+            action.tick(None, tick * 0.1)  # type: ignore[arg-type]
+    assert caplog.text.count("not driven through the HILS") == 1
+    caplog.clear()
+    action.reset()
+    with caplog.at_level("WARNING"):
+        for tick in range(3):
+            action.tick(None, tick * 0.1)  # type: ignore[arg-type]
+    assert caplog.text.count("not driven through the HILS") == 1
+
+
 # -- non-finite command fields (#730) ----------------------------------------------
 
 _NON_FINITE = [math.nan, math.inf, -math.inf]

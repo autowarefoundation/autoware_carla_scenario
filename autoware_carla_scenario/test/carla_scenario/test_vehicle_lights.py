@@ -138,6 +138,36 @@ class TestTheAction:
         world.get_actors.return_value[0].set_light_state.assert_not_called()
         assert "not a vehicle" in caplog.text
 
+    def test_a_repeating_action_says_a_walker_once_a_run(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Not a vehicle on every firing is said once a run, as not found is
+        (#3470); the next run says it again."""
+        world = _world(0, type_id="walker.pedestrian.0001")
+        action = VehicleLightsAction("ego", low_beam="on", once=False)
+        with caplog.at_level("WARNING"):
+            for tick in range(5):
+                action.tick(world, tick * 0.1)
+        assert caplog.text.count("not a vehicle") == 1
+        caplog.clear()
+        action.reset()
+        with caplog.at_level("WARNING"):
+            for tick in range(3):
+                action.tick(world, tick * 0.1)
+        assert caplog.text.count("not a vehicle") == 1
+
+    def test_a_walker_is_said_after_a_missing_entity(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Missing first, then a walker: each is said, once (#3470)."""
+        action = VehicleLightsAction("ego", low_beam="on", once=False)
+        walker = _world(0, type_id="walker.pedestrian.0001")
+        with caplog.at_level("WARNING"):
+            for tick, world in enumerate([_world(None)] * 2 + [walker] * 2):
+                action.tick(world, tick * 0.1)
+        assert caplog.text.count("not found") == 1
+        assert caplog.text.count("not a vehicle") == 1
+
     def test_a_missing_vehicle_is_said(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level("WARNING"):
             VehicleLightsAction("ego", low_beam="on").tick(_world(None), 0.0)
