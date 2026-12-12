@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +30,9 @@ from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
 from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
+
+if TYPE_CHECKING:
+    from .control_output import ControlOutput
 
 
 __all__ = [
@@ -441,6 +444,12 @@ class DriverClientConfig:
     steps the cached plan keeps being tracked, so control is still applied every tick.
     """
 
+    planning_timestep_s: Optional[float] = None
+    """Independent plan cadence for T4Scene control mode, in simulated seconds."""
+
+    simulation_timestep_s: float = FIXED_DELTA_SECONDS
+    """Physics tick used to schedule requests and build live T4Scene history."""
+
     cameras: Tuple[DriverCameraConfig, ...] = (DriverCameraConfig(),)
     """Cameras rendered and streamed to the policy."""
 
@@ -595,9 +604,28 @@ class DriverClientConfig:
     or ``lanelet2_path``), so a scene policy reads the same map as one of
     those."""
 
+    output_mode: str = "trajectory"
+    """Track the policy's trajectory, or apply its T4Scene control output directly."""
+
+    carla_protocol: bool = False
+    """Use the single CARLA decision RPC for a T4Scene trajectory policy."""
+
+    @property
+    def uses_carla_protocol(self) -> bool:
+        """Control mode always uses the CARLA decision RPC."""
+        return self.carla_protocol or self.output_mode == "control"
+
     def __post_init__(self) -> None:
         # First: the checks below compare the numbers.
         self._check_types()
+        if not isinstance(self.output_mode, str) or self.output_mode not in (
+            "trajectory",
+            "control",
+        ):
+            raise ValueError(
+                "driver.output_mode must be 'trajectory' or 'control', "
+                f"got {self.output_mode!r}"
+            )
         if self.transport not in DRIVER_TRANSPORTS:
             raise ValueError(
                 "driver.transport must be one of tcp, unix, direct, "
@@ -635,6 +663,14 @@ class DriverClientConfig:
             raise ValueError(
                 "driver.t4_scene rides in renderer_data and references its map in "
                 "the map set: it needs driver.send_renderer_data and driver.map_dir"
+            )
+        if (
+            self.carla_protocol
+            and self.output_mode == "trajectory"
+            and not self.t4_scene
+        ):
+            raise ValueError(
+                "driver.carla_protocol in trajectory mode requires driver.t4_scene"
             )
         if self.t4_scene_goal not in ("scenario", "road_ahead"):
             raise ValueError(
@@ -691,6 +727,11 @@ class DriverClientConfig:
         object.__setattr__(
             self, "t4_scene", check_flag("driver.t4_scene", self.t4_scene)
         )
+        object.__setattr__(
+            self,
+            "carla_protocol",
+            check_flag("driver.carla_protocol", self.carla_protocol),
+        )
         # Not coerced: a null address would be dialled as "None", or fail
         # naming no key (#2228).  Left out, it is the default.
         if not isinstance(self.address, str) or not self.address:
@@ -723,6 +764,9 @@ class DriverClientConfig:
             ("t4_scene_history_s", self.t4_scene_history_s),
         ):
             _number(f"driver.{key}", value)
+        _number("driver.simulation_timestep_s", self.simulation_timestep_s)
+        if self.planning_timestep_s is not None:
+            _number("driver.planning_timestep_s", self.planning_timestep_s)
         offset = self.rear_axle_offset_m
         if offset is not None:
             _number("driver.rear_axle_offset_m", offset)
@@ -776,7 +820,17 @@ class DriverClientConfig:
         # The policy is asked on the first tick at or after each step, so a
         # step between two ticks would run on the next one while each drive()
         # still asked for a plan that far ahead (#952).
-        tick_multiple(self.policy_timestep_s, "driver.policy_timestep_s")
+        tick = self.simulation_timestep_s
+        tick_multiple(tick, "driver.simulation_timestep_s", 1e-6)
+        tick_multiple(self.policy_timestep_s, "driver.policy_timestep_s", tick)
+        if self.planning_timestep_s is not None:
+            if self.output_mode != "control" or not self.t4_scene:
+                raise ValueError(
+                    "driver.planning_timestep_s requires T4Scene control mode"
+                )
+            tick_multiple(self.planning_timestep_s, "driver.planning_timestep_s", tick)
+        if self.t4_scene:
+            tick_multiple(0.1, "T4Scene history spacing", tick)
         for key, value in (
             ("warmup_s", self.warmup_s),
             ("route_horizon_m", self.route_horizon_m),
@@ -820,10 +874,10 @@ class DriverClientConfig:
         # The run-up is played tick by tick: a finite length whose tick count
         # overflows a float (1e308 s) would raise an OverflowError when the
         # scenario starts, not here (#3005).
-        if not math.isfinite(float(self.warmup_s) / FIXED_DELTA_SECONDS):
+        if not math.isfinite(float(self.warmup_s) / self.simulation_timestep_s):
             raise ValueError(
                 "driver.warmup_s must be a finite number of "
-                f"{FIXED_DELTA_SECONDS} s ticks, got {self.warmup_s!r}"
+                f"{self.simulation_timestep_s} s ticks, got {self.warmup_s!r}"
             )
         for key, value in (
             ("route_horizon_m", self.route_horizon_m),
@@ -920,6 +974,10 @@ class DriveOutcome:
             (``VehicleCommand.turn_indicator``, numbered as Autoware's
             ``TurnIndicatorsCommand``: 0 no command, 1 off, 2 left, 3 right).
             0 leaves the indicators as they are.
+        control_output: The synchronous T4Scene command in control mode, or
+            ``None`` if the policy did not give one.
+        planning_output: The serialized T4Scene plan from the CARLA RPC, in
+            its ego frame until the runtime binds it to the observed pose.
     """
 
     trajectory: Trajectory
@@ -929,6 +987,8 @@ class DriveOutcome:
     inference_seconds: float = 0.0
     debug_scalars: Dict[str, float] = field(default_factory=dict)
     turn_indicator: int = 0
+    control_output: Optional[ControlOutput] = None
+    planning_output: bytes = b""
 
 
 class BaseEgoDriverClient(ABC):

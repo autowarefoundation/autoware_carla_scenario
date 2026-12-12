@@ -61,6 +61,7 @@ from .base import (
     EgoObservation,
 )
 from ..seed import resolve_seed
+from .control_output import ControlOutput
 from .geometry import Pose, Trajectory, waypoints_to_proto
 from .observation import sensor_pose_in_rig
 
@@ -96,6 +97,16 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         channel: Optional[grpc.Channel] = None,
     ) -> None:
         super().__init__(config)
+        vehicle_service = carla_driver_pb2.DESCRIPTOR.services_by_name[
+            "CarlaVehicleService"
+        ]
+        if (
+            config.uses_carla_protocol
+            and "drive_carla" not in vehicle_service.methods_by_name
+        ):
+            raise ValueError(
+                "the CARLA protocol requires carla-driver-interface with drive_carla"
+            )
         self._owns_channel = channel is None
         self._channel: Optional[grpc.Channel] = channel
         self._stub: Optional[egodriver_pb2_grpc.EgodriverServiceStub] = None
@@ -369,15 +380,16 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             asked right after) and whatever diagnostics it chose to surface.
         """
         stub = self._require_session()
-        response = stub.drive(
-            egodriver_pb2.DriveRequest(
-                session_uuid=self._session_uuid,
-                time_now_us=time_now_us,
-                time_query_us=time_query_us,
-                renderer_data=renderer_data,
-            ),
-            timeout=self._config.timeout_s,
+        request = egodriver_pb2.DriveRequest(
+            session_uuid=self._session_uuid,
+            time_now_us=time_now_us,
+            time_query_us=time_query_us,
+            renderer_data=renderer_data,
         )
+        if self._config.uses_carla_protocol:
+            return self._drive_carla(request)
+
+        response = stub.drive(request, timeout=self._config.timeout_s)
         raw_debug = bytes(response.debug_info.unstructured_debug_info)
         outcome = DriveOutcome(
             trajectory=self._plan_from_proto(response.trajectory),
@@ -385,7 +397,31 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             debug_info=raw_debug,
         )
         _decode_debug_info(raw_debug, outcome)
-        outcome.turn_indicator = self._turn_indicator()
+        command = self._vehicle_command()
+        if command is not None:
+            outcome.turn_indicator = int(command.turn_indicator)
+        return outcome
+
+    def _drive_carla(self, request: egodriver_pb2.DriveRequest) -> DriveOutcome:
+        vehicle = self._vehicle
+        assert vehicle is not None  # noqa: S101 - established by the open session
+        # Legacy CDI versions can still run the egodriver path. The method is
+        # known to exist on the local stub after the constructor's schema check.
+        drive_carla = getattr(vehicle, "drive_carla")
+        response = drive_carla(request, timeout=self._config.timeout_s)
+        outcome = DriveOutcome(
+            trajectory=Trajectory.empty(),
+            planning_output=response.planning_output,
+            control_output=(
+                ControlOutput.from_bytes(response.control_output)
+                if response.control_output and self._config.output_mode == "control"
+                else None
+            ),
+            terminate_session=response.terminate_session,
+            turn_indicator=int(response.turn_indicator),
+            debug_info=response.debug_info.SerializeToString(),
+        )
+        _set_debug_info(outcome, response.debug_info)
         return outcome
 
     def _plan_from_proto(self, message: common_pb2.Trajectory) -> Trajectory:
@@ -430,15 +466,12 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         ]
         return Trajectory(timestamps, poses)
 
-    def _turn_indicator(self) -> int:
-        """The turn indicator the policy decided with its latest drive.
-
-        0 (no command) from a policy that does not serve ``CarlaVehicleService``.
-        """
+    def _vehicle_command(self) -> Optional[carla_driver_pb2.VehicleCommand]:
+        """Read indicators from the existing side channel for legacy policies."""
         if not self._serves_vehicle_commands or self._vehicle is None:
-            return 0
+            return None
         try:
-            command = self._vehicle.get_vehicle_command(
+            return self._vehicle.get_vehicle_command(
                 carla_driver_pb2.VehicleCommandRequest(session_uuid=self._session_uuid),
                 timeout=self._config.timeout_s,
             )
@@ -449,14 +482,13 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                     "get_vehicle_command failed (%s); no turn indicator this step",
                     cast(grpc.Call, error).code(),
                 )
-                return 0
+                return None
             logger.info(
                 "The driver policy serves no CarlaVehicleService "
                 "(carla-driver-interface < 2.1); it commands no turn indicators"
             )
             self._serves_vehicle_commands = False
-            return 0
-        return int(command.turn_indicator)
+            return None
 
     def close_session(self) -> None:
         """Close the session, and the channel if this client opened it.
@@ -505,8 +537,13 @@ def _decode_debug_info(raw: bytes, outcome: DriveOutcome) -> None:
     is free to put its own encoding there.
     """
     message = unpack_debug_info(raw)
-    if message is None:
-        return
+    if message is not None:
+        _set_debug_info(outcome, message)
+
+
+def _set_debug_info(
+    outcome: DriveOutcome, message: carla_driver_pb2.CarlaDriveDebugInfo
+) -> None:
     outcome.policy_name = str(message.policy_name)
     outcome.inference_seconds = float(message.inference_seconds)
     outcome.debug_scalars = dict(message.scalars)

@@ -1,0 +1,56 @@
+"""Decode the official T4Scene planning payload at the CARLA runtime boundary."""
+
+import math
+
+import numpy as np
+import pytest
+
+from autoware_carla_scenario.driver.geometry import Pose
+from autoware_carla_scenario.driver.planning_output import planning_output_to_local
+from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
+
+
+def _plan() -> planning_output_pb2.PlanningOutput:
+    poses = np.array(
+        [[[3.0, 1.0, 0.2], [4.0, 2.0, 0.3]], [[99.0, 99.0, 0], [98.0, 98.0, 0]]],
+        dtype="<f8",
+    )
+    return planning_output_pb2.PlanningOutput(
+        timestamp_ns=8_000_000_000,
+        interval_ns=1_500,
+        poses=common_pb2.NumericArray(
+            dtype=common_pb2.NumericArray.FLOAT64,
+            shape=poses.shape,
+            data=poses.tobytes(),
+        ),
+    )
+
+
+def test_selected_plan_uses_the_observed_rig_and_cumulative_time_offsets() -> None:
+    plan = _plan()
+    trajectory = planning_output_to_local(
+        plan.SerializeToString(),
+        scene_anchor_ns=8_000_000_000,
+        time_now_us=100_000,
+        anchor=Pose.from_xyz_yaw(10.0, 5.0, 2.0, math.pi / 2),
+    )
+    assert list(trajectory.timestamps_us) == [100_000, 100_001, 100_003]
+    assert len(trajectory.poses) == 3
+    for pose, expected_xy, expected_yaw in zip(
+        trajectory.poses,
+        [(10, 5), (9, 8), (8, 9)],
+        [math.pi / 2, math.pi / 2 + 0.2, math.pi / 2 + 0.3],
+        strict=True,
+    ):
+        assert pose.position == pytest.approx((*expected_xy, 2.0))
+        assert pose.yaw == pytest.approx(expected_yaw)
+
+
+def test_rejects_a_plan_from_another_scene_tick() -> None:
+    with pytest.raises(ValueError, match="current T4Scene anchor"):
+        planning_output_to_local(
+            _plan().SerializeToString(),
+            scene_anchor_ns=8_050_000_000,
+            time_now_us=100_000,
+            anchor=Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0),
+        )

@@ -14,13 +14,19 @@ import pytest
 
 from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
 from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
-from autoware_carla_scenario.t4_scene.convert import _array, _Log, log_to_scene
+from autoware_carla_scenario.t4_scene.convert import (
+    _array,
+    _Log,
+    log_to_scene,
+    trajectory_log_to_t4_scene,
+)
 from autoware_carla_scenario.t4_scene.live import (
     EgoExtras,
     LiveT4Scene,
     _t4_points,
 )
 from autoware_carla_scenario.t4_scene.route import RouteGraph, _resample
+from autoware_carla_scenario.trajectory_recorder import TrajectoryRecorder
 
 
 def _vec(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> SimpleNamespace:
@@ -200,9 +206,13 @@ def test_the_ego_carries_what_the_policy_was_told() -> None:
         _numeric(ego.angular_velocities_3d)[-1], [0.0, 0.0, 0.1], atol=1e-12
     )
     np.testing.assert_allclose(_numeric(ego.tire_steering_angles), 0.02)
-    assert list(_numeric(ego.odometry_timestamps_ns)) == list(
-        _numeric(scene.timestamps_ns)
-    )
+    for timestamps in (
+        ego.odometry_timestamps_ns,
+        ego.acceleration_timestamps_ns,
+        ego.tire_steering_timestamps_ns,
+    ):
+        assert list(_numeric(timestamps)) == list(_numeric(scene.timestamps_ns))
+        assert not np.frombuffer(timestamps.mask, dtype="?").any()
     assert ego.shape.wheel_base == pytest.approx(2.85)
 
 
@@ -308,7 +318,12 @@ def test_the_level_rig_s_vectors_turn_by_the_yaw_alone_on_a_tilted_road() -> Non
 def test_without_extras_they_are_masked_not_zero() -> None:
     scene = _run(ticks=5, extras=False).scene("run")
     assert scene is not None
-    for array in (scene.ego.accelerations_3d, scene.ego.tire_steering_angles):
+    for array in (
+        scene.ego.accelerations_3d,
+        scene.ego.tire_steering_angles,
+        scene.ego.acceleration_timestamps_ns,
+        scene.ego.tire_steering_timestamps_ns,
+    ):
         assert array.HasField("mask")
         assert np.frombuffer(array.mask, dtype="?").all()
 
@@ -471,6 +486,11 @@ def test_a_drive_off_the_grid_is_the_current_row(policy_timestep_s: float) -> No
         now_ns = (frame - 100) * 50_000_000
         assert stamps[-1] == now_ns
         assert list(_numeric(scene.ego.odometry_timestamps_ns)) == stamps
+        assert list(_numeric(scene.ego.acceleration_timestamps_ns)) == stamps
+        # Drives in this fixture lack tire steering, despite having acceleration.
+        assert np.frombuffer(
+            scene.ego.tire_steering_timestamps_ns.mask, dtype="?"
+        ).all()
         # The ego's state is the drive's tick's, not one 50 ms old.
         assert _planar_x(scene.ego)[-1] == pytest.approx(x, abs=1e-6)
         assert list(_numeric(scene.ego.available)) == [True] * len(frames)
@@ -561,6 +581,28 @@ def test_a_drive_on_the_grid_is_what_the_log_converts_to() -> None:
             assert getattr(scene, field) == getattr(converted, field), field
         assert scene.ego.poses_3d == converted.ego.poses_3d
         assert scene.ego.available == converted.ego.available
+
+
+def test_live_and_exported_scenes_use_the_recorded_physics_tick(tmp_path: Path) -> None:
+    world = _World()
+    live = LiveT4Scene(3, tick_s=0.01)
+    live.start(world)
+    recorder = TrajectoryRecorder(
+        tmp_path / "run.trajectory.jsonl", fixed_delta_seconds=0.01
+    )
+    recorder.start(world)
+    for tick in range(21):
+        world.frame = 100 + tick
+        world.snapshot = [_ActorSnapshot(1, 0.1 * tick, 10.0)]
+        live.record(world, 0.01 * tick)
+        recorder.record(world, 0.01 * tick)
+    recorder.close()
+    scene = live.scene("run")
+    assert scene is not None
+    offline = trajectory_log_to_t4_scene(recorder.path, with_map=False).scene
+    assert list(_numeric(scene.timestamps_ns)) == [0, 100_000_000, 200_000_000]
+    assert scene.timestamps_ns == offline.timestamps_ns
+    assert list(_numeric(offline.frame_indices)) == [100, 110, 120]
 
 
 def test_a_long_run_keeps_a_bounded_window() -> None:

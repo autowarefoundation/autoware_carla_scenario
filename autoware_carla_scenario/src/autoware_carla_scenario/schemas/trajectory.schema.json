@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:autoware-carla-scenario:schemas:trajectory",
   "title": "TrajectoryRecord",
-  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-four records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
+  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-five records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
   "x-schema-version": 2,
   "oneOf": [
     {
@@ -46,6 +46,9 @@
     },
     {
       "$ref": "#/$defs/PlanRecord"
+    },
+    {
+      "$ref": "#/$defs/ControlRecord"
     },
     {
       "$ref": "#/$defs/ConditionRecord"
@@ -95,6 +98,7 @@
       "markers": "#/$defs/MarkersRecord",
       "route": "#/$defs/RouteRecord",
       "plan": "#/$defs/PlanRecord",
+      "control": "#/$defs/ControlRecord",
       "condition": "#/$defs/ConditionRecord",
       "action": "#/$defs/ActionRecord",
       "adversity": "#/$defs/AdversityRecord",
@@ -120,6 +124,11 @@
           "description": "The version of this format the file was written in: 2 (the records `map`, `warmup`, `actor_gone`, `markers`, `condition` and `result` were added in it). Absent from files of version 1, which have only `world`, `traffic_light`, `actor` and `tick` records.",
           "type": "integer",
           "minimum": 1
+        },
+        "fixed_delta_seconds": {
+          "description": "Simulated seconds per physics tick, when different from the default 0.05.",
+          "type": "number",
+          "exclusiveMinimum": 0
         },
         "map": {
           "description": "The CARLA map's name, e.g. \"Carla/Maps/Town10HD_Opt\".",
@@ -707,6 +716,61 @@
         "actor",
         "lanelet_ids",
         "points"
+      ],
+      "additionalProperties": false
+    },
+    "ControlRecord": {
+      "title": "ControlRecord",
+      "description": "One newly received T4Scene control target when planning and control use independent rates.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "control"
+        },
+        "frame": {
+          "$ref": "#/$defs/SafeUInt"
+        },
+        "t": {
+          "type": "number"
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActorId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timestamp_ns": {
+          "description": "The decision time on the live T4Scene clock.",
+          "$ref": "#/$defs/UInt64"
+        },
+        "steering_tire_angle_rad": {
+          "type": "number"
+        },
+        "velocity_mps": {
+          "type": "number"
+        },
+        "acceleration_mps2": {
+          "type": "number"
+        },
+        "steering_tire_rotation_rate_radps": {
+          "type": "number"
+        },
+        "jerk_mps3": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "frame",
+        "t",
+        "actor",
+        "timestamp_ns",
+        "steering_tire_angle_rad",
+        "velocity_mps"
       ],
       "additionalProperties": false
     },

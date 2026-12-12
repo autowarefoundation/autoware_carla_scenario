@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 from typing import Optional
 
-from ..constants import EGO_ROLES, tick_multiple
+from ..constants import EGO_ROLES, FIXED_DELTA_SECONDS, tick_multiple
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import trajectory_stem
 
@@ -35,17 +35,19 @@ __all__ = [
 ]
 
 
-def step_frames(step_s: float) -> int:
+def step_frames(step_s: float, tick_s: float = FIXED_DELTA_SECONDS) -> int:
     """The ticks in one step of *step_s* seconds.
 
     Raises:
         ValueError: If *step_s* is a bool or not a number
             (:func:`checked_step`), or not a positive multiple of the tick.
     """
-    return tick_multiple(checked_step(step_s), "step_s")
+    return tick_multiple(checked_step(step_s, tick_s=tick_s), "step_s", tick_s)
 
 
-def checked_step(step_s: float, key: str = "step_s") -> float:
+def checked_step(
+    step_s: float, key: str = "step_s", tick_s: float = FIXED_DELTA_SECONDS
+) -> float:
     """*step_s* as a float, which must be a number and a positive multiple of
     the tick (:func:`~autoware_carla_scenario.constants.tick_multiple`).
 
@@ -69,7 +71,7 @@ def checked_step(step_s: float, key: str = "step_s") -> float:
         value = float(step_s)
     except (TypeError, OverflowError):
         raise error
-    tick_multiple(value, key)
+    tick_multiple(value, key, tick_s)
     return value
 
 

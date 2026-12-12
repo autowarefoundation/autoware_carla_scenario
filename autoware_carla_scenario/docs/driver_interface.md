@@ -139,6 +139,7 @@ driver:
   address: localhost:50051
   policy: null               # e.g. route_follower: served by the run itself
   transport: tcp             # tcp | unix | direct; see "How the run reaches the policy"
+  output_mode: trajectory    # trajectory | control
   timeout_s: 60.0
   policy_timestep_s: 0.1     # a positive multiple of the 0.05 s tick; others are refused
   image_quality: 90          # JPEG quality, a whole number in 1-100
@@ -308,6 +309,57 @@ driver:
 The policy is sent the lens as alpasim's `FthetaCameraParam`, in place of the
 pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `fov`: what the renderer reads to know which of its cameras it is.
+
+### Driving with T4Scene outputs
+
+`driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
+RPC that returns planning and control outputs, turn indicators and the
+termination flag in one reply. Both sides need a version of
+`carla-driver-interface` with this RPC. The default trajectory mode uses
+alpasim's legacy trajectory API unless the CARLA protocol is selected.
+
+With `driver.output_mode=trajectory` and the CARLA protocol selected, enable
+`driver.t4_scene=true`. The policy serializes a T4Scene `PlanningOutput` into
+`DriveResult.planning_output`. ACS takes candidate zero and places the future
+poses relative to the observed ego pose at the Scene anchor. The existing
+trajectory follower then tracks them.
+
+`driver.output_mode=control` selects the CARLA protocol automatically. The
+policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;
+it can also include the reference plan for logging. The command contains its
+Scene timestamp, target tyre angle in radians (positive left) and signed
+longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
+the output must match the Scene anchor. ACS flips the steering sign and
+holds the target between policy steps. CARLA's Ackermann controller applies
+the targets directly.
+
+CARLA's Ackermann controller, not ACS, tracks the target speed. It uses the
+absolute value of the optional steering rate to limit rotation (otherwise the
+target is immediate) and the absolute value of optional acceleration to limit
+its speed controller (otherwise CARLA uses its own limits). It does not track
+a signed acceleration target, and currently does not act on jerk. The original
+numerical targets are available in the trajectory log under the plan's
+`debug_scalars`, using `control.<field>` keys, and in Rerun under `plan/debug/`
+when its recording is enabled.
+
+For independent rates, set `driver.planning_timestep_s` for the plan and
+`driver.policy_timestep_s` for control. Both run from the first live observation.
+ACS calls the same RPC when either is due and accepts a plan, a control target,
+or both at their scheduled times. It holds the latest validated command and
+plan between their updates. The trajectory log writes one `control` record
+per new target and one `plan` record per published plan. For 100 ms plans
+and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
+be whole multiples of the physics tick. A custom tick is currently supported
+in control mode without cameras, LiDARs, or T4 dataset sensors.
+
+During `driver.warmup_s`, ACS carries the ego while the policy receives its
+observations. Set a warm-up long enough for the policy's required history if it
+cannot return a command from the first row. A controller receiving live T4Scenes
+continues to receive requests while ACS releases the brakes, without applying
+its commands. The single-rate loop asks for a fresh command on the first
+active tick. Independent rates keep their scheduled ticks through warm-up
+and brake release. A missing, stale, or invalid command on an active control
+decision ends the case.
 
 ### How the plan is tracked
 

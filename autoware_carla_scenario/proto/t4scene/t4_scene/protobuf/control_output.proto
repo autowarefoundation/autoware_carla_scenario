@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package t4scene.protobuf;
+
+// One trajectory follower decision. The first three fields are required by
+// the SDK. Optional targets distinguish an unspecified quantity from zero.
+message ControlOutput {
+  // Decision time on the input Scene's clock, in nanoseconds.
+  optional int64 timestamp_ns = 1;
+  // Desired front road-wheel angle in radians, positive to the left.
+  optional double steering_tire_angle_rad = 2;
+  // Desired signed longitudinal velocity in m/s, positive forward.
+  optional double velocity_mps = 3;
+  // Desired signed longitudinal acceleration along base_link +X, in m/s².
+  optional double acceleration_mps2 = 4;
+  // Desired rate of change of the road-wheel angle, in rad/s.
+  optional double steering_tire_rotation_rate_radps = 5;
+  // Desired signed longitudinal jerk along base_link +X, in m/s³.
+  optional double jerk_mps3 = 6;
+}

@@ -89,7 +89,11 @@ from autoware_carla_scenario.canvas import CanvasUnavailableError, use_canvas
 from autoware_carla_scenario.conditions import ScenarioResult
 from autoware_carla_scenario.config_flags import check_flag
 from autoware_carla_scenario import crash_report
-from autoware_carla_scenario.constants import DEFAULT_TM_PORT
+from autoware_carla_scenario.constants import (
+    DEFAULT_TM_PORT,
+    FIXED_DELTA_SECONDS,
+    tick_multiple,
+)
 from autoware_carla_scenario.gate.errored import (
     remove_case_errored,
     write_case_errored,
@@ -1387,6 +1391,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
 
         driver_cfg = _entity_group(cfg, "carla_driver", "driver")
         driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+        driver_dict["simulation_timestep_s"] = _fixed_delta_seconds(cfg)
         # ``driver.control: null`` means the default gains, as ``ros2.control`` does.
         control = _control_config(driver_dict, "driver")
         lateral = _lateral_config(driver_dict)
@@ -1601,6 +1606,7 @@ def run_scenario_with_queue(
     output_dir: Path = Path("scenario_outputs"),
     timeout_seconds: float = 60.0,
     max_tick_rate_hz: float | None = None,
+    fixed_delta_seconds: float = FIXED_DELTA_SECONDS,
     projector_type: str | None = None,
     traffic_backend: TrafficBackend | None = None,
     odd: str | None = None,
@@ -1668,6 +1674,7 @@ def run_scenario_with_queue(
         output_dir=output_dir,
         timeout_seconds=timeout_seconds,
         max_tick_rate_hz=max_tick_rate_hz,
+        fixed_delta_seconds=fixed_delta_seconds,
         projector_type=projector_type,
         traffic_backend=traffic_backend,
         odd=odd,
@@ -1757,6 +1764,15 @@ def _paced(cfg: DictConfig) -> bool:
         return _max_tick_rate_hz(cfg) is not None
     except ValueError:
         return False
+
+
+def _fixed_delta_seconds(cfg: DictConfig) -> float:
+    """The duration of a physics tick in simulated seconds."""
+    value = _server_number(cfg, "fixed_delta_seconds", None, positive=True)
+    if value is None:
+        return FIXED_DELTA_SECONDS
+    tick_multiple(value, "server.fixed_delta_seconds", 1e-6)
+    return value
 
 
 def world_reset_settings(cfg: DictConfig) -> tuple[str, int]:
@@ -2855,6 +2871,7 @@ def _batch_queue(
         cooldown_max_retries=max_retries,
         output_dir=output_dir,
         max_tick_rate_hz=_max_tick_rate_hz(first_cfg),
+        fixed_delta_seconds=_fixed_delta_seconds(first_cfg),
         projector_type=map_paths.projector_type,
         traffic_backend=build_traffic_backend(first_cfg),
         odd=_odd_spec(first_cfg),
@@ -2966,6 +2983,20 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     _cooldown_seconds(cfg)
     cooldown_max_retries(cfg)
     _max_tick_rate_hz(cfg)
+    tick = _fixed_delta_seconds(cfg)
+    if tick != FIXED_DELTA_SECONDS:
+        driver = cfg.get("driver") or {}
+        if (
+            _ego_entity_setting(cfg) != "carla_driver"
+            or driver.get("output_mode") != "control"
+            or driver.get("cameras")
+            or driver.get("lidars")
+            or _switch(cfg, "t4", "enabled")
+        ):
+            raise ValueError(
+                "a custom server.fixed_delta_seconds requires a CARLA policy in control "
+                "mode without cameras, LiDAR or T4 dataset sensors"
+            )
     world_reset_settings(cfg)
     # server.fog_density_scale, checked whether or not a LiDAR reads it, and
     # server.quality_level.
@@ -3333,6 +3364,7 @@ def check_batch_configs(
         raise RunConfigError(str(exc)) from exc
     names = labels if labels is not None else []
     queue_settings: set[str] = set()
+    batch_tick: float | None = None
     # Resolved once a distinct spec: a sweep's cases mostly share one.
     odd_specs: set[str | None] = set()
     for i, cfg in enumerate(configs):
@@ -3362,6 +3394,13 @@ def check_batch_configs(
                 and not (sweeping and _sweeps_spawn(cfg)),
             )
             _native_autoware_interface(cfg)
+            tick = _fixed_delta_seconds(cfg)
+            if batch_tick is None:
+                batch_tick = tick
+            elif tick != batch_tick:
+                raise ValueError(
+                    "batch scenarios must share server.fixed_delta_seconds"
+                )
             # Each case's alone: that the cases name one is checked below.
             canvas_config(cfg)
             # Every case's, though apply_metrics reads only the first set.
@@ -4124,9 +4163,14 @@ def _check_driver_settings(cfg: DictConfig) -> None:
     from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+    driver_dict["simulation_timestep_s"] = _fixed_delta_seconds(cfg)
     _control_config(driver_dict, "driver")
-    _lateral_config(driver_dict)
+    lateral = _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
+    if driver.output_mode == "control" and lateral.enabled:
+        raise ValueError(
+            "driver.output_mode=control cannot use driver.lateral.controller=mpc"
+        )
     # Built to be checked, and dropped: no bridge server is started (#2791).
     _driver_bridge_config(driver_dict)
     if (
@@ -5040,6 +5084,7 @@ def _run_scenario(
         # an Autoware stack needs to localize, route and engage.
         timeout_seconds=run_timeout_seconds(cfg),
         max_tick_rate_hz=_max_tick_rate_hz(cfg),
+        fixed_delta_seconds=_fixed_delta_seconds(cfg),
         projector_type=map_paths.projector_type,
         traffic_backend=build_traffic_backend(cfg),
         odd=_odd_spec(cfg),

@@ -40,7 +40,6 @@ from typing import (
     cast,
 )
 
-from ..constants import FIXED_DELTA_SECONDS
 from ..debug_markers import DebugMarkers
 from ..coordinate.map_manager import run_carla_map
 from ..driver.base import BaseEgoDriverClient, DriverClientConfig, EgoObservation
@@ -52,6 +51,7 @@ from ..driver.control import (
 )
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
+from ..driver.planning_output import planning_output_to_local
 from ..ego_plan import ego_plan_markers
 from ..ego_route import EgoRoute
 from ..utils.powertrain import ChaosPowertrain
@@ -90,20 +90,18 @@ if TYPE_CHECKING:
 
     from ..autoware_bridge.base import AutowareBridge, AutowareBridgeConfig
     from ..driver.autoware_lateral import AutowareLateralChain, LateralChainConfig
+    from ..driver.control_output import ControlOutput
     from ..autoware_stack.launcher import AutowareLauncher
     from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
 
     from ..sensor.carla_camera import CarlaCameraSensor
     from ..rerun_lidar import SensorRecorder
     from ..sensor.carla_lidar import CarlaLidarSensor
+    from ..t4_scene._proto.t4_scene_pb2 import T4Scene
     from ..t4_scene.live import LiveT4Scene
 
 
 logger = logging.getLogger(__name__)
-
-#: Simulation step used to convert ticks to simulation time -- the same one
-#: :class:`ScenarioRunner` applies to the world, read from where it is named.
-_FIXED_DELTA_S: float = FIXED_DELTA_SECONDS
 
 #: Microseconds per second, for the contract's ``fixed64`` timestamps.
 _US_PER_S: int = 1_000_000
@@ -185,6 +183,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # That stack plans from a mission, and the mission needs a goal.
             self.requires_goal = True
         self._config = config or DriverClientConfig()
+        if (
+            self._config.output_mode == "control"
+            and lateral_config is not None
+            and lateral_config.enabled
+        ):
+            raise ValueError(
+                "driver.output_mode=control cannot use driver.lateral.controller=mpc"
+            )
         self._client = (
             client if client is not None else EgoDriverGrpcClient(self._config)
         )
@@ -215,6 +221,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._submitted_camera: Dict[str, int] = {}
         self._world: Optional["carla.World"] = None
         self._plan: Trajectory = Trajectory.empty()
+        self._control_output: Optional["ControlOutput"] = None
+        self._needs_active_control = False
         #: The plan as debug markers, built once per plan.
         self._plan_markers: DebugMarkers = DebugMarkers()
         self._sim_time_us: int = 0
@@ -241,6 +249,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The turn indicators last lit at the policy's request; ``NO_COMMAND``
         #: until it asks for any.
         self._turn_indicator: TurnIndicator = TurnIndicator.NO_COMMAND
+        self._tick_us = round(self._config.simulation_timestep_s * _US_PER_S)
+        self._control_step_us = round(self._config.policy_timestep_s * _US_PER_S)
+        self._planning_step_us = (
+            None
+            if self._config.planning_timestep_s is None
+            else round(self._config.planning_timestep_s * _US_PER_S)
+        )
+        self._plan_count = 0
         #: The OpenDRIVE roads of the route to the scenario's goal, which pick the
         #: way the policy's road ahead takes at a fork; ``None`` without a goal.
         self._route_roads: Optional[Set[str]] = None
@@ -377,6 +393,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._session_start_frame = None
         self._last_policy_time_us = None
         self._drive_count = 0
+        self._plan_count = 0
         self._pending_egomotion = []
         self._recorded_lidar = {}
         self._pose_history = {}
@@ -402,13 +419,15 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._world = world
         self._acceleration.reset()
         self._turn_indicator = TurnIndicator.NO_COMMAND
-        # The ego drives on CARLA's own (Chaos) vehicle physics: this entity puts it
-        # on no other, so its pedals are worked out from that model.
-        self._follower.powertrain = ChaosPowertrain.from_physics_control(
-            actor.get_physics_control()
-        )
         # A new session: nothing of a previous run's plans or control state.
-        self._follower.reset()
+        self._control_output = None
+        self._needs_active_control = False
+        if self._config.output_mode == "trajectory":
+            # Work out the pedals from the ego's native CARLA vehicle physics.
+            self._follower.powertrain = ChaosPowertrain.from_physics_control(
+                actor.get_physics_control()
+            )
+            self._follower.reset()
         if self._lateral is not None:
             self._lateral.reset()
         self._warned_steer = False
@@ -475,7 +494,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 self._map,
                 self._config.warmup_s,
                 self._initial_speeds,
-                _FIXED_DELTA_S,
+                self._config.simulation_timestep_s,
             )
             self._pending_egomotion = []
             return
@@ -486,16 +505,32 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Advance the driver loop by one simulation tick.
 
-        Observations and a new plan are requested every ``policy_timestep_s``; the
-        current plan is tracked and applied on every tick.
+        Observations and a new plan or control are requested every
+        ``policy_timestep_s``; the last response drives every simulation tick.
         """
+        self._drive_tick(world, elapsed, actuate=True)
+
+    def on_brake_release_tick(self, world: "carla.World") -> None:
+        """Keep a T4Scene controller's history and decisions on real ticks."""
+        if self._config.output_mode == "control" and self._t4 is not None:
+            self._needs_active_control = True
+            self._drive_tick(world, 0.0, actuate=False)
+
+    def _drive_tick(
+        self, world: "carla.World", elapsed: float, *, actuate: bool
+    ) -> None:
         actor = self.actor
         if actor is None or not self._session_open:
+            return
+        if self._config.output_mode == "control" and self.termination_requested:
             return
         if self._handshake is not None and not self._await_stack(world, actor):
             return
 
-        self._sim_time_us += int(round(_FIXED_DELTA_S * _US_PER_S))
+        # The first live T4Scene row starts at zero. Keep both policy rates on
+        # this clock even during warm-up and brake release.
+        if self._planning_step_us is None or self._last_policy_time_us is not None:
+            self._sim_time_us += self._tick_us
 
         # The actor does not move within a tick, so one observation serves both the
         # policy step and the controller.
@@ -509,17 +544,48 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
         steer = self._measured_steer(actor) if self._lateral is not None else 0.0
 
-        if self._is_policy_step():
-            self._run_policy_step(actor, observation, steer)
+        if actuate and self._needs_active_control:
+            # The policy may have withheld control during the run-up. Ask on
+            # the first tick where the command will actually drive the ego.
+            if self._planning_step_us is None:
+                self._last_policy_time_us = None
+            self._needs_active_control = False
+        control_step = self._is_control_step()
+        plan_step = (
+            self._planning_step_us is not None
+            and self._sim_time_us % self._planning_step_us == 0
+        )
+        if control_step or plan_step:
+            self._run_policy_step(
+                actor, observation, steer, actuate=actuate, control_step=control_step
+            )
+
+        if not actuate:
+            return
 
         if self._warmup is not None:
             # The policy plans, but the run-up carries the ego.
             self._warmup.advance()
             if self._warmup.done:
                 self._warmup = None
+                if self._config.output_mode == "control":
+                    self._needs_active_control = True
                 logger.info(
                     "Policy warm-up over after %d policy step(s)", self._drive_count
                 )
+            return
+        if self._config.output_mode == "control":
+            if self.termination_requested:
+                return
+            if self._control_output is None:
+                if self._planning_step_us is not None and not control_step:
+                    # Before the first control step there is nothing to apply.
+                    return
+                raise RuntimeError(
+                    "driver.output_mode=control requires a fresh ControlOutput "
+                    "on each policy step after warm-up"
+                )
+            self._control_output.apply(actor)
             return
         self._apply_control(actor, observation, steer)
 
@@ -591,6 +657,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._renderer = None
         self._t4 = None
         self._road_ahead = None
+        self._control_output = None
 
         reason = self.termination_reason
         logger.info(
@@ -759,7 +826,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if not self._lidars or self._world is None:
             return []
         frame = int(self._world.get_snapshot().frame)
-        tick_us = int(round(_FIXED_DELTA_S * _US_PER_S))
+        tick_us = self._tick_us
         recorder = active_recorder() if pose is not None else None
         if recorder is not None and not recorder.records_lidar:
             recorder = None
@@ -882,15 +949,22 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 ),
             )
 
-    def _is_policy_step(self) -> bool:
-        """Whether this tick should query the policy."""
+    def _is_control_step(self) -> bool:
+        """Whether control (or the single-rate policy) is due this tick."""
+        if self._planning_step_us is not None:
+            return self._sim_time_us % self._control_step_us == 0
         if self._last_policy_time_us is None:
             return True
-        interval_us = int(round(self._config.policy_timestep_s * _US_PER_S))
-        return self._sim_time_us - self._last_policy_time_us >= interval_us
+        return self._sim_time_us - self._last_policy_time_us >= self._control_step_us
 
     def _run_policy_step(
-        self, actor: "carla.Actor", observation: EgoObservation, steer: float
+        self,
+        actor: "carla.Actor",
+        observation: EgoObservation,
+        steer: float,
+        *,
+        actuate: bool,
+        control_step: bool,
     ) -> None:
         """Submit observations, ask the policy to plan, and cache the result
         (*steer*, the measured tire angle, for Autoware's chain)."""
@@ -899,18 +973,60 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._client.submit_egomotion_observation(self._pending_egomotion)
         self._pending_egomotion = []
 
-        query_us = self._sim_time_us + int(
-            round(self._config.policy_timestep_s * _US_PER_S)
-        )
+        now_us = self._sim_time_us
+        query_us = now_us + self._control_step_us
+        if self._planning_step_us is not None:
+            query_us = min(
+                now_us + step_us - now_us % step_us
+                for step_us in (self._control_step_us, self._planning_step_us)
+            )
+        renderer_data, scene_anchor_ns = self._renderer_data(observation)
         outcome = self._client.drive(
             self._sim_time_us,
             query_us,
-            self._renderer_data(observation),
+            renderer_data,
         )
-        self._plan = outcome.trajectory
-        if self._lateral is not None and len(outcome.trajectory):
+        plan = outcome.trajectory
+        if outcome.planning_output:
+            plan = planning_output_to_local(
+                outcome.planning_output,
+                scene_anchor_ns=scene_anchor_ns,
+                time_now_us=self._sim_time_us,
+                anchor=observation.pose,
+            )
+        elif self._config.carla_protocol and self._config.output_mode == "trajectory":
+            # A policy without enough history can withhold its plan. Match the
+            # anchor-only trajectory the legacy wire returns in that case.
+            plan = Trajectory([self._sim_time_us], [observation.pose])
+        has_plan = self._config.output_mode != "control" or bool(len(plan))
+        if has_plan:
+            self._plan = plan
+        if control_step:
+            self._control_output = None
+        if self._config.output_mode == "control" and outcome.control_output is not None:
+            target = outcome.control_output
+            if (
+                self._config.t4_scene
+                and scene_anchor_ns is None
+                and self._warmup is None
+                and actuate
+            ):
+                raise RuntimeError(
+                    "cannot apply ControlOutput without the requested live T4Scene"
+                )
+            if scene_anchor_ns is not None and target.timestamp_ns != scene_anchor_ns:
+                raise RuntimeError(
+                    f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
+                    f"the current T4Scene anchor {scene_anchor_ns} ns"
+                )
+            if not control_step:
+                raise RuntimeError(
+                    "received ControlOutput outside a scheduled control step"
+                )
+            self._control_output = target
+        if self._lateral is not None and len(plan):
             self._lateral.submit(
-                outcome.trajectory,
+                plan,
                 self._sim_time_us,
                 observation.pose,
                 observation.speed_mps,
@@ -918,15 +1034,37 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 float(observation.linear_acceleration[0]),
             )
         self._drive_count += 1
-        self._plan_markers = ego_plan_markers(
-            outcome.trajectory,
-            self._sim_time_us,
-            self._drive_count,
-            policy_name=outcome.policy_name,
-            inference_seconds=outcome.inference_seconds,
-            turn_indicator=outcome.turn_indicator,
-            debug_scalars=outcome.debug_scalars,
-        )
+        debug_scalars = dict(outcome.debug_scalars)
+        control = self._control_output
+        if (
+            control_step
+            and self._planning_step_us is None
+            and self._config.output_mode == "control"
+            and control is not None
+        ):
+            for key, value in (
+                ("steering_tire_angle_rad", control.steering_tire_angle_rad),
+                ("velocity_mps", control.velocity_mps),
+                ("acceleration_mps2", control.acceleration_mps2),
+                (
+                    "steering_tire_rotation_rate_radps",
+                    control.steering_tire_rotation_rate_radps,
+                ),
+                ("jerk_mps3", control.jerk_mps3),
+            ):
+                if value is not None:
+                    debug_scalars[f"control.{key}"] = value
+        if has_plan:
+            self._plan_count += 1
+            self._plan_markers = ego_plan_markers(
+                plan,
+                self._sim_time_us,
+                self._plan_count,
+                policy_name=outcome.policy_name,
+                inference_seconds=outcome.inference_seconds,
+                turn_indicator=outcome.turn_indicator,
+                debug_scalars=debug_scalars,
+            )
         self._last_policy_time_us = self._sim_time_us
         if outcome.debug_scalars and self._drive_count % _DEBUG_LOG_INTERVAL == 0:
             logger.info(
@@ -942,7 +1080,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if outcome.terminate_session and not self.termination_requested:
             self._terminate("The driver policy requested session termination")
 
-        self._show_turn_indicator(actor, outcome.turn_indicator, outcome.policy_name)
+        if actuate and (self._config.output_mode != "control" or self._warmup is None):
+            self._show_turn_indicator(
+                actor, outcome.turn_indicator, outcome.policy_name
+            )
 
     def _show_turn_indicator(
         self, actor: "carla.Actor", requested: int, policy_name: str
@@ -980,8 +1121,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             indicator.name,
         )
 
-    def _renderer_data(self, observation: EgoObservation) -> bytes:
-        """Return the CARLA ground-truth payload for this policy step.
+    def _renderer_data(
+        self, observation: EgoObservation
+    ) -> Tuple[bytes, Optional[int]]:
+        """Return the CARLA ground-truth payload and the sent Scene's anchor.
 
         Empty when ``send_renderer_data`` is off.  Note that a policy cannot tell
         that apart from "nothing to report": both read as no traffic light and no
@@ -989,14 +1132,25 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         reasons about them.
         """
         if self._renderer is None:
-            return b""
+            return b"", None
         sweeps = self._lidar_sweeps(observation.pose)
-        return self._renderer.build(
+        scene = self._t4_scene(sweeps)
+        anchor_ns = None
+        if self._config.uses_carla_protocol and scene is not None:
+            # ACS just built the unmasked int64 timestamp column. Use its
+            # current row before serialization rather than decode the payload.
+            start = 8 * scene.current_index
+            anchor = scene.timestamps_ns.data[start : start + 8]
+            if len(anchor) != 8:
+                raise RuntimeError("live T4Scene has no timestamp at its current row")
+            anchor_ns = int.from_bytes(anchor, "little", signed=True)
+        payload = self._renderer.build(
             self._sim_time_us,
             observation.pose,
             lidar=sweeps,
-            t4_scene=self._t4_scene(sweeps),
+            t4_scene=b"" if scene is None else scene.SerializeToString(),
         )
+        return payload, anchor_ns
 
     def _record_t4(
         self,
@@ -1026,12 +1180,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             ),
         )
 
-    def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> bytes:
-        """The run so far as a serialized T4Scene, the current sweep (the first
-        LiDAR's, none when it has none this step) on its last row; empty
+    def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> Optional[T4Scene]:
+        """The run so far as a T4Scene, the current sweep (the first
+        LiDAR's, none when it has none this step) on its last row; ``None``
         without ``driver.t4_scene``."""
         if self._t4 is None:
-            return b""
+            return None
         points = None
         age_ns = 0
         # The first LiDAR's by its id: *sweeps* leaves out a LiDAR with no
@@ -1045,7 +1199,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             age_ns = (self._sim_time_us - int(sweep.timestamp_us)) * 1000
         sent = self._road_ahead_in_map()
         road_ahead = None if sent is None else sent[0]
-        scene = self._t4.scene(
+        return self._t4.scene(
             self._scene_id,
             lidar_points=points,
             lidar_age_ns=age_ns,
@@ -1057,7 +1211,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 else self._goal_in_map
             ),
         )
-        return b"" if scene is None else scene.SerializeToString()
 
     def _road_ahead_in_map(self) -> Any:
         """The road ahead last sent and where the ego then was, ``(N, 2)`` and
@@ -1097,7 +1250,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if not self._cameras or self._world is None:
             return
         frame = int(self._world.get_snapshot().frame)
-        tick_us = int(round(_FIXED_DELTA_S * _US_PER_S))
+        tick_us = self._tick_us
         for logical_id, camera in self._cameras:
             latest = camera.latest_image(frame)
             if latest is None:
@@ -1196,7 +1349,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             plan,
             observation.pose,
             observation.speed_mps,
-            _FIXED_DELTA_S,
+            self._config.simulation_timestep_s,
             yaw_rate_rps=float(observation.angular_velocity[2]),
             now_us=now_us,
             gear=int(actor.get_control().gear),
@@ -1223,6 +1376,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """The policy's current plan, as a line along the road, carrying the
         plan itself (:class:`~autoware_carla_scenario.ego_plan.PlanMarkers`)."""
         return self._plan_markers
+
+    def debug_control_output(self) -> Optional["ControlOutput"]:
+        """Control targets on their own clock when plan updates have a separate rate."""
+        return self._control_output if self._planning_step_us is not None else None
 
     def mission_route(self) -> Optional[EgoRoute]:
         """The route the road ahead runs along, from the first time it is sent
@@ -1397,6 +1554,7 @@ def _live_t4_scene(
 
     return LiveT4Scene(
         round(config.t4_scene_history_s / 0.1) + 1,
+        tick_s=config.simulation_timestep_s,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,
     )

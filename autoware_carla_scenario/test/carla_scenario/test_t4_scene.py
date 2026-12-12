@@ -1401,7 +1401,7 @@ def test_a_map_that_is_not_here_is_left_out(tmp_path: Path) -> None:
 def test_the_contract_keeps_t4scenes_descriptor_name() -> None:
     """The same name and package as the ``t4scene`` package's own bindings
     (tier4/T4Scene), so both load into one process."""
-    assert pb.DESCRIPTOR.name == "t4_scene.proto"
+    assert pb.DESCRIPTOR.name == "t4_scene/protobuf/t4_scene.proto"
     assert pb.DESCRIPTOR.package == "t4scene.protobuf"
 
 

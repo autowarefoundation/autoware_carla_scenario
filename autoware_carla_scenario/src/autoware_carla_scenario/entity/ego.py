@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
+    from ..driver.control_output import ControlOutput
+
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
@@ -251,6 +253,13 @@ class EgoVehicle(BackendDriven):
             world: The CARLA world instance.
         """
 
+    def on_brake_release_tick(self, world: "carla.World") -> None:
+        """Observe a transition tick after readiness, before the run begins.
+
+        An ego may keep its observation history or policy clock current here,
+        but must not drive the actor while the runner is releasing its brakes.
+        """
+
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Called on every simulation tick, right after ``world.tick()``.
 
@@ -279,6 +288,10 @@ class EgoVehicle(BackendDriven):
         docs/trajectory_log.md).  Nothing here; an entity that drives along a
         route of its own says which.
         """
+        return None
+
+    def debug_control_output(self) -> Optional[ControlOutput]:
+        """The last target when the driver updates controls independently of plans."""
         return None
 
     def on_scenario_end(self, world: "carla.World") -> None:

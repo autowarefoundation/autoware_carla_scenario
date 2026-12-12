@@ -39,7 +39,12 @@ from .conditions.base import (
 )
 from .actions.base import reset_control_slots
 from .perception_fault import reset_perception_faults
-from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME, FIXED_DELTA_SECONDS
+from .constants import (
+    DEFAULT_TM_PORT,
+    EGO_ROLE_NAME,
+    FIXED_DELTA_SECONDS,
+    tick_multiple,
+)
 from .debug_markers import DebugMarkers
 from .ego_route import EgoRoute
 from .failure import Failure, FailureCategory, progress_detail
@@ -100,6 +105,7 @@ from .traffic.parameters import record_run_parameters
 from .trajectory_recorder import TrajectoryRecorder
 
 if TYPE_CHECKING:
+    from .driver.control_output import ControlOutput
     from .npc_collisions import NpcCollisionMonitor
     from .prepare import BackendPreparer
 
@@ -1024,6 +1030,14 @@ def _ego_route(ego: "EgoVehicle") -> Optional[EgoRoute]:
         return None
 
 
+def _ego_control(ego: "EgoVehicle") -> Optional["ControlOutput"]:
+    """The current driver target for the trajectory log, when available."""
+    try:
+        return ego.debug_control_output()
+    except Exception:  # noqa: BLE001 - must never fail the run
+        return None
+
+
 class _ScenarioClock:
     """The run's clock: simulated seconds since it began.
 
@@ -1179,6 +1193,7 @@ class ScenarioRunner:
         odd: Optional[OddDefinition] = None,
         world_reset: str = RESET_RELOAD,
         reload_every: int = 0,
+        fixed_delta_seconds: float = FIXED_DELTA_SECONDS,
     ) -> None:
         """Initialize the scenario runner.
 
@@ -1239,6 +1254,8 @@ class ScenarioRunner:
         check_run_timeout(timeout_seconds, key="timeout_seconds")
         # Refused now, not as an OverflowError at the second tick (time.sleep).
         check_max_tick_rate(max_tick_rate_hz)
+        tick_multiple(fixed_delta_seconds, "server.fixed_delta_seconds", 1e-6)
+        self._fixed_delta_seconds = fixed_delta_seconds
         self._world_reset = world_reset
         self._reload_every = reload_every
         self._soft_resets = 0
@@ -2037,7 +2054,7 @@ class ScenarioRunner:
             self._settings_before_runs = world.get_settings()
         settings = world.get_settings()
         settings.synchronous_mode = True
-        settings.fixed_delta_seconds = FIXED_DELTA_SECONDS
+        settings.fixed_delta_seconds = self._fixed_delta_seconds
         world.apply_settings(settings)
 
         recording_started = False
@@ -2051,6 +2068,7 @@ class ScenarioRunner:
             self.lanelet2_path,
             self._xodr_path,
             self.projector_type,
+            fixed_delta_seconds=self._fixed_delta_seconds,
         )
         tick_count = 0
         result: Optional[ScenarioResult] = None
@@ -2115,7 +2133,7 @@ class ScenarioRunner:
                     # The step the world actually got, not a constant that
                     # happens to match it: a backend stepping a second simulator
                     # against the wrong number drifts silently.
-                    fixed_delta_seconds=settings.fixed_delta_seconds,
+                    fixed_delta_seconds=self._fixed_delta_seconds,
                     random_seed=seed,
                     output_dir=self.output_dir,
                     # A batch shares output_dir: what the backend writes per
@@ -2283,6 +2301,8 @@ class ScenarioRunner:
                 for _ in range(_brake_release_ticks(world)):
                     self._pace_tick()
                     world.tick()
+                    if isinstance(ego, EgoVehicle):
+                        ego.on_brake_release_tick(world)
 
                 # Traffic last, and only now: the world has been ticking through
                 # the wait above, and a car the backend was already driving would
@@ -2360,6 +2380,7 @@ class ScenarioRunner:
                     )
                 trajectory.record(world, clock.simulated)
                 trajectory.record_markers(_ego_markers(ego))
+                trajectory.record_control(_ego_control(ego))
                 trajectory.record_route(_ego_route(ego))
                 # What the run covers: the attributes of the run's ODD, sampled
                 # on every tick and judged against its modules, then the
@@ -2425,6 +2446,7 @@ class ScenarioRunner:
                     if t4_recording is not None:
                         t4_recording.record(world)
                     trajectory.record_markers(_ego_markers(ego))
+                    trajectory.record_control(_ego_control(ego))
                     trajectory.record_route(_ego_route(ego))
 
                     # Then the traffic, which reacts to where the ego now is.

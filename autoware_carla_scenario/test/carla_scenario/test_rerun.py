@@ -1062,7 +1062,7 @@ def test_a_read_only_path_is_reported_and_the_others_still_convert(
 class _FakeRecorder:
     """A trajectory log that starts, then ends the run (``_Stop``)."""
 
-    def __init__(self, path: Path, *_: Any) -> None:
+    def __init__(self, path: Path, *_: Any, **_kwargs: Any) -> None:
         self.path = path
         self.active = False
         self.closed = False
