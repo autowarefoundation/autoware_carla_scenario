@@ -438,7 +438,7 @@ def test_a_background_vehicle_is_handed_back_to_its_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(execution, "find_vehicle_entity", lambda name: None)
-    actor, backend = SimpleNamespace(id=7), _Backend()
+    actor, backend = SimpleNamespace(id=7, is_alive=True), _Backend()
     run = execution.AdversarialExecution(
         "background7",
         TWO_STATES,
@@ -484,3 +484,145 @@ def test_a_background_vehicle_s_actor_is_driven_without_an_entity() -> None:
     assert find_vehicle_entity("background7") is None
     assert backend.released == [actor]  # once, when the run began
     assert actor.x == pytest.approx(5.0, abs=0.6)
+
+
+def _line_follow(actor: Any, backend: Any, name: str = "background1") -> Any:
+    """A FOLLOW run of *actor* along CARLA +x, 10 m in 1 s."""
+    from autoware_carla_scenario import CarlaWorldPose, Trajectory, TrajectoryVertex
+    from autoware_carla_scenario.conditions import TrajectoryTimeCondition
+
+    line = Trajectory(
+        "line",
+        [
+            TrajectoryVertex(
+                CarlaWorldPose(10.0 * i, 0.0, 0.0), TrajectoryTimeCondition(float(i))
+            )
+            for i in range(3)
+        ],
+    )
+    return execution._ActorFollow(
+        name, actor, backend, line, TrajectoryFollowingMode.FOLLOW, "adversity"
+    )
+
+
+def _destroyable_actor(x: float = 0.0) -> Any:
+    """The routing tests' fake vehicle, which raises once destroyed, as
+    LibCarla's handle does."""
+    from .test_routing_trajectory_action import _Actor
+
+    class _Destroyable(_Actor):
+        def destroy(self) -> bool:
+            self.is_alive = False
+            return True
+
+        def get_location(self) -> Any:
+            return self.get_transform().location
+
+        def __getattribute__(self, name: str) -> Any:
+            if name.startswith("get_") and not object.__getattribute__(
+                self, "is_alive"
+            ):
+                raise RuntimeError("trying to operate on a destroyed actor")
+            return object.__getattribute__(self, name)
+
+    return _Destroyable(x=x, speed=10.0)
+
+
+def test_a_background_vehicle_s_run_ends_when_its_actor_is_destroyed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Destroyed under the run, by whatever took it off the road, the actor
+    is not read again (which raises): the run ends, and nothing is handed
+    back (#3419)."""
+    from .test_routing_trajectory_action import _World
+
+    monkeypatch.setattr(execution, "find_vehicle_entity", lambda name: None)
+    actor, backend = _destroyable_actor(), _Backend()
+    run = execution.AdversarialExecution(
+        "background1",
+        TWO_STATES,
+        actor=actor,
+        backend=backend,  # type: ignore[arg-type]
+    )
+    run._follow = _line_follow(actor, backend)
+    world = _World()
+    elapsed = 0.0
+    for _ in range(5):
+        run.tick(world, elapsed)
+        actor.step(0.05, driven=True)
+        elapsed += 0.05
+    assert backend.released == [actor] and not run.done
+    actor.destroy()
+    for _ in range(3):
+        run.tick(world, elapsed)
+        elapsed += 0.05
+    assert run.done
+    assert backend.resumed == []
+
+
+def test_a_sink_leaves_a_vehicle_an_adversity_drives_until_it_is_handed_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sink whose region covers a background vehicle NADE drives leaves it
+    be -- removing it would leave the adversity driving a destroyed actor --
+    and takes it off once it is handed back, if still there (#3419)."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario import TrafficSinkAction
+    from autoware_carla_scenario.traffic.traffic_manager import (
+        TrafficManagerBackend,
+    )
+
+    from .test_background_traffic_regions import _defaults
+    from .test_routing_trajectory_action import _World
+
+    actor = _destroyable_actor()
+
+    class _SpawnWorld:
+        def get_blueprint_library(self) -> Any:
+            blueprint = SimpleNamespace(has_attribute=lambda name: False)
+            return SimpleNamespace(filter=lambda pattern: [blueprint])
+
+        def try_spawn_actor(self, blueprint: Any, transform: Any) -> Any:
+            return actor
+
+        def get_map(self) -> Any:
+            return SimpleNamespace(
+                get_waypoint=lambda location, **kwargs: SimpleNamespace(
+                    transform=carla.Transform(location, carla.Rotation())
+                )
+            )
+
+    monkeypatch.setattr(execution, "find_vehicle_entity", lambda name: None)
+    backend = TrafficManagerBackend()
+    handle = backend.spawn_background(
+        _SpawnWorld(),  # type: ignore[arg-type]
+        carla.Transform(carla.Location(0.0, 0.0, 0.0), carla.Rotation()),
+        speed_kmh=36.0,
+    )
+    assert handle is not None
+    run = execution.AdversarialExecution(
+        handle, TWO_STATES, actor=actor, backend=backend
+    )
+    run._follow = _line_follow(actor, backend, handle)
+    sink = TrafficSinkAction(_defaults()["sink"]["constraints"])
+    sink._region = SimpleNamespace(  # type: ignore[assignment]
+        contains=lambda x, y, z=None: True
+    )
+    sink.set_traffic_backend(backend)
+    world: Any = _World()
+    elapsed = 0.0
+    for _ in range(5):
+        run.tick(world, elapsed)
+        actor.step(0.05, driven=True)
+        elapsed += 0.05
+    assert handle in backend.background_vehicles(world)
+    sink.execute(world)
+    # The run drives on without raising, the vehicle held: not removed.
+    run.tick(world, elapsed)
+    assert actor.is_alive and sink.removed == 0 and not run.done
+    run.hand_back(world)
+    assert backend.released_background(world) == set()
+    sink.execute(world)
+    assert not actor.is_alive and sink.removed == 1
+    assert handle not in backend.background_vehicles(world)

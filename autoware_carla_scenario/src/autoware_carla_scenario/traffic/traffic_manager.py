@@ -1120,6 +1120,16 @@ class TrafficManagerBackend(TrafficBackend):
             del self._unticked[handle]
         self._forget_actor(int(actor.id))
 
+    def released_background(self, world: "carla.World") -> set[str]:
+        """The background vehicles taken off autopilot for an adversity
+        (:meth:`release_actor`) and not resumed yet."""
+        del world
+        return {
+            handle
+            for handle, actor in self._background.items()
+            if actor.id in self._released
+        }
+
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Destroy the background vehicle *handle*."""
         if handle not in self._background:

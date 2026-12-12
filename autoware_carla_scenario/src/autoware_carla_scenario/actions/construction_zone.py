@@ -352,8 +352,12 @@ class ConstructionZoneAction(_BackendAction):
         backend: TrafficBackend,
         spans: list[tuple[int, float, float]],
     ) -> None:
-        """Take the backend's background vehicles in *spans* off the road."""
+        """Take the backend's background vehicles in *spans* off the road,
+        but one an adversity drives, which is left to it (#3419)."""
+        held = backend.released_background(world)
         for handle, (x, y, z) in backend.background_vehicles(world).items():
+            if handle in held:
+                continue
             # Without its height (None), the vehicle is placed in plan view.
             by_height = z is not None
             pose = CarlaWorldPose(x, y, z if z is not None else 0.0)

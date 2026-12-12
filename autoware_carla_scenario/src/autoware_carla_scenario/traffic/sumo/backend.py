@@ -3297,6 +3297,14 @@ class SumoTrafficBackend(TrafficBackend):
             centre, self._blueprint_offsets.get(blueprint, (0.0, 0.0))
         )
 
+    def released_background(self, world: Any) -> set[str]:
+        """The background vehicles whose mirror an adversity has taken over
+        (:meth:`release_actor`) and not handed back yet."""
+        del world
+        return {
+            sumo_id for sumo_id in self._handed_ambient if sumo_id in self._background
+        }
+
     def remove_background(self, world: Any, handle: str) -> None:
         """Take a background vehicle out of SUMO; its CARLA mirror goes with it."""
         del world

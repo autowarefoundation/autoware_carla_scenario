@@ -268,6 +268,13 @@ before the overriding action commands it. Only that road user: NADE runs on,
 its weight as it was, and the others it drives (an adversary's victims, say)
 carry on.
 
+A background vehicle NADE has taken over is not taken off the road under it
+(#3419): a `TrafficSinkAction` leaves it be while NADE drives it, and removes
+it on a later tick, once it is handed back, if it is still on the sink's
+lanelets; a construction zone's `clear_traffic` leaves it be. Should its actor
+be destroyed all the same (the backend or the server removing it), its path
+ends there and nothing is handed back.
+
 ### The weight
 
 Each tick of a run multiplies the run's likelihood ratio by one factor:
