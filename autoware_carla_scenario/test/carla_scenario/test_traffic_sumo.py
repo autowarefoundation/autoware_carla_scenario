@@ -1785,6 +1785,37 @@ def test_a_map_netconvert_fails_on_both_ways_names_both_failures(
     assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
 
 
+@needs_sumo
+def test_a_netconvert_killed_on_roadgens_network_does_not_fall_back(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A netconvert killed by a signal (the OOM killer) says nothing of the
+    map: no fallback, and nothing cached that a later run would reuse."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    calls = tmp_path / "calls"
+    netconvert = tmp_path / "netconvert"
+    netconvert.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{calls}"\n'
+        '[ "$1" = -c ] && kill -9 $$\n'
+        f'exec "{real}" "$@"\n'
+    )
+    netconvert.chmod(0o755)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^netconvert failed: SUMO's netconvert \(.*\) was killed by SIGKILL",
+    ) as failed:
+        network_module.build_network(crossroads.read_text(), cache)
+    assert not isinstance(failed.value, network_module._NetconvertFailed)
+    assert "--opendrive-files" not in calls.read_text().split()
+    assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
+
+
 @pytest.mark.slow
 @needs_sumo
 def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
@@ -1806,9 +1837,11 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert _net_offset(network.net_file) == (0.0, 0.0)
     net = sumolib.net.readNet(str(network.net_file))
     assert len(net.getEdges()) > 100
-    # Traces only beside a network roadgen's own conversion built.
-    if SignalTable.load(network) is None:
-        assert not any(p.exists() for p in network.trace_files)
+    # Whichever path built it, the entry holds all of roadgen's traces or
+    # none: never a fallback network beside traces of roadgen's edges.
+    present = [p.exists() for p in network.trace_files]
+    assert all(present) or not any(present)
+    assert (SignalTable.load(network) is not None) == all(present)
 
 
 @needs_sumo

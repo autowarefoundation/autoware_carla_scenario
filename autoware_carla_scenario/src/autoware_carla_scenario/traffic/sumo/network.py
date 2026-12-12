@@ -17,7 +17,12 @@ OpenDRIVE became (``map.xodr.trace.json``) and what each became in SUMO -- which
 join a CARLA traffic light, by its OpenDRIVE signal id, to the SUMO signal links
 it switches (:class:`SignalTable`).
 
-Both are cached under a directory named after a hash of the OpenDRIVE text as
+A map roadgen refuses, or whose roadgen network netconvert fails to build, is
+imported by netconvert's own OpenDRIVE reader instead (:func:`build_network`):
+that network has neither the safe weights (demand is then weighted by the
+fringe factor) nor the traces (CARLA's lights are then matched by position).
+
+The network and what goes with it are cached under a directory named after a hash of the OpenDRIVE text as
 roadgen is given it (:func:`sanitize_opendrive`'s), of the roadgen and SUMO
 package versions and of what the netconvert that builds it says it is
 (``--version``), so a map is converted once per machine.
@@ -30,6 +35,7 @@ import importlib.metadata
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -242,13 +248,14 @@ def build_network(
     without *curve_lateral_acceleration* and *cycle_on_sidewalks*.  It is
     cached under the same key: which path builds a map depends on nothing
     the key does not hold.  A netconvert that does not finish, or cannot be
-    run, is no reason to fall back, and fails the build.
+    run, or is killed by a signal, is no reason to fall back, and fails the
+    build without caching anything.
 
     Raises:
         TrafficBackendUnavailable: roadgen or SUMO is not installed.
         TrafficBackendError: Neither roadgen's network nor netconvert's own
             import could be built (the message names both failures), or
-            netconvert did not finish or could not be run.
+            netconvert did not finish, could not be run, or was killed.
     """
     try:
         import roadgen  # noqa: PLC0415
@@ -330,7 +337,7 @@ def build_network(
             # roadgen's traces (CARLA's lights are then matched by position),
             # its safe weights or its options.  Nothing roadgen wrote is kept:
             # its traces and weights name edges this network does not have.
-            for path in tmp.iterdir():
+            for path in list(tmp.iterdir()):
                 if path != xodr:
                     if path.is_dir():
                         shutil.rmtree(path)
@@ -416,8 +423,17 @@ def _unapplied(
     return f" ({', '.join(lost)}: roadgen's, not applied)" if lost else ""
 
 
+def _signal_name(number: int) -> str:
+    """The name of signal *number* (``SIGKILL``), or its number when unknown."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
+
+
 class _NetconvertFailed(TrafficBackendError):
-    """netconvert ran and failed: it exited with an error, or wrote nothing."""
+    """netconvert ran and failed on the map: it exited with an error, or
+    exited 0 without writing its output -- not when a signal killed it."""
 
     def __init__(self, message: str, returncode: int, stderr: str) -> None:
         super().__init__(message)
@@ -431,7 +447,8 @@ def _run_netconvert(
     """Run *netconvert* with *args* in *cwd*, which must write *output* there.
 
     Raises:
-        TrafficBackendError: It did not finish or could not be run.
+        TrafficBackendError: It did not finish, could not be run, or was
+            killed by a signal.
         _NetconvertFailed: It failed; the message says *failure* first.
     """
     timeout = _NETCONVERT_TIMEOUT_S
@@ -455,6 +472,13 @@ def _run_netconvert(
         raise TrafficBackendError(
             f"Could not run SUMO's netconvert ({netconvert}): {exc}"
         ) from exc
+    if proc.returncode < 0:
+        # Killed (the OOM killer, a SIGKILL): says nothing of the map, so no
+        # reason to fall back -- and cache -- netconvert's own import.
+        raise TrafficBackendError(
+            f"{failure}: SUMO's netconvert ({netconvert}) was killed by "
+            f"{_signal_name(-proc.returncode)}: {proc.stderr.strip()[-2000:]}"
+        )
     if proc.returncode != 0 or not (cwd / output).is_file():
         raise _NetconvertFailed(
             f"{failure} ({proc.returncode}): {proc.stderr.strip()[-2000:]}",
