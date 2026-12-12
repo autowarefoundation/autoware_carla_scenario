@@ -1194,7 +1194,9 @@ precipitation and a dry road; light rain (0.1-2.5 mm/h) a `rain` of `light`
 (precipitation 1-30) and a wet road; moderate (2.5-7.6) `moderate` (30-70)
 and heavy (from 7.6) `heavy` (from 70), each with standing water
 (`road_surface_condition`), so no case is covered as no rain on a wet road
-(#2826). The wind's levels follow its speed buckets alike.
+(#2826). The wind's levels follow its speed buckets alike. Fog not
+detectable (from 1600 m) renders a `fog_density` of 0, the `fog` probe's
+`none`: no fog (#3390).
 
 A config that sets CARLA's fields alone names no condition: the ODD's
 weather is not measured, and drivers see as they always did (a warning says

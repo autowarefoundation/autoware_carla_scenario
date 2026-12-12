@@ -1686,8 +1686,10 @@ class TestFog:
     def test_the_mist_below_1600_m_keeps_its_fog(
         self, visibility: float, low: float, high: float
     ) -> None:
-        """Just under the edge, fog_mist keeps the 10-20 band it thins to
-        (#3390): only the not-detectable bucket changed."""
+        """At or below 1599.99 m, fog_mist keeps its fog, thinning to the
+        10-20 band it reaches there (#3390): within about 3e-4 of what it
+        was before, when the band thinned on to 0 at 5000 m.  Only the
+        0.01 m ramp to 1600 m and the not-detectable bucket changed."""
         inputs = {"fog_visibility_range": visibility}
         assert weather_range("carla_fog_density", inputs) == pytest.approx(
             (low, high), abs=1e-3
