@@ -528,15 +528,24 @@ LANE_CHANGE_TARGET_AHEAD_M = 1000.0
 
 
 def lane_change_target_lanelets(
-    lanelet_id: int, direction: str, distance_m: float = LANE_CHANGE_TARGET_AHEAD_M
+    lanelet_id: int,
+    direction: str,
+    distance_m: float = LANE_CHANGE_TARGET_AHEAD_M,
+    s: Optional[float] = None,
 ) -> list[int]:
     """The lanelets a lane change from *lanelet_id* to *direction*'s side ends on.
 
     The lanelet :func:`lane_beside` gives, and the lanelets ahead of it before
     the next junction (:func:`lanes_ahead_before_junction`), less any that
     *lanelet_id*'s own lane also reaches before its junction -- a lane beside
-    that merges into it.  Empty when there is no lane beside on that side: a
-    lane change there has nowhere to end.
+    that merges into it.  Given *s*, a position along *lanelet_id*, and where
+    the lanelet beside starts after it (the two lanes are cut into lanelets at
+    different places), the lanelets of its lane before it, back to the one
+    beside the position
+    (:func:`~autoware_carla_scenario.trajectory.relative_lane.walk_abreast`),
+    follow, nearest first (#3430): the first is still :func:`lane_beside`'s.  Empty
+    when there is no lane beside on that side: a lane change there has
+    nowhere to end.
 
     Matched in the Lanelet2 frame, not as an OpenDRIVE road and a lane ID
     shifted by one: where a carriageway is built as one road per lane, the
@@ -557,6 +566,25 @@ def lane_change_target_lanelets(
     for lanelet in lanes_ahead_before_junction(found, distance_m):
         if lanelet not in own:
             targets.append(lanelet)
+    if s is not None:
+        # Imported here, as in lanes_ahead_before_junction(): trajectory is
+        # outside coordinate.
+        from ..trajectory.relative_lane import walk_abreast  # noqa: PLC0415
+
+        mm = MapManager.get_instance()
+        layer = mm.lanelet_map.laneletLayer
+        centerline = lanelet2.geometry.to2D(layer[lanelet_id].centerline)
+        # Clamped, as a Lanelet2Pose's s is: a negative distance would count
+        # from the line's end.
+        along = min(max(float(s), 0.0), float(lanelet2.geometry.length(centerline)))
+        point = lanelet2.geometry.interpolatedPointAtDistance(centerline, along)
+        walked = walk_abreast(
+            mm.routing_graph, layer[found], float(point.x), float(point.y)
+        )
+        for walked_to in walked[1:]:
+            lanelet = int(walked_to.id)
+            if lanelet not in own and lanelet not in targets:
+                targets.append(lanelet)
     return targets
 
 

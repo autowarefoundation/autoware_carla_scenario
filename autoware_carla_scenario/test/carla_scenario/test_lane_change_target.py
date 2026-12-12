@@ -368,3 +368,39 @@ class TestNoLaneBesideOnTheRoad:
             "ego", Lanelet2Pose(lanelet_id=9, s=5.0), "left", label="x"
         )
         assert condition.get_details()["lanelet_ids"] == []
+
+
+class TestTargetsWhereLanesAreCutElsewhere:
+    """left(146) is 145, which starts 11 m after 146 does: beside 146's start
+    is 141, 145's predecessor (#3430).  A position near 146's start takes it
+    as a target too."""
+
+    def test_the_lanelet_beside_the_start_is_a_target(self, loaded_map: None) -> None:
+        from autoware_carla_scenario.coordinate import lane_change_target_lanelets
+
+        targets = lane_change_target_lanelets(146, "left", s=1.0)
+        assert targets[0] == 145
+        assert 141 in targets
+        # Past where 145 starts, it is beside the position.
+        assert 141 not in lane_change_target_lanelets(146, "left", s=15.0)
+        # An s a hair before the start reads as the start, not from the end.
+        assert 141 in lane_change_target_lanelets(146, "left", s=-1e-7)
+        assert 141 in lane_change_target_lanelets(146, "left", s=-0.5)
+
+    def test_a_neighbour_that_starts_abreast_adds_nothing(
+        self, loaded_map: None
+    ) -> None:
+        from autoware_carla_scenario.coordinate import lane_change_target_lanelets
+
+        targets = lane_change_target_lanelets(141, "right", s=1.0)
+        assert targets[0] == 142
+        assert 349 not in targets and 509 not in targets and 124584 not in targets
+
+    def test_a_change_onto_it_fires(self, loaded_map: None) -> None:
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import Lanelet2Pose
+
+        condition = EntityLaneOfCondition(
+            "ego", Lanelet2Pose(lanelet_id=146, s=1.0), "left", label="x"
+        )
+        assert _fires_along(condition, 141)
