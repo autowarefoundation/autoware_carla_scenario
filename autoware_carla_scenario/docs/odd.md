@@ -1133,7 +1133,10 @@ Weather card's *Street lights* and *Building lights*, `EnvironmentAction`'s
 `street_lights` and `building_lights`) switch them: `unchanged` (the default)
 leaves them to CARLA, `on` or `off` switches every light of the group
 (`carla.LightGroup.Street`, `carla.LightGroup.Building`) so and turns the
-day/night cycle off, so it stays so for the rest of the run. Under
+day/night cycle off, so it stays so for the rest of the run. A group left
+`unchanged` then follows the sun as the cycle would, in that action and every
+later one: on while the sun is below the horizon (`sun_altitude_angle` below
+0), off otherwise. Under
 `server.world_reset: soft` the reset after such a case loads the map
 instead, so the next case starts with the lights and the cycle of a freshly
 loaded world ([usage](usage.md#resetting-the-world-between-cases)). A night test
