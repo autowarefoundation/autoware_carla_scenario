@@ -201,9 +201,9 @@ def parse_grid(sweep: Mapping[Any, Any], distributions: Mapping[str, Any]) -> Gr
             is not a mapping, a derived term or tag condition does not parse,
             a derived key is also a constraint's or reads a key a
             distribution draws (or a later derived key), a tag's name is not
-            ``^[a-z0-9_]+$`` or is one Hydra reads as no string (``null``,
-            ``true``, ``1e3``, ...), a default is no number, string or bool, or
-            ``case_tags_filter`` is not a list of tags the sweep defines.
+            ``^[a-z0-9_]+$`` or is one Hydra reads as something other than a
+            string (``null``, ``true``, ``1e3``, ...), a default is no number,
+            string or bool, or ``case_tags_filter`` is not a list of tags the sweep defines.
     """
     enumerated = {
         key: value
