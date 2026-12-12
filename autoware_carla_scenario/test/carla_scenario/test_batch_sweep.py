@@ -741,10 +741,13 @@ def test_a_batch_warns_once_that_it_does_not_apply_a_job_timeout(
     overrides = ["+sweep.odd_sample.count=3", f"++sweep.job_timeout_seconds={value}"]
     if slurm:
         submitted: list[object] = []
+
+        def submit_batch(*args: object, **_: object) -> int:
+            submitted.append(args)
+            return 0
+
         monkeypatch.setattr(settings, "require_sbatch", lambda: None)
-        monkeypatch.setattr(
-            submit, "submit_batch", lambda *a, **__: submitted.append(a) or 0
-        )
+        monkeypatch.setattr(submit, "submit_batch", submit_batch)
         overrides.append("launcher=slurm")
     with pytest.raises(SystemExit):
         run.run_batch([_CONCRETE], overrides, expand=True)
