@@ -281,6 +281,20 @@ A scenario with more than one case is listed as `name#k` in the summary, and
 `batch_results.json` gives each case its `overrides`. `hydra/sweeper=...` may
 be given but is not needed: the batch is the sweeper.
 
+Two sweep keys are the lanelet sweeper's alone (#3386). A batch refuses
+`sweep.resume_from` rather than ignore it and run the cases it would skip:
+`Error: <scenario>: sweep.resume_from is 3, which a --multirun batch does not
+read; a batch resumes with --resume-from N, which counts cases across the
+whole batch`, exit 1, before anything runs or, with `launcher=slurm` or
+`launcher=flyte`, is submitted
+([Resume from a Specific Scenario](#resume-from-a-specific-scenario)). Unset
+-- `null`, or `0` -- is taken; a bool or `0.0` is refused, as the sweeper
+refuses it. A batch runs its cases in one queue, with no hard per-case
+timeout, so it does not apply `sweep.job_timeout_seconds` either; a scenario
+setting it (as [one for Autoware](autoware.md) may) still runs, with one
+`Warning: <scenario>: sweep.job_timeout_seconds is 900, which a --multirun
+batch does not apply ...` (none for `null` or `0`).
+
 A scenario whose sweep expands to no case (its constraints, route or ODD
 sample match nothing on the map) is refused as the lanelet sweeper refuses
 it: the batch prints `Error: <scenario>: the sweep expands to no case ...` for
@@ -631,7 +645,10 @@ uv run scenario --multirun scenario=traffic_light_compliance/traffic_light_compl
 ```
 
 The resume point comes from `--resume-from N` on the command line or from
-`sweep.resume_from` in the config. The command line wins: with
+`sweep.resume_from` in the config (the lanelet sweeper's alone: a
+`--multirun` batch of a glob, `launcher=slurm` or `launcher=flyte` refuses
+it, and reads
+`--resume-from N` only). The command line wins: with
 `sweep.resume_from: 5` in the config, `--resume-from 10` resumes at job 10.
 (`--resume-from` reaches the sweeper as the `SWEEP_RESUME_FROM` environment
 variable, which you may also set yourself; it wins over the config the same
@@ -1133,6 +1150,10 @@ hydra/sweeper=lanelet_constraint` on the command line,
 `hydra/sweeper=lanelet_constraint`) -- nothing would read it, and every case
 would run; it is refused there, `Error: --resume-from resumes a batch ...`
 and exit 2, before anything runs, as `--resume-into` is on a single run.
+A batch reads the flag alone, not the lanelet sweeper's `sweep.resume_from`:
+set in a `--multirun` batch's config, that is refused, pointing to
+`--resume-from N`
+([Running every sweep case in a batch](#running-every-sweep-case-in-a-batch)).
 
 The resumed batch runs in a directory of its own, and the directory of the
 batch it resumes still lists the cases it never finished as pending, so
