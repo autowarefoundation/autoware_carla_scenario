@@ -49,7 +49,10 @@ itself.
 How far drivers see follows the conditions the same way (the weather rules'
 ``visibility``): night, rain and fog shorten it.  Each case is given where in that range its visibility
 is, ``environment.visibility_quantile`` (``quantile(visibility_quantile)``),
-drawn the same way; ``visibility: false`` in the sweep leaves it at the middle.  A
+drawn the same way -- but only where the case or the config sets a cause
+the rules' ``visibility`` reads (:func:`visibility_cause_keys`): without one
+the run derives no visibility, and the quantile would place nothing (#3391);
+``visibility: false`` in the sweep leaves it at the middle.  A
 traffic backend that models drivers' sight (``sumo``) holds its traffic to
 it.  An ODD that names the visibility itself (the ``visibility`` probe) sets
 it through its knob, ``environment.visibility_m``, whatever the weather.
@@ -85,6 +88,7 @@ from ..config_flags import check_flag
 from ..route.model import _whole_number
 from ..seed import DEFAULT_SEED, check_seed
 from ..value_text import shown
+from ..weather_inputs import CAUSE_SETTINGS
 from openodd import Rules, RulesError
 
 from .backend import (
@@ -138,6 +142,7 @@ __all__ = [
     "TIRE_FRICTION_KEY",
     "weights_from_config",
     "VISIBILITY_KEY",
+    "visibility_cause_keys",
     "whole_number_setting",
 ]
 
@@ -801,13 +806,20 @@ def search_from_config(
     # flaky search sees and moves them as it moves the weather effects'
     # (#1995) -- unless a knob already sets them, or what they place.  Not
     # for a sampler that sets nothing else: openodd refuses one that draws
-    # nothing of the ODD, and the quantiles alone would hide that.
+    # nothing of the ODD, and the quantiles alone would hide that.  Nor
+    # the visibility's for a case whose run derives none: one that neither
+    # it nor the config names a cause of (#3391).
     written = case_settings(definition, knobs, scenario_controls, backend)
     _refuse_lone_stds(written, config_value)
     nodes = [
         quantity
         for name, key, quantity, fixed in QUANTILE_DRAWS
-        if written and sample_draws(raw, name) and not set(written) & {key, *fixed}
+        if written
+        and sample_draws(raw, name)
+        and not set(written) & {key, *fixed}
+        and (
+            name != "visibility" or _derives_visibility(backend, written, config_value)
+        )
     ]
     if nodes:
         backend.add_rules(
@@ -870,6 +882,41 @@ QUANTILE_DRAWS = (
         ("environment.visibility_m",),
     ),
 )
+
+
+def visibility_cause_keys(backend: CarlaBackend) -> list[str]:
+    """The ``environment`` keys of the causes (:data:`CAUSE_SETTINGS`)
+    *backend*'s active rules give the visibility from: those its
+    ``visibility`` reads, which a run's
+    :func:`~autoware_carla_scenario.weather_rules.resolve_environment`
+    derives it from (no visibility follows from any other).  None where the
+    rules give no visibility."""
+    rules = backend.active_rules
+    if rules is None or "visibility" not in rules.order:
+        return []
+    reads = set(rules.inputs("visibility"))
+    return [
+        f"environment.{setting}"
+        for setting, cause in CAUSE_SETTINGS.items()
+        if cause in reads
+    ]
+
+
+def _derives_visibility(
+    backend: CarlaBackend,
+    written: Mapping[str, Any],
+    config_value: Optional[Callable[[str], Any]],
+) -> bool:
+    """Whether a case's run derives a visibility, so that the quantile drawn
+    for it places one: the case (*written*, :func:`case_settings`) or the
+    config (*config_value*) sets a cause the rules give it from
+    (:func:`visibility_cause_keys`).  Without one the run applies no
+    visibility, and the quantile would be recorded and searched over for
+    nothing (#3391)."""
+    keys = visibility_cause_keys(backend)
+    return any(key in written for key in keys) or (
+        config_value is not None and any(config_value(key) is not None for key in keys)
+    )
 
 
 def case_settings(

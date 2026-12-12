@@ -1527,12 +1527,12 @@ def test_a_measure_targeted_control_writes_the_drawn_value_unchanged() -> None:
     )
 
     for case in sampler.sample(30):
-        # The gap, and where the case's grip and visibility are in the ranges
-        # its weather leaves (parameters of the case, #1995).
+        # The gap, and where the case's grip is in the range its weather
+        # leaves (a parameter of the case, #1995); no visibility's, which no
+        # cause the case or config names gives (#3391).
         override, *quantiles = case.overrides
         assert [q.split("=")[0] for q in quantiles] == [
             "environment.tire_friction_quantile",
-            "environment.visibility_quantile",
         ]
         key, value = override.split("=")
         assert key == "scenario.npc_gap_m"
@@ -2508,11 +2508,9 @@ def test_an_override_over_a_drawn_key_that_does_not_set_it_is_not_refused(
     for case in cases:
         assert case[-1] == override
         assert any(o.startswith("traffic.vehicles.speed_factor.mean=") for o in case)
-        # The grip and the visibility are still drawn: the mapping keeps them.
-        assert set(_quantiles(case)) == {
-            "environment.tire_friction_quantile",
-            "environment.visibility_quantile",
-        }
+        # The grip is still drawn: the mapping keeps it.  (No visibility:
+        # neither the ODD nor a config names a cause of it, #3391.)
+        assert set(_quantiles(case)) == {"environment.tire_friction_quantile"}
 
 
 def test_a_scenario_group_selection_expands_with_its_drawn_parameters(
@@ -2621,6 +2619,122 @@ def test_a_knob_that_sets_the_grip_draws_no_quantile_for_it() -> None:
     space = ParameterSpace.of(sampler)
     assert "quantile(tire_friction_quantile)" not in space.names
     assert "quantile(visibility_quantile)" in space.names
+
+
+# An ODD of CARLA's own weather fields names no condition: the run derives no
+# visibility from them (resolve_environment), so a visibility quantile drawn
+# for it was recorded and searched over for nothing (#3391).
+def test_a_case_that_names_no_cause_of_the_visibility_draws_no_quantile() -> None:
+    from openodd import ParameterSpace
+
+    sampler, search, _count = search_from_config(
+        {"count": 4, "seed": 1, "flaky": {}}, odd=_weather_odd()
+    )
+
+    assert search is not None
+    for case in sampler.sample(4):
+        assert not any(
+            o.startswith("environment.visibility_quantile=") for o in case.overrides
+        )
+        assert "visibility_quantile" not in case.quantities
+        # The grip's still is: it changes the dry road's grip too.
+        assert any(
+            o.startswith("environment.tire_friction_quantile=") for o in case.overrides
+        )
+    names = ParameterSpace.of(sampler).names
+    assert "quantile(visibility_quantile)" not in names
+    assert "quantile(tire_friction_quantile)" in names
+    assert "quantile(visibility_quantile)" not in search.space.names
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "environment.rainfall_rate_mm_h",
+        "environment.fog_visibility_range_m",
+        "environment.time_of_day",
+    ],
+)
+def test_a_cause_of_the_visibility_the_config_names_draws_its_quantile(
+    key: str,
+) -> None:
+    from openodd import ParameterSpace
+
+    values = {key: "night" if key.endswith("time_of_day") else 5.0}
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1}, odd=_weather_odd(), config_value=values.get
+    )
+
+    assert "quantile(visibility_quantile)" in ParameterSpace.of(sampler).names
+    for case in sampler.sample(2):
+        assert any(
+            o.startswith("environment.visibility_quantile=") for o in case.overrides
+        )
+
+
+def test_a_cause_the_visibility_does_not_read_draws_no_quantile() -> None:
+    from openodd import ParameterSpace
+
+    # The wind is a cause, but no part of the visibility reads it.
+    values = {"environment.wind_speed_kmh": 20.0}
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1}, odd=_weather_odd(), config_value=values.get
+    )
+
+    assert "quantile(visibility_quantile)" not in ParameterSpace.of(sampler).names
+
+
+@pytest.mark.parametrize(
+    ("key", "drawn"),
+    [
+        ("environment.rainfall_rate_mm_h", False),
+        ("environment.fog_visibility_range_m", True),
+    ],
+)
+def test_the_causes_of_the_visibility_follow_the_environment_rules(
+    tmp_path: Path, key: str, drawn: bool
+) -> None:
+    import yaml
+    from openodd import ParameterSpace
+
+    import autoware_carla_scenario.weather_rules as weather_rules
+
+    # Rules whose visibility reads the fog alone (each part merged over the
+    # bundled one of its name): the rain no longer shortens it, so a
+    # rainfall rate leaves the run without one.
+    doc = yaml.safe_load(
+        (Path(weather_rules.__file__).parent / "weather_rules.yaml").read_text()
+    )
+    visibility = doc["quantities"]["visibility"]
+    fog = visibility["parts"]["fog"]
+    visibility["parts"] = {name: fog for name in visibility["parts"]}
+    doc["quantities"] = {"visibility": visibility}
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(yaml.safe_dump(doc, sort_keys=False))
+
+    values = {key: 5.0}
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1},
+        odd=_weather_odd(),
+        environment_rules=str(rules),
+        config_value=values.get,
+    )
+
+    assert ("quantile(visibility_quantile)" in ParameterSpace.of(sampler).names) is (
+        drawn
+    )
+
+
+def test_the_default_odd_draws_the_visibility_quantile() -> None:
+    from openodd import ParameterSpace
+
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1}, odd="default"
+    )
+
+    assert "quantile(visibility_quantile)" in ParameterSpace.of(sampler).names
+    for case in sampler.sample(2):
+        assert "visibility_quantile" in case.quantities
 
 
 def test_scenario_rules_may_not_define_the_quantile_nodes() -> None:
