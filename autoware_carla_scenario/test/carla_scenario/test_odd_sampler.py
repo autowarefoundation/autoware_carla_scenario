@@ -3387,6 +3387,24 @@ def test_every_default_odd_rain_bucket_renders_its_own_level() -> None:
     assert seen == {"none", "light", "moderate", "heavy"}
 
 
+def test_every_default_odd_fog_not_detectable_case_renders_no_fog() -> None:
+    """A case drawn from the default ODD in fog_not_detectable (1600 m and
+    over) renders no CARLA fog, as no rain renders no rain; one in fog_mist,
+    just under it, keeps its fog (#3390)."""
+    not_detectable = mist = 0
+    for case in OddSampler(default_odd(), seed=7).sample(400):
+        visibility = case.values[_FOG]
+        density = _value(case.overrides, "environment.fog_density")
+        if visibility >= 1600.0:
+            assert case.buckets[_FOG] == "[1600, inf]"
+            assert intensity_level(density) == "none", (visibility, density)
+            not_detectable += 1
+        else:
+            assert intensity_level(density) != "none", (visibility, density)
+            mist += visibility >= 800.0
+    assert not_detectable and mist
+
+
 def test_a_replaced_built_in_probe_keeps_its_knob_and_read_back_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
