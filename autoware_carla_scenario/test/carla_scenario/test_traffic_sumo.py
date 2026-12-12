@@ -1816,14 +1816,306 @@ def test_a_netconvert_killed_on_roadgens_network_does_not_fall_back(
     assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
 
 
+def test_a_left_hand_map_is_one_with_a_left_hand_driving_road() -> None:
+    from autoware_carla_scenario.traffic.sumo.network import _drives_on_the_left
+
+    def road(rule: str, lane: str) -> str:
+        return (
+            f'<road id="1" junction="-1"{rule}><lanes><laneSection s="0">'
+            f'<left><lane id="1" type="{lane}"/></left>'
+            '<center><lane id="0" type="none"/></center>'
+            "</laneSection></lanes></road>"
+        )
+
+    def opendrive(*roads: str) -> str:
+        return "<OpenDRIVE>" + "".join(roads) + "</OpenDRIVE>"
+
+    assert _drives_on_the_left(opendrive(road(' rule="LHT"', "driving")))
+    assert _drives_on_the_left(
+        opendrive(road("", "driving"), road(' rule="lht"', "driving"))
+    )
+    # OpenDRIVE's default is right-hand traffic.
+    assert not _drives_on_the_left(opendrive(road("", "driving")))
+    assert not _drives_on_the_left(opendrive(road(' rule="RHT"', "driving")))
+    # A footway alone carries no traffic to run backwards.
+    assert not _drives_on_the_left(opendrive(road(' rule="LHT"', "sidewalk")))
+    assert not _drives_on_the_left("<OpenDRIVE>not a map")
+
+
+@needs_sumo
+def test_a_left_hand_map_netconvert_fails_on_is_not_imported_backwards(
+    left_hand_crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3448: netconvert's own OpenDRIVE import ignores rule="LHT" and builds
+    every lane of a left-hand map backwards; the build fails, naming why,
+    rather than hand out a network whose traffic drives the wrong way."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=True)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with pytest.raises(TrafficBackendError) as failed:
+        network_module.build_network(left_hand_crossroads.read_text(), cache)
+    assert str(failed.value) == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.), and netconvert's own OpenDRIVE import cannot stand in: "
+        'the map drives on the left (rule="LHT"), which that import ignores, '
+        "building every lane backwards"
+    )
+    assert "--opendrive-files" not in (tmp_path / "calls").read_text().split()
+    # Nothing cached that a later run would reuse.
+    assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
+
+
+@needs_sumo
+def test_a_left_hand_map_roadgen_refuses_is_not_imported_backwards(
+    left_hand_crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    monkeypatch.setitem(sys.modules, "roadgen", _RefusingRoadgen)
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^roadgen could not convert the map \(.*\), and netconvert's own "
+        r"OpenDRIVE import cannot stand in: the map drives on the left",
+    ):
+        network_module.build_network(
+            left_hand_crossroads.read_text(), tmp_path / "cache"
+        )
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == []
+
+
+def _self_looped_plain_xml(directory: Path, loop_shape: str) -> str:
+    """roadgen's plain XML of a road (``in``) into a junction ``j``, a road
+    (``loop``, along *loop_shape*) from ``j`` back into it -- as a road both
+    of whose ends meet the same OpenDRIVE junction becomes -- and a road
+    (``out``) out of it, two lanes each, with a light at ``j`` on the ways into
+    and out of ``loop``; the prefix."""
+    prefix = "loop"
+
+    def write(suffix: str, root: str, body: str) -> None:
+        (directory / f"{prefix}.{suffix}.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n' f"<{root}>\n{body}</{root}>\n",
+            encoding="utf-8",
+        )
+
+    write(
+        "nod",
+        "nodes",
+        '<node id="a" x="0.0" y="0.0" z="0.0"/>\n'
+        '<node id="j" x="50.0" y="0.0" z="0.0" type="traffic_light"/>\n'
+        '<node id="b" x="100.0" y="0.0" z="0.0"/>\n',
+    )
+
+    def edge(edge_id: str, start: str, end: str, points: str) -> str:
+        # Both lanes along the road's own points, a lane width apart in y:
+        # enough for netconvert, which needs no more than a lane shape.
+        lanes = "".join(
+            f'<lane index="{i}" width="3.5" shape="'
+            + " ".join(
+                f"{float(x):.3f},{float(y) + dy:.3f},0.000"
+                for x, y, _z in (p.split(",") for p in points.split())
+            )
+            + '"/>'
+            for i, dy in enumerate((-1.75, 1.75))
+        )
+        return (
+            f'<edge id="{edge_id}" from="{start}" to="{end}" numLanes="2" '
+            f'speed="13.9" shape="{points}">{lanes}</edge>\n'
+        )
+
+    write(
+        "edg",
+        "edges",
+        edge("in", "a", "j", "0,0,0 40,0,0")
+        + edge("loop", "j", "j", loop_shape)
+        + edge("out", "j", "b", "60,0,0 100,0,0"),
+    )
+    write(
+        "con",
+        "connections",
+        "".join(
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{i}"/>\n'
+            for a, b in (("in", "loop"), ("loop", "out"))
+            for i in (0, 1)
+        )
+        + '<delete from="in" to="out"/>\n',
+    )
+    write(
+        "tll",
+        "tlLogics",
+        '<tlLogic id="j" type="static" programID="0" offset="0">'
+        '<phase duration="30" state="GGrr"/><phase duration="30" state="rrGG"/>'
+        "</tlLogic>\n"
+        + "".join(
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{i}" '
+            f'tl="j" linkIndex="{index}"/>\n'
+            for index, (a, b, i) in enumerate(
+                (
+                    ("in", "loop", 0),
+                    ("in", "loop", 1),
+                    ("loop", "out", 0),
+                    ("loop", "out", 1),
+                )
+            )
+        ),
+    )
+    for kind in ("src", "dst", "via"):
+        write(
+            f"safe.{kind}",
+            "edgedata",
+            f'<interval id="{kind}" begin="0" end="1">'
+            '<edge id="in" value="40.000"/><edge id="loop" value="12.000"/>'
+            '<edge id="out" value="40.000"/></interval>\n',
+        )
+    (directory / f"{prefix}.netccfg").write_text(
+        "<configuration><input>"
+        + "".join(
+            f'<{option}-files value="{prefix}.{suffix}.xml"/>'
+            for option, suffix in (
+                ("node", "nod"),
+                ("edge", "edg"),
+                ("connection", "con"),
+                ("tllogic", "tll"),
+            )
+        )
+        + f'</input><output><output-file value="{prefix}.net.xml"/></output>'
+        '<processing><offset.disable-normalization value="true"/>'
+        "</processing></configuration>\n",
+        encoding="utf-8",
+    )
+    return prefix
+
+
+def _light_links(net: Any) -> dict[tuple[str, str, int], int]:
+    """Junction ``j``'s light links: (from edge, to edge, from lane) -> index."""
+    return {
+        (into.getEdge().getID(), onto.getEdge().getID(), into.getIndex()): index
+        for into, onto, index in net.getTLS("j").getConnections()
+    }
+
+
+@needs_sumo
+def test_a_self_looped_road_out_of_its_junction_is_split_for_netconvert(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: netconvert ignores an edge from a junction back to itself, then
+    fails on its lanes and connections (the Nishishinjuku map has eight); a
+    long one, which runs out of its junction, is split at its middle and
+    built, its light's links keep their indices -- roadgen's trace's -- and
+    its safe weights are shared between its halves."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    # Out 100 m from the junction and back.
+    prefix = _self_looped_plain_xml(tmp_path, "45,0,0 45,100,0 55,100,0 55,0,0")
+    netconvert = network_module._binary("netconvert")
+    unsplit = subprocess.run(
+        [netconvert, "-c", f"{prefix}.netccfg"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert unsplit.returncode != 0
+    assert "self-looped edge 'loop'" in unsplit.stderr
+
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network_module._build_roadgen_network(
+            netconvert, ["-c", f"{prefix}.netccfg"], tmp_path, prefix
+        )
+    assert [r.getMessage() for r in caplog.records] == [
+        "roadgen's network has 1 self-looped road(s), both ends at the same "
+        "junction, which netconvert cannot build as they are: loop split in two "
+        "at the middle (the second half '<edge>#2'), none folded into the "
+        "junction that covers it"
+    ]
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"))
+    first, second = net.getEdge("loop"), net.getEdge("loop#2")
+    assert first.getFromNode().getID() == "j"
+    assert first.getToNode().getID() == second.getFromNode().getID() == "loop#middle"
+    assert second.getToNode().getID() == "j"
+    assert [e.getID() for e in net.getEdge("in").getOutgoing()] == ["loop"]
+    assert [e.getID() for e in first.getOutgoing()] == ["loop#2"]
+    assert [e.getID() for e in second.getOutgoing()] == ["out"]
+    # Halved at the middle, both alike: most of the road's 210 m (netconvert
+    # takes the junction's shape and the middle node's off it).
+    assert first.getLength() == pytest.approx(second.getLength(), abs=1.0)
+    assert first.getLength() + second.getLength() > 180.0
+    assert _light_links(net) == {
+        ("in", "loop", 0): 0,
+        ("in", "loop", 1): 1,
+        ("loop#2", "out", 0): 2,
+        ("loop#2", "out", 1): 3,
+    }
+    for kind in ("src", "dst", "via"):
+        text = (tmp_path / f"{prefix}.safe.{kind}.xml").read_text()
+        assert '<edge id="loop" value="6.000"' in text
+        assert '<edge id="loop#2" value="6.000"' in text
+
+
+@needs_sumo
+def test_a_self_looped_road_its_junction_covers_is_folded_into_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: a short self-looped road lies inside the shape netconvert gives
+    its junction, which would cut the halves of a split down to stubs joined
+    backwards; it is folded into the junction instead: each way through it is
+    one way across the junction, along the road, under the light of the way
+    in, and the light's other links keep their indices."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    prefix = _self_looped_plain_xml(tmp_path, "45,0,0 50,10,0 55,0,0")
+    netconvert = network_module._binary("netconvert")
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network_module._build_roadgen_network(
+            netconvert, ["-c", f"{prefix}.netccfg"], tmp_path, prefix
+        )
+    assert [r.getMessage() for r in caplog.records] == [
+        "roadgen's network has 1 self-looped road(s), both ends at the same "
+        "junction, which netconvert cannot build as they are: none split in two "
+        "at the middle (the second half '<edge>#2'), loop folded into the "
+        "junction that covers it"
+    ]
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"), withInternal=True)
+    assert not net.hasEdge("loop") and not net.hasEdge("loop#2")
+    into = net.getEdge("in")
+    assert [e.getID() for e in into.getOutgoing()] == ["out"]
+    # Each lane along the road it was: out to y = 10 +- 1.75 and back.
+    for lane in (0, 1):
+        [way] = [
+            c
+            for c in into.getConnections(net.getEdge("out"))
+            if c.getFromLane().getIndex() == lane
+        ]
+        assert way.getToLane().getIndex() == lane
+        shape = net.getLane(way.getViaLaneID()).getShape()
+        assert max(y for _x, y in shape) > 6.0
+    # The light of the way in; 2 and 3 (the way out) are unused, not reused.
+    assert _light_links(net) == {("in", "out", 0): 0, ("in", "out", 1): 1}
+    for kind in ("src", "dst", "via"):
+        assert 'id="loop"' not in (tmp_path / f"{prefix}.safe.{kind}.xml").read_text()
+
+
 @pytest.mark.slow
 @needs_sumo
 def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     tmp_path: Path,
 ) -> None:
-    """#3445: the repository's default map builds a SUMO network -- through
-    netconvert's own import while netconvert fails on roadgen's -- in CARLA's
-    frame, which sumolib reads as the hybrid backend does."""
+    """#3445, #3448: the repository's default map builds a SUMO network --
+    roadgen's, its self-looped roads split or folded -- in CARLA's frame,
+    which sumolib reads as the hybrid backend does, and whose lanes run the
+    map's way: the map drives on the left, which netconvert's own import
+    builds backwards."""
     import sumolib
 
     from autoware_carla_scenario.traffic.sumo.options import _net_offset
@@ -1837,11 +2129,21 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert _net_offset(network.net_file) == (0.0, 0.0)
     net = sumolib.net.readNet(str(network.net_file))
     assert len(net.getEdges()) > 100
-    # Whichever path built it, the entry holds all of roadgen's traces or
-    # none: never a fallback network beside traces of roadgen's edges.
-    present = [p.exists() for p in network.trace_files]
-    assert all(present) or not any(present)
-    assert (SignalTable.load(network) is not None) == all(present)
+    # roadgen's network, with its traces and safe weights.
+    assert all(p.is_file() for p in network.trace_files)
+    assert SignalTable.load(network) is not None
+    assert Path(f"{network.weights_prefix}.src.xml").is_file()
+    # Road 8 runs from junction 1014 to road 9 (rule="LHT", its left lanes
+    # along its reference line); netconvert's own import ran it backwards.
+    road = net.getEdge("8.fwd")
+    assert road.getFromNode().getID() == "j_1014"
+    assert [e.getID() for e in road.getOutgoing()] == ["9.fwd"]
+    # Its roads both of whose ends meet one junction: a long one split in
+    # two, a short one the junction's shape covers folded into it.
+    assert [e.getID() for e in net.getEdge("241.fwd").getOutgoing()] == ["241.fwd#2"]
+    assert net.getEdge("241.fwd#2").getToNode().getID() == "j_1025"
+    assert not net.hasEdge("133.fwd")
+    assert "247.fwd" in [e.getID() for e in net.getEdge("245.fwd").getOutgoing()]
 
 
 @needs_sumo
@@ -4048,6 +4350,108 @@ def test_a_background_vehicle_off_the_road_is_refused(
 
 
 @needs_sumo
+def test_a_background_vehicle_is_never_put_facing_its_lanes_traffic(
+    crossroads: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: SUMO put a background vehicle on its nearest lane whichever way
+    that ran; facing west on the outer eastbound lane, with no westbound lane
+    within 5 m, it is refused, as the TrafficManager backend refuses it."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        with caplog.at_level("INFO"):
+            handle = backend.spawn_background(
+                world, _carla_transform(-60.0, 5.25, 180.0), speed_kmh=20.0
+            )
+        assert handle is None
+        assert (
+            "Background vehicle bg1 refused: its nearest lane runs the other way"
+            in [r.getMessage() for r in caplog.records]
+        )
+        assert not [v for v in tc.vehicle.getIDList() if v.startswith("bg")]
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_vehicle_against_its_nearest_lane_takes_the_one_beside_it(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3448: facing west on the inner eastbound lane, 3.5 m from the inner
+    westbound one: put on that, driving west, as the TrafficManager backend
+    puts it -- not driving east, the other way from the spot's heading."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 1.75, 180.0), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(20):
+            backend.tick(world, i * 0.05)
+        assert handle in tc.vehicle.getIDList()
+        # SUMO's angle: clockwise from north, so 270 is west.
+        assert tc.vehicle.getAngle(handle) == pytest.approx(270.0, abs=5.0)
+        (x, y, _z) = backend.background_vehicles(world)[handle]
+        assert x < -60.0 and y == pytest.approx(-1.75, abs=0.5)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_spot_in_a_junction_is_measured_to_its_junction_lane(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3448: a spot on a lane across the junction, more than 5 m from the
+    start of the lane it leads to, was refused as that far from its nearest
+    lane; it is on its junction lane, and the vehicle starts on the lane that
+    one leads to."""
+    from sumolib.geomhelper import positionAtShapeOffset, rotationAtShapeOffset
+
+    from autoware_carla_scenario.traffic.base import BACKGROUND_MAX_OFFSET_M
+    from autoware_carla_scenario.traffic.sumo.backend import _BACKGROUND_LENGTH_M
+
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        # A point of a junction lane that SUMO matches to it, farther than
+        # BACKGROUND_MAX_OFFSET_M from the start of the lane it leads to.
+        spot = None
+        for edge in backend._net.getEdges(withInternal=True):
+            if not edge.getID().startswith(":") or spot is not None:
+                continue
+            for lane in edge.getLanes():
+                shape = lane.getShape()
+                if not lane.allows("passenger") or lane.getLength() < 20.0:
+                    continue
+                at = lane.getLength() / 2.0
+                x, y = positionAtShapeOffset(shape, at)
+                matched = tc.simulation.convertRoad(x, y, False, "passenger")
+                onto = backend._net.getLane(tc.lane.getLinks(lane.getID())[0][0])
+                start = onto.getShape()[0]
+                if (matched[0], matched[2]) == (edge.getID(), lane.getIndex()) and (
+                    math.dist((x, y), start) > BACKGROUND_MAX_OFFSET_M + 1.0
+                ):
+                    spot = (x, y, rotationAtShapeOffset(shape, at), onto.getID())
+                    break
+        assert spot is not None
+        x, y, rotation, onto = spot
+        # From SUMO's front bumper back to CARLA's centre, yaw along the lane.
+        yaw = -math.degrees(rotation)
+        centre_x = x - math.cos(rotation) * _BACKGROUND_LENGTH_M / 2.0
+        centre_y = y - math.sin(rotation) * _BACKGROUND_LENGTH_M / 2.0
+        handle = backend.spawn_background(
+            world, _carla_transform(centre_x, -centre_y, yaw), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(5):
+            backend.tick(world, i * 0.05)
+        assert tc.vehicle.getRoute(handle)[0] == onto.rsplit("_", 1)[0]
+    finally:
+        backend.close()
+
+
+@needs_sumo
 def test_pedestrians_can_be_left_out_of_sumo(
     crossroads_with_sidewalks: Path, tmp_path: Path
 ) -> None:
@@ -4644,13 +5048,13 @@ def test_a_background_vehicle_is_spawned_with_its_origin_at_the_transform(
 
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
     asked: list[Pose2D] = []
-    road_position = backend._road_position
+    background_place = backend._background_place
 
     def record(pose: Pose2D, *args: Any, **kwargs: Any) -> Any:
         asked.append(pose)
-        return road_position(pose, *args, **kwargs)
+        return background_place(pose, *args, **kwargs)
 
-    backend._road_position = record
+    backend._background_place = record
     backend._blueprint_offsets[backend._config.blueprint] = box_offset
     try:
         handle = backend.spawn_background(
