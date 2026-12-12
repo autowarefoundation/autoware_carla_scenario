@@ -864,7 +864,7 @@ class EnvironmentAction(BaseAction):
             :data:`LIGHT_SWITCHES`.
 
     **Night.**  CARLA has no clock: night is the sun below the horizon, a
-    *sun_altitude_angle* of -6 degrees or less (the ODD's ``night``), -30
+    *sun_altitude_angle* below -6 degrees (the ODD's ``night``), -30
     in Euro NCAP's night tests.  CARLA then lights the street lights; a test
     run "without street lights" sets *street_lights* to ``off`` too::
 

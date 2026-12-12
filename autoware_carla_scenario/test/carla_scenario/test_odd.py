@@ -1041,6 +1041,35 @@ MODULES:
         (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
         assert wind.unit == "km/h"
 
+    @pytest.mark.parametrize(
+        "probe",
+        [
+            "autoware_carla_scenario.odd.probes:wind_speed_kmh",
+            "autoware_carla_scenario.odd:wind_speed_kmh",
+        ],
+    )
+    @pytest.mark.parametrize("unit", ["mph", "km/h"])
+    def test_a_built_in_probe_named_by_module_is_checked_too(
+        self, tmp_path: Path, probe: str, unit: str
+    ) -> None:
+        """A built-in probe spelled ``package.module:function`` has the knob
+        of its built-in name, so its unit is checked as that name's (#3424)."""
+        binding = _write(tmp_path)
+        text = binding.read_text()
+        old = f"  wind_speed: {{probe: '{__name__}:wind_mps', unit: m/s}}\n"
+        new = f"  wind_speed: {{probe: '{probe}', unit: {unit}}}\n"
+        binding.write_text(text.replace(old, new))
+        if unit == "mph":
+            message = (
+                "built-in probe wind_speed_kmh returns km/h, not the binding's unit mph"
+            )
+            with pytest.raises(ValueError, match=re.escape(message)):
+                load_odd_binding(binding)
+            return
+        odd = load_odd_binding(binding)
+        (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
+        assert wind.unit == "km/h"
+
     @pytest.mark.parametrize("unit", ["count", "Count"])
     def test_a_count_is_no_unit_on_a_unitless_probe(
         self, tmp_path: Path, unit: str

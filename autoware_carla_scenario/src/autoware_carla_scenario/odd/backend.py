@@ -457,18 +457,23 @@ def _binding_unit_problems(
 ) -> list[str]:
     """What is wrong with the units *odd*'s binding gives the built-in probes
     (*built_in*: name -> (probe, unit)): one line for each attribute bound to
-    one (``probe: wind_speed_kmh``) with a ``unit`` the probe does not return
-    (``unit: mph``).  The attribute would be read in that unit -- its
-    conditions converted to it -- while the probe returns its own, and its
-    knob writes a setting in its own (#2826)."""
+    one (``probe: wind_speed_kmh``, or as ``package.module:function``, whose
+    function the knob lookup finds by :func:`_probe_name`: #3424) with a
+    ``unit`` the probe does not return (``unit: mph``).  The attribute would
+    be read in that unit -- its conditions converted to it -- while the probe
+    returns its own, and its knob writes a setting in its own (#2826)."""
     problems: list[str] = []
     for attribute in odd.attributes:
         source = getattr(attribute, "source", None)
         if not (isinstance(source, tuple) and len(source) == 2):
             continue
         kind, name = source
-        if kind != "probe" or name not in built_in:
+        if kind != "probe":
             continue
+        if name not in built_in:
+            name = _probe_name(getattr(attribute, "probe", None))
+            if name is None or name not in built_in:
+                continue
         unit = normalize_unit(str(built_in[name][1] or ""))
         given = normalize_unit(str(getattr(attribute, "unit", "") or ""))
         if not unit and given.lower() == "count":  # a count is no unit

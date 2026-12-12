@@ -1125,7 +1125,7 @@ reading them have controls of their own:
 | `cloud_cover` | `environment.cloud_cover` | the label drawn: `clear`, `partly_cloudy`, `overcast` |
 
 **Night, and the lights.** CARLA has no clock: night is the sun below the
-horizon, a `sun_altitude_angle` of -6 degrees or less (the `illumination`
+horizon, a `sun_altitude_angle` below -6 degrees (the `illumination`
 probe's `night`; Euro NCAP's night tests are written with -30). As the sun
 sets, CARLA's day/night cycle lights the level's street and building lights.
 `environment.street_lights` and `environment.building_lights` (the Set
