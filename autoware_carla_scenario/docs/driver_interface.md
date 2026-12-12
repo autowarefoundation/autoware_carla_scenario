@@ -8,8 +8,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.6.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.6.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.7.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.7.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and

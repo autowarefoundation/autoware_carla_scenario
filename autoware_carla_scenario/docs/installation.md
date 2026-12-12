@@ -297,7 +297,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
-- `carla-driver-interface>=2.6.0,<3`, `grpcio>=1.60`,
+- `carla-driver-interface>=2.7.0,<3`, `grpcio>=1.60`,
   `protobuf>=4.25.0,<8` — the gRPC contract to an external driver policy
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written
