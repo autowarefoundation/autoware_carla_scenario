@@ -3454,7 +3454,8 @@ from 0.</p>
   (<code>+1</code> left, <code>-1</code> right, through routing-graph neighbours, lane-changeable or
   not; the lane change is made abreast, not at equal s), <code>offset</code> metres from
   that lane's centreline (positive left). Before the route's start or past its
-  end the lane is followed on (the straightest predecessor / successor).</li>
+  end the lane is followed on (the predecessor that leads in -- no left or
+  right turn first, then the straightest -- / the straightest successor).</li>
 <li><strong><code>opposite</code></strong> -- the lane running the other way abreast of route s
   <code>base + ds</code>, on whichever side the opposite road is (left- and right-hand
   traffic alike); <code>lane</code> counts from the centre line outwards (1 = next to
@@ -3472,8 +3473,8 @@ from 0.</p>
   their first junction lanelets start, across the way they come in): two
   lanes turning the same way, say. <code>distance</code> is metres along that path
   from where it enters the junction (its first junction lanelet's start):
-  negative is back on its approach road (straightest predecessors), positive
-  through the junction and beyond. <code>origin</code> moves where it counts from,
+  negative is back on its approach road (the predecessors that lead in),
+  positive through the junction and beyond. <code>origin</code> moves where it counts from,
   along the same path: <code>entry</code> (default) that junction entry; <strong><code>cross</code></strong>
   where the path's centreline crosses the route's reference line (the ego's
   way through the junction -- the conflict point of the two centrelines);
@@ -4552,9 +4553,10 @@ into its last).</p>
 its first junction lanelet). The junction's <strong>members</strong> are the junction
 lanelets reachable from the ego's through the routing graph's <code>conflicting</code>
 relation (transitively), starting within <strong>60 m</strong> of the centroid of the
-ego's way. Each is walked back through junction predecessors (the straightest
-one, at most 4) to the first junction lanelet of its <strong>path</strong>, and on through
-junction successors (the straightest one, at most 4) to its last: a member is
+ego's way. Each is walked back through junction predecessors (the one that
+leads in -- no left or right turn first, then the straightest -- at most 4)
+to the first junction lanelet of its <strong>path</strong>, and on through junction
+successors (the straightest one, at most 4) to its last: a member is
 that path, named by its first lanelet, with the turn of the whole path
 (<code>straight</code>, or its one non-straight <code>turn_direction</code>) -- so a turn drawn as
 a lanelet tagged <code>straight</code> and then a turning one is one turning path, not
@@ -4594,19 +4596,21 @@ A whose path turns T, conflicting or not; with <code>path: K</code>, at least K 
 and its <code>before</code> / <code>after</code> then bound the K-th from the left. Its <code>before</code> and <code>after</code> bound the
 <strong>reach</strong> of the one a crossing pose takes (conflicting first, then the
 lowest id): <code>before</code> is the road before its first junction lanelet, walked
-back through the straightest predecessor to the junction before it (or a
-dead end); <code>after</code> the road after its junction lanelets, walked on through
-the straightest successor to the next junction (or a dead end); each walked
+back through the predecessor that leads in (one that is no left or right
+turn, then the straightest: #3400) to the junction before it (or a dead
+end); <code>after</code> the road after its junction lanelets, walked on through the
+straightest successor to the next junction (or a dead end); each walked
 no further than <strong>500 m</strong>. A crossing pose at <code>distance</code> -D (before the
 junction) or T + D (past its junction lanelets, T long) lies D m into that
 road. Its <code>crosses: yes</code> (<code>no</code>) needs that same path's centreline -- the
-lanelet before the junction, its junction lanelets, the one after, each the
-straightest, as a crossing pose walks it -- to cross (not to cross) the
-ego's way: the centrelines of the ego's junction lanelets and of the lanelets
-it enters from and leaves onto. A path from the ego's own entry lanelet
-(<code>same</code>, another turn) forks off the ego's way: the lane they share and the
-stretch they run on together from there are no crossing, so such a path
-crosses only where it later meets the ego's way again (#3179). "From the
+lanelet before the junction (the one that leads in), its junction lanelets,
+the one after (each the straightest), as a crossing pose walks it -- to
+cross (not to cross) the ego's way: the centrelines of the ego's junction
+lanelets and of the lanelets it enters from and leaves onto. A path from
+the ego's own entry lanelet (<code>same</code>, another turn) forks off the ego's way:
+the lane they share and the stretch they run on together from there are no
+crossing, so such a path crosses only where it later meets the ego's way
+again (#3179). "From the
 opposite, straight" is not always a path that crosses a left turn: on a
 junction whose oncoming lanes split, the conflicting oncoming path may be another one, and the straight one stays
 clear of the ego's turn. <code>origin=cross</code> and a <code>cross:K:...</code> anchor on a path
@@ -4624,7 +4628,8 @@ the length of its way through, a crosswalk whose centreline crosses the path
 at <code>u</code> is on the <strong>entry</strong> leg for <code>-10 m &lt;= u &lt;= J/2</code> and on the <strong>exit</strong> leg
 for <code>J/2 &lt; u &lt;= J + 10 m</code>. For a junction at the end of the route, the lanelet
 it leaves on is the straightest successor (and for one at the start, the
-straightest predecessor is the one it enters on).</p>
+predecessor that leads in -- no left or right turn first, then the
+straightest -- is the one it enters on).</p>
 <h3 id="lanes-beside">Lanes beside<a class="headerlink" href="#lanes-beside" title="Permanent link">&para;</a></h3>
 <p>The same-direction lane beside a lane, on one side, is its routing-graph
 neighbour (<code>left</code>/<code>adjacentLeft</code>, <code>right</code>/<code>adjacentRight</code>). Where the graph
@@ -4821,7 +4826,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 04:17:32 UTC"><span class="timeago" datetime="2026-12-10T04:17:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 04:17:32 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 05:34:25 UTC"><span class="timeago" datetime="2026-12-12T05:34:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 05:34:25 UTC">2026-12-12</span>
   </span>
 
     

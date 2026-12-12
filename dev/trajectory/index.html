@@ -2975,10 +2975,15 @@ the road user is brought in where it was declared, and a prop is not added.</p>
    elevation, then the lowest id. <code>to_lanelet2</code> chooses by the same rule.</li>
 <li><strong><code>ds</code> along the lane.</strong> Past a lanelet's end the distance carries on into
    the lanelet that follows it in the routing graph; a negative <code>ds</code> past its
-   start into the one before it. Where several follow (a fork) or precede (a
-   merge), the one that <strong>turns least</strong> is taken, then the lowest id -- the
-   "straight on" a route most often takes, and deterministic. A <code>ds</code> that runs
-   off a lanelet nothing follows is an error naming that lanelet.</li>
+   start into the one before it. Where several follow (a fork), the one that
+   <strong>turns least</strong> is taken, then the lowest id -- the "straight on" a route
+   most often takes, and deterministic. Where several precede (a merge, or a
+   junction's exit), the <strong>lane that leads in</strong> is taken: one that is not a
+   left or right turn of the junction before, then the one that turns least,
+   then the lowest id -- every lanelet of a junction ends aligned with the
+   road it leads onto, so at its exit the turns end as straight as the
+   straight lanelet (#3400). A <code>ds</code> that runs off a lanelet nothing follows
+   is an error naming that lanelet.</li>
 <li><strong><code>d_lane</code> across.</strong> At the point <code>ds</code> reached, one step per lane through
    the routing graph's left or right neighbour -- lane-changeable or not (a
    solid line still has a lane beyond it), but only lanes of the same
@@ -4012,7 +4017,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 14:10:39 UTC"><span class="timeago" datetime="2026-12-11T14:10:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 14:10:39 UTC">2026-12-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 05:34:25 UTC"><span class="timeago" datetime="2026-12-12T05:34:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 05:34:25 UTC">2026-12-12</span>
   </span>
 
     
