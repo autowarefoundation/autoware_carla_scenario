@@ -1124,10 +1124,11 @@ reading them have controls of their own:
 | `wind_speed_kmh` | `environment.wind_speed_kmh` | 0-100 km/h, within the bucket drawn (the wind intensity's: light 5-20, moderate 20-50, strong above) |
 | `cloud_cover` | `environment.cloud_cover` | the label drawn: `clear`, `partly_cloudy`, `overcast` |
 
-**Night, and the lights.** CARLA has no clock: night is the sun below the
-horizon, a `sun_altitude_angle` of -6 degrees or less (the `illumination`
-probe's `night`; Euro NCAP's night tests are written with -30). As the sun
-sets, CARLA's day/night cycle lights the level's street and building lights.
+**Night, and the lights.** CARLA has no clock: night is the sun more than
+6 degrees below the horizon, a `sun_altitude_angle` below -6 degrees (the
+`illumination` probe's `night`; Euro NCAP's night tests are written with
+-30). As the sun sets, CARLA's day/night cycle lights the level's street and
+building lights.
 `environment.street_lights` and `environment.building_lights` (the Set
 Weather card's *Street lights* and *Building lights*, `EnvironmentAction`'s
 `street_lights` and `building_lights`) switch them: `unchanged` (the default)

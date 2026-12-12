@@ -863,10 +863,11 @@ class EnvironmentAction(BaseAction):
             the argument.  *street_lights* or *building_lights* is none of
             :data:`LIGHT_SWITCHES`.
 
-    **Night.**  CARLA has no clock: night is the sun below the horizon, a
-    *sun_altitude_angle* of -6 degrees or less (the ODD's ``night``), -30
-    in Euro NCAP's night tests.  CARLA then lights the street lights; a test
-    run "without street lights" sets *street_lights* to ``off`` too::
+    **Night.**  CARLA has no clock: night is the sun more than 6 degrees
+    below the horizon, a *sun_altitude_angle* below -6 degrees (the ODD's
+    ``night``), -30 in Euro NCAP's night tests.  CARLA then lights the
+    street lights; a test run "without street lights" sets *street_lights*
+    to ``off`` too::
 
         EnvironmentAction(sun_altitude_angle=-30.0, street_lights="off")
     """
