@@ -149,6 +149,30 @@ class RouteFrame:
         x, y = _point_at(points, along)
         return x, y, _heading_at(points, along)
 
+    def route_s_of(self, lanelet_id: int, s: float) -> float:
+        """Route s of the lanelet pose ``(lanelet_id, s)``, clamped to the route.
+
+        On a lanelet of the route, the inverse of :meth:`locate` -- the first
+        pass, where the route passes that lanelet more than once.  On one
+        beside it, the route s its centreline point there is abreast of
+        (:meth:`project`), the progress a
+        :class:`~autoware_carla_scenario.conditions.RouteProgressCondition`
+        measures there.
+
+        Raises:
+            ValueError: If the map has no such lanelet.
+        """
+        for index, lanelet in enumerate(self.lanelets):
+            if int(lanelet.id) == int(lanelet_id):
+                along = min(max(s, 0.0), _length(lanelet))
+                return min(max(self._offsets[index] + along, 0.0), self.length)
+        try:
+            other = self.map.laneletLayer[int(lanelet_id)]
+        except Exception as exc:  # noqa: BLE001 -- lanelet2 raises its own
+            raise ValueError(f"the map has no lanelet {lanelet_id}") from exc
+        x, y = _point_at(_centreline(other), s)
+        return self.project(x, y)[0]
+
     def reference(self, s: float) -> tuple[float, float, float]:
         """``(x, y, heading)`` of route s *s* on the cached reference line.
 
