@@ -1350,6 +1350,27 @@ def test_a_borrowed_servers_address_is_the_one_connected_to() -> None:
     assert map_pack.deploy.call_args.args[:2] == ("127.0.0.1", 3000)
 
 
+def test_an_output_dir_the_traffic_backend_cannot_use_is_refused_up_front(
+    tmp_path: Path,
+) -> None:
+    """SUMO splits every file option at a comma, so an output directory with
+    one is refused before the server is even made -- not once CARLA is up and
+    SUMO fails to start (#3366).  A backend that does not mind takes it."""
+    from autoware_carla_scenario.traffic import TrafficManagerBackend
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    comma = tmp_path / "Doe, Jane"
+    with (
+        patch("autoware_carla_scenario.scenario_queue.CarlaServerManager") as made,
+        pytest.raises(ValueError, match="SUMO reads its file options as comma"),
+    ):
+        ScenarioQueue(output_dir=comma, traffic_backend=SumoTrafficBackend())
+    made.assert_not_called()
+    for backend in (TrafficManagerBackend(), None):
+        ScenarioQueue(output_dir=comma, traffic_backend=backend)
+    ScenarioQueue(output_dir=tmp_path, traffic_backend=SumoTrafficBackend())
+
+
 def test_a_borrowed_servers_own_address_may_be_repeated() -> None:
     from autoware_carla_scenario.server import CarlaServerManager
 
