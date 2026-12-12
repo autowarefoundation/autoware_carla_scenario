@@ -57,6 +57,7 @@ from hydra.core.global_hydra import GlobalHydra
 from hydra.core.hydra_config import HydraConfig
 from hydra.types import RunMode
 from omegaconf import DictConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
 
 from autoware_carla_scenario import (
     BaseScenario,
@@ -2619,6 +2620,54 @@ def _has_sweep(cfg: DictConfig) -> bool:
     return any(sweep.get(key) for key in ("constraints", "route", "odd_sample"))
 
 
+def _refuse_sweep_keys_a_batch_ignores(cfg: DictConfig) -> None:
+    """Refuse the ``sweep`` keys only the lanelet sweeper reads
+    (``resume_from``, ``job_timeout_seconds``) set in a ``--multirun``
+    batch's config, rather than ignore them (#3386): the batch ran every case
+    from the first, with no hard per-case timeout, and said nothing.  Unset
+    is taken -- null, or 0, which says what a batch does anyway: run every
+    case, with no such timeout.  A batch starts at a case with
+    ``--resume-from N``; its cases run in one queue, which has no hard
+    per-case timeout to give them.
+
+    Raises:
+        ValueError: naming each key set.
+    """
+    refused: list[str] = []
+    for key in ("resume_from", "job_timeout_seconds"):
+        try:
+            value = OmegaConf.select(cfg, f"sweep.{key}")
+        except OmegaConfBaseException:
+            # One that does not resolve: refused as expanding the sweep
+            # refuses it.
+            continue
+        if value is None or (
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and value == 0
+        ):
+            continue
+        text = f"sweep.{key} is {shown(value)}, which a --multirun batch does not read"
+        if key == "resume_from":
+            case = (
+                value
+                if isinstance(value, int) and not isinstance(value, bool) and value > 0
+                else "N"
+            )
+            text += (
+                f"; start the batch at case {case} with --resume-from {case} instead"
+            )
+        else:
+            text += (
+                ": its cases run in one queue, with no hard per-case timeout; "
+                "set it to null, or run the scenario alone through the lanelet "
+                "sweeper (--multirun hydra/sweeper=lanelet_constraint)"
+            )
+        refused.append(text)
+    if refused:
+        raise ValueError("; and ".join(refused))
+
+
 def _expand_batch(
     scenario_names: list[str],
     overrides: list[str],
@@ -2638,7 +2687,10 @@ def _expand_batch(
     runs would refuse, or it is composed on another map than its document
     names (:func:`check_batch_configs`, checked before its sweep reads any
     map), its ``controls:`` are invalid,
-    its sweep is invalid (a ``sweep.case_index`` past its cases, a constraint
+    its sweep is invalid (a ``sweep.resume_from`` or
+    ``sweep.job_timeout_seconds`` set, which only the lanelet sweeper reads
+    (:func:`_refuse_sweep_keys_a_batch_ignores`), a ``sweep.case_index`` past
+    its cases, a constraint
     or binding that does not parse, a Lanelet2 map that is missing, unreadable
     or cannot be resolved, ...: the ``ValueError`` expand_config
     refuses it with) or its sweep expands to no case, as the lanelet sweeper
@@ -2687,6 +2739,9 @@ def _expand_batch(
             errors.append(f"Error: {message}")
             continue
         try:
+            # Before the sweep reads any map: the keys only the lanelet
+            # sweeper reads, which the batch would ignore (#3386).
+            _refuse_sweep_keys_a_batch_ignores(cfg)
             expanded = expand_config(cfg, overrides, drawn=drawn)
         except ControlsError as exc:
             errors.extend(format_diagnostics(exc.diagnostics, name))
