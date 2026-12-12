@@ -61,12 +61,17 @@ For each case the relations are handed to the SMT solver Z3
    which a continuous draw meets with probability 0), the parameters are
    drawn one after another, in key order, each from its distribution
    truncated to the range the relations leave it given the values drawn
-   before it -- every draw still meets the relations, but the values are no
-   longer exactly the conditioned distribution, which a warning says.
+   before it.  A parameter none of whose draws fits takes one of up to
+   :data:`_SEQUENTIAL_MODELS` values the relations allow, found in Z3's
+   models and picked with the draw's rng (a lone value is taken without
+   touching the rng) -- every draw still meets the relations, but the values
+   are no longer exactly the conditioned distribution, which a warning says.
 
 Every step is deterministic: the draws come from the same seeds as the
-distributions' (:func:`~.distributions.fnv1a`), and Z3 is only asked for
-bounds and satisfiability, which do not depend on its search.
+distributions' (:func:`~.distributions.fnv1a`), and Z3 is asked for bounds
+and satisfiability, which do not depend on its search, and, in step 4's
+fallback, for models: which values it collects there depend on Z3's
+enumeration, the same from run to run with a given Z3 version.
 """
 
 from __future__ import annotations
