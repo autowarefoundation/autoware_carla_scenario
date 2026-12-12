@@ -3347,8 +3347,11 @@ built. Each vehicle draws once, when it is first put on autopilot
 (TrafficManager; those there at the start in the order they were spawned) or
 departs (SUMO), and keeps its draws -- also across a change of level: a
 background vehicle that leaves CARLA under <code>hybrid</code> and comes back is given
-the draws it had (and its quantile of the sight speed), drawing nothing new,
-so the vehicles after it draw what they would have had it never left.</p>
+the draws it had (and its quantile of the sight speed), as is one that
+<code>sumo</code> takes into its mesoscopic model and puts back, drawing nothing new,
+so the vehicles after it draw what they would have had it never left. A
+run-wide override draws for those out of CARLA (<code>hybrid</code>) or in the
+mesoscopic model (<code>sumo</code>) too, in their turn, and they come back with it.</p>
 <h4 id="trafficvehicles"><code>traffic.vehicles</code><a class="headerlink" href="#trafficvehicles" title="Permanent link">&para;</a></h4>
 <p><strong>Shared by <code>traffic_manager</code> and <code>sumo</code></strong></p>
 <ul>
@@ -5262,7 +5265,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 17:56:21 UTC"><span class="timeago" datetime="2026-12-12T17:56:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 17:56:21 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 18:32:16 UTC"><span class="timeago" datetime="2026-12-12T18:32:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 18:32:16 UTC">2026-12-12</span>
   </span>
 
     
