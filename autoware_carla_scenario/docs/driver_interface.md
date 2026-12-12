@@ -780,6 +780,10 @@ class MyPolicy(BaseDriver):
             stop.state, stop.lane_ids, stop.position_local
 ```
 
+A policy the run serves itself (`driver.policy`) shares the run's file system, so
+the run gives it `driver.map_dir` when it names none of its own: set `map_dir` on
+the run, and the policy gets `ctx.map`.
+
 To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
 with `driver.lanelet2_path`:
 

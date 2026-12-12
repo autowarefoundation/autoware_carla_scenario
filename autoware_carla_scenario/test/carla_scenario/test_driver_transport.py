@@ -246,6 +246,46 @@ def test_every_transport_reports_a_refused_session_alike(
     }
 
 
+@pytest.mark.parametrize("transport", DRIVER_TRANSPORTS)
+def test_a_policy_the_run_serves_reads_the_runs_map_dir(
+    policies: Dict[str, BaseDriver], transport: str, tmp_path: Path
+) -> None:
+    config = DriverClientConfig(
+        policy="records", transport=transport, map_dir=str(tmp_path), cameras=()
+    )
+    egodriver_client._open_channel(config)[0].close()
+    assert policies["records"].map_dir == str(tmp_path)
+    # The next run's map_dir replaces the one this run lent.
+    elsewhere = tmp_path / "elsewhere"
+    egodriver_client._open_channel(
+        DriverClientConfig(
+            policy="records", transport=transport, map_dir=str(elsewhere), cameras=()
+        )
+    )[0].close()
+    assert policies["records"].map_dir == str(elsewhere)
+
+
+def test_a_policy_keeps_the_map_dir_it_names(
+    policies: Dict[str, BaseDriver], tmp_path: Path
+) -> None:
+    egodriver_client._policy("records").map_dir = "/its/own"
+    egodriver_client._open_channel(
+        DriverClientConfig(
+            policy="records", transport="direct", map_dir=str(tmp_path), cameras=()
+        )
+    )[0].close()
+    assert policies["records"].map_dir == "/its/own"
+
+
+def test_no_map_dir_leaves_the_policy_without_one(
+    policies: Dict[str, BaseDriver],
+) -> None:
+    egodriver_client._open_channel(
+        DriverClientConfig(policy="records", transport="direct", cameras=())
+    )[0].close()
+    assert policies["records"].map_dir is None
+
+
 def test_direct_keeps_one_policy_for_every_scenario(
     policies: Dict[str, BaseDriver],
 ) -> None:
