@@ -30,15 +30,16 @@ _PATTERNS = (
 
 
 def _pattern_code(heading: str) -> str:
-    """The first Python block under the ``###`` *heading* of the skill file."""
+    """The first Python block of the ``###`` *heading* section of the skill
+    file, not looking past the next heading."""
     text = _PATTERNS.read_text(encoding="utf-8")
-    match = re.search(
-        rf"^### {re.escape(heading)}\n.*?^```python\n(.*?)^```",
-        text,
-        re.S | re.M,
+    section = re.search(
+        rf"^### {re.escape(heading)}\n(.*?)(?=^##|\Z)", text, re.S | re.M
     )
-    assert match is not None, f"no Python block under '### {heading}'"
-    return match.group(1)
+    assert section is not None, f"no '### {heading}' section in {_PATTERNS.name}"
+    block = re.search(r"^```python\n(.*?)^```", section.group(1), re.S | re.M)
+    assert block is not None, f"no Python block in the '### {heading}' section"
+    return block.group(1)
 
 
 class _Scenario:
@@ -107,13 +108,8 @@ class TestTemporaryStopVerification:
 
     @staticmethod
     def _condition() -> BaseCondition:
-        # check_after is what the pattern took before #3384; passing it keeps
-        # the master version runnable, so the test shows that one failing.
         return _pass_condition(
-            "Temporary Stop Verification",
-            stop_duration=2.0,
-            restart_speed_kmh=3.0,
-            check_after=5.0,
+            "Temporary Stop Verification", stop_duration=2.0, restart_speed_kmh=3.0
         )
 
     def test_a_stop_without_a_restart_never_passes(self) -> None:

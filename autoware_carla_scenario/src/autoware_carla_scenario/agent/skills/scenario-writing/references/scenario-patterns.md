@@ -134,6 +134,7 @@ self.register_fail_condition(
 # the ego is moving again after it has stopped. Latching the restart too would
 # only say both happened, in any order -- an ego already moving before its
 # stop, which then never restarts, would pass.
+# Keep restart_speed_kmh well above the standstill threshold (0.1 m/s), or the AND fires on the tick the stop latches.
 stopped = StickyCondition(
     StandstillCondition(EGO_ROLE_NAME, stop_duration, label="ego_stopped")
 )
