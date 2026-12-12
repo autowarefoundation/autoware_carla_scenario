@@ -298,7 +298,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "31.10.3"
+version = "31.10.4"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
