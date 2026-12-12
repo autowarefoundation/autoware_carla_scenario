@@ -1728,6 +1728,95 @@ def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
         network_module.build_network(opendrive, cache)
 
 
+@needs_sumo
+def test_a_cache_entry_without_its_network_is_built_again(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3374: an entry that lost network.net.xml but kept the rest made the
+    rename of every later build fail with ENOTEMPTY; it is replaced instead."""
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()  # a partial cleanup: the entry keeps its traces
+    assert any(built.net_file.parent.iterdir())
+    for _ in range(2):
+        assert network_module.build_network(opendrive, cache) == built
+        assert built.net_file.is_file()
+    # No scratch or stale directory is left behind; only the entry and the
+    # lock the replacement was made under.
+    key = built.net_file.parent.name
+    assert sorted(p.name for p in cache.iterdir()) == [f".{key}.lock", key]
+
+
+@needs_sumo
+def test_a_plain_build_landing_while_the_stale_network_is_aside_is_kept(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3374: a build that never saw the stale entry renames its own in while
+    the replacing one has moved the stale entry aside; the replacing one keeps
+    it rather than raising ENOTEMPTY."""
+    import os
+    import tempfile
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.utils import cache_entry
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()
+    entry = built.net_file.parent
+    rename = os.rename
+
+    def racing_rename(src: Any, dst: Any) -> None:
+        rename(src, dst)
+        if Path(src) == entry:  # the stale entry was just moved aside
+            other = Path(tempfile.mkdtemp(dir=cache))
+            (other / built.net_file.name).write_text("other", encoding="utf-8")
+            rename(other, entry)  # the other build, unlocked
+
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
+    assert network_module.build_network(opendrive, cache) == built
+    assert built.net_file.read_text(encoding="utf-8") == "other"
+    assert sorted(p.name for p in cache.iterdir()) == [
+        f".{entry.name}.lock",
+        entry.name,
+    ]
+
+
+@needs_sumo
+def test_a_stale_network_entry_replaced_meanwhile_is_kept(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3374: a build whose rename failed on the stale entry finds, under the
+    lock, that another one has already replaced it, and keeps that entry."""
+    import os
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.utils import cache_entry
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()
+    rename = os.rename
+
+    def racing_rename(src: Any, dst: Any) -> None:
+        try:
+            rename(src, dst)
+        except OSError:
+            if Path(dst) == built.net_file.parent:  # the winner, meanwhile
+                built.net_file.write_text("winner", encoding="utf-8")
+            raise
+
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
+    assert network_module.build_network(opendrive, cache) == built
+    assert built.net_file.read_text(encoding="utf-8") == "winner"
+    assert not any(p.name.startswith(".") for p in cache.iterdir())
+
+
 def test_a_netconvert_that_cannot_say_its_version_keys_as_unknown(
     tmp_path: Path,
 ) -> None:

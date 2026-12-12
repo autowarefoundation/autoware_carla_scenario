@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...utils.cache_entry import publish_entry
 from ...utils.opendrive import sanitize_opendrive
 from ...utils.process_group import kill_group
 from ..base import TrafficBackendError, TrafficBackendUnavailable
@@ -340,11 +341,8 @@ def build_network(
                 for path in tmp.glob(f"{prefix}.*"):
                     if path.name not in own:
                         path.rename(tmp / path.name.replace(prefix, "network", 1))
-        try:
-            os.rename(tmp, target)  # atomic; another process may have won
-        except OSError:
-            if not network.net_file.is_file():
-                raise
+        # Replaces an entry that lost its network (#3374).
+        publish_entry(tmp, target, network.net_file.name)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     logger.info("Built the SUMO network %s", network.net_file)
