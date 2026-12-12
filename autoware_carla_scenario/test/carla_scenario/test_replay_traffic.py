@@ -779,12 +779,13 @@ def test_each_run_names_its_road_users_from_replay1(
     assert roles == ["replay1", "replay2"]
 
 
-def test_a_refused_spawn_uses_up_no_name(
+def test_a_refused_spawn_keeps_its_name(
     tmp_path: Path, map_offsets: tuple[float, float, float]
 ) -> None:
     """A spawn the server refuses, tried again on a later tick, brings its
-    road user in under the next name still free: a rollout in which one
-    spawn failed names its road users as one in which none did (#3331)."""
+    road user in under the name it was first tried with: a rollout in which
+    one spawn failed names each road user as one in which none did (#3331,
+    #3422)."""
 
     class _RefusesOnce(_World):
         def __init__(self) -> None:
@@ -798,11 +799,23 @@ def test_a_refused_spawn_uses_up_no_name(
             return super().try_spawn_actor(blueprint, transform)
 
     forget_replay_roles()
+    clean = ReplayTrafficAction(_two_cars(tmp_path / "Clean.t4"))
+    _run(clean, _World(), 3)
+    forget_replay_roles()
     world = _RefusesOnce()
     action = ReplayTrafficAction(_two_cars(tmp_path / "Run.t4"))
     _run(action, world, 3)
     spawns = action.take_spawns()
     assert world.refused
+    # Each track keeps the name it has when no spawn is refused.
+    assert (
+        action.replayed
+        == clean.replayed
+        == {
+            "car": "replay1",
+            "car2": "replay2",
+        }
+    )
     assert sorted(role for role, _ in spawns) == ["replay1", "replay2"]
     # Each actor answers to the name it was recorded under.
     assert {role: world.alive[actor_id].role for role, actor_id in spawns} == {
