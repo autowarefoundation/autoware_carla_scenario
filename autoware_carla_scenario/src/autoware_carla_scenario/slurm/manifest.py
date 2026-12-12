@@ -228,7 +228,9 @@ def sbatch_in_flight(submission: SubmissionRecord, now: float | None = None) -> 
 def sbatch_timed_out(submission: SubmissionRecord) -> bool:
     """Whether *submission* has no job id because its sbatch timed out
     (``sbatch_timed_out``, which ``submit_cases`` records, #1791): SLURM may
-    have taken the job all the same, under a job id nobody was told.
+    have taken the job all the same, under a job id nobody was told.  An
+    sbatch interrupted while it ran is recorded so too (#3379; the record
+    also says ``sbatch_interrupted``).
 
     Such a record still counts as in flight (:func:`sbatch_in_flight`) for
     :data:`SBATCH_IN_FLIGHT_SECONDS`, as one whose sbatch has not returned."""
@@ -243,7 +245,8 @@ def no_job_note(submission: SubmissionRecord, now: float | None = None) -> str:
     if sbatch_timed_out(submission):
         at = submission.timed_out_at_text()
         return (
-            "no job id: sbatch timed out"
+            "no job id: sbatch "
+            + ("was interrupted" if submission.says_interrupted else "timed out")
             + ("" if at is None else f" at {at}")
             + "; the job may exist all the same: check `squeue --me`"
         )
@@ -369,7 +372,8 @@ class SubmissionRecord(_Record):
     #1352), its ``cases`` and the ``chunks`` its tasks run, its ``launcher``
     settings, its ``job_id`` and ``collect_job_id`` (``null`` until sbatch
     returns), its ``sbatch`` command line, and either that its sbatch timed
-    out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791) or the
+    out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791; with
+    ``sbatch_interrupted`` when it was interrupted instead, #3379) or the
     ``collect_sbatch`` of the job collecting it and why that failed
     (``collect_error``) -- or anything a hand or another version left there.
     """
@@ -434,6 +438,12 @@ class SubmissionRecord(_Record):
         """Whether the record says its sbatch timed out: its
         ``sbatch_timed_out`` is ``true`` (``is True``: no other true value)."""
         return self.document.get("sbatch_timed_out") is True
+
+    @property
+    def says_interrupted(self) -> bool:
+        """Whether the record says its sbatch was interrupted while it ran
+        (#3379): its ``sbatch_interrupted`` is ``true`` (``is True``)."""
+        return self.document.get("sbatch_interrupted") is True
 
     def timed_out_at_text(self) -> str | None:
         """When the record says its sbatch timed out, as text: a true

@@ -448,6 +448,36 @@ def make_task_dirs(layout: BatchLayout) -> None:
     (layout.root / "results").mkdir(parents=True, exist_ok=True)
 
 
+def _keep_unanswered(
+    layout: BatchLayout,
+    index: int,
+    submission: dict[str, Any],
+    interrupted: bool,
+) -> None:
+    """Keep the record of submission *index*, whose sbatch timed out or was
+    *interrupted*: the job may have been taken (#1786, #3379).
+
+    The record its tasks read stays, job_id None, so it counts as in flight
+    (refusing resubmits) until SBATCH_IN_FLIGHT_SECONDS, and its index is not
+    reused.  It says that sbatch timed out (#1791) -- an interrupted one is
+    marked so too, and ``sbatch_interrupted`` -- so status, wait, collect and
+    the viewer tell it from one whose sbatch has not returned yet; written
+    atomically, so a task reading its chunk never sees half a record."""
+    submission["sbatch_timed_out"] = True
+    submission["sbatch_timed_out_at"] = _now()
+    if interrupted:
+        submission["sbatch_interrupted"] = True
+    try:
+        write_json(layout.submission(index), submission)
+    except OSError:
+        logger.warning(
+            "Could not record in %s that sbatch %s",
+            layout.submission(index),
+            "was interrupted" if interrupted else "timed out",
+            exc_info=True,
+        )
+
+
 def submit_cases(
     layout: BatchLayout,
     manifest: dict[str, Any] | Manifest,
@@ -463,7 +493,10 @@ def submit_cases(
     index, runs next; should it raise, nothing is submitted.  A resubmit
     checks there that no other submission of the batch is in flight
     (``scenario-slurm resubmit``).  Whatever fails before the job id is
-    known removes the record, and with it the reservation.
+    known removes the record, and with it the reservation -- except an
+    sbatch that timed out, or was interrupted (a ``KeyboardInterrupt`` or
+    ``SystemExit``, #3379) while it ran, which SLURM may have taken all the
+    same: that record is kept, marked ``sbatch_timed_out``.
 
     The cases are split into tasks of ``launcher.cases_per_task`` (in order),
     which SLURM runs at most ``launcher.array_parallelism`` at a time.  Without
@@ -476,6 +509,9 @@ def submit_cases(
             the array (its submission record removed).
         SbatchTimedOut: sbatch did not return in time (a RuntimeError); the
             submission record is kept, as the job may have been taken.
+        KeyboardInterrupt, SystemExit: raised while sbatch ran, they keep
+            the submission record as a timeout does (#3379); raised before,
+            they remove it.
     """
     if not case_indices:
         raise ValueError("no case to submit")
@@ -495,6 +531,7 @@ def submit_cases(
     # Created exclusively, which reserves the index; job_id None until
     # sbatch returns marks it in flight (manifest.sbatch_in_flight).
     index = layout.reserve_submission(submission)
+    sbatch_started = False
     try:
         script = layout.job_script(index)
         _write_script(script, job_script(layout, manifest, settings, index))
@@ -503,24 +540,10 @@ def submit_cases(
             before_sbatch(index)
         command = sbatch_command(layout, settings, script, len(chunks))
         submission["sbatch"] = command
+        sbatch_started = True
         submission["job_id"] = _run_sbatch(command)
     except SbatchTimedOut:
-        # The job may have been taken (#1786): keep the record its tasks
-        # read, job_id None, so it counts as in flight (refusing resubmits)
-        # until SBATCH_IN_FLIGHT_SECONDS, and its index is not reused.  Say
-        # in it that sbatch timed out (#1791), so status, wait and the viewer
-        # tell it from one whose sbatch has not returned yet; atomically, so
-        # a task reading its chunk never sees half a record.
-        submission["sbatch_timed_out"] = True
-        submission["sbatch_timed_out_at"] = _now()
-        try:
-            write_json(layout.submission(index), submission)
-        except OSError:
-            logger.warning(
-                "Could not record in %s that sbatch timed out",
-                layout.submission(index),
-                exc_info=True,
-            )
+        _keep_unanswered(layout, index, submission, interrupted=False)
         raise
     except RuntimeError as exc:
         layout.submission(index).unlink(missing_ok=True)
@@ -534,8 +557,13 @@ def submit_cases(
             "launcher.cases_per_task so that fewer tasks run the cases "
             "(docs/slurm.md)"
         ) from exc
-    except BaseException:
-        layout.submission(index).unlink(missing_ok=True)
+    except BaseException as exc:
+        if sbatch_started and not isinstance(exc, Exception):
+            # A Ctrl-C or SIGTERM (KeyboardInterrupt, or a SystemExit) while
+            # sbatch ran leaves the doubt a timeout does (#3379): keep it.
+            _keep_unanswered(layout, index, submission, interrupted=True)
+        else:
+            layout.submission(index).unlink(missing_ok=True)
         raise
     write_json(layout.submission(index), submission)
     print(  # noqa: T201

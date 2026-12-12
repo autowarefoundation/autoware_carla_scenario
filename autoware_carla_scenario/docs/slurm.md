@@ -65,7 +65,13 @@ On the machine you run `scenario` on (a SLURM submit host):
    look for the job (and, within those 600 s, that a `resubmit` is refused);
    `collect` reports each of its cases as `task <n> of submission <i> never
    started` with the same note, never `job None`, and (within those 600 s)
-   that a `resubmit` is refused.
+   that a `resubmit` is refused. An `sbatch` interrupted while it runs (a
+   Ctrl-C, or the SIGTERM that `scenario --multirun launcher=slurm` turns into
+   one: `docker stop`, a cancelled CI job) leaves the same doubt, so its record
+   is kept the same way, marked `sbatch_timed_out` and `sbatch_interrupted`,
+   and everything above holds for it, its note reading `sbatch was
+   interrupted` (#3379); only an interrupt before `sbatch` started removes
+   the record.
 4. By default `scenario` follows the array (`squeue`, and the outcome each task
    records) until it ends, then prints the summary and writes
    `batch_results.json`, as a local batch does, and exits 0 when every case
@@ -243,7 +249,8 @@ be; a reader never sees it empty. Until sbatch returns, its `job_id` is
 `null`, and the submission counts as in flight: having reserved its index, a
 resubmit checks the submissions before it once more, and refuses should one
 be in flight or queued, so of two resubmits at once the later one submits
-nothing. A record whose sbatch fails is removed. One left with no job id by a
+nothing. A record whose sbatch fails is removed; one whose sbatch timed out
+or was interrupted is kept (above). One left with no job id by a
 submitter that was killed stops counting as in flight 600 s
 (`SBATCH_IN_FLIGHT_SECONDS`) after it was made. `wait` follows a
 submission only once it has a job id: on one still in flight it asks `squeue`
