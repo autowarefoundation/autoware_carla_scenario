@@ -1121,7 +1121,8 @@ Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
 which their overrides would write as one), a `derived` that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
-`[a-z0-9_]+`, a tag condition that does not parse, a `case_tags_filter` naming
+`[a-z0-9_]+` or named what Hydra reads as no string (`null`, `true`, `false`,
+`inf`, `nan`, a number such as `1`, `1e3` or `1_000`), a tag condition that does not parse, a `case_tags_filter` naming
 a tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
