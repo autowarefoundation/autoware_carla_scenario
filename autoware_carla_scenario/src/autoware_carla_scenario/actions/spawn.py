@@ -797,8 +797,12 @@ class SpawnAction(BaseAction):
         except ValueError as exc:
             logger.warning("%s: no place to spawn at: %s", self.label, exc)
             return None
-        due_z = 0.0
-        if z0 is not None:
+        # A place with no height of its own (a MapPose without z, a
+        # crosswalk or roadside route pose) is on the road surface under it,
+        # as a trajectory's vertex is (#3441).
+        if z0 is None:
+            due_z = _road_z(world, x0, y0, _height_hint(position, reference))
+        else:
             due_z = float(z0)
         due_yaw = 0.0
         if yaw0 is not None:
@@ -844,8 +848,9 @@ class SpawnAction(BaseAction):
                     break
                 further: Lanelet2Pose = on
                 x1, y1, z1, yaw1 = resolve_position(further, reference.pose)
-                there_z = 0.0
-                if z1 is not None:
+                if z1 is None:
+                    there_z = _road_z(world, x1, y1, due_z)
+                else:
                     there_z = float(z1)
                 there_yaw = 0.0
                 if yaw1 is not None:
@@ -939,6 +944,53 @@ class SpawnAction(BaseAction):
             half_width,
             z=place[2],
         )
+
+
+def _height_hint(
+    position: Union[
+        CarlaWorldPose,
+        Lanelet2Pose,
+        OpenDrivePose,
+        MapPose,
+        RelativeLanePose,
+        RouteLanePose,
+        RouteOppositePose,
+        RouteCrossingPose,
+        RouteCrosswalkPose,
+        RouteRoadsidePose,
+    ],
+    reference: _BroughtInReferences,
+) -> float:
+    """The height to read the road under *position* near: that of the entity
+    it is written against (:func:`~..trajectory.model.placed_against_entity`;
+    the ego for a route pose), else -- or where that entity cannot be read --
+    0."""
+    if not placed_against_entity(position):
+        return 0.0
+    against: Optional[Union[EntityRole, str]] = EGO_ROLE_NAME
+    if isinstance(position, RelativeLanePose):
+        relative: RelativeLanePose = position
+        against = relative.entity_ref
+    if against is None:
+        return 0.0
+    try:
+        return float(reference.pose(against).z)
+    except ValueError:
+        return 0.0
+
+
+def _road_z(world: "carla.World", x: float, y: float, hint: float) -> float:
+    """The road surface's height under CARLA ``(x, y)``, read near *hint*
+    (:func:`~..trajectory.resolve.road_height`, as a trajectory reads a vertex
+    without a height); *hint* where CARLA has no road there."""
+    try:
+        carla_map = run_carla_map(world)
+    except (AttributeError, RuntimeError):
+        return hint
+    surface = road_height(carla_map)(x, y, hint)
+    if surface is None:
+        return hint
+    return float(surface)
 
 
 def _along_lane(
