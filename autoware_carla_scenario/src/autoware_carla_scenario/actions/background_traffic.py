@@ -673,11 +673,16 @@ class TrafficSinkAction(_BackendAction):
         self.removed = 0
 
     def execute(self, world: "carla.World") -> None:
-        """Take every background vehicle on the region off the road."""
+        """Take every background vehicle on the region off the road, but one
+        an adversity drives: that one goes on a later tick, once handed back,
+        if it is still on the region (#3419)."""
         backend = self._require_backend()
         if backend is None:
             return
+        held = backend.released_background(world)
         for handle, (x, y, z) in backend.background_vehicles(world).items():
+            if handle in held:
+                continue
             if self._region.contains(x, y, z):
                 backend.remove_background(world, handle)
                 self.removed += 1

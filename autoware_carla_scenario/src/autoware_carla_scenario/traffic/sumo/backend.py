@@ -3336,6 +3336,14 @@ class SumoTrafficBackend(TrafficBackend):
             centre, self._blueprint_offsets.get(blueprint, (0.0, 0.0))
         )
 
+    def released_background(self, world: Any) -> set[str]:
+        """The background vehicles whose mirror an adversity has taken over
+        (:meth:`release_actor`) and not handed back yet."""
+        del world
+        return {
+            sumo_id for sumo_id in self._handed_ambient if sumo_id in self._background
+        }
+
     def remove_background(self, world: Any, handle: str) -> None:
         """Take a background vehicle out of SUMO; its CARLA mirror goes with it."""
         del world
@@ -3353,6 +3361,12 @@ class SumoTrafficBackend(TrafficBackend):
             self._traci.vehicle.remove(handle)
         except Exception as exc:  # noqa: BLE001 - it may have left on its own
             logger.debug("SUMO: removing %s: %s", handle, exc)
+        if self._handed_ambient.pop(handle, None) is not None:
+            # Released to an adversity: the ambient sync no longer follows its
+            # mirror, so it goes here, as the TrafficManager backend's does,
+            # and a later resume_actor() finds nothing to take back (#3417).
+            self._released_overrides.pop(handle, None)
+            self._forget_actor(self._external.pop(handle, None))
 
     def _wander(self, edge: str, edges: int = _BACKGROUND_ROUTE_EDGES) -> list[str]:
         """A route from *edge* that takes a random way out at every junction."""

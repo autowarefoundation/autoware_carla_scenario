@@ -747,11 +747,15 @@ class _Backend:
         self.removed: list[str] = []
         self.closed: list[Any] = []
         self.reopened: list[str] = []
+        self.held: set[str] = set()
 
     def background_vehicles(
         self, world: Any
     ) -> dict[str, tuple[float, float, Optional[float]]]:
         return dict(self.vehicles)
+
+    def released_background(self, world: Any) -> set[str]:
+        return set(self.held)
 
     def remove_background(self, world: Any, handle: str) -> None:
         self.removed.append(handle)
@@ -798,6 +802,17 @@ def test_the_zone_appears_at_its_start_and_is_cleared_away_at_its_end() -> None:
     assert action.cleared
     _run(action, world, [3.2, 3.3])
     assert action.state is ActionState.COMPLETE
+
+
+def test_the_zone_leaves_a_vehicle_an_adversity_drives_alone() -> None:
+    """A background vehicle NADE drives is the adversity's: taking it off the
+    road would leave it driving a destroyed actor (#3419)."""
+    world, backend = _World(), _Backend()
+    backend.held = {"in_zone"}
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, start_time=0.0)
+    action.set_traffic_backend(backend)  # type: ignore[arg-type]
+    _run(action, world, [0.0])
+    assert action.prop_count == 11 and backend.removed == []
 
 
 def test_whole_tick_times_are_met_on_their_tick_on_a_summed_clock() -> None:

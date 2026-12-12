@@ -1172,6 +1172,13 @@ class TrafficBackend:
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Take the background vehicle *handle* off the road."""
 
+    def released_background(self, world: "carla.World") -> set[str]:
+        """The handles of the background vehicles an adversity drives now:
+        released (:meth:`release_actor`) and not resumed yet.  A sink or a
+        construction zone leaves them be, so the adversity is not left
+        driving a destroyed actor (#3419).  None by default."""
+        return set()
+
     def background_actors(self, world: "carla.World") -> dict[str, "carla.Actor"]:
         """The CARLA actor of every background vehicle this backend drives in
         the world now, by its ``role_name``: what an adversity may take over

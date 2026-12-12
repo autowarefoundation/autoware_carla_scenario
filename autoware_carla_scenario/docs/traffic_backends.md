@@ -992,6 +992,13 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   by its up-front check, where null builds no source or sink and `false` or
   `''` is refused, naming the key (#2191); so is a `source` or `sink` block
   that is `false`, `''` or `0` rather than a mapping or null.
+- **A sink leaves a vehicle an adversity drives.** A background vehicle
+  taken over by an adversity (`release_actor`, listed by
+  `released_background`) is skipped by a sink, and by a construction zone's
+  `clear_traffic`, until it is handed back: removing it would leave the
+  adversity driving a destroyed actor (#3419). A sink still on removes it on
+  the first tick after, if it is on the sink's lanelets then. Removed directly
+  (`remove_background`), it goes with its actor on either backend (#3417).
 - **A source keeps clear of its sink.** A vehicle placed where a sink acts is
   removed on the sink's next tick -- density lost, with `max_vehicles` and
   `min_gap_m` spent on it -- and "not a junction" and "no successor" both hold

@@ -38,7 +38,7 @@ from ..conditions.base import BaseCondition
 from ..conditions.trajectory_time import TrajectoryTimeCondition
 from ..control_domain import MOVEMENT, ControlDomain, movement_of
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
-from ..traffic.base import TrafficBackend
+from ..traffic.base import TrafficBackend, actor_destroyed
 from ..trajectory.model import (
     MapPose,
     ReferenceContext,
@@ -121,7 +121,21 @@ class _ActorFollow(TrajectoryRun):
         self._backend = backend
 
     def _drive_target(self, world: "carla.World") -> None:
-        """Move the actor one tick; take it from its backend first."""
+        """Move the actor one tick; take it from its backend first.
+
+        An actor destroyed under the run -- taken off the road by a sink, a
+        construction zone or its backend -- ends it, as an entity gone does
+        (:meth:`_entity_absent`): it is not read again, which would raise
+        (#3419)."""
+        if actor_destroyed(self._actor):
+            if not self._finished:
+                logger.warning(
+                    "%s: '%s' was destroyed; the run ends",
+                    self.label,
+                    str(self._entity_name),
+                )
+            self._finished = True
+            return
         if self._resolved is None:
             self._resolved = self._resolve(world)
             if self._resolved is None:
@@ -260,6 +274,14 @@ class AdversarialExecution:
         if actor is not None and backend is not None:
             driver: TrafficBackend = backend
             released: "carla.Actor" = actor
+            if actor_destroyed(released):
+                # Gone from the world: nothing to hand back (#3419).
+                logger.info(
+                    "%s: '%s' is gone; nothing to hand back",
+                    self._follow.label,
+                    self.entity_name,
+                )
+                return
             driver.resume_actor(world, released)
         else:
             vehicle = find_vehicle_entity(self.entity_name)
