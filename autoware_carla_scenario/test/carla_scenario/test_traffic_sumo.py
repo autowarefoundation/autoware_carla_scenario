@@ -1656,8 +1656,8 @@ def test_a_map_roadgen_refuses_is_imported_by_netconvert(
     assert warning.startswith(
         "roadgen could not convert the map (the map failed validation "
         "(2 issues):); building the SUMO network with netconvert's own "
-        "OpenDRIVE import instead (curve_lateral_acceleration: roadgen's, "
-        "not applied)"
+        "OpenDRIVE import instead, without roadgen's traces or safe weights "
+        "(curve_lateral_acceleration: roadgen's, not applied)"
     ), warning
     # Cached like any other.
     assert (
@@ -1683,6 +1683,165 @@ def test_a_map_neither_converts_says_both_refused(
     ):
         network_module.build_network("<OpenDRIVE>not a map", tmp_path / "cache")
     assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
+
+
+def _netconvert_refusing_roadgen(tmp_path: Path, real: str, *, own: bool) -> Path:
+    """A netconvert failing on roadgen's network (``-c <prefix>.netccfg``) as
+    SUMO 1.27.1 does on the Nishishinjuku map's (#3445), logging each call to
+    ``calls``; its own OpenDRIVE import runs the real *real* when *own*, and
+    fails as well otherwise."""
+    calls = tmp_path / "calls"
+    script = tmp_path / "netconvert"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{calls}"\n'
+        f'[ "$1" = --version ] && exec "{real}" "$@"\n'
+        'if [ "$1" = -c ]; then\n'
+        "  echo \"Warning: Ignoring self-looped edge '133.fwd'\" >&2\n"
+        '  echo "Error: Additional lane information could not be set - the '
+        "edge with id '133.fwds' is not known.\" >&2\n"
+        "  echo 'Quitting (on error).' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        + (f'exec "{real}" "$@"\n' if own else "echo 'Error: no import' >&2\nexit 2\n")
+    )
+    script.chmod(0o755)
+    return script
+
+
+@needs_sumo
+def test_a_roadgen_network_netconvert_fails_on_is_imported_by_netconvert(
+    crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3445: roadgen converts the Nishishinjuku map, but netconvert fails on
+    what it wrote; netconvert's own OpenDRIVE import builds the network, and
+    nothing of roadgen's is kept beside it."""
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.network import SignalTable
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=True)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network = network_module.build_network(
+            crossroads.read_text(), cache, 2.5, cycle_on_sidewalks=True
+        )
+    assert network.net_file.is_file()
+    assert "<edge" in network.net_file.read_text()
+    [warning] = [r.getMessage() for r in caplog.records]
+    assert warning == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.); building the SUMO network with netconvert's own "
+        "OpenDRIVE import instead, without roadgen's traces or safe weights "
+        "(curve_lateral_acceleration, cycle_on_sidewalks: roadgen's, not "
+        "applied)"
+    ), warning
+    # roadgen's traces and weights name its edges, not this network's: the
+    # lights are matched by position, and demand is not weighted.
+    assert SignalTable.load(network) is None
+    assert sorted(p.name for p in network.net_file.parent.iterdir()) == [
+        "map.xodr",
+        "network.net.xml",
+    ]
+    calls = (tmp_path / "calls").read_text().split()
+    assert calls[-2:] == ["-c", "--opendrive-files"]
+    # Cached like any other, not built again on the next run.
+    caplog.clear()
+    assert (
+        network_module.build_network(
+            crossroads.read_text(), cache, 2.5, cycle_on_sidewalks=True
+        )
+        == network
+    )
+    assert (tmp_path / "calls").read_text().split() == calls + ["--version"]
+    assert not caplog.records
+    assert not any(p.name.startswith(".") and p.is_dir() for p in cache.iterdir())
+
+
+@needs_sumo
+def test_a_map_netconvert_fails_on_both_ways_names_both_failures(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3445: when netconvert's own import fails too, the error names both."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=False)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    with pytest.raises(TrafficBackendError) as failed:
+        network_module.build_network(crossroads.read_text(), tmp_path / "cache")
+    assert str(failed.value) == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.), and neither could its own OpenDRIVE import (2): "
+        "Error: no import"
+    )
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
+
+
+@needs_sumo
+def test_a_netconvert_killed_on_roadgens_network_does_not_fall_back(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A netconvert killed by a signal (the OOM killer) says nothing of the
+    map: no fallback, and nothing cached that a later run would reuse."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    calls = tmp_path / "calls"
+    netconvert = tmp_path / "netconvert"
+    netconvert.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{calls}"\n'
+        '[ "$1" = -c ] && kill -9 $$\n'
+        f'exec "{real}" "$@"\n'
+    )
+    netconvert.chmod(0o755)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^netconvert failed: SUMO's netconvert \(.*\) was killed by SIGKILL$",
+    ) as failed:
+        network_module.build_network(crossroads.read_text(), cache)
+    assert not isinstance(failed.value, network_module._NetconvertFailed)
+    assert "--opendrive-files" not in calls.read_text().split()
+    assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
+
+
+@pytest.mark.slow
+@needs_sumo
+def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
+    tmp_path: Path,
+) -> None:
+    """#3445: the repository's default map builds a SUMO network -- through
+    netconvert's own import while netconvert fails on roadgen's -- in CARLA's
+    frame, which sumolib reads as the hybrid backend does."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.options import _net_offset
+    from autoware_carla_scenario.traffic.sumo.network import (
+        SignalTable,
+        build_network,
+    )
+
+    xodr = Path(__file__).parents[3] / "data" / "nishishinjuku_carla.xodr"
+    network = build_network(xodr.read_text(encoding="utf-8"), tmp_path / "cache")
+    assert _net_offset(network.net_file) == (0.0, 0.0)
+    net = sumolib.net.readNet(str(network.net_file))
+    assert len(net.getEdges()) > 100
+    # Whichever path built it, the entry holds all of roadgen's traces or
+    # none: never a fallback network beside traces of roadgen's edges.
+    present = [p.exists() for p in network.trace_files]
+    assert all(present) or not any(present)
+    assert (SignalTable.load(network) is not None) == all(present)
 
 
 @needs_sumo
@@ -1724,7 +1883,11 @@ def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
         network_module._netconvert_version(str(other))
     )
     monkeypatch.setattr(network_module, "_binary", lambda name: str(other))
-    with pytest.raises(TrafficBackendError, match=r"^netconvert failed \(3\)"):
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^netconvert could not build roadgen's network \(3: no output\), "
+        r"and neither could its own OpenDRIVE import \(3\)",
+    ):
         network_module.build_network(opendrive, cache)
 
 
