@@ -1339,6 +1339,7 @@ def test_a_condition_on_a_heavy_metric_turned_off_is_not_judged(
             MetricCondition(CRIME_TTR_S, ComparisonRule.LESS_THAN, 1.0, label="ttr"),
             result=passed,
             worlds=_hit_at_two(),
+            ended_by_condition=True,
         )
     assert result.passed
     assert "crime_ttr_s is a heavy metric, and the heavy metrics are off" in caplog.text
