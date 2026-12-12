@@ -216,13 +216,16 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
 3. **`d_lane` across.** At the point `ds` reached, one step per lane through
    the routing graph's left or right neighbour -- lane-changeable or not (a
    solid line still has a lane beyond it), but only lanes of the same
-   direction of travel. The point keeps abreast: its distance along the
-   neighbour is where the point projects onto it, so the outside of a bend is
-   not shortchanged. A missing neighbour is an error naming the lanelet and the
-   side. Lanelet2 only knows a neighbour that shares the lanelet's whole side,
-   so where the two lanes are split into lanelets at different points (one
-   20 m lanelet beside two 10 m ones) there is no neighbour to step to, and
-   the vertex raises the same error.
+   direction of travel. The point keeps abreast: where the two lanes are
+   split into lanelets at different points, the neighbour can end before the
+   point or start after it, so the step goes on along the neighbour's lane, to
+   the lanelet that follows or precedes it, while that is nearer the point
+   (not into or out of a junction); its distance along that lanelet is where
+   the point projects onto it, so the outside of a bend is not shortchanged
+   either. A missing neighbour is an error naming the lanelet and the side: a
+   lane the routing graph does not relate to the lanelet at all (bounds of its
+   own rather than a shared line) is no neighbour to step to, and the vertex
+   raises that error.
 4. **`offset` and `yaw`** are applied on that lanelet, which gives a
    `Lanelet2Pose`, converted to CARLA coordinates like any other.
 
