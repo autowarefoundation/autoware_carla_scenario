@@ -20,7 +20,10 @@ meant to be referenced from other repositories:
 
 Your repository needs to contain only your scenario package: the framework
 comes from the ref you reference the action by, so pin a release tag
-(`vX.Y.Z`) for a reproducible framework version. Push to a registry with
+(`vX.Y.Z`) for a reproducible framework version. If your package pins the
+framework (`autoware-carla-scenario==X.Y.Z`), that pin has to match the ref:
+the image's framework is pinned to the ref's build, so a different version
+fails the build. Push to a registry with
 `docker/login-action` first; this action does not handle credentials. The
 image is pushed only after its smoke test passed: the action builds and tests
 it locally, then pushes the same build from the builder's cache.

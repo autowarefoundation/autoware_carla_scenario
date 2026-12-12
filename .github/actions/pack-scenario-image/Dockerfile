@@ -67,6 +67,28 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --no-hashes -o /wheels/requirements.txt \
     && grep -E '^typesafe-carla(-toolchain)?==' /wheels/requirements.txt > /wheels/client.txt
 
+# The export leaves the workspace out (--no-emit-workspace: the dependency
+# layer must not install the framework), so on its own it would not stop the
+# scenario install from swapping the framework for another version from the
+# index -- and the layers cannot take files away, so the image would hold the
+# two versions mixed together (#3402). constraints.txt is the export plus one
+# `name==version` pin per framework wheel, read off the wheel's file name: the
+# wheel spec guarantees it is `{name}-{version}(-{build})?-{tags}.whl` with
+# neither part holding a `-`, and the name is normalised as PEP 503 does. (An
+# export with the workspace in it names the members as `-e ./path`, which is
+# not a pin.) Layers 3 and 4 install against it, so a scenario package that
+# pins a framework other than this ref's build fails to resolve.
+RUN set -eu; \
+    for wheel in /wheels/framework/*.whl; do \
+        [ -f "${wheel}" ] || { echo "no framework wheel in /wheels/framework" >&2; exit 1; }; \
+        stem=$(basename "${wheel}" .whl); \
+        rest=${stem#*-}; \
+        printf '%s==%s\n' \
+            "$(printf '%s' "${stem%%-*}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[-_.]+/-/g')" \
+            "${rest%%-*}"; \
+    done > /wheels/framework-pins.txt \
+    && cat /wheels/requirements.txt /wheels/framework-pins.txt > /wheels/constraints.txt
+
 COPY scenario/ scenario/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv build --wheel --python "$(command -v python3)" \
@@ -134,11 +156,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Their dependencies are already in place from the lock, so this adds the
 # workspace packages and nothing else: a framework change moves a few hundred
 # kB, not the dependency tree. The constraints keep a resolution that somehow
-# is not satisfied from picking a version the lock does not name.
+# is not satisfied from picking a version the lock does not name, and pin the
+# framework to these very wheels (see the wheelhouse stage).
 COPY --from=wheelhouse /wheels/framework /wheels/framework
+COPY --from=wheelhouse /wheels/constraints.txt /wheels/framework-pins.txt /wheels/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python /opt/venv/bin/python \
-        --constraint /wheels/requirements.txt \
+        --constraint /wheels/constraints.txt \
         --find-links /wheels/framework \
         /wheels/framework/*.whl \
     && sh /usr/local/bin/venv-layer.sh capture /opt/venv /export framework
@@ -146,13 +170,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # --- layer 4: the scenario package -----------------------------------------
 # Constraints only bound what gets resolved, so a scenario package that pulls
 # in extra dependencies of its own still installs -- they land here, in the
-# layer that is expected to change anyway.
+# layer that is expected to change anyway. The framework is the exception: it
+# is pinned to the ref's build, so a scenario package that requires another
+# framework version fails here, with the resolver's conflict and a hint below
+# it, rather than replacing the framework layer 3 installed (#3402).
 COPY --from=wheelhouse /wheels/scenario /wheels/scenario
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python /opt/venv/bin/python \
-        --constraint /wheels/requirements.txt \
+        --constraint /wheels/constraints.txt \
         --find-links /wheels/framework \
         /wheels/scenario/*.whl \
+    || { \
+        echo "pack-scenario-image: the scenario package did not install against the framework this action ref builds:" >&2; \
+        sed 's/^/    /' /wheels/framework-pins.txt >&2; \
+        echo "If the resolver above reports a conflict on that framework, the scenario package requires another version: make its autoware-carla-scenario requirement match the action ref, or reference the action at the ref of the version it requires." >&2; \
+        exit 1; \
+    } \
     && sh /usr/local/bin/venv-layer.sh capture /opt/venv /export scenario
 
 # Drops what only a test runner, compiler or type checker reads, then strips

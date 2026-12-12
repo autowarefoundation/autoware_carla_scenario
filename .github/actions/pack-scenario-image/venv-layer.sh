@@ -7,8 +7,9 @@
 # Codon toolchain), the rest of the framework's third-party dependency
 # closure, the framework wheels, the scenario wheel -- and calls `capture`
 # after each one.  Everything the step
-# added to (or rewrote in) the virtualenv is exported into <export-root>/<name>,
-# and the runtime stage lays those trees back on top of one another with one
+# added to (or rewrote in) the virtualenv is exported into <export-root>/<name>
+# -- a step that removed something an earlier one installed fails the capture
+# instead, since a layer cannot express a removal -- and the runtime stage lays those trees back on top of one another with one
 # COPY, and so one layer, each.  `stack` does the same reassembly on disk, which
 # is how the build checks that the layers really do add up to the virtualenv.
 #
@@ -83,6 +84,22 @@ capture() {
     [ -e "${seen}" ] || touch -d @0 "${seen}"
 
     list_tree "${venv_dir}" > "${state}/now"
+
+    # The layers stack by adding files, so a step that deletes one an earlier
+    # step installed cannot be expressed: the earlier layer still carries it,
+    # and the runtime image would hold it beside whatever replaced it -- an
+    # install that swapped a package for another version leaves both versions'
+    # files mixed together (#3402). `seen` is still the listing the previous
+    # capture took, so anything it names that is gone now, this step removed.
+    LC_ALL=C comm -23 "${seen}" "${state}/now" > "${state}/removed"
+    if [ -s "${state}/removed" ]; then
+        {
+            echo "venv-layer.sh: ${name}: the step removed $(wc -l < "${state}/removed" | tr -d ' ') path(s) that an earlier layer holds, for example:"
+            head -n 5 "${state}/removed" | sed 's|^\./|    |'
+            echo "The layers can only add files, so the image would keep them. Make the step add to the virtualenv without uninstalling or replacing a package an earlier step installed."
+        } >&2
+        exit 1
+    fi
 
     # A file belongs to this step if it was not there before, or if the step
     # rewrote it in place.  The path diff catches the first even for an

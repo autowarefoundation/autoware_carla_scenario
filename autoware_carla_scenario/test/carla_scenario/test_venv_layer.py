@@ -10,8 +10,13 @@ inside a build, so the rules themselves are pinned here.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
+import shutil
 import subprocess
+import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -248,3 +253,292 @@ def test_relative_paths_ignore_an_exported_cdpath(tmp_path: Path) -> None:
     assert _layer_files(work / "exp" / "carla") == {
         "lib/python3.10/site-packages/mine.py"
     }
+
+
+def test_a_step_that_removes_a_captured_file_fails(venv: Path, tmp_path: Path) -> None:
+    """The layers only add files, so a removal would survive in the image (#3402).
+
+    An install that swaps a package for another version deletes the old
+    version's files; the earlier layer still carries them, and stacking would
+    leave both versions mixed together.
+    """
+    export = tmp_path / "export"
+
+    _install(venv, "pkg-1.0.dist-info/METADATA")
+    _install(venv, "pkg/only_in_old.py")
+    _run("capture", venv, export, "framework")
+    site = venv / "lib" / "python3.10" / "site-packages"
+    shutil.rmtree(site / "pkg-1.0.dist-info")
+    (site / "pkg" / "only_in_old.py").unlink()
+    _install(venv, "pkg-0.9.dist-info/METADATA")
+
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        _run("capture", venv, export, "scenario")
+
+    message = failed.value.stderr
+    assert "scenario: the step removed 2 path(s)" in message
+    assert "lib/python3.10/site-packages/pkg/only_in_old.py" in message
+    assert "lib/python3.10/site-packages/pkg-1.0.dist-info/METADATA" in message
+    assert "can only add files" in message
+
+
+def test_adding_and_replacing_files_still_captures(venv: Path, tmp_path: Path) -> None:
+    """The removal check must leave an ordinary install step alone.
+
+    uv replaces a file it rewrites (a new inode under the same name) rather
+    than deleting it, and that has to stay a rewrite, not a removal -- also on
+    a third capture, which compares against the second's listing.
+    """
+    export = tmp_path / "export"
+    site = "lib/python3.10/site-packages"
+
+    _install(venv, "shared.pth", "before")
+    _run("capture", venv, export, "client")
+    replacement = _install(venv, "shared.pth.tmp", "after")
+    os.replace(replacement, replacement.with_name("shared.pth"))
+    _install(venv, "numpy/__init__.py")
+    _run("capture", venv, export, "deps")
+    _install(venv, "my_scenario/__init__.py")
+    _run("capture", venv, export, "scenario")
+
+    assert _layer_files(export / "deps") == {
+        f"{site}/shared.pth",
+        f"{site}/numpy/__init__.py",
+    }
+    assert _layer_files(export / "scenario") == {f"{site}/my_scenario/__init__.py"}
+    stacked = tmp_path / "stacked"
+    _run("stack", export, stacked)
+    assert _contents(stacked) == _contents(venv)
+
+
+# --- the framework pin: the Dockerfile's own commands -------------------------
+
+_DOCKERFILE = _SCRIPT.parent / "Dockerfile"
+
+#: The framework's distribution name, as a pin names it.
+_FRAMEWORK = "autoware-carla-scenario"
+
+
+def _stage_runs(stage: str) -> list[str]:
+    """The shell commands of one Dockerfile stage, in order.
+
+    Continuation lines are joined and `RUN --mount=...` flags dropped, so each
+    entry is what the stage hands `/bin/sh -c`.
+    """
+    instructions: list[str] = []
+    pending = ""
+    for line in _DOCKERFILE.read_text(encoding="utf-8").splitlines():
+        if not pending and (not line.strip() or line.lstrip().startswith("#")):
+            continue
+        if line.endswith("\\"):
+            pending += line[:-1] + " "
+            continue
+        instructions.append(pending + line)
+        pending = ""
+    runs: list[str] = []
+    in_stage = False
+    for instruction in instructions:
+        keyword = instruction.split(maxsplit=1)[0].upper()
+        if keyword == "FROM":
+            in_stage = instruction.split()[-1] == stage
+        elif in_stage and keyword == "RUN":
+            command = instruction.split(maxsplit=1)[1].strip()
+            while command.startswith("--"):
+                command = command.split(maxsplit=1)[1]
+            runs.append(command)
+    assert runs, f"the Dockerfile has no {stage} stage"
+    return runs
+
+
+def _one_run(stage: str, marker: str) -> str:
+    (run,) = (run for run in _stage_runs(stage) if marker in run)
+    return run
+
+
+def _pins_run() -> str:
+    return _one_run("wheelhouse", "> /wheels/framework-pins.txt")
+
+
+def _fake_wheel(
+    directory: Path,
+    name: str,
+    version: str,
+    modules: list[str],
+    requires: tuple[str, ...] = (),
+) -> Path:
+    """A minimal pure-Python wheel that uv installs like a real one."""
+    dist = f"{name.replace('-', '_')}-{version}"
+    entries = {module: "" for module in modules}
+    entries[f"{dist}.dist-info/METADATA"] = (
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+        + "".join(f"Requires-Dist: {requirement}\n" for requirement in requires)
+    )
+    entries[f"{dist}.dist-info/WHEEL"] = (
+        "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
+        "Tag: py3-none-any\n"
+    )
+    record = []
+    for path, text in entries.items():
+        digest = hashlib.sha256(text.encode()).digest()
+        encoded = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+        record.append(f"{path},sha256={encoded},{len(text.encode())}")
+    record.append(f"{dist}.dist-info/RECORD,,")
+    entries[f"{dist}.dist-info/RECORD"] = "\n".join(record) + "\n"
+    directory.mkdir(parents=True, exist_ok=True)
+    wheel = directory / f"{dist}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for path, text in entries.items():
+            archive.writestr(path, text)
+    return wheel
+
+
+@pytest.mark.parametrize(
+    ("wheel", "pin"),
+    [
+        ("autoware_carla_scenario-31.10.8-py3-none-any.whl", f"{_FRAMEWORK}==31.10.8"),
+        ("Foo.Bar__baz-1.0+local.1-py3-none-any.whl", "foo-bar-baz==1.0+local.1"),
+        ("pkg-2.0rc1-1build-py3-none-any.whl", "pkg==2.0rc1"),
+    ],
+)
+def test_framework_wheels_become_exact_pins(
+    tmp_path: Path, wheel: str, pin: str
+) -> None:
+    """The wheelhouse stage pins each framework wheel by its file name."""
+    wheels = tmp_path / "wheels"
+    (wheels / "framework").mkdir(parents=True)
+    (wheels / "framework" / wheel).write_bytes(b"")
+    (wheels / "requirements.txt").write_text("numpy==2.2.6\n")
+
+    subprocess.run(
+        ["sh", "-c", _pins_run().replace("/wheels/", f"{wheels}/")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert (wheels / "framework-pins.txt").read_text() == f"{pin}\n"
+    assert (wheels / "constraints.txt").read_text() == f"numpy==2.2.6\n{pin}\n"
+
+
+def test_no_framework_wheel_fails_the_pins(tmp_path: Path) -> None:
+    """An empty glob must not turn into a pin on `*`."""
+    wheels = tmp_path / "wheels"
+    (wheels / "framework").mkdir(parents=True)
+    (wheels / "requirements.txt").write_text("")
+
+    result = subprocess.run(
+        ["sh", "-c", _pins_run().replace("/wheels/", f"{wheels}/")],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "no framework wheel" in result.stderr
+
+
+def test_framework_and_scenario_layers_install_against_the_pins() -> None:
+    """Layer 2 installs the lock alone; layers 3 and 4 are bound by the pins."""
+    deps = _one_run("venv", "/export deps")
+    assert "--requirement /wheels/requirements.txt" in deps
+    for layer in ("framework", "scenario"):
+        run = _one_run("venv", f"/export {layer}")
+        assert "--constraint /wheels/constraints.txt" in run, layer
+        assert "/wheels/requirements.txt" not in run, layer
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv runs the installs")
+@pytest.mark.parametrize(
+    "requirement",
+    [f"{_FRAMEWORK}==31.10.7", f"{_FRAMEWORK}==31.10.8", f"{_FRAMEWORK}>=31"],
+)
+def test_a_scenario_pinning_another_framework_fails_the_build(
+    tmp_path: Path, requirement: str
+) -> None:
+    """Layers 3 and 4, run as the Dockerfile runs them, against fake wheels (#3402).
+
+    The ref builds 31.10.8, and the index offers 31.10.7. A scenario package
+    that requires 31.10.7 used to have the framework swapped for the index's,
+    with both versions' files left in the stacked layers; it must fail the
+    install instead, and name the way out. One that agrees with the ref
+    installs without touching the framework.
+    """
+    wheels = tmp_path / "wheels"
+    _fake_wheel(
+        wheels / "framework",
+        _FRAMEWORK,
+        "31.10.8",
+        [
+            "autoware_carla_scenario/__init__.py",
+            "autoware_carla_scenario/only_in_new.py",
+        ],
+    )
+    index = tmp_path / "index"
+    _fake_wheel(
+        index,
+        _FRAMEWORK,
+        "31.10.7",
+        [
+            "autoware_carla_scenario/__init__.py",
+            "autoware_carla_scenario/only_in_old.py",
+        ],
+    )
+    _fake_wheel(
+        wheels / "scenario",
+        "my-scenario",
+        "0.1.0",
+        ["my_scenario/__init__.py"],
+        (requirement,),
+    )
+    (wheels / "requirements.txt").write_text("# the lock, workspace left out\n")
+    # The index stands in for PyPI, which the image's installs can reach.
+    config = tmp_path / "uv.toml"
+    config.write_text(
+        f'[[index]]\nname = "local"\nurl = "{index}"\nformat = "flat"\ndefault = true\n'
+    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
+    env.update(
+        UV_CONFIG_FILE=str(config),
+        UV_OFFLINE="1",
+        UV_PYTHON_DOWNLOADS="never",
+        UV_LINK_MODE="copy",
+        UV_CACHE_DIR=str(tmp_path / "cache"),
+    )
+    venv = tmp_path / "opt" / "venv"
+    export = tmp_path / "export"
+    subprocess.run(
+        ["uv", "venv", "--python", sys.executable, str(venv)],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+    def run(command: str) -> subprocess.CompletedProcess[str]:
+        command = (
+            command.replace("/usr/local/bin/venv-layer.sh", str(_SCRIPT))
+            .replace("/opt/venv", str(venv))
+            .replace(" /export ", f" {export} ")
+            .replace("/wheels/", f"{wheels}/")
+        )
+        return subprocess.run(
+            ["sh", "-c", command], capture_output=True, text=True, env=env
+        )
+
+    pins = run(_pins_run())
+    assert pins.returncode == 0, pins.stderr
+    framework = run(_one_run("venv", "/export framework"))
+    assert framework.returncode == 0, framework.stderr
+    scenario = run(_one_run("venv", "/export scenario"))
+
+    site = next((venv / "lib").glob("python3*/site-packages"))
+    assert sorted(path.name for path in site.glob("autoware_carla_scenario-*")) == [
+        "autoware_carla_scenario-31.10.8.dist-info"
+    ]
+    if requirement.endswith("31.10.7"):
+        assert scenario.returncode != 0
+        assert f"{_FRAMEWORK}==31.10.8" in scenario.stderr
+        assert "make its autoware-carla-scenario requirement match" in scenario.stderr
+        assert not (site / "my_scenario").exists()
+    else:
+        assert scenario.returncode == 0, scenario.stderr
+        assert (site / "my_scenario" / "__init__.py").is_file()
+        assert not (site / "autoware_carla_scenario" / "only_in_old.py").exists()
