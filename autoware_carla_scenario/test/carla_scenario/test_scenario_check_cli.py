@@ -474,3 +474,90 @@ def test_ctrl_c_prints_one_line_and_exits_130(
     assert code == 130
     assert captured.err == "scenario-check: interrupted\n"
     assert captured.out == ""
+
+
+# An interpolation in `controls:` that does not resolve used to raise out of
+# scenario-check, and no config was checked (#3458): it fails its config only,
+# as scenario-expand reports it, and the others are still checked.
+def test_controls_that_do_not_resolve_fail_their_config_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
+    from autoware_carla_scenario.typecheck.check import (  # noqa: PLC0415
+        TypeCheckResult,
+    )
+
+    checked: list[str] = []
+
+    def check(name: str, scenario: object) -> TypeCheckResult:
+        checked.append(name)
+        return TypeCheckResult(name, ok=True)
+
+    monkeypatch.setattr(cli, "ty_binary", _fake_ty)
+    monkeypatch.setattr(cli, "typecheck_registered", check)
+    # cut_in/left has an NPC lanelet, lane_change/left has none.
+    code = main(
+        [
+            "scenario=**/left",
+            "++controls.vehicle_ahead_relative_speed_kph.offset="
+            "${scenario.npc_lanelet_id}",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    for config in ("lane_change/left", "lane_change_fail/left"):
+        assert (
+            f"[FAILED] {config}: controls: "
+            "Interpolation key 'scenario.npc_lanelet_id' not found"
+        ) in captured.out
+    assert "[ok] cut_in/left" in captured.out
+    assert checked == ["cut_in"]
+    assert "2 of 3 scenario config(s) failed the static check" in captured.out
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_the_unresolved_offset_of_the_issue_fails_every_cut_in(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
+
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
+    code = main(
+        [
+            "scenario=cut_in/*",
+            "controls.vehicle_ahead_relative_speed_kph.offset=${ego.initial_speed_kph}",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    for config in ("cut_in/left", "cut_in/right"):
+        assert (
+            f"[FAILED] {config}: controls: "
+            "Interpolation key 'ego.initial_speed_kph' not found"
+        ) in captured.out
+    assert "2 of 2 scenario config(s) failed the static check" in captured.out
+    assert "Traceback" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        ("~scenario.name", "scenario.name: is not set"),
+        ("scenario.name=${nope}", "scenario.name: Interpolation key 'nope' not found"),
+    ],
+)
+def test_a_scenario_name_that_does_not_resolve_fails_its_config(
+    override: str,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
+
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
+    code = main(["scenario=lane_change/left", override])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert f"[FAILED] lane_change/left: {expected}" in captured.out
+    assert "1 of 1 scenario config(s) failed the static check" in captured.out
+    assert "Traceback" not in captured.out + captured.err

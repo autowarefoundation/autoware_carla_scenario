@@ -9,15 +9,18 @@
 Each ``scenario=`` config (a name or a glob, as ``scenario`` takes) is composed
 with the remaining overrides, exactly as the runner composes it, and checked
 the way the runner checks it before a run (docs/typecheck.md).  The exit
-status is 0 when every scenario passed, 1 when one failed (or its ``controls:`` are
-invalid, or the checker itself raised on it: ``[FAILED] <config>: checker
-error: ...``, with the traceback on stderr, and the other configs are still
-checked and reported), and 2 when ty is not installed, a config could not be
-checked (``[SKIPPED]`` says why) and none failed, or the command line does not
-compose: no config matches ``scenario=``, or an override names a key the
-config does not have (the message suggests the closest key; ``+key=value``
-adds a new one; each config of a glob that does not compose is reported,
-named).  ``HYDRA_FULL_ERROR=1`` shows the traceback of such an error.
+status is 0 when every scenario passed, 1 when one failed (or its
+``controls:`` are invalid or do not resolve: ``[FAILED] <config>: controls:
+...``; or its ``scenario.name`` is not set or does not resolve:
+``[FAILED] <config>: scenario.name: ...``; or the checker itself raised on
+it: ``[FAILED] <config>: checker error: ...``, with the traceback on stderr;
+the other configs are still checked and reported), and 2 when ty is not
+installed, a config could not be checked (``[SKIPPED]`` says why) and none
+failed, or the command line does not compose: no config matches
+``scenario=``, or an override names a key the config does not have (the
+message suggests the closest key; ``+key=value`` adds a new one; each config
+of a glob that does not compose is reported, named).  ``HYDRA_FULL_ERROR=1``
+shows the traceback of such an error.
 ``scenario='*'`` is every config, like ``scenario='*/*'`` or no ``scenario=``.
 A package author checks only theirs: ``scenario='my_package/*'``.
 
@@ -147,14 +150,27 @@ def _main(argv: list[str] | None) -> int:
     # The sweep reads `controls:` only when it expands; a wrong one is an
     # authoring error, reported here with its config path (#546).
     from omegaconf import OmegaConf  # noqa: PLC0415
+    from omegaconf.errors import OmegaConfBaseException  # noqa: PLC0415
 
     from ..odd.controls import validate_controls  # noqa: PLC0415
 
+    # A config whose controls or scenario name do not resolve (an
+    # interpolation to a key it does not have, a name removed with `~`) fails
+    # on its own, as scenario-expand reports it; the others are still checked
+    # (#3458).
+    config_errors = (OmegaConfBaseException, ValueError)
     control_errors: dict[str, int] = {}
     for config_name, cfg in zip(names, cfgs):
-        node = OmegaConf.select(cfg, "controls")
-        resolved = None if node is None else OmegaConf.to_container(node, resolve=True)
-        diagnostics = validate_controls(resolved, cfg)
+        try:
+            node = OmegaConf.select(cfg, "controls")
+            resolved = (
+                None if node is None else OmegaConf.to_container(node, resolve=True)
+            )
+            diagnostics = validate_controls(resolved, cfg)
+        except config_errors as exc:
+            print(f"[FAILED] {config_name}: controls: {exc}")  # noqa: T201
+            control_errors[config_name] = 1
+            continue
         for d in diagnostics:
             tag = "FAILED" if d.severity == "error" else "warning"
             print(f"[{tag}] {config_name}: {d.path}: {d.message}")  # noqa: T201
@@ -164,10 +180,22 @@ def _main(argv: list[str] | None) -> int:
 
     unknown: set[str] = set()
     custom: set[str] = set()
+    scenario_names: dict[str, str] = {}
+    name_errors: set[str] = set()
     for config_name, cfg in zip(names, cfgs):
         if config_name in control_errors:
             continue
-        scenario_name = str(cfg.scenario.name)
+        try:
+            selected = OmegaConf.select(cfg, "scenario.name", throw_on_missing=True)
+        except config_errors as exc:
+            print(f"[FAILED] {config_name}: scenario.name: {exc}")  # noqa: T201
+            name_errors.add(config_name)
+            continue
+        if selected is None:
+            print(f"[FAILED] {config_name}: scenario.name: is not set")  # noqa: T201
+            name_errors.add(config_name)
+            continue
+        scenario_name = scenario_names[config_name] = str(selected)
         if get_scenario_builder(scenario_name) is None:
             unknown.add(config_name)
         elif get_scenario_classes(scenario_name) is None:
@@ -175,7 +203,7 @@ def _main(argv: list[str] | None) -> int:
     to_check = [
         (n, c)
         for n, c in zip(names, cfgs)
-        if n not in control_errors and n not in unknown and n not in custom
+        if n in scenario_names and n not in unknown and n not in custom
     ]
     no_ty = False
     if to_check and ty_binary() is None:
@@ -183,29 +211,30 @@ def _main(argv: list[str] | None) -> int:
         no_ty = True
         to_check = []
 
-    def check(cfg: Any) -> Any:
+    def check(item: tuple[str, Any]) -> Any:
         # An exception is this config's failure, not the command's: it is
         # returned, so the pool does not re-raise it and drop every other
         # config's result (#2091).
+        config_name, cfg = item
         try:
             return typecheck_registered(
-                str(cfg.scenario.name), run._to_dict(cfg.scenario)
+                scenario_names[config_name], run._to_dict(cfg.scenario)
             )
         except Exception as exc:  # noqa: BLE001 - reported as a failed check
             return exc
 
     # Each check is a separate ty (and mypy) process: run a few side by side.
-    # A config whose controls are wrong is reported above, not checked.
+    # A config whose controls or name are wrong is reported above, not checked.
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        checked = list(pool.map(check, [c for _, c in to_check]))
+        checked = list(pool.map(check, to_check))
     results: dict[str, Any] = {n: r for (n, _), r in zip(to_check, checked)}
 
-    failed = len(control_errors)
+    failed = len(control_errors) + len(name_errors)
     skipped = 0
-    for config_name, cfg in zip(names, cfgs):
-        scenario_name = str(cfg.scenario.name)
-        if config_name in control_errors:
-            continue
+    for config_name in names:
+        if config_name not in scenario_names:
+            continue  # its controls or its name failed, said above
+        scenario_name = scenario_names[config_name]
         if config_name in unknown:
             known = sorted(get_scenario_registry())
             hint = suggest(scenario_name, known)

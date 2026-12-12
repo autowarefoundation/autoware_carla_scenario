@@ -43,9 +43,13 @@ seconds the first time.
 The exit status is:
 
 - **0** when every config passed;
-- **1** when one failed: the type check, its `controls:` (#546), or its
-  `scenario.name`, which no scenario is registered under (both are found
-  before ty is looked for);
+- **1** when one failed: the type check, its `controls:` (#546; invalid, or
+  an interpolation in them that does not resolve:
+  `[FAILED] <config>: controls: <message>`, as `scenario-expand` reports
+  it), or its `scenario.name`, which no scenario is registered under, is not
+  set or does not resolve (`[FAILED] <config>: scenario.name: <message>`;
+  all of these are found before ty is looked for, and fail that config only:
+  the other configs are still checked, #3458);
 - **2** when it could not check: ty is not installed, no config matches
   `scenario=` (the message lists the configs), `scenario=` is given more
   than once with different values (only one would be checked: name them
