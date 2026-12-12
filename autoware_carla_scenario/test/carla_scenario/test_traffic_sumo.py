@@ -648,6 +648,169 @@ def test_a_vehicle_not_held_takes_its_speed_into_the_queue_model() -> None:
     assert backend._meso_held == {}
 
 
+class _DrawnVehicles(_HeldVehicles):
+    """:class:`_HeldVehicles` for any vehicle, keeping what each was given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.present = set()
+        self.given: dict[str, dict[str, float]] = {}
+
+    def getMaxSpeed(self, sumo_id: str) -> float:
+        return self.max_speed.get(sumo_id, 20.0)
+
+    def _give(self, sumo_id: str, name: str, value: float) -> None:
+        self.given.setdefault(sumo_id, {})[name] = value
+
+    def setSpeedFactor(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "speed_factor", value)
+
+    def setMinGap(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "min_gap_m", value)
+
+    def setAccel(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "accel", value)
+
+    def setParameter(self, sumo_id: str, key: str, value: str) -> None:
+        pass
+
+
+class _LeavingQueueModel(_QueueModel):
+    """:class:`_QueueModel` that answers what it took out, as SUMO's does."""
+
+    def remove(self, sumo_id: str) -> Any:
+        return self.max_speed.pop(sumo_id, None)
+
+    def close(self) -> None:
+        pass
+
+
+def _drawing_backend(
+    **fields: Any,
+) -> tuple[Any, _DrawnVehicles, _QueueModel, list[str]]:
+    """A running SUMO backend over the fakes that draws *fields* from the
+    run's parameter stream as :meth:`prepare` seeds it (seed 7); the list is
+    what departs in the next step."""
+    import random
+
+    from autoware_carla_scenario.seed import SUMO_PARAMETERS_STREAM, derived_seed
+    from autoware_carla_scenario.traffic.parameters import VehicleParameters
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    vehicles = _DrawnVehicles()
+    departing: list[str] = []
+    backend._traci = SimpleNamespace(
+        vehicle=vehicles,
+        route=SimpleNamespace(add=lambda route_id, edges: None),
+        simulation=SimpleNamespace(
+            getArrivedIDList=lambda: [], getDepartedIDList=lambda: list(departing)
+        ),
+    )
+    meso = _LeavingQueueModel()
+    backend._meso = meso  # type: ignore[assignment]
+    backend._running = True
+    backend._draws = random.Random(derived_seed(7, SUMO_PARAMETERS_STREAM))
+    backend.set_vehicle_parameters(VehicleParameters(**fields))
+    return backend, vehicles, meso, departing
+
+
+def _depart(
+    backend: Any, vehicles: _DrawnVehicles, departing: list[str], *ids: str
+) -> None:
+    """Have *ids* depart in a SUMO step, as :meth:`_step_sumo` handles one."""
+    departing[:] = ids
+    vehicles.present.update(ids)
+    backend._departed = None
+    backend._forget_arrived()
+    backend._apply_parameters()
+    departing.clear()
+
+
+def _gap_and_factor(vehicles: _DrawnVehicles, sumo_id: str) -> tuple[float, float]:
+    given = vehicles.given[sumo_id]
+    return round(given["min_gap_m"], 3), round(given["speed_factor"], 3)
+
+
+@pytest.mark.parametrize("round_trip", [False, True])
+def test_a_vehicle_keeps_its_draws_across_a_mesoscopic_round_trip(
+    round_trip: bool,
+) -> None:
+    """Back from the queue model, a vehicle is re-added, so it departs
+    again: it is given the draws it had, drawing nothing new, and the vehicle
+    after it draws what it would have had it never left (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1), min_gap_m=Spread(2.5, 1.0)
+    )
+    _depart(backend, vehicles, departing, "bg1")
+    assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+    if round_trip:
+        assert backend._to_mesoscopic("bg1", 0.0)
+        vehicles.given.pop("bg1")
+        assert backend._to_microscopic(None, "bg1", 1.0)
+        _depart(backend, vehicles, departing, "bg1")
+        assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+        assert backend._meso_draws == {}
+    _depart(backend, vehicles, departing, "bg2")
+    assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+    assert _gap_and_factor(vehicles, "bg2") == (0.924, 0.922)
+
+
+@pytest.mark.parametrize("held", [None, "bg2"])
+def test_a_run_wide_override_draws_for_a_vehicle_in_the_queue_model_in_its_turn(
+    held: str | None,
+) -> None:
+    """A run-wide override given while a vehicle is in the queue model draws
+    for it too, in its turn among SUMO's: it comes back with the new draw,
+    and the vehicles after it draw what they would have had it never left
+    (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1), min_gap_m=Spread(2.5, 1.0)
+    )
+    _depart(backend, vehicles, departing, "bg1", "bg2", "bg3")
+    if held is not None:
+        assert backend._to_mesoscopic(held, 0.0)
+    backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6, 0.5)))
+    if held is not None:
+        assert backend._to_microscopic(None, held, 1.0)
+        _depart(backend, vehicles, departing, held)
+    given = {
+        i: {k: round(v, 3) for k, v in vehicles.given[i].items()}
+        for i in vehicles.given
+    }
+    assert given == {
+        "bg1": {"speed_factor": 1.051, "min_gap_m": 0.649, "accel": 1.503},
+        "bg2": {"speed_factor": 0.922, "min_gap_m": 0.924, "accel": 2.62},
+        "bg3": {"speed_factor": 1.093, "min_gap_m": 2.746, "accel": 2.561},
+    }
+
+
+def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:
+    """One that leaves the run while the queue model holds it, or before it
+    departs again, takes the draws kept for it along, as does closing."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "bg1", "bg2", "bg3")
+    backend._background.update({"bg1", "bg2"})
+    for sumo_id in ("bg1", "bg2", "bg3"):
+        assert backend._to_mesoscopic(sumo_id, 0.0)
+    assert set(backend._meso_draws) == {"bg1", "bg2", "bg3"}
+    assert backend._vehicle_draws == {}
+    backend.remove_background(None, "bg1")  # held in the queue model
+    assert backend._to_microscopic(None, "bg2", 1.0)
+    backend.remove_background(None, "bg2")  # put back, not departed yet
+    assert set(backend._meso_draws) == {"bg3"}
+    backend.close()
+    assert backend._meso_draws == {} and backend._vehicle_draws == {}
+
+
 class _Roads:
     """MesoRoads, as far as placing a mesoscopic vehicle uses it: every
     place at (110, -5.25), facing east, *z* m up."""
