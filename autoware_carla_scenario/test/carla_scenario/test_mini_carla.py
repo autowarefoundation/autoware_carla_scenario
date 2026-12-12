@@ -2,10 +2,11 @@
 
 The pins of typesafe-carla and mini-carla agree (they are released together
 and tested against each other only), mini-carla is a core dependency (rosdep
-installs the framework with no extras) and its extra still resolves, the backend setting is read and checked,
-the queue serves the map's OpenDRIVE to mini-carla rather than installing it
-into CARLA, the CLI starts itself again with the ue58-dev client, and a
-mini-carla the server manager launches loads the served map.
+installs the framework with no extras) and its extra still resolves, the
+backend setting is read and checked, the queue serves the map's OpenDRIVE to
+mini-carla rather than installing it into CARLA, the CLI starts itself again
+with the ue58-dev client, and a mini-carla the server manager launches loads
+the served map.
 """
 
 from __future__ import annotations

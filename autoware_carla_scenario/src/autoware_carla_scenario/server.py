@@ -61,8 +61,8 @@ def check_backend(backend: str) -> None:
 def mini_carla_executable() -> Optional[Path]:
     """The mini-carla executable: ``MINI_CARLA_BIN``, else the one installed
     beside this interpreter (the ``mini-carla`` wheel, a dependency of the
-    framework, puts it in the environment's ``bin``), else the one on ``PATH``; ``None`` when there is
-    none."""
+    framework, puts it in the environment's ``bin``), else the one on
+    ``PATH``; ``None`` when there is none."""
     configured = os.environ.get(MINI_CARLA_BIN_ENV, "")
     if configured:
         return Path(configured)
