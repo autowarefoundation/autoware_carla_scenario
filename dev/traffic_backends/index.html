@@ -5013,6 +5013,28 @@ ones). The start log names them; a junction whose program cannot be read is
 named in a warning, and those links then hold the state they had. A network
 given as <code>net_path</code> has no traces, and its links are matched geometrically
 instead: a light's stop waypoints to the SUMO lane there.</p>
+<p>Either way a light is first matched to every link leaving the lane it stands
+at. Where a map puts its lights on a junction's connecting roads, one per
+movement -- as the Nishishinjuku map does -- that lane's links are those of
+every movement from it, so a light then keeps only the links of its own: its
+movement is followed through the junction to where it leaves it, and the links
+into the SUMO edge there are kept (all of them when none is within 5 m, or
+when the way through the junction forks or cannot be followed). A light
+standing before its junction governs the whole lane and keeps every link. A
+link no light keeps -- a movement the map does not signal, from a lane it
+does -- runs on SUMO's own program, as any link no light switches.</p>
+<p>A link several lights still claim -- movements SUMO does not tell apart, such
+as two connecting roads onto one road from what is one lane in SUMO -- follows
+the light whose movement leaves the junction nearest the link's outgoing lane:
+such lights are rarely green together, so following all of them would hold the
+link red. The lights that switch a link together are the heads of that one
+movement, and, where no claiming light's movement is known, all of them; they
+set it to the most restrictive state they show (<code>Red</code>, then <code>Yellow</code>, <code>Off</code>,
+<code>Green</code>; <code>Unknown</code> only alone), with a warning naming the link and the lights
+the first time they disagree. Under <code>sumo</code>, every light that claims a link
+shows its state, a light with several links the state of the last one in link
+order with a regular state. The start log counts the links claimed by several
+lights.</p>
 <p>On Town10HD_Opt all 15 lights match, 56 links between them; SUMO's only other
 signal links are on emergency-only shoulder lanes.</p>
 <p><strong>Far traffic</strong> (<code>mesoscopic</code>, off by default) leaves SUMO for a mesoscopic
@@ -5288,7 +5310,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 19:43:18 UTC"><span class="timeago" datetime="2026-12-12T19:43:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 19:43:18 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 20:27:24 UTC"><span class="timeago" datetime="2026-12-12T20:27:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 20:27:24 UTC">2026-12-12</span>
   </span>
 
     
