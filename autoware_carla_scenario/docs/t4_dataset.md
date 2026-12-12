@@ -50,7 +50,13 @@ Where the data comes from:
   dataset would have no point cloud (#2208).
 - **Any other ego** (Autoware, the autopilot, ROS 2) gets the same sensors put
   on it by the recorder, at the same rate; the recorder's writer encodes their
-  frames.
+  frames. A tick waits (up to a second) for each sensor's data due on it, as
+  CARLA delivers it on a thread of its own. Without a LiDAR, every key tick
+  of the first camera's that came is written, oldest first -- an image that
+  arrives late, with the next one, too -- once every camera's image of that
+  tick is in, or when the next key tick is due (with those that came); the
+  images still pending when the run ends are written before the dataset is
+  finished (#3461).
 
 The dataset is written by `autoware-carla-scenario-t4`, a Rust writer with a
 PyO3 binding ([autoware_carla_scenario_t4](https://github.com/hakuturu583/autoware_carla_scenario_t4)), installed
