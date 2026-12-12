@@ -398,7 +398,9 @@ class RoutingAction(TrajectoryRun):
             limit there, or *speed* if lower).  With it, a road user
             replayed from a recording waits where it was last seen going.
             A route to a goal is then followed to its end, as a timed one is:
-            the run goes on until the vehicle arrives.
+            the run goes on until the vehicle arrives.  For an externally
+            driven ego nothing is held: its stack stops it, and the run only
+            watches for its arrival.
         initial_speed: ``follow``/``position``, with *acceleration*: the
             speed (m/s) the run's pace ramps from; ``None`` (default) takes
             the speed the entity has when the run starts.
@@ -451,6 +453,7 @@ class RoutingAction(TrajectoryRun):
     _route_start: Optional[Lanelet2Pose]
     _route_held: bool
     _until_given: bool
+    _external: bool
 
     def __init__(
         self,
@@ -618,6 +621,7 @@ class RoutingAction(TrajectoryRun):
         self._start_pose = None
         self._warned_off = False
         self._route_start = None
+        self._external = False
 
     def reset(self) -> None:
         """Forget the earlier runs' routes (:meth:`TrajectoryRun.reset`)."""
@@ -649,6 +653,7 @@ class RoutingAction(TrajectoryRun):
         self._sent = -1.0
         self._warned_off = False
         self._route_start = None
+        self._external = False
 
     def tick(self, world: "carla.World", elapsed: float) -> None:
         """Step the run (:meth:`TrajectoryRun.tick`); a pedestrian's walk that
@@ -936,8 +941,13 @@ class RoutingAction(TrajectoryRun):
             if actor is not None:
                 moving: "carla.Actor" = actor
                 self._pace_vehicle(world, entity, moving)
+            elif self._external and self._stepping:
+                # An external stack's ego with no actor left is gone for good
+                # (none waits out of the world): nothing left to watch.
+                self._vehicle_gone()
             return
         external = hasattr(entity, "use_autopilot") and entity.use_autopilot is False
+        self._external = external
         if not self._begin_route(world, actor):
             return
         stops = self._stops(False)
@@ -976,17 +986,23 @@ class RoutingAction(TrajectoryRun):
                     self.label,
                     str(self._entity_name),
                 )
-            self._finished = True
-            return
         start = self._start_pose
         # A route written out is followed to its end, timed or not: what
         # ends the run (and so what a despawn after it waits for) is arrival.
         # So is one to stop at its goal, which is told no speed on arrival.
+        # An external stack's ego is watched to the same end, unpaced: its
+        # stack takes no speed and stops at its goal itself.
         follows = self._timed() or self._goal is None or self._stop_at_goal
         if actor is not None and start is not None and stops and follows:
             vehicle: "carla.Actor" = actor
             here: CarlaWorldPose = start
             self._plan_vehicle_pacing(here, stops, vehicle)
+        if external:
+            # Its route is its stack's: watched, if planned, but none to end
+            # (_end_route).
+            self._stepping = self._pacer is not None
+            self._finished = not self._stepping
+            return
         if self._pacer is None and self._given_speed is not None:
             cruise: float = self._given_speed
             entity.set_desired_speed(world, cruise * 3.6)
@@ -1040,6 +1056,15 @@ class RoutingAction(TrajectoryRun):
         try:
             poses = route_poses(route, mm.lanelet_map, mm.routing_graph, _PACE_STEP_M)
         except RouteError as error:
+            if self._external:
+                logger.warning(
+                    "%s: '%s' cannot be watched along its route until it "
+                    "arrives, so its run ends now: %s",
+                    self.label,
+                    str(self._entity_name),
+                    error,
+                )
+                return
             unstopped = ""
             if self._stop_at_goal:
                 unstopped = ", nor stopped at its goal"
@@ -1077,13 +1102,7 @@ class RoutingAction(TrajectoryRun):
         except RuntimeError:
             # Gone from the world (a traffic backend removed it): nothing
             # left to pace.
-            logger.warning(
-                "%s: '%s' is gone; its route ends here",
-                self.label,
-                str(self._entity_name),
-            )
-            self._finished = True
-            self._stepping = False
+            self._vehicle_gone()
             return
         self._here = planned.project(location.x, location.y, near=self._here)
         paced.observe(self._here, self._elapsed)
@@ -1099,6 +1118,18 @@ class RoutingAction(TrajectoryRun):
                 self._here,
                 planned.length,
             )
+        if self._external:
+            # Its stack's to drive, at its own speed: only its arrival is
+            # watched for.
+            if self._here >= planned.length - ARRIVAL_TOLERANCE_M:
+                logger.info(
+                    "%s: '%s' reached the end of its route",
+                    self.label,
+                    str(self._entity_name),
+                )
+                self._finished = True
+                self._stepping = False
+            return
         limit = _speed_limit(actor)
         cruise = limit
         if self._given_speed is not None:
@@ -1145,6 +1176,17 @@ class RoutingAction(TrajectoryRun):
         ):
             entity.set_desired_speed(world, speed * 3.6)
             self._sent = speed
+
+    def _vehicle_gone(self) -> None:
+        """End the ``driver`` run, whose vehicle is gone from the world:
+        there is nothing left to watch or pace."""
+        logger.warning(
+            "%s: '%s' is gone; its route ends here",
+            self.label,
+            str(self._entity_name),
+        )
+        self._finished = True
+        self._stepping = False
 
     def _finish_distance(self, planned: ResolvedTrajectory) -> float:
         """:func:`_finish_from` for *planned*, worked out once."""
