@@ -9,6 +9,7 @@ CARLA reports, to the Lanelet2 lanelet and regulatory element a policy reads.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import sys
 import xml.etree.ElementTree as ElementTree
@@ -38,6 +39,7 @@ roadgen = pytest.importorskip("roadgen")
 
 from autoware_carla_scenario.driver.hdmap_export import (  # noqa: E402
     MANIFEST_FILE,
+    READ_FILE,
     export_map,
     map_id_for,
 )
@@ -895,3 +897,64 @@ def test_without_roadgen_a_set_another_roadgen_converted_is_reused(
 
     assert export_map(opendrive, "Town", tmp_path) == map_id
     assert (tmp_path / map_id / MANIFEST_FILE).stat().st_mtime_ns == written
+
+
+def test_a_set_another_sanitizer_read_is_converted_again(
+    opendrive: str, local_osm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3375: the id digests the raw OpenDRIVE, but roadgen reads what the
+    framework's sanitizer makes of it. A changed sanitizer converts the set's
+    converted formats again, under the same id; the given file is kept."""
+    from autoware_carla_scenario.driver import hdmap_export  # noqa: PLC0415
+
+    maps = tmp_path / "maps"
+    map_id = export_map(
+        opendrive, "Town", maps, formats=("opendrive",), lanelet2_path=local_osm
+    )
+    directory = maps / map_id
+    assert _manifest(directory)["sanitized_sha256"] == (
+        hashlib.sha256(sanitize_opendrive(opendrive).encode()).hexdigest()
+    )
+
+    def changed(text: str) -> str:  # a new release's sanitizer
+        return sanitize_opendrive(text) + "\n<!-- sanitizer v2 -->\n"
+
+    monkeypatch.setattr(hdmap_export, "sanitize_opendrive", changed)
+
+    assert (
+        export_map(
+            opendrive, "Town", maps, formats=("opendrive",), lanelet2_path=local_osm
+        )
+        == map_id
+    ), "the id is unchanged"
+
+    manifest = _manifest(directory)
+    assert "sanitizer v2" in (directory / READ_FILE).read_text()
+    assert manifest["sanitized_sha256"] == (
+        hashlib.sha256(changed(opendrive).encode()).hexdigest()
+    )
+    assert set(manifest["formats"]) == {"opendrive", "lanelet2"}
+    assert manifest["formats"]["lanelet2"]["provided"] is True
+    assert (directory / "lanelet2_map.osm").read_text() == _LOCAL_OSM
+    assert [p.name for p in maps.iterdir()] == [map_id], "left scratch behind"
+
+
+def test_a_set_recording_no_sanitized_digest_is_converted_again_once(
+    opendrive: str, tmp_path: Path
+) -> None:
+    """A set an older version wrote records no ``sanitized_sha256``: converted
+    again once, as one recording no ``roadgen_version``, then reused."""
+    map_id = export_map(opendrive, "Town", tmp_path)
+    directory = tmp_path / map_id
+    manifest = _manifest(directory)
+    del manifest["sanitized_sha256"]
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest, indent=1))
+    aged = (directory / MANIFEST_FILE).stat().st_mtime_ns
+
+    assert export_map(opendrive, "Town", tmp_path) == map_id
+    assert _manifest(directory)["sanitized_sha256"]
+    converted = (directory / MANIFEST_FILE).stat().st_mtime_ns
+    assert converted != aged
+
+    assert export_map(opendrive, "Town", tmp_path) == map_id
+    assert (directory / MANIFEST_FILE).stat().st_mtime_ns == converted
