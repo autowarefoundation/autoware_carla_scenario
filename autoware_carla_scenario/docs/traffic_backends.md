@@ -1848,6 +1848,24 @@ named in a warning, and those links then hold the state they had. A network
 given as `net_path` has no traces, and its links are matched geometrically
 instead: a light's stop waypoints to the SUMO lane there.
 
+Either way a light is first matched to every link leaving the lane it stands
+at. Where a map puts its lights on a junction's connecting roads, one per
+movement -- as the Nishishinjuku map does -- that lane's links are those of
+every movement from it, so a light then keeps only the links of its own: its
+movement is followed through the junction to where it leaves it, and the links
+into the SUMO edge there are kept (all of them when none is within 5 m). A
+light standing before its junction governs the whole lane and keeps every
+link. A link several lights still claim -- movements SUMO does not tell apart,
+such as two connecting roads onto one road from what is one lane in SUMO --
+follows the light whose movement leaves the junction nearest the link's
+outgoing lane, and the other heads of that movement: such lights are rarely
+green together, so following all of them would hold the link red. Only lights
+none of whose movements is known switch a link together, in the most
+restrictive state they show (`Red`, then `Yellow`, `Off`, `Green`; `Unknown`
+only alone), with a warning naming the link and the lights the first time they
+disagree. Under `sumo`, every light that claims a link shows its state. The
+start log counts the links claimed by several lights.
+
 On Town10HD_Opt all 15 lights match, 56 links between them; SUMO's only other
 signal links are on emergency-only shoulder lanes.
 
