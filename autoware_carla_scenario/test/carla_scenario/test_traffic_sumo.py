@@ -2480,10 +2480,10 @@ def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
     assert [e.getID() for e in road.getOutgoing()] == ["9.fwd"]
     # Its roads both of whose ends meet one junction: a long one split in
     # two, a short one the junction's shape covers folded into it.
-    assert [e.getID() for e in net.getEdge("241.fwd").getOutgoing()] == ["241.fwd#2"]
-    assert net.getEdge("241.fwd#2").getToNode().getID() == "j_1025"
+    assert [e.getID() for e in net.getEdge("242.fwd").getOutgoing()] == ["242.fwd#2"]
+    assert net.getEdge("242.fwd#2").getToNode().getID() == "j_1025"
     assert not net.hasEdge("133.fwd")
-    assert "247.fwd" in [e.getID() for e in net.getEdge("245.fwd").getOutgoing()]
+    assert "248.fwd" in [e.getID() for e in net.getEdge("246.fwd").getOutgoing()]
 
 
 @pytest.mark.slow
@@ -2522,7 +2522,7 @@ def test_each_nishishinjuku_link_follows_the_light_of_its_own_movement(
         )
 
     # Junction 1010: from road 85 onto road 66 (light 58) and 67 (210);
-    # junction 1029: from road 256 onto 249 (265) and 248 (266, 268 a lane on).
+    # junction 1029: from road 257 onto 250 (265) and 249 (266, 268 a lane on).
     stop_1010, stop_1029 = (-122.88, -227.76), (252.37, -347.01)
     lights = {
         "58": light("58", stop_1010, (-132.27, -278.88)),
