@@ -3075,6 +3075,57 @@ def test_background_vehicles_are_sumo_traffic_mirrored_into_carla(
 
 
 @needs_sumo
+def test_a_background_vehicle_taken_over_is_removed_with_its_mirror(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sink or a construction zone removing a background vehicle an
+    adversity has taken over takes its mirror off the road too, as the
+    TrafficManager backend does: no actor left standing with nothing in SUMO,
+    nor pushed into SUMO under an id it no longer has (#3417)."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    pushed: list[str] = []
+    put_at_car = backend._put_at_car
+
+    def spy(sumo_id: str, actor: Any, speed: bool = True) -> bool:
+        pushed.append(sumo_id)
+        return put_at_car(sumo_id, actor, speed)
+
+    monkeypatch.setattr(backend, "_put_at_car", spy)
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(5):
+            backend.tick(world, i * 0.05)
+        mirror = backend._ambient[handle]
+        backend.release_actor(world, mirror)
+        assert backend._external[handle] is mirror
+
+        backend.remove_background(world, handle)
+        pushed.clear()
+        for i in range(5):
+            backend.tick(world, (5 + i) * 0.05)
+        assert handle not in tc.vehicle.getIDList()
+        assert handle not in backend.background_vehicles(world)
+        assert mirror.destroyed
+        assert handle not in pushed
+        assert handle not in backend._external
+        assert handle not in backend._handed_ambient
+        assert handle not in backend._ambient
+        assert handle not in backend._released_overrides
+        assert mirror.id not in backend._physics
+        assert mirror.id not in backend._constant_speed
+        assert mirror.id not in backend._box_offsets
+        # Handed back afterwards: nothing left to take back, nor to destroy.
+        backend.resume_actor(world, mirror)
+        assert handle not in backend._ambient
+    finally:
+        backend.close()
+
+
+@needs_sumo
 def test_a_background_vehicle_has_the_length_its_bumper_was_put_ahead_by(
     crossroads: Path, tmp_path: Path
 ) -> None:
