@@ -1064,7 +1064,8 @@ class _LaneFrame:
                 self.children[next_id] = []
                 queue.append(next_id)
         # Back along the lane, so a point just behind the ego's lanelet has an
-        # s too (one way back, as the ego came).
+        # s too: one way back, along the lanelet that leads in (one that is no
+        # left or right turn first, then the straightest).
         back = ego_lanelet
         behind = 0.0
         while behind < _REACH_MARGIN_M:

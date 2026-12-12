@@ -473,6 +473,30 @@ class TestBackAlongTheLaneThatLeadsIn:
         found = features.straightest_previous(lanelet_map.laneletLayer[lanelet_id])
         assert found is not None and int(found.id) == behind
 
+    def test_a_path_s_reach_before_runs_back_along_the_road_not_a_turn(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """Back from junction lanelet 3002031 the road runs 3002159, 3002157,
+        3002155; 3002155 is entered by 3002202 (a right turn of a junction)
+        and by 3002210, the road straight behind it, which the walk takes on
+        through 3002211, 3002209, 3002203 and 193 to the junction before.
+        Through the turn it stopped at 241.4 m."""
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        lanelet_map, graph = nishishinjuku
+        features = MapFeatures(lanelet_map, graph)
+        layer = lanelet_map.laneletLayer
+        assert {int(p.id) for p in graph.previous(layer[3002155])} == {
+            3002202,
+            3002210,
+        }
+        assert str(layer[3002202].attributes["turn_direction"]) == "right"
+        assert features.is_junction(layer[3002202])
+        assert not features.is_junction(layer[3002210])
+        before, after = features.path_reach(layer[3002031])
+        assert before == pytest.approx(320.6, abs=0.1)
+        assert after == pytest.approx(126.1, abs=0.1)
+
     def test_a_negative_ds_goes_back_through_the_straight_lanelet(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:
