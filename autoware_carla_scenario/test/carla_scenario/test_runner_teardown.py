@@ -458,7 +458,7 @@ def test_the_log_ends_with_the_verdict_the_metrics_returned(tmp_path: Path) -> N
     trajectory = MagicMock()
     trajectory.active = True
     judged = MagicMock(
-        side_effect=lambda scenario, recorder, world, result, *_: type(result)(
+        side_effect=lambda scenario, recorder, world, result, *_, **__: type(result)(
             passed=False, message="metric NG", elapsed_seconds=0.1
         )
     )

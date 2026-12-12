@@ -508,11 +508,14 @@ def _judge_metrics(
     result: ScenarioResult,
     scenario_name: str,
     trajectory: Optional[Any] = None,
+    *,
+    ended_by_condition: bool,
 ) -> ScenarioResult:
     """Judge the run's MetricConditions on the metrics of the frames it
     recorded, computed now, on the run's map (still loaded); the run's result,
-    failed by the first that fails when it fails earlier than the run ended
-    (:func:`_merge_metric_verdicts`).
+    failed by the first that fails when it fails earlier than the run ended,
+    or on the run's last tick unless a pass or fail condition ended the run
+    then (*ended_by_condition*; :func:`_merge_metric_verdicts`).
 
     The metrics, and each condition's NG frames, go into the run's
     *trajectory* log (its :class:`TrajectoryRecorder`), for its Rerun
@@ -583,7 +586,14 @@ def _judge_metrics(
             scenario, world, result.elapsed_seconds, scenario_name
         )
         skipped_labels = {_status_label("fail", i, c) for i, c in skipped}
-        return _merge_metric_verdicts(scenario, result, skipped_labels, None, statuses)
+        return _merge_metric_verdicts(
+            scenario,
+            result,
+            skipped_labels,
+            None,
+            statuses,
+            ended_by_condition=ended_by_condition,
+        )
     keys = [c.metric for _, c in judged]
     logger.info(
         "[%s] Computing %d metric(s) over %d recorded frames: %s",
@@ -634,7 +644,14 @@ def _judge_metrics(
         scenario, world, result.elapsed_seconds, scenario_name
     )
     judged_labels = {_status_label("fail", i, c) for i, c in judged + skipped}
-    return _merge_metric_verdicts(scenario, result, judged_labels, first, statuses)
+    return _merge_metric_verdicts(
+        scenario,
+        result,
+        judged_labels,
+        first,
+        statuses,
+        ended_by_condition=ended_by_condition,
+    )
 
 
 def _merge_metric_verdicts(
@@ -643,25 +660,37 @@ def _merge_metric_verdicts(
     judged_labels: set[str],
     first: Optional[tuple[int, BaseCondition, ScenarioResult]],
     statuses: list[ConditionStatus],
+    *,
+    ended_by_condition: bool,
 ) -> ScenarioResult:
     """The run's *result* once its MetricConditions are judged
     (:func:`_judge_metrics`): failed by *first*, the earliest failing one
     (its index, the condition and its verdict; ``None`` when none failed),
-    when it fails earlier than the run ended -- passed or failed; otherwise
-    the run's own result, its statuses of the conditions *judged_labels*
-    names now from *statuses*, and those that held added to its failure's
-    other conditions, in the order they were registered.
+    when it fails earlier than the run ended -- passed or failed -- or on
+    the tick it ended, unless a pass or fail condition ended it then
+    (*ended_by_condition*); otherwise the run's own result, its statuses of
+    the conditions *judged_labels* names now from *statuses*, and those that
+    held added to its failure's other conditions, in the order they were
+    registered.
 
-    On the tick the run ended the run's own outcome stands, as it does for
-    the live conditions, which check pass before fail (docs/tutorial.md): a
-    metric NG on the tick a pass condition held leaves the run passed, and
-    one on the tick a live fail condition held leaves that its failure
-    (#2590).  "Earlier" is by over ``1e-9`` s, the runner's tick tolerance
-    (ElapsedTimeCondition, MetricCondition): a frame's time is the tick's
-    ``elapsed``, a verdict's past ``max_ng_seconds`` a sum from it."""
+    When a pass or fail condition (a timeout among them: the runner's
+    default timeout is a fail condition) ended the run, the run's own
+    outcome stands on that tick, as it does for the live conditions, which
+    check pass before fail (docs/tutorial.md): a metric NG on the tick a
+    pass condition held leaves the run passed, and one on the tick a live
+    fail condition held leaves that its failure (#2590).  When none did --
+    the scenario's ``is_done()`` or the ego's termination ended the run --
+    every live fail condition was checked on that tick and none held, and
+    one that had would have decided the run: a metric NG on it fails the run
+    as that live fail condition would have (#3440).  "Earlier" is by over
+    ``1e-9`` s, the runner's tick tolerance (ElapsedTimeCondition,
+    MetricCondition), and "on the tick" within it: a frame's time is the
+    tick's ``elapsed``, a verdict's past ``max_ng_seconds`` a sum from it."""
     if first is not None:
         earliest: tuple[int, BaseCondition, ScenarioResult] = first
-        if earliest[2].elapsed_seconds < result.elapsed_seconds - 1e-9:
+        # A tie keeps the run's outcome only when a condition decided it.
+        tie = -1e-9 if ended_by_condition else 1e-9
+        if earliest[2].elapsed_seconds < result.elapsed_seconds + tie:
             i, condition, verdict = earliest
             return ScenarioResult(
                 passed=False,
@@ -2054,6 +2083,11 @@ class ScenarioRunner:
         )
         tick_count = 0
         result: Optional[ScenarioResult] = None
+        # Whether a pass or fail condition (a timeout among them) ended the
+        # run on its last tick, which keeps that tick from a metric NG
+        # (_merge_metric_verdicts); is_done() and an ego's termination do
+        # not (#3440).
+        ended_by_condition = False
         coverage: Optional[CoverageCollector] = None
         t4_recording: Optional[T4Recording] = None
         npc_events: Optional["NpcCollisionMonitor"] = None
@@ -2529,6 +2563,7 @@ class ScenarioRunner:
                                     scenario, world, elapsed, scenario_name
                                 ),
                             )
+                            ended_by_condition = True
                             break
                         if tick_count % _CONDITION_LOG_INTERVAL == 0:
                             logger.info(
@@ -2580,6 +2615,7 @@ class ScenarioRunner:
                                     statuses,
                                 ),
                             )
+                            ended_by_condition = True
                             break
 
                     if result is not None:
@@ -2628,6 +2664,7 @@ class ScenarioRunner:
                     result,
                     scenario_name,
                     trajectory,
+                    ended_by_condition=ended_by_condition,
                 )
 
                 # Sampled before teardown, while the ego still exists.

@@ -985,13 +985,20 @@ composes: `PersistentCondition`, `NotCondition`, `AndCondition`,
 `OrCondition` and `StickyCondition` refuse one (`max_ng_seconds` is how long
 it must hold), and so does `register_pass_condition`. A run that passed or
 failed later than the metric did fails on the metric: the earliest wins, its
-failure records the condition, when and what it found. On the tick the run
-ended, the run's own outcome stands, as it does for the live conditions,
-which check pass before fail: a metric NG on the tick a pass condition held
-(the ego reached its goal as its box first touched another car) leaves the
-run passed, and one on the tick a live fail condition held leaves that its
-failure, the metric among the other conditions that held
-(`also_triggered`, in the order they were registered). With the default
+failure records the condition, when and what it found. On the tick a pass
+or fail condition ended the run -- a timeout among them, the runner's default
+timeout being a fail condition -- the run's own outcome stands, as it does
+for the live conditions, which check pass before fail: a metric NG on the
+tick a pass condition held (the ego reached its goal as its box first
+touched another car) leaves the run passed, and one on the tick a live fail
+condition held leaves that its failure, the metric among the other
+conditions that held (`also_triggered`, in the order they were registered).
+When no condition ended the run -- the scenario's `is_done()` did, or the
+ego asked to stop -- every live fail condition was checked on its last tick
+and none held, so a metric NG on that tick fails the run, as a live fail
+condition holding then would have: an `is_done()` run does not pass, and a
+terminated one fails on the metric, not as the driver's failure (#3440).
+With the default
 `max_ng_seconds=0` its message says when it went NG
 (`collision_any greater than or equal 1.000 NG at 3.00s (worst 1.000)`);
 with NG time allowed, how much there was
