@@ -61,7 +61,8 @@ traffic:
     # places it with lanelet constraints and can be ended by condition.
     # Its period_s, end_s, fringe_factor and use_safe_weights, and the
     # period_s and end_s of pedestrians and bicycles below, are left out:
-    # every option here is part of a traffic=sumo run's scenario hash
+    # the options that say what is simulated (all but cache_dir, binary and
+    # fcd_output) are part of a traffic=sumo run's scenario hash
     # (docs/wosac.md, "Are they rollouts?"), which declaring them would
     # change. Set them with a leading +:
     #   +traffic.options.ambient.use_safe_weights=false

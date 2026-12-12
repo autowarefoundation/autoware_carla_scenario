@@ -1329,9 +1329,10 @@ uv run scenario ... traffic=sumo traffic.options.use_libsumo=false traffic.optio
 `conf/traffic/sumo.yaml` declares every option but the demand's
 `ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
 `ambient.use_safe_weights`, `pedestrians.period_s`, `pedestrians.end_s`,
-`bicycles.period_s` and `bicycles.end_s`: `traffic.options` is part of the
-[scenario hash](wosac.md#are-they-rollouts), which declaring them would change for every
-`traffic=sumo` run. Hydra's struct mode refuses a plain override of a key the
+`bicycles.period_s` and `bicycles.end_s`. The options that say what is
+simulated -- every one but `cache_dir`, `binary` and `fcd_output` -- are part
+of the [scenario hash](wosac.md#are-they-rollouts), which declaring them would
+change for every `traffic=sumo` run. Hydra's struct mode refuses a plain override of a key the
 group leaves out, so set these with a leading `+`
 (`+traffic.options.ambient.use_safe_weights=false`).
 
