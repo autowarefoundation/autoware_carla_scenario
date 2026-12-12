@@ -546,7 +546,8 @@ fails, and the sweep drops the pick with a warning naming how much road there
 is behind the line: no spawn on that road is `offset` metres before it, so
 every case a sweep expands to starts the full offset before its line (#2392),
 whichever way the spawn walks (#2730).
-At each step the walk-back takes the routing graph's first predecessor, so a
+At each step the walk-back takes the straightest predecessor, the lane that
+leads straight in, as every backward walk of the framework does (#3398), so a
 pick is dropped when that lane runs out, even if another lane before it is
 long enough. The shipped `intersection_passing` and `temporary_stop` sweeps
 also require a lanelet before the pick (any lanelet, as `lanelet_length` of
@@ -561,12 +562,13 @@ the pick.
       value: 0.0
 ```
 
-The walk-back steps onto any predecessor, a junction lanelet too, so a spawn
+The walk-back steps onto a junction lanelet too, so a spawn
 50 m before a turn's stop line can start before the junction behind it, where
 the approach is shorter than that. A `lanelet_length` on the lanelet before
 the pick cannot rule this out where the approach is split into several short
 lanelets. `through_junction: false` keeps the walk-back off junction lanelets
-(those tagged `turn_direction`): a pick whose road before the line is clear of
+(those tagged `turn_direction`), along the straightest predecessor that is
+not one: a pick whose road before the line is clear of
 junctions for less than `offset` is dropped, so every case starts on the
 approach to its own junction; so is a pick whose walk forward would land on
 a junction lanelet. `stop_line_approach` takes it too, to land on the same

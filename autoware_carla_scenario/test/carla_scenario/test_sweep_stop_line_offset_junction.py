@@ -4,6 +4,7 @@ the offset is dropped, rather than started before another junction."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +23,9 @@ from autoware_carla_scenario.sweeper.bindings import (
     StopLineOffsetBinding,
     parse_binding,
 )
+from autoware_carla_scenario.lanelet_junction import is_junction_lanelet
 from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
 
 
 def _road() -> tuple[Any, Any, dict[str, Any]]:
@@ -131,3 +134,59 @@ def test_through_junction_is_read_from_yaml() -> None:
 def test_through_junction_is_a_bool_not_its_text(kind: str) -> None:
     with pytest.raises(ValueError, match="through_junction must be true or false"):
         parse_binding("ego.spawn_s", {"type": kind, "through_junction": "false"})
+
+
+# ---------------------------------------------------------------------------
+# The walk back takes the straightest predecessor (#3398)
+# ---------------------------------------------------------------------------
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> tuple[Any, Any]:
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    return lanelet_map, create_routing_graph(lanelet_map)
+
+
+def _predecessors(nishishinjuku: tuple[Any, Any], lanelet_id: int) -> dict[int, bool]:
+    """The predecessors of *lanelet_id*, by id: whether each is a junction lanelet."""
+    lanelet_map, graph = nishishinjuku
+    return {
+        int(p.id): is_junction_lanelet(p)
+        for p in graph.previous(lanelet_map.laneletLayer[lanelet_id])
+    }
+
+
+def test_the_walk_back_takes_the_straight_road_not_a_turn(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """Lanelet 2 is entered both by 124322, a left turn of the junction
+    before, and by 124461, the road straight behind it."""
+    assert _predecessors(nishishinjuku, 2) == {124322: True, 124461: False}
+    lanelet_map, graph = nishishinjuku
+    for through_junction in (True, False):
+        result = StopLineOffsetBinding("ego.spawn_s", 30.0, through_junction).resolve(
+            2, lanelet_map, graph
+        )
+        assert result.lanelet_id_override == 124461
+    landed = StopLineApproachBinding("p.lanelet_id", 30.0).resolve(
+        2, lanelet_map, graph
+    )
+    assert landed.value == 124461
+
+
+def test_kept_off_junctions_the_walk_back_takes_the_road_beside_a_junction(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """Lanelet 3013180's road is clear of junctions for 76.32 m along 3001072,
+    and longer than 80 m; 301034, a right turn, also leads into it."""
+    assert _predecessors(nishishinjuku, 3013180) == {301034: True, 3001072: False}
+    lanelet_map, graph = nishishinjuku
+    result = StopLineOffsetBinding("ego.spawn_s", 80.0, through_junction=False).resolve(
+        3013180, lanelet_map, graph
+    )
+    assert result.lanelet_id_override == 3001072
+    assert result.value == pytest.approx(4.47, abs=0.01)

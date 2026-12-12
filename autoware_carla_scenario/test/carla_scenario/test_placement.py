@@ -180,6 +180,21 @@ def test_the_fixture_map_s_stop_line_distance_is_placed_across_a_vertex() -> Non
     assert stop_line_distance_between(at, bumpers) == pytest.approx(2.0, abs=0.05)
 
 
+def test_the_lane_before_a_stop_line_is_the_one_straight_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lanelet 2 is entered by 124322, a left turn of the junction before,
+    and by 124461, the road straight behind it: the lane back is the road
+    (#3398), not the lowest id."""
+    from autoware_carla_scenario.measures import AHEAD_RANGE_M
+
+    monkeypatch.setattr(MapManager, "_instance", None)
+    MapManager().initialize(
+        _DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm"
+    )
+    assert placement._lanelets_before(2, AHEAD_RANGE_M)[0] == 124461
+
+
 def test_the_solver_says_what_it_can_reach() -> None:
     with pytest.raises(
         ValueError, match=r"the gap cannot read 40: .* reads 0\.00 to 20\.00"
