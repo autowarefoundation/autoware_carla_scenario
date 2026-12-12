@@ -117,8 +117,8 @@ _TIMES_OF_DAY: tuple[str, ...] = ("day", "dusk", "night", "dawn")
 LIGHT_SWITCHES: tuple[str, ...] = ("unchanged", "on", "off")
 #: The sun altitude, degrees, below which CARLA's day/night cycle lights the
 #: street and building lights: the horizon (CARLA's "night mode starts when
-#: sun_altitude_angle < 0", docs/core_world.md).  Once a switch turned the
-#: cycle off, a group left ``unchanged`` follows it here instead.
+#: sun_altitude_angle < 0", CARLA's Docs/core_world.md).  Once a switch
+#: turned the cycle off, a group left ``unchanged`` follows it here instead.
 _NIGHT_SUN_ALTITUDE: float = 0.0
 
 
@@ -625,12 +625,12 @@ def _light_with_the_sun(
     world: "carla.World",
     street_lights: str,
     building_lights: str,
-    sun_altitude_angle: float,
+    weather: "carla.WeatherParameters",
 ) -> None:
     """Once the day/night cycle is off in the episode (a switch by this
     action or an earlier one, :func:`_apply_light_switches`), light every
     group nothing switched with the sun, as the cycle would have: on while
-    *sun_altitude_angle* -- the sun the action leaves -- is below the horizon
+    the sun of *weather* -- the weather the action leaves -- is below the horizon
     (:data:`_NIGHT_SUN_ALTITUDE`), off otherwise.  A group switched ``on`` or
     ``off`` keeps its switch; with the cycle on, nothing is touched (#3407).
     """
@@ -642,6 +642,8 @@ def _light_with_the_sun(
             switched.add(groups[i][1])
     if len(switched) == 0:
         return
+    # Read only once the cycle is off: with it on, the weather is the cycle's.
+    sun_altitude_angle = float(weather.sun_altitude_angle)
     on = sun_altitude_angle < _NIGHT_SUN_ALTITUDE
     for name, group in groups:
         if group not in switched:
@@ -1162,7 +1164,7 @@ class EnvironmentAction(BaseAction):
             world,
             self._street_lights,
             self._building_lights,
-            float(weather.sun_altitude_angle),
+            weather,
         )
         # Before this action's conditions are recorded: merged with the
         # run's, as it leaves the sun.

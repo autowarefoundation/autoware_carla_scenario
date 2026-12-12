@@ -317,6 +317,16 @@ class TestAnUnchangedGroupFollowsTheSun:
         assert world.state() == (False, True)
         assert not world.lights.cycle
 
+    def test_a_later_action_without_a_sun_keeps_both(self) -> None:
+        """Clouds alone: the unchanged group stays as the current sun has it,
+        the switched one keeps its switch."""
+        world = _CycleWorld(70.0)
+        _run(world, sun_altitude_angle=-30.0, street_lights="off")
+        _run(world, cloudiness=60.0)
+        assert world.state() == (False, True)
+        assert world.weather.cloudiness == 60.0
+        assert world.weather.sun_altitude_angle == -30.0
+
     def test_a_switch_by_day_then_the_night(self) -> None:
         world = _CycleWorld(70.0)
         _run(world, building_lights="off")
