@@ -1908,6 +1908,41 @@ def test_an_unplanned_job_directory_keeps_files_that_are_no_run(
     assert (session / "5" / "App_result.json").is_file()
 
 
+@pytest.mark.parametrize(
+    "layout",
+    [
+        # A numeric hydra.sweep.subdir that is no job number (${now:%H%M%S}).
+        ["120000", "120001"],
+        # Numbered, but not each job's own number.
+        ["1", "2"],
+        # Not numbered at all (${hydra.job.num}_${x}).
+        ["0_a", "1_b"],
+    ],
+    ids=["time", "shifted", "named"],
+)
+def test_unplanned_jobs_are_kept_unless_each_job_is_its_number(
+    tmp_path: Path, layout: list[str]
+) -> None:
+    """#3427: the sweeper removes no numbered directory unless every job,
+    skipped or run, writes in ``<sweep>/<its job number>``: under another
+    layout a numbered directory may be an earlier run of this sweep's own
+    (the one a ``--resume-from`` resumes)."""
+    from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
+        _remove_unplanned_jobs,
+    )
+
+    session = tmp_path / "multirun"
+    for name in ["0", "1", "2", "3", "115959", *layout]:
+        (session / name).mkdir(parents=True, exist_ok=True)
+        (session / name / "App_result.json").write_text("{}")
+    _remove_unplanned_jobs(
+        [(session, session / layout[1], "app.log")],
+        [(session, session / layout[0], "app.log")],
+    )
+    for name in ["0", "1", "2", "3", "115959", *layout]:
+        assert (session / name / "App_result.json").is_file(), name
+
+
 def test_jobs_sharing_a_directory_keep_each_others_outputs(tmp_path: Path) -> None:
     """A directory several jobs of the sweep share (one
     ``hydra.sweep.subdir``) is not cleaned: a later job keeps the earlier

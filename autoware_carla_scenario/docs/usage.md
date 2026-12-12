@@ -727,9 +727,13 @@ the case's `case_errored.json`, the services' logs, Hydra's job log and
 `.hydra/` configs, and then the directory, so that `scenario-gate`, the
 coverage merge and the viewer read this sweep's cases alone (#3427). Any
 other file stays, and with it the directory, which the viewer then lists as
-a case without a result. Only when the sweep's own cases are numbered job
-directories of the sweep directory (the default `hydra.sweep.subdir`), and
-not when the directory of a case cannot be told.
+a case without a result. Nothing is removed unless every case of the sweep,
+skipped or run, writes in the job directory named by its own number
+(`<sweep>/<n>`, the default `hydra.sweep.subdir`), nor when the directory of
+a case cannot be told. The earlier jobs are removed as soon as the plan is
+written, before any case runs. Two sweeps sharing one `hydra.sweep.dir` at
+the same time are not supported: each removes the other's jobs beyond its
+own.
 
 A case given up -- it raised, timed out or crashed on every attempt, or was
 refused -- leaves `case_errored.json` in its job directory (its overrides,

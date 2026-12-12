@@ -386,9 +386,10 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   directory, so each job is judged on its new run alone, not counted twice
   ([Lanelet Constraint Sweeping](usage.md#lanelet-constraint-sweeping)). An
   earlier sweep's numbered job directory the sweep has no job in (a rerun
-  that now expands to fewer jobs) loses its runs' outputs and its marker,
-  and goes when nothing else is left in it, so its records are not judged
-  as runs of this sweep (#3427). A
+  that now expands to fewer jobs) loses its runs' outputs, its marker, the
+  services' logs, Hydra's job log and `.hydra/` configs, and goes when
+  nothing else is left in it, so its records are not judged as runs of this
+  sweep (#3427). A
   job the rerun planned but never reached (it was killed first) still holds
   the earlier sweep's outputs: each plan entry records when it was planned,
   and a record or result older than that does not count, so the job counts as

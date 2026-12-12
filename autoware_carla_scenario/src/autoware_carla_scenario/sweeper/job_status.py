@@ -281,22 +281,23 @@ def _remove_unplanned_jobs(
     this sweep: its plan no longer lists them (#3146), so they are not part
     of it.
 
-    Each loses what :func:`_remove_unplanned_job` removes.  Only in a sweep
-    directory where one of the sweep's own jobs is a numbered job directory
-    (the default ``hydra.sweep.subdir``), and none at all when the directory
-    of a job cannot be told: it may be any of them."""
+    Each loses what :func:`_remove_unplanned_job` removes.  Only when every
+    job of the sweep, skipped or run, has the directory named by its own job
+    number in its sweep directory (``<sweep dir>/<n>``, the default
+    ``hydra.sweep.subdir``): the jobs are numbered from 0, *skipped* first,
+    then *planned*, as Hydra numbers them.  Under any other layout (a
+    numeric ``hydra.sweep.subdir`` such as ``${now:%H%M%S}`` included) a
+    numbered directory may be an earlier run of this sweep's own, and
+    nothing is removed; nothing either when the directory of a job cannot
+    be told: it may be any of them."""
     jobs: dict[Path, set[Path]] = {}
     job_logs: dict[Path, Optional[str]] = {}
-    for paths in planned + skipped:
-        if paths is None:
+    for number, paths in enumerate(skipped + planned):
+        if paths is None or paths[1] != paths[0] / str(number):
             return
         jobs.setdefault(paths[0], set()).add(paths[1])
         job_logs.setdefault(paths[0], paths[2])
     for sweep_dir, dirs in jobs.items():
-        if not any(
-            d.parent == sweep_dir and job_index(d.name) is not None for d in dirs
-        ):
-            continue
         try:
             entries = sorted(sweep_dir.iterdir())
         except OSError:
