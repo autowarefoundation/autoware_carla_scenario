@@ -235,9 +235,9 @@ pushed on at 9 km/h. Euro NCAP's measurements are those of the instant the
 two first touch, so the impact is measured from the frame *before* it: that
 frame's speeds, and its boxes moved on along their velocities to the
 instant they first touch, no later than the impact frame
-(`autoware_carla_scenario.impact`, `first_contact`, `contact_window_s`). What it measures holds from the impact to the end of the
-run. Like the weaving, they
-read the run so far, which only the replay of the recorded frames gathers:
+(`autoware_carla_scenario.impact`, `first_contact`, `contact_window_s`).
+What it measures holds from the impact to the end of the run. Like the
+weaving, they read the run so far, which only the replay of the recorded frames gathers:
 `read_metric` reads nothing of them off a live world.
 
 - `impact_speed_kmh` -- *Vimpact*: the ego's speed on the ground at the
@@ -367,8 +367,10 @@ magnitude of the ego's velocity less the other's, below), `impact_face` (`front`
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
-meet along their motion by the tick the contact is reported in: the contact is then that tick's, the point
-of the ego's outline nearest the other box when they are apart. The
+meet along their motion by the tick the contact is reported in: the
+contact is then measured in the tick kept before the reported one, as it
+is, the point of the ego's outline nearest the other box when they are
+apart. The
 sensor is attached, and a tick kept, just before the runner releases the
 vehicles' brakes, so a contact in the three ticks before the first check
 (the two brake-release ticks at 20 Hz and the first loop tick) is heard. That

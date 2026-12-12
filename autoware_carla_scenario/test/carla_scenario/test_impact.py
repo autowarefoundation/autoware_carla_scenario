@@ -659,6 +659,8 @@ def test_a_road_user_that_swerved_in_is_located_where_it_hit() -> None:
         dt=0.05,
     )
     seen = measure_impact(_EGO, 0.0, (0.0, 0.0), _box(-2.9, -1.95), (2.0, 0.1))
+    # Rear, not left: the car overlaps the rear-left corner, and a corner
+    # goes to the front or the rear before a side (_overlap_contact).
     assert seen.face == "rear"
     assert values[IMPACT_FACE] == [None, IMPACT_FACE_REAR]
     assert values[IMPACT_LOCATION_PCT] == [None, pytest.approx(seen.location_pct)]

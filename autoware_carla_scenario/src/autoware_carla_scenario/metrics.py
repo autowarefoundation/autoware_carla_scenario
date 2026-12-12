@@ -1501,10 +1501,10 @@ def _impact_in(
     max_speed_mps: float,
     time_s: Optional[float] = None,
 ) -> Optional[_Found]:
-    """The ego's impact in *frame*, at *time_s*: with the road user whose box meets its
-    own (on its level of road, as :data:`COLLISION_ANY` reads it), the one on
-    its front before one on its rear before one on a side, and the nearest
-    of those; ``None`` when it meets none.  It is measured from *before*, the
+    """The ego's impact in *frame*, at *time_s*: with the road user whose
+    box meets its own (on its level of road, as :data:`COLLISION_ANY` reads
+    it), the one on its front before one on its rear before one on a side,
+    and the nearest of those; ``None`` when it meets none.  It is measured from *before*, the
     frame before (:func:`_measure_from`); *max_speed_mps* is the ego's
     highest speed so far, for an impact with no frame before."""
     on_frame = frame.ego

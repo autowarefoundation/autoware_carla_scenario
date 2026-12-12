@@ -596,8 +596,9 @@ class CollisionCondition(BaseCondition):
                 span: Optional[float] = None
                 if event.time_s is not None:
                     reported: float = event.time_s
-                    span = reported - kept.time_s
-                    earliest = -max(reported - kept.time_s, 0.0)
+                    gap: float = reported - kept.time_s
+                    span = gap
+                    earliest = -max(gap, 0.0)
                 found = first_contact(
                     body.box,
                     body.yaw_deg,

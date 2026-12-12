@@ -71,8 +71,8 @@ __all__ = [
     "MPS_TO_KMH",
     "MAX_POSE_SPAN_S",
     "POSE_TELEPORT_MPS",
-    "first_contact",
     "contact_window_s",
+    "first_contact",
     "measure_impact",
     "moving_velocity",
     "pose_velocity",
@@ -494,11 +494,11 @@ def first_contact(
     between *earliest_s* and *latest_s* seconds from the frame: by default
     from it on.  A caller measuring an impact seen in a later frame bounds
     *latest_s* by the time to that frame (:func:`contact_window_s`): a touch
-    further on is not the impact's.  The speeds are the frame's -- those before the impact,
-    Euro NCAP's -- and the contact point (the middle of the overlap, as
-    :func:`measure_impact` reads it) :data:`CONTACT_DEPTH_M` along their
-    relative motion past first touch (half-way through their overlap if they
-    cross in less).  :attr:`ImpactMeasurement.contact_time_s` is the instant
+    further on is not the impact's.  The speeds are the frame's -- those
+    before the impact, Euro NCAP's -- and the contact point (the middle of
+    the overlap, as :func:`measure_impact` reads it) :data:`CONTACT_DEPTH_M`
+    along their relative motion past first touch (half-way through their
+    overlap if they cross in less).  :attr:`ImpactMeasurement.contact_time_s` is the instant
     of first touch.
 
     ``None`` when the boxes do not touch in that window along their motion:
