@@ -1514,14 +1514,17 @@ whose own overrides or whose scenario's config name the visibility or its
 quantile (a value that is not null). A run that names no
 condition records none, and its traffic sees as it always did; each run
 starts with none, whatever the last left. So a `sweep.odd_sample` draws the
-quantile only where the case or the scenario's config (or the run's own
-overrides) sets a condition the rules' `visibility` reads -- with the
+quantile only where the case, the sweep or the scenario's config (or the
+run's own overrides) sets a condition the rules' `visibility` reads -- with the
 bundled rules, `rainfall_rate_mm_h`, `fog_visibility_range_m` or
 `time_of_day`; with `environment.rules`, whichever its `visibility` reads.
 An ODD of CARLA's own weather fields alone (`rain`, `illumination`) names
 none, so its cases get no visibility quantile and the flaky search no
 `quantile(visibility_quantile)`: one would be recorded and searched over
-for nothing (#3391). Such an ODD's cases are drawn in a space without it, so
+for nothing (#3391). A condition the sweep sets itself (its grid, a
+`sweep.constraints` distribution, a lanelet case's binding) counts too, and
+the choice is made once per sweep: if any case sets such a condition, every
+case draws the quantile. Such an ODD's cases are drawn in a space without it, so
 they differ from those it drew before, and the flaky search does not learn
 from runs drawn then.
 

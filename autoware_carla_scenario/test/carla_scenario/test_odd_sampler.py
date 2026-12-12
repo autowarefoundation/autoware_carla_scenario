@@ -2508,9 +2508,16 @@ def test_an_override_over_a_drawn_key_that_does_not_set_it_is_not_refused(
     for case in cases:
         assert case[-1] == override
         assert any(o.startswith("traffic.vehicles.speed_factor.mean=") for o in case)
-        # The grip is still drawn: the mapping keeps it.  (No visibility:
-        # neither the ODD nor a config names a cause of it, #3391.)
-        assert set(_quantiles(case)) == {"environment.tire_friction_quantile"}
+        # The grip is still drawn: the mapping keeps it.
+        quantiles = set(_quantiles(case))
+        assert "environment.tire_friction_quantile" in quantiles
+        if not override.startswith("environment="):
+            # Nor the ODD nor any override names a cause of the visibility,
+            # so none is drawn (#3391).  (environment={time_of_day: night}
+            # names one; an exact-key reader of the run's overrides does not
+            # see inside the mapping, but a run reads it from its composed
+            # config.)
+            assert "environment.visibility_quantile" not in quantiles
 
 
 def test_a_scenario_group_selection_expands_with_its_drawn_parameters(
@@ -2670,6 +2677,37 @@ def test_a_cause_of_the_visibility_the_config_names_draws_its_quantile(
         assert any(
             o.startswith("environment.visibility_quantile=") for o in case.overrides
         )
+
+
+# A cause the sweep itself sets -- its grid, or a distribution drawn after the
+# ODD's cases -- has the run derive a visibility: the quantile is drawn.
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        {"type": "values", "values": [5.0, 20.0]},
+        {"type": "uniform", "low": 1.0, "high": 30.0},
+    ],
+)
+def test_a_cause_of_the_visibility_the_sweep_sets_draws_its_quantile(
+    constraint: dict[str, Any],
+) -> None:
+    sweep = {
+        "constraints": {"environment.rainfall_rate_mm_h": [constraint]},
+        "odd_sample": {"seed": 1},
+    }
+
+    cases = expand_sweep(sweep, None, (), odd=_weather_odd())
+
+    assert cases
+    for case in cases:
+        assert any(o.startswith("environment.rainfall_rate_mm_h=") for o in case)
+        assert "environment.visibility_quantile" in _quantiles(case)
+        _sample, space = decode_case(
+            next(o for o in case if o.lstrip("+").startswith("odd_case=")).split(
+                "=", 1
+            )[1]
+        )
+        assert "quantile(visibility_quantile)" in space.names
 
 
 def test_a_cause_the_visibility_does_not_read_draws_no_quantile() -> None:

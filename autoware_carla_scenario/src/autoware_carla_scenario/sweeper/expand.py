@@ -53,7 +53,7 @@ from __future__ import annotations
 import difflib
 import logging
 import random
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -307,6 +307,7 @@ def expand_sweep(
             arguments=run_overrides,
             config_value=config_value,
             grid=grid,
+            sweep_keys=_sweep_set_keys(grid, distributions, base_cases),
         )
     if solver is not None and base_cases:
         judged = base_cases
@@ -1020,6 +1021,26 @@ def _as_run(
     )
 
 
+def _sweep_set_keys(
+    grid: Grid, distributions: Mapping[str, Any], base_cases: Sequence[Sequence[str]]
+) -> set[str]:
+    """The keys a sweep sets in some case besides the ODD's draw: its grid's
+    (enumerated and derived), its distributions' (drawn after the ODD's
+    cases, so in none of *base_cases* yet), and those *base_cases* set (a
+    lanelet case's bindings, a route match's).  A cause of the visibility
+    among them has the visibility derived at run time, so the ODD draw gives
+    its quantile (#3391)."""
+    keys = {*grid.enumerated, *grid.derived, *distributions}
+    for case in base_cases:
+        for override in case:
+            if override.startswith("~"):
+                continue
+            key, _, value = override.partition("=")
+            if value.strip() not in ("null", ""):
+                keys.add(_override_key(key))
+    return keys
+
+
 def _with_odd_samples(
     base_cases: list[list[str]],
     odd_sample: Mapping[Any, Any],
@@ -1034,6 +1055,7 @@ def _with_odd_samples(
     arguments: Sequence[str] = (),
     config_value: Callable[[str], Any] | None = None,
     grid: Grid | None = None,
+    sweep_keys: Collection[str] = (),
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -1053,7 +1075,9 @@ def _with_odd_samples(
     scenario's config holding a value there does (*config_value*,
     :func:`config_lookup`, #2750).  A key a drawn case sets that *grid* sets
     or a derived term of it reads is refused
-    (:func:`_refuse_case_set_grid_keys`)."""
+    (:func:`_refuse_case_set_grid_keys`).  *sweep_keys* are the keys the
+    sweep sets in a case besides the ODD's draw (:func:`_sweep_set_keys`): a
+    cause of the visibility among them has its quantile drawn (#3391)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -1110,6 +1134,7 @@ def _with_odd_samples(
         environment_rules=environment_rules,
         # A traffic mean the run's own overrides give counts too.
         config_value=_argument_reader(arguments, config_value),
+        sweep_keys=sweep_keys,
     )
     wanted = len(base_cases) if count is None else count
     if search is not None:
