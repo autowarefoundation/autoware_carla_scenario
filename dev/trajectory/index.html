@@ -3111,6 +3111,15 @@ given a <code>speed</code>, is then sent the cruise speed -- the speed limit whe
 arrives, or <code>speed</code> if that is lower -- as its desired speed, which a
 TrafficManager keeps as a fixed target through later speed zones rather than
 going back to its own); a pedestrian's ends when it arrives.</p>
+<p>A vehicle stopped at its goal by <code>stop_at_goal</code> stands there, braked, until
+it is asked to drive again. On the TrafficManager, once the route is over (it
+arrived, or the action was stopped), a speed above 0 (a <code>SetSpeedAction</code>) or
+a lane change drops the stop and puts the vehicle back on autopilot from
+where it stands; a turn does so at any time, as it gives the vehicle a new
+route. A lane change or turn after the stop leaves it the 0 km/h it stopped
+with, so it stands until given a speed (warned of), and a lane change asked
+for while it is still being driven to its goal is not made (warned of). SUMO no longer drives a vehicle it stopped at its goal in CARLA: a
+speed, lane change or turn asked of it is not carried out, with a warning.</p>
 <h3 id="who-drives-in-follow-and-position-modes-and-when-it-ends">Who drives in follow and position modes, and when it ends<a class="headerlink" href="#who-drives-in-follow-and-position-modes-and-when-it-ends" title="Permanent link">&para;</a></h3>
 <p>For the length of the run the action is the entity's only driver. A vehicle is
 taken back from the <a href="../traffic_backends/">traffic backend</a> first
@@ -4038,7 +4047,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 23:11:35 UTC"><span class="timeago" datetime="2026-12-12T23:11:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 23:11:35 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 23:42:13 UTC"><span class="timeago" datetime="2026-12-12T23:42:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 23:42:13 UTC">2026-12-12</span>
   </span>
 
     
