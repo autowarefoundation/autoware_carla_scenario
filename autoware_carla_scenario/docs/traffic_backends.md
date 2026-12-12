@@ -1048,7 +1048,8 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   crosswalk, a footway -- with an info message; the source tries elsewhere.
   Under `sumo` a spot inside a junction is measured to the junction's own
   lane, and the vehicle starts at the beginning of the lane that one leads
-  to: SUMO starts no vehicle inside a junction.
+  to, beyond the junction, which can be some way from the spot: SUMO starts
+  no vehicle inside a junction.
 - **`speed_kmh`** is the speed they drive at, and they enter at no more.
   Under `traffic_manager` (and `hybrid`) it is the vehicle's exact desired
   speed (`set_desired_speed`): LibCarla uses it as it is, not capped by the
@@ -1464,17 +1465,18 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
     parser refuses (`<userData>` without `code`, `<roadMark>` without `color`,
     objects of type `-1`, `<cornerLocal>` without `height`); the backend
     strips or fills those before converting. A road both of whose ends meet
-    the same junction -- the Nishishinjuku map has eight, between the parts
-    of one junction -- becomes an edge from a node to itself in roadgen's
+    the same junction -- the Nishishinjuku map has eight, spread over five
+    of its junctions -- becomes an edge from a node to itself in roadgen's
     network, which netconvert cannot build; the backend splits each in two
     at its middle (the second half `<edge>#2`, which the edge's connections
     onward and its traffic-light links, with their indices, leave from). A
     short one lies inside the shape netconvert gives its junction, which
     would cut its halves down to stubs joined backwards, so it is folded
     into the junction instead: each way through it becomes one way across
-    the junction, along the road, under the light of the way in (the
-    light's link for the way out is left unused, so every other link keeps
-    the index roadgen's trace gives it). A warning names both kinds. A map
+    the junction, along the road (to the nearest lane with a way out where
+    the way in's own lane has none), under the light of the way in, or of
+    the way out where the way in has no light (the other link is left
+    unused, so every other link keeps the index roadgen's trace gives it). A warning names both kinds. A map
     roadgen still refuses
     (Town13's geometry fails its validation), or whose roadgen network
     netconvert still fails to build, is converted by netconvert's own

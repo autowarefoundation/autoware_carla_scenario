@@ -41,6 +41,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib.metadata
+import io
 import logging
 import math
 import os
@@ -64,6 +65,10 @@ if TYPE_CHECKING:
     import roadgen
 
 logger = logging.getLogger(__name__)
+
+# roadgen's plain XML names its schema under this prefix: written back under
+# it (_write_xml), not ElementTree's ns0.
+ElementTree.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
 
 __all__ = [
     "SignalTable",
@@ -449,16 +454,26 @@ _KEPT_HALF = 0.25
 def _drives_on_the_left(opendrive: str) -> bool:
     """Whether a road of the OpenDRIVE text *opendrive* that has a driving
     lane is left-hand traffic (``rule="LHT"``; OpenDRIVE's default is
-    ``RHT``).  ``False`` for text that does not parse."""
+    ``RHT``).  Read as a stream, whatever namespace the tags are in (OpenDRIVE
+    1.8 gives them a default one).  ``False`` for text that does not parse."""
+    left_road = False
     try:
-        root = ElementTree.fromstring(opendrive)
+        for event, element in ElementTree.iterparse(
+            io.BytesIO(opendrive.encode("utf-8")), events=("start", "end")
+        ):
+            tag = element.tag.rsplit("}", 1)[-1]
+            if event == "start":
+                if tag == "road":
+                    rule = (element.get("rule") or "RHT").strip().upper()
+                    left_road = rule == "LHT"
+                elif tag == "lane" and left_road:
+                    if element.get("type") == "driving":
+                        return True
+            elif tag == "road":
+                left_road = False
+                element.clear()
     except ElementTree.ParseError:
         return False
-    for road in root.iter("road"):
-        if (road.get("rule") or "RHT").strip().upper() != "LHT":
-            continue
-        if any(lane.get("type") == "driving" for lane in road.iter("lane")):
-            return True
     return False
 
 
@@ -494,7 +509,6 @@ def _halves(
 def _write_xml(root: ElementTree.Element, path: Path) -> None:
     """Write the plain-XML document *root* to *path*, its schema reference
     under the prefix roadgen gave it."""
-    ElementTree.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
     ElementTree.ElementTree(root).write(path, encoding="UTF-8", xml_declaration=True)
 
 
@@ -618,16 +632,18 @@ def _fold_self_loops(directory: Path, prefix: str, loops: list[str]) -> None:
     junction already holds it.
 
     Each way through the edge -- a connection into a lane of it, and one out
-    of that lane -- becomes one connection across the junction, along the
-    first's shape, the lane's and the second's (none where a connection
+    of that lane, or, where that lane has none (the road changed lanes), out
+    of the nearest lane that has one -- becomes one connection across the
+    junction, along the first's shape, the lane's and the second's (none
+    where a connection
     between the same lanes is there already; a ``<delete>`` of the two edges'
     goes), under the traffic-light link of the way in, or of the way out where
     only that one has a light; the edge, its connections, its links and its
     safe weights go.  An edge whose only way on was the loop, which had none,
-    gets a ``<delete>`` of every way out of the junction, so that netconvert
-    guesses it none.  The light's other
-    link indices are left unused (netconvert warns), so the rest keep the
-    indices roadgen's trace gives them.
+    gets a ``<delete>`` of every way out of the junction it has none for, so
+    that netconvert guesses it none.  The light's other link indices are left
+    unused (netconvert warns), so the rest keep the indices roadgen's trace
+    gives them.
     """
     edges_file = directory / f"{prefix}.edg.xml"
     edges_tree = ElementTree.parse(edges_file)
@@ -678,10 +694,16 @@ def _fold_self_loops(directory: Path, prefix: str, loops: list[str]) -> None:
         new_links: list[ElementTree.Element] = []
         for first in into:
             source, source_lane, _loop, lane = lanes_of(first)
+            if source == loop or not out_of:
+                continue
+            # The ways out of the lane it comes onto; where there is none, it
+            # would have changed lanes along the road: those out of the
+            # nearest lane that has one, so that the road in is no dead end.
+            nearest = min(abs(lanes_of(c)[1] - lane) for c in out_of)
             for second in out_of:
                 _loop, from_lane, target, target_lane = lanes_of(second)
                 key = (source, source_lane, target, target_lane)
-                if from_lane != lane or key in present or source == loop:
+                if abs(from_lane - lane) != nearest or key in present:
                     continue
                 present.add(key)
                 points = [
@@ -735,10 +757,14 @@ def _fold_self_loops(directory: Path, prefix: str, loops: list[str]) -> None:
     # An edge whose only way on was a loop with none -- a dead end inside the
     # junction -- is one too: netconvert would guess it ways roadgen gave none.
     connected = {c.get("from") for c in con_root.iter("connection")}
+    cuts = {(c.get("from"), c.get("to")) for c in con_root.iter("delete")}
     for source, junction in sources.items():
         if source in connected:
             continue
         for target in leaving.get(junction, []):
+            if (source, target) in cuts:
+                continue
+            cuts.add((source, target))
             cut = ElementTree.SubElement(con_root, "delete")
             cut.set("from", source)
             cut.set("to", target)

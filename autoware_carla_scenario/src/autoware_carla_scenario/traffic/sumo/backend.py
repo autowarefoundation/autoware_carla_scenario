@@ -3201,9 +3201,10 @@ class SumoTrafficBackend(TrafficBackend):
         whose lanes run against the map's): then the nearest lane within
         :data:`~.base.BACKGROUND_MAX_OFFSET_M` that runs the pose's way, or
         none, as the TrafficManager backend refuses one (#3448).  A spot
-        farther than that from its lane is refused, measured to the lane it
-        matched -- a junction's own, for a spot inside one, not the start of
-        the lane it leads to, where the vehicle starts.
+        farther than that from its nearest lane is refused for that, first,
+        measured to the lane it matched -- a junction's own, for a spot inside
+        one, not the start of the lane it leads to, where the vehicle starts
+        (which may be some way from the spot).
         """
         tc = self._traci
         vclass = "passenger"
@@ -3212,6 +3213,21 @@ class SumoTrafficBackend(TrafficBackend):
             matched = self._net.getLane(f"{edge}_{lane}").getShape()
         except Exception as exc:  # noqa: BLE001
             logger.warning("%s is off the SUMO network: %s", sumo_id, exc)
+            return None
+        # convertRoad answers with the nearest lane however far away it is;
+        # a background vehicle goes only where there is one.
+        from sumolib.geomhelper import distancePointToPolygon  # noqa: PLC0415
+
+        offset = float(distancePointToPolygon((pose.x, pose.y), matched))
+        if offset > BACKGROUND_MAX_OFFSET_M:
+            # The same value, and the same report, as the TrafficManager's.
+            logger.info(
+                "Background vehicle %s refused: its nearest lane is %.1f m away "
+                "(at most %.1f m)",
+                sumo_id,
+                offset,
+                BACKGROUND_MAX_OFFSET_M,
+            )
             return None
         # SUMO's angle is clockwise from north; sumolib's shapes, from x.
         heading = 90.0 - pose.heading_deg
@@ -3235,21 +3251,6 @@ class SumoTrafficBackend(TrafficBackend):
             other, pos = along
             edge, lane = other.getEdge().getID(), int(other.getIndex())
             matched = other.getShape()
-        # convertRoad answers with the nearest lane however far away it is;
-        # a background vehicle goes only where there is one.
-        from sumolib.geomhelper import distancePointToPolygon  # noqa: PLC0415
-
-        offset = float(distancePointToPolygon((pose.x, pose.y), matched))
-        if offset > BACKGROUND_MAX_OFFSET_M:
-            # The same value, and the same report, as the TrafficManager's.
-            logger.info(
-                "Background vehicle %s refused: its nearest lane is %.1f m away "
-                "(at most %.1f m)",
-                sumo_id,
-                offset,
-                BACKGROUND_MAX_OFFSET_M,
-            )
-            return None
         if edge.startswith(":"):
             # Inside a junction: from the lane its junction lane leads to.
             links = tc.lane.getLinks(f"{edge}_{lane}")

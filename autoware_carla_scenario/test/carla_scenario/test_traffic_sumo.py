@@ -1840,6 +1840,11 @@ def test_a_left_hand_map_is_one_with_a_left_hand_driving_road() -> None:
     # A footway alone carries no traffic to run backwards.
     assert not _drives_on_the_left(opendrive(road(' rule="LHT"', "sidewalk")))
     assert not _drives_on_the_left("<OpenDRIVE>not a map")
+    # OpenDRIVE 1.8 puts its elements in a default namespace.
+    assert _drives_on_the_left(
+        '<OpenDRIVE xmlns="http://code.asam.net/simulation/standard/'
+        'opendrive_schema">' + road(' rule="LHT"', "driving") + "</OpenDRIVE>"
+    )
 
 
 @needs_sumo
@@ -1891,12 +1896,25 @@ def test_a_left_hand_map_roadgen_refuses_is_not_imported_backwards(
     assert [p.name for p in (tmp_path / "cache").iterdir()] == []
 
 
-def _self_looped_plain_xml(directory: Path, loop_shape: str) -> str:
+_LOOP_WAYS = (
+    ("in", "loop", 0, 0),
+    ("in", "loop", 1, 1),
+    ("loop", "out", 0, 0),
+    ("loop", "out", 1, 1),
+)
+
+
+def _self_looped_plain_xml(
+    directory: Path,
+    loop_shape: str,
+    ways: tuple[tuple[str, str, int, int], ...] = _LOOP_WAYS,
+) -> str:
     """roadgen's plain XML of a road (``in``) into a junction ``j``, a road
     (``loop``, along *loop_shape*) from ``j`` back into it -- as a road both
     of whose ends meet the same OpenDRIVE junction becomes -- and a road
-    (``out``) out of it, two lanes each, with a light at ``j`` on the ways into
-    and out of ``loop``; the prefix."""
+    (``out``) out of it, two lanes each, joined by *ways* (from edge, to edge,
+    from lane, to lane), each under a light at ``j`` (link index: its place in
+    *ways*); the prefix."""
     prefix = "loop"
 
     def write(suffix: str, root: str, body: str) -> None:
@@ -1941,9 +1959,8 @@ def _self_looped_plain_xml(directory: Path, loop_shape: str) -> str:
         "con",
         "connections",
         "".join(
-            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{i}"/>\n'
-            for a, b in (("in", "loop"), ("loop", "out"))
-            for i in (0, 1)
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{o}"/>\n'
+            for a, b, i, o in ways
         )
         + '<delete from="in" to="out"/>\n',
     )
@@ -1954,16 +1971,9 @@ def _self_looped_plain_xml(directory: Path, loop_shape: str) -> str:
         '<phase duration="30" state="GGrr"/><phase duration="30" state="rrGG"/>'
         "</tlLogic>\n"
         + "".join(
-            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{i}" '
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{o}" '
             f'tl="j" linkIndex="{index}"/>\n'
-            for index, (a, b, i) in enumerate(
-                (
-                    ("in", "loop", 0),
-                    ("in", "loop", 1),
-                    ("loop", "out", 0),
-                    ("loop", "out", 1),
-                )
-            )
+            for index, (a, b, i, o) in enumerate(ways)
         ),
     )
     for kind in ("src", "dst", "via"):
@@ -2104,6 +2114,44 @@ def test_a_self_looped_road_its_junction_covers_is_folded_into_it(
     assert _light_links(net) == {("in", "out", 0): 0, ("in", "out", 1): 1}
     for kind in ("src", "dst", "via"):
         assert 'id="loop"' not in (tmp_path / f"{prefix}.safe.{kind}.xml").read_text()
+
+
+@needs_sumo
+def test_a_folded_road_a_way_in_needs_a_lane_change_on_still_joins_it(
+    tmp_path: Path,
+) -> None:
+    """A way into a folded road whose lane has no way out of it -- the road's
+    ways out leave from its other lane -- is joined to the nearest lane's way
+    out, not dropped, which would leave the road into it a dead end."""
+    from xml.etree import ElementTree
+
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    prefix = _self_looped_plain_xml(
+        tmp_path,
+        "45,0,0 50,10,0 55,0,0",
+        (("in", "loop", 0, 0), ("loop", "out", 1, 1)),
+    )
+    network_module._build_roadgen_network(
+        network_module._binary("netconvert"),
+        ["-c", f"{prefix}.netccfg"],
+        tmp_path,
+        prefix,
+    )
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"))
+    into = net.getEdge("in")
+    assert [e.getID() for e in into.getOutgoing()] == ["out"]
+    [way] = into.getConnections(net.getEdge("out"))
+    assert (way.getFromLane().getIndex(), way.getToLane().getIndex()) == (0, 1)
+    assert _light_links(net) == {("in", "out", 0): 0}
+    cuts = [
+        (c.get("from"), c.get("to"))
+        for c in ElementTree.parse(tmp_path / f"{prefix}.con.xml").iter("delete")
+    ]
+    assert len(cuts) == len(set(cuts))
+    assert ("in", "out") not in cuts
 
 
 @pytest.mark.slow
@@ -4335,16 +4383,27 @@ def test_an_override_redraws_every_pedestrian_sumo_walks(
 
 @needs_sumo
 def test_a_background_vehicle_off_the_road_is_refused(
-    crossroads: Path, tmp_path: Path
+    crossroads: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Refused for its distance from the road, whichever way it faces: not
+    for its nearest lane running the other way -- facing west 6.75 m beyond
+    the outer eastbound lane."""
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
     try:
-        assert (
-            backend.spawn_background(
-                world, _carla_transform(-60.0, 500.0, 0.0), speed_kmh=20.0
-            )
-            is None
-        )
+        for x, y, yaw in ((-60.0, 500.0, 0.0), (-60.0, 12.0, 180.0)):
+            caplog.clear()
+            with caplog.at_level("INFO"):
+                assert (
+                    backend.spawn_background(
+                        world, _carla_transform(x, y, yaw), speed_kmh=20.0
+                    )
+                    is None
+                )
+            [message] = [
+                r.getMessage() for r in caplog.records if "refused" in r.getMessage()
+            ]
+            assert "its nearest lane is" in message
+            assert "m away (at most 5.0 m)" in message
     finally:
         backend.close()
 
