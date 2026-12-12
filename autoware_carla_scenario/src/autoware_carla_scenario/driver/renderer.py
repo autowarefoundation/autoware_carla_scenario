@@ -173,17 +173,25 @@ class RendererDataBuilder:
 
         Returns:
             The serialized ``CarlaRendererData``.  If collecting the ground truth
-            failed -- a hiccup that must not abort a scenario -- only the sweeps, or
-            ``b""`` without any.
+            failed -- a hiccup that must not abort a scenario -- only the snapshot
+            time, the sweeps, the T4Scene and the scenario's requests, or ``b""``
+            when there is none of those to send (no sweeps, no T4Scene, no
+            velocity limit and a zero lateral offset).
         """
         try:
             data = self._build(timestamp_us, ego_pose)
         except (RuntimeError, AttributeError, TypeError, ValueError):
             # Best-effort by design: the payload is an optional extension, and a
             # CARLA hiccup here must not take the scenario down with it -- nor
-            # cost the policy its sweep, which is sensor data, not ground truth.
+            # cost the policy its sweep, which is sensor data, not ground truth,
+            # or the scenario's requests (#3378).
             logger.warning("Failed to collect CARLA ground truth", exc_info=True)
-            if not lidar and not t4_scene:
+            if (
+                not lidar
+                and not t4_scene
+                and velocity_limit_mps is None
+                and lateral_offset_m == 0.0
+            ):
                 return b""
             data = carla_driver_pb2.CarlaRendererData(
                 snapshot_timestamp_us=timestamp_us
