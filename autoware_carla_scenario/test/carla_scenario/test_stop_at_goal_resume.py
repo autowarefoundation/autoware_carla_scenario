@@ -21,7 +21,8 @@ def _stopped_at_goal(
     monkeypatch: pytest.MonkeyPatch, *, arrived: bool = True
 ) -> Tuple[Any, Any, Any, Any]:
     """An NPC on autopilot stopped at its goal by finish_at; with *arrived*,
-    asked for no speed there, as a RoutingAction that arrived does."""
+    asked for no speed there and its route ended, as a RoutingAction that
+    arrived does."""
     import autoware_carla_scenario.traffic.traffic_manager as tm_module
 
     _Approach.made = []
@@ -44,12 +45,14 @@ def _stopped_at_goal(
     assert approach.done  # type: ignore[attr-defined]
     if arrived:
         backend.set_desired_speed(entity, None, 0.0)
+        backend.end_route(entity, None)
     return backend, client, npc, entity
 
 
 def test_a_speed_after_its_stop_drives_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The issue's steps: stopped, asked for 0, then 30 km/h -- back on
-    autopilot, its stop approach dropped and no longer stepped."""
+    """The issue's steps: stopped, asked for 0 and its route ended, then
+    30 km/h -- back on autopilot, its stop approach dropped and no longer
+    stepped."""
     backend, client, npc, entity = _stopped_at_goal(monkeypatch)
     assert npc.autopilot == [(True, 8123), (False, 8123)]
     assert backend._kept[5].held
@@ -71,6 +74,19 @@ def test_the_routes_own_speeds_on_its_way_leave_the_stop_alone(
     """Speeds the route paces it with before it is over -- none asked for at
     its goal, nor the route ended -- do not take it off its approach."""
     backend, _client, npc, entity = _stopped_at_goal(monkeypatch, arrived=False)
+    backend.set_desired_speed(entity, None, 20.0)
+    assert npc.autopilot[-1] == (False, 8123)
+    assert backend._kept[5].approach is not None and backend._kept[5].held
+
+
+def test_a_speed_of_0_at_its_stop_does_not_end_the_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stopped, asked for 0 and then a speed, its route not ended: the
+    approach may have finished short of where the route counts as arrived,
+    so the speed is still the route's own pacing and it stays held."""
+    backend, _client, npc, entity = _stopped_at_goal(monkeypatch, arrived=False)
+    backend.set_desired_speed(entity, None, 0.0)
     backend.set_desired_speed(entity, None, 20.0)
     assert npc.autopilot[-1] == (False, 8123)
     assert backend._kept[5].approach is not None and backend._kept[5].held
@@ -102,7 +118,6 @@ def test_a_lane_change_after_its_route_ended_drives_it_on(
     """Its route ended (end_route), a lane change puts it back on autopilot
     and is forced; the 0 km/h it stopped with is warned of."""
     backend, client, npc, entity = _stopped_at_goal(monkeypatch)
-    backend.end_route(entity, None)
     monkeypatch.setattr(backend, "_aim_lane_change", lambda *args: None)
     with caplog.at_level(logging.INFO):
         backend.change_lane(entity, None, LaneChangeDirection.LEFT)
@@ -116,8 +131,8 @@ def test_a_lane_change_after_its_route_ended_drives_it_on(
 def test_a_route_ended_before_its_stop_approach_is_done_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A RoutingAction may arrive before the approach is done: its 0 is
-    then too early to count, but its end_route does."""
+    """Its route ended without a 0 asked for (the RoutingAction stopped):
+    a speed drives it on."""
     backend, _client, npc, entity = _stopped_at_goal(monkeypatch, arrived=False)
     backend.end_route(entity, None)
     backend.set_desired_speed(entity, None, 25.0)
@@ -203,3 +218,13 @@ def test_sumo_warns_of_a_lane_change_or_turn_for_a_vehicle_at_its_goal(
     with caplog.at_level(logging.WARNING):
         backend.turn_at_junction(entity, None, TurnDirection.LEFT)
     assert "is stopping at its goal" in caplog.records[-1].getMessage()
+
+
+def test_a_vehicle_left_by_sumo_forgets_its_goal_warnings() -> None:
+    backend, entity = _sumo_stopped(done=True)
+    backend.set_desired_speed(entity, None, 30.0)
+    assert backend._goal_warned == {("v0", True)}
+    backend._traci = SimpleNamespace(vehicle=SimpleNamespace(remove=lambda i: None))
+    entity.actor.is_alive = False
+    backend._leave("v0", entity.actor)
+    assert backend._goal_warned == set()

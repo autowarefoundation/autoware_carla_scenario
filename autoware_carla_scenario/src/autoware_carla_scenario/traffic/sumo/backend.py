@@ -3714,6 +3714,8 @@ class SumoTrafficBackend(TrafficBackend):
         """Take published *sumo_id* out of SUMO: its *actor* left the world.
         Parked again, it is brought back in when it comes up."""
         self._external.pop(sumo_id, None)
+        self._goal_warned.discard((sumo_id, False))
+        self._goal_warned.discard((sumo_id, True))
         if self._approaches.pop(sumo_id, None) is not None:
             # Driven in CARLA: published again when it comes back up.
             self._published_ids.add(int(actor.id))

@@ -372,9 +372,9 @@ class _Kept:
         self.leading_out = False
         #: The approach stops it at its route's goal (:meth:`finish_at`).
         self.at_goal = False
-        #: Its route is over at that goal -- ended, or stopped there and
-        #: asked for no speed -- so asking it to drive again (a speed above
-        #: 0, a lane change) puts it back on autopilot (#3463).
+        #: Its route is over at that goal (:meth:`end_route`), so asking it
+        #: to drive again (a speed above 0, a lane change) puts it back on
+        #: autopilot (#3463).
         self.goal_reached = False
         #: Where its path crosses to the lane beside, and whether to the
         #: right, in order (:func:`_lane_change_marks`): it is told to change
@@ -1561,8 +1561,6 @@ class TrafficManagerBackend(TrafficBackend):
         if speed_kmh > 0.0:
             # Stopped at its route's goal, and asked to drive on (#3463).
             self._go_on_from_goal(actor, "given a speed")
-        else:
-            self._stand_at_goal(actor)
         self._give_speed(tm, actor, speed_kmh)
         logger.debug(
             "%s: desired speed set to %.1f km/h", _entity_name(entity), speed_kmh
@@ -2380,6 +2378,8 @@ class TrafficManagerBackend(TrafficBackend):
         TrafficManager, with the rest of its path."""
         kept.approach = None
         kept.leading_out = False
+        kept.at_goal = False
+        kept.goal_reached = False
         kept.held = False
         kept.check_due = -1.0
         self._autopilot(kept.actor)
@@ -2424,23 +2424,6 @@ class TrafficManagerBackend(TrafficBackend):
             "%s: given a new route, back on autopilot from where it was held",
             _actor_name(actor),
         )
-
-    def _stand_at_goal(self, actor: "carla.Actor") -> None:
-        """Note that *actor*, stopped at its route's goal by
-        :meth:`finish_at`, was asked for no speed there (a ``RoutingAction``
-        that arrived does so): its route is over, and a speed above 0 asked
-        for after this drives it on (:meth:`_go_on_from_goal`).  Not while it
-        is still driven there: a route paced to a wait on the way asks for
-        none too."""
-        found = self._kept.get(int(actor.id))
-        if found is None:
-            return
-        kept: _Kept = found
-        approach = kept.approach
-        if kept.at_goal and approach is not None:
-            stopping: FinalApproach = approach
-            if stopping.done:
-                kept.goal_reached = True
 
     def _go_on_from_goal(self, actor: "carla.Actor", why: str) -> bool:
         """Put *actor*, stopped and held at its route's goal
