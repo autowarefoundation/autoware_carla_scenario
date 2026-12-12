@@ -2958,8 +2958,8 @@ over gRPC, so a scenario becomes a test of that policy rather than of TrafficMan
 <a href="https://github.com/hakuturu583/carla_driver_interface"><strong><code>carla-driver-interface</code></strong></a>
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires <code>carla-driver-interface&gt;=2.6.0,&lt;3</code>, so a policy and a scenario
-package can share an environment when the policy accepts 2.6.0 or a later 2.x.</p>
+framework requires <code>carla-driver-interface&gt;=2.7.0,&lt;3</code>, so a policy and a scenario
+package can share an environment when the policy accepts 2.7.0 or a later 2.x.</p>
 <p>A policy run as a separate process may be on another major. Each side declares the
 <strong>contract revision</strong> it speaks (carla-driver-interface's major) in gRPC metadata, and
 the framework declares its cameras in the policy's revision:</p>
@@ -3594,6 +3594,14 @@ way to supply an entity that needs constructor arguments.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">CarlaDriverEntity</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">client</span><span class="o">=</span><span class="n">MyFakeDriverClient</span><span class="p">(</span><span class="n">config</span><span class="p">))</span>
 </code></pre></div>
 <h2 id="carla-ground-truth">CARLA ground truth<a class="headerlink" href="#carla-ground-truth" title="Permanent link">&para;</a></h2>
+<p>A driver ego is not steered by the scenario's cards, but two of them reach its
+policy as requests in the payload below: a
+<code>set_speed</code> card on the ego sets <code>velocity_limit_mps</code>, and a <code>lane_change</code> card
+moves <code>lateral_offset_m</code>. The policy decides what to make of them -- stl_driver
+drives to the limit and follows the route shifted by the offset, still keeping
+clear of other road users -- and a policy that reads neither drives as before.
+<code>lane_change_finished</code> is the offset ramped all the way in, not the ego
+following it.</p>
 <p>The alpasim contract has no field for a traffic light and none for other road users.
 Both ride inside <code>DriveRequest.renderer_data</code>, an upstream-sanctioned <code>bytes</code> extension
 point, as a serialized <code>carla_driver.v0.CarlaRendererData</code>:</p>
@@ -3616,6 +3624,14 @@ point, as a serialized <code>carla_driver.v0.CarlaRendererData</code>:</p>
 <tr>
 <td><code>speed_limit_mps</code></td>
 <td>Posted limit for the ego lane, 0 when unknown</td>
+</tr>
+<tr>
+<td><code>velocity_limit_mps</code></td>
+<td>The speed the scenario sets the ego (a <code>set_speed</code> card on it), as Autoware is given a velocity limit; unset until one does, 0 asks it to stand still. A policy keeps under it, in place of <code>speed_limit_mps</code></td>
+</tr>
+<tr>
+<td><code>lateral_offset_m</code></td>
+<td>How far off the published route the scenario asks the ego to drive, positive left (a <code>lane_change</code> card on it: one lane width, ramped over <code>lane_change_length_m</code> of driving, as Autoware takes a side shift); 0 for none</td>
 </tr>
 <tr>
 <td><code>actors[]</code></td>
@@ -4097,7 +4113,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 20:19:32 UTC"><span class="timeago" datetime="2026-12-06T20:19:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 20:19:32 UTC">2026-12-06</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 01:24:23 UTC"><span class="timeago" datetime="2026-12-12T01:24:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 01:24:23 UTC">2026-12-12</span>
   </span>
 
     
