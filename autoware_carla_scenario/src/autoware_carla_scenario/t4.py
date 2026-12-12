@@ -65,7 +65,7 @@ from .driver.observation import (
 )
 from .ego_base_link import ego_base_link
 from .kinematics.walker_motion import WalkerVelocities, is_walker
-from .sensor.base import sensor_tick_s
+from .sensor.base import FrameSchedule, sensor_tick_s
 from .sensor.carla_camera import CarlaCameraSensorConfig, configure_camera_blueprint
 from .sensor.carla_lidar import CarlaLidarSensor
 from .t4_bag import INSTALL_HINT, BagUnavailableError, require_bag_writer, write_bag
@@ -124,8 +124,13 @@ logger = logging.getLogger(__name__)
 _WRITER_MODULE = "autoware_carla_scenario_t4"
 #: The dataset version a run writes (T4's ``<dataset id>/<version>/``).
 _VERSION = "0"
-#: How long a key frame waits for a camera's image, in seconds.
+#: How long a key frame waits for a camera's image, in seconds: the due one
+#: on a tick (as a LiDAR's sweep waits, ``_SWEEP_TIMEOUT``), or those still
+#: missing when the recording closes.
 _FRAME_TIMEOUT_S = 1.0
+#: The most images a camera of the recorder's own keeps unwritten; the oldest
+#: beyond them is dropped.  Written ones are dropped as they are written.
+_FRAMES_KEPT = 8
 #: The actors annotated, by blueprint prefix.
 _ANNOTATED_KINDS = ("vehicle.", "walker.")
 #: What every JPEG starts with (its SOI marker), which the writer checks.
@@ -236,13 +241,16 @@ def _map_offset() -> tuple[float, float, float]:
 
 
 class _FrameCamera:
-    """A ``sensor.camera.rgb`` that keeps its newest frames by CARLA frame."""
+    """A ``sensor.camera.rgb`` that keeps the images not yet written, by CARLA
+    frame, and knows when its next one is due (:class:`FrameSchedule`, the
+    rule the LiDAR's sweeps are waited for by)."""
 
     def __init__(self, config: CarlaCameraSensorConfig, interval_ticks: int) -> None:
         self.config = config
         self._interval_ticks = interval_ticks
         self._sensor: Optional[Any] = None
         self._frames: dict[int, npt.NDArray[np.uint8]] = {}
+        self._schedule = FrameSchedule(interval_ticks, count_from_attach=True)
         self._arrived = threading.Condition()
 
     def attach(self, world: Any, actor: Any) -> None:
@@ -264,30 +272,58 @@ class _FrameCamera:
 
     def _receive(self, image: Any) -> None:
         """On a CARLA thread: copy the BGRA frame out of CARLA's buffer, which
-        is reused, and keep the newest few only."""
+        is reused, and keep it until it is written (the newest
+        :data:`_FRAMES_KEPT` at most)."""
         try:
             pixels = (
                 np.frombuffer(image.raw_data, dtype=np.uint8)
                 .reshape(int(image.height), int(image.width), 4)
                 .copy()
             )
+            frame = int(image.frame)
             with self._arrived:
-                self._frames[int(image.frame)] = pixels
-                for old in sorted(self._frames)[:-4]:
+                self._frames[frame] = pixels
+                self._schedule.keep(frame)
+                for old in sorted(self._frames)[:-_FRAMES_KEPT]:
                     del self._frames[old]
                 self._arrived.notify_all()
         except Exception:
             logger.exception("T4: failed to receive a camera frame")
 
-    def newest_frame(self) -> Optional[int]:
-        """The CARLA frame of the newest image received, if any."""
+    def wait_due(self, frame: int, deadline: float) -> None:
+        """Wait, until the ``time.monotonic()`` *deadline*, for the image due
+        by *frame*, if one is: an image arrives on CARLA's thread, after the
+        tick.  One that does not come in time is not waited for again until
+        an image comes (:meth:`FrameSchedule.miss`)."""
         with self._arrived:
-            return max(self._frames) if self._frames else None
+            schedule = self._schedule
+            schedule.start(frame)
+            while schedule.due(frame):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    logger.debug("T4: no camera frame for frame %d in time", frame)
+                    schedule.miss(frame)
+                    return
+                self._arrived.wait(remaining)
+
+    def frames_after(self, frame: int) -> list[int]:
+        """The frames of the images kept that are after *frame*, oldest first."""
+        with self._arrived:
+            return sorted(f for f in self._frames if f > frame)
+
+    def awaits(self, frame: int) -> bool:
+        """Whether the image of *frame* may still come: it is not kept, and
+        no later one is (a later one first means it was skipped)."""
+        with self._arrived:
+            return frame not in self._frames and not any(
+                f > frame for f in self._frames
+            )
 
     def image_at(
-        self, frame: int, timeout_s: float = _FRAME_TIMEOUT_S
+        self, frame: int, timeout_s: float = 0.0
     ) -> Optional[npt.NDArray[np.uint8]]:
-        """The frame taken on *frame*, waiting up to *timeout_s* for it."""
+        """The image of *frame*, waiting up to *timeout_s* for it; ``None``
+        when it does not come, or a later one came first."""
         deadline = time.monotonic() + timeout_s
         with self._arrived:
             while frame not in self._frames:
@@ -297,7 +333,13 @@ class _FrameCamera:
                 if remaining <= 0.0:
                     return None
                 self._arrived.wait(remaining)
-            return self._frames.pop(frame)
+            return self._frames[frame]
+
+    def discard_through(self, frame: int) -> None:
+        """Drop the images of *frame* and before: written, or never to be."""
+        with self._arrived:
+            for old in [f for f in self._frames if f <= frame]:
+                del self._frames[old]
 
     def destroy(self) -> None:
         if self._sensor is not None:
@@ -378,6 +420,9 @@ class T4Recording:
         # The start frame's world, which no record() call is made on: a sweep
         # taken on it (fed on the next tick) is the first key frame's.
         self._keep_tick(world.get_snapshot())
+        #: The world recorded, which :meth:`close` writes the camera frames
+        #: still pending on.
+        self._world = world
 
         with _lock:
             driver_rear_axle = _driver_rear_axle
@@ -648,11 +693,15 @@ class T4Recording:
         return frame
 
     def _record(self, world: "carla.World") -> None:
+        self._world = world
         frame = self._keep_tick(world.get_snapshot())
         if self.fed_by_driver:
             self._record_fed(world, frame)
             return
 
+        if not self._lidars:
+            self._record_cameras(world, frame)
+            return
         key_frame: Optional[int] = None
         sweeps: list[tuple[int, Any, Any]] = []
         for lidar, mount in self._lidars:
@@ -660,11 +709,6 @@ class T4Recording:
             if sweep is not None and sweep[0] > self._last_frame:
                 sweeps.append((sweep[0], sweep[1], mount))
                 key_frame = sweep[0] if key_frame is None else min(key_frame, sweep[0])
-        if not self._lidars:
-            # Cameras alone: the first one's frames are the key frames.
-            newest = self._cameras[0][1].newest_frame()
-            if newest is not None and newest > self._last_frame:
-                key_frame = newest
         if key_frame is None or key_frame < self.start_frame:
             return
         key_snapshot = self._snapshots.get(key_frame)
@@ -680,12 +724,65 @@ class T4Recording:
         ]
         raw_frames = []
         for channel, camera in self._cameras:
-            image = camera.image_at(key_frame)
+            image = camera.image_at(key_frame, _FRAME_TIMEOUT_S)
+            camera.discard_through(key_frame)
             if image is None:
                 logger.debug("T4 dataset: no %s frame for frame %d", channel, key_frame)
             else:
                 raw_frames.append((channel, image))
         self._write_frame(world, key_frame, key_snapshot, points, [], raw_frames)
+
+    def _record_cameras(self, world: "carla.World", frame: Optional[int]) -> None:
+        """Cameras alone: write every key frame the first camera's images make
+        that is after the one written last, oldest first, as of the tick
+        *frame* (``None``: the recording closes).
+
+        Each camera's image due by *frame* is waited for first, as a LiDAR's
+        sweep is (:meth:`_FrameCamera.wait_due`): images arrive on CARLA's
+        thread, and two can land between two ticks (one late), which are then
+        both written.  A key frame waits for every camera's image of it
+        until the next key frame is due (an interval later), and is then
+        written with those that came; one whose image a camera skipped (a
+        later one came first) is written without it.  When the recording
+        closes, what is left is written, the missing images waited for up to
+        :data:`_FRAME_TIMEOUT_S` in all.  A key frame whose snapshot is gone
+        is skipped.
+        """
+        cameras = [camera for _, camera in self._cameras]
+        deadline = time.monotonic() + _FRAME_TIMEOUT_S
+        if frame is not None:
+            for camera in cameras:
+                camera.wait_due(frame, deadline)
+        interval = self._settings.interval_ticks
+        after = max(self._last_frame, self.start_frame - 1)
+        for key_frame in cameras[0].frames_after(after):
+            if frame is not None and frame < key_frame + interval:
+                if any(camera.awaits(key_frame) for camera in cameras):
+                    # Not every camera's image yet: it may still come.
+                    return
+            key_snapshot = self._snapshots.get(key_frame)
+            if key_snapshot is None:
+                logger.debug("T4 dataset: no snapshot of frame %d; skipped", key_frame)
+                for camera in cameras:
+                    camera.discard_through(key_frame)
+                continue
+            raw_frames = []
+            for channel, camera in self._cameras:
+                # Only when closing is it still waited for; on a tick it is
+                # given up an interval on.
+                timeout = (
+                    max(deadline - time.monotonic(), 0.0) if frame is None else 0.0
+                )
+                image = camera.image_at(key_frame, timeout)
+                camera.discard_through(key_frame)
+                if image is None:
+                    logger.debug(
+                        "T4 dataset: no %s frame for frame %d", channel, key_frame
+                    )
+                else:
+                    raw_frames.append((channel, image))
+            self._last_frame = key_frame
+            self._write_frame(world, key_frame, key_snapshot, [], [], raw_frames)
 
     def _record_fed(self, world: "carla.World", frame: int) -> None:
         """Write what a driver entity fed on *frame*, on the frame its sweeps
@@ -1022,6 +1119,13 @@ class T4Recording:
         with _lock:
             if _active is self:
                 _active = None
+        if self._active and self._cameras and not self._lidars:
+            # The key frames whose images came after the last tick, or with
+            # it: written before the sensors go, as a record() would have.
+            try:
+                self._record_cameras(self._world, None)
+            except Exception:
+                logger.exception("T4 dataset: recording stopped (%s)", self.path)
         self._active = False
         self._destroy_sensors()
         self._snapshots = {}
