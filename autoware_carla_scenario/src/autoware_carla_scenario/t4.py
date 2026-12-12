@@ -335,6 +335,12 @@ class _FrameCamera:
                 self._arrived.wait(remaining)
             return self._frames[frame]
 
+    @property
+    def missed(self) -> bool:
+        """Whether its due image did not come in time, and none has since."""
+        with self._arrived:
+            return self._schedule.missed >= 0
+
     def discard_through(self, frame: int) -> None:
         """Drop the images of *frame* and before: written, or never to be."""
         with self._arrived:
@@ -745,7 +751,8 @@ class T4Recording:
         written with those that came; one whose image a camera skipped (a
         later one came first) is written without it.  When the recording
         closes, what is left is written, the missing images waited for up to
-        :data:`_FRAME_TIMEOUT_S` in all.  A key frame whose snapshot is gone
+        :data:`_FRAME_TIMEOUT_S` in all -- but not from a camera whose due
+        image did not come in time already.  A key frame whose snapshot is gone
         is skipped.
         """
         cameras = [camera for _, camera in self._cameras]
@@ -768,11 +775,12 @@ class T4Recording:
                 continue
             raw_frames = []
             for channel, camera in self._cameras:
-                # Only when closing is it still waited for; on a tick it is
+                # Only when closing is it still waited for, and not from a
+                # camera that missed its due image already; on a tick it is
                 # given up an interval on.
-                timeout = (
-                    max(deadline - time.monotonic(), 0.0) if frame is None else 0.0
-                )
+                timeout = 0.0
+                if frame is None and not camera.missed:
+                    timeout = max(deadline - time.monotonic(), 0.0)
                 image = camera.image_at(key_frame, timeout)
                 camera.discard_through(key_frame)
                 if image is None:
@@ -1119,13 +1127,22 @@ class T4Recording:
         with _lock:
             if _active is self:
                 _active = None
-        if self._active and self._cameras and not self._lidars:
-            # The key frames whose images came after the last tick, or with
-            # it: written before the sensors go, as a record() would have.
-            try:
-                self._record_cameras(self._world, None)
-            except Exception:
-                logger.exception("T4 dataset: recording stopped (%s)", self.path)
+        try:
+            if self._active and self._cameras and not self._lidars:
+                # The key frames whose images came after the last tick, or
+                # with it: written before the sensors go, as a record() would
+                # have.  It can wait, so whatever stops it (an interrupt too)
+                # still leaves the sensors destroyed and the dataset finished.
+                try:
+                    self._record_cameras(self._world, None)
+                except Exception:
+                    logger.exception("T4 dataset: recording stopped (%s)", self.path)
+        finally:
+            finished = self._finish()
+        return finished
+
+    def _finish(self) -> Optional[Path]:
+        """:meth:`close`'s end: the sensors destroyed and the dataset finished."""
         self._active = False
         self._destroy_sensors()
         self._snapshots = {}

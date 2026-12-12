@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
@@ -2110,3 +2111,61 @@ def test_cameras_alone_wait_for_the_due_image_from_carlas_thread(
             timer.join()
         assert recording.frames == frame - 100
     assert recording.close() is not None
+
+
+def test_closing_waits_for_no_image_of_a_camera_that_missed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rear camera that never delivers missed its due image on a tick: the
+    front image pending at close is written without the rear one, and close
+    does not wait out the timeout for it again."""
+    rear = DriverCameraConfig(
+        logical_id="cam_rear", image_width=64, image_height=48, fov=90.0, yaw=180.0
+    )
+    monkeypatch.setattr(t4, "_FRAME_TIMEOUT_S", 0.5)
+    world = _World()
+    recording = _start(
+        tmp_path,
+        monkeypatch,
+        world,
+        _driver(
+            lidars=(), cameras=(_driver().cameras[0], rear), policy_timestep_s=0.05
+        ),
+    )
+    front = world.sensors[0].listener
+    for frame in (101, 102):
+        world.frame = frame
+        front(_camera_image(frame))
+        recording.record(world)  # type: ignore[arg-type]
+    # Frame 102 is pending at close: its rear image may still come.
+    started = time.monotonic()
+    root = recording.close()
+    assert time.monotonic() - started < 0.4
+    assert root is not None
+    channels = sorted(
+        sd["filename"].split("/")[1] for sd in _table(root, "sample_data")
+    )
+    assert channels == ["CAM_FRONT"] * 2
+
+
+def test_an_interrupted_close_still_destroys_the_sensors_and_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """close() writing the pending camera frames can wait; interrupted there,
+    it still destroys the sensors and finishes the dataset."""
+    world = _World()
+    recording = _start(
+        tmp_path, monkeypatch, world, _driver(lidars=(), policy_timestep_s=0.05)
+    )
+    world.frame = 101
+    world.sensors[0].listener(_camera_image(101))
+    recording.record(world)  # type: ignore[arg-type]
+
+    def interrupted(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(recording, "_record_cameras", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        recording.close()
+    assert all(sensor.destroyed for sensor in world.sensors)
+    assert len(_table(dataset_path(tmp_path / "out", "CutInScenario"), "sample")) == 1
