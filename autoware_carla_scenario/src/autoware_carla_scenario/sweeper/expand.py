@@ -1240,8 +1240,8 @@ def _refuse_overridden(
 #: ``case_tags_filter`` by its grid (:func:`.grid.parse_grid`);
 #: ``case_index`` by :func:`expand_sweep` too; ``job_timeout_seconds`` and
 #: ``resume_from`` by the lanelet sweeper
-#: (:mod:`.lanelet_constraint_sweeper`) alone, which a ``--multirun`` batch
-#: refuses (``examples.run._refuse_sweep_keys_a_batch_ignores``, #3386).  Any
+#: (:mod:`.lanelet_constraint_sweeper`) alone: a ``--multirun`` batch
+#: refuses the first and warns of the second (``examples.run``, #3386).  Any
 #: other key is refused
 #: (:func:`check_sweep_keys`, #3342).
 SWEEP_KEYS: tuple[str, ...] = (

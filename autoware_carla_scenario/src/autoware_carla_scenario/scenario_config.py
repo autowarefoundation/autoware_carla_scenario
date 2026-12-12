@@ -776,8 +776,8 @@ class SweepConfig:
     #: ``null`` means the default (120).  Whole seconds, at most 2**31 - 1: a
     #: fraction, a negative value, NaN, infinity, a larger value or text
     #: (``'900'``) is refused (exit 2) before any case runs.  The lanelet
-    #: sweeper's alone: a ``--multirun`` batch, which has none, refuses it
-    #: unless ``null`` or 0 (#3386).
+    #: sweeper's alone: a ``--multirun`` batch, which has none, warns that it
+    #: does not apply it (#3386).
     job_timeout_seconds: int = 120
 
     #: 1-indexed job number to resume from.  Jobs before this index are
@@ -785,8 +785,8 @@ class SweepConfig:
     #: beginning.  A whole number: a bool, a float, a string or a negative
     #: value is refused (exit 2) before any case runs.  ``--resume-from N``
     #: (``SWEEP_RESUME_FROM``) wins over it.  The lanelet sweeper's alone: a
-    #: ``--multirun`` batch refuses it unless ``null`` or 0, and starts at a
-    #: case with ``--resume-from N`` (#3386).
+    #: ``--multirun`` batch refuses it unless ``null`` or 0, and resumes with
+    #: ``--resume-from N``, which counts cases across the whole batch (#3386).
     resume_from: int = 0
 
     #: Concrete cases drawn from the ODD (``docs/odd.md``, "Sampling

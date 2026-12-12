@@ -380,7 +380,7 @@ clock, where it belongs:
 | Guard | Where | Covers |
 |---|---|---|
 | CARLA client RPC timeout (60 s) | `ScenarioRunner.__init__` | `world.tick()` stops returning |
-| `sweep.job_timeout_seconds` (120 s) | sweeper config (the lanelet sweeper's; a `--multirun` batch refuses it) | a whole job overrunning |
+| `sweep.job_timeout_seconds` (120 s) | sweeper config (the lanelet sweeper's; a `--multirun` batch warns that it does not apply it) | a whole job overrunning |
 
 The clock starts after the ego is ready, so an entity that needs an autonomy
 stack to come up does not spend the scenario's timeout booting. Simulation

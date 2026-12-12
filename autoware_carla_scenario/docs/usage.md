@@ -281,16 +281,19 @@ A scenario with more than one case is listed as `name#k` in the summary, and
 `batch_results.json` gives each case its `overrides`. `hydra/sweeper=...` may
 be given but is not needed: the batch is the sweeper.
 
-Two sweep keys are the lanelet sweeper's alone, and a batch refuses them
-rather than ignore them (#3386): `sweep.resume_from` (start the batch at a
-case with `--resume-from N` instead,
-[Resume from a Specific Scenario](#resume-from-a-specific-scenario)) and
-`sweep.job_timeout_seconds` (a batch runs its cases in one queue, with no hard
-per-case timeout). Either set is `Error: <scenario>: sweep.resume_from is 3,
-which a --multirun batch does not read; start the batch at case 3 with
---resume-from 3 instead` (or `sweep.job_timeout_seconds is 900, ...`), exit 1,
-before anything runs or, with `launcher=slurm`, is submitted. Unset -- `null`,
-or `0`, which is what a batch does anyway -- is taken.
+Two sweep keys are the lanelet sweeper's alone (#3386). A batch refuses
+`sweep.resume_from` rather than ignore it and run the cases it would skip:
+`Error: <scenario>: sweep.resume_from is 3, which a --multirun batch does not
+read; a batch resumes with --resume-from N, which counts cases across the
+whole batch`, exit 1, before anything runs or, with `launcher=slurm` or
+`launcher=flyte`, is submitted
+([Resume from a Specific Scenario](#resume-from-a-specific-scenario)). Unset
+-- `null`, or `0` -- is taken; a bool or `0.0` is refused, as the sweeper
+refuses it. A batch runs its cases in one queue, with no hard per-case
+timeout, so it does not apply `sweep.job_timeout_seconds` either; a scenario
+setting it (as [one for Autoware](autoware.md) may) still runs, with one
+`Warning: <scenario>: sweep.job_timeout_seconds is 900, which a --multirun
+batch does not apply ...` (none for `null` or `0`).
 
 A scenario whose sweep expands to no case (its constraints, route or ODD
 sample match nothing on the map) is refused as the lanelet sweeper refuses
@@ -643,7 +646,8 @@ uv run scenario --multirun scenario=traffic_light_compliance/traffic_light_compl
 
 The resume point comes from `--resume-from N` on the command line or from
 `sweep.resume_from` in the config (the lanelet sweeper's alone: a
-`--multirun` batch of a glob or `launcher=slurm` refuses it, and reads
+`--multirun` batch of a glob, `launcher=slurm` or `launcher=flyte` refuses
+it, and reads
 `--resume-from N` only). The command line wins: with
 `sweep.resume_from: 5` in the config, `--resume-from 10` resumes at job 10.
 (`--resume-from` reaches the sweeper as the `SWEEP_RESUME_FROM` environment
