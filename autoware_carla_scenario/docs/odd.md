@@ -1118,7 +1118,7 @@ reading them have controls of their own:
 | Probe | Key | Range |
 |---|---|---|
 | `rainfall_rate_mm_h` | `environment.rainfall_rate_mm_h` | 0-30 mm/h, within the bucket drawn (the rain intensity's: light 0.1-2.5, moderate 2.5-7.6, heavy above) |
-| `fog_visibility_range_m` | `environment.fog_visibility_range_m` | 15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600) |
+| `fog_visibility_range_m` | `environment.fog_visibility_range_m` | 15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600, not detectable 1600-5000, which renders no CARLA fog: `fog_density` 0, the `fog` probe's `none`) |
 | `time_of_day` | `environment.time_of_day` | the label drawn: `day`, `dusk`, `night`, `dawn` |
 | `wind_speed_kmh` | `environment.wind_speed_kmh` | 0-100 km/h, within the bucket drawn (the wind intensity's: light 5-20, moderate 20-50, strong above) |
 | `cloud_cover` | `environment.cloud_cover` | the label drawn: `clear`, `partly_cloudy`, `overcast` |
