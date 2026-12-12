@@ -259,8 +259,11 @@ built. Each vehicle draws once, when it is first put on autopilot
 (TrafficManager; those there at the start in the order they were spawned) or
 departs (SUMO), and keeps its draws -- also across a change of level: a
 background vehicle that leaves CARLA under `hybrid` and comes back is given
-the draws it had (and its quantile of the sight speed), drawing nothing new,
-so the vehicles after it draw what they would have had it never left.
+the draws it had (and its quantile of the sight speed), as is one that
+`sumo` takes into its mesoscopic model and puts back, drawing nothing new,
+so the vehicles after it draw what they would have had it never left. A
+run-wide override draws for those out of CARLA (`hybrid`) or in the
+mesoscopic model (`sumo`) too, in their turn, and they come back with it.
 
 #### `traffic.vehicles`
 
