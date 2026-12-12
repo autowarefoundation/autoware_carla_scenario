@@ -30,7 +30,7 @@ uv sync
 
 This also installs [`carla-driver-interface`](https://github.com/hakuturu583/carla_driver_interface)
 2.x, the policy side of the gRPC contract (versioned on its own; the framework requires
-`carla-driver-interface>=2.6.0,<3`, so a policy accepting 2.6.0 or a later 2.x shares
+`carla-driver-interface>=2.7.0,<3`, so a policy accepting 2.7.0 or a later 2.x shares
 the environment),
 and the CARLA client, typesafe_carla. Its wheel carries a prebuilt CPython package.
 Where that package does not match the installed toolchain, the first run that

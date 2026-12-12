@@ -1429,6 +1429,8 @@ classDiagram
 
     class CarlaDriverEntity {
         +handshake: BridgeHandshake | None
+        +set_desired_speed() velocity limit
+        +change_lane() lateral offset
     }
 
     class BridgeHandshake {

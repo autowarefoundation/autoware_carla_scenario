@@ -154,6 +154,8 @@ class RendererDataBuilder:
         ego_pose: Pose,
         lidar: Sequence[carla_driver_pb2.LidarSweep] = (),
         t4_scene: bytes = b"",
+        velocity_limit_mps: Optional[float] = None,
+        lateral_offset_m: float = 0.0,
     ) -> bytes:
         """Return the serialized payload for this instant.
 
@@ -164,6 +166,10 @@ class RendererDataBuilder:
             lidar: This step's LiDAR sweeps, already in the rig frame.
             t4_scene: The rollout so far as a serialized T4Scene
                 (``driver.t4_scene``), or empty.
+            velocity_limit_mps: The highest speed the scenario lets the ego
+                drive (``velocity_limit_mps``), or ``None`` for none.
+            lateral_offset_m: How far the scenario asks the ego to drive off
+                its route, positive to the left (``lateral_offset_m``).
 
         Returns:
             The serialized ``CarlaRendererData``.  If collecting the ground truth
@@ -185,6 +191,11 @@ class RendererDataBuilder:
         data.lidar.extend(lidar)
         if t4_scene:
             data.t4_scene = t4_scene
+        # The scenario's requests, which are not ground truth: sent even when
+        # collecting that failed.
+        if velocity_limit_mps is not None:
+            data.velocity_limit_mps = float(velocity_limit_mps)
+        data.lateral_offset_m = float(lateral_offset_m)
         return data.SerializeToString()
 
     def _build(

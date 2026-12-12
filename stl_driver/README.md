@@ -195,6 +195,13 @@ on a git commit cannot be uploaded there.
 
 ## Running it in a scenario
 
+What the scenario asks of the ego reaches the policy as requests, not
+commands: a `set_speed` card is its velocity limit, which it drives to, and a
+`lane_change` card a lateral offset, by which it shifts the route it follows
+(`CarlaRendererData.velocity_limit_mps` / `lateral_offset_m`). A run whose
+speed needs more than 80 m of road ahead (four seconds at 20 m/s) wants a
+longer `driver.route_horizon_m`.
+
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
 so add it to the framework's environment and name it as the driver policy.

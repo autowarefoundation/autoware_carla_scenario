@@ -9,7 +9,7 @@ resolution-markers = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.6.1"
+version = "2.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
@@ -23,9 +23,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/9e/8217a92faee46a4a1e61e290eaa0c1ab69a6b5c49e900d124b3abedaf1ca/carla_driver_interface-2.6.1.tar.gz", hash = "sha256:b33789aa6c9d9eccb089d3d8930a770b7224c516c27449ab81f38480c638c694", size = 88219, upload-time = "2026-12-01T02:47:59.789Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/4f/7bdb1de07460109511c3507571bac41559eeb81adbdc5e81473eaea2ed24/carla_driver_interface-2.7.0.tar.gz", hash = "sha256:5ede91fc5416d32f1b230105e76ac3c792dd9aeb395b7ca64b553b509c7af1fb", size = 88323, upload-time = "2026-12-11T23:49:58.577Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/45/30/344652cda0d8f9ade29e102ea2385b486398be6df9f99bbf1f4f2be6edcf/carla_driver_interface-2.6.1-py3-none-any.whl", hash = "sha256:e8a5aacfbf57e80b8d46bc8b736bb36fc4b9af6ee17be3ced86e6e07b56638f8", size = 96660, upload-time = "2026-12-01T02:47:58.692Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/4e/796c4df4354437dc82284f34fc7c2824f9541b643263f4356c278b71975f/carla_driver_interface-2.7.0-py3-none-any.whl", hash = "sha256:20cb4d68a43fdf088f6cd9799a982fa3c0ba8e8c09b237c2e0654e45d288fda8", size = 96775, upload-time = "2026-12-11T23:49:57.455Z" },
 ]
 
 [[package]]
@@ -2099,7 +2099,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carla-driver-interface", specifier = ">=2.6.0,<3" },
+    { name = "carla-driver-interface", specifier = ">=2.7.0,<3" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "stlcgpp", git = "https://github.com/UW-CTRL/stlcg-plus-plus?rev=44467eec5c21763597e5f6753cec6759a5bc0ac0" },
     { name = "torch", specifier = ">=2.6,<3" },

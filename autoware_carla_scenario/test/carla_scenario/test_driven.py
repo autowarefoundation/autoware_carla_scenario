@@ -502,14 +502,57 @@ class TestEntitiesThatAreNotBackendDriven:
             entity.change_lane(_World(_Map(None)), LaneChangeDirection.LEFT)
         assert "not driven by the TrafficManager" in caplog.text
 
-    def test_a_driver_ego_refuses_a_forced_lane_change(self, caplog) -> None:
+    def test_a_driver_ego_asks_its_policy_for_a_lateral_offset(self, caplog) -> None:
+        """Not forced through the TrafficManager: the policy is told how far
+        off its route to drive (``lateral_offset_m``), one lane width to the
+        side asked, ramped over the distance driven."""
+        from types import SimpleNamespace
+
         from autoware_carla_scenario.driver import DriverClientConfig
         from autoware_carla_scenario.entity import CarlaDriverEntity
 
+        actor = SimpleNamespace(get_velocity=lambda: SimpleNamespace(x=10.0, y=0.0))
         entity = CarlaDriverEntity(DriverClientConfig())
         with caplog.at_level("WARNING"):
-            entity.change_lane(_World(_Map(None)), LaneChangeDirection.RIGHT)
-        assert "not driven by the TrafficManager" in caplog.text
+            entity.change_lane(
+                _World(_Map(None)), LaneChangeDirection.RIGHT, lane_change_length_m=35.0
+            )
+        assert "not driven by the TrafficManager" not in caplog.text
+        assert not entity.lane_change_finished(_World(_Map(None)))
+        # One tick at 10 m/s: 0.5 m of the 35, so 1/70 of the 3.5 m lane.
+        entity._advance_shift(actor)
+        assert entity._lateral_offset_m == pytest.approx(-0.05)
+        for _ in range(80):
+            entity._advance_shift(actor)
+        assert entity._lateral_offset_m == pytest.approx(-3.5)
+        assert entity.lane_change_finished(_World(_Map(None)))
+        # A second change moves on from where the first left it, at once.
+        entity.change_lane(_World(_Map(None)), LaneChangeDirection.LEFT)
+        entity._advance_shift(actor)
+        assert entity._lateral_offset_m == pytest.approx(0.0)
+
+    def test_a_cancelled_lateral_offset_holds_where_it_got_to(self) -> None:
+        from types import SimpleNamespace
+
+        from autoware_carla_scenario.driver import DriverClientConfig
+        from autoware_carla_scenario.entity import CarlaDriverEntity
+
+        actor = SimpleNamespace(get_velocity=lambda: SimpleNamespace(x=10.0, y=0.0))
+        entity = CarlaDriverEntity(DriverClientConfig())
+        entity.change_lane(
+            _World(_Map(None)),
+            LaneChangeDirection.LEFT,
+            start_after_m=1.0,
+            lane_change_length_m=35.0,
+        )
+        for _ in range(4):
+            entity._advance_shift(actor)
+        # 2 m driven, 1 m of it into the ramp.
+        assert entity._lateral_offset_m == pytest.approx(0.1)
+        entity.cancel_lane_change(_World(_Map(None)))
+        entity._advance_shift(actor)
+        assert entity._lateral_offset_m == pytest.approx(0.1)
+        assert entity.lane_change_finished(_World(_Map(None)))
 
 
 class TestTheActionDelegates:

@@ -100,6 +100,11 @@ CARLA when available and falls back to 13.9 m/s (50 km/h) when it does not
 speed at the target, so a speed more than 0.5 m/s above the cruise speed is
 reported as a `speed_limit` violation even while it is under the posted limit.
 
+When the runtime sets the ego a velocity limit (`velocity_limit_mps`: a
+scenario's `set_speed` on it), the target is that limit, in place of both the
+cruise speed and the posted one -- the run chose the speed, and on a test track
+what is "posted" is the simulator's default.
+
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
 □ (speed > -0.05)
@@ -319,6 +324,15 @@ failing.
 ```
 Cover a reasonable distance over the horizon: half of what travelling at the
 average of the current and target speeds would cover.
+
+Under a velocity limit the runtime set, it asks instead for `pace_fraction`
+(0.98) of what reaching that speed at `pace_accel_mps2` (1.5 m/s²) and holding
+it would cover (`STLDriverConfig.paced_progress_target_m`): a run that sets a
+test speed means it to be driven, not half of it.  Half was a floor on effort,
+and with `speed_limit` saturated and nothing else paying for speed, the
+vehicle settled wherever that floor was met -- 13.5 m/s under a 19.4 m/s
+limit.  Paced, it holds 98-100 % of the limit; the gate below still lets it
+give way.
 
 Scaling by the *current* speed matters.  A target of "half the cruise speed
 for four seconds" is simply unreachable from a standstill -- the acceleration
