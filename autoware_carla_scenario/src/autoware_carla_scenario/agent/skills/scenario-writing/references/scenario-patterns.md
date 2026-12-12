@@ -129,20 +129,19 @@ self.register_fail_condition(
 ### Temporary Stop Verification
 
 ```python
-# Verify the ego stops, then restarts
+# Verify the ego stops, then restarts (as examples/temporary_stop.py does).
+# Latch the stop, but not the restart: the AND then fires on a tick on which
+# the ego is moving again after it has stopped. Latching the restart too would
+# only say both happened, in any order -- an ego already moving before its
+# stop, which then never restarts, would pass.
 stopped = StickyCondition(
     StandstillCondition(EGO_ROLE_NAME, stop_duration, label="ego_stopped")
 )
-restarted = StickyCondition(
-    AndCondition([
-        ElapsedTimeCondition(check_after, label="restart_check"),
-        SpeedCondition(
-            EGO_ROLE_NAME,
-            restart_speed_kmh / 3.6,
-            ComparisonRule.GREATER_THAN_OR_EQUAL,
-            label="ego_restarted",
-        ),
-    ])
+restarted = SpeedCondition(
+    EGO_ROLE_NAME,
+    restart_speed_kmh / 3.6,
+    ComparisonRule.GREATER_THAN_OR_EQUAL,
+    label="ego_restarted",
 )
 self.register_pass_condition(AndCondition([stopped, restarted]))
 ```
