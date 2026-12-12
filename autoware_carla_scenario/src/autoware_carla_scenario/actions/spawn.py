@@ -961,16 +961,32 @@ def _height_hint(
     ],
     reference: _BroughtInReferences,
 ) -> float:
-    """The height to read the road under *position* near: that of the entity
-    it is written against (:func:`~..trajectory.model.placed_against_entity`;
-    the ego for a route pose), else -- or where that entity cannot be read --
-    0."""
-    if not placed_against_entity(position):
-        return 0.0
-    against: Optional[Union[EntityRole, str]] = EGO_ROLE_NAME
+    """The height to read the road under *position* near, where it has none
+    of its own -- so that where roads are stacked the one read is the one the
+    place is on:
+
+    * a :class:`~..trajectory.model.RelativeLanePose`: its ``entity_ref``'s;
+    * a pose laid out on the ego's route from where the ego is or along its
+      way -- a :class:`~..trajectory.model.RouteCrosswalkPose`, a
+      :class:`~..trajectory.model.RouteCrossingPose`, and a
+      :class:`~..trajectory.model.RouteLanePose`,
+      :class:`~..trajectory.model.RouteOppositePose` or
+      :class:`~..trajectory.model.RouteRoadsidePose` without an ``anchor``:
+      the ego's;
+    * any other -- a route pose counted from an ``anchor`` (a named point of
+      the route, not the ego), a ``MapPose``, ``CarlaWorldPose``,
+      ``Lanelet2Pose`` or ``OpenDrivePose``: 0.
+
+    0 too where that entity cannot be read (not in the scene, or a
+    ``RelativeLanePose`` without an ``entity_ref``)."""
+    against: Optional[Union[EntityRole, str]] = None
     if isinstance(position, RelativeLanePose):
         relative: RelativeLanePose = position
         against = relative.entity_ref
+    elif isinstance(position, (RouteCrosswalkPose, RouteCrossingPose)):
+        against = EGO_ROLE_NAME
+    elif placed_against_entity(position):
+        against = EGO_ROLE_NAME  # a route pose counted from the ego
     if against is None:
         return 0.0
     try:
