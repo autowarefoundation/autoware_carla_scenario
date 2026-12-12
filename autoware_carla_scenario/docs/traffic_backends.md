@@ -1837,7 +1837,13 @@ physics` follows that plan on the grip CARLA gives its wheels.
 **Traffic lights** (`traffic_light_authority`): `carla` (default) gives SUMO's
 signals the states of CARLA's lights every step, so a scenario that sets the
 lights sets them for SUMO's traffic too; `sumo` drives CARLA's lights from
-SUMO's programs; `none` leaves each alone. CARLA's lights are applied while
+SUMO's programs; `none` leaves each alone. Under `sumo`, a light SUMO switches
+is set back to SUMO's state on the next tick, and every tick after, whatever the
+scenario set it to: a `TrafficSignalAction` or `TrafficSignalControllerAction`
+on such a light is undone (the run logs a warning naming the lights it set back;
+lights SUMO does not switch keep the scenario's state). A scenario that sets
+traffic lights, or judges the ego by them (running a red, stopping at one),
+needs `carla`, the default. CARLA's lights are applied while
 SUMO warms up too, so the queues it starts with are the ones they would build.
 Under `carla`, `Red`, `Yellow` and `Green` set SUMO's `r`, `y` and `G` (`g`
 where SUMO's own program has a permissive green), and a light switched `Off` --
