@@ -671,14 +671,8 @@ class _DrawnVehicles(_HeldVehicles):
     def setAccel(self, sumo_id: str, value: float) -> None:
         self._give(sumo_id, "accel", value)
 
-    def setDecel(self, sumo_id: str, value: float) -> None:
-        self._give(sumo_id, "decel", value)
-
     def setParameter(self, sumo_id: str, key: str, value: str) -> None:
         pass
-
-    def getVehicleClass(self, sumo_id: str) -> str:
-        return "bicycle" if sumo_id.startswith("bike") else "passenger"
 
 
 class _LeavingQueueModel(_QueueModel):
@@ -771,7 +765,7 @@ def test_a_run_wide_override_draws_for_a_vehicle_in_the_queue_model_in_its_turn(
     """A run-wide override given while a vehicle is in the queue model draws
     for it too, in its turn among SUMO's: it comes back with the new draw,
     and the vehicles after it draw what they would have had it never left
-    (#3444)."""
+    (#3444).  ``None`` is the baseline the held case must match."""
     from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
 
     backend, vehicles, _meso, departing = _drawing_backend(
@@ -803,64 +797,87 @@ def _round(vehicles: _DrawnVehicles) -> dict[str, dict[str, float]]:
 
 
 @pytest.mark.parametrize("round_trip", [False, True])
-def test_a_bicycle_keeps_its_riders_draws_across_a_mesoscopic_round_trip(
+def test_an_entitys_own_draws_are_kept_not_redrawn_across_a_round_trip(
     round_trip: bool,
 ) -> None:
-    """A bicycle back from the queue model departs again too: its rider is
-    given the ``bicycles`` draws it had, drawing nothing new, and the rider
-    after it draws what it would have had it never left (#3444)."""
-    from autoware_carla_scenario.traffic.parameters import BicycleParameters, Spread
+    """Its own overrides' draws come back with it like the run's, drawing
+    nothing new: drawn again on every return, they took the next vehicle's
+    draw from the run's stream (#3444, #2592).  ``False`` is the baseline."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
 
-    backend, vehicles, _meso, departing = _drawing_backend()
-    backend.override_bicycle_parameters(
-        None, BicycleParameters(accel=Spread(1.2, 0.3), decel=Spread(3.0, 0.5))
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
     )
-    _depart(backend, vehicles, departing, "bike1")
-    first = dict(vehicles.given["bike1"])
+    _depart(backend, vehicles, departing, "e1")
+    own = VehicleParameters(min_gap_m=Spread(2.5, 1.0))
+    backend._keep_own_overrides("e1", own)
+    backend._draw_vehicle("e1", own)
     if round_trip:
-        assert backend._to_mesoscopic("bike1", 0.0)
-        assert backend._meso_bicycles == {"bike1"}
-        vehicles.given.pop("bike1")
-        assert backend._to_microscopic(None, "bike1", 1.0)
-        _depart(backend, vehicles, departing, "bike1")
-        assert vehicles.given["bike1"] == first
-        assert backend._meso_draws == {} and backend._meso_bicycles == set()
-    _depart(backend, vehicles, departing, "bike2")
+        assert backend._to_mesoscopic("e1", 0.0)
+        vehicles.given.pop("e1")
+        assert backend._to_microscopic(None, "e1", 1.0)
+        _depart(backend, vehicles, departing, "e1")
+    _depart(backend, vehicles, departing, "bg2")
     assert _round(vehicles) == {
-        "bike1": {"accel": 1.354, "decel": 2.074},
-        "bike2": {"accel": 0.967, "decel": 2.212},
+        "e1": {"speed_factor": 1.051, "min_gap_m": 0.649},
+        "bg2": {"speed_factor": 0.922},
     }
 
 
-@pytest.mark.parametrize("held", [None, "bike2", "bg2"])
-def test_a_run_wide_override_draws_for_held_bicycles_and_vehicles_by_kind(
-    held: str | None,
+@pytest.mark.parametrize("held", [False, True])
+def test_an_entitys_own_override_while_mesoscopic_draws_where_it_would_have(
+    held: bool,
 ) -> None:
-    """A run-wide ``bicycles`` override draws for a held bicycle in its turn
-    and not for a held car; a ``vehicles`` one the other way round: each
-    comes back with what it would have had it never left (#3444)."""
-    from autoware_carla_scenario.traffic.parameters import (
-        BicycleParameters,
-        Spread,
-        VehicleParameters,
-    )
+    """Given while the queue model holds the entity, its own override is
+    drawn at once, as in SUMO, and kept for its return: the vehicles after
+    it draw what they would have had it never left (#3444).  ``False`` is
+    the baseline."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
 
-    backend, vehicles, _meso, departing = _drawing_backend()
-    _depart(backend, vehicles, departing, "bg1", "bg2", "bike1", "bike2", "bike3")
-    if held is not None:
-        assert backend._to_mesoscopic(held, 0.0)
-    backend.override_bicycle_parameters(None, BicycleParameters(accel=Spread(1.2, 0.3)))
-    backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6, 0.5)))
-    if held is not None:
-        assert backend._to_microscopic(None, held, 1.0)
-        _depart(backend, vehicles, departing, held)
-    assert _round(vehicles) == {
-        "bg1": {"accel": 1.812},
-        "bg2": {"accel": 3.064},
-        "bike1": {"accel": 1.354},
-        "bike2": {"accel": 0.645},
-        "bike3": {"accel": 0.967},
-    }
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "e1", "bg2")
+    entity = SimpleNamespace(actor=None, role_name="npc")
+    if held:
+        assert backend._to_mesoscopic("e1", 0.0)
+        backend._meso_entities["e1"] = entity
+    else:
+        backend._driven["e1"] = entity
+    backend.override_entity_parameters(
+        None, VehicleParameters(min_gap_m=Spread(2.5, 1.0)), entity
+    )
+    _depart(backend, vehicles, departing, "bg3")
+    gap = (
+        backend._meso_draws["e1"]["min_gap_m"]
+        if held
+        else vehicles.given["e1"]["min_gap_m"]
+    )
+    assert round(gap, 3) == 1.723
+    assert round(vehicles.given["bg3"]["speed_factor"], 3) == 0.842
+
+
+def test_a_released_vehicle_back_from_the_queue_model_keeps_its_draws() -> None:
+    """Put back and published before it departs (released to CARLA), it is
+    still given its draws, for when SUMO drives it again; a run-wide
+    override meanwhile does not draw for it, as for any vehicle CARLA
+    drives (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "bg1")
+    first = dict(vehicles.given["bg1"])
+    assert backend._to_mesoscopic("bg1", 0.0)
+    vehicles.given.pop("bg1")
+    assert backend._to_microscopic(None, "bg1", 1.0)
+    backend._external["bg1"] = SimpleNamespace(id=1)
+    vehicles.present.discard("bg1")  # not departed yet
+    backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6)))
+    assert backend._meso_draws["bg1"] == first
+    _depart(backend, vehicles, departing, "bg1")
+    assert vehicles.given["bg1"] == first
 
 
 def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:
@@ -871,18 +888,16 @@ def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:
     backend, vehicles, _meso, departing = _drawing_backend(
         speed_factor=Spread(1.0, 0.1)
     )
-    _depart(backend, vehicles, departing, "bg1", "bike2", "bg3")
-    backend._background.update({"bg1", "bike2"})
-    for sumo_id in ("bg1", "bike2", "bg3"):
+    _depart(backend, vehicles, departing, "bg1", "bg2", "bg3")
+    backend._background.update({"bg1", "bg2"})
+    for sumo_id in ("bg1", "bg2", "bg3"):
         assert backend._to_mesoscopic(sumo_id, 0.0)
-    assert set(backend._meso_draws) == {"bg1", "bike2", "bg3"}
-    assert backend._meso_bicycles == {"bike2"}
+    assert set(backend._meso_draws) == {"bg1", "bg2", "bg3"}
     assert backend._vehicle_draws == {}
     backend.remove_background(None, "bg1")  # held in the queue model
-    assert backend._to_microscopic(None, "bike2", 1.0)
-    backend.remove_background(None, "bike2")  # put back, not departed yet
+    assert backend._to_microscopic(None, "bg2", 1.0)
+    backend.remove_background(None, "bg2")  # put back, not departed yet
     assert set(backend._meso_draws) == {"bg3"}
-    assert backend._meso_bicycles == set()
     _depart(backend, vehicles, departing, "bg4")
     assert set(backend._vehicle_draws) == {"bg4"}
     backend._background.add("bg4")
@@ -890,7 +905,6 @@ def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:
     assert backend._vehicle_draws == {}
     backend.close()
     assert backend._meso_draws == {} and backend._vehicle_draws == {}
-    assert backend._meso_bicycles == set()
 
 
 class _Roads:

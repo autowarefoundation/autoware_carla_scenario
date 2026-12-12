@@ -540,10 +540,9 @@ class SumoTrafficBackend(TrafficBackend):
         #: wins): drawn for it again each time it departs into SUMO, after
         #: the run's, so a mesoscopic round trip keeps them (#2592).
         self._own_overrides: dict[str, VehicleParameters] = {}
-        #: SUMO id -> the parameters last sent to it (field -> value, as
-        #: :meth:`_draw_vehicle`, or :meth:`_draw_bicycle` for a bicycle,
-        #: drew it), while SUMO has it: what it keeps across a change of
-        #: level (:attr:`_meso_draws`).
+        #: SUMO id -> the vehicle parameters last sent to it (field ->
+        #: value, as :meth:`_draw_vehicle` drew it), while SUMO has it: what
+        #: it keeps across a change of level (:attr:`_meso_draws`).
         self._vehicle_draws: dict[str, dict[str, Union[float, bool]]] = {}
         #: SUMO id -> the speed (m/s) set_desired_speed() last held it at.
         self._commanded: dict[str, float] = {}
@@ -709,14 +708,13 @@ class SumoTrafficBackend(TrafficBackend):
         #: speed while the fog lasts, and it gets its own back when the fog
         #: clears or it returns to SUMO.
         self._meso_held: dict[str, tuple[float, float, float]] = {}
-        #: SUMO id -> the parameters last sent to a vehicle the queue model
-        #: holds, or that was put back into SUMO and has not departed yet:
-        #: sent again as it departs, drawing nothing new, so it keeps its
-        #: draws and the vehicles after it draw what they would have had it
-        #: never left (#3444).  The bicycles among them are in
-        #: :attr:`_meso_bicycles`: their riders draw ``bicycles``' fields.
+        #: SUMO id -> the vehicle parameters last sent to a vehicle the
+        #: queue model holds (never a bicycle: those stay in SUMO), or that
+        #: was put back into SUMO and has not departed yet: sent again as it
+        #: departs, drawing nothing new, so it keeps its draws and the
+        #: vehicles after it draw what they would have had it never left
+        #: (#3444).
         self._meso_draws: dict[str, dict[str, Union[float, bool]]] = {}
-        self._meso_bicycles: set[str] = set()
         #: SUMO time at which the next level decision is due.
         self._fidelity_due = -math.inf
         #: SUMO ids of driven vehicles that stay microscopic: their entity
@@ -819,8 +817,12 @@ class SumoTrafficBackend(TrafficBackend):
             self._keep_released_overrides(released[0], overrides)
             self._keep_own_overrides(released[0], overrides)
         elif meso_id is not None:
-            # Mesoscopic: drawn for it when it departs into SUMO again.
+            # Mesoscopic: drawn now, where the stream is, as in SUMO, and
+            # given it when it departs into SUMO again (#3444).
             self._keep_own_overrides(meso_id, overrides)
+            kept = self._meso_draws.get(meso_id)
+            if kept is not None:
+                kept.update(self._vehicle_draw(overrides))
         elif sumo_id is not None:
             self._keep_own_overrides(sumo_id, overrides)
             if self._is_bicycle(sumo_id):
@@ -918,10 +920,11 @@ class SumoTrafficBackend(TrafficBackend):
         if not self._running:
             return
         for sumo_id, held in self._in_turn():
+            if sumo_id in self._external:
+                continue  # CARLA drives it
             if held is None:
-                if sumo_id not in self._external:
-                    self._draw_vehicle(sumo_id, overrides)
-            elif sumo_id not in self._meso_bicycles:
+                self._draw_vehicle(sumo_id, overrides)
+            else:
                 held.update(self._vehicle_draw(overrides))
         # The released ones draw them when SUMO drives them again.
         for handed in self._handed.values():
@@ -966,14 +969,13 @@ class SumoTrafficBackend(TrafficBackend):
         )
         if not self._running:
             return
-        for sumo_id, held in self._in_turn():
-            if held is None:
-                if sumo_id not in self._external and self._is_bicycle(sumo_id):
-                    self._draw_bicycle(sumo_id, overrides)
-            elif sumo_id in self._meso_bicycles:
-                held.update(self._bicycle_draw(overrides))
+        for sumo_id in self._traci.vehicle.getIDList():
+            if sumo_id not in self._external and self._is_bicycle(sumo_id):
+                self._draw_bicycle(sumo_id, overrides)
 
-    def _in_turn(self) -> Iterator[tuple[str, Optional[dict[str, Union[float, bool]]]]]:
+    def _in_turn(
+        self,
+    ) -> Iterator[tuple[str, Optional[dict[str, Union[float, bool]]]]]:
         """Every vehicle a run-wide override draws for, in its turn: SUMO's,
         with ``None``, and those the queue model holds (or that are back in
         SUMO and have not departed yet), with the draws kept for them, which
@@ -1805,7 +1807,6 @@ class SumoTrafficBackend(TrafficBackend):
         self._meso_widths = {}
         self._meso_held = {}
         self._meso_draws = {}
-        self._meso_bicycles = set()
         self._vehicle_draws = {}
         self._fidelity_due = -math.inf
         self._stays_microscopic = set()
@@ -3405,13 +3406,11 @@ class SumoTrafficBackend(TrafficBackend):
             self._meso_widths.pop(handle, None)
             self._meso_held.pop(handle, None)
             self._meso_draws.pop(handle, None)
-            self._meso_bicycles.discard(handle)
             return
         # Put back and not departed yet, it keeps its draws no longer; nor
         # one in SUMO, whose removal getArrivedIDList reports at once, not
         # after the next step (_forget_arrived).
         self._meso_draws.pop(handle, None)
-        self._meso_bicycles.discard(handle)
         self._vehicle_draws.pop(handle, None)
         try:
             self._traci.vehicle.remove(handle)
@@ -4638,7 +4637,6 @@ class SumoTrafficBackend(TrafficBackend):
             self._meso_widths.pop(vehicle.id, None)
             self._meso_held.pop(vehicle.id, None)
             self._meso_draws.pop(vehicle.id, None)
-            self._meso_bicycles.discard(vehicle.id)
         if now >= self._fidelity_due:
             self._fidelity_due = now + self._config.mesoscopic.update_interval_s
             self._rebalance_fidelity(world, now, entities=entities)
@@ -4781,9 +4779,6 @@ class SumoTrafficBackend(TrafficBackend):
         # returns (_to_microscopic).  The capped speed alone would outlast
         # the fog (#1988).
         held = self._max_speeds.get(sumo_id)
-        # Its draws go with it, given again when it is back (#3444); a
-        # bicycle's are its rider's, ``bicycles``' fields.
-        bicycle = self._is_bicycle(sumo_id)
         # Into the mesoscopic model first: one that refuses it (SUMO's
         # mesoscopic one may) leaves the vehicle where it is, in SUMO and
         # CARLA.
@@ -4825,9 +4820,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._meso_widths[sumo_id] = width
         if held is not None:
             self._meso_held[sumo_id] = held
+        # Its draws go with it, given again when it is back (#3444).
         self._meso_draws[sumo_id] = self._vehicle_draws.pop(sumo_id, {})
-        if bicycle:
-            self._meso_bicycles.add(sumo_id)
         if entity is not None:
             self._mark_fidelity(entity, SimulationFidelity.MESOSCOPIC)
             logger.info("SUMO: %s is mesoscopic now; out of CARLA", sumo_id)
@@ -5274,30 +5268,24 @@ class SumoTrafficBackend(TrafficBackend):
         draws = bool(parameters.set_fields())
         sublane = self._config.lateral_resolution_m is not None
         own = self._own_overrides
-        # Back from the queue model: the draws they had, not new ones from
-        # the run's stream -- a bicycle's rider's too (#3444).
-        back: dict[str, dict[str, Union[float, bool]]] = {}
-        if self._meso_draws:
+        returning = self._meso_draws
+        if draws or sublane or own or returning:
             for sumo_id in self._departed_ids():
-                kept = self._meso_draws.pop(sumo_id, None)
+                kept = returning.pop(sumo_id, None)
                 if kept is not None:
-                    self._meso_bicycles.discard(sumo_id)
-                    back[sumo_id] = kept
-        if draws or sublane or own or back:
-            for sumo_id in self._departed_ids():
-                kept = back.get(sumo_id)
+                    # Back from the queue model: the draws it had, its own
+                    # overrides' among them, not new ones from the run's
+                    # stream (#3444, #2592) -- also when released, so that
+                    # SUMO drives it with them again at resume().
+                    self._send_vehicle_draws(sumo_id, kept)
                 if self._published_here(sumo_id):  # CARLA's side drives those
                     continue
                 if sublane:
                     self._no_sidestep_standing(sumo_id)
-                if kept is not None:
-                    self._send_vehicle_draws(sumo_id, kept)
-                elif draws:
+                if kept is None and draws:
                     self._draw_vehicle(sumo_id, parameters)
-                if sumo_id in own:
-                    # Its own over the run's: lost to the draw above on
-                    # every departure -- back from the mesoscopic model among
-                    # them -- otherwise (#2592).
+                if kept is None and sumo_id in own:
+                    # Its own over the run's, given it after the run's draw.
                     self._draw_vehicle(sumo_id, own[sumo_id])
         overrides = self._pedestrian_overrides
         if overrides is not None:
@@ -5306,11 +5294,7 @@ class SumoTrafficBackend(TrafficBackend):
         riders = self._bicycle_overrides
         if riders is not None:
             for sumo_id in self._departed_ids():
-                if (
-                    sumo_id not in back
-                    and not self._published_here(sumo_id)
-                    and self._is_bicycle(sumo_id)
-                ):
+                if not self._published_here(sumo_id) and self._is_bicycle(sumo_id):
                     self._draw_bicycle(sumo_id, riders)
 
     def _no_sidestep_standing(self, sumo_id: str) -> None:
@@ -5361,9 +5345,12 @@ class SumoTrafficBackend(TrafficBackend):
     def _send_vehicle_draws(
         self, sumo_id: str, values: dict[str, Union[float, bool]]
     ) -> None:
-        """Give *sumo_id* *values* (:meth:`_vehicle_draw`'s, or
-        :meth:`_bicycle_draw`'s, whose setters are the vehicles'), and keep
-        each one sent as the vehicle's own (:attr:`_vehicle_draws`)."""
+        """Give *sumo_id* *values* (:meth:`_vehicle_draw`'s), and keep each
+        one sent as the vehicle's own (:attr:`_vehicle_draws`)."""
+        pending = self._meso_draws.get(sumo_id)
+        if pending is not None:
+            # Put back and not departed yet: what it departs with (#3444).
+            pending.update(values)
         vehicle = self._traci.vehicle
         sent = self._vehicle_draws.setdefault(sumo_id, {})
         try:
@@ -5391,18 +5378,17 @@ class SumoTrafficBackend(TrafficBackend):
     def _draw_bicycle(self, sumo_id: str, parameters: BicycleParameters) -> None:
         """Give the bicycle *sumo_id* its own draw of each field *parameters*
         sets that a bicycle can be given during a run."""
-        self._send_vehicle_draws(sumo_id, self._bicycle_draw(parameters))
-
-    def _bicycle_draw(
-        self, parameters: BicycleParameters
-    ) -> dict[str, Union[float, bool]]:
-        """One rider's draw of each field *parameters* sets that a bicycle
-        can be given during a run, from the run's stream."""
-        values: dict[str, Union[float, bool]] = {}
-        for name, spread in parameters.spreads().items():
-            if name in _BICYCLE_SETTERS:
-                values[name] = spread.draw(self._draws, BICYCLE_BOUNDS[name])
-        return values
+        vehicle = self._traci.vehicle
+        try:
+            for name, spread in parameters.spreads().items():
+                setter = _BICYCLE_SETTERS.get(name)
+                if setter is not None:
+                    draw = spread.draw(self._draws, BICYCLE_BOUNDS[name])
+                    getattr(vehicle, setter)(sumo_id, draw)
+        except Exception as exc:  # noqa: BLE001 - one bicycle must not end the run
+            logger.warning(
+                "SUMO could not set the bicycle parameters of %s: %s", sumo_id, exc
+            )
 
     def _draw_person(self, person: str, parameters: PedestrianParameters) -> None:
         """Give SUMO's pedestrian *person* its own draw of the fields
