@@ -2830,7 +2830,7 @@ why: its task's state and error), each submission's job and tasks (state,
 host, cases done, peak memory), and the cases as they land, before the batch
 has a summary. A submission with no job id names no job: while its `sbatch`
 is in flight it reads *being submitted* and its cases pending; once that
-`sbatch` timed out it reads *sbatch timed out*, with when, and its cases
+`sbatch` timed out (or was interrupted) it reads *sbatch timed out*, with when, and its cases
 unknown, since the job may exist all the same (check `squeue --me`); a record
 its submitter left behind more than 600 s ago reads *no job*, and its cases
 missing. Its buttons run `scenario-slurm` on the batch: *Resubmit
