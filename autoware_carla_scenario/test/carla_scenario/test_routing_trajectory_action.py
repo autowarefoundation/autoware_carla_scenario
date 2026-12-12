@@ -486,6 +486,112 @@ class TestInitialOffsetWithALateFirstVertex:
         assert entity.actor.x == pytest.approx(10.5)
 
 
+def _arrivals(action: RoutingAction) -> list[tuple[int, float, float, str]]:
+    """The waypoint arrivals noted: vertex, target and actual time, kind."""
+    return [
+        (a.vertex, round(a.target_t, 6), round(a.actual_t, 6), a.kind)
+        for a in action.take_waypoint_arrivals()
+    ]
+
+
+class TestArrivalsFromTheStartPoint:
+    """A vertex before the point a run starts from is passed already, not
+    reached: no arrival is logged for it (#3464); one at the point is the
+    run's first, due and reached as the run starts."""
+
+    def test_from_the_start_every_vertex_is_logged(self, entity: _Entity) -> None:
+        action = _route("npc1", _line(), TrajectoryTiming())
+        _run(action, entity.actor, 1.5)
+        assert [a[0] for a in _arrivals(action)] == [0, 1, 2, 3]
+
+    def test_position_skips_the_vertices_before_the_offset(
+        self, entity: _Entity
+    ) -> None:
+        action = _route(
+            "npc1", _line(), TrajectoryTiming(), initial_distance_offset=10.0
+        )
+        _run(action, entity.actor, 1.5)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+        # Vertex 2, the start point, is due as the run starts and met then.
+        assert arrivals[0] == (2, 0.0, 0.0, "time")
+        for _, target, actual, _ in arrivals:
+            assert target >= 0.0
+            assert abs(actual - target) <= 0.1 + 1e-9
+
+    def test_an_offset_between_vertices_keeps_the_next(self, entity: _Entity) -> None:
+        action = _route(
+            "npc1", _line(), TrajectoryTiming(), initial_distance_offset=7.5
+        )
+        _run(action, entity.actor, 1.5)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+        assert arrivals[0][1] == pytest.approx(0.25)
+
+    def test_follow_skips_the_vertices_before_the_offset(self, entity: _Entity) -> None:
+        entity.actor.x = 10.0
+        action = _route(
+            "npc1",
+            _line(),
+            TrajectoryTiming(),
+            mode=RoutingMode.FOLLOW,
+            initial_distance_offset=10.0,
+        )
+        _run(action, entity.actor, 1.5, driven=True)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals][:2] == [2, 3]
+        assert arrivals[0] == (2, 0.0, 0.0, "time")
+
+    def test_a_gated_timeline_skips_the_vertices_before_its_start(
+        self, entity: _Entity
+    ) -> None:
+        line = _line()
+        gated = Trajectory(
+            "gated",
+            [
+                TrajectoryVertex(
+                    vertex.position,
+                    AlwaysTrueCondition() if index in (1, 3) else vertex.advance,
+                )
+                for index, vertex in enumerate(line.vertices)
+            ],
+        )
+        action = _route(
+            "npc1",
+            gated,
+            TrajectoryTiming(),
+            initial_distance_offset=10.0,
+            speed=10.0,
+        )
+        _run(action, entity.actor, 2.5)
+        arrivals = _arrivals(action)
+        assert [(a[0], a[3]) for a in arrivals] == [
+            (2, "time"),
+            (3, "condition"),
+            (4, "time"),
+        ]
+        assert arrivals[0][1:3] == (0.0, 0.0)
+
+    def test_a_closed_path_skips_the_vertices_before_its_start(
+        self, entity: _Entity
+    ) -> None:
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route("npc1", square, None, initial_distance_offset=15.0, speed=10.0)
+        # Past the first vertex on the next lap: it and vertex 1 are still
+        # not logged as reached when the run started.
+        _run(action, entity.actor, 9.0)
+        assert [a[0] for a in _arrivals(action)] == [2, 3]
+
+
 class TestWhereAPlacedRunReportsItsEntity:
     """``_path_position`` and ``_path_ahead`` of a ``POSITION`` run follow
     where it places its entity: a timed or gated run by its clock, not the

@@ -311,7 +311,11 @@ on it, a re-route, needs `overrides=True`.
 logged when reached -- when it was due (its time; the moment its condition
 first held) against when the entity arrived -- as a `waypoint_arrival`
 record of the [trajectory log](trajectory_log.md), so a run can be scored on
-its timing.
+its timing. A waypoint before the point the run starts from
+(`initial_distance_offset`, or where a `driver` run finds its entity) is
+passed already, not reached, and no arrival is logged for it; in `follow`
+and `position` modes one at the offset itself is the run's first, due and
+reached as the run starts.
 
 **Keeping to the recorded lanes.** A vehicle's written-out waypoints are not
 routed one by one onto the nearest lane: the whole track between them is

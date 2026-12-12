@@ -902,8 +902,17 @@ class RoutingAction(TrajectoryRun):
             return
         path: ResolvedTrajectory = resolved
         if self._pacer is None:
+            # The point the run starts from: a vertex before it is passed
+            # already, not reached -- it is neither checked nor logged, as a
+            # driver run leaves it out of its route (_stops).  One at the
+            # point is the run's first, due when the run starts.
+            start = self._initial_distance_offset
+            if path.closed and path.length > 1e-6:
+                start %= path.length
             marks: list[PaceMark] = []
             for index, vertex in enumerate(self._trajectory.vertices):
+                if path.vertex_distance(index) < start - 1e-6:
+                    continue
                 marks.append(
                     PaceMark(
                         index,
