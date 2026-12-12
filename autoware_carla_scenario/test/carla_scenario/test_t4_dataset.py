@@ -809,7 +809,7 @@ def test_t4_devkit_loads_the_dataset(
 
     path, boxes, intrinsic = dataset.get_sample_data(sample.data["CAM_FRONT"])
     np.testing.assert_allclose(
-        intrinsic, [[32.0, 0.0, 32.0], [0.0, 32.0, 24.0], [0.0, 0.0, 1.0]]
+        intrinsic, [[32.0, 0.0, 31.5], [0.0, 32.0, 23.5], [0.0, 0.0, 1.0]]
     )
     assert Path(path).read_bytes()[:2] == b"\xff\xd8"
     # The car is ahead and to the right: in the optical frame, +z and +x.
@@ -1739,11 +1739,12 @@ def test_a_t4_camera_is_set_up_as_it_was_before_sharing_the_setup() -> None:
     ("width", "height", "fov"),
     [(960, 604, 120.0), (1920, 1080, 90.0), (832, 480, 70.3), (1, 1, 0.5)],
 )
-def test_a_t4_camera_intrinsic_is_its_pinhole_as_before(
+def test_a_t4_camera_intrinsic_is_its_pinhole(
     width: int, height: int, fov: float
 ) -> None:
-    """The T4 intrinsics are CameraSensorConfig.intrinsic_matrix now, no longer
-    rebuilt by hand (#2228): the same numbers, to the bit."""
+    """The T4 intrinsics are CameraSensorConfig.intrinsic_matrix, no longer
+    rebuilt by hand (#2228), with the principal point at OpenCV's image centre
+    (#3396)."""
     camera = DriverCameraConfig(
         logical_id="cam", image_width=width, image_height=height, fov=fov
     ).to_sensor_config()
@@ -1752,12 +1753,44 @@ def test_a_t4_camera_intrinsic_is_its_pinhole_as_before(
     [(intrinsic, distortion)] = recording._camera_models()
     fx = width / (2.0 * math.tan(math.radians(fov / 2.0)))
     assert intrinsic == [
-        [fx, 0.0, width / 2.0],
-        [0.0, fx, height / 2.0],
+        [fx, 0.0, (width - 1) / 2.0],
+        [0.0, fx, (height - 1) / 2.0],
         [0.0, 0.0, 1.0],
     ]
     assert all(type(value) is float for row in intrinsic for value in row)
     assert distortion == [0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "fov"),
+    [(960, 604, 120.0), (1920, 1080, 90.0), (832, 480, 70.3), (1, 1, 0.5)],
+)
+def test_a_pinholes_field_of_view_spans_the_image_in_opencv_pixels(
+    width: int, height: int, fov: float
+) -> None:
+    """OpenCV puts the centre of the top-left pixel at (0, 0) (#3396): the
+    horizontal field of view's edge rays land on the image's edges, -0.5 and
+    W - 0.5, and, the pixels being square, the vertical one's on -0.5 and
+    H - 0.5."""
+    camera = DriverCameraConfig(
+        logical_id="cam", image_width=width, image_height=height, fov=fov
+    ).to_sensor_config()
+    k = camera.intrinsic_matrix
+    half_h = math.tan(math.radians(fov / 2.0))
+    half_v = half_h * height / width
+    rays = np.array(
+        [
+            [-half_h, 0.0, 1.0],
+            [half_h, 0.0, 1.0],
+            [0.0, -half_v, 1.0],
+            [0.0, half_v, 1.0],
+        ]
+    )
+    pixels = (k @ rays.T).T
+    pixels = pixels[:, :2] / pixels[:, 2:]
+    assert pixels[:2, 0] == pytest.approx([-0.5, width - 0.5])
+    assert pixels[2:, 1] == pytest.approx([-0.5, height - 0.5])
+    assert (camera.cx, camera.cy) == ((width - 1) / 2.0, (height - 1) / 2.0)
 
 
 class _FailingWorld(_World):
