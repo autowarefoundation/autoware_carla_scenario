@@ -542,9 +542,10 @@ class SumoTrafficBackend(TrafficBackend):
         #: draws (:attr:`_meso_draws`) carry them, so a round trip keeps
         #: them without drawing again (#2592, #3444).
         self._own_overrides: dict[str, VehicleParameters] = {}
-        #: SUMO id -> the vehicle parameters last sent to it (field ->
-        #: value, as :meth:`_draw_vehicle` drew it), while SUMO has it: what
-        #: it keeps across a change of level (:attr:`_meso_draws`).
+        #: SUMO id -> the vehicle parameters drawn for it (field -> value,
+        #: as :meth:`_draw_vehicle` drew it), while SUMO has it: what it
+        #: keeps across a change of level (:attr:`_meso_draws`).  Those of a
+        #: vehicle CARLA drives are recorded here without being sent.
         self._vehicle_draws: dict[str, dict[str, Union[float, bool]]] = {}
         #: SUMO id -> the speed (m/s) set_desired_speed() last held it at.
         self._commanded: dict[str, float] = {}
