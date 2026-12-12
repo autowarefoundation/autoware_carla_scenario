@@ -5391,8 +5391,10 @@ slowest). Beside it, <code>sweep.derived</code>, <code>sweep.defaults</code>, <c
 <code>values</code> list or a repeated value (two values that round alike to 1e-9 too,
 which their overrides would write as one), a <code>derived</code> that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
-<code>[a-z0-9_]+</code>, a tag condition that does not parse, a <code>case_tags_filter</code> naming
-a tag <code>sweep.tags</code> does not define, and a <code>defaults</code> value that is no number,
+<code>[a-z0-9_]+</code> or with a name Hydra reads as something other than a string
+(<code>null</code>, <code>true</code>, <code>false</code>, <code>inf</code>, <code>nan</code>, a number such as <code>1</code>, <code>1e3</code> or
+<code>1_000</code>), a tag condition that does not parse, a <code>case_tags_filter</code> naming a
+tag <code>sweep.tags</code> does not define, and a <code>defaults</code> value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
 tag condition comparing values of different types (a string or a bool with a
@@ -8525,7 +8527,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 09:00:11 UTC"><span class="timeago" datetime="2026-12-12T09:00:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 09:00:11 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 09:19:27 UTC"><span class="timeago" datetime="2026-12-12T09:19:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 09:19:27 UTC">2026-12-12</span>
   </span>
 
     
