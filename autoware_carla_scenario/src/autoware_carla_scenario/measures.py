@@ -34,9 +34,11 @@ ahead, measured along the ego's lane on the Lanelet2 map:
   centreline runs closest to its heading; where lanes are stacked -- an
   elevated road over a street -- the one at the ego's height), the
   lanelets following it -- every branch, up to :data:`AHEAD_RANGE_M` ahead,
-  for the measure does not know the route -- and back from it through the
-  first lanelet before each (``previous[0]``); its arc length ``s`` runs
-  along their centrelines, continued from one to the next;
+  for the measure does not know the route -- and back from it, one way only,
+  through the lanelet that leads into each: of those before it, one that is
+  no left or right turn, then the straightest, then the lowest id (#3400);
+  its arc length ``s`` runs along their centrelines, continued from one to
+  the next;
 * a vehicle **counts** when it is on one of those lanelets or on a lanelet
   beside one (its left or right neighbour in the routing graph, a lane change
   allowed or not), and its origin is further along the lane than the ego's;
@@ -113,6 +115,7 @@ from .coordinate.transform import (
 from .entity_role import find_actor_in_world
 from .kinematics.walker_motion import WalkerVelocities, simulated_seconds
 from .metrics import _in_frame, is_metric
+from .trajectory.relative_lane import _lane_behind
 from .utils.clearance import actor_vertical_span, on_another_level
 from .utils.stop_line import regulatory_element_stop_lines
 
@@ -1032,8 +1035,10 @@ class _LaneFrame:
 
         Every lanelet following one is on the lane -- each branch where the
         lane branches, for the measure does not know the route -- and the
-        lane runs back one way only, through the first of the lanelets before
-        each (``previous[0]``), where lanes merge."""
+        lane runs back one way only, where lanes merge, through the lanelet
+        that leads into each (:func:`_lane_behind`: one that is no left or
+        right turn, then the straightest), not the routing graph's first
+        predecessor, which at a junction's exit is as often a turn (#3400)."""
         mm = MapManager.get_instance()
         graph = mm.routing_graph
         layer = mm.lanelet_map.laneletLayer
@@ -1059,14 +1064,15 @@ class _LaneFrame:
                 self.children[next_id] = []
                 queue.append(next_id)
         # Back along the lane, so a point just behind the ego's lanelet has an
-        # s too (one way back, as the ego came).
+        # s too: one way back, along the lanelet that leads in (one that is no
+        # left or right turn first, then the straightest).
         back = ego_lanelet
         behind = 0.0
         while behind < _REACH_MARGIN_M:
-            previous = graph.previous(layer[back])
-            if len(previous) == 0:
+            behind_lanelet = _lane_behind(graph.previous(layer[back]), layer[back])
+            if behind_lanelet is None:
                 break
-            previous_id = int(previous[0].id)
+            previous_id = int(behind_lanelet.id)
             if previous_id in self.start:
                 break
             length = _line(previous_id).length

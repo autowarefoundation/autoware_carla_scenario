@@ -55,6 +55,7 @@ from ..trajectory.relative_lane import (
     _centreline,
     _end_heading,
     _heading_at,
+    _lane_behind,
     _length,
     _neighbour,
     _point_at,
@@ -468,18 +469,21 @@ class MapFeatures:
         return sorted(self.graph.previous(lanelet), key=lambda ll: int(ll.id))
 
     def straightest_previous(self, lanelet: ConstLanelet) -> Optional[ConstLanelet]:
-        """The predecessor that turns least into it, or ``None``."""
-        return _straightest(
-            self.graph.previous(lanelet), _start_heading(lanelet), ahead=False
-        )
+        """The lane that leads into it, or ``None``: of its predecessors, one
+        that is no left or right turn, then the one that turns least into
+        it, then the lowest id (:func:`_lane_behind`).  At a junction's exit
+        the turns end as aligned with it as the straight lanelet does, so
+        the turn tag decides there (#3400)."""
+        return _lane_behind(self.graph.previous(lanelet), lanelet)
 
     def path_reach(self, entry: ConstLanelet) -> tuple[float, float]:
         """``(before, after)`` of the path entering a junction on *entry* (its
         first junction lanelet), in metres: the road before it, back to the
         junction before or a dead end; the road after its junction lanelets
         from *entry* on, on to the next junction or a dead end.  Each walked
-        the straightest way, as a crossing pose's ``distance`` is, and no
-        further than :data:`PATH_REACH_MAX_M`.
+        as a crossing pose's ``distance`` is -- back through the lane that
+        leads in (:meth:`straightest_previous`), on through the straightest
+        successor -- and no further than :data:`PATH_REACH_MAX_M`.
         """
         seen = {int(entry.id)}
         before = 0.0
@@ -529,9 +533,9 @@ class MapFeatures:
         """The lanelets of the path through a junction entered by *first*
         (its first junction lanelet): the lanelet before it (when there is
         one, and its id is not one of *shared*: the ego's own, which the
-        path then forks off -- #3179), its junction lanelets, the one after
-        them -- each the straightest; and how many come before *first* (0 or
-        1)."""
+        path then forks off -- #3179; :meth:`straightest_previous`), its
+        junction lanelets, the one after them -- each the straightest; and
+        how many come before *first* (0 or 1)."""
         lanelets: list[ConstLanelet] = []
         before = 0
         previous = self.straightest_previous(first)
@@ -1177,13 +1181,15 @@ class MapFeatures:
         return [paths[key] for key in sorted(paths)]
 
     def _path_into(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
-        """*lanelet* and the junction lanelets before it, from where they enter."""
+        """*lanelet* and the junction lanelets before it, from where they
+        enter: back through the junction predecessor that leads in
+        (:func:`_lane_behind`)."""
         path: list[ConstLanelet] = [lanelet]
         for _hop in range(_MAX_JUNCTION_HOPS):
             before = [p for p in self.previous(path[0]) if self.is_junction(p)]
             if not before:
                 break
-            entering = _straightest(before, _start_heading(path[0]), ahead=False)
+            entering = _lane_behind(before, path[0])
             if entering is None or any(int(entering.id) == int(p.id) for p in path):
                 break
             enters: ConstLanelet = entering
