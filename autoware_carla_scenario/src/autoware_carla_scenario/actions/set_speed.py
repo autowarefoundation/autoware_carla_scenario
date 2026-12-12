@@ -27,14 +27,34 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["SetSpeedAction", "ARRIVAL_TOLERANCE_KMH"]
+__all__ = ["SetSpeedAction", "ARRIVAL_TOLERANCE_KMH", "ARRIVAL_TOLERANCE_FRACTION"]
 
-#: How close to the target counts as having arrived, in km/h.
+#: How close to the target counts as having arrived, in km/h, at the least.
 #:
 #: The run ends on the *vehicle's* speed rather than on a stopwatch, so it needs
 #: a band: whatever drives the vehicle is chasing a target under its own control
 #: law and will sit near it rather than exactly on it.
 ARRIVAL_TOLERANCE_KMH: float = 0.5
+
+#: The arrival band's share of the target, where that is wider than
+#: :data:`ARRIVAL_TOLERANCE_KMH`.
+#:
+#: A controller settles a little short of its target -- the TrafficManager's
+#: by about 1.5-2 % -- so a fixed band would leave a fast target never
+#: reached (#3432): 80 km/h is reached within 2.4 km/h.
+ARRIVAL_TOLERANCE_FRACTION: float = 0.03
+
+#: How far a rate-limited command may lead the vehicle's speed beyond the
+#: tick's step, in km/h, at the least, and as a share of that speed where that
+#: is wider.
+#:
+#: The commanded target is walked at the rate on its own clock, so a vehicle
+#: lagging the walk by its controller's usual shortfall (a few km/h) is not
+#: slowed by it; one held up by traffic or a speed limit, trailing by more than
+#: this, has the command held this far ahead of it rather than run off to the
+#: target.
+_LEAD_MIN_KMH: float = 5.0
+_LEAD_FRACTION: float = 0.1
 
 _KMH_PER_MS: float = 3.6
 
@@ -50,8 +70,8 @@ class _ResolvedTarget:
 
 
 class _ReachedResolvedTarget(CompositionCondition):
-    """A rate-limited relative change's arrival: the entity within
-    :data:`ARRIVAL_TOLERANCE_KMH` of :class:`_ResolvedTarget`."""
+    """A rate-limited relative change's arrival: the entity within the
+    arrival band (:func:`_arrival_tolerance_kmh`) of :class:`_ResolvedTarget`."""
 
     _resolved: _ResolvedTarget
 
@@ -74,7 +94,7 @@ class _ReachedResolvedTarget(CompositionCondition):
         if actor is None:
             return None
         speed = _actor_speed_kmh(actor)
-        if abs(speed - target) > ARRIVAL_TOLERANCE_KMH:
+        if abs(speed - target) > _arrival_tolerance_kmh(target):
             return None
         return ScenarioResult(
             passed=True,
@@ -84,6 +104,12 @@ class _ReachedResolvedTarget(CompositionCondition):
             ),
             elapsed_seconds=elapsed,
         )
+
+
+def _arrival_tolerance_kmh(target_kmh: float) -> float:
+    """The arrival band around *target_kmh*: :data:`ARRIVAL_TOLERANCE_KMH`, or
+    :data:`ARRIVAL_TOLERANCE_FRACTION` of the target where that is wider."""
+    return max(ARRIVAL_TOLERANCE_KMH, ARRIVAL_TOLERANCE_FRACTION * target_kmh)
 
 
 def _actor_speed_kmh(actor: "carla.Actor") -> float:
@@ -109,12 +135,20 @@ class SetSpeedAction(BaseAction):
     speed.
 
     Giving *rate_kmh_s* asks for the change to be made no faster than that.  It
-    is honoured by walking the commanded target up or down from the vehicle's
-    **actual** speed, one tick at a time, which is why the number means
-    something: the command can never run ahead of what the vehicle achieved, so
-    a vehicle held up by traffic or a speed limit simply takes longer rather
-    than being chased by a target it never reached.  OpenSCENARIO's
-    ``dynamicsShape: linear`` with ``dynamicsDimension: rate`` is this.
+    is honoured by walking the commanded target up or down at the rate, on its
+    own clock, from the vehicle's speed when the run began: ``rate_kmh_s *
+    tick_seconds`` each tick, stopping on the target.  OpenSCENARIO's
+    ``dynamicsShape: linear`` with ``dynamicsDimension: rate`` is this.  The
+    walk is not re-anchored on the measured speed every tick: a controller
+    settles a little short of its target (the TrafficManager's by about
+    1.5-2 %), and a command one step ahead of the vehicle would then leave it
+    standing still, the more so the shorter the tick (#3432).  It is still tied
+    to the vehicle, which is why the number means something: the command never
+    leads the vehicle's **actual** speed by more than a step and a band
+    (5 km/h, or 10 % of that speed where that is wider), far more than a
+    controller's usual shortfall or lag, so a vehicle held up by traffic or a
+    speed limit simply takes longer rather than being chased by a target it
+    never reached.
 
     **A target relative to another entity.**  With *relative_to*, the target
     is that entity's speed times *factor* plus *delta_kmh* (OpenSCENARIO's
@@ -154,9 +188,12 @@ class SetSpeedAction(BaseAction):
 
     A rate-limited change holds the action
     :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING` until the
-    vehicle is within :data:`ARRIVAL_TOLERANCE_KMH` of the target, so
-    ``completeState`` means the vehicle got there rather than that the commands
-    stopped.  A vehicle that never gets there never completes, which is the
+    vehicle is within the arrival band of the target --
+    :data:`ARRIVAL_TOLERANCE_KMH`, or :data:`ARRIVAL_TOLERANCE_FRACTION` of the
+    target where that is wider, so a controller settled a little short of a
+    fast target has arrived -- and ``completeState`` means the vehicle got
+    there rather than that the commands stopped.  On arriving the target itself
+    is commanded, so that is what the vehicle is left holding.  A vehicle that never gets there never completes, which is the
     same answer a lane change that does not happen gives.
 
     Args:
@@ -172,8 +209,8 @@ class SetSpeedAction(BaseAction):
         overrides: Take over a control domain of the entity another action
             holds (:attr:`~BaseAction.overrides`).
         until: Overrides what counts as having arrived.  Defaults to the
-            vehicle being within :data:`ARRIVAL_TOLERANCE_KMH` of the target
-            for a rate-limited change, and to nothing at all for an immediate
+            vehicle being within the arrival band of the target (above) for
+            a rate-limited change, and to nothing at all for an immediate
             one -- there is no manoeuvre to wait for when the target is simply
             handed over (an immediate relative one waits for its target to be
             read and commanded once, above).
@@ -213,6 +250,7 @@ class SetSpeedAction(BaseAction):
     _factor: float
     _continuous: bool
     _resolved: _ResolvedTarget
+    _commanded_kmh: Optional[float]
     _velocities: WalkerVelocities
     _awaits: Optional[BaseCondition]
 
@@ -324,7 +362,7 @@ class SetSpeedAction(BaseAction):
                     entity_name=entity_name,
                     value=target_speed_kmh / _KMH_PER_MS,
                     rule=ComparisonRule.EQUAL_TO,
-                    tolerance=ARRIVAL_TOLERANCE_KMH / _KMH_PER_MS,
+                    tolerance=_arrival_tolerance_kmh(target_speed_kmh) / _KMH_PER_MS,
                     label=f"{label}_arrived",
                 )
                 until = arrived
@@ -354,6 +392,8 @@ class SetSpeedAction(BaseAction):
         self._factor = factor if factor is not None else 1.0
         self._continuous = follows
         self._resolved = resolved
+        # Where a rate-limited run's walk has got to, else ``None``.
+        self._commanded_kmh = None
         # A walker reference's speed, measured from where it moved.
         self._velocities = WalkerVelocities()
         # The *until* an immediate relative change waits on, else ``None``.
@@ -453,6 +493,8 @@ class SetSpeedAction(BaseAction):
             # The trigger fired: a run of its own, which reads the reference
             # anew (a repeating action fires again after it completed).
             self._resolved.kmh = None
+            # The walk starts afresh, from the vehicle's speed.
+            self._commanded_kmh = None
             # A walker reference was last measured in the previous run: its
             # move since then is an average over the gap, not its speed now.
             # Measured afresh, it reads as on a first run (#2831).
@@ -510,7 +552,7 @@ class SetSpeedAction(BaseAction):
             return
 
         now_kmh = _current_speed_kmh(entity)
-        if abs(now_kmh - target_kmh) <= ARRIVAL_TOLERANCE_KMH:
+        if abs(now_kmh - target_kmh) <= _arrival_tolerance_kmh(target_kmh):
             # Inside the arrival band the walk is over, so send the target
             # itself rather than one more step towards it.
             #
@@ -521,11 +563,23 @@ class SetSpeedAction(BaseAction):
             # `rate_kmh_s * delta_seconds` is smaller than the band -- a brake
             # to a stop would complete while still commanding a crawl.
             entity.set_desired_speed(world, target_kmh)
+            self._commanded_kmh = target_kmh
             return
 
+        # The walk runs on its own clock, from the vehicle's speed when the run
+        # began: re-anchoring it on the measured speed every tick let a
+        # controller that settles short of its target stall it (#3432).
+        walked: float = now_kmh if self._commanded_kmh is None else self._commanded_kmh
         rate: float = self._rate_kmh_s
         step = rate * tick_seconds(world)
-        entity.set_desired_speed(world, _toward(now_kmh, target_kmh, step))
+        walked = _toward(walked, target_kmh, step)
+        # A vehicle trailing by more than a controller's usual shortfall is
+        # held up: the command waits a step and the band ahead of it rather
+        # than run off to the target.
+        lead = step + max(_LEAD_MIN_KMH, _LEAD_FRACTION * now_kmh)
+        walked = min(max(walked, now_kmh - lead), now_kmh + lead)
+        self._commanded_kmh = walked
+        entity.set_desired_speed(world, walked)
 
 
 # ---------------------------------------------------------------------------
@@ -543,8 +597,8 @@ def _toward(now_kmh: float, target_kmh: float, step_kmh: float) -> float:
 def _current_speed_kmh(entity: BackendDriven) -> float:
     """Return *entity*'s present speed in km/h, or 0.0 when unknowable.
 
-    The step is taken from the vehicle's own speed, which is what keeps the
-    commanded target from running ahead of it.  An entity with no actor yet --
+    The walk starts from the vehicle's own speed, and is held within a band of
+    it, which is what keeps the commanded target from running ahead of it.  An entity with no actor yet --
     or one whose actor has gone -- reads as stopped, which is the only honest
     answer available and never worse than refusing to command anything.
     """
