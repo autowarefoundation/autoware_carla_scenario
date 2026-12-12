@@ -1460,9 +1460,16 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
     CARLA's maps bend the OpenDRIVE schema in a few places roadgen's strict
     parser refuses (`<userData>` without `code`, `<roadMark>` without `color`,
     objects of type `-1`, `<cornerLocal>` without `height`); the backend
-    strips or fills those before converting. An OpenDRIVE whose junctions name
-    connections to roads they do not list (the Nishishinjuku map's) is refused
-    by roadgen's validation.
+    strips or fills those before converting. A map roadgen still refuses
+    (Town13's geometry fails its validation), or whose roadgen network
+    netconvert fails to build (the Nishishinjuku map's, with roadgen 0.45.0
+    and SUMO 1.27.1), is converted by netconvert's own OpenDRIVE import
+    instead, with a warning. That network is the kind a `net_path` gives:
+    without roadgen's traces (CARLA's lights are matched to SUMO's by
+    position), its safe weights (ambient demand is weighted by
+    `ambient.fringe_factor`) or its options (`curve_lateral_acceleration`,
+    `cycle_on_sidewalks`). It is cached like any other; when netconvert's own
+    import fails too, the error names both failures.
 
 **Ownership** follows the seam's rule: the scenario owns what it authored.
 
