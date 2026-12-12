@@ -177,7 +177,7 @@ _UNPINNED = {
     ("carla_install_paths.py", "lock.open('a')", ""): "a lock file, never read",
     ("carla_install_paths.py", "lock.open()", ""): "a lock file, never read",
     (
-        "commonroad/map.py",
+        "utils/cache_entry.py",
         "open(target.parent / f'.{target.name}.lock', 'a')",
         "",
     ): "a lock file, never read",
