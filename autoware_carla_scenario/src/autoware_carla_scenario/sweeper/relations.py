@@ -1186,8 +1186,9 @@ class RelationSolver:
         """A value of *key* Z3's models give, picked with *rng*: up to
         ``_SEQUENTIAL_MODELS`` distinct ones, each found value blocked to find
         the next, so a key the relations leave a few values draws among them
-        rather than always taking the first model (#3409).  *solver* is
-        satisfiable and is left as it was."""
+        rather than always taking the first model (#3409); a single value
+        draws nothing from *rng*.  *solver* is satisfiable and is left as it
+        was."""
         z3 = _z3()
         var = case.env[key]
         values = [solver.model().eval(var, model_completion=True)]
@@ -1200,4 +1201,8 @@ class RelationSolver:
                 values.append(solver.model().eval(var, model_completion=True))
         finally:
             solver.pop()
+        if len(values) == 1:
+            # No choice: leave the rng as it was, so the keys drawn after it
+            # draw what they drew before (``randrange(1)`` still draws).
+            return values[0]
         return values[rng.randrange(len(values))]

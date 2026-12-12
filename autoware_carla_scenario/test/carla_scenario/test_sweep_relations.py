@@ -328,6 +328,41 @@ def test_a_key_left_a_few_values_draws_among_them(relation: str) -> None:
     assert [solver.draw({}, random.Random(s)) for s in reversed(seeds)] == alone[::-1]
 
 
+@pytest.mark.parametrize(
+    "seed, expected, after",
+    [
+        (
+            0,
+            (33.77687406100193, 11.258958020333976, 30.318176117612097),
+            0.420571580830845,
+        ),
+        (
+            1,
+            (5.374569764496049, 1.7915232548320164, 33.89734947748931),
+            0.763774618976614,
+        ),
+        (
+            2,
+            (38.24137087556998, 12.747123625189992, 37.91309948237397),
+            0.05655136772680869,
+        ),
+    ],
+)
+def test_a_key_left_one_value_keeps_the_draws_after_it(
+    seed: int, expected: tuple[float, float, float], after: float
+) -> None:
+    # b has one value once a is drawn: picking it draws nothing from the rng,
+    # so c (and the rng after the draw) is what it was before #3409.
+    solver = RelationSolver(
+        parse_relations(["a == 3 * b", "c <= 40"]),
+        {k: UniformDistribution(0.0, 40.0) for k in "abc"},
+    )
+    rng = random.Random(seed)
+    drawn = solver.draw({}, rng)
+    assert (drawn["a"], drawn["b"], drawn["c"]) == pytest.approx(expected, abs=1e-9)
+    assert rng.random() == after
+
+
 def test_a_solver_failure_while_drawing_is_a_value_error_naming_the_relations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
