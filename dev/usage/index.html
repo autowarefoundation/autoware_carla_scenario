@@ -4595,6 +4595,19 @@ what the earlier ones left uncovered (see
 <p>A scenario with more than one case is listed as <code>name#k</code> in the summary, and
 <code>batch_results.json</code> gives each case its <code>overrides</code>. <code>hydra/sweeper=...</code> may
 be given but is not needed: the batch is the sweeper.</p>
+<p>Two sweep keys are the lanelet sweeper's alone (#3386). A batch refuses
+<code>sweep.resume_from</code> rather than ignore it and run the cases it would skip:
+<code>Error: &lt;scenario&gt;: sweep.resume_from is 3, which a --multirun batch does not
+read; a batch resumes with --resume-from N, which counts cases across the
+whole batch</code>, exit 1, before anything runs or, with <code>launcher=slurm</code> or
+<code>launcher=flyte</code>, is submitted
+(<a href="#resume-from-a-specific-scenario">Resume from a Specific Scenario</a>). Unset
+-- <code>null</code>, or <code>0</code> -- is taken; a bool or <code>0.0</code> is refused, as the sweeper
+refuses it. A batch runs its cases in one queue, with no hard per-case
+timeout, so it does not apply <code>sweep.job_timeout_seconds</code> either; a scenario
+setting it (as <a href="../autoware/">one for Autoware</a> may) still runs, with one
+<code>Warning: &lt;scenario&gt;: sweep.job_timeout_seconds is 900, which a --multirun
+batch does not apply ...</code> (none for <code>null</code> or <code>0</code>).</p>
 <p>A scenario whose sweep expands to no case (its constraints, route or ODD
 sample match nothing on the map) is refused as the lanelet sweeper refuses
 it: the batch prints <code>Error: &lt;scenario&gt;: the sweep expands to no case ...</code> for
@@ -4916,7 +4929,10 @@ whose junction is several lanelets long ends on the lane it comes out on:</p>
 <a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="w">  </span>hydra/sweeper<span class="o">=</span>lanelet_constraint<span class="w"> </span>--resume-from<span class="w"> </span><span class="m">10</span>
 </code></pre></div>
 <p>The resume point comes from <code>--resume-from N</code> on the command line or from
-<code>sweep.resume_from</code> in the config. The command line wins: with
+<code>sweep.resume_from</code> in the config (the lanelet sweeper's alone: a
+<code>--multirun</code> batch of a glob, <code>launcher=slurm</code> or <code>launcher=flyte</code> refuses
+it, and reads
+<code>--resume-from N</code> only). The command line wins: with
 <code>sweep.resume_from: 5</code> in the config, <code>--resume-from 10</code> resumes at job 10.
 (<code>--resume-from</code> reaches the sweeper as the <code>SWEEP_RESUME_FROM</code> environment
 variable, which you may also set yourself; it wins over the config the same
@@ -5396,7 +5412,11 @@ hydra/sweeper=lanelet_constraint</code> on the command line,
 -- a single run, or Hydra's own sweeper (<code>--multirun</code> without
 <code>hydra/sweeper=lanelet_constraint</code>) -- nothing would read it, and every case
 would run; it is refused there, <code>Error: --resume-from resumes a batch ...</code>
-and exit 2, before anything runs, as <code>--resume-into</code> is on a single run.</p>
+and exit 2, before anything runs, as <code>--resume-into</code> is on a single run.
+A batch reads the flag alone, not the lanelet sweeper's <code>sweep.resume_from</code>:
+set in a <code>--multirun</code> batch's config, that is refused, pointing to
+<code>--resume-from N</code>
+(<a href="#running-every-sweep-case-in-a-batch">Running every sweep case in a batch</a>).</p>
 <p>The resumed batch runs in a directory of its own, and the directory of the
 batch it resumes still lists the cases it never finished as pending, so
 <a href="../gate/#cases-that-raised-no-record-so-the-set-is-refused"><code>scenario-gate</code></a>
@@ -8501,7 +8521,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 02:19:35 UTC"><span class="timeago" datetime="2026-12-12T02:19:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 02:19:35 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 03:27:52 UTC"><span class="timeago" datetime="2026-12-12T03:27:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 03:27:52 UTC">2026-12-12</span>
   </span>
 
     
