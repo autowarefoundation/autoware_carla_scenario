@@ -738,11 +738,21 @@ def test_the_scenario_requests_ride_along_even_without_ground_truth(
     assert message.lateral_offset_m == pytest.approx(lateral_offset_m)
 
 
+@pytest.mark.parametrize("lateral_offset_m", [0.0, -0.0])
 def test_nothing_to_send_without_ground_truth_yields_an_empty_payload(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, lateral_offset_m: float
 ) -> None:
+    """With no sweeps, no T4Scene, no velocity limit and no lateral offset
+    (-0.0 is none too), a step whose ground truth could not be collected has
+    nothing to send."""
     builder = _failing_builder(monkeypatch)
-    assert builder.build(1_000, Pose.identity()) == b""
+    blob = builder.build(
+        1_000,
+        Pose.identity(),
+        velocity_limit_mps=None,
+        lateral_offset_m=lateral_offset_m,
+    )
+    assert blob == b""
 
 
 # ---------------------------------------------------------------------------

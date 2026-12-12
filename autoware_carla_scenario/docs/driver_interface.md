@@ -602,6 +602,10 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
 | `map_id`, `traffic_lights[]` | With `driver.map_dir`: which map file set describes the world, and every light with its state and stop points |
 
+On a step where collecting the ground truth failed, the payload still carries the
+sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
+lights or map; `frame_id` 0): for everything but those, the same as a missing payload.
+
 !!! warning "Turning this off is not a no-op"
     A policy reads the payload defensively — a missing one means "no light applies" and
     "no other road users" rather than an error. So `send_renderer_data: false` does not

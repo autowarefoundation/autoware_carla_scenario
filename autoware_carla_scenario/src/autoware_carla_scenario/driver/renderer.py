@@ -186,6 +186,7 @@ class RendererDataBuilder:
             # cost the policy its sweep, which is sensor data, not ground truth,
             # or the scenario's requests (#3378).
             logger.warning("Failed to collect CARLA ground truth", exc_info=True)
+            # Anything to send?  Keep in step with the requests added below.
             if (
                 not lidar
                 and not t4_scene
