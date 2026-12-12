@@ -2782,6 +2782,15 @@ and the framework packages are built from that copy. Pin a release tag
 for reproducible framework versions; <code>@master</code> follows the latest framework
 instead. Your own repository does not have to contain this framework, or even
 be checked out.</p>
+<p>The scenario package's own requirement on the framework has to agree with the
+ref. The image's framework is pinned to the build of the ref
+(<code>autoware-carla-scenario==&lt;the ref's version&gt;</code>), and the scenario package is
+installed against that pin, so a package that requires another version — the
+exact pin a Scenario Editor export writes, <code>autoware-carla-scenario==X.Y.Z</code>,
+say — fails the build with the resolver's conflict and a hint below it, rather
+than having the framework swapped for the version it names. To fix it, either
+change the package's pin to the ref's version or reference the action at the
+tag of the version the package pins (<code>@vX.Y.Z</code>).</p>
 <h2 id="what-the-image-contains">What the image contains<a class="headerlink" href="#what-the-image-contains" title="Permanent link">&para;</a></h2>
 <p>Only installed code:</p>
 <table>
@@ -2814,7 +2823,7 @@ handing the next strictly less than it was given:</p>
     A["wheelhouse&lt;br/&gt;(Alpine + uv)&lt;br/&gt;framework/ + scenario/ → wheels"]
     B["venv&lt;br/&gt;(Debian slim)&lt;br/&gt;four installs → /export/&amp;lt;layer&amp;gt;,&lt;br/&gt;then slimmed"]
     C["runtime&lt;br/&gt;(Debian slim)&lt;br/&gt;four COPY --link layers,&lt;br/&gt;no apt layer"]
-    A -- "*.whl + requirements.txt" --&gt; B
+    A -- "*.whl + requirements.txt&lt;br/&gt;+ constraints.txt" --&gt; B
     B -- "/export/* only" --&gt; C</code></pre>
 <p><code>wheelhouse</code> is Alpine because everything it touches is pure Python — <code>uv
 build</code> emits <code>py3-none-any</code> wheels for the framework's workspace package and
@@ -2924,6 +2933,11 @@ instead of duplicating a stripped copy into a later one. The build then
 reassembles the four trees exactly as the runtime stage stacks them and imports
 the native extension modules from the result, so a file lost or shadowed by the
 split fails the build rather than the container.</p>
+<p>Stacking can only add files: a layer cannot take away what an earlier one
+installed. So an install step that removes files — uninstalling or replacing a
+package an earlier step installed — fails its capture, naming the layer and a
+few of the removed paths, instead of leaving the image with the old files
+beside the new ones.</p>
 <h3 id="sharing-the-build-cache">Sharing the build cache<a class="headerlink" href="#sharing-the-build-cache" title="Permanent link">&para;</a></h3>
 <p>Layers are about the pull; <code>cache-scope</code> is the same idea for the build. It
 defaults to one scope per image, but images that share a lock and framework
@@ -3030,9 +3044,14 @@ carries:</p>
 apart gives the same image: the build context carries <code>uv.lock</code>, the wheelhouse
 stage exports it as a requirements file with <code>uv export --frozen</code>, and that
 file is what constrains the client install, what the dependency layer
-installs, and what constrains the two installs after it. This buys reproducibility rather than size — and, with the
-timestamps normalised, it is what lets an unchanged dependency layer keep its
-digest across rebuilds. Constraints only bound what is resolved, so a scenario
+installs, and — with a <code>name==version</code> pin for each framework wheel added,
+read off the wheel's file name — what constrains the two installs after it.
+The export leaves the framework out on purpose, since the dependency layer
+must not install it; the added pins are what keep the scenario install from
+replacing it with another version from the index (see the top of this page).
+This buys reproducibility rather than size — and, with the timestamps
+normalised, it is what lets an unchanged dependency layer keep its digest
+across rebuilds. Constraints only bound what is resolved, so a scenario
 package that brings dependencies of its own still installs — they are the one
 part that floats, and they land in the scenario layer.</p>
 <h2 id="in-a-workflow">In a workflow<a class="headerlink" href="#in-a-workflow" title="Permanent link">&para;</a></h2>
@@ -3254,7 +3273,7 @@ the image runs as UID 1000, which must be able to write to it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 19:16:19 UTC"><span class="timeago" datetime="2026-12-08T19:16:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 19:16:19 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 06:06:00 UTC"><span class="timeago" datetime="2026-12-12T06:06:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 06:06:00 UTC">2026-12-12</span>
   </span>
 
     
