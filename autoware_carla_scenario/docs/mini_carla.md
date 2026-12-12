@@ -9,11 +9,11 @@ machine, without a GPU or a CARLA installation.
 
 ## Selecting it
 
-Install the `mini-carla` extra, then pick the backend in the config:
-
-```bash
-uv pip install "autoware-carla-scenario[mini-carla]"
-```
+mini-carla is a dependency of the framework: installing
+`autoware-carla-scenario` (on Linux x86_64 or aarch64, the platforms its
+wheels are built for) installs it too, whether with uv, pip or rosdep's
+`python3-autoware-carla-scenario-pip` key, which requests no extras. Pick the
+backend in the config:
 
 ```bash
 uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla
@@ -36,8 +36,8 @@ there and stops it when it ends (a batch keeps one for all its cases).
 ## Versions
 
 mini-carla is released with typesafe-carla under the same version and tested
-against that client only. The framework pins both to one release (the
-dependency and the `mini-carla` extra), and a run refuses a mini-carla whose
+against that client only. The framework pins both to one release (two
+dependencies of its own), and a run refuses a mini-carla whose
 version differs from the installed typesafe-carla's. Bump them together.
 
 `MINI_CARLA_BIN` names another executable (a source build, `cargo build
