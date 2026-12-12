@@ -1584,7 +1584,10 @@ def test_the_runner_judges_to_the_last_recorded_frame() -> None:
 
     passed = ScenarioResult(passed=True, message="done", elapsed_seconds=3.0)
     _judged_run(
-        _Spy(COLLISION_AT_FAULT, label="hit"), result=passed, worlds=_hit_at_two()
+        _Spy(COLLISION_AT_FAULT, label="hit"),
+        result=passed,
+        worlds=_hit_at_two(),
+        ended_by_condition=True,
     )
     assert ends == [3.0]
 
@@ -1698,7 +1701,11 @@ def _judged_run(
     result: Any,
     worlds: list[tuple[float, _World]],
     trajectory: Any = None,
+    ended_by_condition: bool,
 ) -> Any:
+    """*result*, the run's own, judged on its MetricConditions over the frames
+    of *worlds*; *ended_by_condition* when a pass or fail condition ended the
+    run, as the runner tells the judgement."""
     from autoware_carla_scenario.scenario_runner import _judge_metrics
 
     scenario = _Scenario(
@@ -1716,6 +1723,7 @@ def _judged_run(
         result,
         "test",
         trajectory,  # type: ignore[arg-type]
+        ended_by_condition=ended_by_condition,
     )
 
 
@@ -1739,6 +1747,7 @@ def test_a_metric_condition_fails_a_run_that_passed() -> None:
         MetricCondition(COLLISION_AT_FAULT, max_ng_seconds=0.5, label="hit"),
         result=passed,
         worlds=_hit_at_two(),
+        ended_by_condition=True,
     )
 
     assert not result.passed
@@ -1766,6 +1775,7 @@ def test_an_earlier_failure_stands() -> None:
         MetricCondition(COLLISION_AT_FAULT, label="hit"),
         result=failed,
         worlds=_hit_at_two(),
+        ended_by_condition=True,
     )
 
     assert result is failed and failed.failure is not None
@@ -1797,7 +1807,10 @@ def test_a_pass_wins_its_tick_over_a_metric_ng() -> None:
     end = worlds[-1][0]
     passed = ScenarioResult(passed=True, message="reached goal", elapsed_seconds=end)
     result = _judged_run(
-        MetricCondition(COLLISION_ANY, label="hit"), result=passed, worlds=worlds
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=passed,
+        worlds=worlds,
+        ended_by_condition=True,
     )
 
     assert result is passed and result.passed and result.failure is None
@@ -1806,6 +1819,82 @@ def test_a_pass_wins_its_tick_over_a_metric_ng() -> None:
     (status,) = result.condition_statuses
     assert status.label == "fail[0](hit)" and status.satisfied
     assert status.details["first_ng_at"] == end
+
+
+def test_a_metric_ng_on_the_last_tick_fails_a_run_is_done_ended() -> None:
+    """#3440: no condition ended the run, its scenario's ``is_done()`` did.
+    Every live fail condition was checked on the last tick and none held; a
+    live CollisionCondition on it would have failed the run, and so does the
+    metric."""
+    from autoware_carla_scenario.conditions import ScenarioResult
+    from autoware_carla_scenario.failure import FailureCategory
+
+    worlds = _hit_on_the_last_tick()
+    end = worlds[-1][0]
+    # What the runner builds when is_done() ends the loop.
+    done = ScenarioResult(
+        passed=True, message="Scenario completed successfully", elapsed_seconds=end
+    )
+    result = _judged_run(
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=done,
+        worlds=worlds,
+        ended_by_condition=False,
+    )
+
+    assert not result.passed
+    assert result.elapsed_seconds == end
+    assert result.failure.condition == "fail[0](hit)"
+    assert result.failure.category is FailureCategory.COLLISION
+    assert result.failure.at == end
+    assert result.message == (
+        "collision_any greater than or equal 1.000 NG at 0.15s (worst 1.000)"
+    )
+
+
+def test_a_metric_ng_on_the_last_tick_beats_the_egos_termination() -> None:
+    """#3440: the ego asked to stop on the tick its box first touched
+    another car's.  Live fail conditions are checked before the ego's
+    termination, so a live CollisionCondition would have failed the run on
+    that tick, and so does the metric: the failure is the collision's, not
+    the driver's."""
+    from autoware_carla_scenario.failure import FailureCategory
+    from autoware_carla_scenario.scenario_runner import _termination_result
+
+    worlds = _hit_on_the_last_tick()
+    end = worlds[-1][0]
+    result = _judged_run(
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=_termination_result("policy gave up", end, []),
+        worlds=worlds,
+        ended_by_condition=False,
+    )
+
+    assert not result.passed
+    assert result.failure.condition == "fail[0](hit)"
+    assert result.failure.category is FailureCategory.COLLISION
+    assert result.failure.at == end
+    assert result.failure.also_triggered == []
+
+
+def test_a_run_no_condition_ended_still_wins_over_a_metric_ng_after_it() -> None:
+    """A run that ended before the metric went NG (its frames run past its
+    end only here) keeps its outcome, whatever ended it."""
+    from autoware_carla_scenario.conditions import ScenarioResult
+
+    worlds = _hit_on_the_last_tick()
+    before = worlds[-2][0]
+    done = ScenarioResult(
+        passed=True, message="Scenario completed successfully", elapsed_seconds=before
+    )
+    result = _judged_run(
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=done,
+        worlds=worlds,
+        ended_by_condition=False,
+    )
+
+    assert result is done and result.passed
 
 
 def test_a_metric_ng_a_tick_before_the_pass_fails_the_run() -> None:
@@ -1817,7 +1906,10 @@ def test_a_metric_ng_a_tick_before_the_pass_fails_the_run() -> None:
     end = worlds[-1][0] + 0.05
     passed = ScenarioResult(passed=True, message="reached goal", elapsed_seconds=end)
     result = _judged_run(
-        MetricCondition(COLLISION_ANY, label="hit"), result=passed, worlds=worlds
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=passed,
+        worlds=worlds,
+        ended_by_condition=True,
     )
 
     assert not result.passed
@@ -1838,7 +1930,10 @@ def test_a_live_failure_wins_its_tick_over_a_metric_ng() -> None:
         failure=Failure("fail[1](live)", FailureCategory.COLLISION, end, "live"),
     )
     result = _judged_run(
-        MetricCondition(COLLISION_ANY, label="hit"), result=failed, worlds=worlds
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=failed,
+        worlds=worlds,
+        ended_by_condition=True,
     )
 
     assert result is failed and failed.failure is not None
@@ -1873,7 +1968,10 @@ def test_the_other_conditions_that_held_are_in_registration_order() -> None:
         ),
     )
     result = _judged_run(
-        MetricCondition(COLLISION_ANY, label="hit"), result=failed, worlds=worlds
+        MetricCondition(COLLISION_ANY, label="hit"),
+        result=failed,
+        worlds=worlds,
+        ended_by_condition=True,
     )
 
     assert result.failure.condition == "fail[3](c)"
@@ -1912,6 +2010,10 @@ def test_the_runner_records_frames_and_judges_after_the_loop() -> None:
     assert "metric_recorder.record(" in source
     assert source.index("_judge_metrics(") < source.index("coverage.end(world")
     assert "if is_post_run(condition):" in source
+    # Only the pass and fail conditions' breaks say a condition ended the
+    # run, and the judgement is told (#3440).
+    assert source.count("ended_by_condition = True") == 2
+    assert "ended_by_condition=ended_by_condition" in source
 
 
 class _Log:
@@ -1972,6 +2074,7 @@ def test_the_metrics_and_their_ng_frames_go_into_the_log() -> None:
         result=ScenarioResult(passed=True, message="done", elapsed_seconds=3.0),
         worlds=_hit_at_two(),
         trajectory=log,
+        ended_by_condition=True,
     )
 
     # A record a frame, every metric judged in it, in frame order; a yes/no
@@ -2210,6 +2313,7 @@ def test_judging_the_metrics_keeps_the_progress_a_timeout_reads() -> None:
             MetricCondition(COLLISION_AT_FAULT, label="hit"),
             result=ScenarioResult(passed=False, message="late", elapsed_seconds=6.0),
             worlds=_hit_at_two(),
+            ended_by_condition=True,
         )
         failure = _failure("fail[0](late)", FailureCategory.PROGRESS, 6.0, "late", [])
     finally:
@@ -2289,7 +2393,9 @@ def test_a_metric_condition_not_judged_says_so_and_leaves_the_verdict(
         metrics.CRIME_TTR_S, ComparisonRule.LESS_THAN, 1.0, label="ttr"
     )
     passed = ScenarioResult(passed=True, message="done", elapsed_seconds=3.0)
-    result = _judged_run(ttr, result=passed, worlds=_hit_at_two())
+    result = _judged_run(
+        ttr, result=passed, worlds=_hit_at_two(), ended_by_condition=True
+    )
 
     assert result is passed and result.passed
     (status,) = result.condition_statuses
@@ -2320,6 +2426,7 @@ def test_a_skipped_condition_is_not_among_a_failures_other_conditions(
         MetricCondition(COLLISION_AT_FAULT, label="hit"),
         result=passed,
         worlds=_hit_at_two(),
+        ended_by_condition=True,
     )
 
     assert not result.passed
@@ -2349,6 +2456,7 @@ def test_no_recorded_frame_judges_no_metric_condition() -> None:
         passed,
         "test",
         log,
+        ended_by_condition=False,
     )
 
     assert result is passed and result.passed
