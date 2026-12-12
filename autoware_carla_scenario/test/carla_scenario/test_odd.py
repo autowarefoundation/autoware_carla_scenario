@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1069,6 +1070,45 @@ MODULES:
         odd = load_odd_binding(binding)
         (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
         assert wind.unit == "km/h"
+
+    def test_a_built_in_probe_named_by_module_with_no_unit_is_accepted(
+        self, tmp_path: Path
+    ) -> None:
+        """With no unit on the binding or the conditions, a built-in probe
+        named ``package.module:function`` reads in its own unit (#3424)."""
+        binding = _write(tmp_path)
+        taxonomy = tmp_path / "taxonomy.yml"
+        text = taxonomy.read_text()
+        for old, new in (('"> 50 km/h"', '"> 50"'), ('"<= 50 km/h"', '"<= 50"')):
+            assert old in text
+            text = text.replace(old, new)
+        taxonomy.write_text(text)
+        old = f"  wind_speed: {{probe: '{__name__}:wind_mps', unit: m/s}}\n"
+        new = (
+            "  wind_speed: "
+            "{probe: 'autoware_carla_scenario.odd.probes:wind_speed_kmh'}\n"
+        )
+        binding.write_text(binding.read_text().replace(old, new))
+        load_odd_binding(binding)
+
+    def test_an_own_probe_named_like_a_built_in_one_is_not_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A function of the user's own named like a built-in probe is not
+        that probe: its unit is the binding's (#3424)."""
+        module = "own_probes_3424"
+        (tmp_path / f"{module}.py").write_text(
+            "def wind_speed_kmh(world):\n    return 1.0\n"
+        )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.delitem(sys.modules, module, raising=False)
+        binding = _write(tmp_path)
+        old = f"  wind_speed: {{probe: '{__name__}:wind_mps', unit: m/s}}\n"
+        new = f"  wind_speed: {{probe: '{module}:wind_speed_kmh', unit: mph}}\n"
+        binding.write_text(binding.read_text().replace(old, new))
+        odd = load_odd_binding(binding)
+        (wind,) = [a for a in odd.attributes if a.name.endswith("wind_speed")]
+        assert wind.unit == "mph"
 
     @pytest.mark.parametrize("unit", ["count", "Count"])
     def test_a_count_is_no_unit_on_a_unitless_probe(

@@ -471,6 +471,11 @@ def _binding_unit_problems(
         if kind != "probe":
             continue
         if name not in built_in:
+            # A built-in function named by its import path: openodd takes
+            # its unit from the function, which has none, so a binding that
+            # leaves ``unit`` out reads in the probe's own.
+            if not getattr(attribute, "unit", None):
+                continue
             name = _probe_name(getattr(attribute, "probe", None))
             if name is None or name not in built_in:
                 continue
