@@ -43,10 +43,11 @@ as it picks the settings.
 
 A config without a sweep is already concrete and expands to itself (one empty
 override list): a ``sweep.case_index`` of 0 keeps that case, and one past it
-is refused, as a logical sweep's is. Its ``controls`` are still checked, as a sweep's are
-(:func:`scenario_controls`). The Hydra sweeper (``hydra/sweeper=lanelet_constraint``) runs
-these in one process; ``scenario-expand`` hands them to a caller that runs them
-elsewhere -- e.g. a test suite fanning them out over a cluster.
+is refused, as a logical sweep's is. Its ``controls`` are still checked, as a
+sweep's are (:func:`scenario_controls`). The Hydra sweeper
+(``hydra/sweeper=lanelet_constraint``) runs these in one process;
+``scenario-expand`` hands them to a caller that runs them elsewhere -- e.g. a
+test suite fanning them out over a cluster.
 """
 
 from __future__ import annotations
@@ -1986,7 +1987,8 @@ def expand_config(
             (:func:`scenario_controls`).
         ValueError: When the sweep itself is invalid -- not a mapping
             (:func:`sweep_section`), a ``case_index`` that is not a whole
-            number >= 0 or is out of range (a concrete config has one case), a route search beside constraints, more than one
+            number >= 0 or is out of range (a concrete config has one
+            case), a route search beside constraints, more than one
             constraint key, an empty constraints section, or a constraint or
             binding the parsers refuse (:func:`expand_sweep`) -- or when the
             run's ``seed``, or ``sweep.odd_sample``'s ``seed`` or ``count``,

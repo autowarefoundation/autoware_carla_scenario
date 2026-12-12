@@ -580,7 +580,7 @@ class TestExpandConfig:
             (True, "must be a whole number, got True"),
         ],
     )
-    def test_a_concrete_scenario_refuses_a_case_index_past_its_case(
+    def test_a_concrete_scenario_refuses_an_invalid_case_index(
         self, value: object, why: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def _no_map(*_args, **_kwargs):
@@ -1418,7 +1418,7 @@ def test_the_cli_takes_a_scenario_argument_given_twice_alike(
         ("1.5", "must be a whole number, got 1.5"),
     ],
 )
-def test_the_cli_refuses_a_case_index_past_a_concrete_scenario(
+def test_the_cli_refuses_an_invalid_case_index_of_a_concrete_scenario(
     capsys: pytest.CaptureFixture[str], value: str, why: str
 ) -> None:
     from autoware_carla_scenario.examples.expand import main
