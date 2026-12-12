@@ -1509,9 +1509,14 @@ and the ego is sent along it:
   the TrafficManager follows through `set_path`), so it chooses no junction
   of its own;
 * with no goal (`ego_goal: false`) nothing is handed over, and an ego the
-  TrafficManager drives gets a `TurnAction` per junction segment instead, in
-  the junction's actual `turn_direction`, triggered when it is 100 m short of
-  the junction (or past the previous one).
+  TrafficManager drives gets a `TurnAction` per junction segment ahead of its
+  spawn instead, in the junction's actual `turn_direction`, triggered when it
+  is 100 m short of the junction (or past the previous one, or at its spawn).
+  A turn is taken at the *next* junction, so a junction the ego spawns past
+  or in (`ego_spawn_s`, or the route s of an expanded case's spawn pose, at
+  or past the junction's entry) gets none: the TrafficManager is already on
+  its way through the one it spawns in, and the next junction's turn is
+  armed once it is out of it.
 
 ## Passing as a whole: the gate
 
