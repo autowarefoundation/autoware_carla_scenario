@@ -426,7 +426,7 @@ A setting that is null is its default, as one that is absent is: `type`,
 or mapping is none, and a null `gpus` no GPU. All of this is checked before a
 container is started or the workspace is built.
 
-`+autoware.launcher.stop_timeout_s=nan`,
+`autoware.launcher.stop_timeout_s=nan`,
 `'autoware.launcher.ros_domain_ids=[-3,999]'` or
 `"autoware.launcher.docker_args='--shm-size=8g'"` fails the run the same way.
 `DockerAutowareConfig`, `CommandAutowareLauncher` and `ProcessGroup` refuse

@@ -365,7 +365,7 @@ def test_the_run_refuses_a_driver_control_string_up_front() -> None:
             r"^driver\.control\.steer_exponent must be positive",
         ),
         (
-            ["ego.entity=carla_driver", "+driver.control.kp='0.5'"],
+            ["ego.entity=carla_driver", "driver.control.kp='0.5'"],
             r"^driver\.control\.kp must be a number, got '0\.5'",
         ),
         (
@@ -373,11 +373,11 @@ def test_the_run_refuses_a_driver_control_string_up_front() -> None:
             r"^driver\.control\.max_steer_angle_deg must be positive",
         ),
         (
-            ["ego.entity=ros2", "+ros2.control.wheelbase_m=true"],
+            ["ego.entity=ros2", "ros2.control.wheelbase_m=true"],
             r"^ros2\.control\.wheelbase_m must be a number, got True",
         ),
         (
-            ["ego.entity=ros2", "+ros2.control.max_lookahead_m=1"],
+            ["ego.entity=ros2", "ros2.control.max_lookahead_m=1"],
             r"^ros2\.control\.max_lookahead_m must be at least",
         ),
     ],

@@ -7,16 +7,21 @@ every map sets, and ``DriverConfig`` refused ``driver/default.yaml``'s
 ``bridge`` and ``t4_scene*`` keys.  Every block of a shipped config that a
 public class describes must merge into it, the default groups must set the
 class's defaults and declare every field (else Hydra's struct mode refuses
-``<group>.<field>=...``, #3337), and the docs' parameter tables must name
-fields with their defaults.
+``<group>.<field>=...``, #3337) -- in their nested blocks too
+(``driver.control``, ``driver.lateral``, ``ros2.control``,
+``autoware.launcher`` and each ``traffic/<group>.yaml``'s ``options``,
+#3371) -- and the docs' parameter tables must name fields with their
+defaults.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import re
+import types
+import typing
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 import yaml
@@ -31,9 +36,13 @@ from autoware_carla_scenario import (
     ServerConfig,
     TrafficManagerBackendConfig,
 )
+from autoware_carla_scenario.autoware_stack import DockerAutowareConfig
 from autoware_carla_scenario.driver.base import DriverClientConfig
 from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
 from autoware_carla_scenario.ros2.config import Ros2EgoConfig
+from autoware_carla_scenario.scenario_config import DriverControlSpec
+from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+from autoware_carla_scenario.traffic.sumo.hybrid import HybridBackendConfig
 
 _PACKAGE = Path(__file__).resolve().parents[2]
 _CONF = _PACKAGE / "src" / "autoware_carla_scenario" / "examples" / "conf"
@@ -140,23 +149,172 @@ def test_the_shipped_block_merges_into_its_public_class(
         ), f"{name} sets a {key} value other than {_SCHEMAS[key].__name__}'s default"
 
 
+def _nested_dataclass(hint: Any) -> Optional[type]:
+    """The dataclass the type *hint* names, ``Optional[...]`` unwrapped, or
+    None for any other type."""
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        args = [arg for arg in typing.get_args(hint) if arg is not type(None)]
+        if len(args) == 1:
+            hint = args[0]
+    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
+        return hint
+    return None
+
+
+def _undeclared(cls: type, block: dict[str, Any], prefix: str = "") -> set[str]:
+    """The fields of *cls* that *block* does not declare, as dotted paths
+    below it: a field whose type is a dataclass (``Optional`` or not) and
+    whose value is a mapping is followed into, so ``control.kp`` is missing
+    from a ``driver`` block whose ``control`` leaves ``kp`` out."""
+    hints = typing.get_type_hints(cls)
+    missing: set[str] = set()
+    for field in dataclasses.fields(cls):
+        if not field.init:
+            continue
+        if field.name not in block:
+            missing.add(prefix + field.name)
+            continue
+        nested = _nested_dataclass(hints[field.name])
+        value = block[field.name]
+        if nested is not None and isinstance(value, dict):
+            missing |= _undeclared(nested, value, f"{prefix}{field.name}.")
+    return missing
+
+
+def _default_document(key: str) -> dict[str, Any]:
+    """The *key* block of the default files that set it, merged, as written
+    (its sub-blocks too)."""
+    blocks = [
+        document[key]
+        for name in sorted(_DEFAULT_FILES)
+        for document in [yaml.safe_load((_CONF / name).read_text("utf-8")) or {}]
+        if isinstance(document.get(key), dict)
+    ]
+    assert blocks, f"no default file sets {key}"
+    merged = OmegaConf.to_container(OmegaConf.merge(*blocks))
+    assert isinstance(merged, dict)
+    return {str(k): v for k, v in merged.items()}
+
+
 @pytest.mark.parametrize("key", sorted(_SCHEMAS))
 def test_the_default_groups_declare_every_field(key: str) -> None:
     # Hydra's struct mode refuses an override of a key the composed config
     # does not have, so a field the default groups leave out cannot be set
-    # with `<key>.<field>=...` though the class takes it (#3337).
-    declared = {
-        field
-        for name, block_key, block in _BLOCKS
-        if name in _DEFAULT_FILES and block_key == key
-        for field in block
+    # with `<key>.<field>=...` though the class takes it (#3337) -- nor one
+    # of a nested block, `driver.control.<field>=...` (#3371).
+    block = {
+        k: v
+        for k, v in _default_document(key).items()
+        if k not in _SUB_BLOCKS.get(key, set())
     }
-    fields = {f.name for f in dataclasses.fields(_SCHEMAS[key])}
-    assert _DEPRECATED.get(key, set()) <= fields - declared
-    missing = fields - declared - _DEPRECATED.get(key, set())
+    undeclared = _undeclared(_SCHEMAS[key], block)
+    deprecated = _DEPRECATED.get(key, set())
+    assert deprecated <= undeclared
+    missing = undeclared - deprecated
     assert not missing, (
         f"the default config declares no {key}.{', '.join(sorted(missing))}: "
         f"add {_SCHEMAS[key].__name__}'s default to the shipped YAML"
+    )
+
+
+#: The sub-blocks of :data:`_SUB_BLOCKS`, each with the class whose fields it
+#: takes and the keys besides those its reader takes (the launcher's type, and
+#: the ``command`` launcher's command line).
+_SUB_BLOCK_SCHEMAS: dict[tuple[str, str], tuple[type, set[str]]] = {
+    ("ros2", "control"): (DriverControlSpec, set()),
+    ("autoware", "launcher"): (DockerAutowareConfig, {"type", "command"}),
+}
+
+
+def test_every_sub_block_is_covered() -> None:
+    assert set(_SUB_BLOCK_SCHEMAS) == {
+        (key, sub) for key, subs in _SUB_BLOCKS.items() for sub in subs
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "sub"),
+    sorted(_SUB_BLOCK_SCHEMAS),
+    ids=[f"{key}.{sub}" for key, sub in sorted(_SUB_BLOCK_SCHEMAS)],
+)
+def test_the_default_sub_blocks_declare_every_field(key: str, sub: str) -> None:
+    # `ros2.control.wheelbase_m=3.0` and `autoware.launcher.docker=podman`
+    # were refused: the blocks left those keys out (#3371).
+    cls, extra = _SUB_BLOCK_SCHEMAS[(key, sub)]
+    block = _default_document(key)[sub]
+    assert isinstance(block, dict)
+    missing = _undeclared(cls, block) | (extra - set(block))
+    assert not missing, (
+        f"the default config declares no {key}.{sub}."
+        f"{', '.join(sorted(missing))}: add {cls.__name__}'s default to the "
+        "shipped YAML"
+    )
+
+
+def test_ros2_control_holds_the_driver_control_defaults() -> None:
+    # The same gains as driver.control, each at its default.
+    schema = OmegaConf.structured(DriverControlSpec)
+    block = _default_document("ros2")["control"]
+    assert OmegaConf.to_container(OmegaConf.merge(schema, block)) == (
+        OmegaConf.to_container(schema)
+    )
+    assert block == _default_document("driver")["control"]
+
+
+#: The options class of each shipped ``traffic`` group's backend; ``None``
+#: for a backend that takes no options.
+_TRAFFIC_OPTIONS: dict[str, Optional[type]] = {
+    "traffic_manager": TrafficManagerBackendConfig,
+    "sumo": SumoBackendConfig,
+    "hybrid": HybridBackendConfig,
+    "none": None,
+}
+
+#: Options a ``traffic`` group leaves out on purpose.  The ``sumo`` demand's
+#: rates and spans: ``traffic.options`` is digested into the scenario hash
+#: (``scenario_hash.py``), so declaring them, even at their defaults, would
+#: change the hash of every ``traffic=sumo`` run; they are set with a leading
+#: ``+``.  The ``hybrid`` backend's ``mesoscopic.scenario_vehicles``, which
+#: it refuses.
+_TRAFFIC_UNDECLARED: dict[str, set[str]] = {
+    "sumo": {
+        "ambient.period_s",
+        "ambient.end_s",
+        "ambient.fringe_factor",
+        "ambient.use_safe_weights",
+        "pedestrians.period_s",
+        "pedestrians.end_s",
+        "bicycles.period_s",
+        "bicycles.end_s",
+    },
+    "hybrid": {"mesoscopic.scenario_vehicles"},
+}
+
+
+def test_every_traffic_group_is_covered() -> None:
+    groups = {path.stem for path in (_CONF / "traffic").glob("*.yaml")}
+    assert groups == set(_TRAFFIC_OPTIONS)
+
+
+@pytest.mark.parametrize("group", sorted(_TRAFFIC_OPTIONS))
+def test_the_traffic_groups_declare_every_option(group: str) -> None:
+    # `traffic=sumo traffic.options.cache_dir=...` was refused: the group
+    # left the option out (#3371).
+    document = yaml.safe_load((_CONF / "traffic" / f"{group}.yaml").read_text())
+    traffic = document["traffic"]
+    assert traffic["backend"] == group
+    options = traffic["options"]
+    cls = _TRAFFIC_OPTIONS[group]
+    if cls is None:
+        assert options == {}
+        return
+    undeclared = _undeclared(cls, options)
+    exempt = _TRAFFIC_UNDECLARED.get(group, set())
+    assert exempt <= undeclared, f"traffic/{group}.yaml declares {exempt - undeclared}"
+    missing = undeclared - exempt
+    assert not missing, (
+        f"traffic/{group}.yaml declares no traffic.options."
+        f"{', '.join(sorted(missing))}: add {cls.__name__}'s default"
     )
 
 
