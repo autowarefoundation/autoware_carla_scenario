@@ -76,7 +76,7 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
     """Return the road's own unit direction at arc length *s*.
 
     A vehicle's velocity has to be built from the tangent **at its own
-    position**.  On a sharp bend that matters a great deal: road 192's
+    position**.  On a sharp bend that matters a great deal: road 193's
     tangents at ``s = 1.5`` and ``s = 12.5`` are about 155 degrees apart, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
@@ -331,7 +331,7 @@ class TestWhenThereIsNoAnswer:
 #: direction of travel.  (The road is a U-turn whose reference line cuts
 #: across it; further up the lane, a point lies over road 196 and is placed
 #: there, so the gap stays short of that.)  Same geometry, same threshold, opposite answers.
-BEND = "192"
+BEND = "193"
 BEND_START = 1.5
 BEND_GAP = 11.0
 
@@ -701,9 +701,9 @@ CHAIN = ("141", "143", "142")
 
 
 #: An ordinary road and a connecting road linked from one side only: road 127
-#: names junction 1000 as its successor, and only 424, a connecting road of
+#: names junction 1000 as its successor, and only 425, a connecting road of
 #: that junction, names the other as a road (127, at its end).
-ONE_SIDED = ("127", "424")
+ONE_SIDED = ("127", "425")
 
 
 def _chain_lengths() -> "tuple[float, float, float]":
@@ -830,15 +830,15 @@ class TestAcrossConnectedRoads:
 # ---------------------------------------------------------------------------
 
 #: An ordinary road, and the connecting road inside a junction it leads onto.
-#: `127` leaves by its `end` into `424`, which belongs to junction `1000`.
-APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "424", "1000"
+#: `127` leaves by its `end` into `425`, which belongs to junction `1000`.
+APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "425", "1000"
 
 #: A road whose `end` two roads claim: two connecting roads of the junction it
 #: leads into, one per way out.  Which of them a single-edge graph kept was the
 #: order they happened to appear in the file.
 FORK = "100"
-FORK_ONE_WAY = "553"
-FORK_OTHER_WAY = "554"
+FORK_ONE_WAY = "554"
+FORK_OTHER_WAY = "555"
 
 
 class TestThroughAJunction:
@@ -1082,15 +1082,15 @@ class TestRoadLengthIsTheSampledLines:
     def test_it_is_the_reference_lines_arc_length(self, loaded_map: MapManager) -> None:
         from autoware_carla_scenario.coordinate.transform import _road_arc_lengths
 
-        for road in ("85", "138", "594"):
+        for road in ("85", "138", "595"):
             expected = float(_road_arc_lengths(loaded_map.road_network, road)[-1])
             assert lane_distance._road_length(road) == pytest.approx(expected)
 
     def test_a_road_too_short_to_sample_keeps_its_xml_length(
         self, loaded_map: MapManager
     ) -> None:
-        xml = float(loaded_map.road_network.road_ids_to_object["345"]["length"])
-        assert lane_distance._road_length("345") == pytest.approx(xml)
+        xml = float(loaded_map.road_network.road_ids_to_object["346"]["length"])
+        assert lane_distance._road_length("346") == pytest.approx(xml)
 
 
 #: A lanelet that runs about 6 m to the left of its road's reference line

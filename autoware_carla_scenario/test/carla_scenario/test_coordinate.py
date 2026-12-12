@@ -1810,7 +1810,7 @@ class TestTheHeadingAtTheEndOfALine:
 
 #: A junction connecting road of the fixture too short for pyxodr to sample
 #: (no reference-line points; 0.01 m), and where its <geometry> starts.
-_UNSAMPLED_ROAD = "377"
+_UNSAMPLED_ROAD = "378"
 _UNSAMPLED_START = (166.69169794612205, 207.489898838708, -1.385084921451405)
 
 
