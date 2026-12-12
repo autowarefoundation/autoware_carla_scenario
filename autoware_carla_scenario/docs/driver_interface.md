@@ -602,6 +602,10 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
 | `map_id`, `traffic_lights[]` | With `driver.map_dir`: which map file set describes the world, and every light with its state and stop points |
 
+On a step where collecting the ground truth failed, the payload still carries the
+sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
+lights or map; `frame_id` 0): for everything but those, the same as a missing payload.
+
 !!! warning "Turning this off is not a no-op"
     A policy reads the payload defensively — a missing one means "no light applies" and
     "no other road users" rather than an error. So `send_renderer_data: false` does not
@@ -749,9 +753,12 @@ once per map and a changed map gets a new id. The id does not depend on the form
 a run asking for a format the set lacks writes it again with the formats it already
 holds and the new ones, under the same id, so a set only grows -- except by a format
 this version or its roadgen cannot write, which is dropped with a warning. A set whose
-manifest records a `roadgen_version` other than the installed roadgen's (or none) has its
-converted formats converted again, under the same id, when a run next asks for it; the
-formats given rather than converted are kept as they are. The new set
+manifest records a `roadgen_version` other than the installed roadgen's (or none), or a
+`sanitized_sha256` -- the SHA-256 of the OpenDRIVE as the framework's sanitizer gave it
+to roadgen (`map.roadgen.xodr`) -- other than that of what the installed sanitizer gives
+now (or none, as in a set written before it was recorded), has its converted formats
+converted again, under the same id, when a run next asks for it; the formats given rather
+than converted are kept as they are. The new set
 is built beside the old one and renamed into its place whole. An old set a run could
 neither replace nor put back (another run's set took its place meanwhile, or the run was
 killed) stays in `<map_dir>/.<map_id>.*/old`: later runs read its formats into the set

@@ -697,6 +697,64 @@ def test_a_t4_scene_rides_along_even_without_ground_truth(
     assert message.t4_scene == b"scene"
 
 
+def _failing_builder(monkeypatch: pytest.MonkeyPatch) -> RendererDataBuilder:
+    """A builder whose ground-truth collection hits a CARLA hiccup."""
+    builder = RendererDataBuilder(_world(), _ego(), DriverClientConfig())
+
+    def fail(*args: object) -> None:
+        raise RuntimeError("CARLA hiccup")
+
+    monkeypatch.setattr(builder, "_build", fail)
+    return builder
+
+
+@pytest.mark.parametrize(
+    ("velocity_limit_mps", "lateral_offset_m"),
+    [(5.0, 0.5), (0.0, 0.0), (None, -1.5)],
+)
+def test_the_scenario_requests_ride_along_even_without_ground_truth(
+    monkeypatch: pytest.MonkeyPatch,
+    velocity_limit_mps: Optional[float],
+    lateral_offset_m: float,
+) -> None:
+    """A policy using neither LiDAR nor a T4Scene still gets its speed limit
+    and lateral offset on a step whose ground truth could not be collected
+    (#3378)."""
+    builder = _failing_builder(monkeypatch)
+    blob = builder.build(
+        1_000,
+        Pose.identity(),
+        velocity_limit_mps=velocity_limit_mps,
+        lateral_offset_m=lateral_offset_m,
+    )
+    assert blob != b""
+    message = carla_driver_pb2.CarlaRendererData.FromString(blob)
+    assert message.snapshot_timestamp_us == 1_000
+    if velocity_limit_mps is None:
+        assert not message.HasField("velocity_limit_mps")
+    else:
+        assert message.HasField("velocity_limit_mps")
+        assert message.velocity_limit_mps == pytest.approx(velocity_limit_mps)
+    assert message.lateral_offset_m == pytest.approx(lateral_offset_m)
+
+
+@pytest.mark.parametrize("lateral_offset_m", [0.0, -0.0])
+def test_nothing_to_send_without_ground_truth_yields_an_empty_payload(
+    monkeypatch: pytest.MonkeyPatch, lateral_offset_m: float
+) -> None:
+    """With no sweeps, no T4Scene, no velocity limit and no lateral offset
+    (-0.0 is none too), a step whose ground truth could not be collected has
+    nothing to send."""
+    builder = _failing_builder(monkeypatch)
+    blob = builder.build(
+        1_000,
+        Pose.identity(),
+        velocity_limit_mps=None,
+        lateral_offset_m=lateral_offset_m,
+    )
+    assert blob == b""
+
+
 # ---------------------------------------------------------------------------
 # The planar pre-check against the horizon (#2336)
 # ---------------------------------------------------------------------------
