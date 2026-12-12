@@ -1841,7 +1841,7 @@ SUMO's programs; `none` leaves each alone. Under `sumo`, a light SUMO switches
 is set back to SUMO's state on the next tick, and every tick after, whatever the
 scenario set it to: a `TrafficSignalAction` or `TrafficSignalControllerAction`
 on such a light is undone (the run logs a warning naming the lights it set back).
-Only lights with no SUMO link (none of its signals matched) keep the scenario's
+Only lights with no SUMO link (none of whose signals matched) keep the scenario's
 state; a matched light whose SUMO signal stays the same still shows SUMO's
 state, not the scenario's. A scenario that sets
 traffic lights, or judges the ego by them (running a red, stopping at one),
