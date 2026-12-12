@@ -193,6 +193,11 @@ def test_the_lane_before_a_stop_line_is_the_one_straight_behind(
         _DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm"
     )
     assert placement._lanelets_before(2, AHEAD_RANGE_M)[0] == 124461
+    # At a junction's exit the turns end as straight as the straight
+    # lanelet: the one tagged straight is taken (19: 394 right, 395 straight;
+    # 46: 425 right, 428 straight).
+    assert placement._lanelets_before(19, AHEAD_RANGE_M)[0] == 395
+    assert placement._lanelets_before(46, AHEAD_RANGE_M)[0] == 428
 
 
 def test_the_solver_says_what_it_can_reach() -> None:

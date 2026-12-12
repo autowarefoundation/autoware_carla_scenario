@@ -546,8 +546,8 @@ fails, and the sweep drops the pick with a warning naming how much road there
 is behind the line: no spawn on that road is `offset` metres before it, so
 every case a sweep expands to starts the full offset before its line (#2392),
 whichever way the spawn walks (#2730).
-At each step the walk-back takes the straightest predecessor, the lane that
-leads straight in, as every backward walk of the framework does (#3398), so a
+At each step the walk-back takes the lane that leads in: a predecessor that is
+not a left or right turn of the junction before, then the straightest (#3398), so a
 pick is dropped when that lane runs out, even if another lane before it is
 long enough. The shipped `intersection_passing` and `temporary_stop` sweeps
 also require a lanelet before the pick (any lanelet, as `lanelet_length` of

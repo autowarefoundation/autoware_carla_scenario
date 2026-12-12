@@ -30,6 +30,7 @@ import lanelet2.geometry
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.stacked import choose_lanelet, height_at
 from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .model import RelativeLanePose
 
 if TYPE_CHECKING:
@@ -232,6 +233,44 @@ def _straightest(
         key=lambda lanelet: (
             _turn(heading, _start_heading(lanelet) if ahead else _end_heading(lanelet)),
             int(lanelet.id),
+        ),
+    )
+
+
+#: The ``turn_direction`` values of a junction lanelet that turns.
+_TURNS = ("left", "right")
+
+
+def _is_turn(lanelet: ConstLanelet) -> bool:
+    """Whether *lanelet* is a junction lanelet tagged as a left or right turn."""
+    attributes = lanelet.attributes
+    return (
+        TURN_DIRECTION_TAG in attributes
+        and str(attributes[TURN_DIRECTION_TAG]) in _TURNS
+    )
+
+
+def _lane_behind(
+    candidates: Iterable[ConstLanelet], lanelet: ConstLanelet
+) -> Optional[ConstLanelet]:
+    """Of *candidates*, predecessors of *lanelet*, the lane that leads into it.
+
+    One that is no left or right turn first, then the one whose end turns
+    least from *lanelet*'s start (as :func:`_straightest`), then the lowest
+    id.  The turn tag decides first because every lanelet of a junction ends
+    aligned with the road it leads onto: at a junction's exit the straight
+    lanelet and the turns all end within a few degrees of it (#3398).
+    """
+    options = list(candidates)
+    if not options:
+        return None
+    heading = _start_heading(lanelet)
+    return min(
+        options,
+        key=lambda before: (
+            _is_turn(before),
+            _turn(heading, _end_heading(before)),
+            int(before.id),
         ),
     )
 

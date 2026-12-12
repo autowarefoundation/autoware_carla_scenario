@@ -181,8 +181,9 @@ def test_the_walk_back_takes_the_straight_road_not_a_turn(
 def test_kept_off_junctions_the_walk_back_takes_the_road_beside_a_junction(
     nishishinjuku: tuple[Any, Any],
 ) -> None:
-    """Lanelet 3013180's road is clear of junctions for 76.32 m along 3001072,
-    and longer than 80 m; 301034, a right turn, also leads into it."""
+    """Lanelet 3013180 is entered by 301034, a right turn, and by 3001072.
+    Before #3398 the walk was refused at 76.32 m; along 3001072 the road is
+    clear of junctions for over 80 m."""
     assert _predecessors(nishishinjuku, 3013180) == {301034: True, 3001072: False}
     lanelet_map, graph = nishishinjuku
     result = StopLineOffsetBinding("ego.spawn_s", 80.0, through_junction=False).resolve(
@@ -190,3 +191,26 @@ def test_kept_off_junctions_the_walk_back_takes_the_road_beside_a_junction(
     )
     assert result.lanelet_id_override == 3001072
     assert result.value == pytest.approx(4.47, abs=0.01)
+
+
+def test_at_a_junction_s_exit_the_walk_back_takes_the_straight_lanelet(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """Every lanelet of a junction ends aligned with the road it leads onto,
+    so at its exit the turns end as straight as the straight lanelet: the
+    walk takes the one tagged ``straight`` (#3398)."""
+    assert _predecessors(nishishinjuku, 19) == {394: True, 395: True}
+    lanelet_map, graph = nishishinjuku
+    result = StopLineOffsetBinding("ego.spawn_s", 160.0).resolve(19, lanelet_map, graph)
+    assert result.lanelet_id_override == 395
+
+
+def test_the_walk_back_through_a_junction_goes_straight_on_to_the_road_before(
+    nishishinjuku: tuple[Any, Any],
+) -> None:
+    """Lanelet 50 is entered by 523 (straight) and 532 (a right turn that
+    nothing precedes): 140 m back is on lanelet 43, through 523."""
+    assert _predecessors(nishishinjuku, 50) == {523: True, 532: True}
+    lanelet_map, graph = nishishinjuku
+    result = StopLineOffsetBinding("ego.spawn_s", 140.0).resolve(50, lanelet_map, graph)
+    assert result.lanelet_id_override == 43

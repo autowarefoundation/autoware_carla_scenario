@@ -55,7 +55,7 @@ from .measures import (
     stop_line_lane,
     vehicle_ahead_gap_between,
 )
-from .trajectory.relative_lane import _start_heading, _straightest
+from .trajectory.relative_lane import _lane_behind
 
 __all__ = [
     "place_at_stop_line_distance",
@@ -406,11 +406,10 @@ def place_at_vehicle_ahead_gap(
 
 def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     """The lanelets before *lanelet_id*, nearest first, until *reach_m*
-    metres of them: of the routing graph's ``previous`` of each, the one that
-    turns least into it, then the lowest id, as
-    :func:`~autoware_carla_scenario.trajectory.relative_lane.advance_along_lane`
-    walks back (#3398), so the same map always gives the same lane, the one
-    that leads straight in."""
+    metres of them: of the routing graph's ``previous`` of each, one that is
+    no left or right turn, then the one that turns least into it, then the
+    lowest id, as ``stop_line_offset`` walks back (#3398), so the same map
+    always gives the same lane, the one that leads straight in."""
     mm = MapManager.get_instance()
     layer = mm.lanelet_map.laneletLayer
     graph = mm.routing_graph
@@ -419,9 +418,7 @@ def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     walked = 0.0
     while walked < reach_m:
         current = layer[current_id]
-        before = _straightest(
-            graph.previous(current), _start_heading(current), ahead=False
-        )
+        before = _lane_behind(graph.previous(current), current)
         if before is None:
             break
         before_id = int(before.id)
