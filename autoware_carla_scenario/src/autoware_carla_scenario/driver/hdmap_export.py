@@ -35,7 +35,18 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 
 from ..maps.resolver import projector_info_path
 from ..utils.opendrive import sanitize_opendrive
@@ -74,8 +85,10 @@ def export_map(
     written even if ``formats`` leaves it out); without, ``t4`` cannot be
     written. A complete set already holding every format is reused
     as it is -- unless the installed roadgen is not the one that converted
-    it (its manifest's ``roadgen_version``): its converted formats then count
-    as missing, and are converted again (#2446). One lacking some is built again holding the formats it has and
+    it (its manifest's ``roadgen_version``), or the framework's
+    ``sanitize_opendrive`` now gives roadgen other text than it read (its
+    manifest's ``sanitized_sha256``): its converted formats then count
+    as missing, and are converted again (#2446, #3375). One lacking some is built again holding the formats it has and
     those asked for, its id unchanged: a set only grows, except by a format
     this version or its roadgen cannot write, which is dropped with a warning. A set is built in
     a scratch directory beside its destination and moved into place whole, so
@@ -109,7 +122,7 @@ def export_map(
     map_id = map_id_for(map_name, opendrive, _provided_digests(provided, given))
     root = Path(map_dir)
     target = root / map_id
-    present = _current_formats(target)
+    present = _current_formats(target, opendrive)
     if set(formats) <= set(present):
         logger.info("map %s already written to %s", map_id, target)
         return map_id
@@ -145,7 +158,7 @@ def export_map(
             present = _known(_formats_in(target), dropped, map_id)
             # Not the set a run is replacing because an older roadgen wrote
             # it: only one converted by the installed roadgen is taken.
-            current = _known(_current_formats(target), dropped, map_id)
+            current = _known(_current_formats(target, opendrive), dropped, map_id)
             if set(formats) <= set(current):
                 logger.info("map %s written to %s meanwhile", map_id, target)
                 _discard(kept, formats)
@@ -278,6 +291,7 @@ def _build(
         "map_id": map_id,
         "map_name": map_name,
         "roadgen_version": "",
+        "sanitized_sha256": "",
         "source": SOURCE_FILE,
         "ir": IR_FILE,
         "read_trace": READ_TRACE_FILE,
@@ -285,7 +299,9 @@ def _build(
     written: Dict[str, Dict[str, Any]] = {}
     if roadgen is not None:
         sanitized = out / READ_FILE
-        sanitized.write_text(sanitize_opendrive(opendrive), encoding="utf-8")
+        text = sanitize_opendrive(opendrive)
+        sanitized.write_text(text, encoding="utf-8")
+        manifest["sanitized_sha256"] = _remember_sanitized_digest(opendrive, text)
         world_map = roadgen.read_opendrive(str(sanitized))
         for warning in world_map.read_warnings():
             logger.info("roadgen read %s: %s", map_name, warning)
@@ -424,16 +440,19 @@ def _read_manifest(directory: Path) -> Dict[str, Any]:
     return manifest if isinstance(manifest, dict) else {}
 
 
-def _current_formats(directory: Path) -> Dict[str, Any]:
+def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
     """:func:`_formats_in`, without the formats a roadgen other than the
-    installed one converted (#2446).
+    installed one converted (#2446), or converted from other text than
+    ``sanitize_opendrive(opendrive)`` now gives (#3375).
 
     Those count as missing, so the set is written again -- its id unchanged,
     as the id digests the inputs -- with every converted format converted by
-    the installed roadgen. The formats given rather than converted
-    (``provided``) count as held whatever roadgen wrote the set. With no
-    roadgen installed nothing can be converted again, and the set is taken
-    as it is.
+    the installed roadgen from what the installed sanitizer gives. A set whose
+    manifest records no ``sanitized_sha256`` (one written before #3375) is
+    converted again once, as one recording no ``roadgen_version`` is. The
+    formats given rather than converted (``provided``) count as held whatever
+    roadgen wrote the set, from whatever text. With no roadgen installed
+    nothing can be converted again, and the set is taken as it is.
     """
     manifest = _read_manifest(directory)
     held = manifest.get("formats")
@@ -446,9 +465,21 @@ def _current_formats(directory: Path) -> Dict[str, Any]:
     if not converted:
         return formats
     installed = _installed_roadgen_version()
-    set_version = str(manifest.get("roadgen_version") or "")
-    if installed is None or not converted_by_another_roadgen(set_version, installed):
+    if installed is None:
         return formats
+    set_version = str(manifest.get("roadgen_version") or "")
+    if not converted_by_another_roadgen(set_version, installed):
+        set_digest = str(manifest.get("sanitized_sha256") or "")
+        if set_digest == _sanitized_digest(opendrive):
+            return formats
+        logger.info(
+            "map %s: the set records %s sanitized_sha256 than the installed "
+            "sanitizer produces; converting %s again",
+            directory.name,
+            "another" if set_digest else "no",
+            ", ".join(sorted(converted)),
+        )
+        return {name: entry for name, entry in formats.items() if name not in converted}
     logger.info(
         "map %s: %s converted by roadgen %s, not the installed %s; converting "
         "them again",
@@ -458,6 +489,49 @@ def _current_formats(directory: Path) -> Dict[str, Any]:
         installed or "(unknown)",
     )
     return {name: entry for name, entry in formats.items() if name not in converted}
+
+
+#: ``sha256(sanitize_opendrive(opendrive))`` by the sanitizer and the raw
+#: OpenDRIVE's SHA-256: sanitizing a large map takes a while (~0.4 s for the
+#: 9 MB nishishinjuku fixture, against ~5 ms to hash it), and every export call
+#: checks the set it would reuse against it. The sanitizer is in the key, so a
+#: replaced one is never answered for by the other. Only the top-level
+#: ``sanitize_opendrive`` object is: patching one of its helpers leaves stale
+#: entries, so a test doing that clears this cache. Kept small: a process sees
+#: few maps.
+_SANITIZED_DIGESTS: Dict[Tuple[Callable[[str], str], str], str] = {}
+_SANITIZED_DIGESTS_MAX = 8
+
+
+def _sanitized_key(opendrive: str) -> Tuple[Callable[[str], str], str]:
+    raw = hashlib.sha256(opendrive.encode()).hexdigest()
+    return (sanitize_opendrive, raw)
+
+
+def _store_sanitized_digest(key: Tuple[Callable[[str], str], str], digest: str) -> None:
+    if len(_SANITIZED_DIGESTS) >= _SANITIZED_DIGESTS_MAX:
+        _SANITIZED_DIGESTS.clear()
+    _SANITIZED_DIGESTS[key] = digest
+
+
+def _sanitized_digest(opendrive: str) -> str:
+    """The SHA-256 (hex) of what roadgen reads of ``opendrive``: the text
+    ``sanitize_opendrive`` gives, as a set's manifest records it
+    (``sanitized_sha256``)."""
+    key = _sanitized_key(opendrive)
+    digest = _SANITIZED_DIGESTS.get(key)
+    if digest is None:
+        digest = hashlib.sha256(sanitize_opendrive(opendrive).encode()).hexdigest()
+        _store_sanitized_digest(key, digest)
+    return digest
+
+
+def _remember_sanitized_digest(opendrive: str, sanitized: str) -> str:
+    """The SHA-256 (hex) of ``sanitized``, ``sanitize_opendrive(opendrive)``
+    just computed, remembered for :func:`_sanitized_digest`."""
+    digest = hashlib.sha256(sanitized.encode()).hexdigest()
+    _store_sanitized_digest(_sanitized_key(opendrive), digest)
+    return digest
 
 
 def _installed_roadgen_version() -> Optional[str]:
