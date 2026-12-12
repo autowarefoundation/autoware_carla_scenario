@@ -5786,21 +5786,25 @@ class SumoTrafficBackend(TrafficBackend):
         except Exception as exc:  # noqa: BLE001 - keep the whole lane
             logger.debug("CARLA light's lanes: %s", exc)
             return []
-        for waypoint in waypoints:
-            if not waypoint.is_junction:
-                return []
-            here = waypoint
-            for _ in range(int(_MOVEMENT_LENGTH_M / _MOVEMENT_STEP_M)):
-                ahead = here.next(_MOVEMENT_STEP_M)
-                if len(ahead) != 1:
+        try:
+            for waypoint in waypoints:
+                if not waypoint.is_junction:
                     return []
-                here = ahead[0]
-                if not here.is_junction:
-                    break
-            else:
-                return []
-            where = here.transform.location
-            exits.append(carla_xy_to_sumo(where.x, where.y, self._offset))
+                here = waypoint
+                for _ in range(int(_MOVEMENT_LENGTH_M / _MOVEMENT_STEP_M)):
+                    ahead = here.next(_MOVEMENT_STEP_M)
+                    if len(ahead) != 1:
+                        return []
+                    here = ahead[0]
+                    if not here.is_junction:
+                        break
+                else:
+                    return []
+                where = here.transform.location
+                exits.append(carla_xy_to_sumo(where.x, where.y, self._offset))
+        except Exception as exc:  # noqa: BLE001 - keep the whole lane
+            logger.debug("CARLA light's movement: %s", exc)
+            return []
         return exits
 
     def _signals_to_sumo(self) -> None:
@@ -6093,9 +6097,10 @@ class SumoTrafficBackend(TrafficBackend):
 
         tc = self._traci
         states: dict[str, str] = {}
-        # Each light once, with the states of all its links, in order ...
+        # Each light once, with the states of all its links, in the links'
+        # order (not the order the lights were matched in) ...
         links: dict[int, tuple[Any, str]] = {}
-        for (tls, index), lights in self._signals.items():
+        for (tls, index), lights in sorted(self._signals.items(), key=lambda i: i[0]):
             if tls not in states:
                 states[tls] = tc.trafficlight.getRedYellowGreenState(tls)
             for light in lights:

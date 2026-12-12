@@ -6272,6 +6272,51 @@ def test_lights_of_no_known_movement_switch_a_link_in_their_most_restrictive_sta
     assert caplog.text.count("switched by CARLA lights 1, 2") == 1
 
 
+def test_a_light_whose_movement_cannot_be_followed_keeps_its_whole_lane() -> None:
+    backend = _movement_backend({0: ("66_0", (10.0, 10.0)), 1: ("67_0", (10.0, -10.0))})
+    light = _movement_light("1", (10.0, -10.0))
+    stop = light.get_affected_lane_waypoints()[0]
+
+    def broken(distance: float) -> list[_Waypoint]:
+        raise RuntimeError("the server went away")
+
+    stop.next = broken
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [light])
+    )
+    assert backend._match_signals_by_position(world) == {
+        ("j", 0): (light,),
+        ("j", 1): (light,),
+    }
+
+
+def test_a_light_with_several_links_shows_them_in_link_order() -> None:
+    """Under ``traffic_light_authority=sumo``, whatever order the links were
+    matched in: the last link's regular state, by (tls, index)."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    class _Light:
+        state = int(carla.TrafficLightState.Red)
+
+        def get_state(self) -> int:
+            return self.state
+
+        def set_state(self, state: Any) -> None:
+            self.state = int(state)
+
+    for keys in ([("j", 0), ("j", 1)], [("j", 1), ("j", 0)]):
+        light = _Light()
+        backend = SumoTrafficBackend()
+        backend._traci = SimpleNamespace(
+            trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tls: "rG")
+        )
+        backend._signals = {key: (light,) for key in keys}
+        backend._signals_to_carla()
+        assert light.state == int(carla.TrafficLightState.Green), keys
+
+
 def test_sumo_drives_every_light_claiming_a_link() -> None:
     """Under ``traffic_light_authority=sumo``, a light whose link follows
     another's movement still shows that link's state."""
