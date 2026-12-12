@@ -25,7 +25,6 @@ from autoware_carla_scenario.actions import spawn as spawn_module
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.trajectory.model import (
     MapPose,
-    RouteCrossingPose,
     RouteCrosswalkPose,
     RouteRoadsidePose,
 )
@@ -185,18 +184,11 @@ def test_one_written_against_the_ego_reads_the_road_near_the_ego(
     assert world.map.queried == [pytest.approx(LOWER_Z)]
 
 
-@pytest.mark.parametrize(
-    "position",
-    [
-        RouteCrosswalkPose(junction=0, leg="entry", side="right", along=2.0),
-        RouteCrossingPose(junction=0, approach="left"),
-    ],
-)
-def test_one_at_a_junction_of_the_route_reads_the_road_near_the_ego(
-    monkeypatch: pytest.MonkeyPatch, position: Any
+def test_a_crosswalk_of_the_route_reads_the_road_near_the_ego(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A crosswalk (or crossing) of the ego's route, on stacked decks: on the
-    road the ego is on, not the deck nearest 0."""
+    """A crosswalk of the ego's route, on stacked decks: on the road the ego
+    is on, not the deck nearest 0."""
     world = _World(
         _Map(LOWER_Z, UPPER_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, LOWER_Z)}
     )
@@ -205,17 +197,19 @@ def test_one_at_a_junction_of_the_route_reads_the_road_near_the_ego(
         "resolve_position",
         lambda position, reference: (10.0, 20.0, None, 0.0),
     )
-    place = _place(world, position)
+    place = _place(
+        world, RouteCrosswalkPose(junction=0, leg="entry", side="right", along=2.0)
+    )
     assert place is not None
     assert place[2] == pytest.approx(LOWER_Z)
     assert world.map.queried == [pytest.approx(LOWER_Z)]
 
 
-def test_one_counted_from_an_anchor_reads_the_road_near_0(
+def test_one_counted_from_an_anchor_reads_the_road_near_the_ego(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A route pose counted from a named point of the route is a fixed place:
-    not read near the ego."""
+    """A route pose counted from a named point of the route lies on the
+    ego's route too: read near the ego, on the deck the ego is on."""
     world = _World(
         _Map(LOWER_Z, UPPER_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, LOWER_Z)}
     )
@@ -226,5 +220,5 @@ def test_one_counted_from_an_anchor_reads_the_road_near_0(
     )
     place = _place(world, RouteRoadsidePose(ds=10.0, anchor="junction:0:entry"))
     assert place is not None
-    assert place[2] == pytest.approx(UPPER_Z)
-    assert world.map.queried == [pytest.approx(0.0)]
+    assert place[2] == pytest.approx(LOWER_Z)
+    assert world.map.queried == [pytest.approx(LOWER_Z)]

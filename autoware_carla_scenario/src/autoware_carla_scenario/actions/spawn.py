@@ -961,32 +961,33 @@ def _height_hint(
     ],
     reference: _BroughtInReferences,
 ) -> float:
-    """The height to read the road under *position* near, where it has none
-    of its own -- so that where roads are stacked the one read is the one the
-    place is on:
+    """The height to read the road under *position* near, so that where
+    roads are stacked the one read is the one the place is on.
 
-    * a :class:`~..trajectory.model.RelativeLanePose`: its ``entity_ref``'s;
-    * a pose laid out on the ego's route from where the ego is or along its
-      way -- a :class:`~..trajectory.model.RouteCrosswalkPose`, a
-      :class:`~..trajectory.model.RouteCrossingPose`, and a
-      :class:`~..trajectory.model.RouteLanePose`,
-      :class:`~..trajectory.model.RouteOppositePose` or
-      :class:`~..trajectory.model.RouteRoadsidePose` without an ``anchor``:
-      the ego's;
-    * any other -- a route pose counted from an ``anchor`` (a named point of
-      the route, not the ego), a ``MapPose``, ``CarlaWorldPose``,
-      ``Lanelet2Pose`` or ``OpenDrivePose``: 0.
-
-    0 too where that entity cannot be read (not in the scene, or a
-    ``RelativeLanePose`` without an ``entity_ref``)."""
+    It matters only for a pose that resolves without a height of its own: a
+    :class:`~..trajectory.model.MapPose` without ``z``, a
+    :class:`~..trajectory.model.RouteCrosswalkPose` or a
+    :class:`~..trajectory.model.RouteRoadsidePose`.  The rule: a
+    :class:`~..trajectory.model.RelativeLanePose` reads near its
+    ``entity_ref``'s height; a route pose (any ``Route*`` pose, with an
+    ``anchor`` or without: each lies on the ego's route) near the ego's;
+    any other near 0 -- and so does one whose entity cannot be read (not in
+    the scene, or a ``RelativeLanePose`` without an ``entity_ref``)."""
     against: Optional[Union[EntityRole, str]] = None
     if isinstance(position, RelativeLanePose):
         relative: RelativeLanePose = position
         against = relative.entity_ref
-    elif isinstance(position, (RouteCrosswalkPose, RouteCrossingPose)):
+    elif isinstance(
+        position,
+        (
+            RouteLanePose,
+            RouteOppositePose,
+            RouteCrossingPose,
+            RouteCrosswalkPose,
+            RouteRoadsidePose,
+        ),
+    ):
         against = EGO_ROLE_NAME
-    elif placed_against_entity(position):
-        against = EGO_ROLE_NAME  # a route pose counted from the ego
     if against is None:
         return 0.0
     try:
