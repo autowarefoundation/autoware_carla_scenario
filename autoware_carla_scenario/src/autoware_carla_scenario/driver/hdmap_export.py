@@ -473,9 +473,10 @@ def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
         if set_digest == _sanitized_digest(opendrive):
             return formats
         logger.info(
-            "map %s: %s converted from OpenDRIVE sanitized otherwise than the "
-            "installed sanitizer does; converting them again",
+            "map %s: the set records %s sanitized_sha256 than the installed "
+            "sanitizer produces; converting %s again",
             directory.name,
+            "another" if set_digest else "no",
             ", ".join(sorted(converted)),
         )
         return {name: entry for name, entry in formats.items() if name not in converted}
@@ -494,7 +495,9 @@ def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
 #: OpenDRIVE's SHA-256: sanitizing a large map takes a while (~0.4 s for the
 #: 9 MB nishishinjuku fixture, against ~5 ms to hash it), and every export call
 #: checks the set it would reuse against it. The sanitizer is in the key, so a
-#: replaced one is never answered for by the other. Kept small: a process sees
+#: replaced one is never answered for by the other. Only the top-level
+#: ``sanitize_opendrive`` object is: patching one of its helpers leaves stale
+#: entries, so a test doing that clears this cache. Kept small: a process sees
 #: few maps.
 _SANITIZED_DIGESTS: Dict[Tuple[Callable[[str], str], str], str] = {}
 _SANITIZED_DIGESTS_MAX = 8

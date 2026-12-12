@@ -947,14 +947,17 @@ def test_a_set_recording_no_sanitized_digest_is_converted_again_once(
     map_id = export_map(opendrive, "Town", tmp_path)
     directory = tmp_path / map_id
     manifest = _manifest(directory)
-    del manifest["sanitized_sha256"]
+    digest = manifest.pop("sanitized_sha256")
+    assert digest
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest, indent=1))
-    aged = (directory / MANIFEST_FILE).stat().st_mtime_ns
+    aged = (directory / MANIFEST_FILE).read_bytes()
 
     assert export_map(opendrive, "Town", tmp_path) == map_id
-    assert _manifest(directory)["sanitized_sha256"]
-    converted = (directory / MANIFEST_FILE).stat().st_mtime_ns
+    converted = (directory / MANIFEST_FILE).read_bytes()
     assert converted != aged
+    assert json.loads(converted)["sanitized_sha256"] == digest
+    inode = (directory / MANIFEST_FILE).stat().st_ino
 
     assert export_map(opendrive, "Town", tmp_path) == map_id
-    assert (directory / MANIFEST_FILE).stat().st_mtime_ns == converted
+    assert (directory / MANIFEST_FILE).read_bytes() == converted
+    assert (directory / MANIFEST_FILE).stat().st_ino == inode, "reused, not rewritten"
