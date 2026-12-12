@@ -847,7 +847,8 @@ uv run scenario-expand scenario=traffic_light_compliance/traffic_light_complianc
 ```
 
 A scenario without a `sweep:` section is already concrete, so it expands to a
-single empty case. Only the Lanelet2 map is needed, not a CARLA server. A
+single empty case: `++sweep.case_index=0` keeps it, and a higher index is past
+it and refused, as for a logical scenario. Only the Lanelet2 map is needed, not a CARLA server. A
 sweep that expands to no case is refused rather than listed as `"cases": []`:
 `Error: <scenario>: the sweep expands to no case ...` on stderr, nothing on
 stdout, exit 1. So is an invalid sweep -- a `sweep.case_index` that is not a whole number >= 0 or is past its cases,
