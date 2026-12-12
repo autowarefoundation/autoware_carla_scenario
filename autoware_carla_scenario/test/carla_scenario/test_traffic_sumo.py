@@ -2522,7 +2522,7 @@ def test_each_nishishinjuku_link_follows_the_light_of_its_own_movement(
         )
 
     # Junction 1010: from road 85 onto road 66 (light 58) and 67 (210);
-    # junction 1029: from road 256 onto 249 (265) and 248 (266, 268 a lane on).
+    # junction 1029: from road 257 onto 250 (265) and 249 (266, 268 a lane on).
     stop_1010, stop_1029 = (-122.88, -227.76), (252.37, -347.01)
     lights = {
         "58": light("58", stop_1010, (-132.27, -278.88)),

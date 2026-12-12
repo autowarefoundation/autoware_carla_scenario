@@ -1826,7 +1826,7 @@ class TestRoadsTooShortToSample:
         assert math.isfinite(placed.z)
 
     def test_a_road_sampled_at_one_point_too(self, map_manager) -> None:
-        placed = to_carla_world(OpenDrivePose("375", 1, s=0.05))
+        placed = to_carla_world(OpenDrivePose("376", 1, s=0.05))
         assert math.isfinite(placed.x) and math.isfinite(placed.y)
 
     def test_project_onto_road_inverts_it(self, map_manager) -> None:
