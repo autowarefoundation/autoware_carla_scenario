@@ -1030,12 +1030,14 @@ For each case:
 4. If 1000 draws meet none (an equality, which a continuous draw meets with
    probability 0, or a very narrow region), the related parameters are drawn
    one after another, in key order, each within what the relations leave it
-   given those drawn before it. Every case still meets the relations, but the
-   values are no longer exactly the conditioned distribution, and a warning
-   says so. Every draw tries the 1000 draws first, and this step starts
-   from the draw's random state as it was before them, so what a case draws
-   depends on its own seed alone: a case keeps its values whichever cases
-   come before it in the sweep.
+   given those drawn before it; a parameter none of whose draws fits takes
+   one of up to 8 of the values the relations allow, picked with the draw's
+   random state (`x in [5, 25]` draws 5 or 25). Every case still meets the
+   relations, but the values are no longer exactly the conditioned
+   distribution, and a warning says so. Every draw tries the 1000 draws
+   first, and this step starts from the draw's random state as it was before
+   them, so what a case draws depends on its own seed alone: a case keeps its
+   values whichever cases come before it in the sweep.
 
 The related parameters are drawn together from a seed of their own, made like
 a distribution's; a parameter in no relation draws exactly what it drew

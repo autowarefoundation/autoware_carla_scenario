@@ -171,7 +171,9 @@ class _World:
         self.settings = SimpleNamespace(
             synchronous_mode=False, fixed_delta_seconds=None, substepping=True
         )
-        self.weather = SimpleNamespace(cloudiness=0.0, fog_density=0.0)
+        self.weather = SimpleNamespace(
+            cloudiness=0.0, fog_density=0.0, sun_altitude_angle=70.0
+        )
         self.ticks = 0
         self.light_manager = _LightManager()
         self._spectator = self._add(_Actor(self, 0, "spectator"))
