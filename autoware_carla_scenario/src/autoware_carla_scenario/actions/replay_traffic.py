@@ -64,9 +64,11 @@ __all__ = ["ReplayTrafficAction", "forget_replay_roles"]
 #: count for every replay of a run, so two in a scenario never share a name;
 #: started again when a run starts (:func:`forget_replay_roles`), so a run's
 #: names -- and the WOSAC object ids taken from them -- do not depend on the
-#: runs before it in the process (#3331).  A number is used up only by a
-#: road user brought in: a spawn refused and retried on a later tick tries it
-#: again, so a refusal in one rollout and not another numbers them alike.
+#: runs before it in the process (#3331).  A road user's number is taken at
+#: its first spawn attempt in a playthrough, in the recording's order, and
+#: kept for that playthrough (a repeat takes new ones): a spawn refused
+#: and retried on a later tick tries the same name again, so a refusal in one
+#: rollout and not another names each road user alike (#3422).
 _ROLE_PREFIX = "replay"
 _next_role_number = 1
 
@@ -147,6 +149,7 @@ class ReplayTrafficAction(BaseAction):
     _elapsed: float
     _started_at: float
     _replayed: dict[str, _Replayed]
+    _roles: dict[str, str]
     _spawns: list[tuple[str, int]]
     _despawns: list[tuple[str, int]]
     _offsets: Optional[tuple[float, float, float]]
@@ -219,6 +222,8 @@ class ReplayTrafficAction(BaseAction):
     def _start_run(self) -> None:
         self._started_at = self._elapsed
         self._finished = False
+        # A playthrough, the first or a repeat, names its road users afresh.
+        self._roles = {}
 
     @property
     def finished(self) -> bool:
@@ -366,8 +371,14 @@ class ReplayTrafficAction(BaseAction):
         blueprint = self._blueprint(world, track.kind)
         if blueprint is None:
             return None
-        # The next number, taken only once the road user is in (#3331).
-        role = f"{_ROLE_PREFIX}{_next_role_number}"
+        # The track's name, taken at its first spawn attempt and kept, so
+        # a refused spawn retried later is named as if it had gone in at once
+        # (#3331, #3422).
+        role = self._roles.get(track.track_id)
+        if role is None:
+            role = f"{_ROLE_PREFIX}{_next_role_number}"
+            _next_role_number += 1
+            self._roles[track.track_id] = role
         if blueprint.has_attribute("role_name"):
             blueprint.set_attribute("role_name", role)
         x, y, z, _yaw = self._carla_pose(pose)
@@ -381,7 +392,6 @@ class ReplayTrafficAction(BaseAction):
                 "%s: could not bring track %r in yet", self.label, track.track_id
             )
             return None
-        _next_role_number += 1
         replayed = _Replayed(role, actor)
         self._replayed[track.track_id] = replayed
         self._spawns.append((role, int(actor.id)))
