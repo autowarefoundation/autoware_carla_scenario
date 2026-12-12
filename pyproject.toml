@@ -80,7 +80,7 @@ dev = [
     "agent-skill-installer>=0.5.0,<0.6",
     # ...and the `mini-carla` extra (`server.backend=mini_carla`) and its
     # tests, which run scenarios on it: the same pin as the extra's.
-    "mini-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [tool.ruff]
