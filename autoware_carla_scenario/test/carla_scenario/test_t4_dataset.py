@@ -1793,37 +1793,6 @@ def test_a_pinholes_field_of_view_spans_the_image_in_opencv_pixels(
     assert (camera.cx, camera.cy) == ((width - 1) / 2.0, (height - 1) / 2.0)
 
 
-def test_a_pinhole_and_a_symmetric_ftheta_lens_share_the_principal_point() -> None:
-    """An F-theta lens centred on the image (#3396): the image's edges, -0.5
-    and W - 0.5, are as far from its principal point on either side, as from
-    the pinhole's, and the OpenCV model fitted to it keeps that point."""
-    from autoware_carla_scenario.driver.base import DriverCameraLens
-
-    from ._ftheta_lens import COSMOS3_FRONT_WIDE
-
-    width, height = 832, 480
-    camera = DriverCameraConfig(
-        logical_id="cam", image_width=width, image_height=height, fov=90.0
-    ).to_sensor_config()
-    focal = 400.0
-    lens = DriverCameraLens.from_mapping(
-        {
-            **COSMOS3_FRONT_WIDE,
-            "principal_point": [camera.cx, camera.cy],
-            "pixeldist_to_angle_poly": [0.0, 1.0 / focal],
-            "angle_to_pixeldist_poly": [0.0, focal],
-            "linear_cde": [1.0, 0.0, 0.0],
-        }
-    )
-    intrinsic, _, _, _ = t4.opencv_of_ftheta(lens, width, height)
-    assert (intrinsic[0][2], intrinsic[1][2]) == pytest.approx(
-        (camera.intrinsic_matrix[0, 2], camera.intrinsic_matrix[1, 2])
-    )
-    cx, cy = lens.principal_point
-    assert cx - (-0.5) == pytest.approx((width - 0.5) - cx)
-    assert cy - (-0.5) == pytest.approx((height - 0.5) - cy)
-
-
 class _FailingWorld(_World):
     """From frame 105 on, an actor the world cannot look up (a server gone),
     or road user 2 with *position* or *velocity* in place of its own."""

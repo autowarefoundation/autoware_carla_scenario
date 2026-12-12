@@ -386,8 +386,7 @@ class CameraSensorConfig:
 
     @property
     def cy(self) -> float:
-        """Principal point y-coordinate: the image centre, ``(H - 1) / 2``
-        (OpenCV's pixel centres, as :attr:`cx`)."""
+        """Principal point y-coordinate: the image centre, ``(H - 1) / 2``."""
         return (self.image_height - 1) / 2.0
 
     @property
