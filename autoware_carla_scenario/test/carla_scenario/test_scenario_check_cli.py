@@ -561,3 +561,23 @@ def test_a_scenario_name_that_does_not_resolve_fails_its_config(
     assert f"[FAILED] lane_change/left: {expected}" in captured.out
     assert "1 of 1 scenario config(s) failed the static check" in captured.out
     assert "Traceback" not in captured.out + captured.err
+
+
+# Any other `scenario.*` key that does not resolve is the config's failure,
+# found before ty is looked for, not an error of the checker (#3458).
+def test_a_scenario_key_that_does_not_resolve_fails_its_config_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.typecheck import cli  # noqa: PLC0415
+
+    monkeypatch.setattr(cli, "ty_binary", _no_ty_lookup)
+    code = main(["scenario=cut_in/*", "scenario.timeout_seconds=${nope}"])
+    captured = capsys.readouterr()
+    assert code == 1
+    for config in ("cut_in/left", "cut_in/right"):
+        assert (
+            f"[FAILED] {config}: scenario: Interpolation key 'nope' not found"
+        ) in captured.out
+    assert "checker error" not in captured.out
+    assert "2 of 2 scenario config(s) failed the static check" in captured.out
+    assert "Traceback" not in captured.out + captured.err
