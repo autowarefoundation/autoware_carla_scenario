@@ -148,7 +148,8 @@ class SetSpeedAction(BaseAction):
     (5 km/h, or 10 % of that speed where that is wider), far more than a
     controller's usual shortfall or lag, so a vehicle held up by traffic or a
     speed limit simply takes longer rather than being chased by a target it
-    never reached.
+    never reached.  A vehicle released from such a hold may briefly close that
+    band faster than the rate, before the walk carries on at the rate.
 
     **A target relative to another entity.**  With *relative_to*, the target
     is that entity's speed times *factor* plus *delta_kmh* (OpenSCENARIO's
@@ -193,8 +194,9 @@ class SetSpeedAction(BaseAction):
     target where that is wider, so a controller settled a little short of a
     fast target has arrived -- and ``completeState`` means the vehicle got
     there rather than that the commands stopped.  On arriving the target itself
-    is commanded, so that is what the vehicle is left holding.  A vehicle that never gets there never completes, which is the
-    same answer a lane change that does not happen gives.
+    is commanded, so that is what the vehicle is left holding.  A vehicle that
+    never gets there never completes, which is the same answer a lane change
+    that does not happen gives.
 
     Args:
         entity_name: ``role_name`` of the vehicle to command.
@@ -598,9 +600,10 @@ def _current_speed_kmh(entity: BackendDriven) -> float:
     """Return *entity*'s present speed in km/h, or 0.0 when unknowable.
 
     The walk starts from the vehicle's own speed, and is held within a band of
-    it, which is what keeps the commanded target from running ahead of it.  An entity with no actor yet --
-    or one whose actor has gone -- reads as stopped, which is the only honest
-    answer available and never worse than refusing to command anything.
+    it, which is what keeps the commanded target from running ahead of it.  An
+    entity with no actor yet -- or one whose actor has gone -- reads as
+    stopped, which is the only honest answer available and never worse than
+    refusing to command anything.
     """
     # BackendDriven, the mixin, declares no actor; the entities it is mixed
     # into do, hence getattr.

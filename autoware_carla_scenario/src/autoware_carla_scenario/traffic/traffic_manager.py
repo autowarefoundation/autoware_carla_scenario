@@ -1533,9 +1533,10 @@ class TrafficManagerBackend(TrafficBackend):
 
         ``set_desired_speed`` is a target, not a jump: the TrafficManager gets
         the vehicle there under its own acceleration limits.  A rate asked for
-        by the scenario is therefore a walk of *targets*, stepped by the action
-        once per tick from the vehicle's own speed, and this call is one step
-        of it.  The value given here stays in force until it is changed, which
+        by the scenario is therefore a walk of *targets*, which the action
+        moves at the rate on its own clock from the vehicle's speed when it
+        began (held within a band of the vehicle's speed), and this call is
+        one step of it.  The value given here stays in force until it is changed, which
         is why the action reissues only when it has a rate to walk.
         """
         actor = _require_actor(entity, "set_desired_speed")
