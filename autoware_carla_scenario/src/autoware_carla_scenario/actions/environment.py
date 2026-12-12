@@ -48,7 +48,7 @@ from ..weather_rules import (
     weather_at,
     weather_range,
 )
-from ..world_reset import episode_of, note_lights_switched
+from ..world_reset import episode_of, note_lights_switched, switched_light_groups
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -115,6 +115,11 @@ _TIMES_OF_DAY: tuple[str, ...] = ("day", "dusk", "night", "dawn")
 #: as they are (CARLA's own day/night cycle switches them with the sun), or
 #: switch every light of the group on or off and keep it so.
 LIGHT_SWITCHES: tuple[str, ...] = ("unchanged", "on", "off")
+#: The sun altitude, degrees, below which CARLA's day/night cycle lights the
+#: street and building lights: the horizon (CARLA's "night mode starts when
+#: sun_altitude_angle < 0", docs/core_world.md).  Once a switch turned the
+#: cycle off, a group left ``unchanged`` follows it here instead.
+_NIGHT_SUN_ALTITUDE: float = 0.0
 
 
 def _refusal(name: str, value: float) -> str:
@@ -563,6 +568,17 @@ def _switch_lights(world: "carla.World", group: int, on: bool) -> int:
     return len(lights)
 
 
+def _light_groups() -> tuple[tuple[str, int], ...]:
+    """The light groups an action switches, by name: the street and the
+    building lights (``carla.LightGroup``)."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    return (
+        ("street", int(carla.LightGroup.Street)),
+        ("building", int(carla.LightGroup.Building)),
+    )
+
+
 def _apply_light_switches(
     world: "carla.World", street_lights: str, building_lights: str
 ) -> None:
@@ -572,10 +588,12 @@ def _apply_light_switches(
     CARLA's day/night cycle switches the street and building lights with the
     sun whenever the weather changes, which would undo a switch made here;
     so a switch first turns the cycle off, for the rest of the episode
-    (every later weather change keeps the lights as switched).  The lights
-    of a group left ``unchanged`` then keep what they are.
+    (every later weather change keeps the lights as switched).  A group left
+    ``unchanged`` then follows the sun the way the cycle would
+    (:func:`_light_with_the_sun`, after the weather).
 
-    The episode is noted as one whose lights were switched
+    The episode is noted as one whose lights were switched, with the groups
+    switched
     (:func:`~autoware_carla_scenario.world_reset.note_lights_switched`): a
     soft reset cannot put the cycle and every light back as the freshly
     loaded world had them, so it refuses that episode and the runner loads
@@ -583,21 +601,58 @@ def _apply_light_switches(
     """
     if street_lights == "unchanged" and building_lights == "unchanged":
         return
-    import typesafe_carla.carla as carla  # noqa: PLC0415
-
+    switches = (street_lights, building_lights)
+    groups = _light_groups()
+    switched: list[int] = []
+    for i in range(len(groups)):
+        if switches[i] != "unchanged":
+            switched.append(groups[i][1])
     # Before anything is switched: a switch that fails halfway leaves the
     # lights changed all the same.
     episode = episode_of(world)
     if episode is not None:
-        note_lights_switched(episode)
+        note_lights_switched(episode, switched)
     world.get_lightmanager().set_day_night_cycle(False)
-    for name, group, switch in (
-        ("street", int(carla.LightGroup.Street), street_lights),
-        ("building", int(carla.LightGroup.Building), building_lights),
-    ):
+    for i in range(len(groups)):
+        name, group = groups[i]
+        switch = switches[i]
         if switch != "unchanged":
             count = _switch_lights(world, group, switch == "on")
             logger.info("Switched %d %s lights %s", count, name, switch)
+
+
+def _light_with_the_sun(
+    world: "carla.World",
+    street_lights: str,
+    building_lights: str,
+    sun_altitude_angle: float,
+) -> None:
+    """Once the day/night cycle is off in the episode (a switch by this
+    action or an earlier one, :func:`_apply_light_switches`), light every
+    group nothing switched with the sun, as the cycle would have: on while
+    *sun_altitude_angle* -- the sun the action leaves -- is below the horizon
+    (:data:`_NIGHT_SUN_ALTITUDE`), off otherwise.  A group switched ``on`` or
+    ``off`` keeps its switch; with the cycle on, nothing is touched (#3407).
+    """
+    switches = (street_lights, building_lights)
+    switched = switched_light_groups(episode_of(world))
+    groups = _light_groups()
+    for i in range(len(groups)):
+        if switches[i] != "unchanged":
+            switched.add(groups[i][1])
+    if len(switched) == 0:
+        return
+    on = sun_altitude_angle < _NIGHT_SUN_ALTITUDE
+    for name, group in groups:
+        if group not in switched:
+            count = _switch_lights(world, group, on)
+            logger.info(
+                "Switched %d %s lights %s with the sun (%g deg)",
+                count,
+                name,
+                "on" if on else "off",
+                sun_altitude_angle,
+            )
 
 
 def _weather_inputs(
@@ -780,7 +835,10 @@ class EnvironmentAction(BaseAction):
             cycle lights them when the sun sets; ``on`` or ``off`` switches
             every one of them so and keeps it so for the rest of the episode
             (the day/night cycle is turned off; a soft reset then loads the
-            map instead, ``world_reset``).  Keyword-only.
+            map instead, ``world_reset``).  Once the cycle is off, a group
+            left ``unchanged`` follows the sun as the cycle would: on when
+            this action, or a later one, leaves the sun below the horizon
+            (an altitude below 0), off otherwise.  Keyword-only.
         building_lights: The same for the buildings' lights
             (``carla.LightGroup.Building``).  Keyword-only.
         condition: Trigger condition (see :class:`BaseCondition`).
@@ -1099,6 +1157,13 @@ class EnvironmentAction(BaseAction):
                 self.label,
                 ", ".join(f"{name}={value:g}" for name, value in applied.items()),
             )
+        # The cycle no longer switches the lights the action leaves unchanged.
+        _light_with_the_sun(
+            world,
+            self._street_lights,
+            self._building_lights,
+            float(weather.sun_altitude_angle),
+        )
         # Before this action's conditions are recorded: merged with the
         # run's, as it leaves the sun.
         seen: Optional[float] = None

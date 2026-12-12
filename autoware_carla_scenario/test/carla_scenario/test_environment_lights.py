@@ -54,9 +54,13 @@ class TestTheAction:
         manager = _manager(world)
         # The cycle off first, or the weather would light them again.
         manager.set_day_night_cycle.assert_called_once_with(False)
-        manager.get_all_lights.assert_called_once_with(_STREET)
+        assert [c.args for c in manager.get_all_lights.call_args_list] == [
+            (_STREET,),
+            (_BUILDING,),
+        ]
         manager.turn_off.assert_called_once_with([f"light{_STREET}"] * _STREET)
-        manager.turn_on.assert_not_called()
+        # The building lights follow the sun, which has set (#3407).
+        manager.turn_on.assert_called_once_with([f"light{_BUILDING}"] * _BUILDING)
         assert world.set_weather.call_args[0][0].sun_altitude_angle == -30.0
         names = [c[0] for c in world.mock_calls if c[0] in ("set_weather",)]
         assert names == ["set_weather"]
@@ -71,13 +75,17 @@ class TestTheAction:
         EnvironmentAction(sun_altitude_angle=-30.0, street_lights="off").execute(world)
         assert calls == ["cycle", "weather"]
 
-    def test_building_lights_on_street_lights_kept(self) -> None:
+    def test_building_lights_on_street_lights_follow_the_sun(self) -> None:
         world = _world()
         EnvironmentAction(building_lights="on").execute(world)
         manager = _manager(world)
-        manager.get_all_lights.assert_called_once_with(_BUILDING)
-        manager.turn_on.assert_called_once()
-        manager.turn_off.assert_not_called()
+        assert [c.args for c in manager.get_all_lights.call_args_list] == [
+            (_BUILDING,),
+            (_STREET,),
+        ]
+        manager.turn_on.assert_called_once_with([f"light{_BUILDING}"] * _BUILDING)
+        # The world's sun is up: the street lights are off, as the cycle has them.
+        manager.turn_off.assert_called_once_with([f"light{_STREET}"] * _STREET)
 
     def test_both_groups(self) -> None:
         world = _world()
@@ -222,3 +230,130 @@ class TestTheRunConfig:
     def test_an_unknown_switch_names_the_key(self) -> None:
         with pytest.raises(ValueError, match=r"^environment\.street_lights must be"):
             self._add("environment: {street_lights: dim}")
+
+
+class _CycleLights:
+    """A level's light manager with CARLA's day/night cycle: while the cycle
+    is on, a weather change lights both groups when the sun is below the
+    horizon and puts them out otherwise; while it is off, the lights keep
+    their state."""
+
+    def __init__(self, on: bool) -> None:
+        self.cycle = True
+        self.on = {_STREET: on, _BUILDING: on}
+        self.calls: list[str] = []
+
+    def set_day_night_cycle(self, active: bool) -> None:
+        self.calls.append(f"cycle {active}")
+        self.cycle = active
+
+    def get_all_lights(self, group: int) -> list[int]:
+        return [group]
+
+    def turn_on(self, lights: list[int]) -> None:
+        self.calls.append(f"on {lights}")
+        for group in lights:
+            self.on[group] = True
+
+    def turn_off(self, lights: list[int]) -> None:
+        self.calls.append(f"off {lights}")
+        for group in lights:
+            self.on[group] = False
+
+
+class _CycleWorld:
+    """A world of its own episode, its weather and its :class:`_CycleLights`."""
+
+    _next_id = 3407_000
+
+    def __init__(self, sun_altitude_angle: float) -> None:
+        _CycleWorld._next_id += 1
+        self.id = _CycleWorld._next_id
+        self.weather = carla.WeatherParameters(sun_altitude_angle=sun_altitude_angle)
+        self.lights = _CycleLights(sun_altitude_angle < 0.0)
+
+    def get_lightmanager(self) -> _CycleLights:
+        return self.lights
+
+    def get_weather(self) -> carla.WeatherParameters:
+        return carla.WeatherParameters(
+            sun_altitude_angle=self.weather.sun_altitude_angle
+        )
+
+    def set_weather(self, weather: carla.WeatherParameters) -> None:
+        self.weather = weather
+        if self.lights.cycle:
+            night = weather.sun_altitude_angle < 0.0
+            self.lights.on = {_STREET: night, _BUILDING: night}
+
+    def state(self) -> tuple[bool, bool]:
+        """Whether the street and the building lights are on."""
+        return self.lights.on[_STREET], self.lights.on[_BUILDING]
+
+
+def _run(world: _CycleWorld, **kwargs: Any) -> None:
+    EnvironmentAction(**kwargs).execute(world)  # type: ignore[arg-type]
+
+
+class TestAnUnchangedGroupFollowsTheSun:
+    """Once a switch turned the day/night cycle off, a group left
+    ``unchanged`` is lit with the sun as the cycle would light it (#3407)."""
+
+    def test_night_without_street_lights_from_a_day_world(self) -> None:
+        """The documented example: the buildings are lit at night."""
+        world = _CycleWorld(70.0)
+        _run(world, sun_altitude_angle=-30.0, street_lights="off")
+        assert world.state() == (False, True)
+        assert not world.lights.cycle
+
+    def test_later_actions_move_the_unchanged_group_with_the_sun(self) -> None:
+        world = _CycleWorld(70.0)
+        _run(world, sun_altitude_angle=-30.0, street_lights="off")
+        # Back to day: nothing is switched, yet the cycle is off.
+        _run(world, sun_altitude_angle=45.0)
+        assert world.state() == (False, False)
+        # Night again: the buildings follow, the street lights keep their switch.
+        _run(world, sun_altitude_angle=-10.0)
+        assert world.state() == (False, True)
+        assert not world.lights.cycle
+
+    def test_a_switch_by_day_then_the_night(self) -> None:
+        world = _CycleWorld(70.0)
+        _run(world, building_lights="off")
+        assert world.state() == (False, False)
+        _run(world, sun_altitude_angle=-30.0)
+        assert world.state() == (True, False)
+
+    def test_a_switch_alone_reads_the_current_sun(self) -> None:
+        world = _CycleWorld(-30.0)
+        _run(world, street_lights="off")
+        assert world.state() == (False, True)
+
+    def test_nothing_switched_leaves_the_lights_to_the_cycle(self) -> None:
+        world = _CycleWorld(70.0)
+        _run(world, sun_altitude_angle=-30.0)
+        _run(world, sun_altitude_angle=45.0)
+        assert world.lights.calls == []
+        assert world.lights.cycle
+        assert world.state() == (False, False)
+
+    def test_both_groups_switched_keep_their_switches(self) -> None:
+        world = _CycleWorld(70.0)
+        _run(world, street_lights="on", building_lights="off")
+        assert world.state() == (True, False)
+        for sun in (-30.0, 45.0, -5.0):
+            _run(world, sun_altitude_angle=sun)
+            assert world.state() == (True, False)
+        assert world.lights.calls == [
+            "cycle False",
+            f"on [{_STREET}]",
+            f"off [{_BUILDING}]",
+        ]
+
+    def test_another_episode_starts_with_the_cycle(self) -> None:
+        """The switches are the episode's: a new world's are its own."""
+        _run(_CycleWorld(70.0), street_lights="off")
+        world = _CycleWorld(70.0)
+        _run(world, sun_altitude_angle=-30.0)
+        assert world.lights.calls == []
+        assert world.state() == (True, True)
