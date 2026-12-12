@@ -396,9 +396,11 @@ def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     box it was cleared for) and claimed (``claimed``).  A role in
     ``pending`` is declared but not spawned; any other has an actor
     (``actors[role]``), waiting under the map as a hand-written scenario
-    hides one."""
+    hides one.  An actor put somewhere stands there from then on, as the
+    world shows it from the next tick (``moves``: each put, in order)."""
     record: dict[str, Any] = {
         "put": {},
+        "moves": [],
         "looked": [],
         "claimed": [],
         "actors": {},
@@ -428,6 +430,10 @@ def bring_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
         world: Any, found: Any, x: float, y: float, z: float, yaw: float, speed: float
     ) -> float:
         record["put"][found.role] = (x, y, z, yaw)
+        record["moves"].append((found.role, (x, y, z, yaw)))
+        found.get_transform.return_value = carla.Transform(
+            carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw)
+        )
         return z
 
     def taken(
@@ -625,6 +631,121 @@ class TestBroughtInWhereDeclared:
         # A hand-written scenario's, spawned and hidden under its own place.
         assert SpawnAction("npc9").apply(_World())  # type: ignore[arg-type]
         assert bring_in["put"]["npc9"] == pytest.approx((0.0, 0.0, 0.0, 0.0))
+
+
+def _standing(
+    record: dict[str, Any], role: str, x: float, y: float, z: float, yaw: float = 0.0
+) -> Any:
+    """*role*'s actor, standing at ``(x, y, z)`` facing *yaw*."""
+    found = mock.Mock(id=len(record["actors"]) + 1)
+    found.bounding_box.extent = carla.Vector3D(2.0, 1.0, 0.8)
+    found.get_transform.return_value = carla.Transform(
+        carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw)
+    )
+    found.role = role
+    record["actors"][role] = found
+    return found
+
+
+class TestBroughtInWhereItWaits:
+    """A hand-written scenario's entity (no place, no declared spawn) is
+    brought in right above where it is parked under the map -- and only
+    when it is parked there: one in the scene is left where it stands, not
+    lifted 500 m to fall back (#3456)."""
+
+    def test_a_parked_one_comes_back_exactly_where_it_was_hidden_from(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        _standing(bring_in, "npc1", 10.0, 20.0, 3.0 - HIDDEN_DEPTH_M, yaw=30.0)
+        assert SpawnAction("npc1").apply(_World())  # type: ignore[arg-type]
+        assert bring_in["moves"] == [("npc1", pytest.approx((10.0, 20.0, 3.0, 30.0)))]
+
+    def test_one_in_the_scene_is_left_where_it_stands_said_once(
+        self, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The issue's reproduction: an actor standing at (10, 20, z=3).
+        _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
+        action = SpawnAction("npc1", once=False)
+        with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
+            assert not action.apply(_World())  # type: ignore[arg-type]
+            assert not action.apply(_World())  # type: ignore[arg-type]
+        assert bring_in["moves"] == [] and action.take_spawns() == []
+        said = [r for r in caplog.records if "stands in the scene" in r.message]
+        assert len(said) == 1 and "'npc1'" in said[0].message
+        # Said again in the next run.
+        action.reset()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
+            assert not action.apply(_World())  # type: ignore[arg-type]
+        assert "stands in the scene" in caplog.text
+
+    def test_a_repeating_spawn_does_not_lift_it_on_its_second_fire(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # The first fire brings it from under the map to the road; the
+        # second used to send it 500 m above the road.
+        _standing(bring_in, "npc1", 10.0, 20.0, 3.0 - HIDDEN_DEPTH_M)
+        action = SpawnAction("npc1", once=False)
+        world = _World()
+        assert action.apply(world)  # type: ignore[arg-type]
+        world.frame = 4
+        assert not action.apply(world)  # type: ignore[arg-type]
+        world.frame = 5
+        assert not action.apply(world)  # type: ignore[arg-type]
+        assert bring_in["moves"] == [("npc1", pytest.approx((10.0, 20.0, 3.0, 0.0)))]
+
+    def test_one_brought_in_on_this_frame_is_not_lifted_again(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # The world shows it parked until the next tick; it is in the scene.
+        found = _standing(bring_in, "npc1", 10.0, 20.0, 3.0 - HIDDEN_DEPTH_M)
+        world = _World()
+        assert SpawnAction("npc1").apply(world)  # type: ignore[arg-type]
+        found.get_transform.return_value = carla.Transform(
+            carla.Location(x=10.0, y=20.0, z=3.0 - HIDDEN_DEPTH_M)
+        )
+        assert not SpawnAction("npc1").apply(world)  # type: ignore[arg-type]
+        assert len(bring_in["moves"]) == 1
+
+    def test_hidden_again_it_is_brought_in_again(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # A repeating spawn of one hidden between its fires (hiding forgets
+        # that it was brought in) brings it up each time.
+        found = _standing(bring_in, "npc1", 10.0, 20.0, 3.0 - HIDDEN_DEPTH_M)
+        action = SpawnAction("npc1", once=False)
+        world = _World()
+        assert action.apply(world)  # type: ignore[arg-type]
+        found.get_transform.return_value = carla.Transform(
+            carla.Location(x=12.0, y=20.0, z=2.0 - HIDDEN_DEPTH_M)
+        )
+        spawn_module.forget_brought_in(world, "npc1")  # type: ignore[arg-type]
+        world.frame = 4
+        assert action.apply(world)  # type: ignore[arg-type]
+        assert [where for _, where in bring_in["moves"]] == [
+            pytest.approx((10.0, 20.0, 3.0, 0.0)),
+            pytest.approx((12.0, 20.0, 2.0, 0.0)),
+        ]
+
+    def test_one_kept_on_its_ground_while_parked_is_not_lifted(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # A simulator that keeps a parked actor on the road surface shows it
+        # in the scene: it is left there, not put 500 m above it.
+        # (mini-carla keeps an actor put under the map where it is put.)
+        _standing(bring_in, "npc1", 10.0, 20.0, 0.2)
+        assert not SpawnAction("npc1").apply(_World())  # type: ignore[arg-type]
+        assert bring_in["moves"] == []
+
+    def test_a_place_of_its_own_still_moves_one_in_the_scene(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # Only the fallback asks whether it is parked: a place given is
+        # where it goes.
+        _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
+        action = SpawnAction("npc1", position=CarlaWorldPose(40.0, 50.0, 1.0))
+        assert action.apply(_World())  # type: ignore[arg-type]
+        assert bring_in["put"]["npc1"] == pytest.approx((40.0, 50.0, 1.0, 0.0))
 
 
 # ---------------------------------------------------------------------------

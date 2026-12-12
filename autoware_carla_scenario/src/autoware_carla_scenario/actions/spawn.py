@@ -61,6 +61,7 @@ from ..trajectory.model import (
 )
 from ..route.active import lane_place
 from ..trajectory.resolve import resolve_along_lane, resolve_position, road_height
+from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -122,7 +123,9 @@ _ENTRY_GAP_M = 2.0
 _ENTERED: dict[int, tuple[int, float]] = {}
 #: How deep (m) under the map a hidden entity is parked (``HIDDEN_DEPTH_M``):
 #: an entity of a scenario that declares no spawn for it
-#: (:meth:`SpawnAction.declare_spawn`) is brought in this far above it.
+#: (:meth:`SpawnAction.declare_spawn`) is brought in this far above where it
+#: waits -- only while it is parked there (below ``HIDDEN_BELOW_M``), never
+#: from where it stands in the scene (#3456).
 _PARKED_DEPTH_M: float = 500.0
 #: Where an entity was brought in, by ``(world id, role name)``: the frame and
 #: the CARLA pose it was put at.  A client sees an actor's new transform only
@@ -268,7 +271,10 @@ class SpawnAction(BaseAction):
             leaves empty): where it was declared to spawn
             (:meth:`declare_spawn`), through the same clearance check --
             or, in a scenario that declares none, right above where it
-            waits under the map.  A prop needs one.
+            waits under the map; one in the scene already (not parked
+            under the map, or brought in on this frame) is left where it
+            stands, said once a run (a repeating spawn's later fires).  A
+            prop needs one.
         shift_max: How far (m) on along its lane (a Lanelet2 place, or a
             route pose on a lane counted from an anchor) it may be
             put instead, at the nearest place clear of road users, when its
@@ -318,6 +324,8 @@ class SpawnAction(BaseAction):
     _declared_given: bool
     _declared: Optional[TrajectoryVertex]
     _declared_lane: Optional[Lanelet2Pose]
+    # Whether it was said this run that the entity stands in the scene already.
+    _said_in_scene: bool
 
     def __init__(
         self,
@@ -447,6 +455,7 @@ class SpawnAction(BaseAction):
         self._declared_given = False
         self._declared = None
         self._declared_lane = None
+        self._said_in_scene = False
 
     @property
     def entity_name(self) -> str:
@@ -479,6 +488,7 @@ class SpawnAction(BaseAction):
         self._speed = self._given_speed
         self._ahead = 0.0
         self._spawned = []
+        self._said_in_scene = False
 
     def take_spawns(self) -> list[tuple[str, int]]:
         """The ``(role, actor id)`` brought in since the last call, for the log."""
@@ -538,8 +548,22 @@ class SpawnAction(BaseAction):
             if self._declared_given:
                 return False
             # Not declared (a hand-written scenario's): right above where
-            # it waits under the map.
+            # it waits under the map -- if it waits there.  One in the scene
+            # (never hidden, or brought in already: a repeating spawn's
+            # second fire) was lifted 500 m and fell (#3456).
             standing = found.get_transform()
+            if not self._parked(world, float(standing.location.z)):
+                if not self._said_in_scene:
+                    self._said_in_scene = True
+                    logger.warning(
+                        "%s: '%s' is not brought in: it stands in the scene "
+                        "already (z=%.1f), not parked under the map, and "
+                        "has no place of its own; left where it stands",
+                        self.label,
+                        self._entity_name,
+                        float(standing.location.z),
+                    )
+                return False
             place = (
                 standing.location.x,
                 standing.location.y,
@@ -548,6 +572,22 @@ class SpawnAction(BaseAction):
             )
         self._enter(world, found, place)
         return True
+
+    def _parked(self, world: "carla.World", z: float) -> bool:
+        """Whether the entity's actor, standing at height *z*, is parked
+        under the map: below ``HIDDEN_BELOW_M`` -- the one definition every
+        reader of the world shares (#2191) -- and not brought in on this
+        frame, which the world shows only from the next tick on."""
+        if z >= HIDDEN_BELOW_M:
+            return False
+        frame = _frame(world)
+        if frame < 0:
+            return True
+        key = (_world_id(world), self._entity_name)
+        if key not in _BROUGHT_IN:
+            return True
+        put_frame, _put_pose = _BROUGHT_IN[key]
+        return put_frame != frame
 
     def _bring_in_pending(
         self, world: "carla.World", entity: "Union[VehicleEntity, PedestrianEntity]"
