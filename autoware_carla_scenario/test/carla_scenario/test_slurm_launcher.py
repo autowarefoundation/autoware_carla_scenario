@@ -2957,6 +2957,86 @@ def test_a_timed_out_sbatch_keeps_the_reservation_in_flight(
     assert "being submitted" not in err and "has not returned" not in err
 
 
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_an_interrupted_sbatch_keeps_the_reservation_in_flight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    interrupt: type[BaseException],
+) -> None:
+    """#3379: a Ctrl-C or SIGTERM (a KeyboardInterrupt, or a SystemExit)
+    while sbatch runs leaves the same doubt as a timeout (#1786): SLURM may
+    have taken the job.  Its record stays, with its chunks and no job id,
+    marked as a timed-out one is, so it is in flight and resubmits are
+    refused; it says that sbatch was interrupted."""
+    from autoware_carla_scenario.slurm import cli, submit
+    from autoware_carla_scenario.slurm.manifest import (
+        no_job_note,
+        sbatch_in_flight,
+        sbatch_timed_out,
+    )
+
+    layout = _batch_on_disk(tmp_path)
+
+    def run_sbatch(_command: list[str]) -> str:
+        raise interrupt()
+
+    monkeypatch.setattr(submit, "_run_sbatch", run_sbatch)
+    monkeypatch.setattr(submit, "job_script", lambda *_a, **_k: "#!/bin/sh\n")
+    monkeypatch.setattr(submit, "max_array_size", lambda: 1001)
+    with pytest.raises(interrupt):
+        submit.submit_cases(layout, layout.read_manifest(), SlurmSettings(), [0, 2])
+    assert layout.submissions() == [0, 1]
+    record = _record_json(layout, 1)
+    assert record["job_id"] is None and record["chunks"] == [[0], [2]]
+    assert record["sbatch_interrupted"] is True
+    assert record["sbatch_timed_out"] is True
+    assert isinstance(record["sbatch_timed_out_at"], str)
+    assert record["sbatch"][0] == "sbatch"
+    typed = layout.submission_record(1)
+    assert typed is not None
+    assert sbatch_in_flight(typed) and sbatch_timed_out(typed)
+    assert no_job_note(typed).startswith("no job id: sbatch was interrupted at ")
+    monkeypatch.setattr(slurm_status, "squeue_states", lambda _job: {})
+    capsys.readouterr()
+    assert cli.main(["resubmit", str(layout.batch_dir), "--dry-run"]) == 1
+    err = capsys.readouterr().err
+    assert "the sbatch of submission(s) 1 of this batch" in err
+    assert "squeue --me" in err and "--force" in err
+
+
+def test_an_interrupt_before_sbatch_removes_the_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3379: an interrupt before sbatch started submitted nothing, so the
+    record goes, and its index with it, as for any failure there."""
+    from autoware_carla_scenario.slurm import submit
+
+    layout = _batch_on_disk(tmp_path)
+    ran: list[list[str]] = []
+
+    def run_sbatch(command: list[str]) -> str:
+        ran.append(command)
+        return "4242"
+
+    def interrupted(_index: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(submit, "_run_sbatch", run_sbatch)
+    monkeypatch.setattr(submit, "job_script", lambda *_a, **_k: "#!/bin/sh\n")
+    monkeypatch.setattr(submit, "max_array_size", lambda: 1001)
+    with pytest.raises(KeyboardInterrupt):
+        submit.submit_cases(
+            layout,
+            layout.read_manifest(),
+            SlurmSettings(),
+            [0, 2],
+            before_sbatch=interrupted,
+        )
+    assert layout.submissions() == [0]
+    assert not ran
+
+
 def test_resubmit_refuses_while_a_submission_is_in_flight(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
