@@ -26,6 +26,7 @@ class _FakePolicy:
         self.warmed_up = False
         self.name = "fake"
         self.rules: list[object] = []
+        self.map_dir: str | None = None
         _FakePolicy.instances.append(self)
 
     def warm_up(self) -> None:
@@ -142,6 +143,8 @@ def test_serve_passes_valid_values_through(
             "12",
             "--host",
             "127.0.0.1",
+            "--map-dir",
+            "/shared/maps",
         ]
     )
     assert code == 0
@@ -149,3 +152,4 @@ def test_serve_passes_valid_values_through(
     (built,) = fake_policy.instances
     assert built.warmed_up
     assert built.cruise_speed_mps == 12.0
+    assert built.map_dir == "/shared/maps"
