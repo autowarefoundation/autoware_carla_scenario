@@ -283,6 +283,10 @@ _ROUTE_STEP_M = 2.0
 _ROUTE_LANE_RADIUS_M = 3.0
 #: How far (degrees) a lane may turn from a route's heading to carry it.
 _ROUTE_HEADING_DEG = 60.0
+#: How far (degrees) a background vehicle's lane may run from the heading it
+#: was asked for, as the TrafficManager backend allows: beyond, it would face
+#: the lane's traffic (#3448).
+_BACKGROUND_HEADING_DEG = 90.0
 #: How long (s) a vehicle stopped at its goal (finish_at) stands there.
 _STAND_S = 1.0e6
 #: How near (m) a pedestrian crossing's middle a person is on it.
@@ -474,10 +478,12 @@ def _parked(actor: Any) -> bool:
     return float(actor.get_location().z) < HIDDEN_BELOW_M
 
 
-def _runs_along(shape: Any, offset: float, heading: float) -> bool:
-    """Whether the polyline *shape* runs within :data:`_ROUTE_HEADING_DEG`
-    of *heading* (degrees) at *offset* metres along it (its last segment
-    past its end)."""
+def _runs_along(
+    shape: Any, offset: float, heading: float, max_turn: float = _ROUTE_HEADING_DEG
+) -> bool:
+    """Whether the polyline *shape* runs within *max_turn* degrees of
+    *heading* (degrees) at *offset* metres along it (its last segment past
+    its end)."""
     from sumolib.geomhelper import polyLength, rotationAtShapeOffset  # noqa: PLC0415
 
     # Just short of the end: sumolib has no rotation at the end itself
@@ -488,7 +494,7 @@ def _runs_along(shape: Any, offset: float, heading: float) -> bool:
     if rotation is None:
         return False
     turn = _wrap(math.degrees(rotation) - heading)
-    return abs(turn) <= _ROUTE_HEADING_DEG
+    return abs(turn) <= max_turn
 
 
 class SumoTrafficBackend(TrafficBackend):
@@ -2646,11 +2652,15 @@ class SumoTrafficBackend(TrafficBackend):
         heading: Optional[float],
         vclass: str,
         edges: Optional[Collection[str]] = None,
+        *,
+        radius: float = _ROUTE_LANE_RADIUS_M,
+        max_turn: float = _ROUTE_HEADING_DEG,
     ) -> Optional[tuple[Any, float]]:
-        """The SUMO lane (sumolib's) nearest the SUMO point (*x*, *y*) that a
-        *vclass* may use, runs within :data:`_ROUTE_HEADING_DEG` of *heading*
-        (degrees from SUMO's x axis) there and, given *edges*, is on one of
-        them; with the distance along it of the point.  Not a junction's."""
+        """The SUMO lane (sumolib's) within *radius* of the SUMO point (*x*,
+        *y*), nearest it, that a *vclass* may use, runs within *max_turn*
+        degrees of *heading* (degrees from SUMO's x axis) there and, given
+        *edges*, is on one of them; with the distance along it of the point.
+        Not a junction's."""
         from sumolib.geomhelper import (  # noqa: PLC0415
             polygonOffsetWithMinimumDistanceToPoint,
         )
@@ -2658,7 +2668,7 @@ class SumoTrafficBackend(TrafficBackend):
         best: Optional[tuple[Any, float]] = None
         best_distance = math.inf
         for lane, distance in self._net.getNeighboringLanes(
-            x, y, _ROUTE_LANE_RADIUS_M, includeJunctions=False
+            x, y, radius, includeJunctions=False
         ):
             if not lane.allows(vclass) or distance >= best_distance:
                 continue
@@ -2668,7 +2678,9 @@ class SumoTrafficBackend(TrafficBackend):
                 continue
             shape = lane.getShape()
             offset = polygonOffsetWithMinimumDistanceToPoint((x, y), shape)
-            if heading is not None and not _runs_along(shape, offset, heading):
+            if heading is not None and not _runs_along(
+                shape, offset, heading, max_turn
+            ):
                 continue
             best, best_distance = (lane, offset), distance
         return best
@@ -3216,24 +3228,10 @@ class SumoTrafficBackend(TrafficBackend):
             ),
         )
         pose = carla_to_sumo(centre, _BACKGROUND_LENGTH_M, self._offset)
-        place = self._road_position(pose, sumo_id)
+        place = self._background_place(pose, sumo_id)
         if place is None:
             return None
         edge, pos, lane = place
-        # convertRoad answers with the nearest lane however far away it is;
-        # a background vehicle goes only where there is one.
-        lane_x, lane_y = tc.simulation.convert2D(edge, pos, lane)
-        offset = math.hypot(lane_x - pose.x, lane_y - pose.y)
-        if offset > BACKGROUND_MAX_OFFSET_M:
-            # The same value, and the same report, as the TrafficManager's.
-            logger.info(
-                "Background vehicle %s refused: its nearest lane is %.1f m away "
-                "(at most %.1f m)",
-                sumo_id,
-                offset,
-                BACKGROUND_MAX_OFFSET_M,
-            )
-            return None
         route_id = f"route:{sumo_id}"
         try:
             tc.route.add(route_id, self._wander(edge))
@@ -3267,6 +3265,78 @@ class SumoTrafficBackend(TrafficBackend):
         if blueprint:
             self._blueprints[sumo_id] = blueprint
         return sumo_id
+
+    def _background_place(
+        self, pose: Pose2D, sumo_id: str
+    ) -> Optional[tuple[str, float, int]]:
+        """The (edge, position, lane index) background vehicle *sumo_id*, at
+        SUMO *pose*, starts from; ``None``, logged, where it has none.
+
+        The nearest lane a car may use, as :meth:`_road_position` finds it --
+        unless that runs more than :data:`_BACKGROUND_HEADING_DEG` from the
+        pose's heading (a spot near a two-way road's centre line, or a network
+        whose lanes run against the map's): then the nearest lane within
+        :data:`~.base.BACKGROUND_MAX_OFFSET_M` that runs the pose's way, or
+        none, as the TrafficManager backend refuses one (#3448).  A spot
+        farther than that from its nearest lane is refused for that, first,
+        measured to the lane it matched -- a junction's own, for a spot inside
+        one, not the start of the lane it leads to, where the vehicle starts
+        (which may be some way from the spot).
+        """
+        tc = self._traci
+        vclass = "passenger"
+        try:
+            edge, pos, lane = tc.simulation.convertRoad(pose.x, pose.y, False, vclass)
+            matched = self._net.getLane(f"{edge}_{lane}").getShape()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("%s is off the SUMO network: %s", sumo_id, exc)
+            return None
+        # convertRoad answers with the nearest lane however far away it is;
+        # a background vehicle goes only where there is one.
+        from sumolib.geomhelper import distancePointToPolygon  # noqa: PLC0415
+
+        offset = float(distancePointToPolygon((pose.x, pose.y), matched))
+        if offset > BACKGROUND_MAX_OFFSET_M:
+            # The same value, and the same report, as the TrafficManager's.
+            logger.info(
+                "Background vehicle %s refused: its nearest lane is %.1f m away "
+                "(at most %.1f m)",
+                sumo_id,
+                offset,
+                BACKGROUND_MAX_OFFSET_M,
+            )
+            return None
+        # SUMO's angle is clockwise from north; sumolib's shapes, from x.
+        heading = 90.0 - pose.heading_deg
+        if not _runs_along(matched, pos, heading, _BACKGROUND_HEADING_DEG):
+            along = self._lane_at(
+                pose.x,
+                pose.y,
+                heading,
+                vclass,
+                radius=BACKGROUND_MAX_OFFSET_M,
+                max_turn=_BACKGROUND_HEADING_DEG,
+            )
+            if along is None:
+                # The same report as the TrafficManager's.
+                logger.info(
+                    "Background vehicle %s refused: its nearest lane runs the "
+                    "other way",
+                    sumo_id,
+                )
+                return None
+            other, pos = along
+            edge, lane = other.getEdge().getID(), int(other.getIndex())
+            matched = other.getShape()
+        if edge.startswith(":"):
+            # Inside a junction: from the lane its junction lane leads to.
+            links = tc.lane.getLinks(f"{edge}_{lane}")
+            if not links:
+                logger.warning("%s is off the SUMO network", sumo_id)
+                return None
+            edge, index = links[0][0].rsplit("_", 1)
+            pos, lane = 0.0, int(index)
+        return edge, pos, lane
 
     def close_lane(self, world: Any, transform: Any) -> Optional[str]:
         """Disallow every vehicle class on the SUMO lane at *transform*, as

@@ -1042,12 +1042,17 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   none, with a warning.
 - **Where they go** is a driving lane. Both backends put a vehicle on the lane
   nearest the spot asked for, facing along it (the TrafficManager would turn
-  one put askew onto its lane at once). Under `traffic_manager`, where that
-  lane runs against the spot's heading (near a two-way road's centre line) the
-  lane beside it running the spot's way is taken instead, or the spot is
-  refused. Both refuse a spot more than 5 m
+  one put askew onto its lane at once). Where that lane runs more than 90
+  degrees from the spot's heading (near a two-way road's centre line) the
+  nearest lane running the spot's way is taken instead (under `sumo`, one
+  within 5 m), or the spot is refused: a vehicle is never put facing
+  traffic. Both refuse a spot more than 5 m
   (`BACKGROUND_MAX_OFFSET_M` in `traffic/base.py`) from any driving lane -- a
   crosswalk, a footway -- with an info message; the source tries elsewhere.
+  Under `sumo` a spot inside a junction is measured to the junction's own
+  lane, and the vehicle starts at the beginning of the lane that one leads
+  to, beyond the junction, which can be some way from the spot: SUMO starts
+  no vehicle inside a junction.
 - **`speed_kmh`** is the speed they drive at, and they enter at no more.
   Under `traffic_manager` (and `hybrid`) it is the vehicle's exact desired
   speed (`set_desired_speed`): LibCarla uses it as it is, not capped by the
@@ -1450,9 +1455,11 @@ OpenDRIVE the world runs (the file the run installed, or
 plain-XML input and builds it with netconvert. The result is cached under
 `$XDG_CACHE_HOME/autoware_carla_scenario/sumo/` (`~/.cache/autoware_carla_scenario/sumo/`
 when `XDG_CACHE_HOME` is unset), keyed by the OpenDRIVE as roadgen is given it
-(the backend's fixes below applied), the roadgen and SUMO package versions and
+(the backend's fixes below applied), the roadgen and SUMO package versions,
 what the netconvert that builds it says it is (`netconvert --version`, the one
-in `$SUMO_HOME/bin` when that is set), so a map is converted once. roadgen writes the network without offset
+in `$SUMO_HOME/bin` when that is set) and a revision of how the backend builds
+it (a network an older one built, such as a backwards one of a left-hand map,
+is built anew), so a map is converted once. roadgen writes the network without offset
 normalisation, so SUMO's x/y are OpenDRIVE's and CARLA's are the same with y
 mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
 
@@ -1460,16 +1467,32 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
     CARLA's maps bend the OpenDRIVE schema in a few places roadgen's strict
     parser refuses (`<userData>` without `code`, `<roadMark>` without `color`,
     objects of type `-1`, `<cornerLocal>` without `height`); the backend
-    strips or fills those before converting. A map roadgen still refuses
+    strips or fills those before converting. A road both of whose ends meet
+    the same junction -- the Nishishinjuku map has eight, spread over five
+    of its junctions -- becomes an edge from a node to itself in roadgen's
+    network, which netconvert cannot build; the backend splits each in two
+    at its middle (the second half `<edge>#2`, which the edge's connections
+    onward and its traffic-light links, with their indices, leave from). A
+    short one lies inside the shape netconvert gives its junction, which
+    would cut its halves down to stubs joined backwards, so it is folded
+    into the junction instead: each way through it becomes one way across
+    the junction, along the road (to the nearest lane with a way out where
+    the way in's own lane has none), under the light of the way in, or of
+    the way out where the way in has no light (the other link is left
+    unused, so every other link keeps the index roadgen's trace gives it). A warning names both kinds. A map
+    roadgen still refuses
     (Town13's geometry fails its validation), or whose roadgen network
-    netconvert fails to build (the Nishishinjuku map's, with roadgen 0.45.0
-    and SUMO 1.27.1), is converted by netconvert's own OpenDRIVE import
-    instead, with a warning. That network is the kind a `net_path` gives:
-    without roadgen's traces (CARLA's lights are matched to SUMO's by
-    position), its safe weights (ambient demand is weighted by
+    netconvert still fails to build, is converted by netconvert's own
+    OpenDRIVE import instead, with a warning. That network is the kind a
+    `net_path` gives: without roadgen's traces (CARLA's lights are matched
+    to SUMO's by position), its safe weights (ambient demand is weighted by
     `ambient.fringe_factor`) or its options (`curve_lateral_acceleration`,
     `cycle_on_sidewalks`). It is cached like any other; when netconvert's own
-    import fails too, the error names both failures.
+    import fails too, the error names both failures. A map that drives on
+    the left (`rule="LHT"`, as the Nishishinjuku map does) is never imported
+    that way: netconvert's import ignores the rule and builds every lane of
+    it backwards, so the build fails with a `TrafficBackendError` saying so
+    rather than run traffic the wrong way.
 
 **Ownership** follows the seam's rule: the scenario owns what it authored.
 

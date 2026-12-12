@@ -126,8 +126,18 @@ def _tm_cap_ms(speed_kmh: float) -> tuple[float, float]:
 def _sumo_backend() -> tuple[SumoTrafficBackend, list[tuple[Any, ...]]]:
     calls: list[tuple[Any, ...]] = []
     here = [0.0, 0.0]
+
+    def convert_road(x: float, y: float, *args: Any) -> tuple[str, float, int]:
+        here[:] = [x, y]
+        return ("edge0", 50.0, 0)
+
+    def lane_shape() -> list[tuple[float, float]]:
+        # Through the spot, along SUMO's x, as it faces (CARLA yaw 0).
+        x, y = here
+        return [(x - 50.0, y), (x + 50.0, y)]
+
     traci = SimpleNamespace(
-        simulation=SimpleNamespace(convert2D=lambda edge, pos, lane: tuple(here)),
+        simulation=SimpleNamespace(convertRoad=convert_road),
         route=SimpleNamespace(add=lambda *args, **kwargs: None),
         vehicle=SimpleNamespace(
             add=lambda vid, rid, **kw: calls.append(("add", vid, kw["departSpeed"])),
@@ -147,13 +157,10 @@ def _sumo_backend() -> tuple[SumoTrafficBackend, list[tuple[Any, ...]]]:
         _blueprint_offsets={},
         _offset=(0.0, 0.0),
         _config=SimpleNamespace(blueprint="vehicle.x"),
+        _net=SimpleNamespace(
+            getLane=lambda lane_id: SimpleNamespace(getShape=lane_shape)
+        ),
     )
-
-    def road_position(pose: Any, sumo_id: str) -> tuple[str, float, int]:
-        here[:] = [pose.x, pose.y]
-        return ("edge0", 5.0, 0)
-
-    backend.__dict__["_road_position"] = road_position
     backend.__dict__["_wander"] = lambda edge, *args: [edge]
     return backend, calls
 
