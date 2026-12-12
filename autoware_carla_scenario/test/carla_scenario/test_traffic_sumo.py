@@ -3477,6 +3477,57 @@ def test_sumo_traffic_drives_no_faster_than_its_drivers_see(
 
 
 @needs_sumo
+def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A parked NPC that joins SUMO in the fog is the scenario's from the
+    step it departs in: not held to the fog speed, so it gets the speed it is
+    told once the fog lifts, as the NPC there from the start does (#3416)."""
+    from autoware_carla_scenario.visibility import (
+        forget_visibility,
+        set_world_visibility,
+    )
+
+    forget_visibility()
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    world.id = 31  # type: ignore[attr-defined]
+    (npc_id,) = backend._driven
+    npc_entity = backend._driven[npc_id]
+    hidden = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
+    hidden.transform.location.z = -500.0
+    entity = _Entity(hidden, "late")
+    tc = backend._traci
+    try:
+        set_world_visibility(31, 20.0)
+        backend.adopt(entity)
+        backend._parked[hidden.id] = (hidden, entity)
+        backend.tick(world, 0.0)
+        own_max_speed = tc.vehicle.getMaxSpeed(npc_id)
+        hidden.transform = _carla_transform(-60.0, 5.25, 0.0)
+        backend.tick(world, 0.05)
+        late_id = backend._id_of(entity)
+        assert late_id is not None and late_id in tc.vehicle.getIDList()
+        assert late_id not in backend._max_speeds
+        assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
+
+        backend.set_desired_speed(npc_entity, world, 60.0)
+        backend.set_desired_speed(entity, world, 60.0)
+        forget_visibility()
+        # Both speed up alike, short of the junction (one held to the fog
+        # would stay at about 9 m/s).
+        for i in range(90):
+            backend.tick(world, (2 + i) * 0.05)
+        assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
+        assert tc.vehicle.getSpeed(npc_id) > 11.0
+        assert tc.vehicle.getSpeed(late_id) == pytest.approx(
+            tc.vehicle.getSpeed(npc_id), abs=0.3
+        )
+    finally:
+        backend.close()
+        forget_visibility()
+
+
+@needs_sumo
 def test_sumo_traffic_can_ignore_the_visibility(
     crossroads: Path, tmp_path: Path
 ) -> None:

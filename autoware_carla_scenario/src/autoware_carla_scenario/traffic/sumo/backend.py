@@ -1022,6 +1022,30 @@ class SumoTrafficBackend(TrafficBackend):
             self._departed = list(self._traci.simulation.getDepartedIDList())
         return self._departed
 
+    def _is_scenarios(self, sumo_id: str) -> bool:
+        """Whether *sumo_id* is the scenario's own vehicle, driven by SUMO or
+        not -- one just added mid-run (:attr:`_arriving`) among them: it
+        departs in the step before :meth:`_arrive` files it (#3416)."""
+        return (
+            sumo_id in self._driven
+            or sumo_id in self._external
+            or sumo_id in self._arriving
+        )
+
+    def _published_here(self, sumo_id: str) -> bool:
+        """Whether CARLA's side drives *sumo_id*: published, or just added
+        mid-run to be published once on SUMO's road (:meth:`_join`), which
+        it departs onto in the step before :meth:`_arrive` (#3416)."""
+        if sumo_id in self._external:
+            return True
+        arriving = self._arriving.get(sumo_id)
+        if arriving is None:
+            return False
+        actor, entity = arriving
+        # Released as it came up: published until resume() (_join).
+        drives = self._drives_on_arrival(actor, entity)
+        return not drives or id(entity) in self._released
+
     @property
     def _follows_visibility(self) -> bool:
         """Whether SUMO's own traffic is held to what its drivers see."""
@@ -5158,7 +5182,7 @@ class SumoTrafficBackend(TrafficBackend):
         own = self._own_overrides
         if draws or sublane or own:
             for sumo_id in self._departed_ids():
-                if sumo_id in self._external:  # CARLA's side drives those
+                if self._published_here(sumo_id):  # CARLA's side drives those
                     continue
                 if sublane:
                     self._no_sidestep_standing(sumo_id)
@@ -5176,7 +5200,7 @@ class SumoTrafficBackend(TrafficBackend):
         riders = self._bicycle_overrides
         if riders is not None:
             for sumo_id in self._departed_ids():
-                if sumo_id not in self._external and self._is_bicycle(sumo_id):
+                if not self._published_here(sumo_id) and self._is_bicycle(sumo_id):
                     self._draw_bicycle(sumo_id, riders)
 
     def _no_sidestep_standing(self, sumo_id: str) -> None:
@@ -5304,7 +5328,7 @@ class SumoTrafficBackend(TrafficBackend):
             logger.info("SUMO: drivers see %.0f m; traffic is held to it", seen)
             ids = list(tc.vehicle.getIDList())
         for sumo_id in ids:
-            if sumo_id not in self._driven and sumo_id not in self._external:
+            if not self._is_scenarios(sumo_id):
                 self._hold_to_sight(sumo_id, seen)
         if changed:
             self._hold_meso_to_sight(seen)
