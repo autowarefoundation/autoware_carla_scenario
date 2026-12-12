@@ -4445,6 +4445,15 @@ before anything is spawned.</p>
 <a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>...<span class="w"> </span><span class="nv">traffic</span><span class="o">=</span>sumo<span class="w"> </span>traffic.options.fcd_output<span class="o">=</span><span class="nb">true</span><span class="w">   </span><span class="c1"># &lt;output&gt;/{stem}.sumo/fcd.xml</span>
 <a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>...<span class="w"> </span><span class="nv">traffic</span><span class="o">=</span>sumo<span class="w"> </span>traffic.options.use_libsumo<span class="o">=</span><span class="nb">false</span><span class="w"> </span>traffic.options.binary<span class="o">=</span>sumo-gui
 </code></pre></div>
+<p><code>conf/traffic/sumo.yaml</code> declares every option but the demand's
+<code>ambient.period_s</code>, <code>ambient.end_s</code>, <code>ambient.fringe_factor</code>,
+<code>ambient.use_safe_weights</code>, <code>pedestrians.period_s</code>, <code>pedestrians.end_s</code>,
+<code>bicycles.period_s</code> and <code>bicycles.end_s</code>. The options that say what is
+simulated -- every one but <code>cache_dir</code>, <code>binary</code> and <code>fcd_output</code> -- are part
+of the <a href="../wosac/#are-they-rollouts">scenario hash</a>, which declaring them would
+change for every <code>traffic=sumo</code> run. Hydra's struct mode refuses a plain override of a key the
+group leaves out, so set these with a leading <code>+</code>
+(<code>+traffic.options.ambient.use_safe_weights=false</code>).</p>
 <p><strong>To watch a run</strong>, run SUMO as a TraCI process (<code>use_libsumo: false</code>) with
 <code>binary: sumo-gui</code>. Its window stays open after the run, for a look at how it
 ended, until it is closed (or <code>--quit-on-end</code> in <code>sumo_args</code> closes it at
@@ -5239,7 +5248,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 23:53:37 UTC"><span class="timeago" datetime="2026-12-11T23:53:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 23:53:37 UTC">2026-12-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 00:22:37 UTC"><span class="timeago" datetime="2026-12-12T00:22:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 00:22:37 UTC">2026-12-12</span>
   </span>
 
     
