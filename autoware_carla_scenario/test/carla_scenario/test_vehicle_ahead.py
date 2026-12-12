@@ -960,14 +960,55 @@ def test_past_a_merge_the_lane_runs_on_and_the_lane_joining_is_not_it(
 
 
 def test_just_past_a_merge_the_lane_runs_back_one_way(merge: LaneMap) -> None:
-    """Behind the ego's lanelet the lane runs back through the first of the
-    lanelets before it (previous[0]); a vehicle ahead is measured as ever."""
+    """Behind the ego's lanelet the lane runs back one way only, through the
+    lanelet that leads into it; a vehicle ahead is measured as ever."""
     ego = _ego(_on(merge, "after", 0, 3.0))
     lead = _vehicle(2, _on(merge, "after", 0, 30.0))
     behind = _vehicle(3, _on(merge, "ego", 0, 45.0))
 
     assert _gap(ego, lead) == pytest.approx(30.0 - 1.8 - 5.6, abs=1e-3)
     assert _gap(ego, behind) is None
+
+
+@pytest.fixture(scope="module")
+def _nishishinjuku() -> LaneMap:
+    from pathlib import Path
+
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    lanelet_map = load_lanelet2_map(
+        data / "nishishinjuku.osm", data / "nishishinjuku_carla.xodr"
+    )
+    return LaneMap(map=lanelet_map, graph=create_routing_graph(lanelet_map))
+
+
+@pytest.fixture
+def nishishinjuku(_nishishinjuku: LaneMap) -> Iterator[LaneMap]:
+    yield from _lane_maps.loaded(_nishishinjuku)
+
+
+@pytest.mark.parametrize(
+    ("lanelet_id", "turn", "straight"), [(19, 394, 395), (46, 425, 428)]
+)
+def test_at_a_junction_s_exit_the_lane_runs_back_through_the_straight_lanelet(
+    nishishinjuku: LaneMap, lanelet_id: int, turn: int, straight: int
+) -> None:
+    """Behind the ego's lanelet the lane runs back through the lanelet that
+    leads into it -- one that is no left or right turn, then the straightest
+    -- not the routing graph's first predecessor, a right turn here (#3400)."""
+    from autoware_carla_scenario.measures import _LaneFrame
+
+    layer = nishishinjuku.map.laneletLayer
+    previous = [int(p.id) for p in nishishinjuku.graph.previous(layer[lanelet_id])]
+    assert previous == [turn, straight]
+    assert str(layer[turn].attributes["turn_direction"]) == "right"
+    assert str(layer[straight].attributes["turn_direction"]) == "straight"
+
+    frame = _LaneFrame(lanelet_id, 50.0)
+    assert frame.parent[lanelet_id] == straight
+    assert turn not in frame.start
 
 
 # ---------------------------------------------------------------------------
