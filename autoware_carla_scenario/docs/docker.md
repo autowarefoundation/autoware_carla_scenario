@@ -24,6 +24,16 @@ for reproducible framework versions; `@master` follows the latest framework
 instead. Your own repository does not have to contain this framework, or even
 be checked out.
 
+The scenario package's own requirement on the framework has to agree with the
+ref. The image's framework is pinned to the build of the ref
+(`autoware-carla-scenario==<the ref's version>`), and the scenario package is
+installed against that pin, so a package that requires another version — the
+exact pin a Scenario Editor export writes, `autoware-carla-scenario==X.Y.Z`,
+say — fails the build with the resolver's conflict and a hint below it, rather
+than having the framework swapped for the version it names. To fix it, either
+change the package's pin to the ref's version or reference the action at the
+tag of the version the package pins (`@vX.Y.Z`).
+
 ## What the image contains
 
 Only installed code:
@@ -50,7 +60,7 @@ flowchart LR
     A["wheelhouse<br/>(Alpine + uv)<br/>framework/ + scenario/ → wheels"]
     B["venv<br/>(Debian slim)<br/>four installs → /export/&lt;layer&gt;,<br/>then slimmed"]
     C["runtime<br/>(Debian slim)<br/>four COPY --link layers,<br/>no apt layer"]
-    A -- "*.whl + requirements.txt" --> B
+    A -- "*.whl + requirements.txt<br/>+ constraints.txt" --> B
     B -- "/export/* only" --> C
 ```
 
@@ -142,6 +152,12 @@ instead of duplicating a stripped copy into a later one. The build then
 reassembles the four trees exactly as the runtime stage stacks them and imports
 the native extension modules from the result, so a file lost or shadowed by the
 split fails the build rather than the container.
+
+Stacking can only add files: a layer cannot take away what an earlier one
+installed. So an install step that removes files — uninstalling or replacing a
+package an earlier step installed — fails its capture, naming the layer and a
+few of the removed paths, instead of leaving the image with the old files
+beside the new ones.
 
 ### Sharing the build cache
 
@@ -243,9 +259,14 @@ The whole dependency tree is pinned, so the same ref rebuilt months
 apart gives the same image: the build context carries `uv.lock`, the wheelhouse
 stage exports it as a requirements file with `uv export --frozen`, and that
 file is what constrains the client install, what the dependency layer
-installs, and what constrains the two installs after it. This buys reproducibility rather than size — and, with the
-timestamps normalised, it is what lets an unchanged dependency layer keep its
-digest across rebuilds. Constraints only bound what is resolved, so a scenario
+installs, and — with a `name==version` pin for each framework wheel added,
+read off the wheel's file name — what constrains the two installs after it.
+The export leaves the framework out on purpose, since the dependency layer
+must not install it; the added pins are what keep the scenario install from
+replacing it with another version from the index (see the top of this page).
+This buys reproducibility rather than size — and, with the timestamps
+normalised, it is what lets an unchanged dependency layer keep its digest
+across rebuilds. Constraints only bound what is resolved, so a scenario
 package that brings dependencies of its own still installs — they are the one
 part that floats, and they land in the scenario layer.
 
