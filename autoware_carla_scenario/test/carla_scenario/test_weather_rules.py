@@ -1658,6 +1658,47 @@ class TestWindAndClouds:
         assert "precipitation" not in out and 20.0 <= out["cloudiness"] < 70.0
 
 
+class TestFog:
+    @pytest.mark.parametrize(
+        "visibility", [1600.0, 1600.001, 1700.0, 2500.0, 4999.0, 5000.0, 10000.0]
+    )
+    def test_fog_not_detectable_renders_no_carla_fog(self, visibility: float) -> None:
+        """The taxonomy's fog_not_detectable (1600 m and over) renders no
+        fog, at any quantile, as no rain renders no rain (#3390)."""
+        inputs = {"fog_visibility_range": visibility}
+        assert weather_range("carla_fog_density", inputs) == pytest.approx((0.0, 0.0))
+        for q in (0.0, 0.5, 1.0):
+            density = weather_at("carla_fog_density", inputs, q)
+            assert (
+                probes.intensity_level(density) == "none"
+            ), f"{visibility} m at quantile {q} draws fog density {density}"
+
+    @pytest.mark.parametrize(
+        ("visibility", "low", "high"),
+        [
+            (800.0, 30.0, 45.0),
+            (1000.0, 25.0, 38.75),
+            (1500.0, 12.5, 23.125),
+            (1599.0, 10.025, 20.03125),
+            (1599.99, 10.0, 20.0),
+        ],
+    )
+    def test_the_mist_below_1600_m_keeps_its_fog(
+        self, visibility: float, low: float, high: float
+    ) -> None:
+        """At or below 1599.99 m, fog_mist keeps its fog, thinning to the
+        10-20 band it reaches there (#3390): within about 3e-4 of what it
+        was before, when the band thinned on to 0 at 5000 m.  Only the
+        0.01 m ramp to 1600 m and the not-detectable bucket changed."""
+        inputs = {"fog_visibility_range": visibility}
+        assert weather_range("carla_fog_density", inputs) == pytest.approx(
+            (low, high), abs=1e-3
+        )
+        for q in (0.0, 0.5, 1.0):
+            density = weather_at("carla_fog_density", inputs, q)
+            assert probes.intensity_level(density) != "none", (visibility, q, density)
+
+
 class TestRoadWater:
     """The road's water the rain leaves: what an EnvironmentAction that sets
     the rain alone applies, the config's own (#2063)."""

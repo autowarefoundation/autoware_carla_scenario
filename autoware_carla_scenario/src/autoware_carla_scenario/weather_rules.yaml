@@ -140,11 +140,15 @@ quantities:
 
   # CARLA's fog density, 0-100, for the visibility through the fog, metres
   # (interpolated between the points): the taxonomy's thick fog (under 50 m)
-  # 85-100, thinning to 10-20 at 1600 m, and none (0) from 5000 m.
+  # 85-100, thinning to 10-20 at 1599.99 m, just under the mist's edge.  As
+  # the rain's and the wind's, the band narrows at that edge: the taxonomy's
+  # fog not detectable (from 1600 m) draws, at any quantile, a density of the
+  # `fog` probe's none level, 0, no fog.  Below the edge the density is what
+  # it was when the band thinned on to 0 at 5000 m, to within about 3e-4.
   carla_fog_density:
     parts:
       fog:
-        at: {fog_visibility_range: [15, 50, 450, 800, 1600, 5000]}
+        at: {fog_visibility_range: [15, 50, 450, 800, 1599.99, 1600]}
         uniform:
           low:  [95, 85, 50, 30, 10, 0]
           high: [100, 95, 65, 45, 20, 0]
