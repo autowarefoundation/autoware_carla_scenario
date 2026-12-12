@@ -57,6 +57,7 @@ from hydra.core.global_hydra import GlobalHydra
 from hydra.core.hydra_config import HydraConfig
 from hydra.types import RunMode
 from omegaconf import DictConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
 
 from autoware_carla_scenario import (
     BaseScenario,
@@ -2619,6 +2620,58 @@ def _has_sweep(cfg: DictConfig) -> bool:
     return any(sweep.get(key) for key in ("constraints", "route", "odd_sample"))
 
 
+def _batch_sweep_setting(cfg: DictConfig, key: str) -> Any:
+    """``sweep.<key>`` of *cfg*, or ``None`` for one that does not resolve,
+    which expanding the sweep refuses in its own words."""
+    try:
+        return OmegaConf.select(cfg, f"sweep.{key}")
+    except OmegaConfBaseException:
+        return None
+
+
+def _refuse_sweep_resume_from(cfg: DictConfig) -> None:
+    """Refuse a ``sweep.resume_from`` set in a ``--multirun`` batch's config,
+    rather than ignore it (#3386): the lanelet sweeper alone reads it, and
+    the batch ran every case from the first and said nothing.  Unset is
+    taken: null, or the int 0 (a bool or ``0.0`` is refused, as the lanelet
+    sweeper refuses it).  A batch resumes with ``--resume-from N``, which
+    counts cases across the whole batch, not one scenario's.
+
+    Raises:
+        ValueError: naming the key.
+    """
+    value = _batch_sweep_setting(cfg, "resume_from")
+    if value is None or (type(value) is int and value == 0):
+        return
+    raise ValueError(
+        f"sweep.resume_from is {shown(value)}, which a --multirun batch does "
+        "not read; a batch resumes with --resume-from N, which counts cases "
+        "across the whole batch"
+    )
+
+
+def _warn_sweep_job_timeout(name: str, cfg: DictConfig) -> None:
+    """Warn, once for scenario *name*, that the ``sweep.job_timeout_seconds``
+    its config sets is not applied by a ``--multirun`` batch (#3386): the
+    batch runs its cases in one queue, with no hard per-case timeout.  Only
+    warned: the key is the lanelet sweeper's (docs/autoware.md has a scenario
+    set it for Autoware), harmless in a batch.  Unset (null, or 0, no
+    timeout) says nothing."""
+    value = _batch_sweep_setting(cfg, "job_timeout_seconds")
+    if value is None or (
+        not isinstance(value, bool) and isinstance(value, (int, float)) and value == 0
+    ):
+        return
+    message = (
+        f"{name}: sweep.job_timeout_seconds is {shown(value)}, which a "
+        "--multirun batch does not apply: its cases run in one queue, with no "
+        "hard per-case timeout (the lanelet sweeper, --multirun "
+        "hydra/sweeper=lanelet_constraint, applies it)"
+    )
+    logger.warning(message)
+    print(f"Warning: {message}", file=sys.stderr)  # noqa: T201
+
+
 def _expand_batch(
     scenario_names: list[str],
     overrides: list[str],
@@ -2638,7 +2691,11 @@ def _expand_batch(
     runs would refuse, or it is composed on another map than its document
     names (:func:`check_batch_configs`, checked before its sweep reads any
     map), its ``controls:`` are invalid,
-    its sweep is invalid (a ``sweep.case_index`` past its cases, a constraint
+    its sweep is invalid (a ``sweep.resume_from`` set, which only the
+    lanelet sweeper reads (:func:`_refuse_sweep_resume_from`); a
+    ``sweep.job_timeout_seconds`` set is only warned of,
+    :func:`_warn_sweep_job_timeout`), a ``sweep.case_index`` past
+    its cases, a constraint
     or binding that does not parse, a Lanelet2 map that is missing, unreadable
     or cannot be resolved, ...: the ``ValueError`` expand_config
     refuses it with) or its sweep expands to no case, as the lanelet sweeper
@@ -2687,6 +2744,10 @@ def _expand_batch(
             errors.append(f"Error: {message}")
             continue
         try:
+            # Before the sweep reads any map: the case to resume at, which
+            # only the lanelet sweeper reads and the batch would ignore
+            # (#3386).
+            _refuse_sweep_resume_from(cfg)
             expanded = expand_config(cfg, overrides, drawn=drawn)
         except ControlsError as exc:
             errors.extend(format_diagnostics(exc.diagnostics, name))
@@ -2697,6 +2758,7 @@ def _expand_batch(
             errors.append(f"Error: {name}: {exc}")
             continue
         logger.info("%s: %d case(s)", name, len(expanded))
+        _warn_sweep_job_timeout(name, cfg)
         if not expanded:
             errors.append(f"Error: {name}: {EMPTY_SWEEP_MESSAGE}")
         cases.extend((name, case) for case in expanded)
