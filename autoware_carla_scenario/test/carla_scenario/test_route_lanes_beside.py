@@ -23,7 +23,11 @@ import lanelet2.geometry
 import pytest
 
 from autoware_carla_scenario import RouteLanePose, RouteOppositePose, RouteRoadsidePose
-from autoware_carla_scenario.route import parse_route_search
+from autoware_carla_scenario.route import (
+    RouteMatch,
+    RouteSegmentMatch,
+    parse_route_search,
+)
 from autoware_carla_scenario.route.frame import RouteFrame
 from autoware_carla_scenario.route.geometry import MapFeatures, _centreline, _point_at
 from autoware_carla_scenario.route.positions import resolve_route_pose
@@ -315,3 +319,34 @@ class TestARefusedLanelet:
         spec = parse_route_search({"segments": [{"kind": "lane"}]})
         matches = find_route_matches(spec, *self._map())
         assert [m.lanelet_ids for m in matches] == [(1,)]
+
+
+def _along(lanelet_map: Any, graph: Any, lanelet_ids: tuple[int, ...]) -> RouteFrame:
+    """A route over the whole of *lanelet_ids*, one lane segment."""
+    lengths = [
+        lanelet2.geometry.length2d(lanelet_map.laneletLayer[i]) for i in lanelet_ids
+    ]
+    segment = RouteSegmentMatch("lane", 0.0, sum(lengths), lanelet_ids)
+    return RouteFrame(
+        RouteMatch(lanelet_ids, 0.0, lengths[-1], (segment,)), lanelet_map, graph
+    )
+
+
+class TestAbreastWhereLanesAreCutElsewhere:
+    """right(141) is 142, 11 m shorter; 146 follows it.  A lane shift goes on
+    along the neighbour's lane to its lanelet abreast of the point (#3430)."""
+
+    def test_past_the_neighbour_s_end(self, nishishinjuku: tuple[Any, Any]) -> None:
+        frame = _along(*nishishinjuku, (141, 145))
+        pose = resolve_route_pose(
+            RouteLanePose(ds=95.0, d_lane=-1, anchor="start"), frame
+        )
+        assert pose.lanelet_id == 146  # type: ignore[union-attr]
+        assert pose.s == pytest.approx(7.31, abs=0.01)  # type: ignore[union-attr]
+
+    def test_before_the_neighbour_s_start(self, nishishinjuku: tuple[Any, Any]) -> None:
+        frame = _along(*nishishinjuku, (142, 146))
+        ds = lanelet2.geometry.length2d(nishishinjuku[0].laneletLayer[142]) + 2.0
+        pose = resolve_route_pose(RouteLanePose(ds=ds, d_lane=1, anchor="start"), frame)
+        assert pose.lanelet_id == 141  # type: ignore[union-attr]
+        assert pose.s == pytest.approx(89.67, abs=0.01)  # type: ignore[union-attr]

@@ -30,7 +30,7 @@ import lanelet2.geometry
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.stacked import choose_lanelet, height_at
 from ..kinematics.angle import normalize_angle_rad
-from ..lanelet_junction import TURN_DIRECTION_TAG
+from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from .model import RelativeLanePose
 
 if TYPE_CHECKING:
@@ -63,6 +63,9 @@ _VERTEX_TOLERANCE_M = 1e-9
 #: How many lanelets a single ``ds`` may run through before it is taken to be
 #: going round a loop with no end.
 _MAX_HOPS = 10_000
+#: How many lanelets :func:`_abreast` walks along a lane, as
+#: :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.abreast` does.
+_MAX_ABREAST_HOPS = 20
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +349,46 @@ def _neighbour(
     return routing_graph.adjacentRight(lanelet)
 
 
+def _gap(lanelet: Union[ConstLanelet, Lanelet], x: float, y: float) -> float:
+    """How far ``(x, y)`` is from *lanelet*'s centreline (m)."""
+    s, _t = _arc(lanelet, x, y)
+    px, py = _point_at(_centreline(lanelet), s)
+    return math.hypot(px - x, py - y)
+
+
+def _abreast(
+    routing_graph: RoutingGraph, lanelet: ConstLanelet, x: float, y: float
+) -> ConstLanelet:
+    """The lanelet of *lanelet*'s lane that ``(x, y)`` is abreast of.
+
+    Walks the lane forwards and backwards through the routing graph -- not
+    into or out of a junction -- while that brings its centreline nearer the
+    point, as
+    :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.abreast` does:
+    where two lanes are cut into lanelets at different places, the routing
+    graph's neighbour can end before the point, or start after it (#3430).
+    """
+    current: ConstLanelet = lanelet
+    best = _gap(lanelet, x, y)
+    junction = is_junction_lanelet(lanelet)
+    seen = {int(lanelet.id)}
+    for _hop in range(_MAX_ABREAST_HOPS):
+        nearer: Optional[ConstLanelet] = None
+        others = sorted(routing_graph.previous(current), key=lambda ll: int(ll.id))
+        others += sorted(routing_graph.following(current), key=lambda ll: int(ll.id))
+        for other in others:
+            if int(other.id) in seen or is_junction_lanelet(other) != junction:
+                continue
+            gap = _gap(other, x, y)
+            if gap < best - 1e-6:
+                best, nearer = gap, other
+        if nearer is None:
+            break
+        seen.add(int(nearer.id))
+        current = nearer
+    return current
+
+
 def shift_lanes(
     lanelet_map: LaneletMap,
     routing_graph: RoutingGraph,
@@ -355,10 +398,13 @@ def shift_lanes(
 ) -> tuple[int, float]:
     """``(lanelet_id, s)`` *d_lane* lanes to the left (negative: right) of a point.
 
-    Each step goes to the routing graph's neighbour of the lanelet and puts
-    ``s`` where the point on the centreline projects onto the neighbour's, so a
-    lane on the outside of a bend -- longer than the inside one -- keeps the
-    point abreast rather than at the same distance from its start.
+    Each step goes to the routing graph's neighbour of the lanelet, on along
+    that lane to its lanelet abreast of the point on the centreline (the
+    neighbour's predecessor or successor where the two lanes are cut into
+    lanelets at different places, :func:`_abreast`), and puts ``s`` where the
+    point projects onto that lanelet's centreline, so a lane on the outside of
+    a bend -- longer than the inside one -- keeps the point abreast rather than
+    at the same distance from its start.
 
     Raises:
         ValueError: If a lanelet on the way has no neighbour on that side.
@@ -375,8 +421,8 @@ def shift_lanes(
                 f"{side} (after {step} of {abs(d_lane)} lane changes)"
             )
         x, y = _point_at(_centreline(lanelet), s)
-        s, _t = _arc(neighbour, x, y)
-        lanelet = neighbour
+        lanelet = _abreast(routing_graph, neighbour, x, y)
+        s, _t = _arc(lanelet, x, y)
     return int(lanelet.id), s
 
 

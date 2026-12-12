@@ -514,6 +514,52 @@ class TestBackAlongTheLaneThatLeadsIn:
         assert lanelet_id == 7
 
 
+class TestAbreastWhereLanesAreCutElsewhere:
+    """141 (98.78 m) and 142 (87.60 m) are routing-graph neighbours, but the
+    two lanes are cut into lanelets at different places: 146 follows 142 and
+    145 follows 141, 11 m further on.  A shift steps to the neighbour, then
+    on along its lane to the lanelet abreast of the point (#3430); it was
+    clamped onto the neighbour's end or start."""
+
+    def test_past_the_neighbour_s_end_is_on_its_successor(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        layer = lanelet_map.laneletLayer
+        assert int(graph.right(layer[141]).id) == 142
+        assert [int(ll.id) for ll in graph.following(layer[142])] == [146]
+        pose = relative_lane_pose(
+            *nishishinjuku, Lanelet2Pose(141, 95.0), RelativeLanePose(d_lane=-1)
+        )
+        assert pose.lanelet_id == 146
+        assert pose.s == pytest.approx(7.31, abs=0.01)
+
+    def test_before_the_neighbour_s_start_is_on_its_predecessor(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        assert int(graph.left(lanelet_map.laneletLayer[146]).id) == 145
+        assert shift_lanes(*nishishinjuku, 146, 2.0, 1) == (
+            141,
+            pytest.approx(89.67, abs=0.01),
+        )
+
+    def test_each_lane_of_a_shift_is_abreast(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        one = shift_lanes(*nishishinjuku, 141, 95.0, -1)
+        assert one[0] == 146
+        two = shift_lanes(*nishishinjuku, 141, 95.0, -2)
+        assert two[0] == 147
+        assert two == shift_lanes(*nishishinjuku, *one, -1)
+
+    def test_a_neighbour_beside_the_point_is_kept(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_id, _s = shift_lanes(*nishishinjuku, 141, 50.0, -1)
+        assert lanelet_id == 142
+
+
 class TestAcrossLanes:
     def test_one_lane_to_the_left_and_back(self, road: tuple[Any, Any]) -> None:
         assert shift_lanes(*road, R1, 4.0, 1) == (L1, pytest.approx(4.0))

@@ -534,10 +534,12 @@ class EntityLaneOfCondition(EntityLanePositionCondition):
       frame (:func:`~autoware_carla_scenario.coordinate.lane_change_target_lanelets`):
       the lanelet beside the position's -- the routing graph's ``left`` /
       ``right``, else its ``adjacentLeft`` / ``adjacentRight`` -- and the
-      lanelets ahead of it before the next junction, less any the position's
-      own lane reaches too; the entity is on any one of them.  With no lane
-      beside, the condition never holds: a scenario asserting that a change
-      is *refused* may name a side with no lane.  For an
+      lanelets ahead of it before the next junction (and those of its lane
+      before it that lie beside the position, where it starts after the
+      position), less any the position's own lane reaches too; the entity is
+      on any one of them.  With no lane beside, the condition never holds: a
+      scenario asserting that a change is *refused* may name a side with no
+      lane.  For an
       :class:`OpenDrivePose` or a :class:`CarlaWorldPose` it is the OpenDRIVE
       lane beside the one under the position, on the same road
       (:func:`beside_lane_id`, by the road's traffic rule).  An OpenDRIVE map
@@ -579,7 +581,9 @@ class EntityLaneOfCondition(EntityLanePositionCondition):
         if isinstance(position, Lanelet2Pose) and lane in ("left", "right"):
             beside_lanelets = True
             reference: Lanelet2Pose = position
-            targets = lane_change_target_lanelets(reference.lanelet_id, lane)
+            targets = lane_change_target_lanelets(
+                reference.lanelet_id, lane, s=reference.s
+            )
             # Named by the first target, beside the position, so the road and
             # lane the details report are where the change ends; with no
             # target, by the position itself, and matching on no lanelet.
