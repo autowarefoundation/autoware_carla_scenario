@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import math
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
@@ -1921,3 +1923,249 @@ def test_a_fed_frame_that_is_not_a_jpeg_leaves_no_sample_without_sensor_data(
     assert root is not None
     assert _samples_without_sensor_data(root) == []
     assert len(_table(root, "sample")) == 2
+
+
+# ---------------------------------------------------------------------------
+# Cameras alone, on the ego: every key tick's image is written (#3461)
+# ---------------------------------------------------------------------------
+
+
+def _camera_image(frame: int) -> SimpleNamespace:
+    pixels = np.full((48, 64, 4), 200, dtype=np.uint8)
+    return SimpleNamespace(frame=frame, width=64, height=48, raw_data=pixels.tobytes())
+
+
+def _camera_only_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    deliveries: dict[int, list[tuple[int, int]]],
+    *,
+    ticks: range,
+    driver: Optional[DriverClientConfig] = None,
+) -> tuple[list[int], dict[str, list[int]]]:
+    """Cameras alone on the ego: on each tick of *ticks* (and, under the key
+    ``-1``, after the last one, before the recording closes) the images
+    *deliveries* lists arrive, ``(camera index, frame rendered on)``, before
+    the tick is recorded.  Returns the samples' frames in the order they are
+    linked, and the frames of each channel's images."""
+    monkeypatch.setattr(t4, "_FRAME_TIMEOUT_S", 0.01)
+    world = _World()
+    recording = _start(
+        tmp_path,
+        monkeypatch,
+        world,
+        driver or _driver(lidars=(), policy_timestep_s=0.05),
+    )
+    assert not recording.fed_by_driver
+
+    def deliver(key: int) -> None:
+        for index, rendered in deliveries.get(key, []):
+            world.sensors[index].listener(_camera_image(rendered))
+
+    for frame in ticks:
+        world.frame = frame
+        deliver(frame)
+        recording.record(world)  # type: ignore[arg-type]
+    deliver(-1)
+    assert recording.active
+    epoch_us = recording._epoch_us  # noqa: SLF001
+    root = recording.close()
+    assert root is not None
+
+    def frame_of(timestamp: int) -> int:
+        return 100 + round((timestamp - epoch_us) / 50_000)
+
+    samples = {s["token"]: s for s in _table(root, "sample")}
+    first = [s for s in samples.values() if not s["prev"]]
+    assert len(first) == 1
+    linked: list[int] = []
+    sample: Optional[dict[str, Any]] = first[0]
+    while sample is not None:
+        linked.append(frame_of(sample["timestamp"]))
+        sample = samples.get(sample["next"]) if sample["next"] else None
+    assert len(linked) == len(samples)
+    channels: dict[str, list[int]] = {}
+    for data in _table(root, "sample_data"):
+        channel = data["filename"].split("/")[1]
+        channels.setdefault(channel, []).append(frame_of(data["timestamp"]))
+    return linked, {k: sorted(v) for k, v in channels.items()}
+
+
+def test_cameras_alone_on_time_write_every_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames, channels = _camera_only_run(
+        tmp_path,
+        monkeypatch,
+        {f: [(0, f)] for f in range(101, 111)},
+        ticks=range(101, 111),
+    )
+    assert frames == list(range(101, 111))
+    assert channels == {"CAM_FRONT": list(range(101, 111))}
+
+
+def test_cameras_alone_write_an_image_that_arrives_with_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Frame 104's image arrives only with 105's: both are written, oldest
+    first, not 105's alone (#3461)."""
+    deliveries = {f: [(0, f)] for f in range(101, 111) if f != 104}
+    deliveries[105] = [(0, 104), (0, 105)]
+    frames, channels = _camera_only_run(
+        tmp_path, monkeypatch, deliveries, ticks=range(101, 111)
+    )
+    assert frames == list(range(101, 111))
+    assert channels == {"CAM_FRONT": list(range(101, 111))}
+
+
+def test_cameras_alone_write_the_last_key_ticks_late_image_on_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every 0.1 s, each image a tick late, the run ending on key tick 109:
+    109's image, arriving after the last tick, is written as the recording
+    closes (#3461)."""
+    deliveries = {f + 1: [(0, f)] for f in range(101, 109, 2)}
+    deliveries[-1] = [(0, 109)]
+    frames, channels = _camera_only_run(
+        tmp_path,
+        monkeypatch,
+        deliveries,
+        ticks=range(101, 110),
+        driver=_driver(lidars=()),
+    )
+    assert frames == [101, 103, 105, 107, 109]
+    assert channels == {"CAM_FRONT": [101, 103, 105, 107, 109]}
+
+
+def test_cameras_alone_wait_for_a_lagging_cameras_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two cameras, the rear one's images a tick late: each sample waits for
+    both images of its tick, and none is written twice."""
+    rear = DriverCameraConfig(
+        logical_id="cam_rear", image_width=64, image_height=48, fov=90.0, yaw=180.0
+    )
+    deliveries = {f: [(0, f), (1, f - 1)] for f in range(101, 111)}
+    deliveries[101] = [(0, 101)]
+    deliveries[-1] = [(1, 110)]
+    frames, channels = _camera_only_run(
+        tmp_path,
+        monkeypatch,
+        deliveries,
+        ticks=range(101, 111),
+        driver=_driver(
+            lidars=(), cameras=(_driver().cameras[0], rear), policy_timestep_s=0.05
+        ),
+    )
+    assert frames == list(range(101, 111))
+    assert channels == {
+        "CAM_FRONT": list(range(101, 111)),
+        "CAM_REAR": list(range(101, 111)),
+    }
+
+
+def test_cameras_alone_write_without_an_image_a_camera_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rear image that never comes holds its tick's sample back until the
+    next key tick is due, which then is written without it: no sample is
+    lost, and none is written twice."""
+    rear = DriverCameraConfig(
+        logical_id="cam_rear", image_width=64, image_height=48, fov=90.0, yaw=180.0
+    )
+    deliveries = {f: [(0, f), (1, f)] for f in range(101, 111)}
+    deliveries[104] = [(0, 104)]
+    frames, channels = _camera_only_run(
+        tmp_path,
+        monkeypatch,
+        deliveries,
+        ticks=range(101, 111),
+        driver=_driver(
+            lidars=(), cameras=(_driver().cameras[0], rear), policy_timestep_s=0.05
+        ),
+    )
+    assert frames == list(range(101, 111))
+    assert channels == {
+        "CAM_FRONT": list(range(101, 111)),
+        "CAM_REAR": [f for f in range(101, 111) if f != 104],
+    }
+
+
+def test_cameras_alone_wait_for_the_due_image_from_carlas_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The image due on a tick, arriving on another thread after the tick, is
+    waited for and written on that tick, as a LiDAR's due sweep is."""
+    world = _World()
+    recording = _start(
+        tmp_path, monkeypatch, world, _driver(lidars=(), policy_timestep_s=0.05)
+    )
+    listener = world.sensors[0].listener
+    for frame in range(101, 104):
+        world.frame = frame
+        timer = threading.Timer(0.05, listener, args=(_camera_image(frame),))
+        timer.start()
+        try:
+            recording.record(world)  # type: ignore[arg-type]
+        finally:
+            timer.join()
+        assert recording.frames == frame - 100
+    assert recording.close() is not None
+
+
+def test_closing_waits_for_no_image_of_a_camera_that_missed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rear camera that never delivers missed its due image on a tick: the
+    front image pending at close is written without the rear one, and close
+    does not wait out the timeout for it again."""
+    rear = DriverCameraConfig(
+        logical_id="cam_rear", image_width=64, image_height=48, fov=90.0, yaw=180.0
+    )
+    monkeypatch.setattr(t4, "_FRAME_TIMEOUT_S", 0.5)
+    world = _World()
+    recording = _start(
+        tmp_path,
+        monkeypatch,
+        world,
+        _driver(
+            lidars=(), cameras=(_driver().cameras[0], rear), policy_timestep_s=0.05
+        ),
+    )
+    front = world.sensors[0].listener
+    for frame in (101, 102):
+        world.frame = frame
+        front(_camera_image(frame))
+        recording.record(world)  # type: ignore[arg-type]
+    # Frame 102 is pending at close: its rear image may still come.
+    started = time.monotonic()
+    root = recording.close()
+    assert time.monotonic() - started < 0.4
+    assert root is not None
+    channels = sorted(
+        sd["filename"].split("/")[1] for sd in _table(root, "sample_data")
+    )
+    assert channels == ["CAM_FRONT"] * 2
+
+
+def test_an_interrupted_close_still_destroys_the_sensors_and_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """close() writing the pending camera frames can wait; interrupted there,
+    it still destroys the sensors and finishes the dataset."""
+    world = _World()
+    recording = _start(
+        tmp_path, monkeypatch, world, _driver(lidars=(), policy_timestep_s=0.05)
+    )
+    world.frame = 101
+    world.sensors[0].listener(_camera_image(101))
+    recording.record(world)  # type: ignore[arg-type]
+
+    def interrupted(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(recording, "_record_cameras", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        recording.close()
+    assert all(sensor.destroyed for sensor in world.sensors)
+    assert len(_table(dataset_path(tmp_path / "out", "CutInScenario"), "sample")) == 1
