@@ -21,6 +21,7 @@ from autoware_carla_scenario.t4 import T4Settings, T4UnavailableError
 
 from .test_t4_dataset import (
     OFFSETS,
+    _ActorSnapshot,
     _driver,
     _jpeg,
     _no_driver_sensors_offered,  # noqa: F401 - an autouse fixture
@@ -29,6 +30,7 @@ from .test_t4_dataset import (
     _sweeps,
     _table,
     _World,
+    _xyz,
 )
 
 pytest.importorskip("autoware_carla_scenario_t4")
@@ -171,13 +173,55 @@ def test_the_bags_ego_is_the_datasets(
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         np.testing.assert_allclose([p.x, p.y, p.z], pose["translation"], atol=1e-6)
         np.testing.assert_allclose([q.w, q.x, q.y, q.z], pose["rotation"], atol=1e-9)
-        linear = odom.twist.twist.linear
+        linear, angular = odom.twist.twist.linear, odom.twist.twist.angular
         np.testing.assert_allclose(
             [linear.x, linear.y, linear.z], pose["twist"][:3], atol=1e-9
+        )
+        # T4's angular part is (yaw_rate, pitch_rate, roll_rate); a ROS
+        # Vector3 is (roll, pitch, yaw) about (x, y, z).
+        yaw_rate, pitch_rate, roll_rate = pose["twist"][3:6]
+        np.testing.assert_allclose(
+            [angular.x, angular.y, angular.z],
+            [roll_rate, pitch_rate, yaw_rate],
+            atol=1e-9,
         )
         (transform,) = tf.ros_msg.transforms
         t = transform.transform.translation
         np.testing.assert_allclose([t.x, t.y, t.z], pose["translation"], atol=1e-6)
+
+
+class _TurningWorld(_World):
+    """The fake world's ego turning right at 30 deg/s, rolling at 10 deg/s and
+    pitching at 20 deg/s (CARLA's left-handed axes)."""
+
+    def get_snapshot(self) -> Any:
+        snapshot = super().get_snapshot()
+        ego = snapshot[0]
+        assert ego.id == 1
+        snapshot[0] = _TurningEgo(ego.id, ego.get_transform(), ego.get_velocity())
+        return snapshot
+
+
+class _TurningEgo(_ActorSnapshot):
+    def get_angular_velocity(self) -> Any:
+        return _xyz(10.0, 20.0, 30.0)
+
+
+def test_the_bags_turning_ego_has_its_yaw_rate_in_angular_z(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP, world=_TurningWorld())
+    odometries = _messages(root)[t4_bag.KINEMATIC_STATE_TOPIC]
+    assert odometries
+    for odometry in odometries:
+        angular = odometry.ros_msg.twist.twist.angular
+        # Right-handed base_link: a right turn is a negative yaw rate about z,
+        # and CARLA's roll flips sign while its pitch does not.
+        np.testing.assert_allclose(
+            [angular.x, angular.y, angular.z],
+            np.radians([-10.0, 20.0, -30.0]),
+            atol=1e-9,
+        )
 
 
 def test_the_bags_cloud_is_the_datasets_sweep(

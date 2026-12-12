@@ -404,6 +404,10 @@ def _write_ego(bag: _Bag, ns: int, pose: dict[str, Any]) -> None:
     transform = _transform(ns, MAP_FRAME, BASE_LINK, pose)
     bag.write(TF_TOPIC, "tf2_msgs/msg/TFMessage", ns, {"transforms": [transform]})
     twist = pose.get("twist") or [0.0] * 6
+    # T4's twist is (vx, vy, vz, yaw_rate, pitch_rate, roll_rate) (t4-devkit's
+    # EgoPose); the Odometry's angular Vector3 is the rates about (x, y, z),
+    # that is (roll_rate, pitch_rate, yaw_rate).
+    yaw_rate, pitch_rate, roll_rate = twist[3:6]
     bag.write(
         KINEMATIC_STATE_TOPIC,
         "nav_msgs/msg/Odometry",
@@ -419,7 +423,10 @@ def _write_ego(bag: _Bag, ns: int, pose: dict[str, Any]) -> None:
                 "covariance": _NO_COVARIANCE,
             },
             "twist": {
-                "twist": {"linear": _xyz(twist[:3]), "angular": _xyz(twist[3:6])},
+                "twist": {
+                    "linear": _xyz(twist[:3]),
+                    "angular": _xyz((roll_rate, pitch_rate, yaw_rate)),
+                },
                 "covariance": _NO_COVARIANCE,
             },
         },
