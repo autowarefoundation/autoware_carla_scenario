@@ -407,9 +407,9 @@ def build_wheelhouse(
         WheelhouseError: If any step failed -- including a tool timing out or
             failing to start.  The destination is removed, so a partial
             wheelhouse is never left behind looking installable, and the next
-            attempt does not find a non-empty directory.  An interruption
-            (``KeyboardInterrupt``, ``SystemExit``) removes it too, and
-            propagates unchanged.
+            attempt does not find a non-empty directory.  Any other exception,
+            an interruption (``KeyboardInterrupt``, ``SystemExit``) included,
+            removes it too and propagates unchanged.
     """
     package_root = Path(package_root)
     destination = Path(destination)
@@ -525,9 +525,11 @@ def build_wheelhouse(
             f"The wheelhouse build did not finish: {exc}", log
         ) from exc
     except BaseException:
-        # Ctrl-C or SIGTERM (KeyboardInterrupt, SystemExit) during the minutes
-        # `uv build` and pip take: not a failure to report, so it propagates
-        # as it is, but the half-filled destination goes all the same.
+        # Anything no clause above names: an unexpected exception, or an
+        # interruption during the minutes `uv build` and pip take --
+        # KeyboardInterrupt from Ctrl-C, SystemExit (for example from a SIGTERM
+        # handler). It propagates as it is, but the half-filled destination
+        # goes all the same.
         shutil.rmtree(destination, ignore_errors=True)
         raise
     finally:

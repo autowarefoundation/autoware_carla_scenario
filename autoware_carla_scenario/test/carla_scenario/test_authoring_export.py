@@ -2491,7 +2491,7 @@ class TestWheelhouseRefusals:
         }
         with pytest.raises(interruption):
             build_wheelhouse(tmp_path, destination, **arguments)
-        assert not destination.exists() or not any(destination.iterdir())
+        assert not destination.exists()
 
         # The retry is not refused for what the interrupted attempt left.
         where = "neither"
