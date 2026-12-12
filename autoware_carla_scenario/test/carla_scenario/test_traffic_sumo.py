@@ -6006,6 +6006,9 @@ def test_sumo_light_states_are_sent_to_carla_only_when_they_change() -> None:
         ("tls", 1): (two_links,),
         ("tls", 2): (one_link,),
     }
+    backend._light_states = {}
+    backend._held_lights = set()
+    backend._overridden_lights = set()
     backend._signals_to_carla()
     assert (two_links.sets, one_link.sets) == (1, 0)
     assert two_links.state == int(carla.TrafficLightState.Green)
@@ -6017,6 +6020,222 @@ def test_sumo_light_states_are_sent_to_carla_only_when_they_change() -> None:
     assert (two_links.sets, one_link.sets) == (2, 1)
     assert two_links.state == int(carla.TrafficLightState.Green)
     assert one_link.state == int(carla.TrafficLightState.Yellow)
+
+
+class _SwitchedLight:
+    """A CARLA traffic light a scenario may switch: its state, frozen or not."""
+
+    def __init__(self, opendrive_id: str, state: Any, *, frozen: bool = False) -> None:
+        self.opendrive_id = opendrive_id
+        self.state = int(state)
+        self.frozen = frozen
+
+    def get_opendrive_id(self) -> str:
+        return self.opendrive_id
+
+    def get_state(self) -> int:
+        return self.state
+
+    def set_state(self, state: Any) -> None:
+        self.state = int(state)
+
+    def is_frozen(self) -> bool:
+        return self.frozen
+
+    def freeze(self, frozen: bool) -> None:
+        self.frozen = frozen
+
+
+def _sumo_driven_lights(
+    signals: dict[tuple[str, int], Any], states: dict[str, str]
+) -> tuple[Any, SimpleNamespace]:
+    """A backend under ``traffic_light_authority=sumo`` setting *signals*
+    from SUMO's *states*, by tls id (changed in place)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    lights = SimpleNamespace(getRedYellowGreenState=lambda tls: states[tls])
+    backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
+    backend._traci = SimpleNamespace(trafficlight=lights)
+    # Each link claimed by one light, as _match_signals keeps them.
+    backend._signals = {link: (light,) for link, light in signals.items()}
+    backend._light_states = {}
+    backend._held_lights = set()
+    backend._overridden_lights = set()
+    return backend, lights
+
+
+def test_a_light_switched_behind_sumos_back_is_named_once_when_set_back(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3451: under ``sumo`` authority a scenario's light action is undone on
+    the next tick -- by design, but with a warning naming the light, once."""
+    import typesafe_carla.carla as carla
+
+    ego_light = _SwitchedLight("201", carla.TrafficLightState.Red)
+    other = _SwitchedLight("202", carla.TrafficLightState.Red)
+    states = {"tls": "Gr"}
+    backend, _ = _sumo_driven_lights({("tls", 0): ego_light, ("tls", 1): other}, states)
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()  # SUMO takes the lights over
+        # SUMO's own program goes on: nothing to warn about.
+        states["tls"] = "yr"
+        backend._signals_to_carla()
+        states["tls"] = "rG"
+        backend._signals_to_carla()
+        assert caplog.records == []
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        # A TrafficSignalAction switches the ego's light green: set back, named.
+        ego_light.state = int(carla.TrafficLightState.Green)
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        (record,) = caplog.records
+        assert "1 traffic light(s)" in record.getMessage()
+        assert "OpenDRIVE signal 201" in record.getMessage()
+        assert "202" not in record.getMessage()
+        assert "traffic_light_authority=carla" in record.getMessage()
+        # Switched again (a signal controller, every tick): named once only.
+        ego_light.state = int(carla.TrafficLightState.Green)
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        assert len(caplog.records) == 1
+
+
+def test_a_light_the_scenario_held_when_sumo_took_over_is_named(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An init action (``set_all_red``) runs before the backend starts: a light
+    frozen then is the scenario's, and named when SUMO first sets it back --
+    on the first tick, or, where SUMO showed the same state then, when SUMO
+    first changes it; one SUMO never changes is never named, nor one CARLA's
+    own cycle left showing another state."""
+    import typesafe_carla.carla as carla
+
+    held = _SwitchedLight("201", carla.TrafficLightState.Red)
+    running = _SwitchedLight("202", carla.TrafficLightState.Red)
+    agreeing = _SwitchedLight("203", carla.TrafficLightState.Green)
+    backend, _ = _sumo_driven_lights(
+        {("tls", 0): held, ("tls", 1): running, ("tls", 2): agreeing}, {"tls": "GGG"}
+    )
+    backend._held_lights = {id(held), id(agreeing)}
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()
+        backend._signals_to_carla()
+    assert {held.state, running.state} == {int(carla.TrafficLightState.Green)}
+    (record,) = caplog.records
+    # The held light SUMO showed the same state anyway was not set back.
+    assert "1 traffic light(s)" in record.getMessage()
+    assert "OpenDRIVE signal 201" in record.getMessage()
+
+
+def test_a_held_light_sumo_agreed_with_is_named_when_sumo_changes_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``set_all_red`` holds the ego's light red, SUMO shows red too at first
+    and turns it green later: the scenario's red is replaced then, and named
+    once.  A held light SUMO never changes is never named."""
+    import typesafe_carla.carla as carla
+
+    ego_light = _SwitchedLight("201", carla.TrafficLightState.Red, frozen=True)
+    steady = _SwitchedLight("202", carla.TrafficLightState.Red, frozen=True)
+    states = {"tls": "rr"}
+    backend, _ = _sumo_driven_lights(
+        {("tls", 0): ego_light, ("tls", 1): steady}, states
+    )
+    backend._held_lights = {id(ego_light), id(steady)}
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()  # SUMO agrees: nothing set back
+        assert caplog.records == []
+        states["tls"] = "Gr"
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Green)
+        (record,) = caplog.records
+        assert "1 traffic light(s)" in record.getMessage()
+        assert "OpenDRIVE signal 201" in record.getMessage()
+        # SUMO's own program goes on: named once only.
+        states["tls"] = "yr"
+        backend._signals_to_carla()
+        states["tls"] = "rr"
+        backend._signals_to_carla()
+    assert len(caplog.records) == 1
+    assert steady.state == int(carla.TrafficLightState.Red)
+
+
+def test_lights_are_named_in_order_of_their_number() -> None:
+    from autoware_carla_scenario.traffic.sumo.backend import _name_order
+
+    names = [
+        "OpenDRIVE signal 10",
+        "actor 7",
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal x",
+    ]
+    assert sorted(names, key=_name_order) == [
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal 10",
+        "OpenDRIVE signal x",
+        "actor 7",
+    ]
+
+
+@needs_sumo
+@pytest.mark.parametrize("authority", ["sumo", "carla"])
+def test_a_scenario_light_is_set_back_with_a_warning_only_under_sumo_authority(
+    signalled_crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    authority: str,
+) -> None:
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo import backend as sumo_backend
+    from autoware_carla_scenario.traffic.sumo.config import AmbientTrafficConfig
+
+    # Switched Off and frozen by the scenario's init action: no state SUMO shows.
+    light = _SwitchedLight("1", carla.TrafficLightState.Off, frozen=True)
+    backend = sumo_backend.SumoTrafficBackend(
+        SumoBackendConfig(
+            warmup_s=0.0,
+            vehicle_control="teleport",
+            cache_dir=str(tmp_path / "cache"),
+            traffic_light_authority=authority,
+            ambient=AmbientTrafficConfig(enabled=False),
+        )
+    )
+    backend.prepare(
+        TrafficContext(
+            xodr_path=signalled_crossroads,
+            fixed_delta_seconds=0.05,
+            random_seed=3,
+            output_dir=tmp_path / "out",
+        )
+    )
+    tc = backend._traci
+
+    def match(world: Any) -> dict[tuple[str, int], tuple[Any, ...]]:
+        tls = tc.trafficlight.getIDList()[0]
+        links = len(tc.trafficlight.getRedYellowGreenState(tls))
+        return {(tls, index): (light,) for index in range(links)}
+
+    monkeypatch.setattr(backend, "_match_signals", match)
+    world = _FakeWorld([])
+    try:
+        with caplog.at_level(logging.WARNING, logger=sumo_backend.__name__):
+            backend.start(world)
+            for i in range(5):
+                backend.tick(world, i * 0.05)
+    finally:
+        backend.close()
+    warnings = [
+        r.getMessage() for r in caplog.records if "set back to SUMO" in r.getMessage()
+    ]
+    if authority == "sumo":
+        assert light.state != int(carla.TrafficLightState.Off)
+        assert len(warnings) == 1
+        assert "OpenDRIVE signal 1" in warnings[0]
+    else:
+        assert light.state == int(carla.TrafficLightState.Off)
+        assert warnings == []
 
 
 class _FakeTrace:

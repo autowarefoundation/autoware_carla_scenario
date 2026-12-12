@@ -677,6 +677,16 @@ class SumoTrafficBackend(TrafficBackend):
         self._signal_leads: dict[tuple[str, int], int] = {}
         #: The links whose lights have been said, once, to disagree.
         self._disagreeing: set[tuple[str, int]] = set()
+        #: With ``traffic_light_authority=sumo``: id() of a matched light -> the
+        #: state it was last set to (or found showing) from SUMO's, to tell a
+        #: light something else switched since (#3451).
+        self._light_states: dict[int, int] = {}
+        #: id() of each matched light already frozen when SUMO took the lights
+        #: over: held by the scenario (a ``TrafficSignalAction``, a signal
+        #: controller), whose state SUMO's then replaces.
+        self._held_lights: set[int] = set()
+        #: id() of each light a warning already named as set back to SUMO's.
+        self._overridden_lights: set[int] = set()
         #: tls id -> the indices of the links CARLA's lights switch that are a
         #: permissive green (``g``) in some phase of SUMO's own program: a CARLA
         #: Green sets them ``g``, the rest ``G``.  Read once, when the signals
@@ -1469,6 +1479,10 @@ class SumoTrafficBackend(TrafficBackend):
                 # Every light switching a link: SUMO drives them all.
                 every = {id(tl): tl for tls in self._signals.values() for tl in tls}
                 for light in every.values():
+                    # Frozen already: the scenario holds it (its init actions ran
+                    # and the world ticked since, so is_frozen() shows it).
+                    if light.is_frozen():
+                        self._held_lights.add(id(light))
                     light.freeze(True)
         self._warm_up(world)
         self._started = True
@@ -1908,6 +1922,9 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets = {}
         self._lane_change_requests = {}
         self._signals = {}
+        self._light_states = {}
+        self._held_lights = set()
+        self._overridden_lights = set()
         self._signal_leads = {}
         self._disagreeing = set()
         self._permissive_links = {}
@@ -6117,10 +6134,51 @@ class SumoTrafficBackend(TrafficBackend):
                 wanted[key] = (light, getattr(carla.TrafficLightState, name))
         # ... and only when it shows another: set_state() is an RPC, and the
         # state a light shows is read off the client's snapshot. A light a
-        # scenario switched is still set back to SUMO's state.
-        for light, state in wanted.values():
-            if int(light.get_state()) != int(state):
+        # scenario switched is still set back to SUMO's state -- by design,
+        # but not silently (#3451).
+        overridden: list[Any] = []
+        for key, (light, state) in wanted.items():
+            showing = int(light.get_state())
+            if showing != int(state):
+                if self._switched_elsewhere(key, showing):
+                    overridden.append(light)
                 light.set_state(state)
+            self._light_states[key] = int(state)
+        if overridden:
+            self._warn_overridden(overridden)
+
+    def _switched_elsewhere(self, key: int, shown: int) -> bool:
+        """Whether the light *key* (its id()), showing *shown*, was switched by
+        something else than this backend -- a scenario's action or signal
+        controller -- and is first set back to SUMO's state now: it was held
+        (frozen) when SUMO took it over, or it shows another state than it was
+        last set to.  Asked only of a light about to be set: a held light SUMO
+        showed the same state anyway is named when SUMO first changes it, one
+        SUMO never changes never."""
+        if key in self._overridden_lights:
+            return False
+        last = self._light_states.get(key)
+        switched = key in self._held_lights or (last is not None and shown != last)
+        if switched:
+            self._overridden_lights.add(key)
+        return switched
+
+    def _warn_overridden(self, lights: list[Any]) -> None:
+        """Say that *lights*, switched by the scenario, were set back to SUMO's
+        states: once per light, as each is first set back."""
+        names = sorted((_light_name(light) for light in lights), key=_name_order)
+        shown = ", ".join(names[:10])
+        if len(names) > 10:
+            shown += f", ... ({len(names) - 10} more)"
+        logger.warning(
+            "traffic_light_authority=sumo: %d traffic light(s) switched by the "
+            "scenario (a TrafficSignalAction or signal controller) were set back "
+            "to SUMO's state, as they are every tick: %s.  A scenario that sets "
+            "or judges traffic lights needs traffic_light_authority=carla (the "
+            "default); only lights with no SUMO link keep the scenario's state",
+            len(names),
+            shown,
+        )
 
     def _warm_up(self, world: Any) -> None:
         """Run SUMO alone for a while, holding the run's own vehicles still."""
@@ -6160,6 +6218,22 @@ class SumoTrafficBackend(TrafficBackend):
             self._config.warmup_s,
             len(self._ambient),
         )
+
+
+def _light_name(light: Any) -> str:
+    """A CARLA traffic light as a warning names it: by its OpenDRIVE signal id,
+    else its actor id."""
+    try:
+        return f"OpenDRIVE signal {light.get_opendrive_id()}"
+    except Exception:  # noqa: BLE001 - only a name for the log
+        return f"actor {getattr(light, 'id', '?')}"
+
+
+def _name_order(name: str) -> tuple[str, int, str]:
+    """A :func:`_light_name` sort key: by kind, then by number (signal 9
+    before signal 10), a non-numeric id last."""
+    kind, _, ident = name.rpartition(" ")
+    return (kind, int(ident) if ident.isdigit() else 1 << 62, ident)
 
 
 def _carla_road_height(world: Any, x: float, y: float) -> Optional[float]:
