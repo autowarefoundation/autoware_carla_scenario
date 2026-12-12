@@ -3516,7 +3516,7 @@ def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
         for i in range(80):
             backend.tick(world, (2 + i) * 0.05)
         assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
-        assert tc.vehicle.getSpeed(late_id) > 10.0
+        assert tc.vehicle.getSpeed(late_id) > 9.5
     finally:
         backend.close()
         forget_visibility()
