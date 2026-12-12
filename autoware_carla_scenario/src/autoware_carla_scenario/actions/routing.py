@@ -885,8 +885,10 @@ class RoutingAction(TrajectoryRun):
         return TrajectoryRun._path_ahead(self, at)
 
     def _gate_opened(self, index: int) -> None:
-        """Note when a ``follow``/``position`` waypoint's condition held."""
-        pacer = self._pacer
+        """Note when a ``follow``/``position`` waypoint's condition held: on
+        the run's first tick too, before :meth:`_observe_run` has seen it --
+        a condition at the point the run starts from holds then."""
+        pacer = self._run_pacer()
         if pacer is not None:
             paced: RoutePacer = pacer
             paced.note_open(index, self._elapsed)
@@ -898,10 +900,30 @@ class RoutingAction(TrajectoryRun):
     def _observe_run(self) -> None:
         """Note the waypoints a ``follow``/``position`` run has reached."""
         resolved = self._resolved
-        if not self._begun or resolved is None:
+        pacer = self._run_pacer()
+        if resolved is None or pacer is None:
             return
         path: ResolvedTrajectory = resolved
+        actor = _entity_actor(str(self._entity_name))
+        if actor is None:
+            return
+        found: "carla.Actor" = actor
+        paced: RoutePacer = pacer
+        location = found.get_transform().location
+        self._here = path.project(location.x, location.y, near=self._here)
+        paced.observe(self._here, self._elapsed)
+
+    def _run_pacer(self) -> Optional[RoutePacer]:
+        """The waypoints of a ``follow``/``position`` run under way, laid out
+        the first time they are asked for; ``None`` before it has begun.  A
+        ``driver`` run's are its own (:meth:`_start_pacing`)."""
+        if self._mode is RoutingMode.DRIVER:
+            return self._pacer
+        resolved = self._resolved
+        if not self._begun or resolved is None:
+            return None
         if self._pacer is None:
+            path: ResolvedTrajectory = resolved
             # The point the run starts from: a vertex before it is passed
             # already, not reached -- it is neither checked nor logged, as a
             # driver run leaves it out of its route (_stops).  One at the
@@ -927,15 +949,7 @@ class RoutingAction(TrajectoryRun):
                 marks,
                 ARRIVAL_TOLERANCE_M,
             )
-        actor = _entity_actor(str(self._entity_name))
-        pacer = self._pacer
-        if actor is None or pacer is None:
-            return
-        found: "carla.Actor" = actor
-        paced: RoutePacer = pacer
-        location = found.get_transform().location
-        self._here = path.project(location.x, location.y, near=self._here)
-        paced.observe(self._here, self._elapsed)
+        return self._pacer
 
     # ------------------------------------------------------------------
     # driver: a vehicle

@@ -591,6 +591,53 @@ class TestArrivalsFromTheStartPoint:
         _run(action, entity.actor, 9.0)
         assert [a[0] for a in _arrivals(action)] == [2, 3]
 
+    def test_a_condition_at_a_closed_path_s_start_is_logged_when_it_held(
+        self, entity: _Entity
+    ) -> None:
+        """Its condition holds on the run's first tick: logged then, not when
+        it holds again a lap later."""
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route("npc1", square, None, speed=10.0)
+        _run(action, entity.actor, 4.5)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (0, 0.0, 0.0, "condition")
+        assert [a[0] for a in arrivals] == [0, 1, 2, 3]
+
+    def test_a_condition_at_the_offset_is_logged_when_it_held(
+        self, entity: _Entity
+    ) -> None:
+        line = _line()
+        gated = Trajectory(
+            "gated",
+            [
+                TrajectoryVertex(
+                    vertex.position,
+                    AlwaysTrueCondition() if index == 2 else vertex.advance,
+                )
+                for index, vertex in enumerate(line.vertices)
+            ],
+        )
+        action = _route(
+            "npc1",
+            gated,
+            TrajectoryTiming(),
+            initial_distance_offset=10.0,
+            speed=10.0,
+        )
+        _run(action, entity.actor, 2.5)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (2, 0.0, 0.0, "condition")
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+
 
 class TestWhereAPlacedRunReportsItsEntity:
     """``_path_position`` and ``_path_ahead`` of a ``POSITION`` run follow
