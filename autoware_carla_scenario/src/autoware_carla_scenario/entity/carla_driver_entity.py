@@ -536,7 +536,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if self._handshake is not None and not self._await_stack(world, actor):
             return
 
-        self._sim_time_us += int(round(_FIXED_DELTA_S * _US_PER_S))
+        self._advance_clock(world)
         self._advance_shift(actor)
 
         # The actor does not move within a tick, so one observation serves both the
@@ -564,6 +564,28 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 )
             return
         self._apply_control(actor, observation, steer)
+
+    def _advance_clock(self, world: "carla.World") -> None:
+        """Move the policy's clock on to this tick's simulation time.
+
+        One tick on from the last, or -- when the world was ticked without
+        this entity being told (the runner releases the brakes on ticks of
+        its own between the wait for the ego and the scenario's first tick)
+        -- as many as the world's frame has moved on since the session's
+        start frame.  The camera frames and LiDAR sweeps are stamped by
+        counting back from this clock in world frames, so it must read the
+        frames' own time: lagging them, it stamped a frame from the ticks it
+        missed before an earlier one, or before 0 (#3414).  A world whose
+        frame does not move (a test double) still gets one tick per call.
+        """
+        tick_us = int(round(_FIXED_DELTA_S * _US_PER_S))
+        sim_time_us = self._sim_time_us + tick_us
+        if self._session_start_frame is not None:
+            frame = int(world.get_snapshot().frame)
+            sim_time_us = max(
+                sim_time_us, (frame - self._session_start_frame) * tick_us
+            )
+        self._sim_time_us = sim_time_us
 
     # ------------------------------------------------------------------
     # The scenario's requests, passed to the policy
