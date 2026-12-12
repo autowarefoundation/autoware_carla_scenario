@@ -3,7 +3,7 @@
 ``server.backend`` picks the simulator :class:`CarlaServerManager` launches
 when none answers: ``carla`` (``CarlaUnreal.sh``) or ``mini_carla``, the
 rendering-free traffic simulator released with typesafe_carla (the
-``mini-carla`` extra's executable; docs/mini_carla.md).
+``mini-carla`` executable, installed with the framework; docs/mini_carla.md).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 #: ``server.backend``: CARLA UE5, launched through ``CarlaUnreal.sh``.
 BACKEND_CARLA = "carla"
-#: ``server.backend``: mini-carla, the ``mini-carla`` extra's simulator.
+#: ``server.backend``: mini-carla, the simulator installed with the framework.
 BACKEND_MINI_CARLA = "mini_carla"
 #: Every ``server.backend``.
 BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA)
@@ -60,9 +60,9 @@ def check_backend(backend: str) -> None:
 
 def mini_carla_executable() -> Optional[Path]:
     """The mini-carla executable: ``MINI_CARLA_BIN``, else the one installed
-    beside this interpreter (the ``mini-carla`` extra's wheel puts it in the
-    environment's ``bin``), else the one on ``PATH``; ``None`` when there is
-    none."""
+    beside this interpreter (the ``mini-carla`` wheel, a dependency of the
+    framework, puts it in the environment's ``bin``), else the one on
+    ``PATH``; ``None`` when there is none."""
     configured = os.environ.get(MINI_CARLA_BIN_ENV, "")
     if configured:
         return Path(configured)
@@ -88,10 +88,11 @@ def mini_carla_version_problem() -> Optional[str]:
         simulator = importlib.metadata.version("mini-carla")
     except importlib.metadata.PackageNotFoundError:
         return (
-            "server.backend=mini_carla, but mini-carla is not installed: install "
-            "the framework's `mini-carla` extra "
-            "(autoware-carla-scenario[mini-carla]), or set "
-            f"{MINI_CARLA_BIN_ENV} to the simulator's executable."
+            "server.backend=mini_carla, but mini-carla is not installed. The "
+            "framework installs it with itself on Linux x86_64 and aarch64, the "
+            "platforms it has wheels for: reinstall autoware-carla-scenario "
+            "there, or set "
+            f"{MINI_CARLA_BIN_ENV} to the simulator's executable (a source build)."
         )
     try:
         client = importlib.metadata.version("typesafe-carla")
@@ -102,7 +103,7 @@ def mini_carla_version_problem() -> Optional[str]:
             f"mini-carla {simulator} is installed beside typesafe-carla {client}: "
             "the simulator is released with the client under the same version and "
             f"tested against that one only. Install mini-carla=={client} (the "
-            "framework's `mini-carla` extra pins both)."
+            "framework pins both)."
         )
     return None
 
@@ -790,7 +791,8 @@ class CarlaServerManager:
             if mini is None or not mini.exists():
                 raise RuntimeError(
                     "server.backend=mini_carla, but the mini-carla executable is "
-                    "not found: install the framework's `mini-carla` extra, or "
+                    "not found: reinstall autoware-carla-scenario (which installs "
+                    "it on Linux x86_64 and aarch64), or "
                     f"set {MINI_CARLA_BIN_ENV} to the simulator's executable."
                 )
             return mini

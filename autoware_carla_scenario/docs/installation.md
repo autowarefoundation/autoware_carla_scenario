@@ -276,7 +276,13 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 
 - `typesafe-carla==0.15.1` (Linux x86_64 and aarch64) — the CARLA client and its Codon
   library; pulls in `typesafe-carla-toolchain`. Pinned to one release, the
-  version of the `mini-carla` extra's simulator ([mini_carla.md](mini_carla.md))
+  version of `mini-carla`, below
+- `mini-carla==0.15.1` (Linux x86_64 and aarch64) — the rendering-free
+  simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
+  released with typesafe-carla under the same version. A dependency rather
+  than an extra, so an installation that requests no extras (rosdep's
+  `python3-autoware-carla-scenario-pip` key) has it; the `mini-carla` extra
+  is kept, and adds nothing
 - `pyxodr>=0.1.0` — OpenDRIVE parser used by `MapManager` / `to_opendrive`
 - `lxml>=5.0` — the XML elements pyxodr's roads hold, which the road
   network cache (`maps/road_network_cache.py`) stores by position
