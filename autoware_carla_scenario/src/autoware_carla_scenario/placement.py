@@ -407,9 +407,9 @@ def place_at_vehicle_ahead_gap(
 def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     """The lanelets before *lanelet_id*, nearest first, until *reach_m*
     metres of them: of the routing graph's ``previous`` of each, one that is
-    no left or right turn, then the one that turns least into it, then the
+    not a left or right turn, then the one that turns least into it, then the
     lowest id, as ``stop_line_offset`` walks back (#3398), so the same map
-    always gives the same lane, the one that leads straight in."""
+    always gives the same lane, the lane that leads in."""
     mm = MapManager.get_instance()
     layer = mm.lanelet_map.laneletLayer
     graph = mm.routing_graph

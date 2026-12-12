@@ -255,7 +255,7 @@ def _lane_behind(
 ) -> Optional[ConstLanelet]:
     """Of *candidates*, predecessors of *lanelet*, the lane that leads into it.
 
-    One that is no left or right turn first, then the one whose end turns
+    One that is not a left or right turn first, then the one whose end turns
     least from *lanelet*'s start (as :func:`_straightest`), then the lowest
     id.  The turn tag decides first because every lanelet of a junction ends
     aligned with the road it leads onto: at a junction's exit the straight

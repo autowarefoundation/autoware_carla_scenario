@@ -92,7 +92,7 @@ class StopLineOffsetBinding:
 
     An offset longer than the road before the stop line walks back onto its
     predecessors, through a junction too, along the lane that leads in at
-    each lanelet: a predecessor that is no left or right turn, then the
+    each lanelet: a predecessor that is not a left or right turn, then the
     straightest (#3398); a stop line more than *offset*
     metres past the pick's end walks forward onto the lanelet the spawn is
     on, along the lanelets the stop-line search followed (#2730).  ``through_junction: false`` keeps
@@ -149,8 +149,8 @@ class StopLineOffsetBinding:
 
         When the distance from the spawn lanelet start to the stop line is
         less than the requested offset, we need to place the vehicle on an
-        earlier (predecessor) lanelet: at each lanelet, one that is no left
-        or right turn, then the one that turns least into it, then the lowest
+        earlier (predecessor) lanelet: at each lanelet, one that is not a
+        left or right turn, then the one that turns least into it, then the lowest
         id; without ``through_junction``, the straightest of the non-junction
         ones.
 
@@ -180,8 +180,8 @@ class StopLineOffsetBinding:
         # remains stays positive: the walk ends on a lanelet long enough, or
         # raises at the road's start.
         while True:
-            # The lane that leads straight in: no turn of the junction before
-            # where another predecessor is none, then the straightest (#3398).
+            # A predecessor that is not a turn of the junction before, where
+            # there is one, then the straightest (#3398).
             predecessors = list(routing_graph.previous(current))
             prev = _lane_behind(predecessors, current)
             if prev is None:
