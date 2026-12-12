@@ -718,6 +718,23 @@ beside the new one, and `scenario-gate` and the coverage merge read both.
 (A retry still removes every output its failed attempt left there, but for
 the services' logs.)
 
+A sweep run again into the same directory that now expands to fewer cases
+(or a new sweep into it) has no case in the earlier sweep's job directories
+past its last: after writing its plan, the sweeper removes from each
+numbered job directory (`<sweep>/<n>`) that is no case of this sweep -- the
+cases a `--resume-from` skips are cases of it -- the earlier runs' outputs,
+the case's `case_errored.json`, the services' logs, Hydra's job log and
+`.hydra/` configs, and then the directory, so that `scenario-gate`, the
+coverage merge and the viewer read this sweep's cases alone (#3427). Any
+other file stays, and with it the directory, which the viewer then lists as
+a case without a result. Nothing is removed unless every case of the sweep,
+skipped or run, writes in the job directory named by its own number
+(`<sweep>/<n>`, the default `hydra.sweep.subdir`), nor when the directory of
+a case cannot be told. The earlier jobs are removed as soon as the plan is
+written, before any case runs. Two sweeps sharing one `hydra.sweep.dir` at
+the same time are not supported: each removes the other's jobs beyond its
+own.
+
 A case given up -- it raised, timed out or crashed on every attempt, or was
 refused -- leaves `case_errored.json` in its job directory (its overrides,
 last exit code, attempts and why): it wrote no result, so no gate record, and
