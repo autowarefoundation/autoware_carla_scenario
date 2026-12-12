@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
+from carla_driver_interface.driver import DriveContext, SessionState
 from carla_driver_interface.geometry import Pose
 
 from stl_driver.frenet import shift_route
@@ -81,6 +83,53 @@ def test_the_road_is_asked_in_the_maps_frame():
     np.testing.assert_allclose(road.points[:, 0], 100.0, atol=1e-9)
     np.testing.assert_allclose(road.points[:, 1], 50.0 + _straight_rig()[:, 0], atol=1e-9)
     np.testing.assert_allclose(road.headings, math.pi / 2)
+
+
+class _Unreadable:
+    """A map that cannot say where the road is (an xodr-only map set, say)."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        self.asked += 1
+        raise ValueError("no Lanelet2 map")
+
+
+def _offsets(policy, uuid: str, offset: float, road) -> np.ndarray:
+    """What the policy drives for ``offset`` this step of session ``uuid``, on ``road``."""
+    ctx = DriveContext(
+        session=SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}),
+        time_now_us=0,
+        time_query_us=0,
+        renderer_data=None,
+        map=road,
+    )
+    return policy._offsets_on_road(
+        _straight_rig(), Pose.identity(), offset, ctx, policy._memory(uuid)
+    )
+
+
+def test_an_unreadable_map_is_forgotten_with_its_session(caplog):
+    # One policy serves every session of a run: a map that could not say where
+    # the road is must not switch clamping off for the sessions after it.
+    policy = shared_policy()
+    limits = policy.config.limits
+    edge = 1.75 - limits.ego_width_m / 2.0 - limits.road_edge_margin_m
+    unreadable = _Unreadable()
+    try:
+        with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+            for _ in range(3):
+                np.testing.assert_allclose(_offsets(policy, "unreadable", 3.5, unreadable), 3.5)
+        # Reported once, and not asked again, for the rest of that session.
+        assert unreadable.asked == 1
+        assert len([r for r in caplog.records if "cannot say" in r.getMessage()]) == 1
+        # The next session's map can say: the offset is clamped again.
+        road = _Road(left=1.75, right=1.75)
+        np.testing.assert_allclose(_offsets(policy, "readable", 3.5, road), edge)
+    finally:
+        for uuid in ("unreadable", "readable"):
+            policy.on_session_close(SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}))
 
 
 def test_a_route_shifts_by_an_offset_per_waypoint():
