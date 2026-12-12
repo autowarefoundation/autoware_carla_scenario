@@ -64,8 +64,9 @@ __all__ = ["ReplayTrafficAction", "forget_replay_roles"]
 #: count for every replay of a run, so two in a scenario never share a name;
 #: started again when a run starts (:func:`forget_replay_roles`), so a run's
 #: names -- and the WOSAC object ids taken from them -- do not depend on the
-#: runs before it in the process (#3331).  A road user's number is taken the
-#: first time it is tried, in the recording's order, and kept: a spawn refused
+#: runs before it in the process (#3331).  A road user's number is taken at
+#: its first spawn attempt in a playthrough, in the recording's order, and
+#: kept for that playthrough (a repeat takes new ones): a spawn refused
 #: and retried on a later tick tries the same name again, so a refusal in one
 #: rollout and not another names each road user alike (#3422).
 _ROLE_PREFIX = "replay"
@@ -207,7 +208,6 @@ class ReplayTrafficAction(BaseAction):
         self._offsets = None
         self._elapsed = 0.0
         self._replayed = {}
-        self._roles = {}
         self._spawns = []
         self._despawns = []
         self._start_run()
@@ -222,6 +222,8 @@ class ReplayTrafficAction(BaseAction):
     def _start_run(self) -> None:
         self._started_at = self._elapsed
         self._finished = False
+        # A playthrough, the first or a repeat, names its road users afresh.
+        self._roles = {}
 
     @property
     def finished(self) -> bool:
@@ -303,7 +305,6 @@ class ReplayTrafficAction(BaseAction):
         self._chosen = {}
         self._offsets = None
         self._elapsed = 0.0
-        self._roles = {}
         self._spawns = []
         self._despawns = []
         self._start_run()
@@ -370,7 +371,7 @@ class ReplayTrafficAction(BaseAction):
         blueprint = self._blueprint(world, track.kind)
         if blueprint is None:
             return None
-        # The track's name, taken the first time it is tried and kept, so
+        # The track's name, taken at its first spawn attempt and kept, so
         # a refused spawn retried later is named as if it had gone in at once
         # (#3331, #3422).
         role = self._roles.get(track.track_id)

@@ -611,17 +611,19 @@ def test_until_ends_the_replay_early(
 def test_a_repeating_replay_plays_the_recording_again(
     dataset: Path, map_offsets: tuple[float, float, float]
 ) -> None:
+    forget_replay_roles()
     world = _World()
     action = ReplayTrafficAction(dataset, once=False)
     _run(action, world, 10)  # the recording is 0.4 s; its end is a run's
     assert action.state is ActionState.END_TRANSITION
     assert world.alive == {}
-    assert len(action.take_spawns()) == 1
-    # Back in standby, the next trigger starts the recording over.
+    assert [role for role, _ in action.take_spawns()] == ["replay1"]
+    # Back in standby, the next trigger starts the recording over, naming
+    # its road user afresh.
     _run(action, world, 2, start=10 * _TICK)
     assert not action.finished
     assert len(world.alive) == 1
-    assert len(action.take_spawns()) == 1
+    assert [role for role, _ in action.take_spawns()] == ["replay2"]
 
 
 def test_start_time_skips_into_the_recording(
