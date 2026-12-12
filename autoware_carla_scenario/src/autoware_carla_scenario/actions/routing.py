@@ -931,6 +931,12 @@ class RoutingAction(TrajectoryRun):
             start = self._initial_distance_offset
             if path.closed and path.length > 1e-6:
                 start %= path.length
+                if start >= path.length - 1e-6:
+                    start = 0.0  # a whole lap on: the first vertex again
+            # Where the entity is first looked for (_observe_run): the window
+            # round it is 30 m, so from 0 a run that starts further on would
+            # be found short of where it is, and its first vertices late.
+            self._here = start
             marks: list[PaceMark] = []
             for index, vertex in enumerate(self._trajectory.vertices):
                 if path.vertex_distance(index) < start - 1e-6:

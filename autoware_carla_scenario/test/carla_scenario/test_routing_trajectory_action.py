@@ -541,6 +541,8 @@ class TestArrivalsFromTheStartPoint:
         arrivals = _arrivals(action)
         assert [a[0] for a in arrivals][:2] == [2, 3]
         assert arrivals[0] == (2, 0.0, 0.0, "time")
+        for _, target, _, _ in arrivals:
+            assert target >= 0.0
 
     def test_a_gated_timeline_skips_the_vertices_before_its_start(
         self, entity: _Entity
@@ -590,6 +592,46 @@ class TestArrivalsFromTheStartPoint:
         # not logged as reached when the run started.
         _run(action, entity.actor, 9.0)
         assert [a[0] for a in _arrivals(action)] == [2, 3]
+
+    def test_a_whole_lap_of_offset_on_a_closed_path_starts_at_its_first_vertex(
+        self, entity: _Entity
+    ) -> None:
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route(
+            "npc1", square, None, initial_distance_offset=40.0 - 5e-7, speed=10.0
+        )
+        _run(action, entity.actor, 4.5)
+        assert [a[0] for a in _arrivals(action)] == [0, 1, 2, 3]
+
+    @pytest.mark.parametrize(
+        "mode", [RoutingMode.POSITION, RoutingMode.FOLLOW], ids=lambda m: m.value
+    )
+    @pytest.mark.parametrize("offset", [150.0, 200.0])
+    def test_a_far_offset_finds_the_entity_where_it_starts(
+        self, entity: _Entity, mode: RoutingMode, offset: float
+    ) -> None:
+        """Further on than the 30 m the entity is first looked for round:
+        the vertex at (or next after) the offset is not logged late."""
+        entity.actor.x = offset
+        action = _route(
+            "npc1",
+            _line(length=400.0, duration=40.0, count=81),
+            TrajectoryTiming(),
+            mode=mode,
+            initial_distance_offset=offset,
+        )
+        _run(action, entity.actor, 0.1, driven=mode is RoutingMode.FOLLOW)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (int(offset / 5.0), 0.0, 0.0, "time")
 
     def test_a_condition_at_a_closed_path_s_start_is_logged_when_it_held(
         self, entity: _Entity
