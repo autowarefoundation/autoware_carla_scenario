@@ -552,6 +552,12 @@ policy's clock started, so a camera or LiDAR with nothing newer sends nothing on
 the first step, as one that has rendered nothing yet does (#2477). `null` (the
 default) runs the policy alone, from the first tick.
 
+The policy's clock reads 0 on the frame its session started (the tick the stack
+turned ready, or the scenario's start without a bridge) and follows the world's
+frames from there, ticks it was not told of included: the runner's brake-release
+ticks before the first scenario tick count, so without a bridge or warm-up the
+policy's time reads the runner's elapsed time plus those ticks (0.1 s) (#3414).
+
 From Python the same is `CarlaDriverEntity(config, bridge=..., bridge_config=...,
 launcher=...)`; a `launcher` starts and stops the stack per scenario, as it does for
 Autoware.
