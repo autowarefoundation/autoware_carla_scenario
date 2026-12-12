@@ -275,6 +275,12 @@ ordinary steps rather than only at the true end of a journey.
 ```
 Stay within 1.2 m of the route centreline.
 
+The route is the one the runtime asked for, shifted by any lateral offset it
+asked for too. With the map, that shift is first kept on the road
+(`stl_driver.road`), so the corridor never reaches past the road edge more
+than this 1.2 m does. The offset itself is a request, not a rule: there is no
+road-edge term for the search to trade against the others.
+
 Two details are deliberate.  The window starts half a second in, not at zero:
 the plan begins at the *measured* lateral offset, so over the full horizon the
 worst value is whatever the vehicle inherited and no choice of parameters can

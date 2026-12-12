@@ -83,6 +83,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="speed to aim for when nothing else binds, m/s (above zero)",
     )
+    serve.add_argument(
+        "--map-dir",
+        default=None,
+        help=(
+            "this machine's copy of the runtime's driver.map_dir: with it, a lateral "
+            "offset the runtime asks for stays on the road"
+        ),
+    )
     serve.set_defaults(handler=_serve)
 
     demo = subparsers.add_parser(
@@ -110,6 +118,8 @@ def _serve(args: argparse.Namespace) -> int:
     from stl_driver.policy import EgoPolicy
 
     policy = EgoPolicy(cruise_speed_mps=args.cruise_speed)
+    if args.map_dir is not None:
+        policy.map_dir = args.map_dir
     logging.info("compiling the search before serving")
     policy.warm_up()
     logging.info(

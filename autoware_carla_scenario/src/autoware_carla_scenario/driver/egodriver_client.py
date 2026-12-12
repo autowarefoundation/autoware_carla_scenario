@@ -531,6 +531,7 @@ def _open_channel(config: DriverClientConfig) -> tuple[grpc.Channel, str]:
             grpc.insecure_channel(config.address, options=channel_options()),
             config.address,
         )
+    _lend_map_dir(_policy(config.policy), config.map_dir)
     if config.transport == "direct":
         return _in_process_channel(config.policy), f"policy {config.policy!r} (direct)"
     if config.transport == "unix":
@@ -548,6 +549,34 @@ def _policy(spec: str) -> BaseDriver:
     between sessions, so a model is loaded once, not per scenario.
     """
     return load_policy(spec)
+
+
+#: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).
+_LENT_MAP_DIRS: dict[int, str] = {}
+
+
+def _lend_map_dir(policy: BaseDriver, map_dir: Optional[str]) -> None:
+    """Give a policy the run serves the run's ``driver.map_dir``, unless it names its own.
+
+    It runs in this process, so the run's directory is its own copy: with it the
+    policy gets the map set opened as ``ctx.map``, as a policy served elsewhere
+    does by setting ``map_dir`` itself. A ``map_dir`` the policy set is kept; one
+    this run lent is replaced by the next run's.
+    """
+    if map_dir is None:
+        return
+    own = policy.map_dir
+    if own is not None and _LENT_MAP_DIRS.get(id(policy)) != own:
+        if own != map_dir:
+            logger.info(
+                "policy %s reads its own map_dir %s, not driver.map_dir %s",
+                policy.name,
+                own,
+                map_dir,
+            )
+        return
+    policy.map_dir = map_dir
+    _LENT_MAP_DIRS[id(policy)] = map_dir
 
 
 @functools.lru_cache(maxsize=None)

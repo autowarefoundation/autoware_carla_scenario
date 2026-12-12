@@ -44,6 +44,7 @@ from stl_driver.perception import (
     read_traffic_light,
     velocity_limit_mps,
 )
+from stl_driver.road import offsets_on_road
 from stl_driver.rollout import RolloutInputs, plan_xy
 from stl_driver.rules import build_rules
 from stl_driver.ruleset import RuleSet, validate_rules
@@ -139,6 +140,8 @@ class EgoPolicy(BaseDriver):
         # only for reads and writes, never across the search.
         self._rollouts: OrderedDict[str, _RolloutMemory] = OrderedDict()
         self._rollouts_lock = threading.Lock()
+        #: Set once the map has failed to say where the road is.
+        self._road_unreadable = False
 
     # -- session hooks -----------------------------------------------------
 
@@ -258,8 +261,11 @@ class EgoPolicy(BaseDriver):
         # under, and a distance off the route to drive (the route shifted).
         velocity_limit = velocity_limit_mps(ctx.renderer_data)
         offset = lateral_offset_m(ctx.renderer_data)
+        offset_here = offset
         if offset != 0.0:
-            route = shift_route(route, offset)
+            offsets = self._offsets_on_road(route, anchor, offset, ctx)
+            offset_here = float(offsets[0])
+            route = shift_route(route, offsets)
 
         try:
             frame = self._locate_ego(route, velocity_limit)
@@ -285,6 +291,9 @@ class EgoPolicy(BaseDriver):
         solution = self.optimizer.solve(inputs, warm_start=warm_start)
 
         scalars = self._debug_scalars(solution, inputs, speed_mps)
+        if offset != 0.0:
+            scalars["lateral_offset_asked_m"] = offset
+            scalars["lateral_offset_on_road_m"] = offset_here
 
         if solution.needs_fallback:
             # Deliberately not the optimizer's best plan: it violates a rule
@@ -320,6 +329,36 @@ class EgoPolicy(BaseDriver):
         )
 
     # -- plumbing ----------------------------------------------------------
+
+    def _offsets_on_road(
+        self, route: np.ndarray, anchor: Pose, offset: float, ctx: DriveContext
+    ) -> np.ndarray:
+        """The lateral offset at each route waypoint, kept on the road the map shows.
+
+        Without a map (``map_dir`` unset, or no map from the runtime) the
+        offset is driven as asked; a map that cannot say (not Lanelet2) is
+        reported once and treated the same.
+        """
+        asked = np.full(len(route), offset)
+        if ctx.map is None or self._road_unreadable:
+            return asked
+        limits = self.config.limits
+        try:
+            return offsets_on_road(
+                route,
+                anchor,
+                offset,
+                ctx.map,
+                half_width_m=limits.ego_width_m / 2.0,
+                margin_m=limits.road_edge_margin_m,
+            )
+        except ValueError:
+            self._road_unreadable = True
+            logger.warning(
+                "the map cannot say where the road is; lateral offsets are driven as asked",
+                exc_info=True,
+            )
+            return asked
 
     def _plausible_acceleration(
         self,

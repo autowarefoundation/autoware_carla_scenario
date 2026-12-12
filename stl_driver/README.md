@@ -202,6 +202,19 @@ commands: a `set_speed` card is its velocity limit, which it drives to, and a
 speed needs more than 80 m of road ahead (four seconds at 20 m/s) wants a
 longer `driver.route_horizon_m`.
 
+The shift stays on the road when the policy has the map, as Autoware's side
+shift stays in its drivable area. Give the run a `driver.map_dir` (and, for a
+map of your own, `driver.lanelet2_path`). The policy then cuts the offset back,
+waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
+inside the road. The road here is every lanelet a vehicle drives on, whichever
+way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
+onto the oncoming lane is driven as asked. A drift towards a road edge, a
+bicycle lane or a walkway stops short of it. `debug_scalars` carries
+`lateral_offset_asked_m` and `lateral_offset_on_road_m`. Without a map, the
+offset is driven as asked. A policy loaded into the run's own process gets the
+run's `driver.map_dir` unless it names its own. `stl-driver serve --map-dir`
+gives one served elsewhere its copy.
+
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
 so add it to the framework's environment and name it as the driver policy.

@@ -154,6 +154,12 @@ class Limits:
     standstill_gap_m: float = 2.5
     #: Half-width of the corridor `lane_keeping` allows.
     lane_half_width_m: float = 1.2
+    #: How far inside the road's edge the vehicle's side keeps when the runtime
+    #: asks for a lateral offset and the map says where the edge is
+    #: (`stl_driver.road`). The Euro NCAP road-edge limit is 0.1 m *past* it;
+    #: this keeps a car 2.1 m wide on the right side of that with room for
+    #: how closely it follows the route.
+    road_edge_margin_m: float = 0.15
 
     # -- comfort -----------------------------------------------------------
     #: What `comfort` asserts. These bounds belong to the *specification*: they
