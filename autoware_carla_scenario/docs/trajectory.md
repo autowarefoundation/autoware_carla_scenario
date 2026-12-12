@@ -294,7 +294,11 @@ every tick, sets the driver's speed to meet them (`TrafficManager`
     predicted does. Place waypoints that wait for the ego out of its path.
 
 **An Autoware ego** takes no speed: it is given the route only, and the action
-warns once that its waypoints' times and conditions cannot be met.
+warns once that its waypoints' times and conditions cannot be met. Its run
+still ends as below (**When it ends**): one with `stop_at_goal`, or a route
+written out, is watched until the ego is within 1 m of the end of the path
+planned through its waypoints -- with no speed and no `finish_at`, as the
+stack stops at its goal itself -- or its actor is gone.
 
 **Arrivals.** In every mode, each waypoint with a time or a condition is
 logged when reached -- when it was due (its time; the moment its condition
