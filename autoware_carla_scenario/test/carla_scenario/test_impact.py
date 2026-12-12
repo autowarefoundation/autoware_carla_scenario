@@ -13,9 +13,12 @@ from typing import Any, Optional
 import pytest
 
 from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario.constants import FIXED_DELTA_SECONDS
 from autoware_carla_scenario.impact import (
     CONTACT_DEPTH_M,
+    CONTACT_WINDOW_SLACK_S,
     MAX_POSE_SPAN_S,
+    contact_window_s,
     first_contact,
     measure_impact,
     moving_velocity,
@@ -269,6 +272,29 @@ class TestSweep:
         # Abreast, and side by side at one speed.
         assert sweep_to_contact(_EGO, (10.0, 0.0), _box(10.0, 3.0), (0.0, 0.0)) is None
         assert sweep_to_contact(_EGO, (10.0, 0.0), _box(0.0, 3.0), (10.0, 0.0)) is None
+
+
+class TestContactWindow:
+    def test_the_window_is_the_span_to_the_impact_frame(self) -> None:
+        assert contact_window_s(0.1) == pytest.approx(0.1 + CONTACT_WINDOW_SLACK_S)
+
+    @pytest.mark.parametrize("span", [None, 0.0, -0.05])
+    def test_an_unknown_span_is_one_tick(self, span: Optional[float]) -> None:
+        assert contact_window_s(span) == pytest.approx(
+            FIXED_DELTA_SECONDS + CONTACT_WINDOW_SLACK_S
+        )
+
+    def test_a_touch_further_on_than_the_window_is_not_found(self) -> None:
+        # Behind on the left, 0.3 m apart across, drifting in at 0.1 m/s: the
+        # boxes would meet only 3 s on.
+        other = _box(-3.0, -2.3)
+        far = first_contact(_EGO, 0.0, (0.0, 0.0), other, (2.0, 0.1))
+        assert far is not None and far.contact_time_s == pytest.approx(3.0)
+        within = contact_window_s(0.05)
+        assert (
+            first_contact(_EGO, 0.0, (0.0, 0.0), other, (2.0, 0.1), latest_s=within)
+            is None
+        )
 
 
 class TestFirstContact:
@@ -615,6 +641,47 @@ def test_an_impact_with_no_frame_before_is_measured_as_seen() -> None:
     values = _replay([world])
     assert values[IMPACT_SPEED_KMH] == pytest.approx([21.6])
     assert values[IMPACT_LOCATION_PCT] == pytest.approx([25.0])
+
+
+def test_a_road_user_that_swerved_in_is_located_where_it_hit() -> None:
+    # The ego standing; a car behind it on its left, 0.3 m apart across and
+    # drifting in at 0.1 m/s as it passes at 2 m/s, swerves into its rear
+    # left quarter by the next frame.  Its old straight line meets the ego
+    # only 3 s on, at the front: not the impact (#3436).  The speeds are
+    # still the frame before's, the location the impact frame's.
+    car = _Actor(2, "vehicle.npc", (0.0, 0.0))
+    values = _replay(
+        _ticks(
+            [(0.0, 0.0), (0.0, 0.0)],
+            car,
+            [((-3.0, -2.3), (2.0, 0.1)), ((-2.9, -1.95), (2.0, 0.1))],
+        ),
+        dt=0.05,
+    )
+    seen = measure_impact(_EGO, 0.0, (0.0, 0.0), _box(-2.9, -1.95), (2.0, 0.1))
+    assert seen.face == "rear"
+    assert values[IMPACT_FACE] == [None, IMPACT_FACE_REAR]
+    assert values[IMPACT_LOCATION_PCT] == [None, pytest.approx(seen.location_pct)]
+    assert values[RELATIVE_IMPACT_SPEED_KMH][1] == pytest.approx(-7.2)
+
+
+def test_a_contact_within_the_frame_is_still_swept_to() -> None:
+    # 36 km/h into a standing car at half overlap, 0.3 m short of it in the
+    # frame before: first touch 0.03 s on, within the 0.05 s to the impact
+    # frame, where CARLA has thrown the car on to the right (10 % as seen).
+    car = _Actor(2, "vehicle.npc", (0.0, 0.0))
+    x = 2.3 + 0.3 + 2.3
+    values = _replay(
+        _ticks(
+            [(0.0, 10.0), (0.5, 6.0)],
+            car,
+            [((x, 1.0), (0.0, 0.0)), ((x + 0.05, 1.6), (5.0, 1.0))],
+        ),
+        dt=0.05,
+    )
+    assert values[IMPACT_FACE] == [None, IMPACT_FACE_FRONT]
+    assert values[IMPACT_SPEED_KMH][1] == pytest.approx(36.0)
+    assert values[IMPACT_LOCATION_PCT][1] == pytest.approx(25.0)
 
 
 def _closing(

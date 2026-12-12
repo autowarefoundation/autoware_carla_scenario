@@ -234,8 +234,8 @@ momentum, and a car run into at 20 km/h reads 7.5 km/h there, the target
 pushed on at 9 km/h. Euro NCAP's measurements are those of the instant the
 two first touch, so the impact is measured from the frame *before* it: that
 frame's speeds, and its boxes moved on along their velocities to the
-instant they first touch (`autoware_carla_scenario.impact`,
-`first_contact`). What it measures holds from the impact to the end of the
+instant they first touch, no later than the impact frame
+(`autoware_carla_scenario.impact`, `first_contact`, `contact_window_s`). What it measures holds from the impact to the end of the
 run. Like the weaving, they
 read the run so far, which only the replay of the recorded frames gathers:
 `read_metric` reads nothing of them off a live world.
@@ -285,8 +285,10 @@ the middle of the overlap, not Euro NCAP's reference point of a car target
 a pedestrian, and a car square ahead at Euro NCAP's 0 % (its rear centre on
 the ego's right edge) reads 22.5 % here, 1.8 m wide on a 2 m ego.
 
-When the motion of the frame before does not bring the boxes together (a
-road user that turned or sped up into the ego), the speeds are still that
+When the motion of the frame before does not bring the boxes together by
+the impact frame (a road user that turned or sped up into the ego: the
+straight line it was on may only meet the ego seconds later, somewhere
+else), the speeds are still that
 frame's and the location the impact frame's; an impact in the first frame
 recorded, or with a road user not in the frame before (just spawned), is
 measured in the impact frame as it is.
@@ -365,7 +367,7 @@ magnitude of the ego's velocity less the other's, below), `impact_face` (`front`
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
-meet along their motion at all: the contact is then that tick's, the point
+meet along their motion by the tick the contact is reported in: the contact is then that tick's, the point
 of the ego's outline nearest the other box when they are apart. The
 sensor is attached, and a tick kept, just before the runner releases the
 vehicles' brakes, so a contact in the three ticks before the first check

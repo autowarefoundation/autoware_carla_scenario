@@ -60,16 +60,19 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
+from .constants import FIXED_DELTA_SECONDS
 from .utils.polygon import Box, Point, box_centre, boxes_meet, segment_meets_box
 
 __all__ = [
     "CONTACT_DEPTH_M",
+    "CONTACT_WINDOW_SLACK_S",
     "IMPACT_FACES",
     "ImpactMeasurement",
     "MPS_TO_KMH",
     "MAX_POSE_SPAN_S",
     "POSE_TELEPORT_MPS",
     "first_contact",
+    "contact_window_s",
     "measure_impact",
     "moving_velocity",
     "pose_velocity",
@@ -89,6 +92,12 @@ IMPACT_FACES: tuple[str, ...] = ("front", "rear", "left", "right")
 #: whole of two faces meeting square though one is turned a degree or so to
 #: the other (at 1 degree, the far end of a 2 m face is 3.5 cm behind).
 CONTACT_DEPTH_M = 0.05
+
+#: How far (s) past the interval between the frame before an impact and the
+#: impact's own the first touch swept from the frame before may lie
+#: (:func:`contact_window_s`): the clocks' rounding, not a contact the motion
+#: of the frame before only brings about later.
+CONTACT_WINDOW_SLACK_S = 0.005
 
 #: Faster than this (m/s) between two ticks no road user moves: a move that
 #: fast is a teleport (put where its run starts, brought in from under the
@@ -447,6 +456,25 @@ def sweep_to_contact(
     return (t_enter, t_exit)
 
 
+def contact_window_s(span_s: Optional[float]) -> float:
+    """How far on (s) from the frame before an impact :func:`first_contact`
+    may find the boxes' first touch: *span_s*, the time from that frame to
+    the one the impact is seen in, or one tick
+    (:data:`~autoware_carla_scenario.constants.FIXED_DELTA_SECONDS`) when it
+    is not known, and :data:`CONTACT_WINDOW_SLACK_S` more.
+
+    The boxes met by the impact's frame, so a first touch their motion puts
+    later than that is not the impact's: the motion changed between the two
+    frames (a road user that turned or sped up into the ego), and the impact
+    is measured as the impact's frame has it.
+    """
+    span = FIXED_DELTA_SECONDS
+    if span_s is not None and span_s > 0.0:
+        known: float = span_s
+        span = known
+    return span + CONTACT_WINDOW_SLACK_S
+
+
 def first_contact(
     ego_box: Box,
     ego_yaw_deg: float,
@@ -464,7 +492,9 @@ def first_contact(
     Both boxes are moved on at their velocities, without turning, to the
     instant they first touch (:func:`sweep_to_contact`), which must be
     between *earliest_s* and *latest_s* seconds from the frame: by default
-    from it on.  The speeds are the frame's -- those before the impact,
+    from it on.  A caller measuring an impact seen in a later frame bounds
+    *latest_s* by the time to that frame (:func:`contact_window_s`): a touch
+    further on is not the impact's.  The speeds are the frame's -- those before the impact,
     Euro NCAP's -- and the contact point (the middle of the overlap, as
     :func:`measure_impact` reads it) :data:`CONTACT_DEPTH_M` along their
     relative motion past first touch (half-way through their overlap if they
