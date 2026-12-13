@@ -443,7 +443,10 @@ lanelet of one map only: a Spawn card with no place on it draws a warning,
 and the run brings the entity in at that lanelet (snapped) where the map it
 runs on has it, and refuses it with a warning where it does not.  A Spawn
 card with no place on an entity that is not hidden puts it at its declared
-spawn too (it used to be lifted 500 m from where it stood).
+spawn too (it used to be lifted 500 m from where it stood).  A repeating one
+(`once: false`) does so on its first fire only: its later fires leave the
+entity it brought in where it stands, and bring it back to its declared spawn
+only once it is hidden again (#3491).
 Its *Set Goal* card is triggered on the Spawn card completing (`action_state`
 `completeState`) and routes it from where it stands.  To wait until its place
 is clear, put a `place_clear` condition on the same place (`route_pose` too)
