@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions.base import BaseCondition, refuse_post_run
 from ..conditions.always_true import AlwaysTrueCondition
@@ -161,12 +162,13 @@ class BaseAction(ABC):
         else:
             self._condition = AlwaysTrueCondition()
         self._timing = timing
-        self._once = once
+        # "false" would read as true (#3468).
+        self._once = bool_setting("once", once)
         self._until = until
-        self._reissue = reissue
+        self._reissue = None if reissue is None else bool_setting("reissue", reissue)
         self._done = False
         self._lifecycle = ActionState.STANDBY
-        self._overrides = overrides
+        self._overrides = bool_setting("overrides", overrides)
         # False for an action another drives as a part of its own run (an
         # adversity's path), whose domains that one holds.
         self._claims_control = True

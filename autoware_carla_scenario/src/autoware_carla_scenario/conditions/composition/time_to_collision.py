@@ -8,7 +8,7 @@ from ...coordinate.lane_distance import lane_closing_speed, lane_separation
 from ...coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ...coordinate.transform import to_carla_location
 from ...entity_role import EntityRole
-from ...enum_settings import enum_setting
+from ...enum_settings import bool_setting, enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -124,6 +124,8 @@ class TimeToCollisionCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
+        # "false" would read as true (#3468).
+        edge_to_edge = bool_setting("edge_to_edge", edge_to_edge)
         # A name as text ("LANE") matched no member and measured the entity
         # frame (#3296).
         coordinate_system = enum_setting(

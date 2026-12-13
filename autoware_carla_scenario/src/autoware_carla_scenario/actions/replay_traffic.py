@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..authoring.entity_kinds import DEFAULT_MODELS
 from ..conditions.base import BaseCondition, ScenarioResult
+from ..enum_settings import bool_setting
 from ..conditions.or_condition import OrCondition
 from ..coordinate.transform import map_xy_to_carla
 from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
@@ -169,6 +170,8 @@ class ReplayTrafficAction(BaseAction):
         once: bool = True,
         until: Optional[BaseCondition] = None,
     ) -> None:
+        # "false" would read as true (#3468).
+        include_pedestrians = bool_setting("include_pedestrians", include_pedestrians)
         for key, value in (("start_time_s", start_time_s), ("max_gap_s", max_gap_s)):
             if (
                 isinstance(value, bool)

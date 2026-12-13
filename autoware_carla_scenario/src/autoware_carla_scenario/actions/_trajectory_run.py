@@ -15,6 +15,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Callable, Optional, Union, cast
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.base import ScenarioResult
@@ -354,6 +355,10 @@ class TrajectoryRun(BaseAction):
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
     ) -> None:
+        # "false" would read as true (#3468).
+        hidden_outside_trajectory = bool_setting(
+            "hidden_outside_trajectory", hidden_outside_trajectory
+        )
         if hidden_outside_trajectory and (
             time_reference is None
             or following_mode is not TrajectoryFollowingMode.POSITION
@@ -421,8 +426,8 @@ class TrajectoryRun(BaseAction):
         self._given_offset = self._initial_distance_offset
         self._control_config = control_config
         self._hidden_outside = hidden_outside_trajectory
-        self._stop_at_end = stop_at_end
-        self._stop_for_walkers = bool(stop_for_walkers)
+        self._stop_at_end = bool_setting("stop_at_end", stop_at_end)
+        self._stop_for_walkers = bool_setting("stop_for_walkers", stop_for_walkers)
         self._given_speed = None if speed is None else float(speed)
         self._given_initial = None if initial_speed is None else float(initial_speed)
         self._acceleration = None if acceleration is None else float(acceleration)

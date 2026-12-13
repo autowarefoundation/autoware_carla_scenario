@@ -35,6 +35,7 @@ import math
 import random
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.always_true import NeverCondition
@@ -253,6 +254,8 @@ class LaneletRegion:
         name: str = "Background traffic region",
         warn_if_empty: bool = True,
     ) -> None:
+        # "false" would read as true (#3468).
+        warn_if_empty = bool_setting("warn_if_empty", warn_if_empty)
         parsed = parse_constraints(constraints)
         if not parsed:
             raise ValueError("a lanelet region needs at least one constraint")
