@@ -846,7 +846,12 @@ per concrete scenario. These are the same cases, in the same order, that the
 sweeper runs. Of `scenario`'s flags, `--multirun` (`-m`) is taken and ignored,
 as the listing is a `--multirun` batch's cases either way; any other
 (`--resume-from`, `--cfg`, ...) is refused with
-`Error: scenario-expand does not take <flag>` and exit 2:
+`Error: scenario-expand does not take <flag>` and exit 2. A Hydra sweep
+override (`seed=1,2`, `'seed=range(0,8)'`) is refused too, with
+`Error: scenario-expand does not expand Hydra sweep overrides (...)` and exit 2:
+it is no case of the scenario's sweep (Hydra's basic sweeper runs the scenario
+as configured once per value), so list each value's cases with its own
+command (`seed=0`, `seed=1`, ...):
 
 ```bash
 uv run scenario-expand scenario=traffic_light_compliance/traffic_light_compliance

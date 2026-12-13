@@ -35,7 +35,11 @@ listing is the cases a ``--multirun`` batch runs, with it or without.  Any
 other argument that starts with ``-`` (``--resume-from``, ``--cfg``, ...) is
 refused with ``Error: scenario-expand does not take <flag>`` and exit 2:
 nothing is run, so there is nothing to resume, and Hydra would read it as an
-override.
+override.  So is a Hydra sweep override (``seed=1,2``, ``'seed=range(0,8)'``),
+with ``Error: scenario-expand does not expand Hydra sweep overrides (...)``
+and exit 2 (#3493): it is no case of the scenario's sweep (Hydra's basic
+sweeper runs the scenario as configured once per value), so list each value's
+cases with its own command (``seed=0``, ``seed=1``, ...).
 
 A scenario a glob picked that does not fit the map it is composed on -- its
 ``scenario.required_map`` names another map, or a lanelet id it names (but
@@ -108,6 +112,18 @@ def _main(argv: list[str] | None) -> int:
     if not scenario:
         print(
             "usage: scenario-expand scenario=<name> [hydra overrides...]",
+            file=sys.stderr,
+        )
+        return 2
+
+    # A Hydra sweep (`seed=1,2`, `'seed=range(0,8)'`) is no case of the
+    # scenario's sweep: compose would refuse it, asking for the --multirun
+    # just taken off (#3493).
+    swept = _hydra_sweep_overrides(overrides)
+    if swept:
+        print(
+            "Error: scenario-expand does not expand Hydra sweep overrides "
+            f"({', '.join(swept)}): list each value's cases with its own command",
             file=sys.stderr,
         )
         return 2
@@ -196,6 +212,26 @@ def _main(argv: list[str] | None) -> int:
         json.dump(listing, sys.stdout)
         sys.stdout.write("\n")
     return 0
+
+
+def _hydra_sweep_overrides(overrides: list[str]) -> list[str]:
+    """Those of *overrides* Hydra reads as a sweep of values (``seed=1,2``,
+    ``seed=range(0,8)``, ...).  One that does not parse is not: composing
+    reports it."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    parser = OverridesParser.create()
+    swept: list[str] = []
+    for override in overrides:
+        try:
+            parsed = parser.parse_override(override)
+        except Exception:  # noqa: BLE001 -- reported when it is composed
+            continue
+        if parsed.is_sweep_override():
+            swept.append(override)
+    return swept
 
 
 def _compose_quietly(name: str, overrides: list[str]) -> object:
