@@ -686,17 +686,38 @@ def test_a_reused_mini_carla_without_the_served_map_is_refused(
     assert not manager.reused
 
 
-def test_a_reused_mini_carla_without_a_map_of_the_maps_dir_is_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_reused_mini_carla_without_a_map_of_the_maps_dir_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """The maps dir's maps are offered, not needed: a run of a built-in town
+    keeps working on a mini-carla started without that directory."""
     (tmp_path / "Other.xodr").write_text("<OpenDRIVE/>")
+    (tmp_path / "GridTown.xodr").write_text("<OpenDRIVE/>")
     manager = _reusing(
         monkeypatch,
         _MapsClient,
         backend=BACKEND_MINI_CARLA,
         mini_carla_maps_dir=str(tmp_path),
     )
-    with pytest.raises(RuntimeError, match="Other"):
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "Other" in caplog.text and "mini_carla_maps_dir" in caplog.text
+    assert "GridTown" not in caplog.text
+
+
+def test_a_served_map_is_needed_though_the_maps_dir_has_it_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "NishishinjukuMap.xodr").write_text("<OpenDRIVE/>")
+    manager = _reusing(
+        monkeypatch,
+        _MapsClient,
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir=str(tmp_path),
+    )
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with pytest.raises(RuntimeError, match="NishishinjukuMap"):
         manager.start()
 
 

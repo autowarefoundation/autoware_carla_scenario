@@ -589,8 +589,7 @@ class CarlaServerManager:
                 launched), the launched process exits before it answers,
                 the executable does not exist, or the server does not become
                 reachable within *timeout* seconds, or a reused mini-carla
-                does not offer a map :meth:`serve_map` (or
-                :attr:`mini_carla_maps_dir`) serves (#3497).
+                does not offer a map :meth:`serve_map` serves (#3497).
         """
         process = self._process
         if process is not None and process.poll() is None:
@@ -956,35 +955,40 @@ class CarlaServerManager:
                 ", ".join(self.engine_settings),
             )
 
-    def _served_map_names(self) -> List[str]:
-        """The short names of the maps a mini-carla this manager launches
-        would offer: those :meth:`serve_map` named and those of
-        :attr:`mini_carla_maps_dir` (as :meth:`_mini_carla_maps` links them)."""
-        names: Dict[str, None] = {}
+    def _maps_dir_names(self) -> List[str]:
+        """The short names of the maps :attr:`mini_carla_maps_dir` offers
+        (as :meth:`_mini_carla_maps` links them), less those :meth:`serve_map`
+        named."""
         extra = self.mini_carla_maps_dir
-        if extra is not None:
-            for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
-                names[entry.stem] = None
-        for name in self._maps:
-            names[name] = None
-        return list(names)
+        if extra is None:
+            return []
+        return [
+            entry.stem
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
+            if entry.stem not in self._maps
+        ]
 
     def _check_served_maps(self) -> None:
-        """Raise when a reused mini-carla does not offer a map this manager
-        serves (#3497).
+        """Raise when a reused mini-carla does not offer a map
+        :meth:`serve_map` named (#3497).
 
         The ``.xodr`` maps are served through ``--maps-dir``, which only a
         mini-carla this manager launches is given: a reused one offers its
-        own, and ``load_world`` would fail later with a bare "not found". A
-        server that does not answer the question is reused with a warning.
+        own, and ``load_world`` would fail later with a bare "not found".
+        The maps of :attr:`mini_carla_maps_dir` are offered, not needed (the
+        run may load another one), so one the reused server lacks is only
+        warned about. A server that does not answer the question is reused
+        with a warning.
         """
         if self.backend != BACKEND_MINI_CARLA:
             return
-        served = self._served_map_names()
-        if not served:
+        needed = list(self._maps)
+        offered = self._maps_dir_names()
+        if not needed and not offered:
             return
         where = _host_port(self.host, self.port)
         try:
+            # self.host is unbracketed already, as the other clients take it.
             client = carla.Client(self.host, self.port)
             client.set_timeout(10.0)
             available = {
@@ -997,10 +1001,10 @@ class CarlaServerManager:
                 "the run starts",
                 where,
                 exc,
-                ", ".join(served),
+                ", ".join(needed + offered),
             )
             return
-        missing = [name for name in served if name not in available]
+        missing = [name for name in needed if name not in available]
         if missing:
             raise RuntimeError(
                 f"The mini-carla already running at {where} does not offer the "
@@ -1008,6 +1012,15 @@ class CarlaServerManager:
                 "only by a mini-carla the run starts (--maps-dir), not by one it "
                 "reuses. Stop the running simulator, or choose another "
                 "server.port for the run to start its own."
+            )
+        lacking = [name for name in offered if name not in available]
+        if lacking:
+            logger.warning(
+                "Reusing the mini-carla at %s: it does not offer %s of "
+                "server.mini_carla_maps_dir, which only a mini-carla the run "
+                "starts is given",
+                where,
+                ", ".join(lacking),
             )
 
     def _check_client_matches(self) -> None:
