@@ -32,6 +32,7 @@ from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.conditions import ActionStateCondition
 from autoware_carla_scenario.declarative import _NotBuiltAction
 from autoware_carla_scenario.editor.app import create_app
+from autoware_carla_scenario.editor.service import EditorService
 
 #: A CCCscp-like document: the obstruction car is spawned in the Standard
 #: Range only (``obstructed == 1``); the GVT crosses in every case.
@@ -175,6 +176,93 @@ def test_a_disabled_action_stands_as_one_that_never_started() -> None:
     assert waits_for_completion.check(None, 1.0) is None  # type: ignore[arg-type]
     result = waits_in_standby.check(None, 1.0)  # type: ignore[arg-type]
     assert result is not None and result.passed
+
+
+# -- an environment action names no entity (#3473) ------------------------------
+
+
+def _with_weather(**changes: Any) -> ScenarioDocument:
+    """CCCSCP plus a weather card whose ignored ``actor`` names the obstruction
+    car, as hand-written or exported YAML may (the editor clears it)."""
+    document = _document(**changes)
+    document.actions.append(
+        ActionNode(id="weather", type="environment", actor="obstruction_1")
+    )
+    return document
+
+
+@pytest.mark.parametrize("obstructed", [0, 1])
+def test_an_environment_action_is_built_whatever_entity_it_names(
+    obstructed: int,
+) -> None:
+    compiled = compile_document(_with_weather(), params={"obstructed": obstructed})
+    assert "weather" in [a.node.id for a in compiled.actions]
+    assert "weather" not in compiled.disabled_actions
+    assert compiled.disabled_entities == (() if obstructed else ("obstruction_1",))
+
+
+def test_an_environment_action_is_built_beside_a_literally_disabled_entity() -> None:
+    document = _with_weather(parameters=[], sweep=None)
+    document.entities[2].enabled = False
+    compiled = compile_document(document)
+    assert [a.node.id for a in compiled.actions] == ["gvt_enters", "weather"]
+    assert compiled.disabled_actions == ("obstruction_1_parked",)
+    # It is the world's: logged on the world, not on the entity it names.
+    weather = next(a for a in compiled.actions if a.node.id == "weather")
+    assert weather.actor_role is None
+    assert compiled.actions[0].actor_role == "npc1"
+
+
+@pytest.mark.parametrize("obstructed", [0, 1])
+def test_is_enabled_does_not_grey_an_environment_action_with_its_actor(
+    obstructed: int,
+) -> None:
+    document = _with_weather()
+    params = {"obstructed": obstructed}
+    weather = document.action("weather")
+    parked = document.action("obstruction_1_parked")
+    assert weather is not None and parked is not None
+    assert document.is_enabled(weather, params)
+    assert document.is_enabled(parked, params) is bool(obstructed)
+
+
+def test_the_validator_warns_of_an_actor_on_an_environment_action() -> None:
+    report = validate_document(_with_weather())
+    assert report.ok, report.errors
+    warning = next(w for w in report.warnings if w.path == "actions[2].actor")
+    assert "'obstruction_1' is ignored" in warning.message
+    assert "does not follow that entity's `enabled`" in warning.message
+    assert warning.object_id == "weather"
+
+
+def test_an_environment_action_is_not_switched_off_with_the_entity_it_names() -> None:
+    # Its trigger watches the obstruction car: since the card is built in
+    # every case, the condition sees no such actor where the car is disabled,
+    # which is warned of as for any other card.
+    document = _with_weather()
+    document.actions[2].trigger = ConditionNode(
+        type="collision", params={"target": "obstruction_1"}
+    )
+    document.actions[0].trigger = _waits_on("weather")
+    warnings = validate_document(document).warnings
+    assert any(
+        w.path == "actions[2].trigger" and "sees no such actor" in w.message
+        for w in warnings
+    )
+    assert not [w for w in warnings if w.path == "actions[0].trigger"]
+
+
+def test_deleting_the_named_entity_keeps_the_environment_action(
+    tmp_path: Path,
+) -> None:
+    document = _with_weather()
+    EditorService(DraftStore(tmp_path / "drafts")).delete_entity(
+        document, "obstruction_1"
+    )
+    assert [a.id for a in document.actions] == ["gvt_enters", "weather"]
+    weather = document.action("weather")
+    assert weather is not None and weather.actor is None
+    assert document.lane_members(None) == [weather]
 
 
 # -- the validator -------------------------------------------------------------
