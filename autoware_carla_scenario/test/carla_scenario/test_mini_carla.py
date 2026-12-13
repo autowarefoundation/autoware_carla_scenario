@@ -937,6 +937,35 @@ def test_a_world_changed_between_the_reads_is_read_again(
     assert "carla-ref" not in caplog.text
 
 
+def test_a_spectator_changed_between_the_reads_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The world's id is the client's cached episode, which can lag the
+    server's: a server already on a new episode names a new spectator while
+    the id and the snapshot still say the old one."""
+
+    class _Lagging(_LayoutClient):
+        spectators = 0
+
+        def get_snapshot(self) -> _Snapshot:
+            # The old episode's snapshot, without the first spectator.
+            return _Snapshot(21, [2], episode=self.id)
+
+        def get_spectator(self) -> _Spectator:
+            _Lagging.spectators += 1
+            spectator = _Spectator()
+            spectator.id = 1 if _Lagging.spectators == 1 else 2
+            return spectator
+
+    manager = _reusing_layout(monkeypatch, _Lagging, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "carla-ref" not in caplog.text
+    # Read before the snapshot, then again after it, then for the retry.
+    assert _Lagging.spectators == 3
+
+
 def test_a_world_that_keeps_changing_is_reused_with_a_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

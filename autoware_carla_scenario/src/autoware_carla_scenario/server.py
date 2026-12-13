@@ -1047,8 +1047,10 @@ class CarlaServerManager:
         holds; one that does not is refused.
 
         Another client's ``load_world`` between the reads replaces the
-        spectator, so a miss counts only when the world (its episode id)
-        stayed the same through them; otherwise the check is tried again,
+        spectator, so a miss counts only when the world (its episode id, as
+        the client and the snapshot know it) and the spectator (as the
+        server names it) stayed the same through them; otherwise the check
+        is tried again,
         :attr:`SNAPSHOT_ATTEMPTS` times in all. A server whose world keeps
         changing, that sends no snapshot within :attr:`SNAPSHOT_WAIT_S`, or
         that does not answer cannot tell, and is reused with a warning.
@@ -1087,8 +1089,14 @@ class CarlaServerManager:
                     )
                     return
                 # The episode the snapshot header names reads right in
-                # either layout.
-                if snapshot.id == episode and client.get_world().id == episode:
+                # either layout. The world's id is the client's cached
+                # episode, which can lag the server's: the spectator, which
+                # the server names, must not have changed either.
+                if (
+                    snapshot.id == episode
+                    and client.get_world().id == episode
+                    and world.get_spectator().id == spectator.id
+                ):
                     break
             else:
                 logger.warning(
