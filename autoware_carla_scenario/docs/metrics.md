@@ -234,10 +234,10 @@ momentum, and a car run into at 20 km/h reads 7.5 km/h there, the target
 pushed on at 9 km/h. Euro NCAP's measurements are those of the instant the
 two first touch, so the impact is measured from the frame *before* it: that
 frame's speeds, and its boxes moved on along their velocities to the
-instant they first touch (`autoware_carla_scenario.impact`,
-`first_contact`). What it measures holds from the impact to the end of the
-run. Like the weaving, they
-read the run so far, which only the replay of the recorded frames gathers:
+instant they first touch, no later than the impact frame
+(`autoware_carla_scenario.impact`, `first_contact`, `contact_window_s`).
+What it measures holds from the impact to the end of the run. Like the
+weaving, they read the run so far, which only the replay of the recorded frames gathers:
 `read_metric` reads nothing of them off a live world.
 
 - `impact_speed_kmh` -- *Vimpact*: the ego's speed on the ground at the
@@ -285,8 +285,10 @@ the middle of the overlap, not Euro NCAP's reference point of a car target
 a pedestrian, and a car square ahead at Euro NCAP's 0 % (its rear centre on
 the ego's right edge) reads 22.5 % here, 1.8 m wide on a 2 m ego.
 
-When the motion of the frame before does not bring the boxes together (a
-road user that turned or sped up into the ego), the speeds are still that
+When the motion of the frame before does not bring the boxes together by
+the impact frame (a road user that turned or sped up into the ego: the
+straight line it was on may only meet the ego seconds later, somewhere
+else), the speeds are still that
 frame's and the location the impact frame's; an impact in the first frame
 recorded, or with a road user not in the frame before (just spawned), is
 measured in the impact frame as it is.
@@ -365,8 +367,10 @@ magnitude of the ego's velocity less the other's, below), `impact_face` (`front`
 across the width and along the length, both ways). The sensor reports the
 vehicles' meshes, not their boxes, so the boxes may already meet in the tick
 before (they are then swept back to first touch, as far as a tick) or not
-meet along their motion at all: the contact is then that tick's, the point
-of the ego's outline nearest the other box when they are apart. The
+meet along their motion by the tick the contact is reported in: the
+contact is then measured in the tick kept before the reported one, as it
+is, the point of the ego's outline nearest the other box when they are
+apart. The
 sensor is attached, and a tick kept, just before the runner releases the
 vehicles' brakes, so a contact in the three ticks before the first check
 (the two brake-release ticks at 20 Hz and the first loop tick) is heard. That
@@ -496,18 +500,22 @@ still loaded -- a route that cannot be placed (a lanelet the map does not
 have) fails the run with `MetricEvaluationError`:
 
 - `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
-  in), at least two. Not timed.
+  in), at least two and not all one point. Not timed.
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
 
+A `MapRoute` that is no route -- one point, points all at one place, a speed,
+start or offset that is not a number (`True` is not 1) -- is refused when it
+is built, at setup, not once the run is over.
+
 The scenario editor's Metric card takes its route in the same two ways
 (`Route`: None, Vertices or Lanelets, then `Route vertices`, or `Route
 lanelets` with `Route speed`, `Route start` and `Route lateral offset`), and
 its validator refuses what the runtime would: a route metric without a route,
-a route on another metric, `progress_rel` or `dist_to_gt_location` without a
+route vertices that are all one point, a route on another metric, `progress_rel` or `dist_to_gt_location` without a
 timed route (lanelets with a speed), and route metrics on two cards whose
 routes differ.
 
@@ -977,14 +985,22 @@ composes: `PersistentCondition`, `NotCondition`, `AndCondition`,
 `OrCondition` and `StickyCondition` refuse one (`max_ng_seconds` is how long
 it must hold), and so does `register_pass_condition`. A run that passed or
 failed later than the metric did fails on the metric: the earliest wins, its
-failure records the condition, when and what it found. On the tick the run
-ended, the run's own outcome stands, as it does for the live conditions,
-which check pass before fail: a metric NG on the tick a pass condition held
-(the ego reached its goal as its box first touched another car) leaves the
-run passed, and one on the tick a live fail condition held leaves that its
-failure, the metric among the other conditions that held
-(`also_triggered`, in the order they were registered). With the default
-`max_ng_seconds=0` its message says when it went NG
+failure records the condition, when and what it found. On the tick a pass
+or fail condition ended the run -- a timeout among them, the runner's
+default timeout being a fail condition -- the run's own outcome stands, as
+it does for the live conditions, which check pass before fail: a metric NG
+on the tick a pass condition held (the ego reached its goal as its box first
+touched another car) leaves the run passed, and one on the tick a live fail
+condition held leaves that its failure, the metric among the other
+conditions that held (`also_triggered`, in the order they were registered).
+When no condition ended the run -- the scenario's `is_done()` did, or the
+ego asked to stop -- every live fail condition was checked on its last tick
+and none held, so a metric NG on that tick fails the run, as a live fail
+condition holding then would have (#3440): an `is_done()` run does not
+pass, and a terminated one reports the metric's failure (its condition,
+category and message), not the driver's, so the ego's termination reason
+is not kept in the failure. With the default `max_ng_seconds=0` its message
+says when it went NG
 (`collision_any greater than or equal 1.000 NG at 3.00s (worst 1.000)`);
 with NG time allowed, how much there was
 (`... for 0.40s in total (more than 0.30s; first at 2.10s, worst ...)`).

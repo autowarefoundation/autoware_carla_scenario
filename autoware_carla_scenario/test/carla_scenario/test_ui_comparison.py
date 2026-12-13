@@ -168,6 +168,22 @@ def test_a_metric_delta_is_between_the_sessions_means() -> None:
     assert matched.significant("min_gap_m")
 
 
+def test_a_metric_delta_just_over_the_threshold_is_significant() -> None:
+    """Significance is judged on the true delta, not the one rounded for
+    display: 1.0 -> 1.0505 is 0.0505, over 0.05, though it shows as 0.05
+    (#3358)."""
+    runs: list[list[comparison.ComparedCase]] = [
+        [_case(0, "a", True, metrics={"min_gap_m": 1.0})],
+        [
+            _case(1, "a", True, metrics={"min_gap_m": 1.050}),
+            _case(2, "a", True, metrics={"min_gap_m": 1.051}),
+        ],
+    ]
+    matched = comparison.MatchedCase("a", runs)
+    assert matched.delta("min_gap_m") == 0.05
+    assert matched.significant("min_gap_m")
+
+
 def test_a_match_no_session_ran_has_no_first() -> None:
     with pytest.raises(StopIteration):
         comparison.MatchedCase("a", [[], []]).first
@@ -436,3 +452,24 @@ def test_hydra_s_own_overrides_with_a_plus_are_no_part_of_the_key(
     leading ``+`` as without one, as the positional ones are."""
     assert comparison.override_key("pkg/x", ["a=1", hydra]) == "pkg/x|a=1"
     assert comparison.override_key("pkg/x", [hydra]) is None
+
+
+def test_a_route_case_s_position_among_the_matches_is_no_part_of_the_key() -> None:
+    """#3492: ``scenario.route.index`` and ``scenario.route.case_count`` say
+    where a route case stands among the matches, which another match changes;
+    the match itself (its lanelets, ``start_s``, ...) stays in the key."""
+
+    def route(index: int, count: int, start_s: float) -> list[str]:
+        return [
+            f"scenario.route.index={index}",
+            f"+scenario.route.case_count={count}",
+            "scenario.route.lanelet_ids=[10,11]",
+            f"scenario.route.start_s={start_s}",
+        ]
+
+    key = comparison.override_key("pkg/x", route(0, 2, 0.0))
+    assert key == (
+        "pkg/x|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=0.0"
+    )
+    assert comparison.override_key("pkg/x", route(1, 3, 0.0)) == key
+    assert comparison.override_key("pkg/x", route(0, 2, 5.0)) != key

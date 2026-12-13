@@ -50,13 +50,12 @@ through it, your own policy included.
 
 Without CARLA (no GPU, no download): `server=mini_carla` runs the scenario on
 [mini-carla](https://pypi.org/project/mini-carla/), the rendering-free traffic
-simulator released with typesafe_carla, on the map's OpenDRIVE
+simulator released with typesafe_carla, on the map's OpenDRIVE. The
+`uv add autoware-carla-scenario` above installs it with the framework
 ([`docs/mini_carla.md`](autoware_carla_scenario/docs/mini_carla.md)):
 
 ```bash
-uv add "autoware-carla-scenario[mini-carla]"
-uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla \
-  ego.vehicle_type=vehicle.lincoln.mkz scenario.npc_vehicle_type=vehicle.lincoln.mkz
+uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla
 ```
 
 ### Working on this repository
@@ -85,7 +84,7 @@ Run a scenario against the bundled nishishinjuku map. Its OpenDRIVE file,
 `data/nishishinjuku_carla.xodr`, is committed next to the Lanelet2 one; it was
 generated with the `convert` CLI of
 [autoware_lanelet2_to_opendrive](https://github.com/autowarefoundation/autoware_lanelet2_to_opendrive)
-v2.63.8 (`map=nishishinjuku target=carla`), which this repository does not
+v2.63.9 (`map=nishishinjuku target=carla`), which this repository does not
 install:
 
 ```bash

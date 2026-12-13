@@ -254,10 +254,11 @@ def derived_seed(seed: int, stream: int, label: Optional[str] = None) -> int:
     Raises:
         ValueError: If *seed* or *stream* is out of its range.
     """
+    # shown(): str() refuses an int of more than 4300 digits (#3279).
     if not 0 <= seed <= MAX_SEED:
-        raise ValueError(f"seed must be 0 to {MAX_SEED}, not {seed}")
+        raise ValueError(f"seed must be 0 to {MAX_SEED}, not {shown(seed)}")
     if not 0 <= stream < _STREAM_IDS:
-        raise ValueError(f"stream must be 0 to {_STREAM_IDS - 1}, not {stream}")
+        raise ValueError(f"stream must be 0 to {_STREAM_IDS - 1}, not {shown(stream)}")
     index = stream * (MAX_SEED + 1) + seed
     if label is None:
         return _DERIVED_BASE + index

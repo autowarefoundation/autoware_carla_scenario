@@ -1336,3 +1336,45 @@ def test_a_trajectory_time_is_no_bool() -> None:
 
     with pytest.raises(ValueError, match="not a bool"):
         TrajectoryTimeCondition(True)  # type: ignore[arg-type]
+
+
+class TestRefusedSettings:
+    """A bool, a fractional index and a truthy non-bool ``closed`` (#3308)."""
+
+    @staticmethod
+    def _line() -> Trajectory:
+        return Trajectory(
+            "t",
+            [
+                TrajectoryVertex(MapPose(0.0, 0.0)),
+                TrajectoryVertex(MapPose(1.0, 0.0)),
+                TrajectoryVertex(MapPose(2.0, 0.0)),
+            ],
+        )
+
+    @pytest.mark.parametrize("index", [True, False, 1.9, 1.0, "1"])
+    def test_a_gate_index_that_is_no_integer_is_refused(self, index: object) -> None:
+        """``int(index)`` gated vertex 1 for ``True`` and for ``1.9``."""
+        with pytest.raises(ValueError, match="vertex index must be an integer"):
+            self._line().gated({index: AlwaysTrueCondition()})  # type: ignore[dict-item]
+
+    def test_a_numpy_integer_index_is_accepted(self) -> None:
+        np = pytest.importorskip("numpy")
+        gate = AlwaysTrueCondition()
+        gated = self._line().gated({np.int64(1): gate, -1: gate})
+        assert gated.vertices[1].advance is gate
+        assert gated.vertices[2].advance is gate
+        assert gated.vertices[0].advance is None
+
+    @pytest.mark.parametrize("closed", ["no", 1, 0, None])
+    def test_closed_must_be_a_bool(self, closed: object) -> None:
+        """``closed="no"`` is truthy, and was taken as a closed trajectory."""
+        with pytest.raises(ValueError, match="closed must be True or False"):
+            Trajectory(
+                "t",
+                [
+                    TrajectoryVertex(MapPose(0.0, 0.0)),
+                    TrajectoryVertex(MapPose(1.0, 0.0)),
+                ],
+                closed=closed,  # type: ignore[arg-type]
+            )

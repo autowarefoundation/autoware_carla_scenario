@@ -8,8 +8,11 @@ advertises the entry point::
     [project.entry-points."autoware_carla_scenario.traffic_backends"]
     my_simulator = "my_package:register_traffic"
 
-and ``traffic.backend=my_simulator`` then selects it exactly as a built-in name
-does.
+and ``traffic.backend=my_simulator`` then selects it as it selects a built-in
+backend's name -- with the ``traffic.options`` it takes: the default
+``traffic`` group's are the TrafficManager's (``port``), so drop those
+(``'~traffic.options.port'``) and add its own (``+traffic.options.x=...``),
+or ship a ``traffic`` config group that sets both, as ``traffic=sumo`` does.
 
 The module is deliberately free of heavy imports: the built-in backends are
 registered through factories that import their own module lazily, so naming a

@@ -301,7 +301,15 @@ ros2:
       topic: /planning/scenario_planning/trajectory
       priority: 0
       stale_s: 0.3
-  control: {}     # trajectory-follower gains, as driver.control
+  # The trajectory follower's gains: the same block as driver.control
+  # (ControlConfig), each at its default; conf/ros2/default.yaml lists all
+  # of them, so any one can be overridden as ros2.control.<key>=...
+  control:
+    lookahead_gain_s: 0.6
+    wheelbase_m: 2.8
+    max_steer_angle_deg: null   # null: the server's full lock
+    longitudinal_controller: pid
+    # ...
 ```
 
 The settings are checked as the config is read -- by `check_run_config`, before a

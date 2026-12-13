@@ -70,7 +70,7 @@ from typing import Optional
 
 from ..route.geometry import MapFeatures
 from ..trajectory.relative_lane import _centreline, _heading_at, _point_at, _turn
-from .checks import check_non_negative, check_positive
+from .checks import check_non_negative, check_number, check_positive
 from .command import AdversarialCommand, _crossing_speed, _times, drift_path
 from .geometry import PredictedState
 from .idm import (
@@ -243,7 +243,7 @@ class TriggerThresholds:
         # Any finite mean: a negative one (the draw is clamped at 0) is a
         # pedestrian that never waits.
         mean, deviation = self.stop_crossing_wait
-        if not math.isfinite(mean):
+        if not math.isfinite(check_number("stop_crossing_wait[0]", mean)):
             raise ValueError(f"stop_crossing_wait[0] must be finite, not {mean}")
         check_non_negative("stop_crossing_wait[1]", deviation)
 

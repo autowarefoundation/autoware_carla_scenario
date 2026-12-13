@@ -335,6 +335,8 @@ class _Kept:
     refreshed: bool
     approach: Optional[FinalApproach]
     leading_out: bool
+    at_goal: bool
+    goal_reached: bool
     lane_changes: List[tuple["carla.Location", bool]]
 
     def __init__(self, actor: "carla.Actor") -> None:
@@ -368,6 +370,12 @@ class _Kept:
         #: The approach drives it out of the junction it started in, to be
         #: handed back to the TrafficManager at its end.
         self.leading_out = False
+        #: The approach stops it at its route's goal (:meth:`finish_at`).
+        self.at_goal = False
+        #: Its route is over at that goal (:meth:`end_route`), so asking it
+        #: to drive again (a speed above 0, a lane change) puts it back on
+        #: autopilot (#3463).
+        self.goal_reached = False
         #: Where its path crosses to the lane beside, and whether to the
         #: right, in order (:func:`_lane_change_marks`): it is told to change
         #: lanes there, as its own lane changes are off.
@@ -377,7 +385,7 @@ class _Kept:
 class _Draws:
     """One vehicle's own draws, as last drawn (:meth:`TrafficManagerBackend._draw_for`):
     what a background vehicle that leaves CARLA and comes back
-    (``traffic.backend=hybrid``) is given again, rather than draw anew and
+    (``traffic=hybrid``) is given again, rather than draw anew and
     shift every later vehicle's draws (#2823)."""
 
     #: The actor id it was first drawn under: where it stands among the
@@ -1120,6 +1128,16 @@ class TrafficManagerBackend(TrafficBackend):
             del self._unticked[handle]
         self._forget_actor(int(actor.id))
 
+    def released_background(self, world: "carla.World") -> set[str]:
+        """The background vehicles taken off autopilot for an adversity
+        (:meth:`release_actor`) and not resumed yet."""
+        del world
+        return {
+            handle
+            for handle, actor in self._background.items()
+            if actor.id in self._released
+        }
+
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Destroy the background vehicle *handle*."""
         if handle not in self._background:
@@ -1178,6 +1196,10 @@ class TrafficManagerBackend(TrafficBackend):
         tm = self._require_tm("change_lane")
         if tm is None:
             return
+        if self._go_on_from_goal(actor, "asked to change lanes"):
+            self._warn_standing(actor)
+        else:
+            self._warn_driven_to_goal(actor, "a lane change")
 
         # Asked again: the new request replaces one still being carried out.
         for pending in self._lane_change_requests:
@@ -1523,9 +1545,10 @@ class TrafficManagerBackend(TrafficBackend):
 
         ``set_desired_speed`` is a target, not a jump: the TrafficManager gets
         the vehicle there under its own acceleration limits.  A rate asked for
-        by the scenario is therefore a walk of *targets*, stepped by the action
-        once per tick from the vehicle's own speed, and this call is one step
-        of it.  The value given here stays in force until it is changed, which
+        by the scenario is therefore a walk of *targets*, which the action
+        moves at the rate on its own clock from the vehicle's speed when it
+        began (held within a band of the vehicle's speed), and this call is
+        one step of it.  The value given here stays in force until it is changed, which
         is why the action reissues only when it has a rate to walk.
         """
         actor = _require_actor(entity, "set_desired_speed")
@@ -1535,6 +1558,9 @@ class TrafficManagerBackend(TrafficBackend):
         if tm is None:
             return
 
+        if speed_kmh > 0.0:
+            # Stopped at its route's goal, and asked to drive on (#3463).
+            self._go_on_from_goal(actor, "given a speed")
         self._give_speed(tm, actor, speed_kmh)
         logger.debug(
             "%s: desired speed set to %.1f km/h", _entity_name(entity), speed_kmh
@@ -1614,9 +1640,14 @@ class TrafficManagerBackend(TrafficBackend):
             )
             return
 
+        found = self._kept.get(int(actor.id))
+        stood_at_goal = found is not None and found.at_goal and found.goal_reached
         tm.set_path(_vehicle(actor), path)
         self._remember_path(actor, path)
         self._drive_on(actor)
+        if stood_at_goal:
+            # Dropped its stop approach (_remember_path), back on autopilot.
+            self._warn_standing(actor)
         logger.info(
             "%s: set a %s turn route (%d points)",
             _entity_name(entity),
@@ -1700,6 +1731,12 @@ class TrafficManagerBackend(TrafficBackend):
         if actor is None:
             return
         vehicle: "carla.Actor" = actor
+        found = self._kept.get(int(vehicle.id))
+        if found is not None:
+            kept: _Kept = found
+            if kept.at_goal:
+                # Its route is over: it stands at its goal until told to go.
+                kept.goal_reached = True
         self._unlock_lanes(vehicle, _entity_name(entity), True)
 
     def _unlock_lanes(self, vehicle: "carla.Actor", name: str, route: bool) -> None:
@@ -1829,6 +1866,8 @@ class TrafficManagerBackend(TrafficBackend):
         actor.set_autopilot(False, self.port)
         kept.held = True
         kept.leading_out = False
+        kept.at_goal = True
+        kept.goal_reached = False
         approach = FinalApproach(actor, actor.get_location(), list(points), stop=True)
         kept.approach = approach
         logger.info(
@@ -2339,6 +2378,8 @@ class TrafficManagerBackend(TrafficBackend):
         TrafficManager, with the rest of its path."""
         kept.approach = None
         kept.leading_out = False
+        kept.at_goal = False
+        kept.goal_reached = False
         kept.held = False
         kept.check_due = -1.0
         self._autopilot(kept.actor)
@@ -2366,6 +2407,8 @@ class TrafficManagerBackend(TrafficBackend):
         kept.near_route_end = False
         kept.checked_lookahead = -1.0
         kept.approach = None
+        kept.at_goal = False
+        kept.goal_reached = False
         kept.lane_changes = _lane_change_marks(path)
 
     def _drive_on(self, actor: "carla.Actor") -> None:
@@ -2380,6 +2423,60 @@ class TrafficManagerBackend(TrafficBackend):
         logger.info(
             "%s: given a new route, back on autopilot from where it was held",
             _actor_name(actor),
+        )
+
+    def _go_on_from_goal(self, actor: "carla.Actor", why: str) -> bool:
+        """Put *actor*, stopped and held at its route's goal
+        (:meth:`finish_at`) once its route is over, back on autopilot from
+        where it stands: it was asked to drive again (#3463).  Its stop
+        approach, which would brake it for the rest of the run, is dropped.
+        ``False`` (nothing done) for a vehicle not held so."""
+        found = self._kept.get(int(actor.id))
+        if found is None:
+            return False
+        kept: _Kept = found
+        if not kept.at_goal or not kept.goal_reached:
+            return False
+        kept.approach = None
+        kept.at_goal = False
+        kept.goal_reached = False
+        kept.held = False
+        kept.check_due = -1.0
+        self._autopilot(actor)
+        logger.info(
+            "%s: stopped at its goal and %s, back on autopilot from there",
+            _actor_name(actor),
+            why,
+        )
+        return True
+
+    def _warn_standing(self, actor: "carla.Actor") -> None:
+        """Warn that *actor*, driven on from its goal (:meth:`_go_on_from_goal`)
+        without a speed, still has the 0 km/h its stop there asked for."""
+        if self._exact_kmh.get(int(actor.id), -1.0) == 0.0:
+            logger.warning(
+                "%s: its desired speed is still the 0 km/h it stopped at its "
+                "goal with; it stands until it is given a speed",
+                _actor_name(actor),
+            )
+
+    def _warn_driven_to_goal(self, actor: "carla.Actor", what: str) -> None:
+        """Warn that *what* asked of *actor* is not carried out: it is
+        driven to its route's goal off autopilot, to stop there
+        (:meth:`finish_at`), and the TrafficManager, which carries it out,
+        drives it again only once the route is over."""
+        found = self._kept.get(int(actor.id))
+        if found is None:
+            return
+        kept: _Kept = found
+        if not kept.at_goal or kept.approach is None:
+            return
+        logger.warning(
+            "%s: %s was asked for while it is driven to its route's goal, off "
+            "autopilot, to stop there; the TrafficManager, which would make "
+            "it, does not drive it until the route is over",
+            _actor_name(actor),
+            what,
         )
 
     def _change_lanes_on_path(self, kept: _Kept) -> None:

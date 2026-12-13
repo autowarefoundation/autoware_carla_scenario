@@ -33,14 +33,18 @@ from stl_driver.frenet import (
     build_route_table,
     distance_behind_start,
     project_to_frenet,
+    shift_route,
 )
 from stl_driver.optimizer import PlanSolution, RobustnessOptimizer
 from stl_driver.perception import (
     TrafficLight,
     forecast_actors,
+    lateral_offset_m,
     pad_actor_discs,
     read_traffic_light,
+    velocity_limit_mps,
 )
+from stl_driver.road import offsets_on_road
 from stl_driver.rollout import RolloutInputs, plan_xy
 from stl_driver.rules import build_rules
 from stl_driver.ruleset import RuleSet, validate_rules
@@ -77,6 +81,10 @@ class _RolloutMemory:
     #: Last step's reading of the light, so a stop margin that had to give way
     #: stays given way for the same line (`read_traffic_light`).
     light: TrafficLight | None = None
+    #: Set once this session's map has failed to say where the road is, so it
+    #: is reported once and not asked again (`EgoPolicy._offsets_on_road`).
+    #: Per session, not per policy: the next session's map may well say.
+    road_unreadable: bool = False
 
 
 class EgoPolicy(BaseDriver):
@@ -251,8 +259,18 @@ class EgoPolicy(BaseDriver):
                 },
             )
 
+        # What the runtime asks of the ego besides its route: a speed to keep
+        # under, and a distance off the route to drive (the route shifted).
+        velocity_limit = velocity_limit_mps(ctx.renderer_data)
+        offset = lateral_offset_m(ctx.renderer_data)
+        offset_here = offset
+        if offset != 0.0:
+            offsets = self._offsets_on_road(route, anchor, offset, ctx, memory)
+            offset_here = float(offsets[0])
+            route = shift_route(route, offsets)
+
         try:
-            frame = self._locate_ego(route)
+            frame = self._locate_ego(route, velocity_limit)
             inputs = self._build_inputs(
                 route_in_rig=route,
                 anchor=anchor,
@@ -275,6 +293,9 @@ class EgoPolicy(BaseDriver):
         solution = self.optimizer.solve(inputs, warm_start=warm_start)
 
         scalars = self._debug_scalars(solution, inputs, speed_mps)
+        if offset != 0.0:
+            scalars["lateral_offset_asked_m"] = offset
+            scalars["lateral_offset_on_road_m"] = offset_here
 
         if solution.needs_fallback:
             # Deliberately not the optimizer's best plan: it violates a rule
@@ -310,6 +331,50 @@ class EgoPolicy(BaseDriver):
         )
 
     # -- plumbing ----------------------------------------------------------
+
+    def _offsets_on_road(
+        self,
+        route: np.ndarray,
+        anchor: Pose,
+        offset: float,
+        ctx: DriveContext,
+        memory: _RolloutMemory,
+    ) -> np.ndarray:
+        """The lateral offset at each route waypoint, kept on the road the map shows.
+
+        Without a map (``map_dir`` unset, or no map from the runtime) the
+        offset is driven as asked; a map that cannot say (not Lanelet2) is
+        reported once per session and treated the same for the rest of it
+        (`_RolloutMemory.road_unreadable`). A later session asks its own map
+        afresh.
+        """
+        asked = np.full(len(route), offset)
+        if ctx.map is None:
+            return asked
+        with self._rollouts_lock:
+            if memory.road_unreadable:
+                return asked
+        limits = self.config.limits
+        try:
+            return offsets_on_road(
+                route,
+                anchor,
+                offset,
+                ctx.map,
+                half_width_m=limits.ego_width_m / 2.0,
+                margin_m=limits.road_edge_margin_m,
+            )
+        except ValueError:
+            # Two steps of one session can both get here; one reports it.
+            with self._rollouts_lock:
+                first = not memory.road_unreadable
+                memory.road_unreadable = True
+            if first:
+                logger.warning(
+                    "the map cannot say where the road is; lateral offsets are driven as asked",
+                    exc_info=True,
+                )
+            return asked
 
     def _plausible_acceleration(
         self,
@@ -398,8 +463,11 @@ class EgoPolicy(BaseDriver):
             return nominal
         return min(elapsed_s, _MAX_ANCHOR_INTERVAL_S)
 
-    def _locate_ego(self, route_in_rig: np.ndarray) -> tuple[RouteTable, float, float]:
-        """The route table and the ego's ``(station, offset)`` on it.
+    def _locate_ego(
+        self, route_in_rig: np.ndarray, velocity_limit: float | None = None
+    ) -> tuple[RouteTable, float, float]:
+        """The route table and the ego's ``(station, offset)`` on it, long
+        enough for the fastest plan under ``velocity_limit`` too.
 
         Raises:
             ValueError: for a degenerate route (`build_route_table`).
@@ -413,7 +481,7 @@ class EgoPolicy(BaseDriver):
         table = build_route_table(
             route_in_rig,
             ds=config.route_table_ds_m,
-            length_m=config.route_table_length_m(),
+            length_m=config.route_table_length_m(velocity_limit),
             behind_m=distance_behind_start(route_in_rig, np.zeros(2)),
         )
         station, offset = project_to_frenet(table, np.zeros((1, 2)))
@@ -436,7 +504,10 @@ class EgoPolicy(BaseDriver):
         caller already has it.
         """
         config = self.config
-        table, station0, offset0 = frame if frame is not None else self._locate_ego(route_in_rig)
+        velocity_limit = velocity_limit_mps(renderer_data)
+        table, station0, offset0 = (
+            frame if frame is not None else self._locate_ego(route_in_rig, velocity_limit)
+        )
 
         with self._rollouts_lock:
             previous = memory.light
@@ -451,12 +522,12 @@ class EgoPolicy(BaseDriver):
         )
         with self._rollouts_lock:
             memory.light = light
-        forecast = forecast_actors(renderer_data, anchor, table, station0, config)
+        forecast = forecast_actors(renderer_data, anchor, table, station0, config, velocity_limit)
 
         speed_limit = 0.0
         if renderer_data is not None:
             speed_limit = float(renderer_data.speed_limit_mps)
-        target_speed = config.target_speed_mps(speed_limit)
+        target_speed = config.target_speed_mps(speed_limit, velocity_limit)
 
         ego_offsets, ego_radius = config.ego_footprint()
         device = self.device
@@ -495,7 +566,11 @@ class EgoPolicy(BaseDriver):
                 config.limits.gate_magnitude_m if light.active else -config.limits.gate_magnitude_m
             ),
             speed_limit_mps=scalar(target_speed),
-            progress_target_m=scalar(config.progress_target_m(target_speed, speed_mps)),
+            progress_target_m=scalar(
+                config.progress_target_m(target_speed, speed_mps)
+                if velocity_limit is None
+                else config.paced_progress_target_m(target_speed, speed_mps)
+            ),
         )
 
     def _to_trajectory(

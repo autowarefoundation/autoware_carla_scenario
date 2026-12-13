@@ -90,6 +90,9 @@
       </div>
     </div>
 
+    {# No move buttons in the init cell: the phase has no steps to move along
+       (#3477). #}
+    {% if action.phase != 'init' %}
     <div class="ed-move">
       <button class="ed-move-btn" title="Move earlier" aria-label="Move earlier"
               hx-post="/draft/{{ draft.id }}/action/{{ action.id }}/move"
@@ -102,6 +105,7 @@
         {{ ic.icon('right', 11) }}
       </button>
     </div>
+    {% endif %}
 
     {# No trigger area in the init phase: it runs once and begins immediately,
        so there is no later moment to wait for, and offering the control would

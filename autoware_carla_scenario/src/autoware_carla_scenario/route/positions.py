@@ -35,6 +35,7 @@ from ..trajectory.relative_lane import (
     _heading_at,
     _point_at,
     advance_along_lane,
+    walk_abreast,
 )
 from .frame import RouteFrame
 from .geometry import (
@@ -419,9 +420,14 @@ def _shift(
     steps but walking out as a route search counts lanes beside
     (``lanes_left``/``lanes_right``): each step takes the routing-graph
     neighbour, else the lane :meth:`~.geometry.MapFeatures.beside_by_position`
-    finds beyond the current lane's lanelet abreast of the point, and puts
-    ``s`` where the point projects onto the lanelet of that lane abreast of it.
-    Where the graph relates every lane, this is ``shift_lanes``.
+    finds beyond the current lane's lanelet abreast of the point, walks on
+    along that lane to its lanelet abreast of the point (the neighbour's
+    predecessor or successor where the lanes are cut into lanelets at
+    different places, #3430:
+    :func:`~autoware_carla_scenario.trajectory.relative_lane.walk_abreast`;
+    :meth:`~.geometry.MapFeatures.abreast` for a lane found by position), and
+    puts ``s`` where the point projects onto it. Where the graph relates
+    every lane, this is ``shift_lanes``.
 
     Raises:
         ValueError: If a lane on the way has no lane beside it on that side.
@@ -433,9 +439,12 @@ def _shift(
     for step in range(abs(d_lane)):
         x, y = _point_at(_centreline(lanelet), along)
         found = features.neighbour(lanelet, side)
-        if found is None:
-            # Not MapFeatures.beside(): only the lane found by position is
-            # walked to the lanelet abreast of the point, not the neighbour.
+        if found is not None:
+            # As shift_lanes() steps: on along the neighbour's lane only
+            # where the point projects off its ends, not at a seam.
+            neighbour: ConstLanelet = found
+            found = walk_abreast(frame.graph, neighbour, x, y)[-1]
+        else:
             # (x, y) is on *lanelet*'s centreline, so *lanelet* is the one of
             # its own lane abreast of it.
             found = features.beside_by_position(lanelet, side, x, y)

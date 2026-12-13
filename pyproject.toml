@@ -68,6 +68,9 @@ dev = [
     # supports Python 3.10-3.12, and its sanity checker imports colorama
     # without declaring it.
     "autoware-carla-scenario-t4>=0.1,<0.2",
+    # The dataset's MCAP bag (`t4.mcap`), which its tests read back with them.
+    "mcap>=1.2,<2",
+    "mcap-ros2-support>=0.5,<0.8",
     "t4-devkit>=0.8.0,<0.9; python_version < '3.13'",
     "colorama>=0.4.6; python_version < '3.13'",
     # `uv run ruff` must be the ruff CI runs, the pre-commit hook's: pinned to
@@ -75,9 +78,6 @@ dev = [
     "ruff==0.7.4",
     # ...and the `agent` extra (`scenario-agent`) and its tests.
     "agent-skill-installer>=0.5.0,<0.6",
-    # ...and the `mini-carla` extra (`server.backend=mini_carla`) and its
-    # tests, which run scenarios on it: the same pin as the extra's.
-    "mini-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [tool.ruff]

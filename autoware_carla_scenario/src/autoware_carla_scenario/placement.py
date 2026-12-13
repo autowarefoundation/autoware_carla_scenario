@@ -55,6 +55,7 @@ from .measures import (
     stop_line_lane,
     vehicle_ahead_gap_between,
 )
+from .trajectory.relative_lane import _lane_behind
 
 __all__ = [
     "place_at_stop_line_distance",
@@ -405,8 +406,10 @@ def place_at_vehicle_ahead_gap(
 
 def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     """The lanelets before *lanelet_id*, nearest first, until *reach_m*
-    metres of them: the first of the routing graph's ``previous`` of each,
-    by the lowest id, so the same map always gives the same lane."""
+    metres of them: of the routing graph's ``previous`` of each, one that is
+    not a left or right turn, then the one that turns least into it, then the
+    lowest id, as ``stop_line_offset`` walks back (#3398), so the same map
+    always gives the same lane, the lane that leads in."""
     mm = MapManager.get_instance()
     layer = mm.lanelet_map.laneletLayer
     graph = mm.routing_graph
@@ -414,10 +417,14 @@ def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     current_id = lanelet_id
     walked = 0.0
     while walked < reach_m:
-        before = sorted(int(ll.id) for ll in graph.previous(layer[current_id]))
-        if not before or before[0] in behind or before[0] == lanelet_id:
+        current = layer[current_id]
+        before = _lane_behind(graph.previous(current), current)
+        if before is None:
             break
-        current_id = before[0]
+        before_id = int(before.id)
+        if before_id in behind or before_id == lanelet_id:
+            break
+        current_id = before_id
         behind.append(current_id)
         walked += lanelet_length(current_id)
     return behind

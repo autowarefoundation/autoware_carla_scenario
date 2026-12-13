@@ -61,12 +61,17 @@ For each case the relations are handed to the SMT solver Z3
    which a continuous draw meets with probability 0), the parameters are
    drawn one after another, in key order, each from its distribution
    truncated to the range the relations leave it given the values drawn
-   before it -- every draw still meets the relations, but the values are no
-   longer exactly the conditioned distribution, which a warning says.
+   before it.  A parameter none of whose draws fits takes one of up to
+   :data:`_SEQUENTIAL_MODELS` values the relations allow, found in Z3's
+   models and picked with the draw's rng (a lone value is taken without
+   touching the rng) -- every draw still meets the relations, but the values
+   are no longer exactly the conditioned distribution, which a warning says.
 
 Every step is deterministic: the draws come from the same seeds as the
-distributions' (:func:`~.distributions.fnv1a`), and Z3 is only asked for
-bounds and satisfiability, which do not depend on its search.
+distributions' (:func:`~.distributions.fnv1a`), and Z3 is asked for bounds
+and satisfiability, which do not depend on its search, and, in step 4's
+fallback, for models: which values it collects there depend on Z3's
+enumeration, the same from run to run with a given Z3 version.
 """
 
 from __future__ import annotations
@@ -105,8 +110,13 @@ logger = logging.getLogger(__name__)
 MAX_REJECTIONS = 1000
 
 #: How many times a parameter drawn on its own (step 4) is drawn again before
-#: it takes the value Z3's model gives it.
+#: it takes a value Z3's models give it.
 _SEQUENTIAL_RETRIES = 32
+
+#: How many distinct values Z3's models give a parameter whose draws all
+#: failed (step 4); the case's rng picks one of them, so a key the relations
+#: leave a few values does not take Z3's first model in every case (#3409).
+_SEQUENTIAL_MODELS = 8
 
 #: The types of a relation's values.
 NUM, STR, BOOL = "number", "string", "bool"
@@ -1155,7 +1165,7 @@ class RelationSolver:
                             f"({result}: {solver.reason_unknown()})"
                         )
                     )
-                exact = solver.model().eval(case.env[key], model_completion=True)
+                exact = self._pick_model_value(case, key, solver, rng)
                 found = _as_float(z3, exact)
                 value = low if found is None else found
                 if found is None:
@@ -1173,3 +1183,31 @@ class RelationSolver:
             pinned[key] = exact
             solver.add(case.env[key] == exact)
         return drawn
+
+    @staticmethod
+    def _pick_model_value(
+        case: _Case, key: str, solver: Any, rng: random.Random
+    ) -> Any:
+        """A value of *key* Z3's models give, picked with *rng*: up to
+        ``_SEQUENTIAL_MODELS`` distinct ones, each found value blocked to find
+        the next, so a key the relations leave a few values draws among them
+        rather than always taking the first model (#3409); a single value
+        draws nothing from *rng*.  *solver* is satisfiable and is left as it
+        was."""
+        z3 = _z3()
+        var = case.env[key]
+        values = [solver.model().eval(var, model_completion=True)]
+        solver.push()
+        try:
+            while len(values) < _SEQUENTIAL_MODELS:
+                solver.add(var != values[-1])
+                if solver.check() != z3.sat:
+                    break
+                values.append(solver.model().eval(var, model_completion=True))
+        finally:
+            solver.pop()
+        if len(values) == 1:
+            # No choice: leave the rng as it was, so the keys drawn after it
+            # draw what they drew before (``randrange(1)`` still draws).
+            return values[0]
+        return values[rng.randrange(len(values))]

@@ -1,4 +1,4 @@
-"""SUMO as a traffic backend (``traffic.backend=sumo``).
+"""SUMO as a traffic backend (``traffic=sumo``).
 
 See :mod:`.backend`.  Importing this package does not import SUMO: the
 simulator is loaded when a run is prepared, so a missing ``sumo`` extra is

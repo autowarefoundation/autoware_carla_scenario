@@ -46,5 +46,117 @@ ros2:
   #     topic: /carla/hero/main_cam/image   # CARLA's own name for it
   #     frame_id: main_cam
   cameras: []
-  # Gains for tracking a trajectory (driver.control's, see conf/driver/default.yaml).
-  control: {}
+  # Gains for tracking a trajectory: driver.control's (ControlConfig), with its
+  # defaults, as conf/driver/default.yaml has them.
+  control:
+    lookahead_gain_s: 0.6
+    min_lookahead_m: 4.0
+    max_lookahead_m: 20.0
+    wheelbase_m: 2.8
+    # CARLA 1.0 turns the wheels by about 53 deg * steer, CARLA 0.10 by about
+    # 56 deg * steer**2 (see ControlConfig). null is the server's: the full lock
+    # (in degrees or in radians; set one of the two, both set is refused) and
+    # the exponent.
+    max_steer_angle_deg: null
+    max_steer_angle_rad: null
+    steer_exponent: null
+    max_steer_rate: 4.0
+    # Integral trim on the measured yaw rate; 0 steers open-loop.
+    yaw_rate_ki: 3.0
+    # The clamp on the trim, in degrees or in radians (one of the two); null
+    # is 25 degrees.
+    yaw_rate_trim_limit_deg: null
+    yaw_rate_trim_limit_rad: null
+    # Below this speed the trim is held rather than integrated.
+    yaw_rate_min_speed_mps: 1.0
+    # Longitudinal: a port of Autoware's autoware_pid_longitudinal_controller, with
+    # its parameter names and defaults (autoware_pid_longitudinal_controller.param.yaml;
+    # every one of them can be set here). The plan's speeds are put on it as
+    # autoware_tensorrt_e2e puts them on its own: distance per plan step, then a
+    # forward moving average. time_indexed tracks the plan on its clock instead (the
+    # speed_*, position_*, speed_preview_s and stop_distance_m keys tune it).
+    longitudinal_controller: pid
+    velocity_smoothing_window: 8
+    stopping_threshold: 0.3
+    delay_compensation_time: 0.17
+    # The state transitions (DRIVE, STOPPING, STOPPED, EMERGENCY).
+    enable_smooth_stop: true
+    enable_overshoot_emergency: true
+    enable_keep_stopped_until_steer_convergence: true
+    drive_state_stop_dist: 0.5
+    drive_state_offset_stop_dist: 1.0
+    stopping_state_stop_dist: 0.5
+    stopped_state_entry_duration_time: 0.1
+    stopped_state_entry_vel: 0.01
+    stopped_state_entry_acc: 0.1
+    emergency_state_overshoot_stop_dist: 1.5
+    # DRIVE: the PID on the speed error, or (enable_velocity_lookahead_feedback,
+    # Autoware's default) the gap to the plan's speed a lookahead ahead.
+    kp: 1.0
+    ki: 0.1
+    kd: 0.0
+    max_out: 1.0
+    min_out: -1.0
+    max_p_effort: 1.0
+    min_p_effort: -1.0
+    max_i_effort: 0.3
+    min_i_effort: -0.3
+    max_d_effort: 0.0
+    min_d_effort: 0.0
+    lpf_vel_error_gain: 0.9
+    enable_integration_at_low_speed: false
+    current_vel_threshold_pid_integration: 0.5
+    time_threshold_before_pid_integration: 2.0
+    ff_scale_min: 0.5
+    ff_scale_max: 2.0
+    enable_velocity_lookahead_feedback: true
+    velocity_lookahead_time: 1.0
+    velocity_lookahead_blend_weight: 0.5
+    enable_brake_keeping_before_stop: false
+    brake_keeping_acc: -0.2
+    # STOPPING: the smooth stop.
+    smooth_stop_max_strong_acc: -0.5
+    smooth_stop_min_strong_acc: -0.8
+    smooth_stop_weak_acc: -0.3
+    smooth_stop_weak_stop_acc: -0.8
+    smooth_stop_strong_stop_acc: -3.4
+    smooth_stop_max_fast_vel: 0.5
+    smooth_stop_min_running_vel: 0.01
+    smooth_stop_min_running_acc: 0.01
+    smooth_stop_weak_stop_time: 0.8
+    smooth_stop_weak_stop_dist: -0.3
+    smooth_stop_strong_stop_dist: -0.5
+    # STOPPED and EMERGENCY.
+    stopped_vel: 0.0
+    stopped_acc: -3.4
+    emergency_vel: 0.0
+    emergency_acc: -5.0
+    emergency_jerk: -3.0
+    lpf_acc_error_gain: 0.98
+    acc_feedback_gain: 0.0
+    # The limits on the commanded acceleration, its jerk and its rate.
+    max_acc: 3.0
+    min_acc: -5.0
+    max_jerk: 2.0
+    min_jerk: -5.0
+    max_acc_cmd_diff: 50.0
+    # The plan point nearest the vehicle, and the low-pass on its measured
+    # acceleration.
+    ego_nearest_dist_threshold: 3.0
+    ego_nearest_yaw_threshold: 1.046
+    accel_lowpass_gain: 0.9
+    # time_indexed only.
+    speed_kp: 1.0
+    speed_ki: 0.1
+    integral_limit: 3.0
+    position_gain: 0.5
+    max_position_correction_mps: 6.0
+    speed_preview_s: 1.0
+    stop_distance_m: 0.5
+    # Vehicle interface: the controller's acceleration goes through the ego's powertrain
+    # model (read from its CARLA physics control). A floor on a standing car's throttle
+    # asked to speed up: CARLA 0.10's MKZ stays put below 0.25, a real car creeps.
+    throttle_deadband: 0.3
+    standstill_speed_mps: 0.5
+    # Brake with no plan to track.
+    stop_brake: 0.6

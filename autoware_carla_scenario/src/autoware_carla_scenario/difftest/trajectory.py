@@ -93,17 +93,31 @@ def _state(row: list[Any]) -> ActorState | None:
 
 
 def _lines(path: Path) -> list[dict[str, Any]]:
+    """The log's records, a line at a time.
+
+    The file is split at each newline byte before anything is decoded: the
+    recorder writes U+2028, U+2029 and U+0085 inside strings raw, which
+    ``str.splitlines`` would split a record on, and a killed run's last line
+    can be cut inside a multi-byte character, which must drop that line only
+    (as a cut that leaves it not JSON does), not the whole log.  Lines end
+    with ``\\n`` (or ``\\r\\n``), as the recorder writes them; a lone ``\\r``
+    ends none.
+    """
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, ValueError) as exc:
+        data = path.read_bytes()
+    except OSError as exc:
         raise TrajectoryError(f"{path}: {exc}") from exc
-    lines = text.splitlines()
+    lines = data.split(b"\n")
+    if lines[-1] == b"":
+        # The newline that ends the last line starts no line of its own.
+        lines.pop()
     records: list[dict[str, Any]] = []
-    for number, line in enumerate(lines, 1):
-        if not line.strip():
+    for number, raw in enumerate(lines, 1):
+        if not raw.strip():
             continue
         try:
-            record = json.loads(line)
+            # A UnicodeDecodeError is a ValueError: refused like a JSON error.
+            record = json.loads(raw.decode("utf-8"))
         except ValueError as exc:
             if number == len(lines):
                 # A run killed mid-write: its last line is cut off.

@@ -129,11 +129,12 @@ class VehicleLightsAction(BaseAction):
                 )
             return
         if not is_vehicle(actor):
-            logger.warning(
-                "VehicleLightsAction: entity '%s' is not a vehicle; it has no "
-                "vehicle lights",
-                self._entity_name,
-            )
+            if self._report_unfit():
+                logger.warning(
+                    "VehicleLightsAction: entity '%s' is not a vehicle; it has no "
+                    "vehicle lights",
+                    self._entity_name,
+                )
             return
         set_vehicle_lights(
             actor, self._low_beam, self._high_beam, self._position, self._fog

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...kinematics import (
     AbsoluteVelocity,
     CoordinateFrame,
@@ -86,7 +87,7 @@ class RelativeSpeedCondition(CompositionCondition):
         self._comparison = ScalarComparisonRule(
             field="relative_speed", rule=rule, value=value, tolerance=tolerance
         )
-        self._direction = direction
+        self._direction = enum_setting("direction", SpeedDirection, direction)
         # A walker's velocity, measured from where it stood when last checked.
         self._velocities = WalkerVelocities()
 

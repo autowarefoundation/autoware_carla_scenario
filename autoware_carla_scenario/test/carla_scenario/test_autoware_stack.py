@@ -286,6 +286,33 @@ def test_compose_environment_values_are_the_text_compose_passes(
     }
 
 
+def test_compose_environment_values_with_colons_are_text(tmp_path: Path) -> None:
+    """#3254: read as YAML 1.1, ``1:30`` reached the container as the base-60
+    number ``90``.  Compose (YAML 1.2) has no base 60 and passes the text."""
+    ws = _compose_workspace(
+        tmp_path,
+        """\
+        A: 1:30
+        B: 12:00:00
+        C: -1:30.5
+        D: 190:20:30
+        E: 42
+        F: -7.5
+        """,
+    )
+
+    container = read_devcontainer(ws, "custom", env={})
+
+    assert dict(container.environment) == {
+        "A": "1:30",
+        "B": "12:00:00",
+        "C": "-1:30.5",
+        "D": "190:20:30",
+        "E": "42",
+        "F": "-7.5",
+    }
+
+
 def test_a_compose_file_missing_a_required_variable_is_an_error(
     tmp_path: Path,
 ) -> None:
@@ -1616,8 +1643,9 @@ def test_docker_launcher_waits_for_another_runs_build(
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def _hold_lock(path: Path) -> subprocess.Popen[str]:
-    """A process holding an exclusive flock on *path* (opened read-only)."""
+def _hold_lock(path: Path, hold_s: float = 1.0) -> subprocess.Popen[str]:
+    """A process holding an exclusive flock on *path* (opened read-only) for
+    *hold_s* seconds."""
     holder = subprocess.Popen(
         [
             sys.executable,
@@ -1628,13 +1656,16 @@ def _hold_lock(path: Path) -> subprocess.Popen[str]:
             "print('locked', flush=True)\n"
             "time.sleep(float(sys.argv[2]))\n",
             str(path),
-            "1.0",
+            str(hold_s),
         ],
         stdout=subprocess.PIPE,
         text=True,
     )
     assert holder.stdout is not None
-    assert holder.stdout.readline().strip() == "locked"
+    if holder.stdout.readline().strip() != "locked":
+        holder.kill()
+        holder.wait()
+        pytest.fail("the lock holder did not take the lock")
     return holder
 
 
@@ -1655,11 +1686,12 @@ def test_docker_launcher_takes_no_build_lock_with_nothing_to_make(
     monkeypatch.setenv("FAKE_DOCKER_IMAGES", tag)
     lock = ws / ".autoware_carla_scenario-build.lock"
     lock.touch()
-    holder = _hold_lock(lock)
+    # Held far longer than the call takes: that it returns while the lock is
+    # still held shows it did not wait, however loaded the host (#3267).
+    holder = _hold_lock(lock, hold_s=60.0)
     try:
-        began = time.monotonic()
         launcher.prepare()
-        assert time.monotonic() - began < 0.9
+        assert holder.poll() is None
     finally:
         holder.kill()
         holder.wait()
@@ -2747,6 +2779,54 @@ def test_a_failed_rosdep_install_is_refused(
     assert any(c[0] == "rm" and c[-1].endswith("-deps") for c in calls())
 
 
+def test_a_workspace_path_with_a_colon_is_mounted_by_name(
+    tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3255: ``--volume`` splits on each colon, so Docker refused a
+    workspace under ``run 12:30`` as an invalid mode."""
+    docker, calls = fake_docker
+    ws = _workspace(tmp_path / "run 12:30", built=True, scenario=True)
+    extra = tmp_path / "data:v2"
+    extra.mkdir()
+    _docker_launcher(ws, docker, rosdep=True, mounts={str(extra): "/extra:ro"}).prepare(
+        log_dir=tmp_path / "out"
+    )
+
+    deps = next(c for c in calls() if c[0] == "run" and "apt-get install" in c[-1])
+    assert "--volume" not in deps
+    assert deps[deps.index("--mount") + 1] == (
+        f"type=bind,source={ws},target=/home/aw/autoware"
+    )
+
+
+@pytest.mark.parametrize(
+    ("host", "target", "options"),
+    [
+        ("/ws", "/c", ["--volume", "/ws:/c"]),
+        ("/ws", "/c:ro", ["--volume", "/ws:/c:ro"]),
+        ("/a:b", "/c", ["--mount", "type=bind,source=/a:b,target=/c"]),
+        ("/a:b", "/c:ro", ["--mount", "type=bind,source=/a:b,target=/c,readonly"]),
+        ("/a:b", "/c:rw", ["--mount", "type=bind,source=/a:b,target=/c"]),
+        (
+            '/a:b,"c"',
+            "/c",
+            ["--mount", 'type=bind,"source=/a:b,""c""",target=/c'],
+        ),
+    ],
+)
+def test_a_host_path_with_a_colon_is_a_bind_mount(
+    host: str, target: str, options: list[str]
+) -> None:
+    """#3255: ``--mount`` names its fields, as CSV, so a colon (or a comma)
+    in a path is the path's."""
+    assert docker_module._volume_args(host, target) == options
+
+
+def test_a_volume_option_mount_cannot_say_is_refused_naming_the_path() -> None:
+    with pytest.raises(AutowareStackError, match=r"cannot mount /a:b: .* 'z'"):
+        docker_module._volume_args("/a:b", "/c:z")
+
+
 def test_the_dependency_image_keeps_nothing_of_the_run_that_made_it(
     tmp_path: Path, fake_docker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2914,11 +2994,12 @@ def test_the_dependency_image_is_made_under_a_host_lock_not_the_workspaces(
     ws = _workspace(tmp_path, built=True, scenario=True)
     workspace_lock = ws / ".autoware_carla_scenario-build.lock"
     workspace_lock.touch()
-    holder = _hold_lock(workspace_lock)
+    # Held far longer than the call takes: that it returns while the lock is
+    # still held shows it did not wait, however loaded the host (#3267).
+    holder = _hold_lock(workspace_lock, hold_s=60.0)
     try:
-        began = time.monotonic()
         _docker_launcher(ws, docker).prepare()
-        assert time.monotonic() - began < 0.9
+        assert holder.poll() is None
     finally:
         holder.kill()
         holder.wait()
@@ -3889,7 +3970,16 @@ def test_a_boolean_for_a_number_parameter_is_refused_naming_it(
         bridge_ros_args("h:1", {name: value})
 
 
-@pytest.mark.parametrize("value", ["60", True, float("nan")])
+@pytest.mark.parametrize("name", DOUBLE_PARAMETERS)
+def test_a_double_parameter_past_the_largest_float_is_refused_naming_it(
+    name: str,
+) -> None:
+    """#3256: ``float(10**400)`` raised a bare ``OverflowError``."""
+    with pytest.raises(ValueError, match=rf"^{name} must be finite, got 1000"):
+        bridge_ros_args("h:1", {name: 10**400})
+
+
+@pytest.mark.parametrize("value", ["60", True, float("nan"), 10**400])
 def test_a_seconds_parameter_bridge_ros_args_refuses_reads_as_the_default(
     value: object,
 ) -> None:

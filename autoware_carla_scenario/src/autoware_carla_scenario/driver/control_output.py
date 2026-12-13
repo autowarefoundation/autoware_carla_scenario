@@ -72,14 +72,17 @@ class ControlOutput:
             jerk_mps3=message.jerk_mps3 if message.HasField("jerk_mps3") else None,
         )
 
-    def apply(self, vehicle: carla.Actor) -> None:
+    def apply(self, vehicle: carla.Actor, *, positive_left: bool) -> None:
         """Apply this target, without the ACS trajectory follower or ROS 2."""
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
         vehicle.apply_ackermann_control(
             carla.VehicleAckermannControl(
-                # CARLA steers positive right, the policy positive left.
-                steer=-self.steering_tire_angle_rad,
+                # UE passes the Ackermann angle through (positive right).
+                # mini-carla 0.15.1 negates it in world.rs (positive left).
+                steer=self.steering_tire_angle_rad
+                if positive_left
+                else -self.steering_tire_angle_rad,
                 steer_speed=abs(self.steering_tire_rotation_rate_radps or 0.0),
                 speed=self.velocity_mps,
                 acceleration=abs(self.acceleration_mps2 or 0.0),

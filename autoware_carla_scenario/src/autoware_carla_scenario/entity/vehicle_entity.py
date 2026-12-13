@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..coordinate.snap import GroundProjectionConfig
 
 from ..entity_role import _refuse_ego_role_name
+from ..enum_settings import bool_setting
 from ..number_settings import number_setting
 from ..perception_fault import move_perception_fault
 from ..seed import check_whole_number
@@ -772,8 +773,12 @@ class EmergencyVehicleEntity(VehicleEntity):
         Returns:
             ``True``: an emergency vehicle always takes the state
             (:meth:`BackendDriven.set_emergency`).
+
+        Raises:
+            ValueError: *active* is not ``True`` or ``False``: ``"false"``
+                would put it on a call, as the config refuses (#2761, #3292).
         """
-        self._emergency = active
+        self._emergency = bool_setting("active", active)
         actor = self._vehicle
         if actor is None:
             return True

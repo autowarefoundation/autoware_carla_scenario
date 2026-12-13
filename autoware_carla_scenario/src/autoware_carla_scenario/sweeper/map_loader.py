@@ -67,7 +67,9 @@ def load_lanelet2_map(
 
     Raises:
         FileNotFoundError: If a named file does not exist.
-        ValueError: If a given XODR file lacks a valid ``geoReference``.
+        ValueError: If a given XODR file lacks a valid ``geoReference``, or
+            its map_projector_info.yaml names an invalid ``map_origin``
+            (#3311).
     """
     osm_path = Path(lanelet2_path)
     xodr: Optional[Path] = None

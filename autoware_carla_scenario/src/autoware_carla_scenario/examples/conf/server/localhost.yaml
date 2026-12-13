@@ -3,8 +3,8 @@ server:
   host: localhost
   port: 2000
   # The simulator the run starts when none answers at host:port: carla
-  # (CARLA UE5) or mini_carla (the rendering-free simulator of the mini-carla
-  # extra, which runs the map's OpenDRIVE: map.pack's, map.directory's or
+  # (CARLA UE5) or mini_carla (the rendering-free simulator installed with the
+  # framework, which runs the map's OpenDRIVE: map.pack's, map.directory's or
   # map.xodr_path; docs/mini_carla.md).
   backend: carla
   # With mini_carla: a directory of <Name>.xodr maps it offers besides the

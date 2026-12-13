@@ -631,3 +631,33 @@ def test_a_flyte_task_starts_on_a_slot_of_its_own_not_of_its_pid(
         first_slot({"SLURM_ARRAY_JOB_ID": "120", "SLURM_ARRAY_TASK_ID": "3"}, 1000)
         == 123
     )
+
+
+def test_a_task_run_again_names_a_home_batch_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3274: ``run-task ~/batch`` recorded ``<cwd>/~/batch`` as the batch
+    to run the task again from."""
+    import contextlib  # noqa: PLC0415
+
+    from autoware_carla_scenario.slurm import worker  # noqa: PLC0415
+
+    home = tmp_path / "home"
+    (home / "batch").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(flyte_cli, "is_flyte_batch", lambda layout: True)
+    monkeypatch.setattr(flyte_cli, "_submission", lambda layout, given: 0)
+    monkeypatch.setattr(flyte_cli, "_enter_batch_cwd", lambda layout: None)
+    commands: list[list[str]] = []
+
+    @contextlib.contextmanager
+    def task_process(command: list[str]) -> Any:
+        commands.append(list(command))
+        yield
+
+    monkeypatch.setattr(worker, "task_process", task_process)
+    monkeypatch.setattr(worker, "run_task", lambda manifest, submission, task: 0)
+    assert flyte_cli.main(["run-task", "~/batch", "0"]) == 0
+    (command,) = commands
+    assert command[command.index("run-task") + 1] == str((home / "batch").resolve())

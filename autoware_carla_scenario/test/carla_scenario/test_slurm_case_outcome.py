@@ -807,7 +807,8 @@ def test_the_viewer_s_batch_status(tmp_path: Path, name: str, content: bytes) ->
 @pytest.mark.parametrize(("name", "content"), _CONTENTS, ids=_IDS)
 def test_the_viewer_s_cases(tmp_path: Path, name: str, content: bytes) -> None:
     """ui.cases reads the outcome itself, and its verdict as a batch's
-    other readers do."""
+    other readers do: one without a ``result`` object is no verdict, an
+    error, not pending (#3428)."""
     from autoware_carla_scenario.ui.cases import _slurm_entries
 
     layout = _batch(tmp_path, content)
@@ -815,8 +816,9 @@ def test_the_viewer_s_cases(tmp_path: Path, name: str, content: bytes) -> None:
     entries = _slurm_entries(layout.batch_dir)
     assert entries is not None
     entry: dict[str, Any] = {"scenario": "s#2", "overrides": []}
-    if isinstance(old, dict) and isinstance(old.get("result"), dict):
-        entry.update(old["result"])
+    if isinstance(old, dict):
+        if isinstance(old.get("result"), dict):
+            entry.update(old["result"])
         if old.get("errored"):
             entry["error"] = True
         if _old_verdict(old) is None:

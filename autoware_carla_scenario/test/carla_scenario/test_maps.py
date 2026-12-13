@@ -16,6 +16,7 @@ import logging
 import multiprocessing
 import os
 import re
+import shutil
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -1999,6 +2000,26 @@ class TestResolveMapPaths:
             load_sweep_map({"name": "A", "xodr_path": False}, prefix="sweep: ")
         assert str(refused.value) == "sweep: map.xodr_path must be text, got False"
 
+    def test_a_sweep_says_who_refuses_a_bad_map_origin(self, tmp_path: Path) -> None:
+        """A map_origin that is no coordinate is refused with the prefix and
+        the descriptor's name, as a map that cannot be read is (#3311)."""
+        from autoware_carla_scenario.sweeper.expand import load_sweep_map
+
+        (tmp_path / "lanelet2_map.osm").write_text(_OSM)
+        (tmp_path / "map_projector_info.yaml").write_text(
+            "projector_type: LocalCartesianUTM\n"
+            "map_origin: {latitude: .nan, longitude: 139.7}\n"
+        )
+        with pytest.raises(ValueError) as refused:
+            load_sweep_map(
+                {"lanelet2_path": str(tmp_path / "lanelet2_map.osm")},
+                prefix="sweep: ",
+            )
+        message = str(refused.value)
+        assert message.startswith("sweep: ")
+        assert "map_projector_info.yaml" in message
+        assert "map_origin.latitude" in message
+
 
 def _map_repo(path: Path) -> Path:
     """A repository holding one map at ``map/``, as many single-map repos do."""
@@ -2080,6 +2101,84 @@ class TestResolveDirectory:
         assert resolved.projector_info_path == local_map / "map_projector_info.yaml"
         assert resolved.xodr_path is None
         assert resolved.commit == "" and not resolved.provisioned
+
+    @pytest.mark.parametrize("spelling", ["..", "../", "../../TownL", "../sub/.."])
+    def test_a_directory_named_through_dot_dot_is_named_as_itself(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        spelling: str,
+    ) -> None:
+        """#3273: ``map.directory=..`` named the map ``..``, its derived
+        OpenDRIVE ``...xodr``."""
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory(spelling, cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.lanelet2_path == local_map.resolve() / "lanelet2_map.osm"
+        assert resolved.derived.name.startswith("townl-")
+        assert resolved.derived == resolve_directory(local_map, cache=cache).derived
+
+    def test_a_named_osm_through_dot_dot_keeps_its_own_link(
+        self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only what ``..`` climbs to is resolved: the named map's link to a
+        version beside it does not move the map to that version's directory
+        (#3273)."""
+        versions = local_map / "versions"
+        versions.mkdir()
+        (local_map / "lanelet2_map.osm").rename(versions / "v3.osm")
+        (local_map / "lanelet2_map.osm").symlink_to(Path("versions") / "v3.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        resolved = resolve_directory("../lanelet2_map.osm", cache=cache)
+        assert resolved.name == "TownL"
+        assert resolved.projector_info_path == (
+            local_map.resolve() / "map_projector_info.yaml"
+        )
+
+    def test_a_named_osm_linked_out_through_dot_dot_is_still_refused(
+        self,
+        local_map: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Guards the whole-path resolve() first tried for #3273, which
+        followed the link out and took its directory."""
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "outside.osm").write_text("<osm/>")
+        (local_map / "linked.osm").symlink_to(outside / "outside.osm")
+        inside = local_map / "sub"
+        inside.mkdir()
+        monkeypatch.chdir(inside)
+        with pytest.raises(MapResolutionError, match="is a link out of"):
+            resolve_directory("../linked.osm", cache=cache)
+
+    @pytest.mark.parametrize("spelling", ["loop/x/..", "loop/x/../a.osm"])
+    def test_a_symlink_loop_through_dot_dot_is_a_map_error(
+        self,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        spelling: str,
+    ) -> None:
+        """resolve() raises RuntimeError on a loop before Python 3.13."""
+        (tmp_path / "loop").symlink_to("loop")
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(MapResolutionError, match="does not exist"):
+            resolve_directory(spelling, cache=cache)
+
+    def test_a_typo_before_dot_dot_is_not_climbed_past(
+        self, local_map: Path, cache: GitMapCache
+    ) -> None:
+        """``TownL/nonexist/..`` is what the kernel refuses, not ``TownL``."""
+        with pytest.raises(MapResolutionError, match="does not exist"):
+            resolve_directory(local_map / "nonexist" / "..", cache=cache)
 
     def test_runs_no_git_command(
         self, local_map: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
@@ -3364,6 +3463,68 @@ def test_a_captured_opendrive_takes_a_scratch_name_of_its_own(tmp_path: Path) ->
     assert len(list(tmp_path.iterdir())) == 2
 
 
+def test_a_captured_opendrive_is_the_installations_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3485: once an overwrite_xodr run has installed another map over the
+    town, the world serves that map; the town's capture is the ``.orig``."""
+    from types import SimpleNamespace
+
+    asset = tmp_path / "carla" / "TownA.xodr"
+    asset.parent.mkdir()
+    asset.write_text("<OpenDRIVE>carla</OpenDRIVE>")
+    monkeypatch.setenv(map_asset_env_var("TownA"), str(asset))
+    custom = tmp_path / "custom.xodr"
+    custom.write_text("<OpenDRIVE>last run</OpenDRIVE>")
+    install_xodr(custom, asset)
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(to_opendrive=asset.read_text)
+    )
+    destination = tmp_path / "derived" / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+
+    assert destination.read_text() == "<OpenDRIVE>carla</OpenDRIVE>"
+    assert asset.read_text() == "<OpenDRIVE>last run</OpenDRIVE>", "left as is"
+
+
+def test_a_captured_opendrive_reads_the_world_over_an_untouched_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3485: with no ``.orig`` the installed file was never overwritten, and
+    the world the run loaded (a remote server, another CARLA) is read."""
+    from types import SimpleNamespace
+
+    asset = tmp_path / "TownA.xodr"
+    asset.write_text("<OpenDRIVE>local install</OpenDRIVE>")
+    monkeypatch.setenv(map_asset_env_var("TownA"), str(asset))
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(
+            to_opendrive=lambda: "<OpenDRIVE>world</OpenDRIVE>"
+        )
+    )
+    destination = tmp_path / "derived" / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+    assert destination.read_text() == "<OpenDRIVE>world</OpenDRIVE>"
+
+
+def test_a_captured_opendrive_reads_the_world_with_no_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No ``<MAP_NAME>_PATH`` (a remote server): the world is read, as before."""
+    from types import SimpleNamespace
+
+    monkeypatch.delenv(map_asset_env_var("TownA"), raising=False)
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(to_opendrive=lambda: "<OpenDRIVE/>")
+    )
+    destination = tmp_path / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+    assert destination.read_text() == "<OpenDRIVE/>"
+
+
 # -- ensure_xodr replaces the file whole (#1264) ------------------------------
 
 
@@ -3884,6 +4045,55 @@ class TestGitLfs:
             (tmp_path / f"{name}x" / "m.osm").write_text("other")
             glob = cache_module._glob_pattern(f"{literal(name)}/*.osm")
             assert found / "m.osm" in list(tmp_path.glob(glob)), (name, glob)
+
+    def test_a_root_map_is_included_at_the_root_only(self, tmp_path: Path) -> None:
+        """A map at the repository root pulls its own files, not every
+        repository file of the same kind: an unanchored ``*.osm`` matches at
+        any depth for git-lfs, so the patterns are anchored with ``/`` and
+        read back the same way (#3486)."""
+        from autoware_carla_scenario.maps import cache as cache_module
+        from autoware_carla_scenario.maps.resolver import _include_patterns
+
+        patterns = _include_patterns("")
+        assert patterns == ("/*.osm", "/*.xodr", "/*.yaml", "/*.yml")
+        (tmp_path / "root.osm").write_text("real")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "deep.osm").write_text(
+            "version https://git-lfs.github.com/spec/v1\n"
+            "oid sha256:" + "0" * 64 + "\nsize 1\n"
+        )
+        assert cache_module.GitMapCache._content_present(tmp_path, patterns)
+        (tmp_path / "root.osm").write_text(
+            "version https://git-lfs.github.com/spec/v1\n"
+            "oid sha256:" + "0" * 64 + "\nsize 1\n"
+        )
+        assert not cache_module.GitMapCache._content_present(tmp_path, patterns)
+
+    @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
+    def test_a_root_map_pulls_only_its_own_files(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """Only the root map's files leave LFS, not another map's in a
+        subdirectory (#3486)."""
+        repo = tmp_path / "remote"
+        (repo / "sub" / "T").mkdir(parents=True)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "lfs", "install", "--local")
+        _git(repo, "lfs", "track", "*.osm", "*.yaml")
+        projector = "projector_type: Local\n"
+        for directory in (repo, repo / "sub" / "T"):
+            (directory / "lanelet2_map.osm").write_text(_OSM)
+            (directory / "map_projector_info.yaml").write_text(projector)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Two maps in LFS")
+
+        resolved = resolve_map(_uri(repo, ""), cache=cache)
+        assert resolved.lanelet2_path.read_text() == _OSM
+        assert resolved.projector_info_path is not None
+        assert resolved.projector_info_path.read_text() == projector
+        nested = resolved.directory / "sub" / "T"
+        for name in ("lanelet2_map.osm", "map_projector_info.yaml"):
+            assert is_lfs_pointer(nested / name), name
 
     def test_a_git_error_names_gits_own_line(self) -> None:
         from autoware_carla_scenario.maps.cache import _git_error_line

@@ -201,8 +201,9 @@ def parse_grid(sweep: Mapping[Any, Any], distributions: Mapping[str, Any]) -> Gr
             is not a mapping, a derived term or tag condition does not parse,
             a derived key is also a constraint's or reads a key a
             distribution draws (or a later derived key), a tag's name is not
-            ``^[a-z0-9_]+$``, a default is no number, string or bool, or
-            ``case_tags_filter`` is not a list of tags the sweep defines.
+            ``^[a-z0-9_]+$`` or is one Hydra reads as something other than a
+            string (``null``, ``true``, ``1e3``, ...), a default is no number,
+            string or bool, or ``case_tags_filter`` is not a list of tags the sweep defines.
     """
     enumerated = {
         key: value
@@ -245,6 +246,11 @@ def parse_grid(sweep: Mapping[Any, Any], distributions: Mapping[str, Any]) -> Gr
             raise ValueError(
                 f"sweep.tags.{tag}: a tag's name is lowercase letters, digits " "and _"
             )
+        if not _reads_as_itself(tag):
+            raise ValueError(
+                f"sweep.tags.{tag}: Hydra reads this name as a null, a bool or "
+                "a number, not as the tag; name the tag otherwise"
+            )
         tags[tag] = parse_relation(text, f"sweep.tags.{tag}")
     tag_filter = _tag_filter(sweep.get("case_tags_filter"), tags)
     return Grid(
@@ -254,6 +260,20 @@ def parse_grid(sweep: Mapping[Any, Any], distributions: Mapping[str, Any]) -> Gr
         tags=tags,
         tag_filter=tag_filter,
     )
+
+
+def _reads_as_itself(tag: str) -> bool:
+    """Whether Hydra reads *tag*, written unquoted in a list as the case's
+    ``scenario.case_tags=[...]`` and ``++sweep.case_tags_filter=[...]`` write
+    it, back as the string *tag*.  ``null``, ``true``, ``false``, ``inf``,
+    ``nan`` and numbers such as ``1``, ``1e3`` or ``1_000`` it does not (#3410).
+    """
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    read = OverridesParser.create().parse_override(f"tag=[{tag}]").value()
+    return read == [tag]
 
 
 def _later(sweep: Mapping[Any, Any], key: str) -> set[str]:

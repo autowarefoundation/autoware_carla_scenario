@@ -376,17 +376,24 @@ class CameraSensorConfig:
 
     @property
     def cx(self) -> float:
-        """Principal point x-coordinate (image centre)."""
-        return self.image_width / 2.0
+        """Principal point x-coordinate: the image centre, ``(W - 1) / 2``.
+
+        Pixel coordinates are OpenCV's: the centre of the top-left pixel is
+        (0, 0), so the image spans -0.5 to ``W - 0.5`` and CARLA's symmetric
+        frustum is centred half a pixel left of ``W / 2`` (#3396).
+        """
+        return (self.image_width - 1) / 2.0
 
     @property
     def cy(self) -> float:
-        """Principal point y-coordinate (image centre)."""
-        return self.image_height / 2.0
+        """Principal point y-coordinate: the image centre, ``(H - 1) / 2``."""
+        return (self.image_height - 1) / 2.0
 
     @property
     def intrinsic_matrix(self) -> npt.NDArray[np.float64]:
-        """3x3 pinhole camera intrinsic matrix (K).
+        """3x3 pinhole camera intrinsic matrix (K), in OpenCV's pixel
+        convention (the centre of the top-left pixel is (0, 0)): the edges of
+        the horizontal field of view project to -0.5 and ``W - 0.5``.
 
         .. math::
 

@@ -34,6 +34,7 @@ from __future__ import annotations
 import bisect
 import enum
 import math
+import operator
 from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
@@ -49,6 +50,7 @@ from typing import (
 )
 
 from ..entity_role import EntityRole
+from ..enum_settings import bool_setting
 from ..seed import check_whole_number
 
 if TYPE_CHECKING:
@@ -829,12 +831,14 @@ class Trajectory:
         closed: Whether the last vertex joins back to the first.  Only
             meaningful without timing -- a timed trajectory ends at its last
             vertex's time -- and refused with it, as OpenSCENARIO does.  Its
-            other conditions apply on every lap.
+            other conditions apply on every lap.  ``True`` or ``False``: not
+            a numpy bool, nor 0 or 1 (#3308).
 
     Raises:
         ValueError: On fewer than two vertices, on times given to some
-            vertices and no condition to others, on decreasing times, or on a
-            closed trajectory that carries times.
+            vertices and no condition to others, on decreasing times, on a
+            closed trajectory that carries times, or on a *closed* that is
+            not ``True`` or ``False`` (#3308).
     """
 
     name: str
@@ -847,6 +851,9 @@ class Trajectory:
         vertices: Sequence[TrajectoryVertex],
         closed: bool = False,
     ) -> None:
+        # A bool, not anything truthy: closed="no" was taken as closed all
+        # the way into the resolved trajectory (#3308).
+        closed = bool_setting(f"trajectory {name!r}: closed", closed)
         vertices = tuple(vertices)
         if len(vertices) < 2:
             raise ValueError(
@@ -925,21 +932,35 @@ class Trajectory:
 
         Args:
             advance: Vertex index (0-based, negative counting from the end as
-                for a list) to its new departure condition.
+                for a list) to its new departure condition.  An index is an
+                integer (an int or numpy integer; not a bool or float).
 
         Raises:
             IndexError: On an index the trajectory has no vertex for.
-            ValueError: On a result the trajectory rules refuse.
+            ValueError: On an index that is not an integer -- a bool or a
+                fractional number, which ``int()`` read as vertex 1 (#3308)
+                -- or on a result the trajectory rules refuse.
         """
         vertices = list(self.vertices)
         count = len(vertices)
         for index, condition in advance.items():
-            if not -count <= int(index) < count:
+            # An int, or a number that is one (numpy's integers); not a bool
+            # or 1.9, as the authoring path's _check_advance refuses (#3308).
+            try:
+                position = None if isinstance(index, bool) else operator.index(index)
+            except TypeError:
+                position = None
+            if position is None:
+                raise ValueError(
+                    f"trajectory {self.name!r}: a vertex index must be an "
+                    f"integer, got {index!r}"
+                )
+            if not -count <= position < count:
                 raise IndexError(
                     f"trajectory {self.name!r} has no vertex {index} (it has {count})"
                 )
-            vertices[int(index)] = TrajectoryVertex(
-                vertices[int(index)].position, condition
+            vertices[position] = TrajectoryVertex(
+                vertices[position].position, condition
             )
         return Trajectory(self.name, vertices, self.closed)
 

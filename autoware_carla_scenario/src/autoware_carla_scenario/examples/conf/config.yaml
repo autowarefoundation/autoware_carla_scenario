@@ -84,6 +84,9 @@ t4:
   # Threads writing the files (and encoding the frames of the recorder's own
   # cameras) while the run goes on.
   workers: 4
+  # Also write the key frames as a ROS 2 bag in MCAP, in the dataset's
+  # input_bag/ (docs/t4_dataset.md, "MCAP").
+  mcap: false
 
 # The heavy CommonRoad metrics (CriMe's TTR, seconds a frame): off, a metric
 # condition on one is not judged (docs/metrics.md, "CommonRoad metrics").
@@ -190,6 +193,13 @@ autoware:
   # Wall-clock seconds a launched stack has to reach the bridge: to start,
   # load its maps and localize (the world is paced to about real time).
   boot_timeout_s: 300.0
+  # Wall-clock seconds each tick waits while a launched stack is starting, so
+  # the world runs at about real time until it is there; 0 does not wait.
+  boot_tick_period_s: 0.05
+  # Metres from the CARLA actor's origin forward to Autoware's base_link (the
+  # rear axle; negative), which the initial pose and the goal are moved by;
+  # null derives it from the vehicle.
+  base_link_offset_m: null
   # Wall-clock seconds a ready stack may go without asking for the mission
   # before the run ends (its scenario_bridge node or AD API is gone); 0 is off.
   # At least 2 * (route_watch_period_s + mission_poll_timeout_s) of the node.
@@ -233,6 +243,10 @@ autoware:
     gpus: all
     user: null
     docker_args: []
+    # The Docker CLI (podman, say), and what the stack's container names
+    # start with.
+    docker: docker
+    container_prefix: acs-autoware
     # command: the command line, with {bridge_address}, {index}, {name} and
     # {scenario_bridge} (a shell command running the bridge node; run it beside
     # the launch: "source ... && ({scenario_bridge} &) && exec ros2 launch ...").

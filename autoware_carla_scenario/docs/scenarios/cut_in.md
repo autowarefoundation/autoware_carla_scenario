@@ -141,7 +141,7 @@ gap falls in the small step the measure takes at a vertex of a lane). The bumper
 before either is spawned, a vehicle of each blueprint (`ego.vehicle_type`,
 `npc_vehicle_type`) already in the world is read, or else one is spawned
 high above the map, its bounding box read and the vehicle destroyed
-(`vehicle_bumpers`, once per blueprint), so NPC1 is
+(`vehicle_bumpers`, once per world and blueprint; see docs/odd.md), so NPC1 is
 spawned once, where the gap reads right, rather than spawned and moved. A
 gap the lanelet cannot reach (too short, or curving out of the lanes the
 measure counts) fails the setup, saying what gaps it does reach.

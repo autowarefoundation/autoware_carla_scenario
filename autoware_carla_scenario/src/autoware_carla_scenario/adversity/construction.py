@@ -69,7 +69,12 @@ import math
 from dataclasses import dataclass
 
 from ..seed import check_whole_number
-from .checks import check_non_negative, check_positive
+from .checks import (
+    check_bool,
+    check_non_negative,
+    check_number,
+    check_positive,
+)
 
 __all__ = [
     "DEFAULT_CONSTRUCTION",
@@ -129,7 +134,7 @@ MAX_ZONE_OBJECTS = 100_000
 
 def _check_finite(name: str, value: float) -> None:
     """Refuse *value* for the field *name* unless it is finite."""
-    if not math.isfinite(value):
+    if not math.isfinite(check_number(name, value)):
         raise ValueError(f"{name} must be finite, not {value}")
 
 
@@ -172,7 +177,9 @@ class ConstructionSettings:
     finite, the spacings (``spacing``, ``warning_zone_spacing``) positive,
     and the lengths, ``speed_limit_mph`` and ``merge_signs`` not negative
     (0 for none); ``merge_signs`` is a whole number (``2.5`` or ``True`` is
-    refused, ``2.0`` kept as ``2``).  ``work_zone_offset`` and
+    refused, ``2.0`` kept as ``2``); a number that is a bool or text, and a
+    ``use_dynamic_spacing`` that is not ``True`` or ``False``, are refused
+    too (#3286).  ``work_zone_offset`` and
     ``warning_sign_offset`` may be of either sign.  The text fields take only the values listed below, spelled
     exactly (lower case); any other is refused (#2263).
 
@@ -232,6 +239,7 @@ class ConstructionSettings:
         check_positive("spacing", self.spacing)
         _check_finite("work_zone_offset", self.work_zone_offset)
         check_non_negative("speed_limit_mph", self.speed_limit_mph)
+        check_bool("use_dynamic_spacing", self.use_dynamic_spacing)
         check_non_negative("taper_length_in", self.taper_length_in)
         check_non_negative("taper_length_out", self.taper_length_out)
         check_non_negative("warning_zone_length", self.warning_zone_length)
@@ -465,7 +473,7 @@ def construction_layout(
         ValueError: *start* or *end* not finite, *end* not after *start*, a
             spacing that is not positive, a zone of more than
             :data:`MAX_ZONE_OBJECTS` objects, a spacing too fine to step
-            from where the zone starts, or a layout that is neither
+            along the zone, or a layout that is neither
             :data:`HIGHWAY` nor :data:`URBAN`.
     """
     _check_span(start, end)
@@ -481,15 +489,22 @@ def construction_layout(
         step = _spacing(zone, settings)
         _check_steps(zone, zone_end - zone_start, step)
         kinds = _kinds(zone, settings)
+        # Each s from the zone's start, not a running sum, and short of its
+        # end by the steps' rounding: a running sum stops a few ulps short of
+        # an end a whole number of steps away, and the next zone's first
+        # object would stand on top of an extra one there (#3314).  A zone
+        # shorter than that still has its first object.
+        rounding = 8.0 * math.ulp(max(abs(zone_start), abs(zone_end)))
+        last = zone_end - max(_EPSILON_M, rounding)
         s = zone_start
         index = 0
-        while s < zone_end:
+        while index == 0 or s < last:
             kind = kinds[index % len(kinds)]
             t = shoulder
             if kind != SIGN:
                 t = _offset(zone, s, zone_start, zone_end, half, sign, settings)
             objects.append(ConstructionObject(kind, zone, s, t))
-            following = s + step
+            following = zone_start + (index + 1) * step
             if not following > s:
                 # Far along a lane a step can be below the float's resolution.
                 raise ValueError(

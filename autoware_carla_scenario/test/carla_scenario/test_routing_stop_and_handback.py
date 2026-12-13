@@ -192,6 +192,214 @@ def test_a_goal_route_not_to_stop_at_ends_at_once(car: tuple[_Car, Any]) -> None
 
 
 # ---------------------------------------------------------------------------
+# #3434: an external stack's ego is watched to its goal, unpaced
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def autoware_ego(
+    loaded_map: MapManager,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[Any, SimpleNamespace, Any]]:
+    """An Autoware ego on a fake bridge (or, parametrized ``"ros2"``, a ROS 2
+    ego, which is given no goal), standing 10 m into the lanelet; its
+    actor's location; and the lane's centreline."""
+    import math
+
+    from autoware_carla_scenario.autoware_bridge import (
+        BridgePose,
+        FakeAutowareBridge,
+    )
+    from autoware_carla_scenario.actions.base import reset_control_slots
+    from autoware_carla_scenario.coordinate import CarlaWorldPose
+    from autoware_carla_scenario.coordinate.transform import to_carla_world
+    from autoware_carla_scenario.entity import AutowareEgoEntity
+    from autoware_carla_scenario.entity.ros2_entity import Ros2EgoEntity
+
+    MapManager._instance = loaded_map
+    monkeypatch.setattr(registry, "_VEHICLES", {})
+    monkeypatch.setattr(registry, "_PEDESTRIANS", {})
+    monkeypatch.setattr(
+        "autoware_carla_scenario.coordinate.snap_to_carla_road",
+        lambda pose, world, ground_projection: CarlaWorldPose(
+            x=0.0, y=0.0, z=0.0, yaw=0.0
+        ),
+    )
+    monkeypatch.setattr(
+        "autoware_carla_scenario.entity.bridged_ego.to_map_frame",
+        lambda p: BridgePose.from_yaw(p.x, p.y, p.z, math.radians(p.yaw)),
+    )
+    reset_control_slots()
+    start = to_carla_world(Lanelet2Pose(_LANELET, 10.0))
+    location = SimpleNamespace(x=start.x, y=start.y, z=start.z)
+    rotation = SimpleNamespace(yaw=start.yaw, pitch=0.0, roll=0.0)
+    ego: Any
+    if getattr(request, "param", "autoware") == "ros2":
+        ego = Ros2EgoEntity()
+    else:
+        ego = AutowareEgoEntity(None, bridge=FakeAutowareBridge())
+    ego._vehicle = SimpleNamespace(  # type: ignore[assignment]
+        id=9,
+        get_transform=lambda: SimpleNamespace(location=location, rotation=rotation),
+        get_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        get_speed_limit=lambda: 50.0,
+    )
+    register_entity("Ego", ego)
+    yield ego, location, to_carla_world
+    reset_control_slots()
+
+
+def _external_route(**kwargs: Any) -> RoutingAction:
+    """stop_at_goal on a goal, or (``trajectory=True``) a route written out,
+    its middle waypoint gated on *gate* if given (a timed route)."""
+    from autoware_carla_scenario.trajectory.model import Trajectory, TrajectoryVertex
+
+    gate = kwargs.pop("gate", None)
+    if kwargs.pop("trajectory", False) or gate is not None:
+        vertices = [
+            TrajectoryVertex(Lanelet2Pose(_LANELET, 10.0)),
+            TrajectoryVertex(Lanelet2Pose(_LANELET, 40.0), gate),
+            TrajectoryVertex(Lanelet2Pose(_LANELET, 70.0)),
+        ]
+        return RoutingAction("Ego", trajectory=Trajectory("r", vertices), **kwargs)
+    return RoutingAction(
+        "Ego", Lanelet2Pose(_LANELET, 70.0), stop_at_goal=True, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    ("autoware_ego", "how"),
+    [
+        ("autoware", {}),
+        ("autoware", {"trajectory": True}),
+        ("autoware", {"gate": _At(1e9)}),
+        ("ros2", {}),
+        ("ros2", {"trajectory": True}),
+    ],
+    indirect=["autoware_ego"],
+)
+def test_an_external_stack_s_ego_runs_until_it_arrives(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+    how: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Handed its route, an externally driven ego to stop at its goal, or on
+    a route written out (timed or not), keeps the run going until it is
+    within the arrival tolerance of the route's end (#3434), sent no speed
+    on the way.  A ROS 2 ego is given no goal, and is watched all the same."""
+    ego, location, to_carla_world = autoware_ego
+    action = _external_route(**dict(how))
+    assert action.needs_tick_loop
+    elapsed = 0.0
+    with caplog.at_level("WARNING"):
+        for s in range(10, 67, 4):
+            point = to_carla_world(Lanelet2Pose(_LANELET, float(s)))
+            location.x, location.y = point.x, point.y
+            action.tick(object(), elapsed)
+            elapsed += _DT
+            assert action.state is not ActionState.COMPLETE, s
+    assert action.state is ActionState.RUNNING
+    if hasattr(ego, "handshake"):
+        assert ego.handshake._goal_pose is not None  # handed its route
+    # Nothing refused: no speed, no TrafficManager route, no finish_at.
+    assert "not driven by the TrafficManager" not in caplog.text
+    timed = "gate" in how
+    assert caplog.text.count("cannot be met") == (1 if timed else 0)
+    at_end = to_carla_world(Lanelet2Pose(_LANELET, 69.5))
+    location.x, location.y = at_end.x, at_end.y
+    for _ in range(3):
+        action.tick(object(), elapsed)
+        elapsed += _DT
+    assert action.state is ActionState.COMPLETE
+
+
+def test_an_external_stack_s_ego_gone_ends_its_run(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+) -> None:
+    """An ego whose actor is gone is not waited for for ever."""
+    ego, _, _ = autoware_ego
+    action = _external_route()
+    action.tick(object(), 0.0)
+    action.tick(object(), _DT)
+    assert action.state is ActionState.RUNNING
+    ego._vehicle = None
+    for i in range(2, 5):
+        action.tick(object(), i * _DT)
+    assert action.state is ActionState.COMPLETE
+
+
+def test_an_external_stack_s_ego_re_routed_ends_the_first_run(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+) -> None:
+    """A new route overriding the one watched (as it must: both hold the
+    ego's movement) ends that run, and is watched from there itself."""
+    first = _external_route()
+    first.tick(object(), 0.0)
+    first.tick(object(), _DT)
+    assert first.state is ActionState.RUNNING
+    second = _external_route(overrides=True)
+    second.tick(object(), 2 * _DT)
+    first.tick(object(), 2 * _DT)
+    assert first.state is ActionState.COMPLETE
+    second.tick(object(), 3 * _DT)
+    assert second.state is ActionState.RUNNING
+
+
+def test_an_external_stack_s_ego_whose_route_cannot_be_planned_ends_at_once(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """With no path to watch it along, the run ends, and says why."""
+    from autoware_carla_scenario.odd import route_plan
+
+    def _no_route(*args: Any, **kwargs: Any) -> Any:
+        raise route_plan.RouteError("no route")
+
+    monkeypatch.setattr(route_plan, "route_poses", _no_route)
+    action = _external_route()
+    with caplog.at_level("WARNING"):
+        for i in range(3):
+            action.tick(object(), i * _DT)
+    assert action.state is ActionState.COMPLETE
+    assert caplog.text.count("cannot be watched along its route") == 1
+    assert "nor stopped at its goal" not in caplog.text
+
+
+def test_an_external_stack_s_ego_is_watched_again_after_a_reset(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+) -> None:
+    """A retried scenario's run is watched afresh, not ended at once."""
+    _, location, to_carla_world = autoware_ego
+    action = _external_route()
+    at_end = to_carla_world(Lanelet2Pose(_LANELET, 70.0))
+    start = to_carla_world(Lanelet2Pose(_LANELET, 10.0))
+    for attempt in range(2):
+        location.x, location.y = start.x, start.y
+        for i in range(3):
+            action.tick(object(), i * _DT)
+        assert action.state is ActionState.RUNNING, attempt
+        location.x, location.y = at_end.x, at_end.y
+        for i in range(3, 6):
+            action.tick(object(), i * _DT)
+        assert action.state is ActionState.COMPLETE, attempt
+        action.reset()
+
+
+def test_an_external_stack_s_ego_given_a_plain_goal_ends_at_once(
+    autoware_ego: tuple[Any, SimpleNamespace, Any],
+) -> None:
+    """Without stop_at_goal, as before: handed over, and the run ends."""
+    action = RoutingAction("Ego", Lanelet2Pose(_LANELET, 70.0))
+    assert not action.needs_tick_loop
+    for i in range(3):
+        action.tick(object(), i * _DT)
+    assert action._pacer is None
+    assert action.state is ActionState.COMPLETE
+
+
+# ---------------------------------------------------------------------------
 # #1017: an overridden follow/position run hands its entity back
 # ---------------------------------------------------------------------------
 

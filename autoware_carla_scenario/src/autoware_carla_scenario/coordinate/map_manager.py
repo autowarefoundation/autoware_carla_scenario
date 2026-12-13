@@ -199,6 +199,9 @@ class MapManager:
             If already initialized.
         FileNotFoundError
             If either map file does not exist.
+        ValueError
+            If the XODR file lacks a valid ``geoReference``, or its
+            map_projector_info.yaml names an invalid ``map_origin`` (#3311).
         """
         if self._lanelet_map is not None or self._road_network is not None:
             raise RuntimeError(

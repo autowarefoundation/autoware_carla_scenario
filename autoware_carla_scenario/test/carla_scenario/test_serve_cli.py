@@ -257,6 +257,20 @@ class TestViewer:
         ui.main(["--base-path", str(tmp_path)])
         assert app_module.BASE_PATH == tmp_path.resolve()
 
+    def test_a_tilde_base_path_is_the_home_directory(
+        self,
+        served: list[dict[str, Any]],
+        base_path: None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Neither bash (--base-path=~/x) nor .env expands it (#3300).
+        from autoware_carla_scenario.ui import app as app_module
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        ui.main(["--base-path=~/runs"])
+        assert app_module.BASE_PATH == (tmp_path / "runs").resolve()
+
     def test_the_bound_host_reaches_the_app(
         self, served: list[dict[str, Any]], base_path: None
     ) -> None:
@@ -949,3 +963,21 @@ def test_serve_cli_re_exports_serve_binds_functions_themselves() -> None:
     assert web_guard.is_loopback is serve_bind.is_loopback
     assert web_guard.DEFAULT_HOST is app.DEFAULT_HOST is serve_bind.DEFAULT_HOST
     assert service.check_port is serve_bind.check_port
+
+
+def test_a_tilde_web_viewer_tarball_is_under_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves --from=~/x as it is (#3300).
+    from autoware_carla_scenario.ui import recordings
+
+    seen: list[Any] = []
+
+    def fetch(version: Any, tarball: Any) -> Path:
+        seen.append(tarball)
+        return tmp_path
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(recordings, "fetch_web_viewer", fetch)
+    ui._fetch_web_viewer(["--from=~/web-viewer.tgz"])
+    assert seen == [tmp_path / "web-viewer.tgz"]

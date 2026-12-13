@@ -115,7 +115,8 @@ What happens:
       too, a `${VAR:?error}` or `${VAR?error}` whose variable is missing is
       an error, as `docker compose` refuses the file, and an `environment`
       value is the text Compose passes: `true`, not `True`, and `yes` or `off`
-      as written (YAML 1.2's booleans). A `devcontainer.json` that names its `image`
+      as written (YAML 1.2's booleans), and `1:30` as written, not the
+      base-60 number 90. A `devcontainer.json` that names its `image`
       and `containerEnv` itself resolves `${localEnv:VAR}` and
       `${localEnv:VAR:default}` there too, as the dev container CLI does (the
       default ends at the next `:`), and keeps `$$` as it is. A
@@ -141,7 +142,11 @@ What happens:
       then put at the framework's own, the release `uv.lock` pins, so the
       node's client, the framework's and the server `scenario-setup --auto`
       chose for it are one; the image is made again when that release
-      changes. A dev
+      changes. A package that depends on the framework itself through
+      rosdep (the `python3-autoware-carla-scenario-pip` key, a plain
+      `pip install autoware-carla-scenario` with no extras) gets mini-carla
+      with it ([mini_carla.md](mini_carla.md)): the simulator is one of the
+      framework's own dependencies, not only an extra. A dev
       container image the host's Docker does not have (a SLURM node where
       the dev container was never opened) is pulled first. The output, the
       pull's included, goes to `autoware-deps-<host>_<pid>.log`, named after
@@ -425,7 +430,7 @@ A setting that is null is its default, as one that is absent is: `type`,
 or mapping is none, and a null `gpus` no GPU. All of this is checked before a
 container is started or the workspace is built.
 
-`+autoware.launcher.stop_timeout_s=nan`,
+`autoware.launcher.stop_timeout_s=nan`,
 `'autoware.launcher.ros_domain_ids=[-3,999]'` or
 `"autoware.launcher.docker_args='--shm-size=8g'"` fails the run the same way.
 `DockerAutowareConfig`, `CommandAutowareLauncher` and `ProcessGroup` refuse
@@ -447,7 +452,7 @@ such a `stop_timeout_s`, `DockerAutowareConfig` such a domain id, and
 | `bridge_parameters` | `{use_sim_time: true}` | ROS parameters of the `scenario_bridge` node: `auto_engage`, `initialize_localization`, `require_localization_initialized`, `route_watch_period_s`, `reroute_max_attempts`, `rpc_timeout_s`, `mission_poll_timeout_s`, ... `route_watch_period_s` and `mission_poll_timeout_s` must suit `autoware.liveness_timeout_s` ([above](#a-local-workspace-in-its-dev-container)). For both launcher types, the mapping is merged over the default, and null or absent is the default: `{auto_engage: false}` keeps `use_sim_time: true`, which `use_sim_time: false` turns off. A null leaves a parameter at the node's default; a whole number for a seconds parameter is passed as a float, and a whole float for an integer one (`reroute_max_attempts: 10.0`) as the int, as the node declares them; `parent_pid`, which the launcher sets, a fraction for an integer one, a boolean or a string (`'5'`) for a number, anything but a boolean, or a string rcl reads as one (`'false'`, `'on'`, ...), for `auto_engage`, `initialize_localization`, `require_localization_initialized` or `use_sim_time`, a NaN or an infinity for a seconds parameter, and a `rpc_timeout_s`, `mission_poll_timeout_s`, `step_timeout_s` or `tick_period_s` that is not above 0 are refused, naming the parameter (`route_watch_period_s` of 0 or less turns the re-route watch off) |
 | `colcon_args` | `[--symlink-install, --cmake-args, -DCMAKE_BUILD_TYPE=Release]` | Arguments to `colcon build` |
 | `launch` | (required) | `ros2 launch` package, file and `name:=value` arguments |
-| `mounts` | `{~/autoware_data: /home/aw/autoware_data}` | Further mounts; a missing host path is skipped |
+| `mounts` | `{~/autoware_data: /home/aw/autoware_data}` | Further mounts (`host: container[:options]`); a missing host path is skipped, and one holding a `:` is bound with `--mount`, where only `ro` and `rw` apply |
 | `env` | `{}` | Variables set in the container, over the dev container's own. Passed to `docker run` by name (`--env KEY`), so a value (a token) does not show in `ps`; one the Docker CLI reads itself (`PATH`, `HOME`, `DOCKER_*`, `LD_*`, `PYTHON*`, `*_PROXY`, `SSL_*`, ...) stays `KEY=VALUE` on the command line. Not passed to the dependency image's install ([above](#a-local-workspace-in-its-dev-container)) |
 | `ros_domain_ids` | `[]` | `ROS_DOMAIN_ID` per scenario, cycling, each 0 to 232; empty keeps the dev container's |
 | `gpus` | `all` | Docker's `--gpus` (`device=0`, or a count: `2`); `null` for none |
@@ -479,7 +484,10 @@ uv run scenario --multirun hydra/sweeper=lanelet_constraint \
 ```
 
 `sweep.job_timeout_seconds` (120 s by default, and when `null`; `+` adds it
-to a sweep YAML that does not set it; 0 for no timeout) is a whole job's
+to a sweep YAML that does not set it; 0 for no timeout; the lanelet sweeper's
+alone: a `--multirun` batch of a glob, `launcher=slurm` or `launcher=flyte`
+has no hard per-case timeout, and runs such a scenario with a `Warning:`
+that it does not apply it) is a whole job's
 budget, in whole seconds -- a fraction, a negative value, NaN, infinity, a
 value above 2147483647 (what `signal.alarm` takes) or text (`'900'`) is
 refused, with exit

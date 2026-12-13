@@ -297,6 +297,51 @@ def test_mixed_work_zones_and_dynamic_spacing() -> None:
     assert taper[1] - taper[0] == pytest.approx(40 * 0.3048)
 
 
+def _stacked(objects: list[Any]) -> list[tuple[Any, Any]]:
+    """Pairs of in-lane objects of adjacent zones within 1e-6 m of each other."""
+    placed = [o for o in objects if o.kind != SIGN]
+    return [
+        (a, b)
+        for a, b in zip(placed, placed[1:])
+        if a.zone != b.zone and abs(a.s - b.s) <= 1e-6
+    ]
+
+
+def test_a_work_zone_a_whole_number_of_steps_long_stops_short_of_its_end() -> None:
+    """An 80 m work zone 20 m apart has 4 objects; the running sum of the
+    steps stopped a few ulps short of its end and placed a fifth there, on
+    the exit taper's first cone (#3314)."""
+    objects = construction_layout(343.2, 523.2, 3.5)
+    work = [o.s for o in objects if o.zone == "work"]
+    assert len(work) == 4
+    assert work == pytest.approx([413.2, 433.2, 453.2, 473.2])
+    assert _stacked(objects) == []
+
+
+_MUTCD_45 = ConstructionSettings(use_dynamic_spacing=True, speed_limit_mph=45.0)
+
+
+@pytest.mark.parametrize(
+    ("settings", "work"),
+    [(ConstructionSettings(), w) for w in (20.0, 40.0, 60.0, 80.0, 100.0)]
+    # MUTCD's work zone spacing at 45 mph: twice 45 ft.
+    + [(_MUTCD_45, k * 2 * 45 * 0.3048) for k in (1, 2)],
+)
+def test_no_highway_layout_stacks_objects_at_a_zone_boundary(
+    settings: ConstructionSettings, work: float
+) -> None:
+    """A sweep of decimal starts, with a work zone a whole number of steps
+    long after the default 100 m of tapers and buffer (#3314)."""
+    stacked = [
+        (start, pair)
+        for start in (round(i * 0.1, 1) for i in range(1001))
+        for pair in _stacked(
+            construction_layout(start, start + 100.0 + work, 3.5, settings)
+        )
+    ]
+    assert stacked == []
+
+
 def test_what_the_layout_refuses() -> None:
     with pytest.raises(ValueError):
         construction_layout(50.0, 50.0, 3.5)
@@ -702,11 +747,15 @@ class _Backend:
         self.removed: list[str] = []
         self.closed: list[Any] = []
         self.reopened: list[str] = []
+        self.held: set[str] = set()
 
     def background_vehicles(
         self, world: Any
     ) -> dict[str, tuple[float, float, Optional[float]]]:
         return dict(self.vehicles)
+
+    def released_background(self, world: Any) -> set[str]:
+        return set(self.held)
 
     def remove_background(self, world: Any, handle: str) -> None:
         self.removed.append(handle)
@@ -753,6 +802,17 @@ def test_the_zone_appears_at_its_start_and_is_cleared_away_at_its_end() -> None:
     assert action.cleared
     _run(action, world, [3.2, 3.3])
     assert action.state is ActionState.COMPLETE
+
+
+def test_the_zone_leaves_a_vehicle_an_adversity_drives_alone() -> None:
+    """A background vehicle NADE drives is the adversity's: taking it off the
+    road would leave it driving a destroyed actor (#3419)."""
+    world, backend = _World(), _Backend()
+    backend.held = {"in_zone"}
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, start_time=0.0)
+    action.set_traffic_backend(backend)  # type: ignore[arg-type]
+    _run(action, world, [0.0])
+    assert action.prop_count == 11 and backend.removed == []
 
 
 def test_whole_tick_times_are_met_on_their_tick_on_a_summed_clock() -> None:
@@ -965,3 +1025,12 @@ def test_a_zone_refuses_a_boolean_for_a_number(arguments: dict[str, Any]) -> Non
     }
     with pytest.raises(ValueError, match=r"must be (an integer|a number)"):
         ConstructionZoneAction(**given)
+
+
+@pytest.mark.parametrize("blueprint", ["static.prop.*", "vehicle.tesla.model3"])
+def test_a_zone_refuses_a_blueprint_that_is_no_prop_when_built(blueprint: str) -> None:
+    # It raised only once the props were placed, mid-run (#3298).
+    with pytest.raises(ValueError, match="blueprints"):
+        ConstructionZoneAction(
+            rm.W_IN1, 20.0, 70.0, SHORT, blueprints={"cone": blueprint}
+        )

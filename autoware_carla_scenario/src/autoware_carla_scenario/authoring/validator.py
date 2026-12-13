@@ -30,6 +30,7 @@ from .models import (
     LaneletSlot,
     RouteSearch,
     ScenarioDocument,
+    action_entity,
     actor_kind,
     can_be_disabled,
     color_attribute,
@@ -1098,6 +1099,17 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
                 f"{' or '.join(spec.actor_kinds)}.",
                 node.id,
             )
+    elif node.actor is not None and spec.scope == "environment":
+        # Hand-written or exported YAML: the editor clears it on save.  Said
+        # because the field reads as if the card were the entity's own, to be
+        # left out with it, which it is not (#3473).
+        out.warn(
+            f"{path}.actor",
+            f"{spec.title} acts on the world, not on an entity: its actor "
+            f"{node.actor!r} is ignored (the action does not follow that "
+            "entity's `enabled`).",
+            node.id,
+        )
     if node.overrides and node.type not in OVERRIDING_ACTIONS:
         # A document written by hand: the editor offers it only where it means
         # something, and the builder would drop it without a word.
@@ -1487,6 +1499,21 @@ def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
             "not have.",
             node.id,
         )
+    # The prop it names, as SpawnAction asks: one static.prop.* id, not a
+    # glob or a vehicle (#3298).  A ``${...}`` reference is Hydra's to resolve.
+    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
+
+    blueprint = _value(node, "blueprint")
+    if isinstance(blueprint, str) and "${" not in blueprint:
+        try:
+            check_prop_blueprint("prop", blueprint)
+        except ValueError:
+            out.error(
+                f"{path}.blueprint",
+                "A prop is one CARLA prop blueprint (static.prop.*, no "
+                f"wildcards), not {blueprint!r}.",
+                node.id,
+            )
 
 
 def _has_place(node: ActionNode | ConditionNode) -> bool:
@@ -1755,6 +1782,13 @@ def _check_metric_route(out: _Collector, path: str, node: ConditionNode) -> None
             out.error(
                 f"{path}.route_vertices",
                 "A route of vertices needs at least two points.",
+                node.id,
+            )
+        elif all(a[:2] == b[:2] for a, b in zip(rows, rows[1:])):
+            # MapRoute refuses it at setup (#3285).
+            out.error(
+                f"{path}.route_vertices",
+                "A route of vertices needs two points apart: these are all one.",
                 node.id,
             )
     if source == "lanelets" and _value(node, "route_lanelet_ids") in (None, [], ()):
@@ -2323,10 +2357,13 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
     The checked :func:`~.trigger_order.step_order_warnings`', over the columns,
     titles and dependencies read off the document.
     """
+    # An init action has no step, whatever node a file stores for it: its
+    # phase runs before step 1, so nothing waiting on it is drawn too early
+    # (#3477).
     stated = {
         action.id: document.ui.nodes[action.id].column_hint
         for action in document.actions
-        if action.id in document.ui.nodes
+        if action.id in document.ui.nodes and action.phase != "init"
     }
     titles = {a.id: a.title or a.type for a in document.actions}
     dependencies = document.action_dependencies()
@@ -3437,11 +3474,13 @@ def _switches(
     document: ScenarioDocument, action: ActionNode
 ) -> "frozenset[bool | str]":
     """The ``enabled`` values that leave *action* out of a case: its own and
-    its entity's, those that can be false."""
+    its entity's (:func:`action_entity`: an environment action has none),
+    those that can be false."""
     values: set[bool | str] = set()
     if can_be_disabled(action.enabled):
         values.add(action.enabled)
-    entity = document.entity(action.actor) if action.actor else None
+    owner = action_entity(action)
+    entity = document.entity(owner) if owner is not None else None
     if entity is not None and can_be_disabled(entity.enabled):
         values.add(entity.enabled)
     return frozenset(values)
@@ -3495,7 +3534,9 @@ def _check_enabled(out: _Collector, document: ScenarioDocument) -> None:
             )
         elif kind == "entity" and ref in disabled_entities:
             switch = disabled_entities[ref]
-            if owner is not None and (owner.actor == ref or switch in owner_switches):
+            if owner is not None and (
+                action_entity(owner) == ref or switch in owner_switches
+            ):
                 continue
             named = document.entity(ref)
             name = named.display_name if named is not None else ref

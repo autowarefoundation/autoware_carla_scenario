@@ -507,7 +507,7 @@ def _stamp(target: Path, shown: tuple[str, ...] = ()) -> dict[str, Optional[str]
     if launcher_in(target) is None:
         return {}
     try:
-        stamp = json.loads((target / _STAMP).read_text())
+        stamp = json.loads((target / _STAMP).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(stamp, dict):

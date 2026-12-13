@@ -31,6 +31,9 @@ from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 
+from .number_settings import finite_number_setting, number_setting
+from .value_text import shown
+
 __all__ = [
     "MapRoute",
     "ROUTE_SOURCES",
@@ -143,13 +146,21 @@ def _lanelet_id(value: Any) -> int:
         )
     if isinstance(value, (int, np.integer)):
         return int(value)
-    if isinstance(value, str):
-        return int(value.strip())
-    number = float(value)
+    refused = ValueError(
+        f"MapRoute: a lanelet id must be a whole number, not {shown(value)}"
+    )
+    try:
+        if isinstance(value, str):
+            # "242.0" too, as the docstring says, not int()'s own error (#3285).
+            text = value.strip()
+            return (
+                int(text) if text.lstrip("+-").isdigit() else _lanelet_id(float(text))
+            )
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise refused from None
     if not math.isfinite(number) or not number.is_integer():
-        raise ValueError(
-            f"MapRoute: a lanelet id must be a whole number, not {value!r}"
-        )
+        raise refused
     return int(number)
 
 
@@ -178,9 +189,10 @@ class MapRoute:
 
     Raises:
         ValueError: Neither or both of the points and the lanelets, fewer
-            than two points, a value that is not finite, a negative speed,
-            a lanelet id that is not a whole number, or a speed, start or
-            offset given with points.
+            than two points or points all at one place, a value that is not
+            a finite number (a bool, a string), a negative speed, a lanelet
+            id that is not a whole number, or a speed, start or offset given
+            with points.
     """
 
     points: tuple[tuple[float, float], ...] = ()
@@ -195,26 +207,38 @@ class MapRoute:
         lanelets = tuple(_lanelet_id(i) for i in self.lanelet_ids)
         if bool(points) == bool(lanelets):
             raise ValueError("MapRoute: give the route's points or its lanelets")
-        numbers = (self.speed_kmh, self.start_s, self.lateral_offset_m)
-        if not all(math.isfinite(float(v)) for v in numbers) or not all(
-            math.isfinite(v) for point in points for v in point
-        ):
+        # A number, not True as 1 nor a string the comparisons below fail
+        # on with a TypeError (#3285).
+        numbers = tuple(
+            finite_number_setting(f"MapRoute: {name}", value)
+            for name, value in (
+                ("speed_kmh", self.speed_kmh),
+                ("start_s", self.start_s),
+                ("lateral_offset_m", self.lateral_offset_m),
+            )
+        )
+        if not all(math.isfinite(v) for point in points for v in point):
             raise ValueError("MapRoute: a value is not finite")
         if points:
             if len(points) < 2:
                 raise ValueError("MapRoute: a route needs at least two points")
-            if any(float(v) != 0.0 for v in numbers):
+            if all(a == b for a, b in zip(points, points[1:])):
+                # As ReferenceRoute refuses it, but now: resolve() runs only
+                # once the run is over (#3285).
+                raise ValueError("MapRoute: the route has zero length")
+            if any(v != 0.0 for v in numbers):
                 raise ValueError(
                     "MapRoute: a route of points takes no speed, start or "
                     "offset: those time and move a route of lanelets"
                 )
-        if self.speed_kmh < 0.0:
+        speed_kmh, start_s, lateral_offset_m = numbers
+        if speed_kmh < 0.0:
             raise ValueError("MapRoute: the speed must not be negative")
         object.__setattr__(self, "points", points)
         object.__setattr__(self, "lanelet_ids", lanelets)
-        object.__setattr__(self, "speed_kmh", float(self.speed_kmh))
-        object.__setattr__(self, "start_s", float(self.start_s))
-        object.__setattr__(self, "lateral_offset_m", float(self.lateral_offset_m))
+        object.__setattr__(self, "speed_kmh", speed_kmh)
+        object.__setattr__(self, "start_s", start_s)
+        object.__setattr__(self, "lateral_offset_m", lateral_offset_m)
 
     @property
     def timed(self) -> bool:
@@ -266,13 +290,25 @@ RouteInput = Union[ReferenceRoute, MapRoute]
 ROUTE_SOURCES: tuple[str, str, str] = ("none", "vertices", "lanelets")
 
 
+def _card_number(name: str, value: Any) -> float:
+    """A Metric card's number *name*: ``0`` when unset (``None`` or a blank
+    field), a string read as the number it spells, a bool refused.
+
+    Raises:
+        ValueError: naming *name*.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 0.0
+    return number_setting(f"reference route: {name}", value, text=True)
+
+
 def authored_reference_route(
     route_source: str,
     vertices: Any = None,
     lanelet_ids: Optional[Sequence[int]] = None,
-    speed_kmh: Optional[float] = 0.0,
-    start_s: Optional[float] = 0.0,
-    lateral_offset_m: Optional[float] = 0.0,
+    speed_kmh: Union[float, str, None] = 0.0,
+    start_s: Union[float, str, None] = 0.0,
+    lateral_offset_m: Union[float, str, None] = 0.0,
 ) -> Optional[MapRoute]:
     """The route a scenario editor's Metric card gives: ``None`` for
     ``route_source`` ``none``, else a :class:`MapRoute` of its points
@@ -298,11 +334,12 @@ def authored_reference_route(
             raise ValueError(f"reference route: {problems[0]}")
         return MapRoute(points=tuple((x, y) for x, y, _ in rows))
     if route_source == "lanelets":
+        # A card's field reads "30" as 30, but not True as 1 (#3285).
         return MapRoute(
             lanelet_ids=tuple(lanelet_ids or ()),
-            speed_kmh=float(speed_kmh or 0.0),
-            start_s=float(start_s or 0.0),
-            lateral_offset_m=float(lateral_offset_m or 0.0),
+            speed_kmh=_card_number("speed_kmh", speed_kmh),
+            start_s=_card_number("start_s", start_s),
+            lateral_offset_m=_card_number("lateral_offset_m", lateral_offset_m),
         )
     raise ValueError(f"reference route: unknown route source {route_source!r}")
 

@@ -853,9 +853,11 @@ def test_a_kept_failure_this_version_cannot_read_is_listed_without_it(
     ]
 
 
-def test_a_kept_string_no_utf8_holds_fails_the_summary(tmp_path: Path) -> None:
+def test_a_kept_string_no_utf8_holds_is_written_back_as_its_escape(
+    tmp_path: Path,
+) -> None:
     """A lone surrogate (an escape JSON allows) is read, and the summary
-    written from it cannot be encoded."""
+    written from it holds the same escape (#3482)."""
     summary = (
         '[{"scenario": "s0", "overrides": null, "stem": "S0", '
         '"note": "\\ud800", "message": "\\ud800"}]'
@@ -863,5 +865,8 @@ def test_a_kept_string_no_utf8_holds_fails_the_summary(tmp_path: Path) -> None:
     (result,) = _kept(tmp_path, summary, 1)
     assert result.message == "\ud800"
     assert result.to_dict() == {"note": "\ud800", "message": "\ud800"}
-    with pytest.raises(UnicodeEncodeError):
-        write_batch_result_json(["s0"], [result], tmp_path / "out")
+    path = write_batch_result_json(["s0"], [result], tmp_path / "out")
+    assert b'"message": "\\ud800"' in path.read_bytes()
+    assert json.loads(path.read_text(encoding="utf-8")) == [
+        {"scenario": "s0", "note": "\ud800", "message": "\ud800"}
+    ]

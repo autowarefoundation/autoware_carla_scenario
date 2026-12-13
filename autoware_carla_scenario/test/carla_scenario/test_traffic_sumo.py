@@ -1,4 +1,4 @@
-"""Tests for the SUMO traffic backend (``traffic.backend=sumo``).
+"""Tests for the SUMO traffic backend (``traffic=sumo``).
 
 The first half needs neither SUMO nor CARLA.  The second runs the backend on a
 real SUMO (libsumo, in-process) over a crossroads roadgen generates, with the
@@ -267,6 +267,143 @@ def test_prepare_refuses_a_tick_that_is_not_whole_milliseconds(
     assert backend._traci is None
 
 
+# #3366: SUMO reads every file option as a comma-separated list.
+_COMMA_REFUSED = "SUMO reads its file options as comma-separated lists"
+
+
+def _comma_dir(tmp_path: Path) -> Path:
+    """An existing directory whose path holds a comma, as a user's might."""
+    directory = tmp_path / "Doe, Jane"
+    directory.mkdir()
+    return directory
+
+
+@pytest.mark.parametrize("key", ["net_path", "route_path"])
+def test_a_sumo_file_with_a_comma_is_refused_by_the_config(
+    key: str, tmp_path: Path
+) -> None:
+    """An existing file SUMO can never open: refused before CARLA starts, not
+    by SUMO splitting it at the comma once the world is loaded (#3366)."""
+    path = _comma_dir(tmp_path) / "file.xml"
+    path.touch()
+    with pytest.raises(ValueError) as refused:
+        SumoBackendConfig.from_mapping({key: str(path)})
+    assert str(refused.value) == (
+        f"traffic.options.{key} must not contain a comma (got {str(path)!r}): "
+        "SUMO reads its file options as comma-separated lists, so it would "
+        "split the path at the comma and open neither part"
+    )
+    # The comma first: a missing path with one is refused for it, too.
+    with pytest.raises(ValueError, match=_COMMA_REFUSED):
+        SumoBackendConfig.from_mapping({key: str(path.with_name("missing.xml"))})
+    plain = tmp_path / "file.xml"
+    plain.touch()
+    assert getattr(SumoBackendConfig.from_mapping({key: str(plain)}), key) == str(plain)
+
+
+def test_a_cache_dir_with_a_comma_is_refused_when_a_network_is_converted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """netconvert writes the converted network into the cache: refused when
+    the config is read, the option and its default alike (#3366), but not
+    when net_path names the network and the cache is never used."""
+    cache = _comma_dir(tmp_path)
+    with pytest.raises(ValueError, match=r"traffic\.options\.cache_dir.*comma"):
+        SumoBackendConfig.from_mapping({"cache_dir": str(cache)})
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    with pytest.raises(ValueError, match=_COMMA_REFUSED):
+        SumoBackendConfig()
+    net = tmp_path / "map.net.xml"
+    net.touch()
+    assert SumoBackendConfig(net_path=str(net)).net_path == str(net)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert SumoBackendConfig().resolved_cache_dir().parent.parent == tmp_path
+
+
+def test_an_output_dir_with_a_comma_is_refused_before_sumo_starts(
+    tmp_path: Path,
+) -> None:
+    """check_output_dir() is the queue's check before CARLA starts; prepare()
+    refuses the run's own directory -- a stem with a comma among them --
+    before SUMO is looked for or anything is built (#3366)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig())
+    out = _comma_dir(tmp_path)
+    with pytest.raises(ValueError, match=r"the run's output directory.*comma"):
+        backend.check_output_dir(out)
+    backend.check_output_dir(tmp_path)
+    for context, named in (
+        (TrafficContext(output_dir=out), "the run's output directory"),
+        (
+            TrafficContext(output_dir=tmp_path, file_stem="Doe, Jane"),
+            "the run's file stem must not contain a comma (got 'Doe, Jane')",
+        ),
+    ):
+        with pytest.raises(ValueError, match=re.escape(named) + ".*" + _COMMA_REFUSED):
+            backend.prepare(context)
+        assert backend._traci is None
+
+
+def test_sumo_splits_even_a_single_file_option_at_a_comma(tmp_path: Path) -> None:
+    """The behaviour the refusals guard against, with the real SUMO: a route
+    file and a log under a directory with a comma, quoting or not, are opened
+    as two paths (#3366).  If a SUMO ever stops splitting, the refusals can
+    go."""
+    sumo = pytest.importorskip("sumo")
+    binary = Path(sumo.SUMO_HOME) / "bin" / "sumo"
+    directory = _comma_dir(tmp_path)
+    net = tmp_path / "grid.net.xml"
+    made = subprocess.run(
+        [
+            str(binary.with_name("netgenerate")),
+            "--grid",
+            "--grid.number=2",
+            "-o",
+            str(net),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+    route = directory / "demand.rou.xml"
+    route.write_text("<routes/>", encoding="utf-8")
+    for args in (
+        ["-r", str(route)],
+        ["-r", f'"{route}"'],
+        ["--log", str(directory / "sumo.log")],
+    ):
+        ran = subprocess.run(
+            [str(binary), "-n", str(net), "--end", "1", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert ran.returncode != 0, args
+    plain = tmp_path / "demand.rou.xml"
+    plain.write_text("<routes/>", encoding="utf-8")
+    ran = subprocess.run(
+        [
+            str(binary),
+            "-n",
+            str(net),
+            "--end",
+            "1",
+            "-r",
+            str(plain),
+            "--log",
+            str(tmp_path / "sumo.log"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert ran.returncode == 0, ran.stderr
+
+
 @pytest.mark.parametrize(
     ("net", "prefix"),
     [
@@ -509,6 +646,298 @@ def test_a_vehicle_not_held_takes_its_speed_into_the_queue_model() -> None:
     assert backend._to_mesoscopic("v", 0.0)
     assert meso.max_speed["v"] == pytest.approx(12.0)
     assert backend._meso_held == {}
+
+
+class _DrawnVehicles(_HeldVehicles):
+    """:class:`_HeldVehicles` for any vehicle, keeping what each was given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.present = set()
+        self.given: dict[str, dict[str, float]] = {}
+
+    def getMaxSpeed(self, sumo_id: str) -> float:
+        return self.max_speed.get(sumo_id, 20.0)
+
+    def _give(self, sumo_id: str, name: str, value: float) -> None:
+        self.given.setdefault(sumo_id, {})[name] = value
+
+    def setSpeedFactor(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "speed_factor", value)
+
+    def setMinGap(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "min_gap_m", value)
+
+    def setAccel(self, sumo_id: str, value: float) -> None:
+        self._give(sumo_id, "accel", value)
+
+    def setParameter(self, sumo_id: str, key: str, value: str) -> None:
+        pass
+
+    def setLaneChangeMode(self, sumo_id: str, mode: int) -> None:
+        self._give(sumo_id, "lane_change_mode", mode)
+
+    def setSpeedMode(self, sumo_id: str, mode: int) -> None:
+        pass
+
+    def setColor(self, sumo_id: str, color: Any) -> None:
+        pass
+
+
+class _LeavingQueueModel(_QueueModel):
+    """:class:`_QueueModel` that answers what it took out, as SUMO's does."""
+
+    def remove(self, sumo_id: str) -> Any:
+        return self.max_speed.pop(sumo_id, None)
+
+    def close(self) -> None:
+        pass
+
+
+def _drawing_backend(
+    **fields: Any,
+) -> tuple[Any, _DrawnVehicles, _QueueModel, list[str]]:
+    """A running SUMO backend over the fakes that draws *fields* from the
+    run's parameter stream as :meth:`prepare` seeds it (seed 7); the list is
+    what departs in the next step."""
+    import random
+
+    from autoware_carla_scenario.seed import SUMO_PARAMETERS_STREAM, derived_seed
+    from autoware_carla_scenario.traffic.parameters import VehicleParameters
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    vehicles = _DrawnVehicles()
+    departing: list[str] = []
+    backend._traci = SimpleNamespace(
+        vehicle=vehicles,
+        route=SimpleNamespace(add=lambda route_id, edges: None),
+        simulation=SimpleNamespace(
+            getArrivedIDList=lambda: [], getDepartedIDList=lambda: list(departing)
+        ),
+    )
+    meso = _LeavingQueueModel()
+    backend._meso = meso  # type: ignore[assignment]
+    backend._running = True
+    backend._draws = random.Random(derived_seed(7, SUMO_PARAMETERS_STREAM))
+    backend.set_vehicle_parameters(VehicleParameters(**fields))
+    return backend, vehicles, meso, departing
+
+
+def _depart(
+    backend: Any, vehicles: _DrawnVehicles, departing: list[str], *ids: str
+) -> None:
+    """Have *ids* depart in a SUMO step, as :meth:`_step_sumo` handles one."""
+    departing[:] = ids
+    vehicles.present.update(ids)
+    backend._departed = None
+    backend._forget_arrived()
+    backend._apply_parameters()
+    departing.clear()
+
+
+def _gap_and_factor(vehicles: _DrawnVehicles, sumo_id: str) -> tuple[float, float]:
+    given = vehicles.given[sumo_id]
+    return round(given["min_gap_m"], 3), round(given["speed_factor"], 3)
+
+
+@pytest.mark.parametrize("round_trip", [False, True])
+def test_a_vehicle_keeps_its_draws_across_a_mesoscopic_round_trip(
+    round_trip: bool,
+) -> None:
+    """Back from the queue model, a vehicle is re-added, so it departs
+    again: it is given the draws it had, drawing nothing new, and the vehicle
+    after it draws what it would have had it never left (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1), min_gap_m=Spread(2.5, 1.0)
+    )
+    _depart(backend, vehicles, departing, "bg1")
+    assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+    if round_trip:
+        assert backend._to_mesoscopic("bg1", 0.0)
+        vehicles.given.pop("bg1")
+        assert backend._to_microscopic(None, "bg1", 1.0)
+        _depart(backend, vehicles, departing, "bg1")
+        assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+        assert backend._meso_draws == {}
+    _depart(backend, vehicles, departing, "bg2")
+    assert _gap_and_factor(vehicles, "bg1") == (0.649, 1.051)
+    assert _gap_and_factor(vehicles, "bg2") == (0.924, 0.922)
+
+
+@pytest.mark.parametrize("held", [None, "bg2"])
+def test_a_run_wide_override_draws_for_a_vehicle_in_the_queue_model_in_its_turn(
+    held: str | None,
+) -> None:
+    """A run-wide override given while a vehicle is in the queue model draws
+    for it too, in its turn among SUMO's: it comes back with the new draw,
+    and the vehicles after it draw what they would have had it never left
+    (#3444).  ``None`` is the baseline the held case must match."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1), min_gap_m=Spread(2.5, 1.0)
+    )
+    _depart(backend, vehicles, departing, "bg1", "bg2", "bg3")
+    if held is not None:
+        assert backend._to_mesoscopic(held, 0.0)
+    backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6, 0.5)))
+    if held is not None:
+        assert backend._to_microscopic(None, held, 1.0)
+        _depart(backend, vehicles, departing, held)
+    given = {
+        i: {k: round(v, 3) for k, v in vehicles.given[i].items()}
+        for i in vehicles.given
+    }
+    assert given == {
+        "bg1": {"speed_factor": 1.051, "min_gap_m": 0.649, "accel": 1.503},
+        "bg2": {"speed_factor": 0.922, "min_gap_m": 0.924, "accel": 2.62},
+        "bg3": {"speed_factor": 1.093, "min_gap_m": 2.746, "accel": 2.561},
+    }
+
+
+def _round(vehicles: _DrawnVehicles) -> dict[str, dict[str, float]]:
+    return {
+        sumo_id: {name: round(value, 3) for name, value in given.items()}
+        for sumo_id, given in vehicles.given.items()
+    }
+
+
+@pytest.mark.parametrize("round_trip", [False, True])
+def test_an_entitys_own_draws_are_kept_not_redrawn_across_a_round_trip(
+    round_trip: bool,
+) -> None:
+    """Its own overrides' draws come back with it like the run's, drawing
+    nothing new: drawn again on every return, they took the next vehicle's
+    draw from the run's stream (#3444, #2592).  ``False`` is the baseline."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "e1")
+    own = VehicleParameters(min_gap_m=Spread(2.5, 1.0))
+    backend._keep_own_overrides("e1", own)
+    backend._draw_vehicle("e1", own)
+    if round_trip:
+        assert backend._to_mesoscopic("e1", 0.0)
+        vehicles.given.pop("e1")
+        assert backend._to_microscopic(None, "e1", 1.0)
+        _depart(backend, vehicles, departing, "e1")
+    _depart(backend, vehicles, departing, "bg2")
+    assert _round(vehicles) == {
+        "e1": {"speed_factor": 1.051, "min_gap_m": 0.649},
+        "bg2": {"speed_factor": 0.922},
+    }
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_an_entitys_own_override_while_mesoscopic_draws_where_it_would_have(
+    held: bool,
+) -> None:
+    """Given while the queue model holds the entity, its own override is
+    drawn at once, as in SUMO, and kept for its return: the vehicles after
+    it draw what they would have had it never left (#3444).  ``False`` is
+    the baseline."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "e1", "bg2")
+    entity = SimpleNamespace(actor=None, role_name="npc")
+    if held:
+        assert backend._to_mesoscopic("e1", 0.0)
+        backend._meso_entities["e1"] = entity
+    else:
+        backend._driven["e1"] = entity
+    backend.override_entity_parameters(
+        None, VehicleParameters(min_gap_m=Spread(2.5, 1.0)), entity
+    )
+    _depart(backend, vehicles, departing, "bg3")
+    gap = (
+        backend._meso_draws["e1"]["min_gap_m"]
+        if held
+        else vehicles.given["e1"]["min_gap_m"]
+    )
+    assert round(gap, 3) == 1.723
+    assert round(vehicles.given["bg3"]["speed_factor"], 3) == 0.842
+
+
+def test_a_released_vehicle_back_from_the_queue_model_keeps_its_draws() -> None:
+    """Put back and published before it departs (released to CARLA), it
+    keeps its draws, sent nothing; a run-wide override meanwhile does not
+    draw for it, as for any vehicle CARLA drives (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "bg1")
+    first = dict(vehicles.given["bg1"])
+    assert backend._to_mesoscopic("bg1", 0.0)
+    vehicles.given.pop("bg1")
+    assert backend._to_microscopic(None, "bg1", 1.0)
+    backend._external["bg1"] = SimpleNamespace(id=1)
+    vehicles.present.discard("bg1")  # not departed yet
+    backend.override_vehicle_parameters(None, VehicleParameters(accel=Spread(2.6)))
+    assert backend._meso_draws["bg1"] == first
+    _depart(backend, vehicles, departing, "bg1")
+    assert "bg1" not in vehicles.given
+    assert backend._vehicle_draws["bg1"] == first
+
+
+def test_a_published_vehicle_back_from_the_queue_model_is_sent_nothing() -> None:
+    """Published before it departs again, CARLA drives it: its kept draws
+    are not sent -- ``lane_changes`` would undo the lane-change mode 0
+    :meth:`_publish` gave it -- nor is anything new drawn, and it keeps
+    them for a later round trip (#3444)."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        lane_changes=False, speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "e1")
+    kept = dict(backend._vehicle_draws["e1"])
+    state = backend._draws.getstate()
+    assert backend._to_mesoscopic("e1", 0.0)
+    assert backend._to_microscopic(None, "e1", 1.0)
+    backend._publish("e1", SimpleNamespace(id=1))
+    assert vehicles.given["e1"]["lane_change_mode"] == 0
+    given = dict(vehicles.given["e1"])
+    _depart(backend, vehicles, departing, "e1")
+    assert vehicles.given["e1"] == given
+    assert backend._draws.getstate() == state
+    assert backend._vehicle_draws["e1"] == kept
+
+
+def test_the_draws_kept_for_a_mesoscopic_vehicle_go_with_it() -> None:
+    """One that leaves the run while the queue model holds it, or before it
+    departs again, takes the draws kept for it along, as does closing."""
+    from autoware_carla_scenario.traffic.parameters import Spread
+
+    backend, vehicles, _meso, departing = _drawing_backend(
+        speed_factor=Spread(1.0, 0.1)
+    )
+    _depart(backend, vehicles, departing, "bg1", "bg2", "bg3")
+    backend._background.update({"bg1", "bg2"})
+    for sumo_id in ("bg1", "bg2", "bg3"):
+        assert backend._to_mesoscopic(sumo_id, 0.0)
+    assert set(backend._meso_draws) == {"bg1", "bg2", "bg3"}
+    assert backend._vehicle_draws == {}
+    backend.remove_background(None, "bg1")  # held in the queue model
+    assert backend._to_microscopic(None, "bg2", 1.0)
+    backend.remove_background(None, "bg2")  # put back, not departed yet
+    assert set(backend._meso_draws) == {"bg3"}
+    _depart(backend, vehicles, departing, "bg4")
+    assert set(backend._vehicle_draws) == {"bg4"}
+    backend._background.add("bg4")
+    backend.remove_background(None, "bg4")  # in SUMO
+    assert backend._vehicle_draws == {}
+    backend.close()
+    assert backend._meso_draws == {} and backend._vehicle_draws == {}
 
 
 class _Roads:
@@ -1519,8 +1948,8 @@ def test_a_map_roadgen_refuses_is_imported_by_netconvert(
     assert warning.startswith(
         "roadgen could not convert the map (the map failed validation "
         "(2 issues):); building the SUMO network with netconvert's own "
-        "OpenDRIVE import instead (curve_lateral_acceleration: roadgen's, "
-        "not applied)"
+        "OpenDRIVE import instead, without roadgen's traces or safe weights "
+        "(curve_lateral_acceleration: roadgen's, not applied)"
     ), warning
     # Cached like any other.
     assert (
@@ -1546,6 +1975,586 @@ def test_a_map_neither_converts_says_both_refused(
     ):
         network_module.build_network("<OpenDRIVE>not a map", tmp_path / "cache")
     assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
+
+
+def _netconvert_refusing_roadgen(tmp_path: Path, real: str, *, own: bool) -> Path:
+    """A netconvert failing on roadgen's network (``-c <prefix>.netccfg``) as
+    SUMO 1.27.1 does on the Nishishinjuku map's (#3445), logging each call to
+    ``calls``; its own OpenDRIVE import runs the real *real* when *own*, and
+    fails as well otherwise."""
+    calls = tmp_path / "calls"
+    script = tmp_path / "netconvert"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{calls}"\n'
+        f'[ "$1" = --version ] && exec "{real}" "$@"\n'
+        'if [ "$1" = -c ]; then\n'
+        "  echo \"Warning: Ignoring self-looped edge '133.fwd'\" >&2\n"
+        '  echo "Error: Additional lane information could not be set - the '
+        "edge with id '133.fwds' is not known.\" >&2\n"
+        "  echo 'Quitting (on error).' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        + (f'exec "{real}" "$@"\n' if own else "echo 'Error: no import' >&2\nexit 2\n")
+    )
+    script.chmod(0o755)
+    return script
+
+
+@needs_sumo
+def test_a_roadgen_network_netconvert_fails_on_is_imported_by_netconvert(
+    crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3445: roadgen converts the Nishishinjuku map, but netconvert fails on
+    what it wrote; netconvert's own OpenDRIVE import builds the network, and
+    nothing of roadgen's is kept beside it."""
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.network import SignalTable
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=True)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network = network_module.build_network(
+            crossroads.read_text(), cache, 2.5, cycle_on_sidewalks=True
+        )
+    assert network.net_file.is_file()
+    assert "<edge" in network.net_file.read_text()
+    [warning] = [r.getMessage() for r in caplog.records]
+    assert warning == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.); building the SUMO network with netconvert's own "
+        "OpenDRIVE import instead, without roadgen's traces or safe weights "
+        "(curve_lateral_acceleration, cycle_on_sidewalks: roadgen's, not "
+        "applied)"
+    ), warning
+    # roadgen's traces and weights name its edges, not this network's: the
+    # lights are matched by position, and demand is not weighted.
+    assert SignalTable.load(network) is None
+    assert sorted(p.name for p in network.net_file.parent.iterdir()) == [
+        "map.xodr",
+        "network.net.xml",
+    ]
+    calls = (tmp_path / "calls").read_text().split()
+    assert calls[-2:] == ["-c", "--opendrive-files"]
+    # Cached like any other, not built again on the next run.
+    caplog.clear()
+    assert (
+        network_module.build_network(
+            crossroads.read_text(), cache, 2.5, cycle_on_sidewalks=True
+        )
+        == network
+    )
+    assert (tmp_path / "calls").read_text().split() == calls + ["--version"]
+    assert not caplog.records
+    assert not any(p.name.startswith(".") and p.is_dir() for p in cache.iterdir())
+
+
+@needs_sumo
+def test_a_map_netconvert_fails_on_both_ways_names_both_failures(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3445: when netconvert's own import fails too, the error names both."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=False)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    with pytest.raises(TrafficBackendError) as failed:
+        network_module.build_network(crossroads.read_text(), tmp_path / "cache")
+    assert str(failed.value) == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.), and neither could its own OpenDRIVE import (2): "
+        "Error: no import"
+    )
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == []  # cleaned up
+
+
+@needs_sumo
+def test_a_netconvert_killed_on_roadgens_network_does_not_fall_back(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A netconvert killed by a signal (the OOM killer) says nothing of the
+    map: no fallback, and nothing cached that a later run would reuse."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    calls = tmp_path / "calls"
+    netconvert = tmp_path / "netconvert"
+    netconvert.write_text(
+        "#!/bin/sh\n"
+        f'echo "$1" >> "{calls}"\n'
+        '[ "$1" = -c ] && kill -9 $$\n'
+        f'exec "{real}" "$@"\n'
+    )
+    netconvert.chmod(0o755)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^netconvert failed: SUMO's netconvert \(.*\) was killed by SIGKILL$",
+    ) as failed:
+        network_module.build_network(crossroads.read_text(), cache)
+    assert not isinstance(failed.value, network_module._NetconvertFailed)
+    assert "--opendrive-files" not in calls.read_text().split()
+    assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
+
+
+def test_a_left_hand_map_is_one_with_a_left_hand_driving_road() -> None:
+    from autoware_carla_scenario.traffic.sumo.network import _drives_on_the_left
+
+    def road(rule: str, lane: str) -> str:
+        return (
+            f'<road id="1" junction="-1"{rule}><lanes><laneSection s="0">'
+            f'<left><lane id="1" type="{lane}"/></left>'
+            '<center><lane id="0" type="none"/></center>'
+            "</laneSection></lanes></road>"
+        )
+
+    def opendrive(*roads: str) -> str:
+        return "<OpenDRIVE>" + "".join(roads) + "</OpenDRIVE>"
+
+    assert _drives_on_the_left(opendrive(road(' rule="LHT"', "driving")))
+    assert _drives_on_the_left(
+        opendrive(road("", "driving"), road(' rule="lht"', "driving"))
+    )
+    # OpenDRIVE's default is right-hand traffic.
+    assert not _drives_on_the_left(opendrive(road("", "driving")))
+    assert not _drives_on_the_left(opendrive(road(' rule="RHT"', "driving")))
+    # A footway alone carries no traffic to run backwards.
+    assert not _drives_on_the_left(opendrive(road(' rule="LHT"', "sidewalk")))
+    assert not _drives_on_the_left("<OpenDRIVE>not a map")
+    # OpenDRIVE 1.8 puts its elements in a default namespace.
+    assert _drives_on_the_left(
+        '<OpenDRIVE xmlns="http://code.asam.net/simulation/standard/'
+        'opendrive_schema">' + road(' rule="LHT"', "driving") + "</OpenDRIVE>"
+    )
+
+
+@needs_sumo
+def test_a_left_hand_map_netconvert_fails_on_is_not_imported_backwards(
+    left_hand_crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3448: netconvert's own OpenDRIVE import ignores rule="LHT" and builds
+    every lane of a left-hand map backwards; the build fails, naming why,
+    rather than hand out a network whose traffic drives the wrong way."""
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    real = network_module._binary("netconvert")
+    netconvert = _netconvert_refusing_roadgen(tmp_path, real, own=True)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    cache = tmp_path / "cache"
+    with pytest.raises(TrafficBackendError) as failed:
+        network_module.build_network(left_hand_crossroads.read_text(), cache)
+    assert str(failed.value) == (
+        "netconvert could not build roadgen's network (1: Error: Additional "
+        "lane information could not be set - the edge with id '133.fwds' is "
+        "not known.), and netconvert's own OpenDRIVE import cannot stand in: "
+        'the map drives on the left (rule="LHT"), which that import ignores, '
+        "building every lane backwards"
+    )
+    assert "--opendrive-files" not in (tmp_path / "calls").read_text().split()
+    # Nothing cached that a later run would reuse.
+    assert not [p for p in cache.iterdir() if not p.name.endswith(".lock")]
+
+
+@needs_sumo
+def test_a_left_hand_map_roadgen_refuses_is_not_imported_backwards(
+    left_hand_crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from autoware_carla_scenario.traffic import TrafficBackendError
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    monkeypatch.setitem(sys.modules, "roadgen", _RefusingRoadgen)
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^roadgen could not convert the map \(.*\), and netconvert's own "
+        r"OpenDRIVE import cannot stand in: the map drives on the left",
+    ):
+        network_module.build_network(
+            left_hand_crossroads.read_text(), tmp_path / "cache"
+        )
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == []
+
+
+_LOOP_WAYS = (
+    ("in", "loop", 0, 0),
+    ("in", "loop", 1, 1),
+    ("loop", "out", 0, 0),
+    ("loop", "out", 1, 1),
+)
+
+
+def _self_looped_plain_xml(
+    directory: Path,
+    loop_shape: str,
+    ways: tuple[tuple[str, str, int, int], ...] = _LOOP_WAYS,
+) -> str:
+    """roadgen's plain XML of a road (``in``) into a junction ``j``, a road
+    (``loop``, along *loop_shape*) from ``j`` back into it -- as a road both
+    of whose ends meet the same OpenDRIVE junction becomes -- and a road
+    (``out``) out of it, two lanes each, joined by *ways* (from edge, to edge,
+    from lane, to lane), each under a light at ``j`` (link index: its place in
+    *ways*); the prefix."""
+    prefix = "loop"
+
+    def write(suffix: str, root: str, body: str) -> None:
+        (directory / f"{prefix}.{suffix}.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n' f"<{root}>\n{body}</{root}>\n",
+            encoding="utf-8",
+        )
+
+    write(
+        "nod",
+        "nodes",
+        '<node id="a" x="0.0" y="0.0" z="0.0"/>\n'
+        '<node id="j" x="50.0" y="0.0" z="0.0" type="traffic_light"/>\n'
+        '<node id="b" x="100.0" y="0.0" z="0.0"/>\n',
+    )
+
+    def edge(edge_id: str, start: str, end: str, points: str) -> str:
+        # Both lanes along the road's own points, a lane width apart in y:
+        # enough for netconvert, which needs no more than a lane shape.
+        lanes = "".join(
+            f'<lane index="{i}" width="3.5" shape="'
+            + " ".join(
+                f"{float(x):.3f},{float(y) + dy:.3f},0.000"
+                for x, y, _z in (p.split(",") for p in points.split())
+            )
+            + '"/>'
+            for i, dy in enumerate((-1.75, 1.75))
+        )
+        return (
+            f'<edge id="{edge_id}" from="{start}" to="{end}" numLanes="2" '
+            f'speed="13.9" shape="{points}">{lanes}</edge>\n'
+        )
+
+    write(
+        "edg",
+        "edges",
+        edge("in", "a", "j", "0,0,0 40,0,0")
+        + edge("loop", "j", "j", loop_shape)
+        + edge("out", "j", "b", "60,0,0 100,0,0"),
+    )
+    write(
+        "con",
+        "connections",
+        "".join(
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{o}"/>\n'
+            for a, b, i, o in ways
+        )
+        + '<delete from="in" to="out"/>\n',
+    )
+    write(
+        "tll",
+        "tlLogics",
+        '<tlLogic id="j" type="static" programID="0" offset="0">'
+        '<phase duration="30" state="GGrr"/><phase duration="30" state="rrGG"/>'
+        "</tlLogic>\n"
+        + "".join(
+            f'<connection from="{a}" to="{b}" fromLane="{i}" toLane="{o}" '
+            f'tl="j" linkIndex="{index}"/>\n'
+            for index, (a, b, i, o) in enumerate(ways)
+        ),
+    )
+    for kind in ("src", "dst", "via"):
+        write(
+            f"safe.{kind}",
+            "edgedata",
+            f'<interval id="{kind}" begin="0" end="1">'
+            '<edge id="in" value="40.000"/><edge id="loop" value="12.000"/>'
+            '<edge id="out" value="40.000"/></interval>\n',
+        )
+    (directory / f"{prefix}.netccfg").write_text(
+        "<configuration><input>"
+        + "".join(
+            f'<{option}-files value="{prefix}.{suffix}.xml"/>'
+            for option, suffix in (
+                ("node", "nod"),
+                ("edge", "edg"),
+                ("connection", "con"),
+                ("tllogic", "tll"),
+            )
+        )
+        + f'</input><output><output-file value="{prefix}.net.xml"/></output>'
+        '<processing><offset.disable-normalization value="true"/>'
+        "</processing></configuration>\n",
+        encoding="utf-8",
+    )
+    return prefix
+
+
+def _light_links(net: Any) -> dict[tuple[str, str, int], int]:
+    """Junction ``j``'s light links: (from edge, to edge, from lane) -> index."""
+    return {
+        (into.getEdge().getID(), onto.getEdge().getID(), into.getIndex()): index
+        for into, onto, index in net.getTLS("j").getConnections()
+    }
+
+
+@needs_sumo
+def test_a_self_looped_road_out_of_its_junction_is_split_for_netconvert(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: netconvert ignores an edge from a junction back to itself, then
+    fails on its lanes and connections (the Nishishinjuku map has eight); a
+    long one, which runs out of its junction, is split at its middle and
+    built, its light's links keep their indices -- roadgen's trace's -- and
+    its safe weights are shared between its halves."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    # Out 100 m from the junction and back.
+    prefix = _self_looped_plain_xml(tmp_path, "45,0,0 45,100,0 55,100,0 55,0,0")
+    netconvert = network_module._binary("netconvert")
+    unsplit = subprocess.run(
+        [netconvert, "-c", f"{prefix}.netccfg"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert unsplit.returncode != 0
+    assert "self-looped edge 'loop'" in unsplit.stderr
+
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network_module._build_roadgen_network(
+            netconvert, ["-c", f"{prefix}.netccfg"], tmp_path, prefix
+        )
+    assert [r.getMessage() for r in caplog.records] == [
+        "roadgen's network has 1 self-looped road(s), both ends at the same "
+        "junction, which netconvert cannot build as they are: loop split in two "
+        "at the middle (the second half '<edge>#2'), none folded into the "
+        "junction that covers it"
+    ]
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"))
+    first, second = net.getEdge("loop"), net.getEdge("loop#2")
+    assert first.getFromNode().getID() == "j"
+    assert first.getToNode().getID() == second.getFromNode().getID() == "loop#middle"
+    assert second.getToNode().getID() == "j"
+    assert [e.getID() for e in net.getEdge("in").getOutgoing()] == ["loop"]
+    assert [e.getID() for e in first.getOutgoing()] == ["loop#2"]
+    assert [e.getID() for e in second.getOutgoing()] == ["out"]
+    # Halved at the middle, both alike: most of the road's 210 m (netconvert
+    # takes the junction's shape and the middle node's off it).
+    assert first.getLength() == pytest.approx(second.getLength(), abs=1.0)
+    assert first.getLength() + second.getLength() > 180.0
+    assert _light_links(net) == {
+        ("in", "loop", 0): 0,
+        ("in", "loop", 1): 1,
+        ("loop#2", "out", 0): 2,
+        ("loop#2", "out", 1): 3,
+    }
+    for kind in ("src", "dst", "via"):
+        text = (tmp_path / f"{prefix}.safe.{kind}.xml").read_text()
+        assert '<edge id="loop" value="6.000"' in text
+        assert '<edge id="loop#2" value="6.000"' in text
+
+
+@needs_sumo
+def test_a_self_looped_road_its_junction_covers_is_folded_into_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: a short self-looped road lies inside the shape netconvert gives
+    its junction, which would cut the halves of a split down to stubs joined
+    backwards; it is folded into the junction instead: each way through it is
+    one way across the junction, along the road, under the light of the way
+    in, and the light's other links keep their indices."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    prefix = _self_looped_plain_xml(tmp_path, "45,0,0 50,10,0 55,0,0")
+    netconvert = network_module._binary("netconvert")
+    with caplog.at_level("WARNING", logger=network_module.__name__):
+        network_module._build_roadgen_network(
+            netconvert, ["-c", f"{prefix}.netccfg"], tmp_path, prefix
+        )
+    assert [r.getMessage() for r in caplog.records] == [
+        "roadgen's network has 1 self-looped road(s), both ends at the same "
+        "junction, which netconvert cannot build as they are: none split in two "
+        "at the middle (the second half '<edge>#2'), loop folded into the "
+        "junction that covers it"
+    ]
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"), withInternal=True)
+    assert not net.hasEdge("loop") and not net.hasEdge("loop#2")
+    into = net.getEdge("in")
+    assert [e.getID() for e in into.getOutgoing()] == ["out"]
+    # Each lane along the road it was: out to y = 10 +- 1.75 and back.
+    for lane in (0, 1):
+        [way] = [
+            c
+            for c in into.getConnections(net.getEdge("out"))
+            if c.getFromLane().getIndex() == lane
+        ]
+        assert way.getToLane().getIndex() == lane
+        shape = net.getLane(way.getViaLaneID()).getShape()
+        assert max(y for _x, y in shape) > 6.0
+    # The light of the way in; 2 and 3 (the way out) are unused, not reused.
+    assert _light_links(net) == {("in", "out", 0): 0, ("in", "out", 1): 1}
+    for kind in ("src", "dst", "via"):
+        assert 'id="loop"' not in (tmp_path / f"{prefix}.safe.{kind}.xml").read_text()
+
+
+@needs_sumo
+def test_a_folded_road_a_way_in_needs_a_lane_change_on_still_joins_it(
+    tmp_path: Path,
+) -> None:
+    """A way into a folded road whose lane has no way out of it -- the road's
+    ways out leave from its other lane -- is joined to the nearest lane's way
+    out, not dropped, which would leave the road into it a dead end."""
+    from xml.etree import ElementTree
+
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    prefix = _self_looped_plain_xml(
+        tmp_path,
+        "45,0,0 50,10,0 55,0,0",
+        (("in", "loop", 0, 0), ("loop", "out", 1, 1)),
+    )
+    network_module._build_roadgen_network(
+        network_module._binary("netconvert"),
+        ["-c", f"{prefix}.netccfg"],
+        tmp_path,
+        prefix,
+    )
+    net = sumolib.net.readNet(str(tmp_path / f"{prefix}.net.xml"))
+    into = net.getEdge("in")
+    assert [e.getID() for e in into.getOutgoing()] == ["out"]
+    [way] = into.getConnections(net.getEdge("out"))
+    assert (way.getFromLane().getIndex(), way.getToLane().getIndex()) == (0, 1)
+    assert _light_links(net) == {("in", "out", 0): 0}
+    cuts = [
+        (c.get("from"), c.get("to"))
+        for c in ElementTree.parse(tmp_path / f"{prefix}.con.xml").iter("delete")
+    ]
+    assert len(cuts) == len(set(cuts))
+    assert ("in", "out") not in cuts
+
+
+@pytest.mark.slow
+@needs_sumo
+def test_the_nishishinjuku_map_builds_a_network_hybrid_can_read(
+    tmp_path: Path,
+) -> None:
+    """#3445, #3448: the repository's default map builds a SUMO network --
+    roadgen's, its self-looped roads split or folded -- in CARLA's frame,
+    which sumolib reads as the hybrid backend does, and whose lanes run the
+    map's way: the map drives on the left, which netconvert's own import
+    builds backwards."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.options import _net_offset
+    from autoware_carla_scenario.traffic.sumo.network import (
+        SignalTable,
+        build_network,
+    )
+
+    xodr = Path(__file__).parents[3] / "data" / "nishishinjuku_carla.xodr"
+    network = build_network(xodr.read_text(encoding="utf-8"), tmp_path / "cache")
+    assert _net_offset(network.net_file) == (0.0, 0.0)
+    net = sumolib.net.readNet(str(network.net_file))
+    assert len(net.getEdges()) > 100
+    # roadgen's network, with its traces and safe weights.
+    assert all(p.is_file() for p in network.trace_files)
+    assert SignalTable.load(network) is not None
+    assert Path(f"{network.weights_prefix}.src.xml").is_file()
+    # Road 8 runs from junction 1014 to road 9 (rule="LHT", its left lanes
+    # along its reference line); netconvert's own import ran it backwards.
+    road = net.getEdge("8.fwd")
+    assert road.getFromNode().getID() == "j_1014"
+    assert [e.getID() for e in road.getOutgoing()] == ["9.fwd"]
+    # Its roads both of whose ends meet one junction: a long one split in
+    # two, a short one the junction's shape covers folded into it.
+    assert [e.getID() for e in net.getEdge("242.fwd").getOutgoing()] == ["242.fwd#2"]
+    assert net.getEdge("242.fwd#2").getToNode().getID() == "j_1025"
+    assert not net.hasEdge("133.fwd")
+    assert "248.fwd" in [e.getID() for e in net.getEdge("246.fwd").getOutgoing()]
+
+
+@pytest.mark.slow
+@needs_sumo
+def test_each_nishishinjuku_link_follows_the_light_of_its_own_movement(
+    tmp_path: Path,
+) -> None:
+    """#3450: roadgen traces each of the map's lights, which stand on the
+    junctions' connecting roads, to every link leaving its lane, and the last
+    light in actor order won.  Lights standing where CARLA has them (their
+    stop and exit points, read off mini-carla) now each switch their own."""
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+    from autoware_carla_scenario.traffic.sumo.network import build_network
+
+    xodr = Path(__file__).parents[3] / "data" / "nishishinjuku_carla.xodr"
+    network = build_network(xodr.read_text(encoding="utf-8"), tmp_path / "cache")
+    net = sumolib.net.readNet(str(network.net_file))
+
+    def controlled(tls: str) -> list[list[tuple[str, str, str]]]:
+        links: dict[int, list[tuple[str, str, str]]] = {}
+        for in_lane, out_lane, index in net.getTLS(tls).getConnections():
+            links.setdefault(index, []).append((in_lane.getID(), out_lane.getID(), ""))
+        return [links.get(i, []) for i in range(max(links) + 1)]
+
+    def light(
+        opendrive_id: str, stop: tuple[float, float], out: tuple[float, float]
+    ) -> SimpleNamespace:
+        exit_point = _Waypoint(*out, in_junction=False)
+        middle = _Waypoint(*stop, in_junction=True, ahead=[exit_point])
+        start = _Waypoint(*stop, in_junction=True, ahead=[middle])
+        return SimpleNamespace(
+            get_opendrive_id=lambda: opendrive_id,
+            get_affected_lane_waypoints=lambda: [start],
+        )
+
+    # Junction 1010: from road 85 onto road 66 (light 58) and 67 (210);
+    # junction 1029: from road 257 onto 250 (265) and 249 (266, 268 a lane on).
+    stop_1010, stop_1029 = (-122.88, -227.76), (252.37, -347.01)
+    lights = {
+        "58": light("58", stop_1010, (-132.27, -278.88)),
+        "210": light("210", stop_1010, (-129.47, -279.30)),
+        "265": light("265", stop_1029, (281.79, -325.18)),
+        "266": light("266", stop_1029, (281.67, -328.36)),
+        "268": light("268", stop_1029, (281.82, -331.31)),
+    }
+    backend = SumoTrafficBackend()
+    backend._network = network
+    backend._net = net
+    backend._offset = (0.0, 0.0)
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(getControlledLinks=controlled)
+    )
+    for order in (list(lights.values()), list(reversed(lights.values()))):
+        world = SimpleNamespace(
+            get_actors=lambda order=order: SimpleNamespace(filter=lambda _: order)
+        )
+        matched = backend._match_signals(world)
+        leading = {
+            link: [
+                tl.get_opendrive_id()
+                for tl in matched[link][: backend._signal_leads.get(link, 99)]
+            ]
+            for link in matched
+        }
+        assert leading[("j_1010", 7)] == ["58"]
+        assert leading[("j_1010", 8)] == ["210"]
+        assert leading[("j_1029", 2)] == ["265"]
+        assert leading[("j_1029", 0)] == ["268"]
+        assert leading[("j_1029", 1)] == ["266"]
 
 
 @needs_sumo
@@ -1587,8 +2596,101 @@ def test_a_cached_network_is_one_of_the_same_sanitized_map_and_netconvert(
         network_module._netconvert_version(str(other))
     )
     monkeypatch.setattr(network_module, "_binary", lambda name: str(other))
-    with pytest.raises(TrafficBackendError, match=r"^netconvert failed \(3\)"):
+    with pytest.raises(
+        TrafficBackendError,
+        match=r"^netconvert could not build roadgen's network \(3: no output\), "
+        r"and neither could its own OpenDRIVE import \(3\)",
+    ):
         network_module.build_network(opendrive, cache)
+
+
+@needs_sumo
+def test_a_cache_entry_without_its_network_is_built_again(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3374: an entry that lost network.net.xml but kept the rest made the
+    rename of every later build fail with ENOTEMPTY; it is replaced instead."""
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()  # a partial cleanup: the entry keeps its traces
+    assert any(built.net_file.parent.iterdir())
+    for _ in range(2):
+        assert network_module.build_network(opendrive, cache) == built
+        assert built.net_file.is_file()
+    # No scratch or stale directory is left behind; only the entry and the
+    # lock the replacement was made under.
+    key = built.net_file.parent.name
+    assert sorted(p.name for p in cache.iterdir()) == [f".{key}.lock", key]
+
+
+@needs_sumo
+def test_a_plain_build_landing_while_the_stale_network_is_aside_is_kept(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3374: a build that never saw the stale entry renames its own in while
+    the replacing one has moved the stale entry aside; the replacing one keeps
+    it rather than raising ENOTEMPTY."""
+    import os
+    import tempfile
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.utils import cache_entry
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()
+    entry = built.net_file.parent
+    rename = os.rename
+
+    def racing_rename(src: Any, dst: Any) -> None:
+        rename(src, dst)
+        if Path(src) == entry:  # the stale entry was just moved aside
+            other = Path(tempfile.mkdtemp(dir=cache))
+            (other / built.net_file.name).write_text("other", encoding="utf-8")
+            rename(other, entry)  # the other build, unlocked
+
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
+    assert network_module.build_network(opendrive, cache) == built
+    assert built.net_file.read_text(encoding="utf-8") == "other"
+    assert sorted(p.name for p in cache.iterdir()) == [
+        f".{entry.name}.lock",
+        entry.name,
+    ]
+
+
+@needs_sumo
+def test_a_stale_network_entry_replaced_meanwhile_is_kept(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3374: a build whose rename failed on the stale entry finds, under the
+    lock, that another one has already replaced it, and keeps that entry."""
+    import os
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.utils import cache_entry
+
+    cache = tmp_path / "cache"
+    opendrive = crossroads.read_text()
+    built = network_module.build_network(opendrive, cache)
+    built.net_file.unlink()
+    rename = os.rename
+
+    def racing_rename(src: Any, dst: Any) -> None:
+        try:
+            rename(src, dst)
+        except OSError:
+            if Path(dst) == built.net_file.parent:  # the winner, meanwhile
+                built.net_file.write_text("winner", encoding="utf-8")
+            raise
+
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
+    assert network_module.build_network(opendrive, cache) == built
+    assert built.net_file.read_text(encoding="utf-8") == "winner"
+    assert not any(p.name.startswith(".") for p in cache.iterdir())
 
 
 def test_a_netconvert_that_cannot_say_its_version_keys_as_unknown(
@@ -2849,6 +3951,59 @@ def test_background_vehicles_are_sumo_traffic_mirrored_into_carla(
 
 
 @needs_sumo
+def test_a_background_vehicle_taken_over_is_removed_with_its_mirror(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sink or a construction zone removing a background vehicle an
+    adversity has taken over takes its mirror off the road too, as the
+    TrafficManager backend does: no actor left standing with nothing in SUMO,
+    nor pushed into SUMO under an id it no longer has (#3417)."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    pushed: list[str] = []
+    put_at_car = backend._put_at_car
+
+    def spy(sumo_id: str, actor: Any, speed: bool = True) -> bool:
+        pushed.append(sumo_id)
+        return put_at_car(sumo_id, actor, speed)
+
+    monkeypatch.setattr(backend, "_put_at_car", spy)
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(5):
+            backend.tick(world, i * 0.05)
+        mirror = backend._ambient[handle]
+        backend.release_actor(world, mirror)
+        assert backend._external[handle] is mirror
+        assert backend.released_background(world) == {handle}
+
+        backend.remove_background(world, handle)
+        assert backend.released_background(world) == set()
+        pushed.clear()
+        for i in range(5):
+            backend.tick(world, (5 + i) * 0.05)
+        assert handle not in tc.vehicle.getIDList()
+        assert handle not in backend.background_vehicles(world)
+        assert mirror.destroyed
+        assert handle not in pushed
+        assert handle not in backend._external
+        assert handle not in backend._handed_ambient
+        assert handle not in backend._ambient
+        assert handle not in backend._released_overrides
+        assert mirror.id not in backend._physics
+        assert mirror.id not in backend._constant_speed
+        assert mirror.id not in backend._box_offsets
+        # Handed back afterwards: nothing left to take back, nor to destroy.
+        backend.resume_actor(world, mirror)
+        assert handle not in backend._ambient
+    finally:
+        backend.close()
+
+
+@needs_sumo
 def test_a_background_vehicle_has_the_length_its_bumper_was_put_ahead_by(
     crossroads: Path, tmp_path: Path
 ) -> None:
@@ -3251,6 +4406,91 @@ def test_sumo_traffic_drives_no_faster_than_its_drivers_see(
 
 
 @needs_sumo
+def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A parked NPC that joins SUMO in the fog is the scenario's from the
+    step it departs in: not held to the fog speed, so it gets the speed it is
+    told once the fog lifts, as the NPC there from the start does (#3416)."""
+    from autoware_carla_scenario.visibility import (
+        forget_visibility,
+        set_world_visibility,
+    )
+
+    forget_visibility()
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    world.id = 31  # type: ignore[attr-defined]
+    (npc_id,) = backend._driven
+    hidden = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
+    hidden.transform.location.z = -500.0
+    entity = _Entity(hidden, "late")
+    tc = backend._traci
+    try:
+        set_world_visibility(31, 20.0)
+        backend.adopt(entity)
+        backend._parked[hidden.id] = (hidden, entity)
+        backend.tick(world, 0.0)
+        own_max_speed = tc.vehicle.getMaxSpeed(npc_id)
+        hidden.transform = _carla_transform(-60.0, 5.25, 0.0)
+        backend.tick(world, 0.05)
+        late_id = backend._id_of(entity)
+        assert late_id is not None and late_id in tc.vehicle.getIDList()
+        assert late_id not in backend._max_speeds
+        assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
+
+        backend.set_desired_speed(entity, world, 60.0)
+        forget_visibility()
+        # Past the fog speed (about 9 m/s) it was held to, short of the
+        # junction it brakes for.
+        for i in range(80):
+            backend.tick(world, (2 + i) * 0.05)
+        assert tc.vehicle.getMaxSpeed(late_id) == pytest.approx(own_max_speed)
+        assert tc.vehicle.getSpeed(late_id) > 9.5
+    finally:
+        backend.close()
+        forget_visibility()
+
+
+@needs_sumo
+@pytest.mark.parametrize("published", [False, True])
+def test_a_vehicle_that_comes_up_draws_the_parameters_only_if_sumo_drives_it(
+    crossroads: Path, tmp_path: Path, published: bool
+) -> None:
+    """A parked NPC that joins SUMO mid-run draws the run's parameters as it
+    departs when SUMO is to drive it, as the NPC there from the start does;
+    one to be published, CARLA's side drives, keeps its own (#3416)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, vehicles=VehicleParameters(min_gap_m=Spread(4.0))
+    )
+    hidden = _FakeActor(_carla_transform(-60.0, 5.25, 0.0), "late")
+    hidden.transform.location.z = -500.0
+    entity = _Entity(hidden, "late")
+    tc = backend._traci
+    try:
+        backend.adopt(entity)
+        backend._parked[hidden.id] = (hidden, entity)
+        if published:
+            backend._published_ids.add(int(hidden.id))
+        backend.tick(world, 0.0)
+        hidden.transform = _carla_transform(-60.0, 5.25, 0.0)
+        backend.tick(world, 0.05)
+        if published:
+            (late_id,) = (
+                i for i, actor in backend._external.items() if actor is hidden
+            )
+            assert late_id not in backend._driven
+        else:
+            late_id = backend._id_of(entity)
+            assert late_id in backend._driven
+        drawn = tc.vehicle.getMinGap(late_id) == pytest.approx(4.0)
+        assert drawn is not published
+    finally:
+        backend.close()
+
+
+@needs_sumo
 def test_sumo_traffic_can_ignore_the_visibility(
     crossroads: Path, tmp_path: Path
 ) -> None:
@@ -3506,16 +4746,129 @@ def test_an_override_redraws_every_pedestrian_sumo_walks(
 
 @needs_sumo
 def test_a_background_vehicle_off_the_road_is_refused(
-    crossroads: Path, tmp_path: Path
+    crossroads: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Refused for its distance from the road, whichever way it faces: not
+    for its nearest lane running the other way -- facing west 6.75 m beyond
+    the outer eastbound lane."""
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
     try:
-        assert (
-            backend.spawn_background(
-                world, _carla_transform(-60.0, 500.0, 0.0), speed_kmh=20.0
+        for x, y, yaw in ((-60.0, 500.0, 0.0), (-60.0, 12.0, 180.0)):
+            caplog.clear()
+            with caplog.at_level("INFO"):
+                assert (
+                    backend.spawn_background(
+                        world, _carla_transform(x, y, yaw), speed_kmh=20.0
+                    )
+                    is None
+                )
+            [message] = [
+                r.getMessage() for r in caplog.records if "refused" in r.getMessage()
+            ]
+            assert "its nearest lane is" in message
+            assert "m away (at most 5.0 m)" in message
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_vehicle_is_never_put_facing_its_lanes_traffic(
+    crossroads: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3448: SUMO put a background vehicle on its nearest lane whichever way
+    that ran; facing west on the outer eastbound lane, with no westbound lane
+    within 5 m, it is refused, as the TrafficManager backend refuses it."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        with caplog.at_level("INFO"):
+            handle = backend.spawn_background(
+                world, _carla_transform(-60.0, 5.25, 180.0), speed_kmh=20.0
             )
-            is None
+        assert handle is None
+        assert (
+            "Background vehicle bg1 refused: its nearest lane runs the other way"
+            in [r.getMessage() for r in caplog.records]
         )
+        assert not [v for v in tc.vehicle.getIDList() if v.startswith("bg")]
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_vehicle_against_its_nearest_lane_takes_the_one_beside_it(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3448: facing west on the inner eastbound lane, 3.5 m from the inner
+    westbound one: put on that, driving west, as the TrafficManager backend
+    puts it -- not driving east, the other way from the spot's heading."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 1.75, 180.0), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(20):
+            backend.tick(world, i * 0.05)
+        assert handle in tc.vehicle.getIDList()
+        # SUMO's angle: clockwise from north, so 270 is west.
+        assert tc.vehicle.getAngle(handle) == pytest.approx(270.0, abs=5.0)
+        (x, y, _z) = backend.background_vehicles(world)[handle]
+        assert x < -60.0 and y == pytest.approx(-1.75, abs=0.5)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_spot_in_a_junction_is_measured_to_its_junction_lane(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """#3448: a spot on a lane across the junction, more than 5 m from the
+    start of the lane it leads to, was refused as that far from its nearest
+    lane; it is on its junction lane, and the vehicle starts on the lane that
+    one leads to."""
+    from sumolib.geomhelper import positionAtShapeOffset, rotationAtShapeOffset
+
+    from autoware_carla_scenario.traffic.base import BACKGROUND_MAX_OFFSET_M
+    from autoware_carla_scenario.traffic.sumo.backend import _BACKGROUND_LENGTH_M
+
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    tc = backend._traci
+    try:
+        # A point of a junction lane that SUMO matches to it, farther than
+        # BACKGROUND_MAX_OFFSET_M from the start of the lane it leads to.
+        spot = None
+        for edge in backend._net.getEdges(withInternal=True):
+            if not edge.getID().startswith(":") or spot is not None:
+                continue
+            for lane in edge.getLanes():
+                shape = lane.getShape()
+                if not lane.allows("passenger") or lane.getLength() < 20.0:
+                    continue
+                at = lane.getLength() / 2.0
+                x, y = positionAtShapeOffset(shape, at)
+                matched = tc.simulation.convertRoad(x, y, False, "passenger")
+                onto = backend._net.getLane(tc.lane.getLinks(lane.getID())[0][0])
+                start = onto.getShape()[0]
+                if (matched[0], matched[2]) == (edge.getID(), lane.getIndex()) and (
+                    math.dist((x, y), start) > BACKGROUND_MAX_OFFSET_M + 1.0
+                ):
+                    spot = (x, y, rotationAtShapeOffset(shape, at), onto.getID())
+                    break
+        assert spot is not None
+        x, y, rotation, onto = spot
+        # From SUMO's front bumper back to CARLA's centre, yaw along the lane.
+        yaw = -math.degrees(rotation)
+        centre_x = x - math.cos(rotation) * _BACKGROUND_LENGTH_M / 2.0
+        centre_y = y - math.sin(rotation) * _BACKGROUND_LENGTH_M / 2.0
+        handle = backend.spawn_background(
+            world, _carla_transform(centre_x, -centre_y, yaw), speed_kmh=20.0
+        )
+        assert handle is not None
+        for i in range(5):
+            backend.tick(world, i * 0.05)
+        assert tc.vehicle.getRoute(handle)[0] == onto.rsplit("_", 1)[0]
     finally:
         backend.close()
 
@@ -4117,13 +5470,13 @@ def test_a_background_vehicle_is_spawned_with_its_origin_at_the_transform(
 
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
     asked: list[Pose2D] = []
-    road_position = backend._road_position
+    background_place = backend._background_place
 
     def record(pose: Pose2D, *args: Any, **kwargs: Any) -> Any:
         asked.append(pose)
-        return road_position(pose, *args, **kwargs)
+        return background_place(pose, *args, **kwargs)
 
-    backend._road_position = record
+    backend._background_place = record
     backend._blueprint_offsets[backend._config.blueprint] = box_offset
     try:
         handle = backend.spawn_background(
@@ -4241,11 +5594,11 @@ def test_carla_light_states_reach_sumo_as_typesafe_carla_reports_them() -> None:
     backend._permissive_links = {}
     backend._own_programs = {}
     backend._signals = {
-        ("tls", 0): light(carla.TrafficLightState.Green),
-        ("tls", 1): light(carla.TrafficLightState.Yellow),
-        ("tls", 2): light(carla.TrafficLightState.Unknown),  # no SUMO state: kept
+        ("tls", 0): (light(carla.TrafficLightState.Green),),
+        ("tls", 1): (light(carla.TrafficLightState.Yellow),),
+        ("tls", 2): (light(carla.TrafficLightState.Unknown),),  # no SUMO state: kept
         # A dark light is SUMO's "off, blinking": its vehicles give way (#2061).
-        ("tls", 3): light(carla.TrafficLightState.Off),
+        ("tls", 3): (light(carla.TrafficLightState.Off),),
     }
     backend._signals_to_sumo()
     assert backend._traci.trafficlight.states["tls"] == "Gyro"
@@ -4273,10 +5626,10 @@ def test_a_crossing_walks_only_while_the_roads_it_crosses_are_red() -> None:
     backend._permissive_links = {}
     backend._own_programs = {}
     backend._signals = {
-        ("tls", 0): green,
-        ("tls", 1): red,
-        ("tls", 2): red,
-        ("tls", 3): red,
+        ("tls", 0): (green,),
+        ("tls", 1): (red,),
+        ("tls", 2): (red,),
+        ("tls", 3): (red,),
     }
     backend._signals_to_sumo()
     assert states["tls"] == "GrrrrG"
@@ -4467,7 +5820,7 @@ def _program_backend(
     )
     backend._crossing_links = crossings or {}
     backend._bicycle_rides = rides or {}
-    backend._signals = {("tls", index): light for index, light in lights.items()}
+    backend._signals = {("tls", index): (light,) for index, light in lights.items()}
     backend._permissive_links = backend._match_permissive()
     backend._own_programs = backend._match_own_programs()
     return backend, states, clock
@@ -4556,7 +5909,7 @@ def _permissive_backend(
     backend._traci = SimpleNamespace(trafficlight=trafficlight)
     backend._crossing_links = {}
     backend._bicycle_rides = {}
-    backend._signals = {("tls", index): light for index, light in lights.items()}
+    backend._signals = {("tls", index): (light,) for index, light in lights.items()}
     backend._permissive_links = backend._match_permissive()
     backend._own_programs = {}
     return backend, states
@@ -4649,10 +6002,13 @@ def test_sumo_light_states_are_sent_to_carla_only_when_they_change() -> None:
     backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
     backend._traci = SimpleNamespace(trafficlight=lights)
     backend._signals = {
-        ("tls", 0): two_links,
-        ("tls", 1): two_links,
-        ("tls", 2): one_link,
+        ("tls", 0): (two_links,),
+        ("tls", 1): (two_links,),
+        ("tls", 2): (one_link,),
     }
+    backend._light_states = {}
+    backend._held_lights = set()
+    backend._overridden_lights = set()
     backend._signals_to_carla()
     assert (two_links.sets, one_link.sets) == (1, 0)
     assert two_links.state == int(carla.TrafficLightState.Green)
@@ -4664,6 +6020,222 @@ def test_sumo_light_states_are_sent_to_carla_only_when_they_change() -> None:
     assert (two_links.sets, one_link.sets) == (2, 1)
     assert two_links.state == int(carla.TrafficLightState.Green)
     assert one_link.state == int(carla.TrafficLightState.Yellow)
+
+
+class _SwitchedLight:
+    """A CARLA traffic light a scenario may switch: its state, frozen or not."""
+
+    def __init__(self, opendrive_id: str, state: Any, *, frozen: bool = False) -> None:
+        self.opendrive_id = opendrive_id
+        self.state = int(state)
+        self.frozen = frozen
+
+    def get_opendrive_id(self) -> str:
+        return self.opendrive_id
+
+    def get_state(self) -> int:
+        return self.state
+
+    def set_state(self, state: Any) -> None:
+        self.state = int(state)
+
+    def is_frozen(self) -> bool:
+        return self.frozen
+
+    def freeze(self, frozen: bool) -> None:
+        self.frozen = frozen
+
+
+def _sumo_driven_lights(
+    signals: dict[tuple[str, int], Any], states: dict[str, str]
+) -> tuple[Any, SimpleNamespace]:
+    """A backend under ``traffic_light_authority=sumo`` setting *signals*
+    from SUMO's *states*, by tls id (changed in place)."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    lights = SimpleNamespace(getRedYellowGreenState=lambda tls: states[tls])
+    backend = SumoTrafficBackend.__new__(SumoTrafficBackend)
+    backend._traci = SimpleNamespace(trafficlight=lights)
+    # Each link claimed by one light, as _match_signals keeps them.
+    backend._signals = {link: (light,) for link, light in signals.items()}
+    backend._light_states = {}
+    backend._held_lights = set()
+    backend._overridden_lights = set()
+    return backend, lights
+
+
+def test_a_light_switched_behind_sumos_back_is_named_once_when_set_back(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3451: under ``sumo`` authority a scenario's light action is undone on
+    the next tick -- by design, but with a warning naming the light, once."""
+    import typesafe_carla.carla as carla
+
+    ego_light = _SwitchedLight("201", carla.TrafficLightState.Red)
+    other = _SwitchedLight("202", carla.TrafficLightState.Red)
+    states = {"tls": "Gr"}
+    backend, _ = _sumo_driven_lights({("tls", 0): ego_light, ("tls", 1): other}, states)
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()  # SUMO takes the lights over
+        # SUMO's own program goes on: nothing to warn about.
+        states["tls"] = "yr"
+        backend._signals_to_carla()
+        states["tls"] = "rG"
+        backend._signals_to_carla()
+        assert caplog.records == []
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        # A TrafficSignalAction switches the ego's light green: set back, named.
+        ego_light.state = int(carla.TrafficLightState.Green)
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        (record,) = caplog.records
+        assert "1 traffic light(s)" in record.getMessage()
+        assert "OpenDRIVE signal 201" in record.getMessage()
+        assert "202" not in record.getMessage()
+        assert "traffic_light_authority=carla" in record.getMessage()
+        # Switched again (a signal controller, every tick): named once only.
+        ego_light.state = int(carla.TrafficLightState.Green)
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Red)
+        assert len(caplog.records) == 1
+
+
+def test_a_light_the_scenario_held_when_sumo_took_over_is_named(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An init action (``set_all_red``) runs before the backend starts: a light
+    frozen then is the scenario's, and named when SUMO first sets it back --
+    on the first tick, or, where SUMO showed the same state then, when SUMO
+    first changes it; one SUMO never changes is never named, nor one CARLA's
+    own cycle left showing another state."""
+    import typesafe_carla.carla as carla
+
+    held = _SwitchedLight("201", carla.TrafficLightState.Red)
+    running = _SwitchedLight("202", carla.TrafficLightState.Red)
+    agreeing = _SwitchedLight("203", carla.TrafficLightState.Green)
+    backend, _ = _sumo_driven_lights(
+        {("tls", 0): held, ("tls", 1): running, ("tls", 2): agreeing}, {"tls": "GGG"}
+    )
+    backend._held_lights = {id(held), id(agreeing)}
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()
+        backend._signals_to_carla()
+    assert {held.state, running.state} == {int(carla.TrafficLightState.Green)}
+    (record,) = caplog.records
+    # The held light SUMO showed the same state anyway was not set back.
+    assert "1 traffic light(s)" in record.getMessage()
+    assert "OpenDRIVE signal 201" in record.getMessage()
+
+
+def test_a_held_light_sumo_agreed_with_is_named_when_sumo_changes_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``set_all_red`` holds the ego's light red, SUMO shows red too at first
+    and turns it green later: the scenario's red is replaced then, and named
+    once.  A held light SUMO never changes is never named."""
+    import typesafe_carla.carla as carla
+
+    ego_light = _SwitchedLight("201", carla.TrafficLightState.Red, frozen=True)
+    steady = _SwitchedLight("202", carla.TrafficLightState.Red, frozen=True)
+    states = {"tls": "rr"}
+    backend, _ = _sumo_driven_lights(
+        {("tls", 0): ego_light, ("tls", 1): steady}, states
+    )
+    backend._held_lights = {id(ego_light), id(steady)}
+    with caplog.at_level(logging.WARNING):
+        backend._signals_to_carla()  # SUMO agrees: nothing set back
+        assert caplog.records == []
+        states["tls"] = "Gr"
+        backend._signals_to_carla()
+        assert ego_light.state == int(carla.TrafficLightState.Green)
+        (record,) = caplog.records
+        assert "1 traffic light(s)" in record.getMessage()
+        assert "OpenDRIVE signal 201" in record.getMessage()
+        # SUMO's own program goes on: named once only.
+        states["tls"] = "yr"
+        backend._signals_to_carla()
+        states["tls"] = "rr"
+        backend._signals_to_carla()
+    assert len(caplog.records) == 1
+    assert steady.state == int(carla.TrafficLightState.Red)
+
+
+def test_lights_are_named_in_order_of_their_number() -> None:
+    from autoware_carla_scenario.traffic.sumo.backend import _name_order
+
+    names = [
+        "OpenDRIVE signal 10",
+        "actor 7",
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal x",
+    ]
+    assert sorted(names, key=_name_order) == [
+        "OpenDRIVE signal 9",
+        "OpenDRIVE signal 10",
+        "OpenDRIVE signal x",
+        "actor 7",
+    ]
+
+
+@needs_sumo
+@pytest.mark.parametrize("authority", ["sumo", "carla"])
+def test_a_scenario_light_is_set_back_with_a_warning_only_under_sumo_authority(
+    signalled_crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    authority: str,
+) -> None:
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo import backend as sumo_backend
+    from autoware_carla_scenario.traffic.sumo.config import AmbientTrafficConfig
+
+    # Switched Off and frozen by the scenario's init action: no state SUMO shows.
+    light = _SwitchedLight("1", carla.TrafficLightState.Off, frozen=True)
+    backend = sumo_backend.SumoTrafficBackend(
+        SumoBackendConfig(
+            warmup_s=0.0,
+            vehicle_control="teleport",
+            cache_dir=str(tmp_path / "cache"),
+            traffic_light_authority=authority,
+            ambient=AmbientTrafficConfig(enabled=False),
+        )
+    )
+    backend.prepare(
+        TrafficContext(
+            xodr_path=signalled_crossroads,
+            fixed_delta_seconds=0.05,
+            random_seed=3,
+            output_dir=tmp_path / "out",
+        )
+    )
+    tc = backend._traci
+
+    def match(world: Any) -> dict[tuple[str, int], tuple[Any, ...]]:
+        tls = tc.trafficlight.getIDList()[0]
+        links = len(tc.trafficlight.getRedYellowGreenState(tls))
+        return {(tls, index): (light,) for index in range(links)}
+
+    monkeypatch.setattr(backend, "_match_signals", match)
+    world = _FakeWorld([])
+    try:
+        with caplog.at_level(logging.WARNING, logger=sumo_backend.__name__):
+            backend.start(world)
+            for i in range(5):
+                backend.tick(world, i * 0.05)
+    finally:
+        backend.close()
+    warnings = [
+        r.getMessage() for r in caplog.records if "set back to SUMO" in r.getMessage()
+    ]
+    if authority == "sumo":
+        assert light.state != int(carla.TrafficLightState.Off)
+        assert len(warnings) == 1
+        assert "OpenDRIVE signal 1" in warnings[0]
+    else:
+        assert light.state == int(carla.TrafficLightState.Off)
+        assert warnings == []
 
 
 class _FakeTrace:
@@ -4718,8 +6290,277 @@ def test_carla_lights_are_matched_to_sumo_links_by_their_opendrive_id(
     backend._network = SumoNetwork(Path("network.net.xml"), Path("network.safe"))
     with caplog.at_level("WARNING"):
         matched = backend._match_signals(world)
-    assert matched == {("j_189", 12): lights[0], ("j_189", 13): lights[0]}
+    assert matched == {("j_189", 12): (lights[0],), ("j_189", 13): (lights[0],)}
     assert "light(s) 1" in caplog.text
+
+
+class _Waypoint:
+    """A CARLA waypoint at (*x*, *y*), *in_junction* or not; ``next()`` steps
+    to *ahead* (none: the lane forks), ``previous()`` back to *behind*."""
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        *,
+        in_junction: bool,
+        ahead: list[_Waypoint] | None = None,
+        behind: list[_Waypoint] | None = None,
+    ) -> None:
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=y))
+        self.is_junction = in_junction
+        self._ahead = ahead or []
+        self._behind = behind or []
+
+    def next(self, distance: float) -> list[_Waypoint]:
+        return self._ahead
+
+    def previous(self, distance: float) -> list[_Waypoint]:
+        return self._behind
+
+
+def _movement_light(
+    opendrive_id: str, exit_xy: tuple[float, float] | None
+) -> SimpleNamespace:
+    """A CARLA light standing at (0, 0) on a junction's connecting road that
+    leaves the junction at *exit_xy*; ``None``: one standing before the
+    junction, governing its whole lane."""
+    approach = _Waypoint(-2.0, 0.0, in_junction=False)
+    if exit_xy is None:
+        stop = _Waypoint(0.0, 0.0, in_junction=False, behind=[approach])
+    else:
+        out = _Waypoint(*exit_xy, in_junction=False)
+        middle = _Waypoint(
+            exit_xy[0] / 2, exit_xy[1] / 2, in_junction=True, ahead=[out]
+        )
+        stop = _Waypoint(0.0, 0.0, in_junction=True, ahead=[middle], behind=[approach])
+    return SimpleNamespace(
+        get_opendrive_id=lambda: opendrive_id,
+        get_affected_lane_waypoints=lambda: [stop],
+        id=int(opendrive_id),
+    )
+
+
+def _movement_backend(
+    out_lanes: dict[int, tuple[str, tuple[float, float]]],
+) -> Any:
+    """A backend whose junction ``j`` has one link per *out_lanes* entry, from
+    lane ``in_0`` into the lane given, which starts at the CARLA point given."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    starts = {
+        lane: [carla_xy_to_sumo(*xy, (0.0, 0.0))] for lane, xy in out_lanes.values()
+    }
+    backend = SumoTrafficBackend()
+    backend._offset = (0.0, 0.0)
+    backend._net = SimpleNamespace(
+        getLane=lambda lane: SimpleNamespace(getShape=lambda: starts[lane])
+    )
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(
+            getIDList=lambda: ["j"],
+            getControlledLinks=lambda tls: [
+                [("in_0", out_lanes[i][0], f":j_{i}_0")] for i in sorted(out_lanes)
+            ],
+        ),
+        simulation=SimpleNamespace(convertRoad=lambda x, y, geo, vclass: ("in", 0, 0)),
+    )
+    return backend
+
+
+class _LaneTrace:
+    """roadgen's per-lane answer: every signal switches every link of ``j``."""
+
+    def __init__(self, links: int) -> None:
+        self._links = links
+
+    def translate(self, fmt: str, element: str, *, to: str) -> list[dict[str, Any]]:
+        return [{"ref": f"tls:j/{i}", "role": "link"} for i in range(self._links)]
+
+
+def test_a_light_on_a_connecting_road_switches_only_its_own_movements_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """roadgen's traces give each light every link leaving its lane: on the
+    Nishishinjuku map, light 210 (onto road 67) lost j_1010/8 to light 58 (onto
+    road 66), which won by actor order (#3450)."""
+    from autoware_carla_scenario.traffic.sumo.network import SignalTable, SumoNetwork
+
+    backend = _movement_backend(
+        {
+            0: ("66_0", (10.0, 10.0)),
+            1: ("67_0", (10.0, -10.0)),
+            2: ("67_1", (10.0, -13.0)),
+        }
+    )
+    backend._network = SumoNetwork(Path("network.net.xml"), Path("network.safe"))
+    monkeypatch.setattr(
+        SignalTable, "load", classmethod(lambda cls, network: cls(_LaneTrace(3)))
+    )
+    to_66 = _movement_light("58", (10.0, 9.5))
+    to_67 = _movement_light("210", (10.5, -10.0))
+    for lights in ([to_66, to_67], [to_67, to_66]):  # whatever the actor order
+        world = SimpleNamespace(
+            get_actors=lambda lights=lights: SimpleNamespace(filter=lambda _: lights)
+        )
+        assert backend._match_signals(world) == {
+            ("j", 0): (to_66,),
+            ("j", 1): (to_67,),
+            ("j", 2): (to_67,),
+        }
+    # One standing before the junction governs the whole lane, as does one
+    # whose movement leads onto none of its links' lanes.
+    before = _movement_light("1", None)
+    elsewhere = _movement_light("2", (100.0, 100.0))
+    for light in (before, elsewhere):
+        world = SimpleNamespace(
+            get_actors=lambda light=light: SimpleNamespace(filter=lambda _: [light])
+        )
+        assert backend._match_signals(world) == {("j", i): (light,) for i in range(3)}
+
+
+def test_a_link_several_movements_claim_follows_the_nearest_one(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two connecting roads onto one road, from a lane SUMO has as one: each
+    light keeps both links into that road, and each link follows the light
+    whose movement leaves the junction nearest its lane, by position as by the
+    traces -- not the light both claim it in their most restrictive state,
+    which would hold it red while the other is green."""
+    import typesafe_carla.carla as carla
+
+    backend = _movement_backend({0: ("248_0", (20.0, 0.0)), 1: ("248_1", (20.0, 3.0))})
+    lane_0 = _movement_light("266", (20.0, 0.2))
+    lane_1 = _movement_light("268", (20.0, 3.2))
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [lane_1, lane_0])
+    )
+    matched = backend._match_signals_by_position(world)
+    assert matched == {("j", 0): (lane_0, lane_1), ("j", 1): (lane_1, lane_0)}
+    assert backend._signal_leads == {("j", 0): 1, ("j", 1): 1}
+
+    states = {"j": "rr"}
+    backend._traci.trafficlight.getRedYellowGreenState = lambda tls: states[tls]
+    backend._traci.trafficlight.setRedYellowGreenState = (
+        lambda tls, state: states.__setitem__(tls, state)
+    )
+    lane_0.get_state = lambda: int(carla.TrafficLightState.Green)
+    lane_1.get_state = lambda: int(carla.TrafficLightState.Red)
+    backend._signals = matched
+    with caplog.at_level("WARNING"):
+        backend._signals_to_sumo()
+    assert states["j"] == "Gr"
+    assert "switched by CARLA lights" not in caplog.text
+
+
+def test_lights_of_no_known_movement_switch_a_link_in_their_most_restrictive_state(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Lights standing before the junction say nothing of which link is
+    theirs: a link they share takes the most restrictive state they show,
+    with one warning while they disagree, and none while they agree."""
+    import typesafe_carla.carla as carla
+
+    backend = _movement_backend({0: ("out_0", (20.0, 0.0))})
+    first, second = _movement_light("1", None), _movement_light("2", None)
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [first, second])
+    )
+    backend._signals = backend._match_signals_by_position(world)
+    assert backend._signals == {("j", 0): (first, second)}
+    assert backend._signal_leads == {}
+
+    states = {"j": "G"}
+    backend._traci.trafficlight.getRedYellowGreenState = lambda tls: states[tls]
+    backend._traci.trafficlight.setRedYellowGreenState = (
+        lambda tls, state: states.__setitem__(tls, state)
+    )
+    shown = {"first": "Green", "second": "Green"}
+    first.get_state = lambda: int(getattr(carla.TrafficLightState, shown["first"]))
+    second.get_state = lambda: int(getattr(carla.TrafficLightState, shown["second"]))
+    with caplog.at_level("WARNING"):
+        backend._signals_to_sumo()
+        assert states["j"] == "G"
+        assert "switched by CARLA lights" not in caplog.text
+        shown["second"] = "Yellow"
+        backend._signals_to_sumo()
+        assert states["j"] == "y"
+        shown["first"] = "Red"
+        backend._signals_to_sumo()
+        assert states["j"] == "r"
+    assert caplog.text.count("switched by CARLA lights 1, 2") == 1
+
+
+def test_a_light_whose_movement_cannot_be_followed_keeps_its_whole_lane() -> None:
+    backend = _movement_backend({0: ("66_0", (10.0, 10.0)), 1: ("67_0", (10.0, -10.0))})
+    light = _movement_light("1", (10.0, -10.0))
+    stop = light.get_affected_lane_waypoints()[0]
+
+    def broken(distance: float) -> list[_Waypoint]:
+        raise RuntimeError("the server went away")
+
+    stop.next = broken
+    world = SimpleNamespace(
+        get_actors=lambda: SimpleNamespace(filter=lambda _: [light])
+    )
+    assert backend._match_signals_by_position(world) == {
+        ("j", 0): (light,),
+        ("j", 1): (light,),
+    }
+
+
+def test_a_light_with_several_links_shows_them_in_link_order() -> None:
+    """Under ``traffic_light_authority=sumo``, whatever order the links were
+    matched in: the last link's regular state, by (tls, index)."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    class _Light:
+        state = int(carla.TrafficLightState.Red)
+
+        def get_state(self) -> int:
+            return self.state
+
+        def set_state(self, state: Any) -> None:
+            self.state = int(state)
+
+    for keys in ([("j", 0), ("j", 1)], [("j", 1), ("j", 0)]):
+        light = _Light()
+        backend = SumoTrafficBackend()
+        backend._traci = SimpleNamespace(
+            trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tls: "rG")
+        )
+        backend._signals = {key: (light,) for key in keys}
+        backend._signals_to_carla()
+        assert light.state == int(carla.TrafficLightState.Green), keys
+
+
+def test_sumo_drives_every_light_claiming_a_link() -> None:
+    """Under ``traffic_light_authority=sumo``, a light whose link follows
+    another's movement still shows that link's state."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    class _Light:
+        state = int(carla.TrafficLightState.Red)
+
+        def get_state(self) -> int:
+            return self.state
+
+        def set_state(self, state: Any) -> None:
+            self.state = int(state)
+
+    leading, other = _Light(), _Light()
+    backend = SumoTrafficBackend()
+    backend._traci = SimpleNamespace(
+        trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tls: "G")
+    )
+    backend._signals = {("j", 0): (leading, other)}
+    backend._signal_leads = {("j", 0): 1}
+    backend._signals_to_carla()
+    assert leading.state == other.state == int(carla.TrafficLightState.Green)
 
 
 @needs_sumo
@@ -6329,7 +8170,7 @@ def test_signalled_bicycle_rides_go_with_the_traffic_carlas_lights_let_go(
         red = SimpleNamespace(get_state=lambda: int(carla.TrafficLightState.Red))
         vehicles = {c for cs in onto.values() for c in cs}
         backend._signals = {
-            (tls, i): green if i == companions[0] else red for i in vehicles
+            (tls, i): (green,) if i == companions[0] else (red,) for i in vehicles
         }
         backend._signals_to_sumo()
         now = tc.trafficlight.getRedYellowGreenState(tls)

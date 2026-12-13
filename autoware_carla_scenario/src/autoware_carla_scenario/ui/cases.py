@@ -418,10 +418,11 @@ def _manifest_stems(directory: Path, count: int) -> list[str | None] | None:
 def _slurm_entries(directory: Path) -> list[dict[str, Any]] | None:
     """The entries a SLURM batch's summary will have, from its manifest and
     the outcomes its tasks recorded (``slurm/results/<case>.json``), while it
-    has no ``batch_results.json`` yet. A case without an outcome yet has
-    ``passed`` ``None`` and ``pending`` true; one whose outcome holds no
-    verdict, or a result that cannot be reported (``verdict_of_document``,
-    #1718, #1726), did not pass: ``error`` true, as ``collect`` reports it.
+    has no ``batch_results.json`` yet. A case without an outcome yet (or one
+    that cannot be read) has ``passed`` ``None`` and ``pending`` true; one
+    whose outcome holds no verdict -- no ``result`` object, or a result that
+    cannot be reported (``verdict_of_document``, #1718, #1726, #3428) -- did
+    not pass: ``error`` true, as ``collect`` reports it.
     A stale outcome, an earlier submission's that the last one to give the
     case stopped before replacing (``slurm.collect.stale_reason``, #2247),
     is not the case's: it is pending too, with a message saying why, as
@@ -449,8 +450,11 @@ def _slurm_entries(directory: Path) -> list[dict[str, Any]] | None:
                 elapsed_seconds=None,
                 pending=True,
             )
-        elif isinstance(record, dict) and isinstance(record.get("result"), dict):
-            entry.update(record["result"])
+        elif isinstance(record, dict):
+            # A record without a result object holds no verdict either: an
+            # error, as collect reports it, never pending (#3428).
+            if isinstance(record.get("result"), dict):
+                entry.update(record["result"])
             if record.get("errored"):
                 entry["error"] = True
             if verdict_of_document(record) is None:

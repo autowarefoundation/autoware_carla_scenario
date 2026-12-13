@@ -1,10 +1,12 @@
 """mini-carla as the simulator (``server.backend: mini_carla``, docs/mini_carla.md).
 
 The pins of typesafe-carla and mini-carla agree (they are released together
-and tested against each other only), the backend setting is read and checked,
-the queue serves the map's OpenDRIVE to mini-carla rather than installing it
-into CARLA, the CLI starts itself again with the ue58-dev client, and a
-mini-carla the server manager launches loads the served map.
+and tested against each other only), mini-carla is a core dependency (rosdep
+installs the framework with no extras) and its extra still resolves, the
+backend setting is read and checked, the queue serves the map's OpenDRIVE to
+mini-carla rather than installing it into CARLA, the CLI starts itself again
+with the ue58-dev client, and a mini-carla the server manager launches loads
+the served map.
 """
 
 from __future__ import annotations
@@ -17,10 +19,11 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from omegaconf import OmegaConf
+from packaging.requirements import Requirement
 
 from autoware_carla_scenario import server
 from autoware_carla_scenario.carla_release import (
@@ -41,6 +44,12 @@ from autoware_carla_scenario.server import (
     mini_carla_executable,
     mini_carla_version_problem,
 )
+
+# tomllib landed in 3.11, and 3.10 is still the floor of the supported range.
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - only taken on 3.10
+    import tomli as tomllib
 
 _PACKAGE = Path(__file__).resolve().parents[2]
 _REPO = _PACKAGE.parent
@@ -65,6 +74,15 @@ def _pins(text: str, name: str) -> set[str]:
 # --- versions ---------------------------------------------------------------
 
 
+def _requirements(names: list[str], name: str) -> list[Requirement]:
+    return [r for r in map(Requirement, names) if r.name == name]
+
+
+def _project() -> dict[str, Any]:
+    text = (_PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
+    return cast("dict[str, Any]", tomllib.loads(text)["project"])
+
+
 def test_typesafe_carla_and_mini_carla_are_pinned_to_one_version() -> None:
     package = (_PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
     workspace = (_REPO / "pyproject.toml").read_text(encoding="utf-8")
@@ -72,6 +90,26 @@ def test_typesafe_carla_and_mini_carla_are_pinned_to_one_version() -> None:
     simulator = _pins(package, "mini-carla") | _pins(workspace, "mini-carla")
     assert len(client) == 1, client
     assert simulator == client
+
+
+def test_mini_carla_is_a_core_dependency_pinned_with_typesafe_carla() -> None:
+    """rosdep's ``python3-autoware-carla-scenario-pip`` key installs the
+    framework with no extras, so mini-carla is one of its dependencies, at
+    typesafe-carla's version and on typesafe-carla's platforms."""
+    dependencies = _project()["dependencies"]
+    (client,) = _requirements(dependencies, "typesafe-carla")
+    (simulator,) = _requirements(dependencies, "mini-carla")
+    assert str(simulator.specifier) == str(client.specifier)
+    assert str(simulator.marker) == str(client.marker)
+
+
+def test_the_mini_carla_extra_still_resolves_to_the_same_requirement() -> None:
+    """``autoware-carla-scenario[mini-carla]`` keeps working, and asks for
+    nothing the core dependency does not."""
+    project = _project()
+    (core,) = _requirements(project["dependencies"], "mini-carla")
+    extra = project["optional-dependencies"]["mini-carla"]
+    assert [str(r) for r in map(Requirement, extra)] == [str(core)]
 
 
 def test_the_lock_holds_both_at_the_pinned_version() -> None:
@@ -101,7 +139,9 @@ def test_a_mini_carla_of_another_version_is_refused(
     assert "mini-carla 0.9.1" in problem and "mini-carla==0.9.2" in problem
 
 
-def test_a_missing_mini_carla_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_mini_carla_says_how_to_get_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv(server.MINI_CARLA_BIN_ENV, raising=False)
 
     def version(name: str) -> str:
@@ -109,7 +149,9 @@ def test_a_missing_mini_carla_names_the_extra(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(importlib.metadata, "version", version)
     problem = mini_carla_version_problem()
-    assert problem is not None and "mini-carla` extra" in problem
+    assert problem is not None
+    assert "reinstall autoware-carla-scenario" in problem
+    assert server.MINI_CARLA_BIN_ENV in problem
 
 
 def test_an_explicit_executable_is_not_version_checked(
@@ -601,3 +643,131 @@ def test_a_launched_mini_carla_serves_the_map(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "OK" in done.stdout
+
+
+class _MapsClient:
+    """A fake client of a running mini-carla that offers :attr:`maps`."""
+
+    maps: list[str] = ["Carla/Maps/GridTown", "Carla/Maps/Town10HD_Opt"]
+
+    def __init__(self, host: str, port: int) -> None:
+        pass
+
+    def set_timeout(self, seconds: float) -> None:
+        pass
+
+    def get_available_maps(self) -> list[str]:
+        return list(self.maps)
+
+
+def _reusing(
+    monkeypatch: pytest.MonkeyPatch, client: type, **kwargs: Any
+) -> CarlaServerManager:
+    """A manager that finds *client*'s server running on its port."""
+    monkeypatch.setattr(server.carla, "Client", client)
+    monkeypatch.setattr(CarlaServerManager, "_check_client_matches", lambda self: None)
+    manager = CarlaServerManager(host="127.0.0.1", port=2631, **kwargs)
+    monkeypatch.setattr(manager, "_ping", lambda: True)
+    return manager
+
+
+def test_a_reused_mini_carla_without_the_served_map_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3497: it was reused silently, and load_world then failed with a bare
+    "not found"."""
+    manager = _reusing(monkeypatch, _MapsClient, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
+        manager.start()
+    message = str(raised.value)
+    assert ".xodr" in message and "server.port" in message
+    assert "127.0.0.1:2631" in message
+    assert not manager.reused
+
+
+def test_a_reused_mini_carla_without_a_map_of_the_maps_dir_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The maps dir's maps are offered, not needed: a run of a built-in town
+    keeps working on a mini-carla started without that directory."""
+    (tmp_path / "Other.xodr").write_text("<OpenDRIVE/>")
+    (tmp_path / "GridTown.xodr").write_text("<OpenDRIVE/>")
+    manager = _reusing(
+        monkeypatch,
+        _MapsClient,
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir=str(tmp_path),
+    )
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "Other" in caplog.text and "mini_carla_maps_dir" in caplog.text
+    assert "GridTown" not in caplog.text
+
+
+def test_a_served_map_is_needed_though_the_maps_dir_has_it_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "NishishinjukuMap.xodr").write_text("<OpenDRIVE/>")
+    manager = _reusing(
+        monkeypatch,
+        _MapsClient,
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir=str(tmp_path),
+    )
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with pytest.raises(RuntimeError, match="NishishinjukuMap"):
+        manager.start()
+
+
+def test_a_reused_mini_carla_that_offers_the_served_map_is_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Offers(_MapsClient):
+        maps = ["Carla/Maps/GridTown", "NishishinjukuMap"]
+
+    manager = _reusing(monkeypatch, _Offers, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("/Game/Carla/Maps/NishishinjukuMap", str(_XODR))
+    manager.start()
+    assert manager.reused
+
+
+def test_a_reused_mini_carla_that_does_not_list_its_maps_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Silent(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise RuntimeError("time-out of 10000ms")
+
+    manager = _reusing(monkeypatch, _Silent, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "NishishinjukuMap" in caplog.text and "time-out" in caplog.text
+
+
+def test_a_reused_mini_carla_serving_no_map_is_not_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Unasked(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise AssertionError("asked for maps though none is served")
+
+    manager = _reusing(monkeypatch, _Unasked, backend=BACKEND_MINI_CARLA)
+    manager.start()
+    assert manager.reused
+
+
+def test_a_reused_carla_is_not_asked_for_served_maps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Unasked(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise AssertionError("a CARLA server was asked for served maps")
+
+    manager = _reusing(monkeypatch, _Unasked, backend=BACKEND_CARLA)
+    manager._maps["NishishinjukuMap"] = str(_XODR)
+    manager.start()
+    assert manager.reused

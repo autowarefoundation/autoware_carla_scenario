@@ -3,11 +3,17 @@
 The seam that lets a run's traffic come from somewhere other than CARLA's
 TrafficManager: a microscopic traffic simulator, a replay, or nothing at all.
 
-Selecting one is a name::
+Selecting one is a name, the ``traffic`` config group's::
 
-    uv run scenario traffic.backend=none
+    uv run scenario traffic=none
 
-and how its road users behave is
+-- the group sets ``traffic.backend`` and the backend's own
+``traffic.options`` together.  ``traffic.backend=none`` alone keeps the
+default group's ``traffic.options.port``, which a backend that takes no
+``port`` (``none``, ``sumo``) refuses: give it the options it takes as well
+(``traffic.backend=none '~traffic.options.port'``).
+
+How its road users behave is
 :class:`~autoware_carla_scenario.traffic.parameters.VehicleParameters`,
 :class:`~autoware_carla_scenario.traffic.parameters.PedestrianParameters` and
 :class:`~autoware_carla_scenario.traffic.parameters.BicycleParameters`,

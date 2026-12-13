@@ -60,10 +60,10 @@ A log too short for the rows asked for is refused, naming how many it has: a
 run ends with its verdict, which can be well before 9 s. A log whose last
 line is cut off is read without it, as for a [T4 Scene](t4_scene.md); a
 log that fails does not stop the others, and the command exits 1. An
-option out of range (`--current-index` below 0, `--steps` below 1, an empty
-`--scenario-id`) is refused before any log is read, naming the option, and so
-is a path that does not exist, as a directory with no log under it is (exit
-2). So is an `--object-ids` file with an id that is not an int32 >= 0, or
+option out of range (`--current-index` below 0, `--steps` below 1, either
+past 2147483647, an empty `--scenario-id`) is refused before any log is
+read, naming the option, and so is a path that does not exist, as a
+directory with no log under it is (exit 2). So is an `--object-ids` file with an id that is not an int32 >= 0, or
 with two keys of one role (`ego` and `hero`). Ctrl-C prints
 `scenario-wosac: interrupted` and exits 130.
 
@@ -86,7 +86,8 @@ scenario is refused, and nothing is written, when its runs are not rollouts
 of it ([below](#are-they-rollouts)), when its rollouts simulate different
 agents (without `--common-agents`), when two of its trajectories differ in
 length, or when it has not `--rollouts` rollouts. `--rollouts` or
-`--shards` below 1 is refused before anything is read, naming the option.
+`--shards` below 1 or past 2147483647 is refused before anything is read,
+naming the option.
 
 The metadata are the submission's fields the challenge asks for:
 

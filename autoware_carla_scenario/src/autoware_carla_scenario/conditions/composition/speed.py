@@ -6,6 +6,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
+from ...enum_settings import enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -101,6 +102,12 @@ class SpeedCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
+        # A name as text matched no member: the lateral component measured,
+        # and ENTITY without its reference let through (#3292).
+        direction = enum_setting("direction", SpeedDirection, direction)
+        coordinate_system = enum_setting(
+            "coordinate_system", SpeedCoordinateSystem, coordinate_system
+        )
         if (
             coordinate_system == SpeedCoordinateSystem.ENTITY
             and reference_entity_name is None

@@ -177,3 +177,16 @@ def test_a_name_write_text_takes_is_written(tmp_path: Path, stem: str) -> None:
     write_text_atomically(path, "new")
     assert path.read_text() == "new"
     assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
+def test_text_with_a_lone_surrogate_is_refused_unless_errors_says(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "x.json"
+    path.write_text("old")
+    with pytest.raises(UnicodeEncodeError):
+        write_text_atomically(path, '"\udce9"')
+    assert path.read_text() == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.json"]
+    write_text_atomically(path, '"\udce9 é"', errors="backslashreplace")
+    assert path.read_bytes() == '"\\udce9 é"'.encode()

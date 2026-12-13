@@ -8,7 +8,8 @@ carry is fetched from CARLA.  All of it is cached.
 
 The map root defaults to ``~/autoware_data/maps``, where Autoware's own setup
 downloads map datasets, so a map its ``demo_artifacts`` role already fetched is
-used as it sits::
+used as it sits -- unless the source pins a commit, which an unpacked copy
+cannot vouch for, so a pinned source is always cloned::
 
     from autoware_carla_scenario.maps import resolve_map
 

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
+from ..enum_settings import enum_setting
+
 
 class ComparisonRule(Enum):
     """Comparison operator for condition evaluation.
@@ -82,6 +84,10 @@ class ScalarComparisonRule:
     tolerance: float = 1e-6
 
     def __post_init__(self) -> None:
+        # A name as text ("LESS_THAN") failed only on the first check (#3292).
+        object.__setattr__(
+            self, "rule", enum_setting(f"{self.field}: rule", ComparisonRule, self.rule)
+        )
         # NaN fails every comparison, so a NaN value or tolerance would make
         # the rule never hold and the condition never fire (#1327).
         # A bool would pass as 0 or 1 (#3183).

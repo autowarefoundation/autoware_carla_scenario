@@ -4,10 +4,13 @@ The entity is faked and registered, so these tests are about the action's own
 decisions -- what it commands, how a rate is walked, and what ends the run --
 rather than about the TrafficManager.
 
-The rate tests are all about one property: the commanded target is stepped from
-the vehicle's **actual** speed, so it can never run ahead of what the vehicle
-achieved.  A vehicle that is not keeping up is therefore not chased by a target
-it never reached; it simply takes longer.
+The rate tests are about two properties.  The commanded target is walked at
+the rate on its own clock, from the vehicle's speed when the run began, so a
+vehicle that lags its command or settles a little short of it -- as every
+controller does -- still gets there at the rate (#3432).  And the command never
+leads the vehicle's **actual** speed by more than a small band, so a vehicle
+held up by traffic is not chased by a target it never reached; it simply takes
+longer.
 """
 
 from __future__ import annotations
@@ -171,9 +174,9 @@ class TestRateLimitedChange:
         """A vehicle that cannot keep up is not chased by an open-loop target.
 
         The vehicle here never moves -- held up by traffic, a speed limit, or
-        a TrafficManager that will not oblige -- so every step is taken from
-        the same standstill and the command stays one step ahead rather than
-        walking off to the target on its own.
+        a TrafficManager that will not oblige -- so the command walks no
+        further than a step and the lead band (5 km/h at a standstill) ahead of
+        it rather than off to the target on its own.
         """
         action = SetSpeedAction(
             entity_name="npc1", target_speed_kmh=50.0, rate_kmh_s=36.0
@@ -181,7 +184,13 @@ class TestRateLimitedChange:
 
         _drive(action, _FakeWorld(vehicle), ticks=5)
 
-        assert all(math.isclose(value, 3.6) for value in vehicle.commanded)
+        assert [round(value, 6) for value in vehicle.commanded] == [
+            3.6,
+            7.2,
+            8.6,
+            8.6,
+            8.6,
+        ]
 
     def test_a_rate_slows_a_deceleration_too(self) -> None:
         # 10 m/s == 36 km/h, braking to a stop at 36 km/h/s over 0.1 s ticks.
@@ -318,6 +327,192 @@ class TestWhenARateLimitedRunIsOver:
         assert action.state is ActionState.COMPLETE
 
 
+def _run_with_a_plant(
+    start_kmh: float,
+    target_kmh: float,
+    rate_kmh_s: float,
+    *,
+    dt: float,
+    gain: float = 3.0,
+    settles_at: float = 1.0,
+    ceiling_kmh: float = math.inf,
+    released_at_s: float = math.inf,
+    seconds: float = 30.0,
+) -> tuple[Optional[float], list[float], list[float]]:
+    """Run a rate-limited change against a vehicle that lags its command.
+
+    The vehicle's speed follows a first-order lag, ``v += gain * (settles_at *
+    command - v) * dt``: *settles_at* below 1 is a controller that settles that
+    share short of its target, as the TrafficManager's does (about 1.5-2 %),
+    and *ceiling_kmh* is traffic it cannot get past until *released_at_s*.
+    Returns when the run
+    completed (``None`` if it did not), and the vehicle's speed and the command
+    at every tick.
+    """
+    action = SetSpeedAction(
+        entity_name="npc1", target_speed_kmh=target_kmh, rate_kmh_s=rate_kmh_s
+    )
+    entity = _RecordingVehicle(speed_kmh=start_kmh)
+    register_entity("npc1", entity)
+    speeds: list[float] = []
+    try:
+        world = _FakeWorld(entity, delta_seconds=dt)
+        for tick in range(round(seconds / dt)):
+            action.tick(world, tick * dt)
+            if action.state is ActionState.COMPLETE:
+                return tick * dt, speeds, entity.commanded
+            command = entity.commanded[-1] if entity.commanded else start_kmh
+            entity.speed_kmh += gain * (settles_at * command - entity.speed_kmh) * dt
+            if tick * dt < released_at_s:
+                entity.speed_kmh = min(entity.speed_kmh, ceiling_kmh)
+            speeds.append(entity.speed_kmh)
+    finally:
+        action.close()
+        unregister_entity("npc1")
+    return None, speeds, entity.commanded
+
+
+class TestARateAgainstALaggingVehicle:
+    """A vehicle lags its command and settles short of it (#3432).
+
+    The walk used to be re-anchored on the measured speed every tick, so a
+    controller settling a step short of its command stalled it -- the more so
+    the shorter the tick -- and a fixed 0.5 km/h band was then never reached.
+    30 -> 80 km/h at 10 km/h/s is a 5 s walk; the vehicle gets there that
+    long after the run began plus its lag.
+    """
+
+    @pytest.mark.parametrize("dt", [0.1, 0.05])
+    @pytest.mark.parametrize("settles_at", [1.0, 0.98])
+    def test_it_arrives_at_the_rate_plus_the_lag(
+        self, dt: float, settles_at: float
+    ) -> None:
+        done, _, commanded = _run_with_a_plant(
+            30.0, 80.0, 10.0, dt=dt, settles_at=settles_at
+        )
+
+        assert done is not None
+        # 5 s of walk, and the plant's time constant (1/3 s) to catch up.
+        assert 5.0 <= done <= 6.0
+        assert commanded[-1] == 80.0
+
+    @pytest.mark.parametrize("settles_at", [1.0, 0.98])
+    def test_the_tick_does_not_change_how_long_it_takes(
+        self, settles_at: float
+    ) -> None:
+        coarse, _, _ = _run_with_a_plant(
+            30.0, 80.0, 10.0, dt=0.1, settles_at=settles_at
+        )
+        fine, _, _ = _run_with_a_plant(30.0, 80.0, 10.0, dt=0.05, settles_at=settles_at)
+
+        assert coarse is not None and fine is not None
+        assert abs(coarse - fine) <= 0.2
+
+    def test_a_slow_rate_is_not_stalled_by_a_short_tick(self) -> None:
+        """5 km/h/s over 0.05 s is a 0.25 km/h step, less than 2 % of 30 km/h:
+        a walk re-anchored on the measured speed never left 30 km/h."""
+        done, speeds, _ = _run_with_a_plant(
+            30.0, 80.0, 5.0, dt=0.05, settles_at=0.98, gain=5.0
+        )
+
+        assert speeds[round(5.0 / 0.05)] == pytest.approx(55.0, abs=2.0)
+        assert done is not None
+        assert 10.0 <= done <= 11.0
+
+    def test_a_deceleration_keeps_the_rate_too(self) -> None:
+        done, _, commanded = _run_with_a_plant(
+            80.0, 30.0, 10.0, dt=0.05, settles_at=0.98
+        )
+
+        assert done is not None
+        assert 5.0 <= done <= 6.0
+        assert commanded[-1] == 30.0
+
+    def test_a_vehicle_held_up_is_not_chased(self) -> None:
+        """Traffic holds the vehicle at 40 km/h: the command waits a step (1
+        km/h) and the lead band (5 km/h) ahead of it rather than walk on to
+        80."""
+        done, speeds, commanded = _run_with_a_plant(
+            30.0, 80.0, 10.0, dt=0.1, ceiling_kmh=40.0, seconds=10.0
+        )
+
+        assert done is None
+        assert speeds[-1] == 40.0
+        assert max(commanded) == pytest.approx(46.0)
+
+    def test_a_vehicle_released_surges_briefly_then_walks_at_the_rate(
+        self,
+    ) -> None:
+        """Held at 40 km/h for 5 s, the command waits at 46 km/h; released,
+        the vehicle closes that band faster than the rate, never past where
+        the walk could have got from there, and the walk carries on at the
+        rate to 80 km/h."""
+        dt = 0.1
+        done, speeds, commanded = _run_with_a_plant(
+            30.0, 80.0, 10.0, dt=dt, ceiling_kmh=40.0, released_at_s=5.0
+        )
+        release = round(5.0 / dt)
+        held = commanded[release]
+        after = speeds[release:]
+        rises = [b - a for a, b in zip(after, after[1:])]
+
+        assert held == pytest.approx(46.0)
+        # A surge: faster than the rate's 1 km/h a tick at first...
+        assert max(rises) > 10.0 * dt
+        # ...but bounded by the walk from the held command.
+        for tick, speed in enumerate(after):
+            assert speed <= held + 10.0 * dt * (tick + 1) + 1e-6
+        # The command itself never steps faster than the rate, and walks at
+        # it once the vehicle has caught up.
+        steps = [b - a for a, b in zip(commanded[release:], commanded[release + 1 :])]
+        assert max(steps) <= 10.0 * dt + 1e-6
+        assert steps[10:25] == pytest.approx([10.0 * dt] * 15)
+        assert done is not None
+        assert done <= 5.0 + (80.0 - 46.0) / 10.0 + 1.0
+
+    def test_a_change_of_tick_mid_run_keeps_the_rate(self) -> None:
+        """The walk advances by each tick's own length: 1 s of 0.1 s ticks and
+        1 s of 0.05 s ticks walk 30 -> 40 -> 50 km/h at 10 km/h/s, though
+        the vehicle lags and settles 2 % short."""
+        entity = _RecordingVehicle(speed_kmh=30.0)
+        action = SetSpeedAction(
+            entity_name="npc1", target_speed_kmh=80.0, rate_kmh_s=10.0
+        )
+        register_entity("npc1", entity)
+        world = _FakeWorld(entity, delta_seconds=0.1)
+        elapsed = 0.0
+        try:
+            for dt, ticks, walked_to in ((0.1, 10, 40.0), (0.05, 20, 50.0)):
+                world._delta_seconds = dt
+                for _ in range(ticks):
+                    action.tick(world, elapsed)
+                    command = entity.commanded[-1]
+                    entity.speed_kmh += 3.0 * (0.98 * command - entity.speed_kmh) * dt
+                    elapsed += dt
+                assert entity.commanded[-1] == pytest.approx(walked_to)
+        finally:
+            action.close()
+            unregister_entity("npc1")
+
+    def test_settling_short_of_a_fast_target_counts_as_arrived(self) -> None:
+        """2 % short of 80 km/h is 1.6 km/h: inside the band, which is 3 % of
+        the target where that is wider than 0.5 km/h."""
+        entity = _RecordingVehicle(speed_kmh=80.0 * 0.98)
+        register_entity("npc1", entity)
+        try:
+            action = SetSpeedAction(
+                entity_name="npc1", target_speed_kmh=80.0, rate_kmh_s=10.0
+            )
+            _drive(action, _FakeWorld(entity), ticks=3)
+            state = action.state
+        finally:
+            unregister_entity("npc1")
+
+        assert state is ActionState.COMPLETE
+        assert entity.commanded
+        assert set(entity.commanded) == {80.0}
+
+
 class TestMissingEntity:
     def test_an_immediate_change_completes_rather_than_hanging(self) -> None:
         """A missing NPC must not look like a manoeuvre still under way."""
@@ -365,13 +560,19 @@ class TestSelfDrivenEgos:
             f"BackendDriven, so a speed command would go to the TrafficManager"
         )
 
-    def test_a_refusal_is_logged_rather_than_silent(
+    def test_a_driver_ego_is_told_the_speed_as_its_velocity_limit(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
+        """A policy is not steered to a speed; it is told the limit to drive
+        to (``CarlaRendererData.velocity_limit_mps``), which 0 makes a stop."""
         entity = CarlaDriverEntity(client=MagicMock())
+        assert entity._velocity_limit_mps is None
         with caplog.at_level("WARNING"):
-            entity.set_desired_speed(MagicMock(), 30.0)
-        assert "not driven by the TrafficManager" in caplog.text
+            entity.set_desired_speed(MagicMock(), 36.0)
+        assert entity._velocity_limit_mps == pytest.approx(10.0)
+        assert "not driven by the TrafficManager" not in caplog.text
+        entity.set_desired_speed(MagicMock(), 0.0)
+        assert entity._velocity_limit_mps == 0.0
 
 
 class TestInitPhase:
@@ -753,6 +954,53 @@ class _OpenAtTimes(BaseCondition):
         return ScenarioResult(passed=True, message="open", elapsed_seconds=elapsed)
 
 
+class TestARepeatingRateLimitedAction:
+    def test_each_run_walks_from_the_vehicle_speed_when_it_fires(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """A repeat starts its walk afresh: the vehicle, pushed to 30 km/h
+        after the first run reached 10, is walked down from 30 rather than
+        from where the first walk ended."""
+        action = SetSpeedAction(
+            entity_name="npc1",
+            target_speed_kmh=10.0,
+            rate_kmh_s=36.0,
+            once=False,
+            condition=_OpenAtTimes(0.05, 2.0),
+        )
+        world = _FakeWorld(vehicle)
+        for tick in range(10):
+            action.tick(world, tick * 0.1)
+            vehicle.speed_kmh = vehicle.commanded[-1]
+        assert vehicle.commanded[-1] == 10.0
+        assert action.state is ActionState.STANDBY
+        vehicle.speed_kmh = 30.0
+        first = len(vehicle.commanded)
+
+        action.tick(world, 2.0)
+
+        # 36 km/h/s over the 0.1 s tick, from 30 km/h.
+        assert vehicle.commanded[first:] == pytest.approx([26.4])
+
+
+class TestARateLimitedRelativeTargetArrives:
+    """The arrival band is 3 % of a relative target too, where that is wider
+    than 0.5 km/h: 2.4 km/h at 80 km/h."""
+
+    @pytest.mark.parametrize(("speed_kmh", "arrives"), [(78.4, True), (77.0, False)])
+    def test_within_the_band_of_the_target_read(
+        self, vehicle: _RecordingVehicle, speed_kmh: float, arrives: bool
+    ) -> None:
+        vehicle.speed_kmh = speed_kmh
+        action = SetSpeedAction(
+            entity_name="npc1", relative_to="ego", delta_kmh=0.0, rate_kmh_s=10.0
+        )
+
+        _drive(action, _FakeWorld(vehicle, _reference(80.0)), ticks=4)
+
+        assert (action.state is ActionState.COMPLETE) is arrives
+
+
 class TestARepeatingActionRelativeToAWalker:
     @pytest.mark.parametrize("rate_kmh_s", [None, 100.0])
     def test_a_new_run_measures_the_walker_afresh(
@@ -995,6 +1243,115 @@ class TestAnImmediateRelativeChangeHoldsControlAsAnAbsoluteOneDoes:
             ActionState.COMPLETE,
         ]
         assert second.state is ActionState.START_TRANSITION
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"target_speed_kmh": 20.0, "rate_kmh_s": 5.0},
+            {"relative_to": "ego", "rate_kmh_s": 5.0},
+            {"target_speed_kmh": 20.0, "rate_kmh_s": 5.0, "reissue": True},
+        ],
+        ids=["absolute", "relative", "reissue"],
+    )
+    def test_a_rate_limited_one_of_no_vehicle_ends_and_frees_its_speed(
+        self, kwargs: dict
+    ) -> None:
+        """A rate-limited change of a vehicle that is not there does not wait
+        for an arrival it never makes, holding its speed (#3469): it holds it
+        for the trigger's tick alone, and its run ends."""
+        from autoware_carla_scenario.conditions.elapsed_time import (
+            ElapsedTimeCondition,
+        )
+
+        world = _FakeWorld(_reference(20.0))
+        first = SetSpeedAction("gone", **kwargs)
+        second = SetSpeedAction(
+            "gone", 30.0, condition=ElapsedTimeCondition(0.05, label="t")
+        )
+        states = []
+        for tick in range(4):
+            first.tick(world, tick * 0.1)
+            second.tick(world, tick * 0.1)  # no ControlConflictError
+            states.append(first.state)
+
+        assert states == [
+            ActionState.START_TRANSITION,
+            ActionState.END_TRANSITION,
+            ActionState.COMPLETE,
+            ActionState.COMPLETE,
+        ]
+        assert second.state is not ActionState.STANDBY
+
+    def test_a_rate_limited_one_walks_a_vehicle_back_before_its_end(
+        self,
+    ) -> None:
+        """A vehicle there again on the tick after the trigger's, the run
+        not ended yet: it is walked to the target after all rather than left
+        at the first step, and its speed is held again."""
+        from autoware_carla_scenario.control_domain import ControlConflictError
+
+        action = SetSpeedAction("npc1", 20.0, rate_kmh_s=5.0)
+        action.tick(_FakeWorld(), 0.0)  # fired, no vehicle
+        vehicle = _RecordingVehicle()
+        register_entity("npc1", vehicle)
+        try:
+            world = _FakeWorld(vehicle)
+            for tick in range(1, 5):
+                action.tick(world, tick * 0.1)
+            assert action.state is ActionState.RUNNING
+            assert vehicle.commanded == pytest.approx([0.5, 1.0, 1.5, 2.0])
+            with pytest.raises(ControlConflictError):
+                self._next_tick_action().tick(world, 0.5)
+        finally:
+            unregister_entity("npc1")
+
+    def test_a_rate_limited_one_leaves_its_speed_taken_meanwhile(self) -> None:
+        """Back too late: another action took the vehicle's speed on the tick
+        after the trigger's, before the run was ticked, so the run leaves it
+        alone and ends."""
+        action = SetSpeedAction("npc1", 20.0, rate_kmh_s=5.0)
+        action.tick(_FakeWorld(), 0.0)  # fired, no vehicle
+        vehicle = _RecordingVehicle()
+        register_entity("npc1", vehicle)
+        try:
+            world = _FakeWorld(vehicle)
+            other = self._next_tick_action()
+            other.tick(world, 0.1)  # no ControlConflictError
+            action.tick(world, 0.1)
+            action.tick(world, 0.2)
+            assert action.state is ActionState.COMPLETE
+            assert vehicle.commanded == pytest.approx([30.0])
+        finally:
+            unregister_entity("npc1")
+
+    def test_a_rate_limited_one_waits_for_its_arrival_again_once_reset(
+        self,
+    ) -> None:
+        """The arrival dropped for a run with no vehicle is put back for the
+        next run: with the vehicle there, it runs until the vehicle arrives,
+        holding its speed meanwhile."""
+        from autoware_carla_scenario.control_domain import ControlConflictError
+
+        action = SetSpeedAction("npc1", 20.0, rate_kmh_s=5.0)
+        action.tick(_FakeWorld(), 0.0)
+        action.tick(_FakeWorld(), 0.1)
+        action.tick(_FakeWorld(), 0.2)
+        assert action.state is ActionState.COMPLETE
+
+        action.reset()
+        vehicle = _RecordingVehicle()
+        register_entity("npc1", vehicle)
+        try:
+            world = _FakeWorld(vehicle)
+            other = self._next_tick_action()
+            for tick in range(5):
+                action.tick(world, tick * 0.1)
+            assert action.state is ActionState.RUNNING
+            assert vehicle.commanded  # walking towards the target
+            with pytest.raises(ControlConflictError):
+                other.tick(world, 0.5)
+        finally:
+            unregister_entity("npc1")
 
     def test_reissue_true_holds_it_for_the_run(
         self, vehicle: _RecordingVehicle

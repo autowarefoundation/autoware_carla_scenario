@@ -385,6 +385,40 @@ def test_an_out_beside_the_inputs_still_works(tmp_path: Path) -> None:
     assert (framework / "pyproject.toml").is_file()
 
 
+def test_relative_paths_ignore_an_exported_cdpath(tmp_path: Path) -> None:
+    """cd searched CDPATH first, so `--out ctx` named another `ctx` (#3352)."""
+    framework = _minimal_framework(tmp_path / "fw")
+    work = tmp_path / "work"
+    (work / "pkg").mkdir(parents=True)
+    (work / "pkg" / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    other = tmp_path / "other"
+    (other / "ctx" / "scenario").mkdir(parents=True)
+    (other / "ctx" / "scenario" / "KEEP").write_text("kept")
+    (other / "pkg").mkdir()
+    (other / "pkg" / "pyproject.toml").write_text('[project]\nname = "wrong"\n')
+
+    subprocess.run(
+        [
+            "bash",
+            str(_SCRIPT),
+            "--scenario",
+            "pkg",
+            "--framework",
+            str(framework),
+            "--out",
+            "ctx",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=work,
+        env={**os.environ, "CDPATH": str(other)},
+    )
+    assert (other / "ctx" / "scenario" / "KEEP").read_text() == "kept"
+    packed = work / "ctx" / "scenario" / "pyproject.toml"
+    assert packed.read_text() == '[project]\nname = "pkg"\n'
+
+
 def _shim_bin(root: Path, log: Path) -> Path:
     """`rm`, `cp`, `tar` and `mkdir` that only log, so a run cannot touch `/`.
 

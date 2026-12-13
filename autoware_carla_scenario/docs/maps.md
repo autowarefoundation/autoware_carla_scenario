@@ -207,7 +207,13 @@ The projector is anchored at the whole `map_origin` -- latitude, longitude
 and `altitude` -- as Autoware's `get_lanelet2_projector()` anchors it. Only
 `LocalCartesian` uses the altitude: it measures every z from it, so near an
 origin at 40 m a node's z, and the map-frame poses sent to Autoware, are its
-`ele` less 40 m. The other projections ignore it.
+`ele` less 40 m. The other projections ignore it. Each coordinate has to be
+a finite number, the latitude within [-90, 90] and the longitude within
+[-180, 180]; a quoted number (`latitude: "35.6"`) is read as that number,
+and a missing or null `altitude` is 0. A `map_origin` that breaks
+this -- `latitude: true`, `.nan`, a longitude of 200, a missing latitude --
+is refused with an error naming the file and the field, rather than replaced
+by the OpenDRIVE `geoReference`: every point on the map moves with it.
 
 The projector's origin is not what places the Lanelet2 map against CARLA,
 though: the OpenDRIVE frame starts at the `.xodr`'s `geoReference`, so that
@@ -252,8 +258,10 @@ a machine that has run the Autoware setup, the map is **already there**:
 ```
 
 and a source naming that path resolves to it in about a millisecond, cloning
-nothing. A map this framework did fetch itself lands under `.repos/` in the same
-root, so the two never collide and the copy Autoware provisioned always wins.
+nothing -- unless the source pins a commit, which an unpacked directory cannot
+vouch for (see [Pinning, and why it matters](#pinning-and-why-it-matters)). A
+map this framework did fetch itself lands under `.repos/` in the same root, so
+the two never collide and the copy Autoware provisioned always wins.
 
 An unpacked directory records no origin, and another repository can keep a map
 at the same path, so the shortcut is taken only for a source naming a
@@ -286,8 +294,10 @@ in that repository shares it. Its sparse checkout only grows: resolving
 `#autoware_maps/TownB` after `#autoware_maps/TownA` adds TownB beside TownA
 rather than replacing it, so a map resolved earlier -- held by the editor, a
 running case or a sweep over both -- keeps its files. The repository root (a
-source with no `#path`) checks the whole tree out. The entry's `meta.json`
-lists every directory checked out in it under `materialised`.
+source with no `#path`) checks the whole tree out, but pulls out of git-lfs only
+the map files at the root itself, not those of the maps in its subdirectories.
+The entry's `meta.json` lists every directory checked out in it under
+`materialised`.
 
 That holds across processes too -- a sweep or a SLURM array resolving several
 towns of one dataset at once, the editor beside a run. Every clone, fetch and
@@ -408,7 +418,11 @@ CARLA's own. Before the first overwrite the installation's file is kept beside
 it as `<file>.orig` (`Town10HD_Opt.xodr.orig`), once -- an existing `.orig` is
 never replaced -- and an OpenDRIVE derived from the installation (step 2,
 **Fetch OpenDRIVE**) is copied from that original, so it is CARLA's town and
-not the last run's map. To give CARLA its own roads back, copy the `.orig`
+not the last run's map. A run on a map that ships no `.xodr` captures the
+OpenDRIVE from the world it loaded; when a run overwrote the town's file, the
+capture copies the saved original (`.orig`) instead of the world, whose roads
+are then that run's (#3485). A run that installs its own map
+(`overwrite_xodr`) captures nothing. To give CARLA its own roads back, copy the `.orig`
 over the installed file. The install is a single rename, and is skipped when
 the file already holds the same bytes, so a task of a SLURM batch loading the
 map on the same installation meanwhile never reads half a file.
@@ -520,6 +534,11 @@ that file is used whatever the case of its suffix (`Edited.OSM`), and is never
 swapped for another `.osm` beside it. A directory itself is searched for
 `*.osm` and `*.xodr` with the case matched exactly, as a repository is.
 Nothing is cloned and no revision is recorded, so such a map cannot be pinned.
+A relative directory is read from the working directory, and one spelled
+through `..` (`map.directory=..`) is named after the directory it climbs to,
+not `..`: what `..` climbs to is resolved, and a link after it is kept as
+written. A `..` after a directory that does not exist is reported, not
+climbed past.
 
 `map.directory` wins over `map.source`, which is what lets a run be pointed at a
 local copy without first clearing the source its map group selects.

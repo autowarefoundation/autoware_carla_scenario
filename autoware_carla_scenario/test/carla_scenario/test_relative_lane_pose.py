@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ import pytest
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 import autoware_lanelet2_extension_python.projection  # noqa: F401
 import lanelet2.core
+import lanelet2.geometry
 import lanelet2.routing
 import lanelet2.traffic_rules
 
@@ -49,6 +51,7 @@ from autoware_carla_scenario.coordinate.transform import (
 from autoware_carla_scenario.trajectory.relative_lane import (
     _end_heading,
     _heading_at,
+    _length,
     _straightest,
     advance_along_lane,
     reference_lane_pose,
@@ -419,6 +422,168 @@ class TestAlongTheLane:
             advance_along_lane(*road, L0, 0.0, 31.0)
         with pytest.raises(ValueError, match=f"before the start of lanelet {R0}"):
             advance_along_lane(*road, R1, 2.0, -13.0)
+
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> tuple[Any, Any]:
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    return lanelet_map, create_routing_graph(lanelet_map)
+
+
+def _turns(road: tuple[Any, Any], lanelet_id: int) -> dict[int, str]:
+    """The predecessors of *lanelet_id*, by id: the ``turn_direction`` of each."""
+    lanelet_map, graph = road
+    return {
+        int(p.id): str(p.attributes["turn_direction"])
+        for p in graph.previous(lanelet_map.laneletLayer[lanelet_id])
+    }
+
+
+class TestBackAlongTheLaneThatLeadsIn:
+    """Every lanelet of a junction ends aligned with the road it leads onto,
+    so at a junction's exit the turns end as straight as the straight
+    lanelet: a walk back takes the one that is no turn (#3400)."""
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "turns", "behind"),
+        [
+            (19, {394: "right", 395: "straight"}, 395),
+            (46, {425: "right", 428: "straight"}, 428),
+        ],
+    )
+    def test_straightest_previous_is_the_straight_lanelet(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        lanelet_id: int,
+        turns: dict[int, str],
+        behind: int,
+    ) -> None:
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        assert _turns(nishishinjuku, lanelet_id) == turns
+        lanelet_map, graph = nishishinjuku
+        features = MapFeatures(lanelet_map, graph)
+        found = features.straightest_previous(lanelet_map.laneletLayer[lanelet_id])
+        assert found is not None and int(found.id) == behind
+
+    def test_a_path_s_reach_before_runs_back_along_the_road_not_a_turn(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """Back from junction lanelet 3002031 the road runs 3002159, 3002157,
+        3002155; 3002155 is entered by 3002202 (a right turn of a junction)
+        and by 3002210, the road straight behind it, which the walk takes on
+        through 3002211, 3002209, 3002203 and 193 to the junction before.
+        Through the turn it stopped at 241.4 m."""
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        lanelet_map, graph = nishishinjuku
+        features = MapFeatures(lanelet_map, graph)
+        layer = lanelet_map.laneletLayer
+        assert {int(p.id) for p in graph.previous(layer[3002155])} == {
+            3002202,
+            3002210,
+        }
+        assert str(layer[3002202].attributes["turn_direction"]) == "right"
+        assert features.is_junction(layer[3002202])
+        assert not features.is_junction(layer[3002210])
+        before, after = features.path_reach(layer[3002031])
+        assert before == pytest.approx(320.6, abs=0.1)
+        assert after == pytest.approx(126.1, abs=0.1)
+
+    def test_a_negative_ds_goes_back_through_the_straight_lanelet(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """19 is entered by 394 (a right turn out of 2) and by 395 (straight
+        on from 7, 22.15 m long): 1 m back is on 395, 1 m past it on 7."""
+        lanelet_map, graph = nishishinjuku
+        assert advance_along_lane(lanelet_map, graph, 19, 0.0, -1.0) == (
+            395,
+            pytest.approx(21.15, abs=0.01),
+        )
+        length = lanelet2.geometry.length2d(lanelet_map.laneletLayer[395])
+        lanelet_id, _s = advance_along_lane(
+            lanelet_map, graph, 19, 0.0, -(length + 1.0)
+        )
+        assert lanelet_id == 7
+
+
+class TestAbreastWhereLanesAreCutElsewhere:
+    """141 (98.78 m) and 142 (87.60 m) are routing-graph neighbours, but the
+    two lanes are cut into lanelets at different places: 146 follows 142 and
+    145 follows 141, 11 m further on.  A shift steps to the neighbour, then
+    on along its lane to the lanelet abreast of the point (#3430); it was
+    clamped onto the neighbour's end or start."""
+
+    def test_past_the_neighbour_s_end_is_on_its_successor(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        layer = lanelet_map.laneletLayer
+        assert int(graph.right(layer[141]).id) == 142
+        assert [int(ll.id) for ll in graph.following(layer[142])] == [146]
+        pose = relative_lane_pose(
+            *nishishinjuku, Lanelet2Pose(141, 95.0), RelativeLanePose(d_lane=-1)
+        )
+        assert pose.lanelet_id == 146
+        assert pose.s == pytest.approx(7.31, abs=0.01)
+
+    def test_before_the_neighbour_s_start_is_on_its_predecessor(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        assert int(graph.left(lanelet_map.laneletLayer[146]).id) == 145
+        assert shift_lanes(*nishishinjuku, 146, 2.0, 1) == (
+            141,
+            pytest.approx(89.67, abs=0.01),
+        )
+
+    def test_each_lane_of_a_shift_is_abreast(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        one = shift_lanes(*nishishinjuku, 141, 95.0, -1)
+        assert one[0] == 146
+        two = shift_lanes(*nishishinjuku, 141, 95.0, -2)
+        assert two[0] == 147
+        assert two == shift_lanes(*nishishinjuku, *one, -1)
+
+    def test_a_neighbour_beside_the_point_is_kept(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_id, _s = shift_lanes(*nishishinjuku, 141, 50.0, -1)
+        assert lanelet_id == 142
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "at_end", "d_lane", "expected"),
+        [(144, False, -1, 145), (82, True, 1, 81), (57, False, -2, 59)],
+    )
+    def test_a_point_at_a_seam_stays_on_the_neighbour(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        lanelet_id: int,
+        at_end: bool,
+        d_lane: int,
+        expected: int,
+    ) -> None:
+        """At a lanelet's start or end, the neighbour's start or end is
+        abreast, up to float noise: the walk must not move on to the lanelet
+        before or after it, nor, two lanes over, lose the lane beyond."""
+        lanelet_map, _graph = nishishinjuku
+        s = _length(lanelet_map.laneletLayer[lanelet_id]) if at_end else 0.0
+        found, _s = shift_lanes(*nishishinjuku, lanelet_id, s, d_lane)
+        assert found == expected
+
+    def test_two_lanes_from_a_seam_in_a_junction(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        assert shift_lanes(*nishishinjuku, 3002149, 0.0, 2)[0] == 3002147
 
 
 class TestAcrossLanes:

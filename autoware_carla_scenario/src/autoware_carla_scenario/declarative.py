@@ -558,6 +558,8 @@ class DeclarativeScenario(BaseScenario):
         # The frame the ego was placed on, when the run laid the route on the
         # map itself: the scenario's route is laid on it, not again (#2266).
         placed_on: Optional[RouteFrame] = None
+        # Route s of the ego's spawn, when the run placed it along the route.
+        placed_at: Optional[float] = None
         if match is None:
             from .route.search import find_route_matches  # noqa: PLC0415
 
@@ -581,6 +583,7 @@ class DeclarativeScenario(BaseScenario):
             (spawn_id, spawn_s), goal = ego_placement(
                 placed_on, spec.ego_spawn_s, spec.ego_goal, spec.ego_goal_margin
             )
+            placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned
             # against it is still what the run asked for.
             authored = self._spawn_pose
@@ -603,9 +606,35 @@ class DeclarativeScenario(BaseScenario):
             match.length,
             len(match.segments),
         )
-        self._send_ego_along(match)
+        self._send_ego_along(match, placed_at)
 
-    def _send_ego_along(self, match: "RouteMatch") -> None:
+    def _spawn_route_s(self) -> float:
+        """Route s of the ego's spawn pose on the scenario's route.
+
+        Measured as a :class:`~autoware_carla_scenario.conditions.RouteProgressCondition`
+        measures the ego (:meth:`~autoware_carla_scenario.route.frame.RouteFrame.route_s_of`);
+        0.0 -- the route's start -- with no spawn pose, or one on a lanelet
+        the map does not have.
+        """
+        spawn = self._spawn_pose
+        if spawn is None:
+            return 0.0
+        from .route.active import scenario_route_frame  # noqa: PLC0415
+
+        try:
+            return scenario_route_frame().route_s_of(spawn.lanelet_id, spawn.s)
+        except ValueError:
+            logger.warning(
+                "The ego's spawn (lanelet %s) is not on the route's map; its "
+                "turns are armed from the route's start",
+                spawn.lanelet_id,
+                exc_info=True,
+            )
+            return 0.0
+
+    def _send_ego_along(
+        self, match: "RouteMatch", spawn_s: Optional[float] = None
+    ) -> None:
         """Make the route the ego's: waypoints with a goal, turns without one.
 
         With a goal, the route's lanelets between the ego's spawn and goal
@@ -615,7 +644,14 @@ class DeclarativeScenario(BaseScenario):
         and one a traffic backend drives is handed the whole route as one path
         (:meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.route_to`).
         Without one -- only an ego driven for it may have none -- nothing is
-        handed over, and the ego is turned at each junction instead.
+        handed over, and the ego is turned at each junction ahead of its spawn
+        instead (*spawn_s*, its route s; ``None`` measures the spawn pose).
+
+        A turn means "at the next junction", so one behind the spawn would be
+        taken at the junction after it (#3454): a junction the ego spawns past
+        is skipped, and so is one it spawns in -- the turn would skip the
+        junction the ego is in, as the TrafficManager is already on its way
+        through it.
         """
         if self.ego_requires_goal or self.goal_pose is not None:
             if self.waypoint_poses:
@@ -635,8 +671,23 @@ class DeclarativeScenario(BaseScenario):
         from .constants import EGO_ROLE_NAME  # noqa: PLC0415
         from .traffic import TurnDirection  # noqa: PLC0415
 
-        previous_exit = 0.0
+        if spawn_s is None:
+            spawn_s = self._spawn_route_s()
+        # The first turn is armed from the spawn, not the route's start.
+        previous_exit = spawn_s
         for index, junction in enumerate(match.junctions):
+            if junction.start <= spawn_s:
+                logger.info(
+                    "Route junction %d (route s %.1f-%.1f m) is not ahead of "
+                    "the ego's spawn (route s %.1f m); the ego is not turned "
+                    "there",
+                    index,
+                    junction.start,
+                    junction.end,
+                    spawn_s,
+                )
+                previous_exit = max(previous_exit, junction.end)
+                continue
             if junction.turn not in ("left", "right", "straight"):
                 logger.warning(
                     "Route junction %d turns both ways (%s); the ego is not "

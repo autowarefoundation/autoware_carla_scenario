@@ -25,11 +25,13 @@ from autoware_carla_scenario import (
     ReferenceContext,
     Trajectory,
     TrajectoryTimeCondition,
+    TrajectoryFollowingMode,
     TrajectoryTiming,
     TrajectoryVertex,
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import _trajectory_run
+from autoware_carla_scenario.actions._speed_profile import SpeedRamp
 from autoware_carla_scenario.actions._trajectory_run import (
     TrajectoryRun,
     _entity_actor,
@@ -38,6 +40,7 @@ from autoware_carla_scenario.actions._trajectory_run import (
 )
 from autoware_carla_scenario.conditions import AlwaysTrueCondition
 from autoware_carla_scenario.driver.control import ControlConfig, steer_angle
+from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
 from autoware_carla_scenario.entity.registry import (
     register_entity,
     register_pedestrian_entity,
@@ -483,6 +486,201 @@ class TestInitialOffsetWithALateFirstVertex:
         assert entity.actor.x == pytest.approx(10.5)
 
 
+def _arrivals(action: RoutingAction) -> list[tuple[int, float, float, str]]:
+    """The waypoint arrivals noted: vertex, target and actual time, kind."""
+    return [
+        (a.vertex, round(a.target_t, 6), round(a.actual_t, 6), a.kind)
+        for a in action.take_waypoint_arrivals()
+    ]
+
+
+class TestArrivalsFromTheStartPoint:
+    """A vertex before the point a run starts from is passed already, not
+    reached: no arrival is logged for it (#3464); one at the point is the
+    run's first, due and reached as the run starts."""
+
+    def test_from_the_start_every_vertex_is_logged(self, entity: _Entity) -> None:
+        action = _route("npc1", _line(), TrajectoryTiming())
+        _run(action, entity.actor, 1.5)
+        assert [a[0] for a in _arrivals(action)] == [0, 1, 2, 3]
+
+    def test_position_skips_the_vertices_before_the_offset(
+        self, entity: _Entity
+    ) -> None:
+        action = _route(
+            "npc1", _line(), TrajectoryTiming(), initial_distance_offset=10.0
+        )
+        _run(action, entity.actor, 1.5)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+        # Vertex 2, the start point, is due as the run starts and met then.
+        assert arrivals[0] == (2, 0.0, 0.0, "time")
+        for _, target, actual, _ in arrivals:
+            assert target >= 0.0
+            assert abs(actual - target) <= 0.1 + 1e-9
+
+    def test_an_offset_between_vertices_keeps_the_next(self, entity: _Entity) -> None:
+        action = _route(
+            "npc1", _line(), TrajectoryTiming(), initial_distance_offset=7.5
+        )
+        _run(action, entity.actor, 1.5)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+        assert arrivals[0][1] == pytest.approx(0.25)
+
+    def test_follow_skips_the_vertices_before_the_offset(self, entity: _Entity) -> None:
+        entity.actor.x = 10.0
+        action = _route(
+            "npc1",
+            _line(),
+            TrajectoryTiming(),
+            mode=RoutingMode.FOLLOW,
+            initial_distance_offset=10.0,
+        )
+        _run(action, entity.actor, 1.5, driven=True)
+        arrivals = _arrivals(action)
+        assert [a[0] for a in arrivals][:2] == [2, 3]
+        assert arrivals[0] == (2, 0.0, 0.0, "time")
+        for _, target, _, _ in arrivals:
+            assert target >= 0.0
+
+    def test_a_gated_timeline_skips_the_vertices_before_its_start(
+        self, entity: _Entity
+    ) -> None:
+        line = _line()
+        gated = Trajectory(
+            "gated",
+            [
+                TrajectoryVertex(
+                    vertex.position,
+                    AlwaysTrueCondition() if index in (1, 3) else vertex.advance,
+                )
+                for index, vertex in enumerate(line.vertices)
+            ],
+        )
+        action = _route(
+            "npc1",
+            gated,
+            TrajectoryTiming(),
+            initial_distance_offset=10.0,
+            speed=10.0,
+        )
+        _run(action, entity.actor, 2.5)
+        arrivals = _arrivals(action)
+        assert [(a[0], a[3]) for a in arrivals] == [
+            (2, "time"),
+            (3, "condition"),
+            (4, "time"),
+        ]
+        assert arrivals[0][1:3] == (0.0, 0.0)
+
+    def test_a_closed_path_skips_the_vertices_before_its_start(
+        self, entity: _Entity
+    ) -> None:
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route("npc1", square, None, initial_distance_offset=15.0, speed=10.0)
+        # Past the first vertex on the next lap: it and vertex 1 are still
+        # not logged as reached when the run started.
+        _run(action, entity.actor, 9.0)
+        assert [a[0] for a in _arrivals(action)] == [2, 3]
+
+    def test_a_whole_lap_of_offset_on_a_closed_path_starts_at_its_first_vertex(
+        self, entity: _Entity
+    ) -> None:
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route(
+            "npc1", square, None, initial_distance_offset=40.0 - 5e-7, speed=10.0
+        )
+        _run(action, entity.actor, 4.5)
+        assert [a[0] for a in _arrivals(action)] == [0, 1, 2, 3]
+
+    @pytest.mark.parametrize(
+        "mode", [RoutingMode.POSITION, RoutingMode.FOLLOW], ids=lambda m: m.value
+    )
+    @pytest.mark.parametrize("offset", [150.0, 200.0])
+    def test_a_far_offset_finds_the_entity_where_it_starts(
+        self, entity: _Entity, mode: RoutingMode, offset: float
+    ) -> None:
+        """Further on than the 30 m the entity is first looked for round:
+        the vertex at (or next after) the offset is not logged late."""
+        entity.actor.x = offset
+        action = _route(
+            "npc1",
+            _line(length=400.0, duration=40.0, count=81),
+            TrajectoryTiming(),
+            mode=mode,
+            initial_distance_offset=offset,
+        )
+        _run(action, entity.actor, 0.1, driven=mode is RoutingMode.FOLLOW)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (int(offset / 5.0), 0.0, 0.0, "time")
+
+    def test_a_condition_at_a_closed_path_s_start_is_logged_when_it_held(
+        self, entity: _Entity
+    ) -> None:
+        """Its condition holds on the run's first tick: logged then, not when
+        it holds again a lap later."""
+        square = Trajectory(
+            "square",
+            [
+                TrajectoryVertex(
+                    CarlaWorldPose(x, y, 0.0, yaw=0.0), AlwaysTrueCondition()
+                )
+                for x, y in ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0))
+            ],
+            closed=True,
+        )
+        action = _route("npc1", square, None, speed=10.0)
+        _run(action, entity.actor, 4.5)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (0, 0.0, 0.0, "condition")
+        assert [a[0] for a in arrivals] == [0, 1, 2, 3]
+
+    def test_a_condition_at_the_offset_is_logged_when_it_held(
+        self, entity: _Entity
+    ) -> None:
+        line = _line()
+        gated = Trajectory(
+            "gated",
+            [
+                TrajectoryVertex(
+                    vertex.position,
+                    AlwaysTrueCondition() if index == 2 else vertex.advance,
+                )
+                for index, vertex in enumerate(line.vertices)
+            ],
+        )
+        action = _route(
+            "npc1",
+            gated,
+            TrajectoryTiming(),
+            initial_distance_offset=10.0,
+            speed=10.0,
+        )
+        _run(action, entity.actor, 2.5)
+        arrivals = _arrivals(action)
+        assert arrivals[0] == (2, 0.0, 0.0, "condition")
+        assert [a[0] for a in arrivals] == [2, 3, 4]
+
+
 class TestWhereAPlacedRunReportsItsEntity:
     """``_path_position`` and ``_path_ahead`` of a ``POSITION`` run follow
     where it places its entity: a timed or gated run by its clock, not the
@@ -840,6 +1038,98 @@ class TestFollow:
         assert math.hypot(x - 20.0, y - 20.0) == pytest.approx(
             math.sqrt(20.0**2 - 1.2**2), abs=0.03
         )
+
+    @staticmethod
+    def _loop_run() -> tuple[TrajectoryRun, ResolvedTrajectory]:
+        """A FOLLOW run on a closed circle of 20 m radius, its rear axle
+        1.5 m behind its origin, 30 s into an 8 m/s cruise."""
+        radius, count = 20.0, 72
+        xs = [radius * math.cos(2 * math.pi * k / count) for k in range(count)]
+        ys = [radius * math.sin(2 * math.pi * k / count) for k in range(count)]
+        trajectory = Trajectory(
+            "loop",
+            [TrajectoryVertex(CarlaWorldPose(x, y, 0.0)) for x, y in zip(xs, ys)],
+            closed=True,
+        )
+        run = TrajectoryRun(
+            "npc1",
+            trajectory,
+            following_mode=TrajectoryFollowingMode.FOLLOW,
+            speed=8.0,
+            acceleration=2.0,
+            label="loop",
+        )
+        resolved = ResolvedTrajectory(
+            xs, ys, [0.0] * count, [None] * count, closed=True
+        )
+        run._resolved = resolved
+        run._rig_offset = -1.5
+        run._elapsed = 30.0
+        run._speed = 8.0
+        return run, resolved
+
+    @staticmethod
+    def _points(plan: Any) -> list[tuple[float, float]]:
+        return [(float(p[0]), float(p[1])) for p in plan.positions]
+
+    def test_a_closed_loop_s_profile_plan_is_the_same_every_lap(self) -> None:
+        # A speed profile's plan takes the distance driven across laps: the
+        # rear axle's points on lap 2 are those of lap 1, not posed on the
+        # heading the lap ended on (#3321).
+        run, resolved = self._loop_run()
+        run._ramp = SpeedRamp(0.0, 0.0, 8.0, 2.0)
+
+        def plan_at(here: float) -> list[tuple[float, float]]:
+            ramp = run._ramp
+            assert ramp is not None
+            run._ramp_origin = here - ramp.distance_at(run._elapsed)
+            return self._points(run._plan(here))
+
+        lap1 = plan_at(40.0)
+        lap2 = plan_at(40.0 + resolved.length)
+        assert len(lap1) == len(lap2) > 0
+        for (x1, y1), (x2, y2) in zip(lap1, lap2):
+            assert math.hypot(x1 - x2, y1 - y2) < 1e-6
+
+    def test_a_closed_loop_s_plan_past_the_seam_is_posed_as_on_the_lap(
+        self,
+    ) -> None:
+        # No speed profile: the horizon runs past the end of the lap, and a
+        # plan point there is posed as the same point asked within the lap.
+        run, resolved = self._loop_run()
+        run._ramp = None
+        length = resolved.length
+        here = length - 5.0
+        points = self._points(run._plan(here))
+        start = max(0.0, here - _trajectory_run._PLAN_BEHIND_M)
+        k = 25
+        distance = start + k
+        assert distance > length
+        want = run._rig_pose(distance - length, resolved.at_distance(distance))
+        x, y = points[k]
+        assert math.hypot(x - float(want.position[0]), y - float(want.position[1])) < (
+            1e-6
+        )
+
+    def test_a_closed_loop_s_rear_axle_runs_on_across_the_seam(self) -> None:
+        # The rear axle's track starts where the axle is at the end of a lap,
+        # not on the first tangent: the pose steps across the seam as far as
+        # it does along the lap, not 0.2 m back onto the tangent (#3323).
+        run, resolved = self._loop_run()
+        length = resolved.length
+        step = 0.05
+
+        def at(distance: float) -> tuple[float, float]:
+            pose = run._rig_pose(distance, resolved.at_distance(distance))
+            return float(pose.position[0]), float(pose.position[1])
+
+        def gap(a: tuple[float, float], b: tuple[float, float]) -> float:
+            return math.hypot(a[0] - b[0], a[1] - b[1])
+
+        normal = gap(at(40.0), at(40.0 + step))
+        across = gap(at(length - step), at(length))
+        assert across == pytest.approx(normal, abs=0.005)
+        assert gap(at(length - step), at(0.0)) == pytest.approx(normal, abs=0.005)
 
     def test_told_not_to_it_drives_on_through_a_walker(
         self, entity: _Entity, monkeypatch: pytest.MonkeyPatch

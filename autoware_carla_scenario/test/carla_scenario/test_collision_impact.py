@@ -21,6 +21,8 @@ import pytest
 import typesafe_carla.carla as carla
 
 from autoware_carla_scenario import CollisionCondition
+from autoware_carla_scenario.impact import measure_impact
+from autoware_carla_scenario.utils.polygon import oriented_box
 
 from .test_metrics import _Actor, _v
 
@@ -318,6 +320,51 @@ class TestMeasuredBeforeTheImpact:
         assert condition._history
         condition.reset()
         assert condition._history == [] and condition._ego is None
+
+
+class TestSweptNoFurtherThanTheEvent:
+    def _hit(self, other: _Actor, to: tuple[float, float], ego: _Actor) -> Any:
+        """The tick with *other* where it is, then the next, *other* moved
+        *to*, the contact reported on it; the verdict."""
+        condition = CollisionCondition(target="target", label="hit")
+        world = _TickWorld(ego, other)
+        condition._ego = ego
+        assert condition.check(world, world.time_s) is None  # type: ignore[arg-type]
+        world.frame += 1
+        world.time_s += 0.05
+        other._at = _v(*to)
+        condition._on_collision(_hit_event(ego, other, world))
+        assert condition.check(world, world.time_s) is not None  # type: ignore[arg-type]
+        return condition.get_details()
+
+    def test_a_road_user_that_swerved_in_is_not_swept_seconds_on(self) -> None:
+        # The ego standing; a car behind it on its left, 0.3 m apart across
+        # and drifting in at 0.1 m/s as it passes at 2 m/s, swerves into its
+        # rear left quarter by the next tick.  Its old straight line meets
+        # the ego only 3 s on, at the front (#3436): the tick before is
+        # measured as it is instead, the car beside the ego's left side.
+        other = _Actor(2, "vehicle.npc", (-3.0, -2.3), role="target")
+        other.velocity = _v(2.0, 0.1)
+        details = self._hit(other, (-2.9, -1.95), _ego(0.0))
+        kept = measure_impact(
+            oriented_box(0.0, 0.0, 0.0, 2.3, 1.0),
+            0.0,
+            (0.0, 0.0),
+            oriented_box(-3.0, -2.3, 0.0, 2.3, 1.0),
+            (2.0, 0.1),
+        )
+        assert details["impact_face"] == "left" == kept.face
+        assert details["impact_location_pct"] == pytest.approx(kept.location_pct)
+        assert details["relative_speed_kmh"] == pytest.approx(-7.2)
+
+    def test_a_contact_within_the_tick_is_still_swept_to(self) -> None:
+        # 36 km/h into a standing car at half overlap, 0.3 m short of it on
+        # the tick before: first touch 0.03 s on, at 25 %.
+        other = _target((2.3 + 0.3 + 2.3, 1.0))
+        details = self._hit(other, (2.3 + 0.3 + 2.3 + 0.05, 1.6), _ego(10.0))
+        assert details["impact_face"] == "front"
+        assert details["ego_speed_kmh"] == pytest.approx(36.0)
+        assert details["impact_location_pct"] == pytest.approx(25.0)
 
 
 # ---------------------------------------------------------------------------

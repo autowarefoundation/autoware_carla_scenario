@@ -251,6 +251,7 @@ def forecast_actors(
     table: RouteTable,
     station0_m: float,
     config: STLDriverConfig,
+    velocity_limit_mps: float | None = None,
 ) -> ActorForecast:
     """Predict other actors over the horizon, in the rig frame.
 
@@ -325,7 +326,9 @@ def forecast_actors(
     )
     centres_over_time, radii = _drop_traffic_out_of_lane(centres_over_time, radii, offsets, config)
     centres_over_time = _drop_traffic_behind(centres_over_time, config)
-    centres_over_time, radii = _drop_traffic_out_of_reach(centres_over_time, radii, config)
+    centres_over_time, radii = _drop_traffic_out_of_reach(
+        centres_over_time, radii, config, velocity_limit_mps
+    )
 
     return ActorForecast(
         centres=centres_over_time.astype(np.float32),
@@ -433,6 +436,7 @@ def _drop_traffic_out_of_reach(
     centres_over_time: np.ndarray,
     radii: np.ndarray,
     config: STLDriverConfig,
+    velocity_limit: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Keep only the discs the ego could still reach, and drop the rest entirely.
 
@@ -461,7 +465,7 @@ def _drop_traffic_out_of_reach(
         return centres_over_time, radii
 
     closest = np.linalg.norm(centres_over_time, axis=2).min(axis=0)
-    keep = closest <= config.actor_reach_m()
+    keep = closest <= config.actor_reach_m(velocity_limit)
     if keep.all():
         return centres_over_time, radii
     return (
@@ -878,3 +882,28 @@ def _lead_station(
     lead = np.where(still_ours, rear, np.inf)
     lead_speed = np.where(still_ours, float(along[followed]), 0.0)
     return lead, lead_speed
+
+
+def velocity_limit_mps(renderer_data: CarlaRendererData | None) -> float | None:
+    """The velocity limit the runtime set for the ego, or ``None`` for none.
+
+    ``CarlaRendererData.velocity_limit_mps``, read by presence: 0 is a limit
+    (stand still), unset is none -- as it is from a runtime too old to send it.
+    """
+    if renderer_data is None:
+        return None
+    if "velocity_limit_mps" not in type(renderer_data).DESCRIPTOR.fields_by_name:
+        return None
+    if not renderer_data.HasField("velocity_limit_mps"):
+        return None
+    value = float(renderer_data.velocity_limit_mps)
+    return value if np.isfinite(value) else None
+
+
+def lateral_offset_m(renderer_data: CarlaRendererData | None) -> float:
+    """How far off its route the runtime asks the ego to drive, positive to
+    the left (``CarlaRendererData.lateral_offset_m``); 0 for none."""
+    if renderer_data is None:
+        return 0.0
+    value = float(getattr(renderer_data, "lateral_offset_m", 0.0))
+    return value if np.isfinite(value) else 0.0

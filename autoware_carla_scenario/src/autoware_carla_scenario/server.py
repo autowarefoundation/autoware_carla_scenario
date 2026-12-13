@@ -3,7 +3,7 @@
 ``server.backend`` picks the simulator :class:`CarlaServerManager` launches
 when none answers: ``carla`` (``CarlaUnreal.sh``) or ``mini_carla``, the
 rendering-free traffic simulator released with typesafe_carla (the
-``mini-carla`` extra's executable; docs/mini_carla.md).
+``mini-carla`` executable, installed with the framework; docs/mini_carla.md).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 #: ``server.backend``: CARLA UE5, launched through ``CarlaUnreal.sh``.
 BACKEND_CARLA = "carla"
-#: ``server.backend``: mini-carla, the ``mini-carla`` extra's simulator.
+#: ``server.backend``: mini-carla, the simulator installed with the framework.
 BACKEND_MINI_CARLA = "mini_carla"
 #: Every ``server.backend``.
 BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA)
@@ -60,9 +60,9 @@ def check_backend(backend: str) -> None:
 
 def mini_carla_executable() -> Optional[Path]:
     """The mini-carla executable: ``MINI_CARLA_BIN``, else the one installed
-    beside this interpreter (the ``mini-carla`` extra's wheel puts it in the
-    environment's ``bin``), else the one on ``PATH``; ``None`` when there is
-    none."""
+    beside this interpreter (the ``mini-carla`` wheel, a dependency of the
+    framework, puts it in the environment's ``bin``), else the one on
+    ``PATH``; ``None`` when there is none."""
     configured = os.environ.get(MINI_CARLA_BIN_ENV, "")
     if configured:
         return Path(configured)
@@ -88,10 +88,11 @@ def mini_carla_version_problem() -> Optional[str]:
         simulator = importlib.metadata.version("mini-carla")
     except importlib.metadata.PackageNotFoundError:
         return (
-            "server.backend=mini_carla, but mini-carla is not installed: install "
-            "the framework's `mini-carla` extra "
-            "(autoware-carla-scenario[mini-carla]), or set "
-            f"{MINI_CARLA_BIN_ENV} to the simulator's executable."
+            "server.backend=mini_carla, but mini-carla is not installed. The "
+            "framework installs it with itself on Linux x86_64 and aarch64, the "
+            "platforms it has wheels for: reinstall autoware-carla-scenario "
+            "there, or set "
+            f"{MINI_CARLA_BIN_ENV} to the simulator's executable (a source build)."
         )
     try:
         client = importlib.metadata.version("typesafe-carla")
@@ -102,7 +103,7 @@ def mini_carla_version_problem() -> Optional[str]:
             f"mini-carla {simulator} is installed beside typesafe-carla {client}: "
             "the simulator is released with the client under the same version and "
             f"tested against that one only. Install mini-carla=={client} (the "
-            "framework's `mini-carla` extra pins both)."
+            "framework pins both)."
         )
     return None
 
@@ -587,7 +588,8 @@ class CarlaServerManager:
                 to reuse, there is no launcher (when a new process must be
                 launched), the launched process exits before it answers,
                 the executable does not exist, or the server does not become
-                reachable within *timeout* seconds.
+                reachable within *timeout* seconds, or a reused mini-carla
+                does not offer a map :meth:`serve_map` serves (#3497).
         """
         process = self._process
         if process is not None and process.poll() is None:
@@ -682,6 +684,8 @@ class CarlaServerManager:
         map *name* (its short name: ``load_world(name)`` loads it).
 
         Only for ``backend="mini_carla"``; takes effect at the next launch.
+        A mini-carla :meth:`start` reuses instead is not given the map, so
+        reusing one that does not offer it is refused (#3497).
 
         Raises:
             FileNotFoundError: If *xodr_path* is not an existing file: it
@@ -790,7 +794,8 @@ class CarlaServerManager:
             if mini is None or not mini.exists():
                 raise RuntimeError(
                     "server.backend=mini_carla, but the mini-carla executable is "
-                    "not found: install the framework's `mini-carla` extra, or "
+                    "not found: reinstall autoware-carla-scenario (which installs "
+                    "it on Linux x86_64 and aarch64), or "
                     f"set {MINI_CARLA_BIN_ENV} to the simulator's executable."
                 )
             return mini
@@ -933,6 +938,7 @@ class CarlaServerManager:
     def _reuse(self) -> None:
         """Record that the server already running is reused."""
         self._check_client_matches()
+        self._check_served_maps()
         self._reused = True
         if self.extra_args:
             logger.warning(
@@ -947,6 +953,74 @@ class CarlaServerManager:
                 "they apply to a server the run starts",
                 _host_port(self.host, self.port),
                 ", ".join(self.engine_settings),
+            )
+
+    def _maps_dir_names(self) -> List[str]:
+        """The short names of the maps :attr:`mini_carla_maps_dir` offers
+        (as :meth:`_mini_carla_maps` links them), less those :meth:`serve_map`
+        named."""
+        extra = self.mini_carla_maps_dir
+        if extra is None:
+            return []
+        return [
+            entry.stem
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
+            if entry.stem not in self._maps
+        ]
+
+    def _check_served_maps(self) -> None:
+        """Raise when a reused mini-carla does not offer a map
+        :meth:`serve_map` named (#3497).
+
+        The ``.xodr`` maps are served through ``--maps-dir``, which only a
+        mini-carla this manager launches is given: a reused one offers its
+        own, and ``load_world`` would fail later with a bare "not found".
+        The maps of :attr:`mini_carla_maps_dir` are offered, not needed (the
+        run may load another one), so one the reused server lacks is only
+        warned about. A server that does not answer the question is reused
+        with a warning.
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        needed = list(self._maps)
+        offered = self._maps_dir_names()
+        if not needed and not offered:
+            return
+        where = _host_port(self.host, self.port)
+        try:
+            # self.host is unbracketed already, as the other clients take it.
+            client = carla.Client(self.host, self.port)
+            client.set_timeout(10.0)
+            available = {
+                str(name).split("/")[-1] for name in client.get_available_maps()
+            }
+        except Exception as exc:  # typesafe_carla raises RuntimeError and others
+            logger.warning(
+                "Reusing the mini-carla at %s: could not ask it for its maps "
+                "(%s); the served map(s) %s are offered only by a mini-carla "
+                "the run starts",
+                where,
+                exc,
+                ", ".join(needed + offered),
+            )
+            return
+        missing = [name for name in needed if name not in available]
+        if missing:
+            raise RuntimeError(
+                f"The mini-carla already running at {where} does not offer the "
+                f"map(s) {', '.join(missing)}: a map given as an .xodr is served "
+                "only by a mini-carla the run starts (--maps-dir), not by one it "
+                "reuses. Stop the running simulator, or choose another "
+                "server.port for the run to start its own."
+            )
+        lacking = [name for name in offered if name not in available]
+        if lacking:
+            logger.warning(
+                "Reusing the mini-carla at %s: it does not offer %s of "
+                "server.mini_carla_maps_dir, which only a mini-carla the run "
+                "starts is given",
+                where,
+                ", ".join(lacking),
             )
 
     def _check_client_matches(self) -> None:
@@ -983,7 +1057,7 @@ class CarlaServerManager:
             # Quoted, not pointed to: stop() removes the file with the maps.
             mini_log_path: Path = mini_log
             try:
-                text = mini_log_path.read_text(errors="replace")
+                text = mini_log_path.read_text(encoding="utf-8", errors="replace")
                 tail = text.strip().splitlines()[-20:]
             except OSError:
                 return ""

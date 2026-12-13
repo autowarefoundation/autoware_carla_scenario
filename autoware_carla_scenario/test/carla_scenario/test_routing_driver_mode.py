@@ -1240,6 +1240,43 @@ def test_a_fallen_registered_walker_still_goes_through_despawn_entity(
     assert backend.removed == [] and world.destroyed == []
 
 
+def test_a_fallen_registered_walker_ends_the_run_holding_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallen walker goes through the real despawn_entity: the run that
+    held its movement is stopped and gives it back (#3317)."""
+    import autoware_carla_scenario.actions.spawn as spawn
+    from autoware_carla_scenario.actions.base import reset_control_slots
+    from autoware_carla_scenario.control_domain import MOVEMENT
+    from autoware_carla_scenario.entity import registry
+
+    from .test_control_domain import _Command, _Switch
+
+    monkeypatch.setattr(spawn, "forget_brought_in", lambda world, name: None)
+    entity = SimpleNamespace(
+        actor=SimpleNamespace(id=5),
+        release_from_traffic=lambda world: None,
+        destroy=lambda: None,
+    )
+    monkeypatch.setitem(registry._PEDESTRIANS, "w1", entity)  # noqa: SLF001
+    reset_control_slots()
+    try:
+        walk = _Command("walk", MOVEMENT, entity="w1", until=_Switch())
+        walk.tick(None, 0.0)  # type: ignore[arg-type]
+        assert control_holder("w1", ControlDomain.LONGITUDINAL, 0.05) is not None
+        walker = _actor(5, "walker.pedestrian.0001", "w1")
+        world = _RemovableWorld([walker])
+        monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+        _, out = _fall(world, monitor, 5)
+        assert [(name, actor_id) for name, actor_id, _ in out] == [("w1", 5)]
+        assert walk.state is ActionState.COMPLETE
+        for domain in MOVEMENT:
+            assert control_holder("w1", domain, 15.0) is None
+        monitor.close()
+    finally:
+        reset_control_slots()
+
+
 def test_a_walker_under_a_registered_role_but_another_actor_is_removed_itself(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2676,6 +2713,64 @@ def test_an_off_lane_waypoint_near_the_goal_is_not_masked_by_an_earlier_one() ->
     assert routing_module._leaves_lanes(
         planned, early_and_late, 160.0
     ) == pytest.approx(180.0)
+
+
+def test_an_off_lane_waypoint_far_from_the_one_before_is_found_in_its_place() -> None:
+    """Waypoints 50-70 m apart are each projected onto their own place on the
+    lanes, not within 30 m of the one before's (#3325): the one 2 m off the
+    middle 30 m before the goal is found at 170 m, and driven from 5 m
+    before it."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 201, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    written = ResolvedTrajectory(
+        [0.0, 50.0, 100.0, 170.0, 200.0],
+        [0.0, 0.0, 0.0, 2.0, 0.0],
+        [0.0] * 5,
+        [None] * 5,
+    )
+    assert routing_module._leaves_lanes(
+        lanes, written, lanes.length - routing_module._OFF_LANE_WITHIN_M
+    ) == pytest.approx(170.0)
+    assert routing_module._finish_from(lanes, written) == pytest.approx(
+        200.0 - 170.0 + routing_module._BEFORE_LANE_CHANGE_M
+    )
+
+
+def test_a_vehicle_stopping_at_its_goal_is_driven_on_from_where_it_is() -> None:
+    """Waypoints 50 m apart, joined along lanes with a point every 2 m: the
+    points a vehicle 85 m along is driven the rest of the way along lie ahead
+    of it, every _FINISH_STEP_M m, not behind it near the waypoints' first
+    projections (#3325)."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 101, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    written = ResolvedTrajectory([0.0, 50.0, 100.0], [0.0] * 3, [0.0] * 3, [None] * 3)
+    points = routing_module._finish_points(written, lanes, 85.0, 0.0)
+    expected = [(float(x), 0.0) for x in range(87, 100, 2)]
+    assert [(x, y) for x, y, _z in points] == pytest.approx(expected)
+
+
+def test_a_long_route_s_last_long_spans_are_driven_on_from_where_it_is() -> None:
+    """Waypoints every 2 m for 260 m, then 10 m apart to the goal at 300 m:
+    the spans near the goal, long past 30 m along, are projected where they
+    lie, not near the route's start, so a vehicle 285 m along is driven on
+    ahead of it (#3325)."""
+    from autoware_carla_scenario.actions import routing as routing_module
+    from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
+
+    xs = [float(x) for x in range(0, 301, 2)]
+    lanes = ResolvedTrajectory(xs, [0.0] * len(xs), [0.0] * len(xs), [None] * len(xs))
+    marks = [float(x) for x in range(0, 261, 2)] + [270.0, 280.0, 290.0, 300.0]
+    n = len(marks)
+    written = ResolvedTrajectory(marks, [0.0] * n, [0.0] * n, [None] * n)
+    points = routing_module._finish_points(written, lanes, 285.0, 0.0)
+    expected = [(float(x), 0.0) for x in range(287, 300, 2)]
+    assert [(x, y) for x, y, _z in points] == pytest.approx(expected)
 
 
 def test_a_spawn_at_speed_keeps_its_place_behind_one_driving_away(

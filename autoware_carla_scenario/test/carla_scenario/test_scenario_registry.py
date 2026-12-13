@@ -1647,8 +1647,8 @@ class TestBuildAutowareLauncher:
             "autoware.launcher.launch=[autoware_launch,x.launch.xml]",
             "autoware.launcher.command=[ros2,launch]",
             "autoware.launcher.stop_timeout_s=7",
-            "+autoware.launcher.docker=podman",
-            "+autoware.launcher.container_prefix=acs-test",
+            "autoware.launcher.docker=podman",
+            "autoware.launcher.container_prefix=acs-test",
         ]
         with initialize_config_dir(config_dir=str(conf), version_base=None):
             docker = compose(

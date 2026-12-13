@@ -224,7 +224,11 @@ same way, as its scenario list does.
 - `batch_results.json` is strict JSON, as each run's `_result.json` is: a
   number that is not finite (a TTC of infinity in a condition's details) is
   `null`, never `NaN` or `Infinity`, and so is a SLURM or Flyte task's
-  record of a case (`slurm/results/<i>.json`). A resumed batch
+  record of a case (`slurm/results/<i>.json`). Text is written as it reads,
+  but for what no UTF-8 file can hold (an error naming a file whose name is
+  not UTF-8): it is its JSON escape (`"\udce9"`), never the end of the
+  summary, though a strict parser outside Python may refuse such an escape. A
+  resumed batch
   (`--resume-into`) rewrites such values of an older summary as `null`;
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it
@@ -280,6 +284,20 @@ what the earlier ones left uncovered (see
 A scenario with more than one case is listed as `name#k` in the summary, and
 `batch_results.json` gives each case its `overrides`. `hydra/sweeper=...` may
 be given but is not needed: the batch is the sweeper.
+
+Two sweep keys are the lanelet sweeper's alone (#3386). A batch refuses
+`sweep.resume_from` rather than ignore it and run the cases it would skip:
+`Error: <scenario>: sweep.resume_from is 3, which a --multirun batch does not
+read; a batch resumes with --resume-from N, which counts cases across the
+whole batch`, exit 1, before anything runs or, with `launcher=slurm` or
+`launcher=flyte`, is submitted
+([Resume from a Specific Scenario](#resume-from-a-specific-scenario)). Unset
+-- `null`, or `0` -- is taken; a bool or `0.0` is refused, as the sweeper
+refuses it. A batch runs its cases in one queue, with no hard per-case
+timeout, so it does not apply `sweep.job_timeout_seconds` either; a scenario
+setting it (as [one for Autoware](autoware.md) may) still runs, with one
+`Warning: <scenario>: sweep.job_timeout_seconds is 900, which a --multirun
+batch does not apply ...` (none for `null` or `0`).
 
 A scenario whose sweep expands to no case (its constraints, route or ODD
 sample match nothing on the map) is refused as the lanelet sweeper refuses
@@ -417,7 +435,10 @@ reset between its cases.
 A map group can name a git repository instead of local files, and the map is
 fetched into `~/autoware_data/maps` on first use -- the same directory
 Autoware's own setup downloads maps into, so a machine that has run it clones
-nothing:
+nothing for an unpinned source (`@main`). A source pinned to a commit, as
+`map=town10hd_opt` is, never uses that unpacked copy, which records no revision:
+it is cloned once under `~/autoware_data/maps/.repos/`
+([maps.md](maps.md#pinning-and-why-it-matters)):
 
 ```bash
 # Town10HD_Opt, as published for CARLA 0.10, pinned to a commit. The built-in
@@ -478,6 +499,16 @@ at least 1) is refused the same way, naming its type and the key. Each is the
 one line `Error: <scenario>: ...` that the sweeper, `scenario-expand` and a
 batch print for an invalid sweep.
 
+A `sweep:` takes these keys and no others: `constraints`, `bindings`,
+`exclude`, `route`, `odd_sample`, `samples`, `seed`, `relations`,
+`distinct`, `derived`, `defaults`, `tags`, `case_tags_filter`, `case_index`,
+`job_timeout_seconds` and `resume_from`. Any other key is refused the same
+way when the sweep is expanded, naming it and the closest of these
+(`sweep has unknown key constraint (did you mean constraints?); a sweep
+takes ...`), rather than read as a missing section: a misspelled
+`constraint:` ran the scenario once, as if it were concrete, a `relation:`
+ran every case and a `sample: 5` one case instead of five (#3342).
+
 A `stop_line_offset` binding places a spawn `offset` metres before the pick's
 stop line. When that does not fit on the pick, it walks back through
 predecessor lanelets, and moves **its own spawn's** lanelet with it: the
@@ -522,7 +553,8 @@ fails, and the sweep drops the pick with a warning naming how much road there
 is behind the line: no spawn on that road is `offset` metres before it, so
 every case a sweep expands to starts the full offset before its line (#2392),
 whichever way the spawn walks (#2730).
-At each step the walk-back takes the routing graph's first predecessor, so a
+At each step the walk-back takes the lane that leads in: a predecessor that is
+not a left or right turn of the junction before, then the straightest (#3398), so a
 pick is dropped when that lane runs out, even if another lane before it is
 long enough. The shipped `intersection_passing` and `temporary_stop` sweeps
 also require a lanelet before the pick (any lanelet, as `lanelet_length` of
@@ -537,12 +569,13 @@ the pick.
       value: 0.0
 ```
 
-The walk-back steps onto any predecessor, a junction lanelet too, so a spawn
+The walk-back steps onto a junction lanelet too, so a spawn
 50 m before a turn's stop line can start before the junction behind it, where
 the approach is shorter than that. A `lanelet_length` on the lanelet before
 the pick cannot rule this out where the approach is split into several short
 lanelets. `through_junction: false` keeps the walk-back off junction lanelets
-(those tagged `turn_direction`): a pick whose road before the line is clear of
+(those tagged `turn_direction`), along the straightest predecessor that is
+not one: a pick whose road before the line is clear of
 junctions for less than `offset` is dropped, so every case starts on the
 approach to its own junction; so is a pick whose walk forward would land on
 a junction lanelet. `stop_line_approach` takes it too, to land on the same
@@ -621,7 +654,10 @@ uv run scenario --multirun scenario=traffic_light_compliance/traffic_light_compl
 ```
 
 The resume point comes from `--resume-from N` on the command line or from
-`sweep.resume_from` in the config. The command line wins: with
+`sweep.resume_from` in the config (the lanelet sweeper's alone: a
+`--multirun` batch of a glob, `launcher=slurm` or `launcher=flyte` refuses
+it, and reads
+`--resume-from N` only). The command line wins: with
 `sweep.resume_from: 5` in the config, `--resume-from 10` resumes at job 10.
 (`--resume-from` reaches the sweeper as the `SWEEP_RESUME_FROM` environment
 variable, which you may also set yourself; it wins over the config the same
@@ -688,6 +724,23 @@ and is left as it is -- so an earlier run of a case run again there stays
 beside the new one, and `scenario-gate` and the coverage merge read both.
 (A retry still removes every output its failed attempt left there, but for
 the services' logs.)
+
+A sweep run again into the same directory that now expands to fewer cases
+(or a new sweep into it) has no case in the earlier sweep's job directories
+past its last: after writing its plan, the sweeper removes from each
+numbered job directory (`<sweep>/<n>`) that is no case of this sweep -- the
+cases a `--resume-from` skips are cases of it -- the earlier runs' outputs,
+the case's `case_errored.json`, the services' logs, Hydra's job log and
+`.hydra/` configs, and then the directory, so that `scenario-gate`, the
+coverage merge and the viewer read this sweep's cases alone (#3427). Any
+other file stays, and with it the directory, which the viewer then lists as
+a case without a result. Nothing is removed unless every case of the sweep,
+skipped or run, writes in the job directory named by its own number
+(`<sweep>/<n>`, the default `hydra.sweep.subdir`), nor when the directory of
+a case cannot be told. The earlier jobs are removed as soon as the plan is
+written, before any case runs. Two sweeps sharing one `hydra.sweep.dir` at
+the same time are not supported: each removes the other's jobs beyond its
+own.
 
 A case given up -- it raised, timed out or crashed on every attempt, or was
 refused -- leaves `case_errored.json` in its job directory (its overrides,
@@ -793,7 +846,12 @@ per concrete scenario. These are the same cases, in the same order, that the
 sweeper runs. Of `scenario`'s flags, `--multirun` (`-m`) is taken and ignored,
 as the listing is a `--multirun` batch's cases either way; any other
 (`--resume-from`, `--cfg`, ...) is refused with
-`Error: scenario-expand does not take <flag>` and exit 2:
+`Error: scenario-expand does not take <flag>` and exit 2. A Hydra sweep
+override (`seed=1,2`, `'seed=range(0,8)'`) is refused too, with
+`Error: scenario-expand does not expand Hydra sweep overrides (...)` and exit 2:
+it is no case of the scenario's sweep (Hydra's basic sweeper runs the scenario
+as configured once per value), so list each value's cases with its own
+command (`seed=0`, `seed=1`, ...):
 
 ```bash
 uv run scenario-expand scenario=traffic_light_compliance/traffic_light_compliance
@@ -801,7 +859,9 @@ uv run scenario-expand scenario=traffic_light_compliance/traffic_light_complianc
 ```
 
 A scenario without a `sweep:` section is already concrete, so it expands to a
-single empty case. Only the Lanelet2 map is needed, not a CARLA server. A
+single empty case: `++sweep.case_index=0` keeps it, and a higher index is past
+it and refused, as for a logical scenario. Only the Lanelet2 map is needed,
+not a CARLA server. A
 sweep that expands to no case is refused rather than listed as `"cases": []`:
 `Error: <scenario>: the sweep expands to no case ...` on stderr, nothing on
 stdout, exit 1. So is an invalid sweep -- a `sweep.case_index` that is not a whole number >= 0 or is past its cases,
@@ -1001,12 +1061,14 @@ For each case:
 4. If 1000 draws meet none (an equality, which a continuous draw meets with
    probability 0, or a very narrow region), the related parameters are drawn
    one after another, in key order, each within what the relations leave it
-   given those drawn before it. Every case still meets the relations, but the
-   values are no longer exactly the conditioned distribution, and a warning
-   says so. Every draw tries the 1000 draws first, and this step starts
-   from the draw's random state as it was before them, so what a case draws
-   depends on its own seed alone: a case keeps its values whichever cases
-   come before it in the sweep.
+   given those drawn before it; a parameter none of whose draws fits takes
+   one of up to 8 of the values the relations allow, picked with the draw's
+   random state (`x in [5, 25]` draws 5 or 25). Every case still meets the
+   relations, but the values are no longer exactly the conditioned
+   distribution, and a warning says so. Every draw tries the 1000 draws
+   first, and this step starts from the draw's random state as it was before
+   them, so what a case draws depends on its own seed alone: a case keeps its
+   values whichever cases come before it in the sweep.
 
 The related parameters are drawn together from a seed of their own, made like
 a distribution's; a parameter in no relation draws exactly what it drew
@@ -1092,8 +1154,10 @@ Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
 which their overrides would write as one), a `derived` that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
-`[a-z0-9_]+`, a tag condition that does not parse, a `case_tags_filter` naming
-a tag `sweep.tags` does not define, and a `defaults` value that is no number,
+`[a-z0-9_]+` or with a name Hydra reads as something other than a string
+(`null`, `true`, `false`, `inf`, `nan`, a number such as `1`, `1e3` or
+`1_000`), a tag condition that does not parse, a `case_tags_filter` naming a
+tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
 tag condition comparing values of different types (a string or a bool with a
@@ -1123,6 +1187,10 @@ hydra/sweeper=lanelet_constraint` on the command line,
 `hydra/sweeper=lanelet_constraint`) -- nothing would read it, and every case
 would run; it is refused there, `Error: --resume-from resumes a batch ...`
 and exit 2, before anything runs, as `--resume-into` is on a single run.
+A batch reads the flag alone, not the lanelet sweeper's `sweep.resume_from`:
+set in a `--multirun` batch's config, that is refused, pointing to
+`--resume-from N`
+([Running every sweep case in a batch](#running-every-sweep-case-in-a-batch)).
 
 The resumed batch runs in a directory of its own, and the directory of the
 batch it resumes still lists the cases it never finished as pending, so
@@ -1395,7 +1463,7 @@ Defines the default config group composition:
 |-----------|------|---------|-------------|
 | `server.host` | str | `localhost` | CARLA server hostname; a non-blank string. CARLA is launched only for a local host ([installation.md](installation.md#carla-simulator)); at any other the server must already be listening |
 | `server.port` | int | `2000` | CARLA server port |
-| `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator of the `mini-carla` extra, which runs the map's OpenDRIVE: a CARLA town's (downloaded), a content pack's (the pack is mounted on it), the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
+| `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator installed with the framework, which runs the map's OpenDRIVE: a CARLA town's (downloaded), a content pack's (the pack is mounted on it), the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
 | `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla`, a directory of more `<Name>.xodr` maps the simulator offers by name, besides the run's map, `GridTown`, CARLA's towns and mounted packs' maps |
 | `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more and below about 9.2e17 (`0`: none; `null`: the default) |
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |
@@ -2112,7 +2180,9 @@ run, below) when they apply, then `environment` (the summary of
 `_environment.json`) and `traffic` (what drove the traffic: the backend's
 name, its settings and seed, and with SUMO how many vehicles it simulated at
 each level when the run ended). Either of the last two is left out when it
-could not be read. The scenario's name is not in it: the file is named after
+could not be read; `traffic` also when it holds a value JSON cannot (a
+plugin backend's path object), with a warning, and a number in it that is
+not finite is `null`. The scenario's name is not in it: the file is named after
 it, and `batch_results.json` adds it to each of its entries.
 
 On a pass, `message` is the message of the pass condition that fired -- here
@@ -2732,8 +2802,9 @@ session's page) compares two or more sessions of the same scenarios
 (`?s=batch/2026-10-18/16-09-52&s=...`), the oldest the baseline:
 
 - **Cases** are matched by what they ran -- their sweep overrides (less
-  `++odd_case`, which names a case's position, and less the overrides of
-  the session's command line: those Hydra recorded in a CLI multirun's
+  `++odd_case`, `scenario.route.index` and `scenario.route.case_count`,
+  which name a case's position among its sweep's cases and their number,
+  and less the overrides of the session's command line: those Hydra recorded in a CLI multirun's
   `multirun.yaml`, else those every job of a multirun session shares, such
   as the Run panel's extra overrides, and all of a single run's), else the
   ODD values they were drawn at -- not by their index, so two sessions that
@@ -2820,14 +2891,14 @@ why: its task's state and error), each submission's job and tasks (state,
 host, cases done, peak memory), and the cases as they land, before the batch
 has a summary. A submission with no job id names no job: while its `sbatch`
 is in flight it reads *being submitted* and its cases pending; once that
-`sbatch` timed out it reads *sbatch timed out*, with when, and its cases
-unknown, since the job may exist all the same (check `squeue --me`); a record
-its submitter left behind more than 600 s ago reads *no job*, and its cases
-missing. Its buttons run `scenario-slurm` on the batch: *Resubmit
-missing* (the cases with no outcome, including a result with no boolean
-`passed` or one that cannot be reported -- no string `message`, no number
-`elapsed_seconds`, unreadable `condition_statuses` or `failure` -- which
-shows as failed, or that errored), *Resubmit failed too*
+`sbatch` timed out (or was interrupted) it reads *sbatch timed out*, with
+when, and its cases unknown, since the job may exist all the same (check
+`squeue --me`); a record its submitter left behind more than 600 s ago reads
+*no job*, and its cases missing. Its buttons run `scenario-slurm` on the
+batch: *Resubmit missing* (the cases with no outcome, including a result with
+no boolean `passed` or one that cannot be reported -- no string `message`, no
+number `elapsed_seconds`, unreadable `condition_statuses` or `failure` --
+which shows as failed, or that errored), *Resubmit failed too*
 (`--failed`), with the array parallelism and cases per task to use, *Collect*
 (the summary and `batch_results.json`) and *Cancel jobs*. Each shows the
 command's output, marked failed when the command failed: *Collect* is marked

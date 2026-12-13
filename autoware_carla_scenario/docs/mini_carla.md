@@ -9,11 +9,11 @@ machine, without a GPU or a CARLA installation.
 
 ## Selecting it
 
-Install the `mini-carla` extra, then pick the backend in the config:
-
-```bash
-uv pip install "autoware-carla-scenario[mini-carla]"
-```
+mini-carla is a dependency of the framework: installing
+`autoware-carla-scenario` (on Linux x86_64 or aarch64, the platforms its
+wheels are built for) installs it too, whether with uv, pip or rosdep's
+`python3-autoware-carla-scenario-pip` key, which requests no extras. Pick the
+backend in the config:
 
 ```bash
 uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla
@@ -32,12 +32,19 @@ server:
 Like a CARLA server, a simulator that already answers at
 `server.host`:`server.port` is reused; otherwise the run starts mini-carla
 there and stops it when it ends (a batch keeps one for all its cases).
+The `.xodr` maps a run serves (see [Maps](#maps)) are given only to a
+mini-carla the run starts: a reused one is asked for its maps, and one that
+does not offer the run's own `.xodr` map is refused with a `RuntimeError`
+naming it -- stop the running simulator, or choose another `server.port`.
+The maps of `server.mini_carla_maps_dir` are only offered, not needed, so one
+the reused simulator lacks is warned about and the simulator is reused, as
+is one that does not answer the question.
 
 ## Versions
 
 mini-carla is released with typesafe-carla under the same version and tested
-against that client only. The framework pins both to one release (the
-dependency and the `mini-carla` extra), and a run refuses a mini-carla whose
+against that client only. The framework pins both to one release (two
+dependencies of its own), and a run refuses a mini-carla whose
 version differs from the installed typesafe-carla's. Bump them together.
 
 `MINI_CARLA_BIN` names another executable (a source build, `cargo build
@@ -46,11 +53,19 @@ checked.
 
 ## The client
 
-mini-carla speaks LibCarla **ue58-dev**'s RPC, whose world snapshot the CARLA
-1.0 client (the framework's default) cannot read. `scenario` reads
-`server.backend` before it starts anything and, for mini-carla, starts itself
-again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded when
-typesafe_carla is first imported). With a sweep on the command line
+mini-carla speaks LibCarla **ue58-dev**'s RPC, and lays out its world
+snapshot as the CARLA release its `--carla-ref` names (default
+`$TYPESAFE_CARLA_CARLA_REF`, else 1.0) -- the client has to be of the same
+one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot, and a
+ue58-dev client on a 1.0 one (a mini-carla started by hand without the
+variable) fails silently -- it connects and ticks with no error but misreads
+the world (no actors, or actors at the origin); detecting that is
+[#3499](https://github.com/autowarefoundation/autoware_carla_scenario/issues/3499). `scenario`
+reads `server.backend` before it starts anything and, for mini-carla, starts
+itself again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded
+when typesafe_carla is first imported), which the mini-carla it starts
+inherits; one already running at `server.host`:`server.port` has to have been
+started with `--carla-ref ue58-dev` too. With a sweep on the command line
 (`seed=1,2`, `'seed=range(0,32)'`) it reads the setting from the config
 composed without the sweep, so a backend a scenario's YAML or a server group
 of its own selects is still found; a sweep over what selects the backend
@@ -102,18 +117,19 @@ for the details.
 
 - Cameras, LiDARs, radars, depth and semantic images: refused at spawn time.
   A driver policy with sensors, `t4.enabled` and carla_canvas need CARLA.
-- The recorder: the run logs that there is no replay log and goes on.
-- Its blueprint library is CARLA 0.9/0.10's: `vehicle.mini.cooper`, the
-  framework's default ego, is missing (`vehicle.mini.cooper_s` and
-  `vehicle.lincoln.mkz` are there), so set `ego.vehicle_type` and the
-  scenario's NPC types to one it has.
+- No replayer: the recorder writes CARLA's recorder file (the run's replay
+  log), which `show_recorder_file_info` reads, but mini-carla cannot replay it.
+- Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
+  `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
+  names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
+  `--legacy-blueprints`.
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
   vehicle dynamics or perception.
 
-The Traffic Manager runs in the client, so `traffic.backend=traffic_manager`
-works as on CARLA.
+The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
+default) works as on CARLA.
 
 ## Difftests
 

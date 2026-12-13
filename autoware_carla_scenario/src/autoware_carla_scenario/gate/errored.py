@@ -120,7 +120,10 @@ def write_case_errored(
         members.append(
             _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
         )
-    write_text_atomically(path, "{\n" + ",\n".join(members) + "\n}")
+    # An override that is not UTF-8 (a file name) as its JSON escape (#3482).
+    write_text_atomically(
+        path, "{\n" + ",\n".join(members) + "\n}", errors="backslashreplace"
+    )
     return path
 
 

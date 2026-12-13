@@ -9,6 +9,7 @@ from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..entity_role import EntityRole
+from ..enum_settings import bool_setting
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -66,7 +67,8 @@ class EmergencyAction(BaseAction):
             overrides=overrides,
         )
         self._entity_name = str(entity_name)
-        self._active = active
+        # "false" would read as true (#3292).
+        self._active = bool_setting("active", active)
 
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's siren lights: its lighting domain."""

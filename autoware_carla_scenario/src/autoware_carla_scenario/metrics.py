@@ -96,6 +96,7 @@ from .failure import FailureCategory
 from .impact import (
     MPS_TO_KMH,
     ImpactMeasurement,
+    contact_window_s,
     first_contact,
     measure_impact,
     moving_velocity,
@@ -1430,14 +1431,23 @@ def _measure(
     seen: tuple[Box, Box],
     ego_yaw: float,
     velocities: tuple[tuple[float, float], tuple[float, float]],
+    span_s: Optional[float] = None,
 ) -> ImpactMeasurement:
     """The impact swept from the boxes of the frame before, *swept*, to
     their first touch, or failing that (no frame before, or their motion
-    does not bring them together) in the boxes as *seen*, either at
-    *velocities* (the ego's, the other's)."""
+    does not bring them together by the frame seen, *span_s* seconds on,
+    :func:`~autoware_carla_scenario.impact.contact_window_s`) in the boxes
+    as *seen*, either at *velocities* (the ego's, the other's)."""
     if swept is not None:
         boxes: tuple[Box, Box] = swept
-        found = first_contact(boxes[0], ego_yaw, velocities[0], boxes[1], velocities[1])
+        found = first_contact(
+            boxes[0],
+            ego_yaw,
+            velocities[0],
+            boxes[1],
+            velocities[1],
+            latest_s=contact_window_s(span_s),
+        )
         if found is not None:
             return found
     return measure_impact(seen[0], ego_yaw, velocities[0], seen[1], velocities[1])
@@ -1449,14 +1459,16 @@ def _measure_from(
     i: int,
     before: Optional[_Before],
     max_speed_mps: float,
+    time_s: Optional[float] = None,
 ) -> _Found:
-    """The ego's impact with the *i*-th road user of *frame*, whose box meets
-    the ego's.
+    """The ego's impact with the *i*-th road user of *frame*, at *time_s*,
+    whose box meets the ego's.
 
     Measured from *before*, the frame before, when the road user was in it:
     its speeds, and the boxes moved on from it to the instant they first
-    touch (:func:`~autoware_carla_scenario.impact.first_contact`).  When
-    their motion does not bring them together, the speeds are still that
+    touch (:func:`~autoware_carla_scenario.impact.first_contact`), no later
+    than *frame* (a tick on when either time is not known).  When their
+    motion does not bring them together by then, the speeds are still that
     frame's and the location *frame*'s; with no frame before (an impact in
     the first frame, a road user just spawned) all are *frame*'s.
     """
@@ -1465,8 +1477,13 @@ def _measure_from(
     ego_yaw = frame.ego_yaw
     velocities = (_velocity(ego), _velocity(actor))
     swept: Optional[tuple[Box, Box]] = None
+    span_s: Optional[float] = None
     if before is not None:
         pre: _Before = before
+        if time_s is not None and pre.time_s is not None:
+            now: float = time_s
+            then: float = pre.time_s
+            span_s = now - then
         key = int(actor.id)
         if key in pre.others:
             pre_box, pre_velocity = pre.others[key]
@@ -1474,17 +1491,20 @@ def _measure_from(
             max_speed_mps = pre.max_speed_mps
             ego_yaw = pre.ego_yaw
             swept = (pre.ego_box, pre_box)
-    impact = _measure(swept, seen, ego_yaw, velocities)
+    impact = _measure(swept, seen, ego_yaw, velocities, span_s)
     return _Found(impact, max_speed_mps)
 
 
 def _impact_in(
-    frame: _Frame, before: Optional[_Before], max_speed_mps: float
+    frame: _Frame,
+    before: Optional[_Before],
+    max_speed_mps: float,
+    time_s: Optional[float] = None,
 ) -> Optional[_Found]:
-    """The ego's impact in *frame*: with the road user whose box meets its
-    own (on its level of road, as :data:`COLLISION_ANY` reads it), the one on
-    its front before one on its rear before one on a side, and the nearest
-    of those; ``None`` when it meets none.  It is measured from *before*, the
+    """The ego's impact in *frame*, at *time_s*: with the road user whose
+    box meets its own (on its level of road, as :data:`COLLISION_ANY` reads
+    it), the one on its front before one on its rear before one on a side,
+    and the nearest of those; ``None`` when it meets none.  It is measured from *before*, the
     frame before (:func:`_measure_from`); *max_speed_mps* is the ego's
     highest speed so far, for an impact with no frame before."""
     on_frame = frame.ego
@@ -1499,7 +1519,7 @@ def _impact_in(
             continue
         if i >= len(frame.others_actor):
             continue
-        found = _measure_from(frame, ego, i, before, max_speed_mps)
+        found = _measure_from(frame, ego, i, before, max_speed_mps, time_s)
         centre = frame.others_centre[i]
         # The front, then the rear, then either side alike: the left and the
         # right rank the same, and the nearer of them is taken.
@@ -1531,7 +1551,7 @@ def _impact(world: "carla.World") -> Optional[_Motion]:
     if motion.impact is None and motion.impact_looked_at != motion.at:
         motion.impact_looked_at = motion.at
         frame = _frame(world)
-        found = _impact_in(frame, motion.before, motion.max_speed_mps)
+        found = _impact_in(frame, motion.before, motion.max_speed_mps, motion.at)
         if found is None:
             motion.before = _before(
                 frame, motion.max_speed_mps, motion.at, motion.before

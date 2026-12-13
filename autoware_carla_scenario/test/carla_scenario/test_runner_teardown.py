@@ -458,7 +458,7 @@ def test_the_log_ends_with_the_verdict_the_metrics_returned(tmp_path: Path) -> N
     trajectory = MagicMock()
     trajectory.active = True
     judged = MagicMock(
-        side_effect=lambda scenario, recorder, world, result, *_: type(result)(
+        side_effect=lambda scenario, recorder, world, result, *_, **__: type(result)(
             passed=False, message="metric NG", elapsed_seconds=0.1
         )
     )
@@ -563,6 +563,79 @@ def test_the_traffic_record_is_written_into_the_result(tmp_path: Path) -> None:
         )
     data = json.loads(path.read_text())
     assert data["traffic"] == {"backend": "sumo", "fidelity": {"mesoscopic": 2}}
+
+
+def _write_traffic(tmp_path: Path, traffic: Any) -> Path:
+    from autoware_carla_scenario.conditions.base import ScenarioResult
+    from autoware_carla_scenario.scenario_runner import _write_result
+
+    path = tmp_path / "x_result.json"
+    with patch("autoware_carla_scenario.environment.write", return_value=None):
+        _write_result(
+            path,
+            tmp_path,
+            "x",
+            MagicMock(),
+            ScenarioResult(passed=True, message="ok", elapsed_seconds=1.0),
+            traffic,
+        )
+    return path
+
+
+def _strict_json(text: str) -> Any:
+    """*text* read as strict JSON parsers (jq, ``JSON.parse``) read it."""
+    import json
+
+    def refuse(constant: str) -> Any:
+        raise ValueError(f"not JSON: {constant}")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_a_traffic_number_that_is_not_finite_is_written_as_null(
+    tmp_path: Path,
+) -> None:
+    """A plugin backend's ``describe()`` with an infinity is strict JSON in
+    the result, as the result's own values are (#3481)."""
+    path = _write_traffic(
+        tmp_path,
+        {"backend": "x", "lookahead_m": float("inf"), "radii": (1.0, float("nan"))},
+    )
+    data = _strict_json(path.read_text())
+    assert data["traffic"] == {
+        "backend": "x",
+        "lookahead_m": None,
+        "radii": [1.0, None],
+    }
+
+
+def test_a_traffic_record_json_cannot_hold_is_left_out_not_the_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A value JSON cannot hold (a ``Path``) leaves the traffic record out,
+    with a warning, as one that cannot be read is: the result is written
+    (#3481)."""
+    with caplog.at_level("WARNING"):
+        path = _write_traffic(tmp_path, {"backend": "x", "net": Path("/n.xml")})
+    data = _strict_json(path.read_text())
+    assert data["passed"] is True
+    assert "traffic" not in data
+    assert "Leaving out what drove the traffic" in caplog.text
+
+
+def test_a_traffic_record_that_holds_itself_is_left_out_not_the_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A ``describe()`` whose record refers to itself is left out, with a
+    warning, as one JSON cannot hold is: the result is written (#3481)."""
+    looped: dict[str, Any] = {"backend": "x"}
+    looped["self"] = looped
+    with caplog.at_level("WARNING"):
+        path = _write_traffic(tmp_path, looped)
+    data = _strict_json(path.read_text())
+    assert data["passed"] is True
+    assert "traffic" not in data
+    assert "Leaving out what drove the traffic" in caplog.text
 
 
 def _ordered_npc_monitor(trajectory: MagicMock, order: list[str]) -> MagicMock:

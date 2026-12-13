@@ -25,6 +25,8 @@ role downloads map datasets to, unpacked at their repository-relative paths.
 That is not a coincidence to be tidied away: a machine that has run the Autoware
 setup already has the map, and :meth:`GitMapCache.provisioned` finds it there --
 for a source naming the repository that was unpacked there, and no other.
+(:func:`~autoware_carla_scenario.maps.resolver.resolve_map` does not ask it for
+a source that pins a commit: an unpacked copy records no revision.)
 A map this cache cloned itself lands under ``.repos/`` in the same root.
 
 One entry -- one repository at one commit -- serves every directory in it, and
@@ -1088,12 +1090,13 @@ class GitMapCache:
         ``\\`` escapes the character after it (:func:`_literal_pattern`), so
         a map directory named ``Town[1]`` is looked for as itself rather than
         as a character class that matches nothing, which would report its
-        pointers present and skip the pull (#2233).
+        pointers present and skip the pull (#2233).  A leading ``/`` anchors
+        a pattern at the repository root, as it does for git-lfs (#3486).
         """
         return all(
             not is_lfs_pointer(path)
             for pattern in wanted
-            for path in worktree.glob(_glob_pattern(pattern))
+            for path in worktree.glob(_glob_pattern(pattern.lstrip("/")))
         )
 
     def _git(self, cwd: Optional[Path], *args: str, capture: bool = False) -> str:

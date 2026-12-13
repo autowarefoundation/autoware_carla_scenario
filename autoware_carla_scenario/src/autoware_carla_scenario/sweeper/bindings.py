@@ -17,6 +17,7 @@ import lanelet2.core
 import lanelet2.geometry
 
 from ..lanelet_junction import is_junction_lanelet
+from ..trajectory.relative_lane import _lane_behind
 from ..utils.stop_line import _collect_stop_lines_from_reg_elems
 from ..value_text import shown
 from .constraints import _real_number
@@ -90,11 +91,15 @@ class StopLineOffsetBinding:
     :func:`~autoware_carla_scenario.coordinate.stop_line._linestring_to_pose`.
 
     An offset longer than the road before the stop line walks back onto its
-    predecessors, through a junction too; a stop line more than *offset*
+    predecessors, through a junction too, along the lane that leads in at
+    each lanelet: a predecessor that is not a left or right turn, then the
+    straightest (#3398); a stop line more than *offset*
     metres past the pick's end walks forward onto the lanelet the spawn is
     on, along the lanelets the stop-line search followed (#2730).  ``through_junction: false`` keeps
-    the walk off junction lanelets: a pick whose road before the stop line is
-    clear of junctions for less than *offset* metres is dropped, as is one
+    the walk off junction lanelets, along the straightest predecessor that
+    is not one: a pick whose road
+    before the stop line is clear of junctions for less than *offset* metres
+    is dropped, as is one
     whose walk forward lands on a junction lanelet, so the case starts on the
     approach to its own junction and no other::
 
@@ -144,7 +149,10 @@ class StopLineOffsetBinding:
 
         When the distance from the spawn lanelet start to the stop line is
         less than the requested offset, we need to place the vehicle on an
-        earlier (predecessor) lanelet.
+        earlier (predecessor) lanelet: at each lanelet, one that is not a
+        left or right turn, then the one that turns least into it, then the lowest
+        id; without ``through_junction``, the straightest of the non-junction
+        ones.
 
         Args:
             shortfall: Remaining distance that could not be satisfied on the
@@ -163,7 +171,7 @@ class StopLineOffsetBinding:
                 covered *shortfall*: the road before the stop line is shorter
                 than the offset, and no spawn on it is *offset* metres before
                 the line (#2392); or, without ``through_junction``, if it
-                would step onto a junction lanelet first.
+                reaches a lanelet only junction lanelets precede first.
         """
         current: ConstLanelet = lanelet
         remaining = shortfall
@@ -172,8 +180,11 @@ class StopLineOffsetBinding:
         # remains stays positive: the walk ends on a lanelet long enough, or
         # raises at the road's start.
         while True:
-            predecessors = routing_graph.previous(current)
-            if not predecessors:
+            # A predecessor that is not a turn of the junction before, where
+            # there is one, then the straightest (#3398).
+            predecessors = list(routing_graph.previous(current))
+            prev = _lane_behind(predecessors, current)
+            if prev is None:
                 # The start of the last lanelet would be short of the offset,
                 # so the case would not start where the scenario says (#2392):
                 # refuse, and the sweep drops the pick.
@@ -184,19 +195,25 @@ class StopLineOffsetBinding:
                     f"long, short of the {self.offset:g} m offset; cannot "
                     "resolve stop_line_offset binding."
                 )
-
-            prev = predecessors[0]
             if not self.through_junction and is_junction_lanelet(prev):
-                # The approach is shorter than the offset: the spawn would be
-                # before another junction, so the sweep drops the pick.
-                raise ValueError(
-                    f"[{self.target_key}] lanelet {current.id} follows junction "
-                    f"lanelet {prev.id}: the road behind the stop line of "
-                    f"lanelet {original_lanelet_id} is clear of junctions for "
-                    f"{self.offset - remaining:.2f} m, short of the "
-                    f"{self.offset:g} m offset (through_junction: false); "
-                    "cannot resolve stop_line_offset binding."
+                # The straightest predecessor that is no junction lanelet,
+                # however much more it turns (#3398).
+                road = _lane_behind(
+                    (p for p in predecessors if not is_junction_lanelet(p)),
+                    current,
                 )
+                if road is None:
+                    # The approach is shorter than the offset: the spawn would
+                    # be before another junction, so the sweep drops the pick.
+                    raise ValueError(
+                        f"[{self.target_key}] lanelet {current.id} follows "
+                        f"junction lanelet {prev.id}: the road behind the stop "
+                        f"line of lanelet {original_lanelet_id} is clear of "
+                        f"junctions for {self.offset - remaining:.2f} m, short "
+                        f"of the {self.offset:g} m offset (through_junction: "
+                        "false); cannot resolve stop_line_offset binding."
+                    )
+                prev = road
             prev_length = lanelet2.geometry.length2d(prev)
 
             if prev_length >= remaining:

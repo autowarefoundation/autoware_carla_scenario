@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, Optional
 
+import numpy as np
 import pytest
 
 from autoware_carla_scenario import DespawnAction, SpawnAction
@@ -42,7 +43,9 @@ class _World:
 
     def get_blueprint_library(self) -> Any:
         def find(name: str) -> list[str]:
-            return [name] if name.startswith("static.prop.") else []
+            # A prop CARLA does not have: static.prop.no_such.
+            known = name.startswith("static.prop.") and "no_such" not in name
+            return [name] if known else []
 
         return SimpleNamespace(filter=find)
 
@@ -166,8 +169,82 @@ def test_what_cannot_be_added() -> None:
     with pytest.raises(ValueError):
         SpawnAction("npc1", name="cone", position=CarlaWorldPose(0.0, 0.0, 0.0))
     assert not _add(
-        "x", CarlaWorldPose(0.0, 0.0, 0.0, 0.0), blueprint="vehicle.no_such"
+        "x", CarlaWorldPose(0.0, 0.0, 0.0, 0.0), blueprint="static.prop.no_such"
     ).apply(world)  # type: ignore[arg-type]
     # Relative to an entity that is not in the world: nowhere to stand.
     assert not _add("y", RelativeLanePose(ds=5.0, entity_ref="npc1")).apply(world)  # type: ignore[arg-type]
     assert world.spawned == [] and prop_module.standing_props() == []
+
+
+@pytest.mark.parametrize(
+    "blueprint",
+    [
+        "vehicle.tesla.model3",
+        "walker.*",
+        "*",
+        "static.prop.*",
+        "static.prop.cone?",
+        "",
+        None,
+    ],
+)
+def test_a_prop_is_one_prop_blueprint(blueprint: Any) -> None:
+    # As a glob, "*" took the first blueprint listed, and a vehicle or a
+    # walker stood as a prop no condition could name (#3298).
+    with pytest.raises(
+        ValueError, match="a prop's blueprint must be one CARLA prop id"
+    ):
+        SpawnAction(
+            name="p", blueprint=blueprint, position=CarlaWorldPose(0.0, 0.0, 0.0, 0.0)
+        )
+
+
+def test_an_entity_spawn_does_not_read_the_prop_blueprint() -> None:
+    SpawnAction("npc1", blueprint="vehicle.tesla.model3")
+
+
+@pytest.mark.parametrize(
+    "lanes", ["1234", b"12", 7, [True], [2.7], ["7"], [0], [-3], [None]]
+)
+def test_lanes_are_lanelet_ids(lanes: Any) -> None:
+    # A string was read one character a lanelet, True as lanelet 1 and 2.7
+    # as 2 (#3298).
+    with pytest.raises(ValueError, match="lanes"):
+        SpawnAction("npc1", lanes=lanes)
+
+
+def test_lanes_take_whole_numbers() -> None:
+    assert SpawnAction("npc1", lanes=[12, 13.0, np.int64(14)])._lanes == [12, 13, 14]  # type: ignore[list-item]
+    assert SpawnAction("npc1", lanes=(5,))._lanes == [5]
+    assert SpawnAction("npc1", lanes=None)._lanes == []
+
+
+@pytest.mark.parametrize(
+    ("blueprint", "refused"),
+    [
+        ("static.prop.trafficcone01", False),
+        ("", False),  # blank: the default cone
+        ("${prop}", False),  # Hydra resolves it
+        ("vehicle.tesla.model3", True),
+        ("static.prop.*", True),
+    ],
+)
+def test_the_validator_reads_a_props_blueprint(blueprint: str, refused: bool) -> None:
+    from autoware_carla_scenario.authoring.models import ActionNode
+    from autoware_carla_scenario.authoring.starter import new_document
+    from autoware_carla_scenario.authoring.validator import validate_document
+
+    document = new_document()
+    document.actions.append(
+        ActionNode(
+            id="cone_up",
+            type="spawn",
+            params={"name": "cone", "lanelet_id": 34500, "blueprint": blueprint},
+        )
+    )
+    found = [
+        issue.message
+        for issue in validate_document(document).issues
+        if issue.path.endswith(".blueprint") and "CARLA prop blueprint" in issue.message
+    ]
+    assert bool(found) is refused, found

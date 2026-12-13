@@ -26,14 +26,15 @@ loaded the ``map`` frame is taken to be CARLA's with ``y`` flipped.
 with *include_pedestrians*): *blueprints* names one per kind, else the
 server's own of that kind is taken.  Each is spawned as
 ``replay<N>`` (its role name), which the run's log records with its
-recorded track id.  Vehicles keep their physics, and are given the velocity
-between the samples they are placed between, so what reads their speed sees
-the recording's; a pedestrian is walked at it.
+recorded track id; *N* counts from 1 in each run, across every replay of it
+(:func:`forget_replay_roles`), so a run names its road users the same
+whatever ran before it in the process.  Vehicles keep their physics, and are
+given the velocity between the samples they are placed between, so what reads
+their speed sees the recording's; a pedestrian is walked at it.
 """
 
 from __future__ import annotations
 
-import itertools
 import logging
 import math
 from collections.abc import Mapping
@@ -42,6 +43,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..authoring.entity_kinds import DEFAULT_MODELS
 from ..conditions.base import BaseCondition, ScenarioResult
+from ..enum_settings import bool_setting
 from ..conditions.or_condition import OrCondition
 from ..coordinate.transform import map_xy_to_carla
 from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
@@ -57,11 +59,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ReplayTrafficAction"]
+__all__ = ["ReplayTrafficAction", "forget_replay_roles"]
 
-#: The role names of replayed road users: ``replay1``, ``replay2``...
+#: The role names of replayed road users: ``replay1``, ``replay2``...  One
+#: count for every replay of a run, so two in a scenario never share a name;
+#: started again when a run starts (:func:`forget_replay_roles`), so a run's
+#: names -- and the WOSAC object ids taken from them -- do not depend on the
+#: runs before it in the process (#3331).  A road user's number is taken at
+#: its first spawn attempt in a playthrough, in the recording's order, and
+#: kept for that playthrough (a repeat takes new ones): a spawn refused
+#: and retried on a later tick tries the same name again, so a refusal in one
+#: rollout and not another names each road user alike (#3422).
 _ROLE_PREFIX = "replay"
-_ROLE_NUMBERS = itertools.count(1)
+_next_role_number = 1
+
+
+def forget_replay_roles() -> None:
+    """Number the next road user replayed ``replay1`` again (a run starts)."""
+    global _next_role_number
+    _next_role_number = 1
 
 
 class _ReplayOver(BaseCondition):
@@ -134,6 +150,7 @@ class ReplayTrafficAction(BaseAction):
     _elapsed: float
     _started_at: float
     _replayed: dict[str, _Replayed]
+    _roles: dict[str, str]
     _spawns: list[tuple[str, int]]
     _despawns: list[tuple[str, int]]
     _offsets: Optional[tuple[float, float, float]]
@@ -153,6 +170,8 @@ class ReplayTrafficAction(BaseAction):
         once: bool = True,
         until: Optional[BaseCondition] = None,
     ) -> None:
+        # "false" would read as true (#3468).
+        include_pedestrians = bool_setting("include_pedestrians", include_pedestrians)
         for key, value in (("start_time_s", start_time_s), ("max_gap_s", max_gap_s)):
             if (
                 isinstance(value, bool)
@@ -206,6 +225,8 @@ class ReplayTrafficAction(BaseAction):
     def _start_run(self) -> None:
         self._started_at = self._elapsed
         self._finished = False
+        # A playthrough, the first or a repeat, names its road users afresh.
+        self._roles = {}
 
     @property
     def finished(self) -> bool:
@@ -349,10 +370,18 @@ class ReplayTrafficAction(BaseAction):
     ) -> Optional[_Replayed]:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        global _next_role_number
         blueprint = self._blueprint(world, track.kind)
         if blueprint is None:
             return None
-        role = f"{_ROLE_PREFIX}{next(_ROLE_NUMBERS)}"
+        # The track's name, taken at its first spawn attempt and kept, so
+        # a refused spawn retried later is named as if it had gone in at once
+        # (#3331, #3422).
+        role = self._roles.get(track.track_id)
+        if role is None:
+            role = f"{_ROLE_PREFIX}{_next_role_number}"
+            _next_role_number += 1
+            self._roles[track.track_id] = role
         if blueprint.has_attribute("role_name"):
             blueprint.set_attribute("role_name", role)
         x, y, z, _yaw = self._carla_pose(pose)

@@ -80,7 +80,9 @@ def _fetch_web_viewer(argv: list[str]) -> None:
     )
     args = parser.parse_args(argv)
     try:
-        target = fetch_web_viewer(args.version, args.tarball)
+        # ~ too: bash leaves --from=~/x as it is (#3300).
+        tarball = None if args.tarball is None else args.tarball.expanduser()
+        target = fetch_web_viewer(args.version, tarball)
     except (RecordingError, OSError, ValueError, KeyError) as exc:
         raise SystemExit(f"Error: {exc}") from exc
     print(f"Rerun web viewer kept in {target}")  # noqa: T201
@@ -172,7 +174,8 @@ def main(argv: list[str] | None = None) -> None:
     from . import app as app_module  # noqa: PLC0415
 
     if args.base_path is not None:
-        app_module.BASE_PATH = Path(args.base_path).resolve()
+        # ~ too: neither bash (--base-path=~/x) nor .env expands it (#3300).
+        app_module.BASE_PATH = Path(args.base_path).expanduser().resolve()
     # The Host names it answers to: the loopback ones and the one it is bound
     # to; any, when bound to every interface (web_guard).
     app_module.HOSTS.bind(args.host)

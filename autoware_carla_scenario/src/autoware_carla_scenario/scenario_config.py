@@ -85,10 +85,10 @@ class ServerConfig:
     #: The simulator a run starts when none answers at ``host``:``port``:
     #: ``carla`` (CARLA UE5, ``CarlaUnreal.sh``) or ``mini_carla``, the
     #: rendering-free traffic simulator released with typesafe_carla (the
-    #: ``mini-carla`` extra, docs/mini_carla.md).  mini-carla runs the map's
+    #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras, LiDARs and the recorder.
+    #: and cached), and refuses cameras and LiDARs.
     backend: str = "carla"
 
     #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
@@ -168,8 +168,10 @@ class MapConfig:
     #:
     #: The repository is cloned into ``~/autoware_data/maps`` -- the same place
     #: Autoware's own setup downloads map datasets to, so a map it already
-    #: fetched is used as it sits -- and its ``lanelet2_map.osm`` becomes this
-    #: scenario's Lanelet2 map.  See :mod:`autoware_carla_scenario.maps`.
+    #: fetched is used as it sits, unless the source pins a commit (an
+    #: unpacked copy records no revision, so a pinned source is always cloned)
+    #: -- and its ``lanelet2_map.osm`` becomes this scenario's Lanelet2 map.
+    #: See :mod:`autoware_carla_scenario.maps`.
     #:
     #: ``xodr_path`` and ``lanelet2_path`` still win where they are set, so a
     #: single file can be overridden without abandoning the source.
@@ -790,14 +792,18 @@ class SweepConfig:
     #: the sweep continues with the next lanelet.  0 disables the timeout;
     #: ``null`` means the default (120).  Whole seconds, at most 2**31 - 1: a
     #: fraction, a negative value, NaN, infinity, a larger value or text
-    #: (``'900'``) is refused (exit 2) before any case runs.
+    #: (``'900'``) is refused (exit 2) before any case runs.  The lanelet
+    #: sweeper's alone: a ``--multirun`` batch, which has none, warns that it
+    #: does not apply it (#3386).
     job_timeout_seconds: int = 120
 
     #: 1-indexed job number to resume from.  Jobs before this index are
     #: skipped.  0 (default) or ``null`` means execute all jobs from the
     #: beginning.  A whole number: a bool, a float, a string or a negative
     #: value is refused (exit 2) before any case runs.  ``--resume-from N``
-    #: (``SWEEP_RESUME_FROM``) wins over it.
+    #: (``SWEEP_RESUME_FROM``) wins over it.  The lanelet sweeper's alone: a
+    #: ``--multirun`` batch refuses it unless ``null`` or 0, and resumes with
+    #: ``--resume-from N``, which counts cases across the whole batch (#3386).
     resume_from: int = 0
 
     #: Concrete cases drawn from the ODD (``docs/odd.md``, "Sampling

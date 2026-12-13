@@ -199,7 +199,13 @@ def _write_plan(
     schema_member = _member(
         json.dumps({"schema": SWEEP_PLAN_SCHEMA}, indent=2, ensure_ascii=False)
     )
-    write_text_atomically(path, "{\n" + schema_member + ",\n" + jobs_member + "\n}")
+    # A directory or an override that is not UTF-8 (a file name) as its JSON
+    # escape, which reads back as the same string (#3482).
+    write_text_atomically(
+        path,
+        "{\n" + schema_member + ",\n" + jobs_member + "\n}",
+        errors="backslashreplace",
+    )
 
 
 def read_sweep_plan(path: Path) -> list[PlannedJob]:

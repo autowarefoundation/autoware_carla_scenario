@@ -4322,7 +4322,7 @@ def _entity_filter_fields() -> tuple[FieldSpec, ...]:
     a condition looks at, by name, kind, place and relative to a reference."""
 
     def bound(name: str, label: str, help_text: str) -> FieldSpec:
-        # A distance is not negative (EntityFilter.__post_init__); an offset
+        # A distance is not negative (EntityFilter.validate); an offset
         # ahead or to the left is signed.
         return FieldSpec(
             name=name,

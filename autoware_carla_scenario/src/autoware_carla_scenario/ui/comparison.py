@@ -34,8 +34,15 @@ __all__ = [
 ]
 
 #: An override that names the case by its position (the ODD sampler's
-#: encoded case), not by what it runs: left out of a case's key.
-POSITIONAL_OVERRIDES = ("odd_case=",)
+#: encoded case; a route case's place among the matches and their number,
+#: which another match changes -- the expander leaves them out of the draws'
+#: seed too, #2607), not by what it runs: left out of a case's key, so that
+#: a case keeps its pair when a sweep's order or size changes (#3492).
+POSITIONAL_OVERRIDES = (
+    "odd_case=",
+    "scenario.route.index=",
+    "scenario.route.case_count=",
+)
 
 #: Overrides of a run that are not the case (Hydra's own).
 HYDRA_PREFIXES = ("hydra.", "hydra/")
@@ -254,12 +261,13 @@ class MatchedCase:
 
     def significant(self, metric: str) -> bool:
         """Whether the delta is more than noise: over 5% of the first value
-        and over 0.05."""
-        delta = self.delta(metric)
-        if delta is None:
+        and over 0.05, judged on the unrounded delta (:meth:`delta` rounds
+        it for display, which could round it onto the threshold)."""
+        means = self._means(metric)
+        if len(means) < 2:
             return False
-        base = self._means(metric)[0]
-        return abs(delta) > max(0.05, 0.05 * abs(base))
+        base = means[0]
+        return abs(means[-1] - base) > max(0.05, 0.05 * abs(base))
 
 
 @dataclass

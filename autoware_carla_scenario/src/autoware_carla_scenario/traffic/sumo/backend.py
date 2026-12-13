@@ -107,12 +107,13 @@ tick.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import random
 import subprocess
 from pathlib import Path
-from typing import IO, Any, ClassVar, Collection, Optional
+from typing import IO, Any, ClassVar, Collection, Iterator, Optional, Union
 
 from ...constants import EGO_ROLE_NAME
 from ...entity_role import canonical_role_name
@@ -162,7 +163,7 @@ from .mesosim import (
     stop_sumo,
 )
 from ..traffic_manager import TrafficManagerBackend
-from .config import SumoBackendConfig
+from .config import SumoBackendConfig, check_sumo_output_dir
 from .geometry import (
     Pose2D,
     box_centre_to_origin,
@@ -248,9 +249,12 @@ from .signal_states import (
     first_lanes,
     green_together,
     lane_edge,
+    leading_claims,
     link_states,
+    movement_links,
     permissive_links,
     program_state,
+    restrictive_state,
     sumo_step,
     unfollowed_links,
     vehicle_links,
@@ -279,6 +283,10 @@ _ROUTE_STEP_M = 2.0
 _ROUTE_LANE_RADIUS_M = 3.0
 #: How far (degrees) a lane may turn from a route's heading to carry it.
 _ROUTE_HEADING_DEG = 60.0
+#: How far (degrees) a background vehicle's lane may run from the heading it
+#: was asked for, as the TrafficManager backend allows: beyond, it would face
+#: the lane's traffic (#3448).
+_BACKGROUND_HEADING_DEG = 90.0
 #: How long (s) a vehicle stopped at its goal (finish_at) stands there.
 _STAND_S = 1.0e6
 #: How near (m) a pedestrian crossing's middle a person is on it.
@@ -356,6 +364,18 @@ _MIRROR_PREFIX = "sumo:"
 _DRIVEN_COLOR = (30, 90, 220, 255)
 #: TraCI's variable of a signal's state string (``TL_RED_YELLOW_GREEN_STATE``).
 _TL_RED_YELLOW_GREEN_STATE = 0x20
+#: How far a light's movement is followed through its junction (m), in steps of
+#: :data:`_MOVEMENT_STEP_M`, to where it leaves it.
+_MOVEMENT_LENGTH_M = 200.0
+_MOVEMENT_STEP_M = 2.0
+#: How far from the SUMO lane it leads onto a light's movement may leave its
+#: junction (m) and still be matched to it (:func:`.signal_states.movement_links`).
+_MOVEMENT_EXIT_M = 5.0
+#: How much further from a link's lanes than the nearest one a light's movement
+#: may leave its junction and still switch the link with it (m;
+#: :func:`.signal_states.leading_claims`): the other heads of one movement,
+#: whose stop waypoints are the same.
+_MOVEMENT_SLACK_M = 0.01
 #: moveToXY's keepRoute for a person: placed exactly where it is (2), on
 #: whatever lane is there whoever may use it (4).  Without the 4 a pedestrian
 #: crossing the road is put on the nearest footway, where no vehicle sees it.
@@ -458,10 +478,12 @@ def _parked(actor: Any) -> bool:
     return float(actor.get_location().z) < HIDDEN_BELOW_M
 
 
-def _runs_along(shape: Any, offset: float, heading: float) -> bool:
-    """Whether the polyline *shape* runs within :data:`_ROUTE_HEADING_DEG`
-    of *heading* (degrees) at *offset* metres along it (its last segment
-    past its end)."""
+def _runs_along(
+    shape: Any, offset: float, heading: float, max_turn: float = _ROUTE_HEADING_DEG
+) -> bool:
+    """Whether the polyline *shape* runs within *max_turn* degrees of
+    *heading* (degrees) at *offset* metres along it (its last segment past
+    its end)."""
     from sumolib.geomhelper import polyLength, rotationAtShapeOffset  # noqa: PLC0415
 
     # Just short of the end: sumolib has no rotation at the end itself
@@ -472,7 +494,7 @@ def _runs_along(shape: Any, offset: float, heading: float) -> bool:
     if rotation is None:
         return False
     turn = _wrap(math.degrees(rotation) - heading)
-    return abs(turn) <= _ROUTE_HEADING_DEG
+    return abs(turn) <= max_turn
 
 
 class SumoTrafficBackend(TrafficBackend):
@@ -536,9 +558,16 @@ class SumoTrafficBackend(TrafficBackend):
         self._released_overrides: dict[str, VehicleParameters] = {}
         #: SUMO id of a scenario's vehicle -> the vehicle overrides given it
         #: alone (override_entity_parameters), layered (the one given last
-        #: wins): drawn for it again each time it departs into SUMO, after
-        #: the run's, so a mesoscopic round trip keeps them (#2592).
+        #: wins): drawn for it, after the run's, when it departs into SUMO
+        #: with no draws kept for it; back from the queue model, its kept
+        #: draws (:attr:`_meso_draws`) carry them, so a round trip keeps
+        #: them without drawing again (#2592, #3444).
         self._own_overrides: dict[str, VehicleParameters] = {}
+        #: SUMO id -> the vehicle parameters drawn for it (field -> value,
+        #: as :meth:`_draw_vehicle` drew it), while SUMO has it: what it
+        #: keeps across a change of level (:attr:`_meso_draws`).  Those of a
+        #: vehicle CARLA drives are recorded here without being sent.
+        self._vehicle_draws: dict[str, dict[str, Union[float, bool]]] = {}
         #: SUMO id -> the speed (m/s) set_desired_speed() last held it at.
         self._commanded: dict[str, float] = {}
         #: SUMO id -> the entity SUMO drives.
@@ -565,6 +594,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._settling: set[str] = set()
         #: Vehicles driven to their goal in CARLA, published (finish_at).
         self._approaches: dict[str, Any] = {}
+        #: Those of them warned of, on their way and stopped (_held_at_goal).
+        self._goal_warned: set[tuple[str, bool]] = set()
         #: Vehicles put on their route's junction lane once (_onto_route_lane).
         self._rerouted: set[str] = set()
         #: Actors CARLA drives (skipped at start, or finished in CARLA): one
@@ -640,8 +671,24 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets: dict[str, int] = {}
         #: Lane changes asked for at a place or over a length, by vehicle.
         self._lane_change_requests: dict[str, _LaneChangeRequest] = {}
-        #: (tls id, link index) -> the CARLA traffic light controlling it.
-        self._signals: dict[tuple[str, int], Any] = {}
+        #: (tls id, link index) -> the CARLA traffic lights claiming it,
+        #: usually one; the one whose movement it is first.
+        self._signals: dict[tuple[str, int], tuple[Any, ...]] = {}
+        #: How many of a link's lights switch it, when not all of them do: the
+        #: first, whose movement it is (:meth:`_claimed_signals`).
+        self._signal_leads: dict[tuple[str, int], int] = {}
+        #: The links whose lights have been said, once, to disagree.
+        self._disagreeing: set[tuple[str, int]] = set()
+        #: With ``traffic_light_authority=sumo``: id() of a matched light -> the
+        #: state it was last set to (or found showing) from SUMO's, to tell a
+        #: light something else switched since (#3451).
+        self._light_states: dict[int, int] = {}
+        #: id() of each matched light already frozen when SUMO took the lights
+        #: over: held by the scenario (a ``TrafficSignalAction``, a signal
+        #: controller), whose state SUMO's then replaces.
+        self._held_lights: set[int] = set()
+        #: id() of each light a warning already named as set back to SUMO's.
+        self._overridden_lights: set[int] = set()
         #: tls id -> the indices of the links CARLA's lights switch that are a
         #: permissive green (``g``) in some phase of SUMO's own program: a CARLA
         #: Green sets them ``g``, the rest ``G``.  Read once, when the signals
@@ -703,6 +750,13 @@ class SumoTrafficBackend(TrafficBackend):
         #: speed while the fog lasts, and it gets its own back when the fog
         #: clears or it returns to SUMO.
         self._meso_held: dict[str, tuple[float, float, float]] = {}
+        #: SUMO id -> the vehicle parameters last sent to a vehicle the
+        #: queue model holds (never a bicycle: those stay in SUMO), or that
+        #: was put back into SUMO and has not departed yet: sent again as it
+        #: departs, drawing nothing new, so it keeps its draws and the
+        #: vehicles after it draw what they would have had it never left
+        #: (#3444).
+        self._meso_draws: dict[str, dict[str, Union[float, bool]]] = {}
         #: SUMO time at which the next level decision is due.
         self._fidelity_due = -math.inf
         #: SUMO ids of driven vehicles that stay microscopic: their entity
@@ -805,8 +859,12 @@ class SumoTrafficBackend(TrafficBackend):
             self._keep_released_overrides(released[0], overrides)
             self._keep_own_overrides(released[0], overrides)
         elif meso_id is not None:
-            # Mesoscopic: drawn for it when it departs into SUMO again.
+            # Mesoscopic: drawn now, where the stream is, as in SUMO, and
+            # given it when it departs into SUMO again (#3444).
             self._keep_own_overrides(meso_id, overrides)
+            kept = self._meso_draws.get(meso_id)
+            if kept is not None:
+                kept.update(self._vehicle_draw(overrides))
         elif sumo_id is not None:
             self._keep_own_overrides(sumo_id, overrides)
             if self._is_bicycle(sumo_id):
@@ -903,9 +961,13 @@ class SumoTrafficBackend(TrafficBackend):
                 del self._own_overrides[own_id]
         if not self._running:
             return
-        for sumo_id in self._traci.vehicle.getIDList():
-            if sumo_id not in self._external:
+        for sumo_id, held in self._in_turn():
+            if sumo_id in self._external:
+                continue  # CARLA drives it
+            if held is None:
                 self._draw_vehicle(sumo_id, overrides)
+            else:
+                held.update(self._vehicle_draw(overrides))
         # The released ones draw them when SUMO drives them again.
         for handed in self._handed.values():
             self._keep_released_overrides(handed[0], overrides)
@@ -952,6 +1014,30 @@ class SumoTrafficBackend(TrafficBackend):
         for sumo_id in self._traci.vehicle.getIDList():
             if sumo_id not in self._external and self._is_bicycle(sumo_id):
                 self._draw_bicycle(sumo_id, overrides)
+
+    def _in_turn(
+        self,
+    ) -> Iterator[tuple[str, Optional[dict[str, Union[float, bool]]]]]:
+        """Every vehicle a run-wide override draws for, in its turn: SUMO's,
+        with ``None``, and those the queue model holds (or that are back in
+        SUMO and have not departed yet), with the draws kept for them, which
+        the override's draw goes into for when they are back -- so the
+        vehicles after them draw what they would have had they never left
+        (#3444).
+
+        SUMO lists its vehicles by id, whatever the order they were added
+        in (``std::map``'s byte order, which is ``str``'s for UTF-8; seen
+        with libsumo and TraCI alike, SUMO 1.27): the held ones are merged
+        in where SUMO would list them.
+        """
+        listed = list(self._traci.vehicle.getIDList())
+        present = set(listed)
+        held = sorted(i for i in self._meso_draws if i not in present)
+        for sumo_id in heapq.merge(listed, held):
+            if sumo_id in present:
+                yield sumo_id, None
+            else:
+                yield sumo_id, self._meso_draws[sumo_id]
 
     def _keep_released_overrides(
         self, sumo_id: str, overrides: VehicleParameters
@@ -1001,15 +1087,18 @@ class SumoTrafficBackend(TrafficBackend):
             self._follow_visibility(world)
 
     def _forget_arrived(self) -> None:
-        """Drop the vehicle class kept for those that left SUMO this step,
-        and the blueprint drawn for a bicycle's mirror.
+        """Drop the vehicle class and the parameters kept for those that
+        left SUMO this step, and the blueprint drawn for a bicycle's mirror.
 
         Not the blueprint of one the mesoscopic model holds: taken out for
         it, a bicycle leaves SUMO too, and comes back as the bicycle it was.
+        Nor its parameters, which :meth:`_to_mesoscopic` took out of
+        :attr:`_vehicle_draws` into :attr:`_meso_draws`.
         """
-        if not self._vclasses:
+        if not self._vclasses and not self._vehicle_draws:
             return
         for sumo_id in self._traci.simulation.getArrivedIDList():
+            self._vehicle_draws.pop(sumo_id, None)
             if self._vclasses.pop(sumo_id, None) == "bicycle" and not (
                 self._meso is not None and sumo_id in self._meso
             ):
@@ -1021,6 +1110,45 @@ class SumoTrafficBackend(TrafficBackend):
         if self._departed is None:
             self._departed = list(self._traci.simulation.getDepartedIDList())
         return self._departed
+
+    def _is_scenarios(self, sumo_id: str) -> bool:
+        """Whether *sumo_id* is the scenario's own vehicle, driven by SUMO or
+        not -- one just added mid-run (:attr:`_arriving`) among them: it
+        departs in the step before :meth:`_arrive` files it (#3416)."""
+        return (
+            sumo_id in self._driven
+            or sumo_id in self._external
+            or sumo_id in self._arriving
+        )
+
+    def _published_here(self, sumo_id: str) -> bool:
+        """Whether CARLA's side drives *sumo_id*: published, or just added
+        mid-run to be published once on SUMO's road (:meth:`_join`), which
+        it departs onto in the step before :meth:`_arrive` (#3416)."""
+        if sumo_id in self._external:
+            return True
+        arriving = self._arriving.get(sumo_id)
+        if arriving is None:
+            return False
+        actor, entity = arriving
+        return self._publishes_on_join(
+            entity, published=int(actor.id) in self._published_ids
+        )
+
+    def _publishes_outright(self, entity: Any, *, published: bool) -> bool:
+        """Whether :meth:`_join` publishes a vehicle that came up for
+        *entity* for good: *published* (driven elsewhere), not the
+        scenario's, or one the TrafficManager drives."""
+        return published or entity is None or self._tm_drives_scenario
+
+    def _publishes_on_join(self, entity: Any, *, published: bool) -> bool:
+        """Whether :meth:`_join` has CARLA's side drive a vehicle that came
+        up for *entity*: published outright, or released -- published until
+        resume() hands it to SUMO."""
+        return (
+            self._publishes_outright(entity, published=published)
+            or id(entity) in self._released
+        )
 
     @property
     def _follows_visibility(self) -> bool:
@@ -1045,6 +1173,12 @@ class SumoTrafficBackend(TrafficBackend):
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def check_output_dir(self, output_dir: Path) -> None:
+        """Refuse *output_dir* when it holds a comma: SUMO writes its log
+        there and reads the demand generated there, and splits every file
+        option at a comma (:func:`~.config.check_sumo_output_dir`, #3366)."""
+        check_sumo_output_dir(output_dir)
+
     def prepare(self, context: TrafficContext) -> None:
         """Build the network of the world, generate demand and start SUMO."""
         self.close()
@@ -1052,6 +1186,10 @@ class SumoTrafficBackend(TrafficBackend):
         step_length, self._substeps = sumo_step(
             context.fixed_delta_seconds, self._config.step_length_s
         )
+        # And a run directory SUMO cannot use, before SUMO's tools fail on it:
+        # ScenarioQueue refuses the output directory before CARLA starts, but
+        # not a runner of one's own, nor a file stem with a comma (#3366).
+        check_sumo_output_dir(context.output_dir, context.file_stem)
         self._context = context
         self._traci = _load_traci(self._config.use_libsumo)
         # Streams of the run's seed of their own (derived_seed), not the
@@ -1340,7 +1478,13 @@ class SumoTrafficBackend(TrafficBackend):
                     self._bicycle_rides = self._match_bicycle_rides()
                 self._own_programs = self._match_own_programs()
             if self._config.traffic_light_authority == "sumo":
-                for light in {id(tl): tl for tl in self._signals.values()}.values():
+                # Every light switching a link: SUMO drives them all.
+                every = {id(tl): tl for tls in self._signals.values() for tl in tls}
+                for light in every.values():
+                    # Frozen already: the scenario holds it (its init actions ran
+                    # and the world ticked since, so is_frozen() shows it).
+                    if light.is_frozen():
+                        self._held_lights.add(id(light))
                     light.freeze(True)
         self._warm_up(world)
         self._started = True
@@ -1352,9 +1496,9 @@ class SumoTrafficBackend(TrafficBackend):
         TrafficManager drives.  A released entity's is published for now,
         and driven by SUMO when resume() says so."""
         tc = self._traci
-        if published or entity is None or self._tm_drives_scenario:
+        if self._publishes_outright(entity, published=published):
             self._publish(sumo_id, actor)
-        elif id(entity) in self._released:
+        elif self._publishes_on_join(entity, published=published):  # released
             modes = self._hand_over(sumo_id, actor)
             if modes is None:
                 modes = (_SPEED_MODE_DEFAULT, _LANE_CHANGE_MODE_DEFAULT)
@@ -1488,6 +1632,29 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _approaching(self, entity: Any) -> bool:
         return self._published_id(getattr(entity, "actor", None)) in self._approaches
+
+    def _held_at_goal(self, entity: Any, what: str, paced: bool = False) -> bool:
+        """Whether *entity*'s vehicle is driven to its goal in CARLA and
+        stopped there (:meth:`finish_at`), where nothing it is asked to do
+        moves it again: SUMO no longer drives it.  *what* it was asked to do
+        is warned of (once on its way, once stopped) rather than dropped
+        silently (#3463); with *paced* (a speed), only once it has stopped:
+        on its way there a speed is the route's own pacing, dropped quietly."""
+        sumo_id = self._published_id(getattr(entity, "actor", None))
+        if sumo_id is None or sumo_id not in self._approaches:
+            return False
+        stopped = bool(self._approaches[sumo_id].done)
+        if (stopped or not paced) and (sumo_id, stopped) not in self._goal_warned:
+            self._goal_warned.add((sumo_id, stopped))
+            logger.warning(
+                "SUMO: %s %s its goal (stop_at_goal), driven there in CARLA "
+                "and no longer by SUMO; %s is not carried out, nor anything "
+                "else that would move it",
+                sumo_id,
+                "stopped at" if stopped else "is stopping at",
+                what,
+            )
+        return True
 
     def _forget_handed(self, sumo_id: str) -> None:
         """Drop what release() handed over of *sumo_id*: a resume() is not to
@@ -1710,6 +1877,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._meso_blueprints = {}
         self._meso_widths = {}
         self._meso_held = {}
+        self._meso_draws = {}
+        self._vehicle_draws = {}
         self._fidelity_due = -math.inf
         self._stays_microscopic = set()
         self._edge_signals = {}
@@ -1753,6 +1922,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._held_back = set()
         self._settling = set()
         self._approaches = {}
+        self._goal_warned = set()
         self._rerouted = set()
         self._published_ids = set()
         self._standing_since = {}
@@ -1778,6 +1948,11 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets = {}
         self._lane_change_requests = {}
         self._signals = {}
+        self._light_states = {}
+        self._held_lights = set()
+        self._overridden_lights = set()
+        self._signal_leads = {}
+        self._disagreeing = set()
         self._permissive_links = {}
         self._crossing_links = {}
         self._bicycle_rides = {}
@@ -1886,6 +2061,8 @@ class SumoTrafficBackend(TrafficBackend):
         between it and the lane's centre.  Vehicles beside and behind it are not
         looked at, and a marking that forbids the change refuses it.
         """
+        if self._held_at_goal(entity, f"a lane change to the {direction.value}"):
+            return
         if self._id_of(entity) is None and self._tm_drives_scenario:
             self._tm.change_lane(
                 entity, world, direction, start_after_m, lane_change_length_m
@@ -2191,7 +2368,12 @@ class SumoTrafficBackend(TrafficBackend):
             self._meso.set_speed_cap(meso_id, speed, self._now())
             self._commanded[meso_id] = speed
             return
-        if self._approaching(entity):
+        if speed > 0.0:
+            if self._held_at_goal(
+                entity, f"a speed of {speed_kmh:.0f} km/h", paced=True
+            ):
+                return  # driven to its goal in CARLA, and stopped there
+        elif self._approaching(entity):
             return  # driven to its goal in CARLA, and stopped there
         if self._waits(entity, settling=False):
             # Not on SUMO's road yet: held for when SUMO drives it.  (Moving
@@ -2214,6 +2396,8 @@ class SumoTrafficBackend(TrafficBackend):
         self, entity: Any, world: Any, direction: TurnDirection, **kwargs: Any
     ) -> None:
         """Route *entity* *direction* at the next junction offering that turn."""
+        if self._held_at_goal(entity, f"a {direction.value} turn"):
+            return
         if self._id_of(entity) is None and self._tm_drives_scenario:
             self._tm.turn_at_junction(entity, world, direction, **kwargs)
             return
@@ -2520,11 +2704,15 @@ class SumoTrafficBackend(TrafficBackend):
         heading: Optional[float],
         vclass: str,
         edges: Optional[Collection[str]] = None,
+        *,
+        radius: float = _ROUTE_LANE_RADIUS_M,
+        max_turn: float = _ROUTE_HEADING_DEG,
     ) -> Optional[tuple[Any, float]]:
-        """The SUMO lane (sumolib's) nearest the SUMO point (*x*, *y*) that a
-        *vclass* may use, runs within :data:`_ROUTE_HEADING_DEG` of *heading*
-        (degrees from SUMO's x axis) there and, given *edges*, is on one of
-        them; with the distance along it of the point.  Not a junction's."""
+        """The SUMO lane (sumolib's) within *radius* of the SUMO point (*x*,
+        *y*), nearest it, that a *vclass* may use, runs within *max_turn*
+        degrees of *heading* (degrees from SUMO's x axis) there and, given
+        *edges*, is on one of them; with the distance along it of the point.
+        Not a junction's."""
         from sumolib.geomhelper import (  # noqa: PLC0415
             polygonOffsetWithMinimumDistanceToPoint,
         )
@@ -2532,7 +2720,7 @@ class SumoTrafficBackend(TrafficBackend):
         best: Optional[tuple[Any, float]] = None
         best_distance = math.inf
         for lane, distance in self._net.getNeighboringLanes(
-            x, y, _ROUTE_LANE_RADIUS_M, includeJunctions=False
+            x, y, radius, includeJunctions=False
         ):
             if not lane.allows(vclass) or distance >= best_distance:
                 continue
@@ -2542,7 +2730,9 @@ class SumoTrafficBackend(TrafficBackend):
                 continue
             shape = lane.getShape()
             offset = polygonOffsetWithMinimumDistanceToPoint((x, y), shape)
-            if heading is not None and not _runs_along(shape, offset, heading):
+            if heading is not None and not _runs_along(
+                shape, offset, heading, max_turn
+            ):
                 continue
             best, best_distance = (lane, offset), distance
         return best
@@ -3090,24 +3280,10 @@ class SumoTrafficBackend(TrafficBackend):
             ),
         )
         pose = carla_to_sumo(centre, _BACKGROUND_LENGTH_M, self._offset)
-        place = self._road_position(pose, sumo_id)
+        place = self._background_place(pose, sumo_id)
         if place is None:
             return None
         edge, pos, lane = place
-        # convertRoad answers with the nearest lane however far away it is;
-        # a background vehicle goes only where there is one.
-        lane_x, lane_y = tc.simulation.convert2D(edge, pos, lane)
-        offset = math.hypot(lane_x - pose.x, lane_y - pose.y)
-        if offset > BACKGROUND_MAX_OFFSET_M:
-            # The same value, and the same report, as the TrafficManager's.
-            logger.info(
-                "Background vehicle %s refused: its nearest lane is %.1f m away "
-                "(at most %.1f m)",
-                sumo_id,
-                offset,
-                BACKGROUND_MAX_OFFSET_M,
-            )
-            return None
         route_id = f"route:{sumo_id}"
         try:
             tc.route.add(route_id, self._wander(edge))
@@ -3141,6 +3317,78 @@ class SumoTrafficBackend(TrafficBackend):
         if blueprint:
             self._blueprints[sumo_id] = blueprint
         return sumo_id
+
+    def _background_place(
+        self, pose: Pose2D, sumo_id: str
+    ) -> Optional[tuple[str, float, int]]:
+        """The (edge, position, lane index) background vehicle *sumo_id*, at
+        SUMO *pose*, starts from; ``None``, logged, where it has none.
+
+        The nearest lane a car may use, as :meth:`_road_position` finds it --
+        unless that runs more than :data:`_BACKGROUND_HEADING_DEG` from the
+        pose's heading (a spot near a two-way road's centre line, or a network
+        whose lanes run against the map's): then the nearest lane within
+        :data:`~.base.BACKGROUND_MAX_OFFSET_M` that runs the pose's way, or
+        none, as the TrafficManager backend refuses one (#3448).  A spot
+        farther than that from its nearest lane is refused for that, first,
+        measured to the lane it matched -- a junction's own, for a spot inside
+        one, not the start of the lane it leads to, where the vehicle starts
+        (which may be some way from the spot).
+        """
+        tc = self._traci
+        vclass = "passenger"
+        try:
+            edge, pos, lane = tc.simulation.convertRoad(pose.x, pose.y, False, vclass)
+            matched = self._net.getLane(f"{edge}_{lane}").getShape()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("%s is off the SUMO network: %s", sumo_id, exc)
+            return None
+        # convertRoad answers with the nearest lane however far away it is;
+        # a background vehicle goes only where there is one.
+        from sumolib.geomhelper import distancePointToPolygon  # noqa: PLC0415
+
+        offset = float(distancePointToPolygon((pose.x, pose.y), matched))
+        if offset > BACKGROUND_MAX_OFFSET_M:
+            # The same value, and the same report, as the TrafficManager's.
+            logger.info(
+                "Background vehicle %s refused: its nearest lane is %.1f m away "
+                "(at most %.1f m)",
+                sumo_id,
+                offset,
+                BACKGROUND_MAX_OFFSET_M,
+            )
+            return None
+        # SUMO's angle is clockwise from north; sumolib's shapes, from x.
+        heading = 90.0 - pose.heading_deg
+        if not _runs_along(matched, pos, heading, _BACKGROUND_HEADING_DEG):
+            along = self._lane_at(
+                pose.x,
+                pose.y,
+                heading,
+                vclass,
+                radius=BACKGROUND_MAX_OFFSET_M,
+                max_turn=_BACKGROUND_HEADING_DEG,
+            )
+            if along is None:
+                # The same report as the TrafficManager's.
+                logger.info(
+                    "Background vehicle %s refused: its nearest lane runs the "
+                    "other way",
+                    sumo_id,
+                )
+                return None
+            other, pos = along
+            edge, lane = other.getEdge().getID(), int(other.getIndex())
+            matched = other.getShape()
+        if edge.startswith(":"):
+            # Inside a junction: from the lane its junction lane leads to.
+            links = tc.lane.getLinks(f"{edge}_{lane}")
+            if not links:
+                logger.warning("%s is off the SUMO network", sumo_id)
+                return None
+            edge, index = links[0][0].rsplit("_", 1)
+            pos, lane = 0.0, int(index)
+        return edge, pos, lane
 
     def close_lane(self, world: Any, transform: Any) -> Optional[str]:
         """Disallow every vehicle class on the SUMO lane at *transform*, as
@@ -3287,6 +3535,14 @@ class SumoTrafficBackend(TrafficBackend):
             centre, self._blueprint_offsets.get(blueprint, (0.0, 0.0))
         )
 
+    def released_background(self, world: Any) -> set[str]:
+        """The background vehicles whose mirror an adversity has taken over
+        (:meth:`release_actor`) and not handed back yet."""
+        del world
+        return {
+            sumo_id for sumo_id in self._handed_ambient if sumo_id in self._background
+        }
+
     def remove_background(self, world: Any, handle: str) -> None:
         """Take a background vehicle out of SUMO; its CARLA mirror goes with it."""
         del world
@@ -3299,11 +3555,23 @@ class SumoTrafficBackend(TrafficBackend):
             self._blueprints.pop(handle, None)
             self._meso_widths.pop(handle, None)
             self._meso_held.pop(handle, None)
+            self._meso_draws.pop(handle, None)
             return
+        # Put back and not departed yet, it keeps its draws no longer; nor
+        # one in SUMO, whose removal getArrivedIDList reports at once, not
+        # after the next step (_forget_arrived).
+        self._meso_draws.pop(handle, None)
+        self._vehicle_draws.pop(handle, None)
         try:
             self._traci.vehicle.remove(handle)
         except Exception as exc:  # noqa: BLE001 - it may have left on its own
             logger.debug("SUMO: removing %s: %s", handle, exc)
+        if self._handed_ambient.pop(handle, None) is not None:
+            # Released to an adversity: the ambient sync no longer follows its
+            # mirror, so it goes here, as the TrafficManager backend's does,
+            # and a later resume_actor() finds nothing to take back (#3417).
+            self._released_overrides.pop(handle, None)
+            self._forget_actor(self._external.pop(handle, None))
 
     def _wander(self, edge: str, edges: int = _BACKGROUND_ROUTE_EDGES) -> list[str]:
         """A route from *edge* that takes a random way out at every junction."""
@@ -3446,6 +3714,8 @@ class SumoTrafficBackend(TrafficBackend):
         """Take published *sumo_id* out of SUMO: its *actor* left the world.
         Parked again, it is brought back in when it comes up."""
         self._external.pop(sumo_id, None)
+        self._goal_warned.discard((sumo_id, False))
+        self._goal_warned.discard((sumo_id, True))
         if self._approaches.pop(sumo_id, None) is not None:
             # Driven in CARLA: published again when it comes back up.
             self._published_ids.add(int(actor.id))
@@ -3454,6 +3724,7 @@ class SumoTrafficBackend(TrafficBackend):
         except Exception as exc:  # noqa: BLE001
             logger.debug("SUMO could not remove %s: %s", sumo_id, exc)
         self._vclasses.pop(sumo_id, None)
+        self._vehicle_draws.pop(sumo_id, None)
         self._forget_handed(sumo_id)
         try:
             alive = bool(actor.is_alive)
@@ -4517,6 +4788,7 @@ class SumoTrafficBackend(TrafficBackend):
             self._commanded.pop(vehicle.id, None)
             self._meso_widths.pop(vehicle.id, None)
             self._meso_held.pop(vehicle.id, None)
+            self._meso_draws.pop(vehicle.id, None)
         if now >= self._fidelity_due:
             self._fidelity_due = now + self._config.mesoscopic.update_interval_s
             self._rebalance_fidelity(world, now, entities=entities)
@@ -4700,6 +4972,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._meso_widths[sumo_id] = width
         if held is not None:
             self._meso_held[sumo_id] = held
+        # Its draws go with it, given again when it is back (#3444).
+        self._meso_draws[sumo_id] = self._vehicle_draws.pop(sumo_id, {})
         if entity is not None:
             self._mark_fidelity(entity, SimulationFidelity.MESOSCOPIC)
             logger.info("SUMO: %s is mesoscopic now; out of CARLA", sumo_id)
@@ -5146,18 +5420,29 @@ class SumoTrafficBackend(TrafficBackend):
         draws = bool(parameters.set_fields())
         sublane = self._config.lateral_resolution_m is not None
         own = self._own_overrides
-        if draws or sublane or own:
+        returning = self._meso_draws
+        if draws or sublane or own or returning:
             for sumo_id in self._departed_ids():
-                if sumo_id in self._external:  # CARLA's side drives those
+                kept = returning.pop(sumo_id, None)
+                if self._published_here(sumo_id):  # CARLA's side drives those
+                    if kept is not None:
+                        # Sent nothing -- its lane-change mode is CARLA's
+                        # (_publish) -- but still its own, for a later round
+                        # trip to give it again and draw nothing new.
+                        self._vehicle_draws.setdefault(sumo_id, {}).update(kept)
                     continue
                 if sublane:
                     self._no_sidestep_standing(sumo_id)
+                if kept is not None:
+                    # Back from the queue model: the draws it had, its own
+                    # overrides' among them, not new ones from the run's
+                    # stream (#3444, #2592).
+                    self._send_vehicle_draws(sumo_id, kept)
+                    continue
                 if draws:
                     self._draw_vehicle(sumo_id, parameters)
                 if sumo_id in own:
-                    # Its own over the run's: lost to the draw above on
-                    # every departure -- back from the mesoscopic model among
-                    # them -- otherwise (#2592).
+                    # Its own over the run's, given it after the run's draw.
                     self._draw_vehicle(sumo_id, own[sumo_id])
         overrides = self._pedestrian_overrides
         if overrides is not None:
@@ -5166,7 +5451,7 @@ class SumoTrafficBackend(TrafficBackend):
         riders = self._bicycle_overrides
         if riders is not None:
             for sumo_id in self._departed_ids():
-                if sumo_id not in self._external and self._is_bicycle(sumo_id):
+                if not self._published_here(sumo_id) and self._is_bicycle(sumo_id):
                     self._draw_bicycle(sumo_id, riders)
 
     def _no_sidestep_standing(self, sumo_id: str) -> None:
@@ -5188,36 +5473,62 @@ class SumoTrafficBackend(TrafficBackend):
         bicycle, whose rider draws ``bicycles``' parameters off its type."""
         if self._is_bicycle(sumo_id):
             return
-        vehicle = self._traci.vehicle
+        self._send_vehicle_draws(sumo_id, self._vehicle_draw(parameters))
+
+    def _vehicle_draw(
+        self, parameters: VehicleParameters
+    ) -> dict[str, Union[float, bool]]:
+        """One vehicle's draw of each field *parameters* sets, from the
+        run's stream, in the order :meth:`_draw_vehicle` has always drawn
+        them; ``lane_changes`` as is."""
         rng = self._draws
+        values: dict[str, Union[float, bool]] = {}
+        for name, value in (
+            ("speed_factor", parameters.speed_factor),
+            ("min_gap_m", parameters.min_gap_m),
+            ("accel", parameters.accel),
+            ("decel", parameters.decel),
+            ("reaction_time_s", parameters.reaction_time_s),
+            ("imperfection", parameters.imperfection),
+            ("max_lateral_speed_mps", parameters.max_lateral_speed_mps),
+            ("max_lateral_accel", parameters.max_lateral_accel),
+        ):
+            if value is not None:
+                values[name] = value.draw(rng, VEHICLE_BOUNDS[name])
+        if parameters.lane_changes is not None:
+            # The one field that is no spread: a bool, sent as a
+            # lane-change mode (_send_vehicle_draws), not a number.
+            values["lane_changes"] = bool(parameters.lane_changes)
+        return values
+
+    def _send_vehicle_draws(
+        self, sumo_id: str, values: dict[str, Union[float, bool]]
+    ) -> None:
+        """Give *sumo_id* *values* (:meth:`_vehicle_draw`'s), and keep each
+        one sent as the vehicle's own (:attr:`_vehicle_draws`)."""
+        pending = self._meso_draws.get(sumo_id)
+        if pending is not None:
+            # Put back and not departed yet: what it departs with (#3444).
+            pending.update(values)
+        vehicle = self._traci.vehicle
+        sent = self._vehicle_draws.setdefault(sumo_id, {})
         try:
-            for name, value in (
-                ("speed_factor", parameters.speed_factor),
-                ("min_gap_m", parameters.min_gap_m),
-                ("accel", parameters.accel),
-                ("decel", parameters.decel),
-                ("reaction_time_s", parameters.reaction_time_s),
-                ("imperfection", parameters.imperfection),
-                ("max_lateral_speed_mps", parameters.max_lateral_speed_mps),
-                ("max_lateral_accel", parameters.max_lateral_accel),
-            ):
-                if value is None:
-                    continue
-                draw = value.draw(rng, VEHICLE_BOUNDS[name])
-                model = _LANE_CHANGE_MODEL_PARAMETERS.get(name)
-                if model is not None:
+            for name, draw in values.items():
+                if name == "lane_changes":
+                    vehicle.setLaneChangeMode(
+                        sumo_id,
+                        _LANE_CHANGE_MODE_DEFAULT
+                        if draw
+                        else _LANE_CHANGE_MODE_STRATEGIC,
+                    )
+                elif name in _LANE_CHANGE_MODEL_PARAMETERS:
+                    model = _LANE_CHANGE_MODEL_PARAMETERS[name]
                     vehicle.setParameter(
                         sumo_id, f"laneChangeModel.{model}", f"{draw:g}"
                     )
                 else:
                     getattr(vehicle, _VEHICLE_SETTERS[name])(sumo_id, draw)
-            if parameters.lane_changes is not None:
-                vehicle.setLaneChangeMode(
-                    sumo_id,
-                    _LANE_CHANGE_MODE_DEFAULT
-                    if parameters.lane_changes
-                    else _LANE_CHANGE_MODE_STRATEGIC,
-                )
+                sent[name] = draw
         except Exception as exc:  # noqa: BLE001 - one vehicle must not end the run
             logger.warning(
                 "SUMO could not set the traffic parameters of %s: %s", sumo_id, exc
@@ -5294,7 +5605,7 @@ class SumoTrafficBackend(TrafficBackend):
             logger.info("SUMO: drivers see %.0f m; traffic is held to it", seen)
             ids = list(tc.vehicle.getIDList())
         for sumo_id in ids:
-            if sumo_id not in self._driven and sumo_id not in self._external:
+            if not self._is_scenarios(sumo_id):
                 self._hold_to_sight(sumo_id, seen)
         if changed:
             self._hold_meso_to_sight(seen)
@@ -5358,14 +5669,18 @@ class SumoTrafficBackend(TrafficBackend):
     # Internals: traffic lights
     # ------------------------------------------------------------------
 
-    def _match_signals(self, world: Any) -> dict[tuple[str, int], Any]:
-        """Each SUMO signal link, and the CARLA light that switches it.
+    def _match_signals(self, world: Any) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """Each SUMO signal link, and the CARLA lights that switch it.
 
         Read off roadgen's traces when the network was built here: a CARLA light
         is the OpenDRIVE signal of its ``get_opendrive_id()``, and the traces
-        follow that signal through the map to the SUMO links of every movement
-        it governs.  A network given as ``net_path`` has no traces, and is
-        matched by where each light's lanes fall in it instead.
+        follow that signal through the map to the SUMO links leaving the lane
+        its movement starts from.  A network given as ``net_path`` has no
+        traces, and is matched by where each light's lanes fall in it instead.
+        Either way a light standing on a junction's connecting road keeps only
+        the links of its own movement (:meth:`_movement_links`), and a link
+        several lights still claim follows the one whose movement it is
+        (:meth:`_claimed_signals`).
         """
         table = SignalTable.load(self._network) if self._network else None
         if table is None:
@@ -5374,34 +5689,41 @@ class SumoTrafficBackend(TrafficBackend):
                 "to SUMO signal links by position"
             )
             return self._match_signals_by_position(world)
-        matched: dict[tuple[str, int], Any] = {}
+        claimed: dict[tuple[str, int], list[Any]] = {}
+        exits: dict[int, list[tuple[float, float]]] = {}
         unmatched = []
         for light in world.get_actors().filter("traffic.traffic_light"):
             links = table.links(light.get_opendrive_id())
             if not links:
                 unmatched.append(light.get_opendrive_id())
-            for link in links:
-                matched[link] = light
+                continue
+            exits[id(light)] = self._movement_exits(light)
+            for link in self._movement_links(links, exits[id(light)]):
+                claimed.setdefault(link, []).append(light)
         if unmatched:
             logger.warning(
                 "No SUMO signal link for CARLA light(s) %s; SUMO keeps its own "
                 "program there",
                 ", ".join(sorted(unmatched)),
             )
-        logger.info("Matched %d SUMO signal link(s) to CARLA lights", len(matched))
-        return matched
+        return self._claimed_signals(claimed, exits)
 
-    def _match_signals_by_position(self, world: Any) -> dict[tuple[str, int], Any]:
-        """Each SUMO signal link the CARLA light standing over its lane controls."""
+    def _match_signals_by_position(
+        self, world: Any
+    ) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """Each SUMO signal link the CARLA lights standing over its lane control."""
         tc = self._traci
-        links: dict[str, tuple[str, int]] = {}
+        links: dict[str, list[tuple[str, int]]] = {}
         for tls in tc.trafficlight.getIDList():
             for index, controlled in enumerate(tc.trafficlight.getControlledLinks(tls)):
                 for in_lane, _out, _via in controlled:
-                    links.setdefault(in_lane, (tls, index))
-                    links[f"{in_lane}#{index}"] = (tls, index)
-        matched: dict[tuple[str, int], Any] = {}
+                    lane_links = links.setdefault(in_lane, [])
+                    if (tls, index) not in lane_links:
+                        lane_links.append((tls, index))
+        claimed: dict[tuple[str, int], list[Any]] = {}
+        exits: dict[int, list[tuple[float, float]]] = {}
         for light in world.get_actors().filter("traffic.traffic_light"):
+            own: list[tuple[str, int]] = []
             for waypoint in light.get_affected_lane_waypoints():
                 back = waypoint.previous(2.0)
                 where = (back[0] if back else waypoint).transform.location
@@ -5412,20 +5734,145 @@ class SumoTrafficBackend(TrafficBackend):
                     )
                 except Exception:  # noqa: BLE001
                     continue
-                lane_id = f"{edge}_{lane}"
-                for key, (tls, index) in links.items():
-                    if key == lane_id or key.startswith(f"{lane_id}#"):
-                        matched[(tls, index)] = light
-        logger.info("Matched %d SUMO signal link(s) to CARLA lights", len(matched))
+                own += [li for li in links.get(f"{edge}_{lane}", []) if li not in own]
+            if not own:
+                continue
+            exits[id(light)] = self._movement_exits(light)
+            for link in self._movement_links(own, exits[id(light)]):
+                claimed.setdefault(link, []).append(light)
+        return self._claimed_signals(claimed, exits)
+
+    def _claimed_signals(
+        self,
+        claimed: dict[tuple[str, int], list[Any]],
+        exits: dict[int, list[tuple[float, float]]],
+    ) -> dict[tuple[str, int], tuple[Any, ...]]:
+        """*claimed*, each link's lights once each, the one whose movement it
+        is first.
+
+        Lights of movements SUMO does not tell apart can claim one link, and
+        are rarely green together: the link follows the light whose movement
+        leaves the junction nearest its outgoing lanes
+        (:func:`.signal_states.leading_claims`; :attr:`_signal_leads` counts
+        those leading where not all do), and all of them only when no light's
+        movement is known -- then in the most restrictive state they show
+        (:meth:`_signals_to_sumo`).  Under ``traffic_light_authority=sumo``
+        every light claiming a link shows its state.
+        """
+        matched: dict[tuple[str, int], tuple[Any, ...]] = {}
+        self._signal_leads = {}
+        for link, claims in claimed.items():
+            lights = list({id(light): light for light in claims}.values())
+            if len(lights) > 1:
+                outs = self._link_outs([link]).get(link, [])
+                order, lead = leading_claims(
+                    outs,
+                    [exits.get(id(light), []) for light in lights],
+                    _MOVEMENT_SLACK_M,
+                )
+                lights = [lights[i] for i in order]
+                if lead < len(lights):
+                    self._signal_leads[link] = lead
+            matched[link] = tuple(lights)
+        logger.info(
+            "Matched %d SUMO signal link(s) to CARLA lights; %d claimed by "
+            "several, %d of them followed by one",
+            len(matched),
+            sum(1 for lights in matched.values() if len(lights) > 1),
+            sum(1 for lead in self._signal_leads.values() if lead == 1),
+        )
         return matched
+
+    def _link_outs(
+        self, links: list[tuple[str, int]]
+    ) -> dict[tuple[str, int], list[tuple[str, tuple[float, float]]]]:
+        """Each of *links*' connections' outgoing lanes, as ``(edge, the lane's
+        first point)`` in SUMO's coordinates; none for a link SUMO or
+        sumolib cannot say."""
+        outs: dict[tuple[str, int], list[tuple[str, tuple[float, float]]]] = {}
+        controlled: dict[str, list[list[tuple[str, str, str]]]] = {}
+        for tls, index in links:
+            lanes: list[tuple[str, tuple[float, float]]] = []
+            outs[(tls, index)] = lanes
+            if tls not in controlled:
+                try:
+                    controlled[tls] = self._controlled_links(tls)
+                except Exception as exc:  # noqa: BLE001 - no lanes to say
+                    logger.debug("SUMO: reading %s's links: %s", tls, exc)
+                    controlled[tls] = []
+            connections = controlled[tls][index] if index < len(controlled[tls]) else []
+            for _in, out_lane, _via in connections:
+                try:
+                    first = self._net.getLane(out_lane).getShape()[0]
+                except Exception:  # noqa: BLE001 - a lane sumolib lacks
+                    continue
+                lanes.append((lane_edge(out_lane), (float(first[0]), float(first[1]))))
+        return outs
+
+    def _movement_links(
+        self, links: list[tuple[str, int]], exits: list[tuple[float, float]]
+    ) -> list[tuple[str, int]]:
+        """Those of a light's *links* that make its own movement, which leaves
+        its junction at *exits* (:meth:`_movement_exits`).
+
+        roadgen's traces, as a match by position, give a light every link
+        leaving the lane it stands at; at a junction whose lights stand on its
+        connecting roads, one per movement, those are the links of every
+        movement from that lane, the others' lights' too.  Only the links into
+        the SUMO edge where the light's movement leaves the junction are kept
+        (:func:`.signal_states.movement_links`).  A light standing before its
+        junction governs the whole lane, and keeps every link, as does one
+        whose movement matches none of them.
+        """
+        if len(links) < 2 or not exits or self._net is None:
+            return links
+        return movement_links(self._link_outs(links), exits, _MOVEMENT_EXIT_M)
+
+    def _movement_exits(self, light: Any) -> list[tuple[float, float]]:
+        """Where *light*'s movements leave their junction, in SUMO's
+        coordinates: from each of its stop waypoints on a junction's connecting
+        road, the first waypoint past the junction.  None when a waypoint is
+        not in a junction (the light governs the whole lane) or its way
+        through the junction forks or does not end."""
+        exits: list[tuple[float, float]] = []
+        try:
+            waypoints = list(light.get_affected_lane_waypoints())
+        except Exception as exc:  # noqa: BLE001 - keep the whole lane
+            logger.debug("CARLA light's lanes: %s", exc)
+            return []
+        try:
+            for waypoint in waypoints:
+                if not waypoint.is_junction:
+                    return []
+                here = waypoint
+                for _ in range(int(_MOVEMENT_LENGTH_M / _MOVEMENT_STEP_M)):
+                    ahead = here.next(_MOVEMENT_STEP_M)
+                    if len(ahead) != 1:
+                        return []
+                    here = ahead[0]
+                    if not here.is_junction:
+                        break
+                else:
+                    return []
+                where = here.transform.location
+                exits.append(carla_xy_to_sumo(where.x, where.y, self._offset))
+        except Exception as exc:  # noqa: BLE001 - keep the whole lane
+            logger.debug("CARLA light's movement: %s", exc)
+            return []
+        return exits
 
     def _signals_to_sumo(self) -> None:
         tc = self._traci
         by_tls: dict[str, dict[int, str]] = {}
-        for (tls, index), light in self._signals.items():
-            by_tls.setdefault(tls, {})[index] = traffic_light_state_name(
-                light.get_state()
-            )
+        for (tls, index), lights in self._signals.items():
+            if len(lights) > 1:
+                # The lights whose movement the link is, in the most
+                # restrictive state they show.
+                lights = lights[: self._signal_leads.get((tls, index), len(lights))]
+            names = [traffic_light_state_name(light.get_state()) for light in lights]
+            if len(names) > 1 and (tls, index) not in self._disagreeing:
+                self._say_disagreeing((tls, index), lights, names)
+            by_tls.setdefault(tls, {})[index] = restrictive_state(names)
         now = float(tc.simulation.getTime()) if self._own_programs else 0.0
         for tls, carla in by_tls.items():
             own = ""
@@ -5441,6 +5888,34 @@ class SumoTrafficBackend(TrafficBackend):
                 own,
             )
             tc.trafficlight.setRedYellowGreenState(tls, state)
+
+    def _say_disagreeing(
+        self, link: tuple[str, int], lights: tuple[Any, ...], names: list[str]
+    ) -> None:
+        """Warn, once per *link*, when the *lights* switching it -- none of
+        whose movements is known -- show different states (*names*): the link
+        takes the most restrictive, so one light's movement may be held at
+        its green.  Lights that always agree -- two heads of one signal
+        controller -- say nothing."""
+        shown = {name for name in names if name != "Unknown"}
+        if len(shown) < 2:
+            return
+        self._disagreeing.add(link)
+        ids = []
+        for light in lights:
+            try:
+                ids.append(str(light.get_opendrive_id()))
+            except Exception:  # noqa: BLE001 - a light without one
+                ids.append(f"actor {getattr(light, 'id', '?')}")
+        logger.warning(
+            "SUMO signal link %s/%d is switched by CARLA lights %s, which show "
+            "%s: it takes the most restrictive state; check the map's signals "
+            "of that movement",
+            link[0],
+            link[1],
+            ", ".join(ids),
+            "/".join(names),
+        )
 
     def _match_own_programs(
         self,
@@ -5676,14 +6151,16 @@ class SumoTrafficBackend(TrafficBackend):
 
         tc = self._traci
         states: dict[str, str] = {}
-        # Each light once, with the states of all its links, in order ...
+        # Each light once, with the states of all its links, in the links'
+        # order (not the order the lights were matched in) ...
         links: dict[int, tuple[Any, str]] = {}
-        for (tls, index), light in self._signals.items():
+        for (tls, index), lights in sorted(self._signals.items(), key=lambda i: i[0]):
             if tls not in states:
                 states[tls] = tc.trafficlight.getRedYellowGreenState(tls)
-            shown = links.get(id(light))
-            seen = shown[1] if shown is not None else ""
-            links[id(light)] = (light, seen + states[tls][index])
+            for light in lights:
+                shown = links.get(id(light))
+                seen = shown[1] if shown is not None else ""
+                links[id(light)] = (light, seen + states[tls][index])
         # ... showing what they say together (carla_light_state: the last
         # regular one, a light switched several times having been set once
         # per link) ...
@@ -5694,10 +6171,51 @@ class SumoTrafficBackend(TrafficBackend):
                 wanted[key] = (light, getattr(carla.TrafficLightState, name))
         # ... and only when it shows another: set_state() is an RPC, and the
         # state a light shows is read off the client's snapshot. A light a
-        # scenario switched is still set back to SUMO's state.
-        for light, state in wanted.values():
-            if int(light.get_state()) != int(state):
+        # scenario switched is still set back to SUMO's state -- by design,
+        # but not silently (#3451).
+        overridden: list[Any] = []
+        for key, (light, state) in wanted.items():
+            showing = int(light.get_state())
+            if showing != int(state):
+                if self._switched_elsewhere(key, showing):
+                    overridden.append(light)
                 light.set_state(state)
+            self._light_states[key] = int(state)
+        if overridden:
+            self._warn_overridden(overridden)
+
+    def _switched_elsewhere(self, key: int, shown: int) -> bool:
+        """Whether the light *key* (its id()), showing *shown*, was switched by
+        something else than this backend -- a scenario's action or signal
+        controller -- and is first set back to SUMO's state now: it was held
+        (frozen) when SUMO took it over, or it shows another state than it was
+        last set to.  Asked only of a light about to be set: a held light SUMO
+        showed the same state anyway is named when SUMO first changes it, one
+        SUMO never changes never."""
+        if key in self._overridden_lights:
+            return False
+        last = self._light_states.get(key)
+        switched = key in self._held_lights or (last is not None and shown != last)
+        if switched:
+            self._overridden_lights.add(key)
+        return switched
+
+    def _warn_overridden(self, lights: list[Any]) -> None:
+        """Say that *lights*, switched by the scenario, were set back to SUMO's
+        states: once per light, as each is first set back."""
+        names = sorted((_light_name(light) for light in lights), key=_name_order)
+        shown = ", ".join(names[:10])
+        if len(names) > 10:
+            shown += f", ... ({len(names) - 10} more)"
+        logger.warning(
+            "traffic_light_authority=sumo: %d traffic light(s) switched by the "
+            "scenario (a TrafficSignalAction or signal controller) were set back "
+            "to SUMO's state, as they are every tick: %s.  A scenario that sets "
+            "or judges traffic lights needs traffic_light_authority=carla (the "
+            "default); only lights with no SUMO link keep the scenario's state",
+            len(names),
+            shown,
+        )
 
     def _warm_up(self, world: Any) -> None:
         """Run SUMO alone for a while, holding the run's own vehicles still."""
@@ -5737,6 +6255,22 @@ class SumoTrafficBackend(TrafficBackend):
             self._config.warmup_s,
             len(self._ambient),
         )
+
+
+def _light_name(light: Any) -> str:
+    """A CARLA traffic light as a warning names it: by its OpenDRIVE signal id,
+    else its actor id."""
+    try:
+        return f"OpenDRIVE signal {light.get_opendrive_id()}"
+    except Exception:  # noqa: BLE001 - only a name for the log
+        return f"actor {getattr(light, 'id', '?')}"
+
+
+def _name_order(name: str) -> tuple[str, int, str]:
+    """A :func:`_light_name` sort key: by kind, then by number (signal 9
+    before signal 10), a non-numeric id last."""
+    kind, _, ident = name.rpartition(" ")
+    return (kind, int(ident) if ident.isdigit() else 1 << 62, ident)
 
 
 def _carla_road_height(world: Any, x: float, y: float) -> Optional[float]:

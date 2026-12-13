@@ -905,8 +905,10 @@ class DriverClientConfig:
         Raises:
             ValueError: If *mapping* holds a key this config does not define.
         """
-        from ..utils.config import checked_mapping_list  # noqa: PLC0415
-        from ..utils.config import checked_str_list  # noqa: PLC0415
+        from ..utils.config import (
+            checked_mapping_list,  # noqa: PLC0415
+            checked_str_list,  # noqa: PLC0415
+        )
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
 
         values = _checked(cls, mapping, ignore={"control", "bridge", "lateral"})
@@ -955,6 +957,15 @@ class EgoObservation:
     angular_velocity: npt.NDArray[np.float64]
     linear_acceleration: npt.NDArray[np.float64]
     speed_mps: float
+
+
+@dataclass(frozen=True)
+class PolicyStep:
+    """Decisions requested now and the next policy deadline in simulation time."""
+
+    plan: bool
+    control: bool
+    query_us: int
 
 
 @dataclass

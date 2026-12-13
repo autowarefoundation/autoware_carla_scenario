@@ -23,6 +23,10 @@
 # (see autoware_carla_scenario/docs/docker.md).
 
 set -euo pipefail
+# cd searches an exported CDPATH before the current directory, so a relative
+# --scenario/--out could resolve to a same-named directory elsewhere -- and
+# its framework/ and scenario/ be removed (#3352).
+unset CDPATH
 
 # .github/actions/pack-scenario-image -> repository root.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -247,7 +247,9 @@ def test_a_concrete_scenario_resumed_past_its_end_is_refused(batch: _Batch) -> N
 
 
 @pytest.mark.parametrize(
-    "multirun", ["--multirun", "hydra.mode=MULTIRUN", "++hydra.mode=MULTIRUN"]
+    "multirun",
+    # --multi and -rm are --multirun to Hydra's argparse too (#3278).
+    ["--multirun", "hydra.mode=MULTIRUN", "++hydra.mode=MULTIRUN", "--multi", "-rm"],
 )
 def test_multirun_on_a_glob_expands_the_batch_instead_of_reaching_hydra(
     monkeypatch: pytest.MonkeyPatch, multirun: str
@@ -311,6 +313,26 @@ def test_a_batch_refuses_a_concrete_scenario_with_invalid_controls(
     assert f"{_CONCRETE}: controls.x: expected a key or a mapping" in (
         capsys.readouterr().err
     )
+    assert batch.configs == []
+
+
+# A scenario without a sweep is one case: a batch refuses a
+# `sweep.case_index` past it before anything runs, as it refuses a logical
+# scenario's, rather than run the case anyway (#3438).
+def test_a_batch_refuses_a_case_index_past_a_concrete_scenario(
+    batch: _Batch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    with pytest.raises(SystemExit) as exited:
+        run.run_batch([_CONCRETE], ["++sweep.case_index=1"], expand=True)
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert (
+        f"Error: {_CONCRETE}: sweep.case_index 1 is out of range: the sweep "
+        "expands to 1 case(s)"
+    ) in err
+    assert "Traceback" not in err
     assert batch.configs == []
 
 
@@ -653,3 +675,124 @@ def test_a_batch_raises_a_bad_config_value_with_hydra_full_error(
     )
     with pytest.raises(run.RunConfigError, match="server.world_reset"):
         run.main()
+
+
+# -- #3386: the sweep keys only the lanelet sweeper reads ----------------------
+
+_RESUME_REFUSED = (
+    "which a --multirun batch does not read; a batch resumes with "
+    "--resume-from N, which counts cases across the whole batch"
+)
+
+
+@pytest.mark.parametrize(
+    ("override", "shown"),
+    [
+        ("++sweep.resume_from=3", "3"),
+        # A value the sweeper refuses is refused too, not ignored.
+        ("++sweep.resume_from=abc", "'abc'"),
+        ("++sweep.resume_from=0.0", "0.0"),
+        ("++sweep.resume_from=false", "False"),
+    ],
+)
+@pytest.mark.parametrize("slurm", [False, True])
+def test_a_batch_refuses_a_sweep_resume_from(
+    batch: _Batch,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    override: str,
+    shown: str,
+    slurm: bool,
+) -> None:
+    """A batch ran every case from the first and said nothing (#3386):
+    refused as an invalid sweep is, naming the scenario and the key, before
+    anything is built or submitted."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import settings, submit
+
+    monkeypatch.delenv("HYDRA_FULL_ERROR", raising=False)
+    overrides = ["+sweep.odd_sample.count=3", override]
+    if slurm:
+        monkeypatch.setattr(settings, "require_sbatch", lambda: None)
+        monkeypatch.setattr(
+            submit, "submit_batch", lambda *_, **__: pytest.fail("submitted")
+        )
+        overrides.append("launcher=slurm")
+    with pytest.raises(SystemExit) as exited:
+        run.run_batch([_CONCRETE], overrides, expand=True)
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert f"Error: {_CONCRETE}: sweep.resume_from is {shown}, {_RESUME_REFUSED}" in (
+        err
+    ), err
+    assert "Traceback" not in err
+    assert batch.configs == []
+
+
+@pytest.mark.parametrize(
+    "override", ["++sweep.resume_from=null", "++sweep.resume_from=0"]
+)
+def test_a_batch_takes_a_sweep_resume_from_left_unset(
+    batch: _Batch, capsys: pytest.CaptureFixture[str], override: str
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    with pytest.raises(SystemExit):
+        run.run_batch([_CONCRETE], ["+sweep.odd_sample.count=3", override], expand=True)
+    assert batch.labels == [f"{_CONCRETE}#{k}" for k in (1, 2, 3)]
+    assert "sweep.resume_from" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["900", "120"])
+@pytest.mark.parametrize("slurm", [False, True])
+def test_a_batch_warns_once_that_it_does_not_apply_a_job_timeout(
+    batch: _Batch,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    slurm: bool,
+) -> None:
+    """The lanelet sweeper's hard timeout, which a scenario for Autoware sets
+    (docs/autoware.md): harmless in a batch, which runs every case, saying
+    once that it does not apply it (#3386)."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import settings, submit
+
+    overrides = ["+sweep.odd_sample.count=3", f"++sweep.job_timeout_seconds={value}"]
+    if slurm:
+        submitted: list[object] = []
+
+        def submit_batch(*args: object, **_: object) -> int:
+            submitted.append(args)
+            return 0
+
+        monkeypatch.setattr(settings, "require_sbatch", lambda: None)
+        monkeypatch.setattr(submit, "submit_batch", submit_batch)
+        overrides.append("launcher=slurm")
+    with pytest.raises(SystemExit):
+        run.run_batch([_CONCRETE], overrides, expand=True)
+    err = capsys.readouterr().err
+    warning = (
+        f"Warning: {_CONCRETE}: sweep.job_timeout_seconds is {value}, which a "
+        "--multirun batch does not apply"
+    )
+    assert err.count(warning) == 1, err
+    assert "Error:" not in err, err
+    if slurm:
+        assert submitted
+    else:
+        assert batch.labels == [f"{_CONCRETE}#{k}" for k in (1, 2, 3)]
+
+
+@pytest.mark.parametrize(
+    "override", ["++sweep.job_timeout_seconds=null", "++sweep.job_timeout_seconds=0"]
+)
+def test_a_batch_says_nothing_of_a_job_timeout_left_unset(
+    batch: _Batch, capsys: pytest.CaptureFixture[str], override: str
+) -> None:
+    from autoware_carla_scenario.examples import run
+
+    with pytest.raises(SystemExit):
+        run.run_batch([_CONCRETE], ["+sweep.odd_sample.count=3", override], expand=True)
+    assert batch.labels == [f"{_CONCRETE}#{k}" for k in (1, 2, 3)]
+    assert "job_timeout_seconds" not in capsys.readouterr().err

@@ -11,11 +11,13 @@ import typesafe_carla.carla as carla
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole, _role_name, canonical_role_name
+from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult
 from ..failure import FailureCategory
 from ..impact import (
     MPS_TO_KMH,
     ImpactMeasurement,
+    contact_window_s,
     first_contact,
     measure_impact,
     moving_velocity,
@@ -295,6 +297,7 @@ class CollisionCondition(BaseCondition):
     Raises:
         ValueError: If *min_impulse* is negative or not finite.
         ValueError: If *min_relative_speed_kmh* is negative or not finite.
+        ValueError: If *target_type* names no :class:`CollisionTargetType`.
         ValueError: If both *target* and a *target_type* other than
             :attr:`~CollisionTargetType.ANY` are given.  OpenSCENARIO's
             ``CollisionCondition`` takes an ``EntityRef`` *or* a ``ByType``,
@@ -345,6 +348,8 @@ class CollisionCondition(BaseCondition):
         label: str,
         min_relative_speed_kmh: float = 0.0,
     ) -> None:
+        # A name as text ("PEDESTRIAN") matched no type (#3296).
+        target_type = enum_setting("target_type", CollisionTargetType, target_type)
         if target is not None and target_type is not CollisionTargetType.ANY:
             raise ValueError(
                 "give a collision condition a target entity or a target type, "
@@ -554,8 +559,11 @@ class CollisionCondition(BaseCondition):
 
         From the last tick kept before the event's frame, the boxes swept on
         from it to their first touch -- back as far as the tick's length, as
-        the boxes may meet before the meshes do -- and measured as they are
-        in it when their motion does not bring them together.  Without such a
+        the boxes may meet before the meshes do, and on no further than the
+        event (a tick when its time is not known,
+        :func:`~autoware_carla_scenario.impact.contact_window_s`) -- and
+        measured as they are in it when their motion does not bring them
+        together by then.  Without such a
         tick, or with the other actor not in it, from the actors as they are
         now (:meth:`_read_speeds`, :meth:`_locate`).
         """
@@ -585,9 +593,12 @@ class CollisionCondition(BaseCondition):
                 body = kept.ego
                 neighbour = kept.others[key]
                 earliest = 0.0
+                span: Optional[float] = None
                 if event.time_s is not None:
                     reported: float = event.time_s
-                    earliest = -max(reported - kept.time_s, 0.0)
+                    gap: float = reported - kept.time_s
+                    span = gap
+                    earliest = -max(gap, 0.0)
                 found = first_contact(
                     body.box,
                     body.yaw_deg,
@@ -595,6 +606,7 @@ class CollisionCondition(BaseCondition):
                     neighbour.box,
                     neighbour.velocity,
                     earliest_s=earliest,
+                    latest_s=contact_window_s(span),
                 )
                 if found is None:
                     found = measure_impact(

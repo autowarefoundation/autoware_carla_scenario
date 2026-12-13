@@ -448,11 +448,44 @@ def test_a_route_of_lanelets_runs_along_them_timed_by_its_speed(
         # int() would read these as 242 and 1 (#3186).
         {"lanelet_ids": (242.7,)},
         {"lanelet_ids": (True,)},
+        # Refused now, not after the run by ReferenceRoute (#3285).
+        {"points": ((5.0, 5.0), (5.0, 5.0))},
+        {"points": ((5.0, 5.0), (5.0, 5.0), (5.0, 5.0))},
+        # Not True as 1, nor a string compared with a float (#3285).
+        {"lanelet_ids": (1,), "speed_kmh": True},
+        {"lanelet_ids": (1,), "start_s": True},
+        {"lanelet_ids": (1,), "lateral_offset_m": True},
+        {"lanelet_ids": (1,), "speed_kmh": "30"},
+        {"lanelet_ids": ("242.5",)},
+        {"lanelet_ids": ("x",)},
+        {"lanelet_ids": (1,), "speed_kmh": 10**400},
     ],
 )
 def test_a_map_route_that_is_no_route_is_refused(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="MapRoute"):
         MapRoute(**kwargs)
+
+
+def test_a_lanelet_id_string_is_read_as_the_whole_number_it_spells() -> None:
+    # "242.0" as the docstring says, not int()'s own error (#3285).
+    spelled = ("242.0", " 7 ", "+3")
+    assert MapRoute(lanelet_ids=spelled).lanelet_ids == (242, 7, 3)  # type: ignore[arg-type]
+
+
+def test_a_cards_numbers_are_read_as_a_field_spells_them() -> None:
+    fields: dict[str, Any] = {
+        "speed_kmh": "30",
+        "start_s": "",
+        "lateral_offset_m": None,
+    }
+    route = authored_reference_route("lanelets", lanelet_ids=[1], **fields)
+    assert route is not None
+    assert (route.speed_kmh, route.start_s, route.lateral_offset_m) == (30.0, 0.0, 0.0)
+    # float(True) was 1 (#3285).
+    with pytest.raises(ValueError, match="reference route: speed_kmh must be a number"):
+        authored_reference_route("lanelets", lanelet_ids=[1], speed_kmh=True)
+    with pytest.raises(ValueError, match="zero length"):
+        authored_reference_route("vertices", "81234.5, 50123.0\n81234.5, 50123.0")
 
 
 def test_a_condition_takes_a_map_route_and_its_timing() -> None:
@@ -567,6 +600,15 @@ def test_the_validator_accepts_a_route_metric_with_its_route() -> None:
             {"metric": PROGRESS, "route_source": "vertices", "route_vertices": "0, 0"},
             "route_vertices",
             "at least two",
+        ),
+        (
+            {
+                "metric": PROGRESS,
+                "route_source": "vertices",
+                "route_vertices": "3, 4\n3, 4",
+            },
+            "route_vertices",
+            "two points apart",
         ),
         (
             {"metric": PROGRESS, "route_source": "lanelets"},

@@ -63,7 +63,11 @@ from autoware_carla_scenario.route import (
     parse_route_search,
     scenario_route,
 )
-from autoware_carla_scenario.route.model import JunctionSegmentSpec, LaneSegmentSpec
+from autoware_carla_scenario.route.model import (
+    JunctionSegmentSpec,
+    LaneSegmentSpec,
+    RouteSegmentMatch,
+)
 from autoware_carla_scenario.route.search import find_route_matches
 
 from . import _route_maps as rm
@@ -756,6 +760,72 @@ class TestTheRunPicksItsRoute:
         assert [t.label for t in turns] == ["route_turn_0"]
         assert isinstance(turns[0]._condition, RouteProgressCondition)
 
+    @pytest.mark.parametrize(
+        ("spawn_s", "turns"),
+        [
+            (5.0, ["route_turn_0"]),
+            # In the junction (it spans route s 60 to 78.5): the
+            # TrafficManager is on its way through it already.
+            (62.0, []),
+            # At its entry, as good as in it.
+            (60.0, []),
+            # Past it.
+            (90.0, []),
+        ],
+    )
+    def test_without_a_goal_no_turn_is_armed_behind_the_spawn(
+        self, loaded: None, spawn_s: float, turns: list[str]
+    ) -> None:
+        """A turn is taken at the next junction: one behind the spawn would be
+        taken at the junction after it (#3454)."""
+        raw = _raw()
+        raw["route"]["ego_goal"] = False
+        raw["route"]["ego_spawn_s"] = spawn_s
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        found = [a for a in scenario._pre_tick_actions if isinstance(a, TurnAction)]
+        assert [t.label for t in found] == turns
+
+    @pytest.mark.parametrize(
+        ("spawn", "turns"),
+        [
+            (Lanelet2Pose(rm.W_IN1, 45.0), ["route_turn_0"]),
+            (Lanelet2Pose(rm.J[("W", "N")], 2.0), []),
+            (Lanelet2Pose(rm.N_OUT, 3.0), []),
+            # Not on the map: armed from the route's start, as before.
+            (Lanelet2Pose(0, 0.0), ["route_turn_0"]),
+        ],
+    )
+    def test_expanded_without_a_goal_the_spawn_pose_says_where_it_starts(
+        self,
+        loaded: None,
+        road: tuple[Any, Any],
+        spawn: Lanelet2Pose,
+        turns: list[str],
+    ) -> None:
+        """The spawn an expansion wrote is a lanelet pose: its route s is
+        measured on the route (#3454)."""
+        raw = _raw()
+        raw["route"]["ego_goal"] = False
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        (match,) = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=spawn,
+            config=DeclarativeScenarioConfig(route=match.to_config()),
+            document=document,
+        )
+        scenario._prepare_route()
+        found = [a for a in scenario._pre_tick_actions if isinstance(a, TurnAction)]
+        assert [t.label for t in found] == turns
+
     def test_expanded_it_takes_the_match_it_was_given(
         self, loaded: None, road: tuple[Any, Any]
     ) -> None:
@@ -871,6 +941,137 @@ class TestTheRunPicksItsRoute:
             entity.setdefault("spawn", {})["lanelet_id"] = rm.W_IN1
         _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
         assert scenario_route() is None
+
+
+class _Located:
+    """An actor standing at a CARLA point."""
+
+    def get_transform(self) -> Any:
+        return carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+
+
+def _two_junctions() -> RouteMatch:
+    """A route turning left at route s 50-70 and right at 110-130."""
+    return RouteMatch(
+        (1, 2, 3, 4, 5),
+        0.0,
+        10.0,
+        (
+            RouteSegmentMatch("lane", 0.0, 50.0, (1,)),
+            RouteSegmentMatch("junction", 50.0, 70.0, (2,), "left"),
+            RouteSegmentMatch("lane", 70.0, 110.0, (3,)),
+            RouteSegmentMatch("junction", 110.0, 130.0, (4,), "right"),
+            RouteSegmentMatch("lane", 130.0, 160.0, (5,)),
+        ),
+    )
+
+
+def test_the_route_s_of_a_lanelet_pose(road: tuple[Any, Any]) -> None:
+    """On the route, the inverse of locate(); beside it, where it is abreast of."""
+    from autoware_carla_scenario.route.frame import RouteFrame
+
+    document = _document()
+    assert document.route is not None
+    (match,) = find_route_matches(
+        parse_route_search(document.route.to_sweep_dict()), *road
+    )
+    frame = RouteFrame(match, *road)
+    for s in (0.0, 5.0, 61.0, 100.0):
+        assert frame.route_s_of(*frame.locate(s)) == pytest.approx(s)
+    # Before the route's start, clamped to it.
+    assert frame.route_s_of(rm.W_IN1, 0.0) == 0.0
+    # The straight way through the junction, 2 m in: abreast of the left turn.
+    assert frame.route_s_of(rm.J[("W", "E")], 2.0) == pytest.approx(62.0, abs=0.5)
+    with pytest.raises(ValueError, match="no lanelet 0"):
+        frame.route_s_of(0, 0.0)
+
+
+class TestRouteTurnsAheadOfTheSpawn:
+    """An ego with no goal is turned at the route's junctions ahead of its
+    spawn only, each turn armed once it is past the junction before (#3454)."""
+
+    @pytest.fixture
+    def progress(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+        """The ego's route s, as ``progress[0]``, for the turns' conditions."""
+        from autoware_carla_scenario.conditions import route_progress
+        from autoware_carla_scenario.route import active
+
+        at = [0.0]
+        match = _two_junctions()
+        monkeypatch.setattr(active, "scenario_route", lambda: match)
+        monkeypatch.setattr(active, "scenario_anchor_s", lambda anchor: 0.0)
+        monkeypatch.setattr(
+            route_progress, "find_actor_by_role_name", lambda *_: _Located()
+        )
+        monkeypatch.setattr(
+            route_progress,
+            "route_s_of_carla_point",
+            lambda *_args, **_kw: (at[0], 0.0),
+        )
+        monkeypatch.setattr(route_progress, "route_below", lambda *_: 0.0)
+        return at
+
+    @staticmethod
+    def _turns(spawn_s: float) -> list[TurnAction]:
+        registered: list[Any] = []
+        stub = SimpleNamespace(
+            ego_requires_goal=False,
+            goal_pose=None,
+            waypoint_poses=[],
+            register_pre_tick=registered.append,
+        )
+        DeclarativeScenario._send_ego_along(
+            stub,  # type: ignore[arg-type]
+            _two_junctions(),
+            spawn_s,
+        )
+        return [a for a in registered if isinstance(a, TurnAction)]
+
+    @staticmethod
+    def _armed(turns: list[TurnAction], s: float, at: list[float]) -> list[str]:
+        """The directions of the turns whose condition holds at route s *s*."""
+        at[0] = s
+        world: Any = None
+        return [
+            t._direction.value
+            for t in turns
+            if t._condition is not None and t._condition.check(world, 0.0) is not None
+        ]
+
+    def test_spawned_before_every_junction_both_are_turned(
+        self, progress: list[float]
+    ) -> None:
+        turns = self._turns(0.0)
+        assert [t.label for t in turns] == ["route_turn_0", "route_turn_1"]
+        # Junction 0 is within the lookahead from the start, junction 1 from
+        # junction 0's exit.
+        assert self._armed(turns, 0.0, progress) == ["left"]
+        assert self._armed(turns, 69.0, progress) == ["left"]
+        assert self._armed(turns, 70.0, progress) == ["left", "right"]
+
+    def test_spawned_past_junction_0_only_junction_1_is_turned(
+        self, progress: list[float]
+    ) -> None:
+        turns = self._turns(80.0)
+        assert [t.label for t in turns] == ["route_turn_1"]
+        # The first tick turns it right, at junction 1, and only that: no
+        # second turn fights it for the lateral control.
+        assert self._armed(turns, 80.0, progress) == ["right"]
+
+    def test_spawned_in_junction_0_only_junction_1_is_turned(
+        self, progress: list[float]
+    ) -> None:
+        turns = self._turns(60.0)
+        assert [t.label for t in turns] == ["route_turn_1"]
+        # Armed once out of junction 0: the turn means the junction after
+        # the one the ego is in, and is not asked before it is out.
+        assert self._armed(turns, 60.0, progress) == []
+        assert self._armed(turns, 70.0, progress) == ["right"]
+
+    def test_spawned_past_every_junction_none_is_turned(
+        self, progress: list[float]
+    ) -> None:
+        assert self._turns(140.0) == []
 
 
 # ---------------------------------------------------------------------------

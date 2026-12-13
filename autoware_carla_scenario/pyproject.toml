@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "31.7.13"
+version = "31.10.56"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -33,11 +33,20 @@ dependencies = [
     # CPython package, prebuilt in the wheel; docs/installation.md), whose
     # Codon-generated API the static check stubs for ty (typecheck/). It ships
     # for Linux x86_64 and aarch64 (aarch64 from typesafe-carla 0.4.0 on).
-    # Pinned to one release: the `mini-carla` extra's simulator is released
-    # with typesafe-carla under the same version and tested against that
-    # client alone, so the two pins move together (test_mini_carla.py checks
-    # they agree, and the run refuses a mismatch: server.py).
-    "typesafe-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    # Pinned to one release: mini-carla, below, is released with
+    # typesafe-carla under the same version and tested against that client
+    # alone, so the two pins move together (test_mini_carla.py checks they
+    # agree, and the run refuses a mismatch: server.py).
+    "typesafe-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    # mini-carla (hakuturu583/typesafe_carla's simulator/): a CARLA-compatible
+    # traffic simulator without rendering, selected with
+    # `server.backend=mini_carla` (docs/mini_carla.md). It speaks LibCarla
+    # ue58-dev's RPC. A core dependency rather than only an extra: rosdep's
+    # `python3-autoware-carla-scenario-pip` key installs the plain
+    # distribution, no extras, and a 1-2 MB wheel with no dependencies of its
+    # own is cheap enough that `server.backend=mini_carla` should work out of
+    # the box. Same version and platforms as typesafe-carla, above.
+    "mini-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     # maps/road_network_cache.py imports lxml at module level: it pickles
     # pyxodr's roads with each lxml element they hold stored by position.
@@ -121,7 +130,7 @@ dependencies = [
     # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
     # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
     # releases read the devkit's older contract, which misreads them.
-    "carla-driver-interface>=2.6.0,<3",
+    "carla-driver-interface>=2.7.0,<3",
     "grpcio>=1.60",
     # The vendored modules are protobuf 4.25 gencode, which every runtime from
     # 4.25 through 7.x loads. The 4.x runtime itself cannot load on Python 3.14,
@@ -147,7 +156,7 @@ Issues = "https://github.com/autowarefoundation/autoware_carla_scenario/issues"
 Changelog = "https://github.com/autowarefoundation/autoware_carla_scenario/releases"
 
 [project.optional-dependencies]
-# The SUMO traffic backend (`traffic.backend=sumo`): SUMO itself (the
+# The SUMO traffic backend (`traffic=sumo`): SUMO itself (the
 # simulator, netconvert and randomTrips), driven in-process through libsumo,
 # and roadgen (hakuturu583/hdmap_generator), which converts the OpenDRIVE the
 # CARLA world runs into the network netconvert builds -- with bicycles on the
@@ -200,9 +209,15 @@ rerun-lidar = [
 # A T4 dataset of each run (`t4.enabled=true`, docs/t4_dataset.md): the
 # writer (hakuturu583/autoware_carla_scenario_t4, a Rust core in one abi3
 # wheel), which the runner hands the ego's poses, the boxes of the road
-# users and the sweeps and frames of the driver policy's sensors.
+# users and the sweeps and frames of the driver policy's sensors; and the
+# MCAP writer and the CDR encoders of its ROS 2 bag (`t4.mcap=true`), pure
+# Python. mcap-ros2-support is capped below its next minor: the bag uses its
+# encoders (`mcap_ros2._dynamic.serialize_dynamic`) without its Writer, so as
+# to give each channel its QoS profile as rosbag2 does.
 t4 = [
     "autoware-carla-scenario-t4>=0.1,<0.2",
+    "mcap>=1.2,<2",
+    "mcap-ros2-support>=0.5,<0.8",
 ]
 # A HILS bridge (`scenario-hils`, docs/hils.md): a separate process, on the
 # HILS PC, that follows the run's ego through typesafe_carla (its sensors
@@ -248,13 +263,11 @@ viewer = [
     "autoware-carla-scenario-rerun[viewer]>=0.3,<0.4",
 ]
 
-# mini-carla (hakuturu583/typesafe_carla's simulator/): a CARLA-compatible
-# traffic simulator without rendering, selected with `server.backend=mini_carla`
-# (docs/mini_carla.md). It speaks LibCarla ue58-dev's RPC, and is released with
-# typesafe-carla under the same version and tested against that client only:
-# the pin is typesafe-carla's own, above, and moves with it.
+# Kept for `autoware-carla-scenario[mini-carla]`, which installations and
+# docs written before mini-carla became a core dependency (above) request: it
+# repeats the core requirement, so it adds nothing and still resolves.
 mini-carla = [
-    "mini-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [build-system]

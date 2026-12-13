@@ -42,7 +42,8 @@ input and step names also take a whole number (RTCM's ``1005``).
 :func:`load_config` further refuses, anywhere in the file, the unquoted YAML
 1.1 forms that do not mean what they look like (octal ``0102``, sexagesimal
 ``1:30``, ``yes``/``no``/``on``/``off``), so ``Gear: Off`` in a field value is
-refused too instead of becoming ``False``.
+refused too instead of becoming ``False``, and a key a mapping gives twice,
+which YAML would read as the last of the two (#3343).
 
 What needs no YAML and no value of any shape -- :class:`SensorSpec`, the
 checks of a LiDAR's attributes and of a field's signal name, :data:`CLOCKS`,
@@ -89,6 +90,7 @@ from .signals import SIGNALS as SIGNALS  # noqa: F401 - re-exported
 from .yaml11 import YAML_BOOL as _YAML_BOOL  # noqa: F401 - re-exported
 from .yaml11 import YAML_FLOAT as _YAML_FLOAT  # noqa: F401 - re-exported
 from .yaml11 import YAML_INT as _YAML_INT  # noqa: F401 - re-exported
+from .yaml11 import YAML_STR as _YAML_STR
 from .yaml11 import yaml11_reading as _yaml11_reading
 
 logger = logging.getLogger(__name__)
@@ -445,14 +447,14 @@ def _repr_fits(value: Any, limit: int = _SHOWN_LIMIT) -> bool:
     return True
 
 
-def _shown(value: Any) -> str:
+def _shown(value: Any, limit: int = _SHOWN_LIMIT) -> str:
     """``repr(value)`` for an error message, or, for an integer too long for
     ``repr()`` (:func:`_huge`) or a value holding one, a description of it;
     or for a value nested too deep for ``repr()`` (YAML aliases nest a list
     without nesting the document, #2970), or whose ``repr()`` would be longer
-    than an error message shows (:data:`_SHOWN_LIMIT`, #2973)."""
+    than an error message shows (*limit*, :data:`_SHOWN_LIMIT`, #2973)."""
     try:
-        if not _repr_fits(value):
+        if not _repr_fits(value, limit):
             return f"a {type(value).__name__} too large to show"
         return repr(value)
     except ValueError:
@@ -492,6 +494,50 @@ def _key_text(key: Any, where: str) -> str:
     return str(key)
 
 
+#: The longest a key or its text is shown in :func:`_named`'s message, which
+#: shows them four times and stays within :data:`_SHOWN_LIMIT`.
+_KEY_SHOWN_LIMIT = _SHOWN_LIMIT // 8
+
+
+def _yaml_key(key: Any) -> str:
+    """*key* as YAML writes it, for an error message: ``null``, ``true``,
+    ``.inf``, ``1`` or ``'1'``; one too long to show, a description of it
+    (:data:`_KEY_SHOWN_LIMIT`)."""
+    if key is None:
+        return "null"
+    if isinstance(key, bool):
+        return "true" if key else "false"
+    if isinstance(key, float) and not math.isfinite(key):
+        if math.isnan(key):
+            return ".nan"
+        return ".inf" if key > 0 else "-.inf"
+    return _shown(key, _KEY_SHOWN_LIMIT)
+
+
+def _named(section: Mapping[Any, Any], where: str) -> List[Tuple[Any, str, Any]]:
+    """*section*'s pairs as ``(key, name, value)``, each *name* its key's text
+    (:func:`_key_text`), refusing two keys that become one text (#3347).
+
+    YAML reads ``1`` and ``"1"`` as two keys, so the repeated-key check does
+    not see them; turned into text they are one, and the second value
+    replaced the first without a word.
+    """
+    pairs: List[Tuple[Any, str, Any]] = []
+    firsts: Dict[str, Any] = {}
+    for key, value in section.items():
+        name = _key_text(key, where)
+        if name in firsts:
+            text = _shown(name, _KEY_SHOWN_LIMIT)
+            place = f"{where}.{name}" if len(name) <= _KEY_SHOWN_LIMIT else where
+            raise HilsConfigError(
+                f"{place}: the keys {_yaml_key(firsts[name])} and {_yaml_key(key)} "
+                f"are both the text {text}; give it once"
+            )
+        firsts[name] = key
+        pairs.append((key, name, value))
+    return pairs
+
+
 def _keys(section: Mapping[Any, Any], where: str) -> Dict[str, Any]:
     """*section* with its keys checked to be strings (:func:`_text`)."""
     for key in section:
@@ -525,6 +571,23 @@ def _seconds(value: Any, where: str, *, zero: bool = False) -> float:
     if seconds < 0.0 or (seconds == 0.0 and not zero):
         raise HilsConfigError(
             f"{where}: must {'not be negative' if zero else 'be positive'}, "
+            f"got {_shown(value)}"
+        )
+    return seconds
+
+
+#: The longest timeout a CARLA client takes (typesafe_carla's
+#: ``Client.set_timeout`` raises a RuntimeError past it, which the bridge
+#: read as "no CARLA yet" and retried forever, #3264).
+_CLIENT_TIMEOUT_MAX_S = 1e9
+
+
+def _client_timeout(value: Any, where: str) -> float:
+    """``carla.timeout``: a duration of at most :data:`_CLIENT_TIMEOUT_MAX_S`."""
+    seconds = _seconds(value, where)
+    if seconds > _CLIENT_TIMEOUT_MAX_S:
+        raise HilsConfigError(
+            f"{where}: must be at most 1e9 seconds (the CARLA client's limit), "
             f"got {_shown(value)}"
         )
     return seconds
@@ -648,8 +711,7 @@ def _attributes(value: Any, where: str) -> Dict[str, str]:
     mapping) is refused rather than turned into its Python text (``"None"``).
     """
     attributes: Dict[str, str] = {}
-    for key, item in _mapping(value, where).items():
-        name = _key_text(key, where)
+    for _, name, item in _named(_mapping(value, where), where):
         if isinstance(item, bool):
             attributes[name] = str(item).lower()
         elif isinstance(item, int):
@@ -886,10 +948,10 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(f"{where}.url: a device has a url, got {_shown(url)}")
     codec = _codec(_get(section, "codec", "raw"), base, f"{where}.codec")
     options = {
-        _key_text(k, f"{where}.options"): _relative_file(v, base)
-        if k == "profiles" and isinstance(v, str)
-        else v
-        for k, v in _mapping(section.get("options"), f"{where}.options").items()
+        name: _relative_file(v, base) if k == "profiles" and isinstance(v, str) else v
+        for k, name, v in _named(
+            _mapping(section.get("options"), f"{where}.options"), f"{where}.options"
+        )
     }
     # Only a missing key or null has no messages: false, 0 or "" is not a
     # list (#2134).
@@ -1075,12 +1137,43 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
         lifecycle=_lifecycle(root.get("lifecycle"), devices),
         host=host,
         port=_port(_get(carla, "port", 2000), "carla.port"),
-        timeout=_seconds(_get(carla, "timeout", 10.0), "carla.timeout"),
+        timeout=_client_timeout(_get(carla, "timeout", 10.0), "carla.timeout"),
         role_name=role_name,
         ego_wait=_seconds(_get(ego, "wait", 120.0), "ego.wait", zero=True),
         canvas=canvas,
         clock=clock,
     )
+
+
+def _loader() -> Any:
+    """PyYAML's safe loader, marking each scalar node with whether the file
+    gave it a tag (``tagged``): the node alone does not say (#3263).
+
+    It also records where each mapping key was written (``key_marks``, by the
+    mapping node's id, in the order of its pairs): a key given as an alias
+    (``*k``) is its anchor's node, whose mark is the anchor's (#3343).
+    """
+    import yaml  # noqa: PLC0415
+
+    class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+        key_marks: Dict[int, List[Any]]
+
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            mark = self.peek_event().start_mark
+            node = super().compose_node(parent, index)
+            if index is None and isinstance(parent, yaml.MappingNode):
+                self.__dict__.setdefault("key_marks", {}).setdefault(
+                    id(parent), []
+                ).append(mark)
+            return node
+
+        def compose_scalar_node(self, anchor: Any) -> Any:
+            tag = self.peek_event().tag
+            node = super().compose_scalar_node(anchor)
+            setattr(node, "tagged", tag is not None)  # noqa: B010 - not a declared field
+            return node
+
+    return _Loader
 
 
 def load_config(path: Union[str, Path]) -> HilsConfig:
@@ -1102,10 +1195,11 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         raise HilsConfigError(f"{path}: not UTF-8 text ({exc})") from exc
     except OSError as exc:
         raise HilsConfigError(f"{path}: cannot be read ({exc})") from exc
-    loader = yaml.SafeLoader(text)
+    loader = _loader()(text)
     try:
         node = loader.get_single_node()
         if node is not None:
+            _refuse_repeated_keys(node, path, loader)
             _refuse_yaml11_scalars(node, path)
         document = None if node is None else loader.construct_document(node)
     except HilsConfigError:
@@ -1117,12 +1211,83 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
         # turns from text (sys.get_int_max_str_digits()).
         raise HilsConfigError(f"{path}: {exc}") from exc
     except RecursionError as exc:
-        # PyYAML's composer and _refuse_yaml11_scalars() recurse once a
-        # level (#2970).
+        # PyYAML's composer, _refuse_repeated_keys() and
+        # _refuse_yaml11_scalars() recurse once a level (#2970).
         raise HilsConfigError(f"{path}: nested too deep to read") from exc
     finally:
         loader.dispose()
     return parse_config(document, path.resolve().parent)
+
+
+#: The tag of a ``<<`` merge key: no key of the mapping it sits in, so not one
+#: a repeat is looked for among (as in :mod:`..authoring.persistence`).
+_YAML_MERGE = "tag:yaml.org,2002:merge"
+
+
+def _refuse_repeated_keys(node: Any, file: Path, loader: Any) -> None:
+    """Refuse a mapping under *node* that gives a key twice, naming the key,
+    its place in the configuration, the file and both lines (#3343).
+
+    PyYAML keeps the last of two repeated keys without a word: a second
+    ``port:`` replaced the first, and a device block copied under the same
+    name dropped the first device and its streams.  Each mapping's own keys
+    are compared before its ``<<`` merges are applied, after which a merged
+    key and the one overriding it legitimately sit side by side -- as
+    :class:`~..authoring.persistence.DocumentLoader` does (#2771).  Keys are
+    compared as YAML reads them (*loader* constructs them), so ``1`` and
+    ``0x1`` are one key, and so are an anchored key and its alias (``*k``),
+    which is the very same node: where each was written is *loader*'s
+    ``key_marks``.
+    """
+    import yaml  # noqa: PLC0415
+
+    seen: set[int] = set()
+    key_marks: Dict[int, List[Any]] = getattr(loader, "key_marks", {})
+
+    def at(mark: Any) -> str:
+        return f"{mark.line + 1}:{mark.column + 1}"
+
+    def check(mapping: Any, where: str) -> None:
+        marks = key_marks.get(id(mapping), [])
+        keys: Dict[Any, Tuple[Any, Any]] = {}
+        for index, (key_node, _) in enumerate(mapping.value):
+            if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == _YAML_MERGE:
+                continue
+            mark = marks[index] if index < len(marks) else key_node.start_mark
+            key = loader.construct_object(key_node)
+            try:
+                repeated = key in keys
+            except TypeError:  # unhashable; the constructor says so
+                continue
+            if not repeated:
+                keys[key] = (key_node, mark)
+                continue
+            first, first_mark = keys[key]
+            text = key_node.value
+            place = f"{where}.{text}" if where else text
+            same = "" if first.value == text else f" (the same as {first.value!r})"
+            raise HilsConfigError(
+                f"{file}:{at(mark)}: {place}: the key {text!r}{same} is given "
+                f"twice, at {at(first_mark)} and at {at(mark)}; give it once"
+            )
+
+    def walk(item: Any, where: str) -> None:
+        if id(item) in seen:  # an alias
+            return
+        seen.add(id(item))
+        if isinstance(item, yaml.SequenceNode):
+            for index, child in enumerate(item.value):
+                walk(child, f"{where}[{index}]")
+        elif isinstance(item, yaml.MappingNode):
+            check(item, where)
+            for key, child in item.value:
+                if isinstance(key, yaml.ScalarNode):
+                    walk(child, f"{where}.{key.value}" if where else key.value)
+                else:
+                    walk(key, where)
+                    walk(child, where)
+
+    walk(node, "")
 
 
 def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
@@ -1141,6 +1306,8 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
     def check(scalar: Any, where: str) -> None:
         if scalar.style is not None:  # quoted, a block scalar, or flow text
             return
+        if scalar.tag == _YAML_STR and _tagged(scalar):
+            return  # `!!str 1e-3`: text, as written (#3263)
         reading = _yaml11_reading(scalar.tag, scalar.value)
         if reading is not None:
             mark = scalar.start_mark
@@ -1169,3 +1336,10 @@ def _refuse_yaml11_scalars(node: Any, file: Path) -> None:
                     walk(child, where)
 
     walk(node, "")
+
+
+def _tagged(scalar: Any) -> bool:
+    """Whether the plain *scalar* was given its tag in the file (``!!str``,
+    ``!``), rather than resolved from its text: what :func:`_loader`'s
+    loader saw."""
+    return bool(getattr(scalar, "tagged", False))

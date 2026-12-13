@@ -25,6 +25,13 @@ from autoware_carla_scenario import (
     VehicleEntityConfig,
     WalkStraightAction,
 )
+from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions.base import (
+    control_holder,
+    reset_control_slots,
+)
+from autoware_carla_scenario.conditions.base import BaseCondition
+from autoware_carla_scenario.control_domain import ControlDomain
 from autoware_carla_scenario.entity.registry import (
     clear_entities,
     find_entity_by_role_name,
@@ -35,6 +42,7 @@ from autoware_carla_scenario.entity.registry import (
     register_vehicle_entity,
     unregister_entity,
 )
+from autoware_carla_scenario.traffic.driven import BackendDriven
 
 
 @pytest.fixture(autouse=True)
@@ -304,3 +312,180 @@ def test_an_npc_can_still_be_spawned() -> None:
 
 def test_an_npc_can_still_be_despawned() -> None:
     assert DespawnAction("npc1").entity_name == "npc1"
+
+
+# ---------------------------------------------------------------------------
+# A despawned entity's control is given back (#3317)
+# ---------------------------------------------------------------------------
+
+
+class _DespawnActor:
+    id = 7
+
+    def get_velocity(self) -> carla.Vector3D:
+        return carla.Vector3D(10.0, 0.0, 0.0)
+
+
+class _Despawnable(BackendDriven):
+    """A vehicle the actions command and a despawn takes out."""
+
+    def __init__(self) -> None:
+        self.actor: _DespawnActor | None = _DespawnActor()
+        self.speeds: list[float] = []
+        self.turns = 0
+
+    def change_lane(self, world: object, *args: object, **kwargs: object) -> None:
+        pass
+
+    def lane_change_finished(self, world: object) -> bool:
+        return False
+
+    def cancel_lane_change(self, world: object) -> None:
+        pass
+
+    def turn_at_junction(self, world: object, *args: object, **kwargs: object) -> None:
+        self.turns += 1
+
+    def set_desired_speed(self, world: object, kmh: float) -> None:
+        self.speeds.append(kmh)
+
+    def release_from_traffic(self, world: object) -> None:
+        pass
+
+    def destroy(self) -> None:
+        self.actor = None
+
+
+class _NoWorld:
+    id = 1
+
+    def get_actors(self) -> list[object]:
+        return []
+
+
+class _Never(BaseCondition):
+    def check(self, world: object, elapsed: float) -> None:  # type: ignore[override]
+        return None
+
+
+class _HoldsTwo(BaseAction):
+    """A run holding the lateral domain of two entities until it is stopped."""
+
+    def __init__(self) -> None:
+        super().__init__(label="two", until=_Never("never"))
+        self.stopped = 0
+
+    def _control_claims(self) -> list[tuple[str, ControlDomain]]:
+        return [("npc", ControlDomain.LATERAL), ("npc2", ControlDomain.LATERAL)]
+
+    def execute(self, world: carla.World) -> None:
+        pass
+
+    def _stopped(self, world: carla.World) -> None:
+        self.stopped += 1
+
+
+@pytest.fixture
+def _despawn_slots(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    import autoware_carla_scenario.actions.set_speed as set_speed
+    import autoware_carla_scenario.actions.spawn as spawn
+
+    monkeypatch.setattr(spawn, "forget_brought_in", lambda world, name: None)
+    monkeypatch.setattr(set_speed, "tick_seconds", lambda world: 0.05)
+    reset_control_slots()
+    yield
+    reset_control_slots()
+
+
+@pytest.mark.usefixtures("_despawn_slots")
+def test_a_despawn_ends_the_lane_change_on_its_entity_and_frees_it() -> None:
+    """The lane change never settles on a vehicle gone: the despawn stops it,
+    as an override would, and a turn on the entity spawned again under its
+    name takes the lateral domain unopposed (#3317)."""
+    world = _NoWorld()
+    register_entity("npc", _Despawnable())
+    lane_change = LaneChangeAction("npc", LaneChangeDirection.LEFT)
+    lane_change.tick(world, 0.0)  # type: ignore[arg-type]
+    lane_change.tick(world, 0.05)  # type: ignore[arg-type]
+    assert lane_change.state is ActionState.RUNNING
+
+    DespawnAction("npc").tick(world, 0.1)  # type: ignore[arg-type]
+    for tick in range(3, 10):
+        lane_change.tick(world, 0.05 * tick)  # type: ignore[arg-type]
+
+    assert lane_change.state is ActionState.COMPLETE
+    assert control_holder("npc", ControlDomain.LATERAL, 0.5) is None
+    again = _Despawnable()
+    register_entity("npc", again)
+    TurnAction("npc", TurnDirection.LEFT).tick(world, 0.5)  # type: ignore[arg-type]
+    assert again.turns == 1
+
+
+@pytest.mark.usefixtures("_despawn_slots")
+def test_a_despawn_ends_a_speed_ramp_which_leaves_the_respawned_entity_alone() -> None:
+    """A rate-limited speed change reissues every tick: stopped with its
+    vehicle gone, it never commands the one spawned again under its name
+    (#3317)."""
+    world = _NoWorld()
+    register_entity("npc", _Despawnable())
+    ramp = SetSpeedAction("npc", target_speed_kmh=0.0, rate_kmh_s=5.0)
+    ramp.tick(world, 0.0)  # type: ignore[arg-type]
+    ramp.tick(world, 0.05)  # type: ignore[arg-type]
+    assert ramp.state is ActionState.RUNNING
+
+    DespawnAction("npc").tick(world, 0.1)  # type: ignore[arg-type]
+    assert ramp.state is ActionState.COMPLETE
+    assert control_holder("npc", ControlDomain.LONGITUDINAL, 0.1) is None
+
+    again = _Despawnable()
+    register_entity("npc", again)
+    ramp.tick(world, 0.15)  # type: ignore[arg-type]
+    assert again.speeds == []
+    SetSpeedAction("npc", target_speed_kmh=30.0).tick(world, 0.2)  # type: ignore[arg-type]
+    assert again.speeds == [30.0]
+
+
+@pytest.mark.usefixtures("_despawn_slots")
+def test_a_run_holding_two_entities_is_stopped_and_frees_both() -> None:
+    """As an override does: the run holding the despawned entity is stopped,
+    its hook run, and gives back what it held of the other entity too
+    (#3317)."""
+    world = _NoWorld()
+    register_entity("npc", _Despawnable())
+    two = _HoldsTwo()
+    two.tick(world, 0.0)  # type: ignore[arg-type]
+    assert control_holder("npc2", ControlDomain.LATERAL, 0.05) is not None
+
+    DespawnAction("npc").tick(world, 0.1)  # type: ignore[arg-type]
+
+    assert two.state is ActionState.COMPLETE
+    assert two.stopped == 1
+    assert control_holder("npc", ControlDomain.LATERAL, 0.1) is None
+    assert control_holder("npc2", ControlDomain.LATERAL, 0.1) is None
+
+
+@pytest.mark.usefixtures("_despawn_slots")
+def test_a_despawn_leaves_a_run_that_held_its_entity_for_a_tick_alone() -> None:
+    """An instantaneous repeating action held the domain for its trigger's
+    tick: nothing to stop, and it is not taken out of standby (#3317)."""
+    world = _NoWorld()
+    register_entity("npc", _Despawnable())
+    turn = TurnAction("npc", TurnDirection.LEFT, once=False)
+    turn.tick(world, 0.1)  # type: ignore[arg-type]
+    state = turn.state
+
+    DespawnAction("npc").tick(world, 0.1)  # type: ignore[arg-type]
+
+    assert turn.state is state
+    assert control_holder("npc", ControlDomain.LATERAL, 0.1) is None
+
+
+@pytest.mark.usefixtures("_despawn_slots")
+def test_a_despawn_with_no_run_holding_its_entity_stops_nothing() -> None:
+    """After the run (its holds given back), a despawn is as before."""
+    from autoware_carla_scenario.actions.base import stop_control_of
+
+    register_entity("npc", _Despawnable())
+    assert stop_control_of(_NoWorld(), "npc", "teardown") == []  # type: ignore[arg-type]
+    DespawnAction("npc").tick(_NoWorld(), 0.0)  # type: ignore[arg-type]
+    assert find_entity_by_role_name("npc") is None

@@ -134,6 +134,9 @@ class T4Settings:
     max_distance_m: Optional[float] = 100.0
     #: Threads writing the files and counting the boxes' points.
     workers: int = 4
+    #: Also write the key frames as a ROS 2 bag in MCAP, in the dataset's
+    #: ``input_bag/`` (``t4.mcap``, :mod:`autoware_carla_scenario.t4_bag`).
+    mcap: bool = False
 
     def __post_init__(self) -> None:
         if not self.lidars and not self.cameras:
@@ -149,6 +152,9 @@ class T4Settings:
         workers = self.workers
         if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
             raise ValueError(f"t4.workers must be a positive integer, not {workers!r}")
+        # ``bool("false")`` is True: only a bool says whether to write a bag.
+        if not isinstance(self.mcap, bool):
+            raise ValueError(f"t4.mcap must be true or false, not {self.mcap!r}")
         self._check_lenses()
 
     def _check_lenses(self) -> None:
@@ -178,7 +184,7 @@ class T4Settings:
         cls, driver: DriverClientConfig, config: Mapping[str, Any]
     ) -> T4Settings:
         """The settings of the driver policy's *driver* config and a ``t4``
-        config section (``max_distance_m``, ``workers``)."""
+        config section (``max_distance_m``, ``workers``, ``mcap``)."""
         values: dict[str, Any] = {}
         if "max_distance_m" in config:
             # float() would read true as 1 m and parse a string; neither is a
@@ -189,6 +195,9 @@ class T4Settings:
             # As given: __post_init__ refuses a bool or a float, which int()
             # would turn into a count nobody asked for.
             values["workers"] = config["workers"]
+        if config.get("mcap") is not None:
+            # As given: __post_init__ refuses anything but a bool.
+            values["mcap"] = config["mcap"]
         return cls(
             lidars=tuple(driver.lidars),
             cameras=tuple(

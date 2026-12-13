@@ -305,6 +305,32 @@ def test_bad_tags_are_refused_before_anything_is_expanded(
         check_constraint_keys(_ccrs(**extra))
 
 
+@pytest.mark.parametrize(
+    "name", ["null", "true", "false", "inf", "nan", "0", "1e3", "1_000"]
+)
+def test_a_tag_hydra_reads_as_no_string_is_refused(name: str) -> None:
+    # Written unquoted, scenario.case_tags=[null,true,1e3] would run as
+    # 'None', 'True', '1000.0', and ++sweep.case_tags_filter=[true] would
+    # name a tag 'True' the sweep does not define (#3410).
+    with pytest.raises(ValueError, match=f"sweep.tags.{name}: Hydra reads"):
+        check_constraint_keys(_ccrs(tags={name: f"{_V} > 0"}))
+
+
+@pytest.mark.parametrize("name", ["01", "e3", "nan_x", "true_case", "1e", "x1_000"])
+def test_a_tag_is_read_back_as_written(name: str) -> None:
+    from hydra.core.override_parser.overrides_parser import OverridesParser
+
+    cases = expand_sweep(_ccrs(tags={name: f"{_V} > 0"}), None)
+    parser = OverridesParser.create()
+    written = _value(cases[0], "scenario.case_tags")
+    assert parser.parse_override(f"k={written}").value() == [name]
+    kept = parser.parse_override(f"++sweep.case_tags_filter=[{name}]").value()
+    filtered = expand_sweep(
+        _ccrs(tags={name: f"{_V} > 0"}, case_tags_filter=kept), None
+    )
+    assert len(filtered) == len(cases)
+
+
 def test_a_filter_keeping_nothing_is_refused() -> None:
     sweep = _ccrs(tags={"slow": f"{_V} < 0"}, case_tags_filter=["slow"])
     with pytest.raises(ValueError, match="keeps none of the sweep's 9 case"):

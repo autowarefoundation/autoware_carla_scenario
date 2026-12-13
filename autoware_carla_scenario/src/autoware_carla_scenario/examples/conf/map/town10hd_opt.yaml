@@ -5,8 +5,11 @@
 # The map is not a file in this repository: it is published in
 # AutowareFoundation/carla-ue5-maps and fetched on first use into
 # ~/autoware_data/maps, which is where Autoware's own `demo_artifacts` setup
-# downloads it to as well -- so a machine that has run that setup uses the copy
-# it already has and clones nothing.
+# downloads it to as well. But this group pins a commit, and an unpacked copy
+# records no revision, so it is not used. The map is cloned once, under
+# ~/autoware_data/maps/.repos, even where that setup has run (docs/maps.md,
+# "Pinning, and why it matters"). Only an unpinned source, such as
+# `...@main#autoware_maps/Town10HD_Opt`, uses the copy the setup downloaded.
 #
 #   uv run scenario map=town10hd_opt
 #

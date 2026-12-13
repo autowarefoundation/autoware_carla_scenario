@@ -43,10 +43,11 @@ scenario-difftest ../pkg@v1.4 ../pkg@v1.5 scenario=reach_goal/default \
 A package side is installed **without its dependencies** into a directory of
 its own (`uv pip install --no-deps --target`, else pip) that its run puts
 first on `PYTHONPATH`. It shadows any other copy of the package (one installed
-editable in the environment too), and everything else -- the framework above
-all -- is what the environment `scenario-difftest` runs in has. So the two
-sides differ only by the package. A dependency a side has that the environment
-lacks fails its run: install it in the environment.
+editable in the environment too, or the working tree of a package run from
+its own root: the run keeps `--cwd` off `sys.path`), and everything else --
+the framework above all -- is what the environment `scenario-difftest` runs in
+has. So the two sides differ only by the package. A dependency a side has that
+the environment lacks fails its run: install it in the environment.
 
 ## The run
 
@@ -60,19 +61,23 @@ given after the sides -- the same for both -- and `server.backend=mini_carla`
 ([the viewer](usage.md#viewer-scenario-result-viewer) reads them). The runs
 start in `--cwd` (the current directory by default), where relative paths in
 the configs resolve; a `--cwd` that is not a directory is refused, with exit
-2, before anything is installed.
+2, before anything is installed. So is a side under `{workdir}/{side}` of a
+package side (an earlier difftest's runs, kept with the same `--workdir`),
+which that side's run would replace before the runs are read.
 
 The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
-difftest cannot either: a scenario that needs sensors runs in CARLA, and a
-blueprint mini-carla lacks has to be set (`ego.vehicle_type=...`).
+difftest cannot either: a scenario that needs sensors runs in CARLA.
 
 ## Pairing the cases
 
 The cases of the two sides pair up by what they ran, as the
 [viewer's comparison](usage.md#comparing-runs) pairs them: the scenario and
 the case's own overrides -- a batch case's (its route match, its parameters),
-a multirun job's beyond those every job shares -- not by position. A case
+a multirun job's beyond those every job shares -- not by position: a route
+case's place among the matches (`scenario.route.index`) and their number
+(`scenario.route.case_count`) are left out, as the ODD sampler's `odd_case`
+is, and the match itself (`lanelet_ids`, `start_s`, ...) names it. A case
 keeps its pair when a sweep's order or size changes, and a case one side
 ran and the other did not is a difference of its own (`missing`). Cases of one
 side that ran the same (a sweep that names no case by its overrides) are
@@ -95,10 +100,15 @@ paired in order (`#1`, `#2`, ...).
 
 Actors are named by their role (`ego`, `npc1`), else their blueprint; ticks
 pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
-default tolerances -- 1 mm, 1 mm/s, half a tick, 1e-6 -- report every change
-mini-carla makes. Loosen them to see only the larger ones; `inf` ignores
-that kind of change. A tolerance must be a number >= 0 and `--timeout` one
-> 0: anything else (NaN, a negative number) is refused with exit 2 (#3222).
+default tolerances -- 0.5 mm, 0.5 mm/s, half a tick, 1e-6 -- report every
+change of a position, or of a speed, in the log: half the log's resolution,
+not the resolution itself, as a 1 mm step can come out a hair under 1 mm in
+floating point (100.124 - 100.123 is 0.000999999999990564, #3357). Speed is
+compared as a magnitude, so a change in one velocity component moves it by
+less (or not at all); yaw is not compared. Loosen the tolerances to see only
+the larger changes; `inf` ignores that kind of change. A tolerance must be a
+number >= 0 and `--timeout` one > 0: anything else (NaN, a negative number)
+is refused with exit 2 (#3222).
 The JSON report writes an `inf` tolerance as `null`.
 
 ## Exit codes and reports
@@ -107,7 +117,7 @@ The JSON report writes an `inf` tolerance as `null`.
 |---|---|
 | 0 | every case ran alike |
 | 1 | a case differs; with `--fail-on outcome`, only a `missing`, `outcome` or `condition` difference counts (trajectories, timing and metrics are reported, and do not fail) |
-| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made, a `--cwd` that is not a directory), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
+| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
 | 130 | Ctrl-C |
 
 The cases that differ are printed (`--show-same` lists the others too).

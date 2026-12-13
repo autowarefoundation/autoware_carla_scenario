@@ -1,6 +1,6 @@
 # @package _global_
 # `server=mini_carla`: the local server settings with mini-carla, the
-# rendering-free simulator of the `mini-carla` extra, as the backend
+# rendering-free simulator installed with the framework, as the backend
 # (docs/mini_carla.md). The same as `server.backend=mini_carla`.
 defaults:
   - localhost

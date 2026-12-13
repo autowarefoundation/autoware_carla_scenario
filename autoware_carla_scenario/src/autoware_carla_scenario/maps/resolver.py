@@ -162,9 +162,12 @@ def _include_patterns(path: str) -> tuple[str, ...]:
 
     The directory is matched as itself (:func:`~.cache._literal_pattern`): a
     ``,`` or a glob character in its name neither splits the list git-lfs
-    reads nor makes a pattern of it (#2233).
+    reads nor makes a pattern of it (#2233).  A map at the repository root
+    is anchored there with a leading ``/``: git-lfs matches a pattern with no
+    ``/`` in it (``*.osm``) at any depth, which would pull every map of the
+    repository out of LFS (#3486).
     """
-    prefix = f"{_literal_pattern(path)}/" if path else ""
+    prefix = f"{_literal_pattern(path)}/" if path else "/"
     return tuple(f"{prefix}{pattern}" for pattern in MAP_FILE_PATTERNS)
 
 
@@ -604,6 +607,25 @@ def _resolve_directory(
 ) -> ResolvedMap:
     """:func:`resolve_directory`, letting an ``OSError`` escape."""
     path = Path(directory).expanduser().absolute()
+    if ".." in path.parts:
+        # absolute() keeps ``..``, which then named the map ``..`` (#3273).
+        # What ``..`` climbs to is resolved, as the kernel reads it (the
+        # parent of a link's target); what follows it is kept as written, so
+        # a named .osm's own link is still told from its directory.
+        # The prefix ends in ``..``, so resolve() never follows the named
+        # file itself.
+        parts = path.parts
+        last = len(parts) - 1 - parts[::-1].index("..")
+        try:
+            climbed = Path(*parts[: last + 1]).resolve(strict=True)
+        except (OSError, RuntimeError):
+            # A missing directory before ``..`` (a typo), or a symlink loop
+            # (RuntimeError before Python 3.13): left as written, so it is
+            # reported as a directory that does not exist, as before, rather
+            # than climbed past.
+            pass
+        else:
+            path = climbed.joinpath(*parts[last + 1 :])
     named = ""
     if path.suffix.lower() == ".osm":
         # A file named outright is the one meant; falling back to another

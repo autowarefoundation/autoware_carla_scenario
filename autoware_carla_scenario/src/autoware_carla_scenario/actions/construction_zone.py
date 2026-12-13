@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Optional
 import lanelet2.core
 import lanelet2.geometry
 
+from ..enum_settings import bool_setting
 from ..adversity.construction import (
     BARRIER,
     CONE,
@@ -52,7 +53,7 @@ from ..trajectory.relative_lane import _centreline, _point_at, advance_along_lan
 from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
 from .base import BaseAction, TickTiming
-from .spawn import SpawnAction, remove_prop
+from .spawn import SpawnAction, check_prop_blueprint, remove_prop
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -186,11 +187,14 @@ class ConstructionZoneAction(_BackendAction):
         self._settings = settings
         self._start_time = float(start_time)
         self._end_time = end_time
-        self._close_lane = close_lane
-        self._clear_traffic = clear_traffic
+        self._close_lane = bool_setting("close_lane", close_lane)
+        self._clear_traffic = bool_setting("clear_traffic", clear_traffic)
         chosen = dict(DEFAULT_PROP_BLUEPRINTS)
         if blueprints is not None:
             chosen.update(blueprints)
+        # Refused here, not once the props are placed mid-run (#3298).
+        for kind, blueprint in chosen.items():
+            check_prop_blueprint(f"{label}: blueprints[{kind!r}]", blueprint)
         self._blueprints = chosen
         _ZONES_MADE[0] += 1
         self._prefix = f"{label}#{_ZONES_MADE[0]}"
@@ -349,8 +353,12 @@ class ConstructionZoneAction(_BackendAction):
         backend: TrafficBackend,
         spans: list[tuple[int, float, float]],
     ) -> None:
-        """Take the backend's background vehicles in *spans* off the road."""
+        """Take the backend's background vehicles in *spans* off the road,
+        but one an adversity drives, which is left to it (#3419)."""
+        held = backend.released_background(world)
         for handle, (x, y, z) in backend.background_vehicles(world).items():
+            if handle in held:
+                continue
             # Without its height (None), the vehicle is placed in plan view.
             by_height = z is not None
             pose = CarlaWorldPose(x, y, z if z is not None else 0.0)

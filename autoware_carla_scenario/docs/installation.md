@@ -137,7 +137,7 @@ check `server.host` and `server.port` when the message appears.
 
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
-dependency of the package (`typesafe-carla==0.11.2`, from PyPI, Linux
+dependency of the package (`typesafe-carla==0.15.1`, from PyPI, Linux
 x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. The
 static check writes ty stubs of its API ([Static Check](typecheck.md)). It
 pulls in `typesafe-carla-toolchain`, the Codon compiler typesafe_carla is
@@ -274,9 +274,15 @@ requires a CARLA server: a live one, or one to launch (`scenario-setup`, or
 
 The package's runtime dependencies (declared in `pyproject.toml`):
 
-- `typesafe-carla==0.11.2` (Linux x86_64 and aarch64) — the CARLA client and its Codon
+- `typesafe-carla==0.15.1` (Linux x86_64 and aarch64) — the CARLA client and its Codon
   library; pulls in `typesafe-carla-toolchain`. Pinned to one release, the
-  version of the `mini-carla` extra's simulator ([mini_carla.md](mini_carla.md))
+  version of `mini-carla`, below
+- `mini-carla==0.15.1` (Linux x86_64 and aarch64) — the rendering-free
+  simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
+  released with typesafe-carla under the same version. A dependency rather
+  than an extra, so an installation that requests no extras (rosdep's
+  `python3-autoware-carla-scenario-pip` key) has it; the `mini-carla` extra
+  is kept, and adds nothing
 - `pyxodr>=0.1.0` — OpenDRIVE parser used by `MapManager` / `to_opendrive`
 - `lxml>=5.0` — the XML elements pyxodr's roads hold, which the road
   network cache (`maps/road_network_cache.py`) stores by position
@@ -297,7 +303,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
-- `carla-driver-interface>=2.6.0,<3`, `grpcio>=1.60`,
+- `carla-driver-interface>=2.7.0,<3`, `grpcio>=1.60`,
   `protobuf>=4.25.0,<8` — the gRPC contract to an external driver policy
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written

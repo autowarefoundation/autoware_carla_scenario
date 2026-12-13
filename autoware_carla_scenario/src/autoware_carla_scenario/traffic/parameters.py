@@ -13,10 +13,9 @@ has three parameter spaces of its own:
 * :class:`BicycleParameters`, ``traffic.bicycles``: how fast riders ride, how
   hard they brake, whether they ride through a red light.
 
-::
+Under ``traffic=sumo``::
 
     traffic:
-      backend: sumo
       vehicles:
         speed_factor: {mean: 0.9, std: 0.1}
         reaction_time_s: {mean: 1.5, std: 0.3}
@@ -320,7 +319,10 @@ class Spread:
         if self.std > 0.0:
             for _ in range(_DRAW_TRIES):
                 value = rng.gauss(self.mean, self.std)
-                if low <= value <= high:
+                # A std near the float maximum draws an infinity now and
+                # then, which an unbounded parameter's bounds let through
+                # (#3289).
+                if math.isfinite(value) and low <= value <= high:
                     return value
         return min(max(self.mean, low), high)
 

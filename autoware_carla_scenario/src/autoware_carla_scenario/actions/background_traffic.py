@@ -35,10 +35,12 @@ import math
 import random
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.always_true import NeverCondition
 from ..kinematics.walker_motion import simulated_seconds
+from ..number_settings import finite_number_setting
 from ..seed import (
     TRAFFIC_SOURCE_STREAM,
     check_seed,
@@ -90,19 +92,83 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
     text a sweep's ``constraints:`` holds.  Each is parsed once here, so a
     constraint the sweeper does not know is refused when the scenario is built
     rather than when the first vehicle is due.
-    """
-    import yaml  # noqa: PLC0415
 
-    loaded = yaml.safe_load(text) if text and text.strip() else None
+    The text is read as the rest of the document is
+    (:func:`~autoware_carla_scenario.authoring.persistence.load_yaml`): YAML
+    1.2's numbers, so ``0123`` is lanelet 123 and ``1e1`` is 10.0, and a key
+    given twice in a mapping is refused rather than keeping its last value
+    (#3344).  Only ``true`` / ``false`` are YAML booleans there, and a
+    constraint's ``bool`` field takes ``yes`` / ``no`` / ``on`` / ``off`` as
+    the document's own ``bool`` fields do (:func:`_read_bool_fields`).
+
+    Raises:
+        yaml.YAMLError: If *text* is not YAML, repeats a key, or holds a
+            value that cannot be built (an impossible date among them).
+        ValueError: If it is blank, or holds no list of constraints.
+    """
+    # Imported when called, as yaml was: the authoring package (the editor's
+    # models, its compiler) need not load with the actions.
+    from ..authoring.persistence import load_yaml  # noqa: PLC0415
+
+    loaded = load_yaml(text) if text and text.strip() else None
     if isinstance(loaded, Mapping):
         loaded = [loaded]
     if not isinstance(loaded, list) or not loaded:
         raise ValueError(f"expected a list of lanelet constraints, got {text!r}")
+    _read_bool_fields(loaded)
     # Parsed before dict() is asked to read an item: "- is_junction" or "- 5"
     # is refused as no constraint (a ValueError), not as a sequence dict()
     # cannot read (#2191).
     parse_constraints(loaded)
     return [dict(item) for item in loaded]
+
+
+def _read_bool_fields(item: Any, seen: Optional[set[int]] = None) -> None:
+    """Read, in place, each ``bool`` field of the constraint mapping *item*
+    and of the constraints it holds (a ``not``'s ``constraint``, an
+    ``and``'s or an ``or``'s ``constraints``), as a document's ``bool``
+    field is read
+    (:func:`~autoware_carla_scenario.authoring.registry.read_bool`).
+
+    The text is read with YAML 1.2's booleans, so a ``yes`` / ``no`` /
+    ``on`` / ``off`` stays a word, which the sweeper refuses for a flag
+    (#3344); a structured constraint's params read it as a bool
+    (``ConstraintNode.to_sweep_dict``).  Only the fields the constraint's
+    spec marks ``bool`` are read; a word that spells neither, an unknown
+    type and an unknown key are left as written for the sweeper to refuse.
+
+    Each list and mapping is walked once (*seen*, by ``id``): YAML aliases
+    share one object, so a self-referencing one (``- &a [*a]``) is left for
+    the sweeper to refuse rather than recursed into without end, and an
+    alias repeated many times is not walked as often.
+    """
+    if not isinstance(item, (list, dict)):
+        return
+    if seen is None:
+        seen = set()
+    if id(item) in seen:
+        return
+    seen.add(id(item))
+    if isinstance(item, list):
+        for child in item:
+            _read_bool_fields(child, seen)
+        return
+    from ..authoring.registry import (  # noqa: PLC0415
+        get_constraint_spec,
+        read_bool,
+    )
+
+    spec = (
+        get_constraint_spec(item["type"]) if isinstance(item.get("type"), str) else None
+    )
+    for field in spec.fields if spec is not None else ():
+        if field.kind == "bool" and field.name in item:
+            flag = read_bool(item[field.name])
+            if flag is not None:
+                item[field.name] = flag
+    for key in ("constraint", "constraints"):
+        if key in item:
+            _read_bool_fields(item[key], seen)
 
 
 def parse_constraints(constraints: Any, key: str = "constraints") -> list[Any]:
@@ -188,6 +254,8 @@ class LaneletRegion:
         name: str = "Background traffic region",
         warn_if_empty: bool = True,
     ) -> None:
+        # "false" would read as true (#3468).
+        warn_if_empty = bool_setting("warn_if_empty", warn_if_empty)
         parsed = parse_constraints(constraints)
         if not parsed:
             raise ValueError("a lanelet region needs at least one constraint")
@@ -342,9 +410,9 @@ class TrafficSourceAction(_BackendAction):
         ValueError: If *initial_vehicles*, *max_vehicles* (when given) or
             *seed* (when given) is not a whole number (``2`` or ``2.0``, read
             as 2; not ``2.5``, NaN, infinity or a boolean) or is negative,
-            *vehicles_per_minute* or *min_gap_m* is negative or not finite,
-            or *speed_kmh* is below 1 km/h or not finite.  The error names
-            the parameter.
+            *vehicles_per_minute* or *min_gap_m* is negative, not finite or
+            not a number (a bool, a string), or *speed_kmh* is below 1 km/h,
+            not finite or not a number.  The error names the parameter.
     """
 
     _region: LaneletRegion
@@ -387,7 +455,11 @@ class TrafficSourceAction(_BackendAction):
         initial_vehicles = _vehicle_count("initial_vehicles", initial_vehicles)
         # NaN passes `< 0`, and NaN or infinity would fail int() on a later
         # tick, mid-run (#1321).
-        if not math.isfinite(vehicles_per_minute) or vehicles_per_minute < 0:
+        # A bool or a string is no rate (#3290): True would read as 1.
+        vehicles_per_minute = finite_number_setting(
+            "vehicles_per_minute", vehicles_per_minute
+        )
+        if vehicles_per_minute < 0:
             raise ValueError(
                 f"vehicles_per_minute must be finite and not negative, "
                 f"not {vehicles_per_minute!r}"
@@ -400,7 +472,8 @@ class TrafficSourceAction(_BackendAction):
             seed = check_seed("seed", seed)
         speed_kmh = check_background_speed(speed_kmh)
         # A NaN gap would let every spot through: no distance is below it.
-        if not math.isfinite(min_gap_m) or min_gap_m < 0:
+        min_gap_m = finite_number_setting("min_gap_m", min_gap_m)
+        if min_gap_m < 0:
             raise ValueError(
                 f"min_gap_m must be finite and not negative, not {min_gap_m!r}"
             )
@@ -486,8 +559,13 @@ class TrafficSourceAction(_BackendAction):
             if self._last_time is not None and now is not None:
                 self._owed += self._rate * max(now - self._last_time, 0.0)
             self._last_time = now
-            due = int(self._owed)
-            self._owed -= due
+            # A running sum of rate * dt reads 0.9999999999999998 on the tick
+            # a vehicle falls due, which int() took for 0: the vehicle came a
+            # tick late.  A tolerance of 1e-9 vehicles, as the run's clocks
+            # allow 1e-9 s (#3319).
+            due = int(self._owed + 1e-9)
+            # A remainder of -2e-16 is the sum's error, not a vehicle owed back.
+            self._owed = max(self._owed - due, 0.0)
         if due <= 0:
             return
         live = backend.background_vehicles(world)
@@ -598,11 +676,16 @@ class TrafficSinkAction(_BackendAction):
         self.removed = 0
 
     def execute(self, world: "carla.World") -> None:
-        """Take every background vehicle on the region off the road."""
+        """Take every background vehicle on the region off the road, but one
+        an adversity drives: that one goes on a later tick, once handed back,
+        if it is still on the region (#3419)."""
         backend = self._require_backend()
         if backend is None:
             return
+        held = backend.released_background(world)
         for handle, (x, y, z) in backend.background_vehicles(world).items():
+            if handle in held:
+                continue
             if self._region.contains(x, y, z):
                 backend.remove_background(world, handle)
                 self.removed += 1

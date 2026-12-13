@@ -87,6 +87,22 @@ uv run scenario scenario=intersection_passing/left_turn traffic=none
     steers its vehicles itself. The backend logs how many vehicles it is leaving
     standing, so the log says why nothing moved.
 
+Select a backend with the group, `traffic=<name>`, not with
+`traffic.backend=<name>` alone. The group sets the backend's name and its
+own options together; `traffic.backend=<name>` changes only the name, and
+the default group's `traffic.options.port` stays, which a backend that takes
+no `port` refuses before anything starts (`The 'none' traffic backend takes
+no options; got ['port']`, `Unknown SumoBackendConfig key(s): ['port']`). A
+raw `traffic.backend=<name>` -- a backend from another package that ships no
+group -- needs the `traffic.options` that backend takes: drop the
+TrafficManager's and add its own.
+
+```bash
+uv run scenario traffic.backend=none '~traffic.options.port'
+uv run scenario traffic.backend=my_simulator '~traffic.options.port' \
+    +traffic.options.step_length_s=0.05
+```
+
 A backend's own settings live under `traffic.options` and are passed to it
 verbatim, so a backend from another package needs no change to this package's
 config:
@@ -138,9 +154,12 @@ same seed, the same drivers. A value out of
 its bounds, or a negative `std`, is refused by its full key and shown as
 written: `traffic.bicycles.min_gap_m.mean must be within [0, inf] (got '-1')`.
 
+With the backend selected by its group, `traffic=sumo`, a scenario's YAML
+sets them as (not the main config, which lists `_self_` first, so the
+traffic group would override them there):
+
 ```yaml
 traffic:
-  backend: sumo
   vehicles:
     speed_factor: {mean: 0.9, std: 0.1}   # around 10 % under the limit
     min_gap_m: 3.0                        # every vehicle 3 m
@@ -240,8 +259,11 @@ built. Each vehicle draws once, when it is first put on autopilot
 (TrafficManager; those there at the start in the order they were spawned) or
 departs (SUMO), and keeps its draws -- also across a change of level: a
 background vehicle that leaves CARLA under `hybrid` and comes back is given
-the draws it had (and its quantile of the sight speed), drawing nothing new,
-so the vehicles after it draw what they would have had it never left.
+the draws it had (and its quantile of the sight speed), as is one that
+`sumo` takes into its mesoscopic model and puts back, drawing nothing new,
+so the vehicles after it draw what they would have had it never left. A
+run-wide override draws for those out of CARLA (`hybrid`) or in the
+mesoscopic model (`sumo`) too, in their turn, and they come back with it.
 
 #### `traffic.vehicles`
 
@@ -608,7 +630,8 @@ def register() -> None:
 ```
 
 From your own package, advertise it so `traffic.backend=my_simulator` resolves
-without an import anywhere in this repository:
+without an import anywhere in this repository (with its own `traffic.options`:
+see [Selecting a backend](#selecting-a-backend)):
 
 ```toml
 [project.entry-points."autoware_carla_scenario.traffic_backends"]
@@ -645,6 +668,11 @@ register_backend("my_simulator", MySimulatorBackend, takes_null_options=True)
 flag is for the run, which composes them from the config. A package that
 overrides a built-in name without the flag is handed no nulls, as any other
 backend registered without it.
+
+A backend that cannot write under some output directories overrides
+`check_output_dir(output_dir)` to raise a `ValueError` naming it: `ScenarioQueue`
+calls it before it starts CARLA (the built-in `sumo` backend refuses one with a
+comma); the default accepts any.
 
 Registering a name that is already taken replaces it, which is how a package
 overrides a built-in backend (`traffic_manager`, `sumo`, ...). It is still
@@ -967,6 +995,13 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   by its up-front check, where null builds no source or sink and `false` or
   `''` is refused, naming the key (#2191); so is a `source` or `sink` block
   that is `false`, `''` or `0` rather than a mapping or null.
+- **A sink leaves a vehicle an adversity drives.** A background vehicle
+  taken over by an adversity (`release_actor`, listed by
+  `released_background`) is skipped by a sink, and by a construction zone's
+  `clear_traffic`, until it is handed back: removing it would leave the
+  adversity driving a destroyed actor (#3419). A sink still on removes it on
+  the first tick after, if it is on the sink's lanelets then. Removed directly
+  (`remove_background`), it goes with its actor on either backend (#3417).
 - **A source keeps clear of its sink.** A vehicle placed where a sink acts is
   removed on the sink's next tick -- density lost, with `max_vehicles` and
   `min_gap_m` spent on it -- and "not a junction" and "no successor" both hold
@@ -1007,12 +1042,17 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   none, with a warning.
 - **Where they go** is a driving lane. Both backends put a vehicle on the lane
   nearest the spot asked for, facing along it (the TrafficManager would turn
-  one put askew onto its lane at once). Under `traffic_manager`, where that
-  lane runs against the spot's heading (near a two-way road's centre line) the
-  lane beside it running the spot's way is taken instead, or the spot is
-  refused. Both refuse a spot more than 5 m
+  one put askew onto its lane at once). Where that lane runs more than 90
+  degrees from the spot's heading (near a two-way road's centre line) the
+  nearest lane running the spot's way is taken instead (under `sumo`, one
+  within 5 m), or the spot is refused: a vehicle is never put facing
+  traffic. Both refuse a spot more than 5 m
   (`BACKGROUND_MAX_OFFSET_M` in `traffic/base.py`) from any driving lane -- a
   crosswalk, a footway -- with an info message; the source tries elsewhere.
+  Under `sumo` a spot inside a junction is measured to the junction's own
+  lane, and the vehicle starts at the beginning of the lane that one leads
+  to, beyond the junction, which can be some way from the spot: SUMO starts
+  no vehicle inside a junction.
 - **`speed_kmh`** is the speed they drive at, and they enter at no more.
   Under `traffic_manager` (and `hybrid`) it is the vehicle's exact desired
   speed (`set_desired_speed`): LibCarla uses it as it is, not capped by the
@@ -1268,8 +1308,8 @@ otherwise -- and `background_actors()` only those in CARLA;
 | --- | --- | --- |
 | `port` | `traffic_manager.port`, else 8100 | The TrafficManager's port, as `traffic_manager`'s. |
 | `mesoscopic` | `enabled: true` | `MesoscopicConfig`, as the `sumo` backend's ([below](#the-sumo-backend)), on by default here; `scenario_vehicles` is refused. |
-| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: `''` or a path that is not a file is refused. |
-| `cache_dir` | `null` | Where converted networks are cached (the `sumo` backend's cache). Non-empty text or null: `''` is refused. |
+| `net_path` | `null` | A SUMO network of the map to use as it is, instead of converting the world's OpenDRIVE. An existing file or null: `''` or a path that is not a file is refused, and so is one with a comma with SUMO's mesoscopic engine (`engine: sumo`, [below](#the-sumo-backend)). |
+| `cache_dir` | `null` | Where converted networks are cached (the `sumo` backend's cache). Non-empty text or null: `''` is refused, and so is a cache directory with a comma with SUMO's mesoscopic engine (`engine: sumo`) and a null `net_path`. |
 
 **The engines.** `mesoscopic.engine: sumo` (the default) is SUMO's own
 mesoscopic simulation, a second SUMO (`--mesosim`, `segment_length_m`),
@@ -1306,6 +1346,16 @@ uv run scenario ... traffic=sumo traffic.options.fcd_output=true   # <output>/{s
 uv run scenario ... traffic=sumo traffic.options.use_libsumo=false traffic.options.binary=sumo-gui
 ```
 
+`conf/traffic/sumo.yaml` declares every option but the demand's
+`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
+`ambient.use_safe_weights`, `pedestrians.period_s`, `pedestrians.end_s`,
+`bicycles.period_s` and `bicycles.end_s`. The options that say what is
+simulated -- every one but `cache_dir`, `binary` and `fcd_output` -- are part
+of the [scenario hash](wosac.md#are-they-rollouts), which declaring them would
+change for every `traffic=sumo` run. Hydra's struct mode refuses a plain override of a key the
+group leaves out, so set these with a leading `+`
+(`+traffic.options.ambient.use_safe_weights=false`).
+
 **To watch a run**, run SUMO as a TraCI process (`use_libsumo: false`) with
 `binary: sumo-gui`. Its window stays open after the run, for a look at how it
 ended, until it is closed (or `--quit-on-end` in `sumo_args` closes it at
@@ -1338,7 +1388,25 @@ failing once the backend reads it. **Its text options** -- `net_path`,
 refused, naming the option, rather than read as the default. `net_path` and
 `route_path` must name existing files (`~` expanded, a relative path taken
 from the working directory), or the run is refused before CARLA starts rather
-than once each case's backend reads them. **A null
+than once each case's backend reads them. **No path SUMO is handed may hold a
+comma**: SUMO reads every file option as a comma-separated list -- even one
+naming a single file, such as `--log` or `--fcd-output`, and even quoted -- so
+it would split `.../Doe, Jane/demand.rou.xml` at the comma and open neither
+part. A `net_path` or `route_path` with a comma is refused with the other
+checks above, as is the network cache (`cache_dir`, or its default under the
+user's cache directory) when a network is to be converted into it
+(`net_path` null), all naming the option; and the run's output directory, in
+which SUMO writes its log and reads the demand generated for it, is refused by
+`ScenarioQueue` before it starts CARLA (`TrafficBackend.check_output_dir`;
+under `uv run scenario`, the Hydra run directory). A runner driven directly,
+without a queue, or a file stem with a comma, is refused when the backend
+prepares the run, before SUMO starts, naming the directory or the stem. The
+`hybrid` backend refuses its `net_path`, cache and output directory only with
+SUMO's mesoscopic engine (`mesoscopic.engine: sumo`), the one that hands them
+to a SUMO; the queue model reads the network with sumolib, which takes a
+comma. Move the file or directory, or point the
+option or `hydra.run.dir` elsewhere. `sumo_args` are handed to SUMO as they
+are written: a comma there is SUMO's own list separator. **A null
 option is its default**, as an absent one is -- `blueprint: null` is
 `vehicle.lincoln.mkz`, `tm_port: null` the TrafficManager's port -- under
 `traffic.options` and in each of its sections, for the `hybrid` backend's
@@ -1387,9 +1455,11 @@ OpenDRIVE the world runs (the file the run installed, or
 plain-XML input and builds it with netconvert. The result is cached under
 `$XDG_CACHE_HOME/autoware_carla_scenario/sumo/` (`~/.cache/autoware_carla_scenario/sumo/`
 when `XDG_CACHE_HOME` is unset), keyed by the OpenDRIVE as roadgen is given it
-(the backend's fixes below applied), the roadgen and SUMO package versions and
+(the backend's fixes below applied), the roadgen and SUMO package versions,
 what the netconvert that builds it says it is (`netconvert --version`, the one
-in `$SUMO_HOME/bin` when that is set), so a map is converted once. roadgen writes the network without offset
+in `$SUMO_HOME/bin` when that is set) and a revision of how the backend builds
+it (a network an older one built, such as a backwards one of a left-hand map,
+is built anew), so a map is converted once. roadgen writes the network without offset
 normalisation, so SUMO's x/y are OpenDRIVE's and CARLA's are the same with y
 mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
 
@@ -1397,9 +1467,32 @@ mirrored. `traffic.options.net_path` runs on an existing `.net.xml` instead.
     CARLA's maps bend the OpenDRIVE schema in a few places roadgen's strict
     parser refuses (`<userData>` without `code`, `<roadMark>` without `color`,
     objects of type `-1`, `<cornerLocal>` without `height`); the backend
-    strips or fills those before converting. An OpenDRIVE whose junctions name
-    connections to roads they do not list (the Nishishinjuku map's) is refused
-    by roadgen's validation.
+    strips or fills those before converting. A road both of whose ends meet
+    the same junction -- the Nishishinjuku map has eight, spread over five
+    of its junctions -- becomes an edge from a node to itself in roadgen's
+    network, which netconvert cannot build; the backend splits each in two
+    at its middle (the second half `<edge>#2`, which the edge's connections
+    onward and its traffic-light links, with their indices, leave from). A
+    short one lies inside the shape netconvert gives its junction, which
+    would cut its halves down to stubs joined backwards, so it is folded
+    into the junction instead: each way through it becomes one way across
+    the junction, along the road (to the nearest lane with a way out where
+    the way in's own lane has none), under the light of the way in, or of
+    the way out where the way in has no light (the other link is left
+    unused, so every other link keeps the index roadgen's trace gives it). A warning names both kinds. A map
+    roadgen still refuses
+    (Town13's geometry fails its validation), or whose roadgen network
+    netconvert still fails to build, is converted by netconvert's own
+    OpenDRIVE import instead, with a warning. That network is the kind a
+    `net_path` gives: without roadgen's traces (CARLA's lights are matched
+    to SUMO's by position), its safe weights (ambient demand is weighted by
+    `ambient.fringe_factor`) or its options (`curve_lateral_acceleration`,
+    `cycle_on_sidewalks`). It is cached like any other; when netconvert's own
+    import fails too, the error names both failures. A map that drives on
+    the left (`rule="LHT"`, as the Nishishinjuku map does) is never imported
+    that way: netconvert's import ignores the rule and builds every lane of
+    it backwards, so the build fails with a `TrafficBackendError` saying so
+    rather than run traffic the wrong way.
 
 **Ownership** follows the seam's rule: the scenario owns what it authored.
 
@@ -1744,7 +1837,15 @@ physics` follows that plan on the grip CARLA gives its wheels.
 **Traffic lights** (`traffic_light_authority`): `carla` (default) gives SUMO's
 signals the states of CARLA's lights every step, so a scenario that sets the
 lights sets them for SUMO's traffic too; `sumo` drives CARLA's lights from
-SUMO's programs; `none` leaves each alone. CARLA's lights are applied while
+SUMO's programs; `none` leaves each alone. Under `sumo`, a light SUMO switches
+is set back to SUMO's state on the next tick, and every tick after, whatever the
+scenario set it to: a `TrafficSignalAction` or `TrafficSignalControllerAction`
+on such a light is undone (the run logs a warning naming the lights it set back).
+Only lights with no SUMO link (none of whose signals matched) keep the scenario's
+state; a matched light whose SUMO signal stays the same still shows SUMO's
+state, not the scenario's. A scenario that sets
+traffic lights, or judges the ego by them (running a red, stopping at one),
+needs `carla`, the default. CARLA's lights are applied while
 SUMO warms up too, so the queues it starts with are the ones they would build.
 Under `carla`, `Red`, `Yellow` and `Green` set SUMO's `r`, `y` and `G` (`g`
 where SUMO's own program has a permissive green), and a light switched `Off` --
@@ -1777,6 +1878,30 @@ ones). The start log names them; a junction whose program cannot be read is
 named in a warning, and those links then hold the state they had. A network
 given as `net_path` has no traces, and its links are matched geometrically
 instead: a light's stop waypoints to the SUMO lane there.
+
+Either way a light is first matched to every link leaving the lane it stands
+at. Where a map puts its lights on a junction's connecting roads, one per
+movement -- as the Nishishinjuku map does -- that lane's links are those of
+every movement from it, so a light then keeps only the links of its own: its
+movement is followed through the junction to where it leaves it, and the links
+into the SUMO edge there are kept (all of them when none is within 5 m, or
+when the way through the junction forks or cannot be followed). A light
+standing before its junction governs the whole lane and keeps every link. A
+link no light keeps -- a movement the map does not signal, from a lane it
+does -- runs on SUMO's own program, as any link no light switches.
+
+A link several lights still claim -- movements SUMO does not tell apart, such
+as two connecting roads onto one road from what is one lane in SUMO -- follows
+the light whose movement leaves the junction nearest the link's outgoing lane:
+such lights are rarely green together, so following all of them would hold the
+link red. The lights that switch a link together are the heads of that one
+movement, and, where no claiming light's movement is known, all of them; they
+set it to the most restrictive state they show (`Red`, then `Yellow`, `Off`,
+`Green`; `Unknown` only alone), with a warning naming the link and the lights
+the first time they disagree. Under `sumo`, every light that claims a link
+shows its state, a light with several links the state of the last one in link
+order with a regular state. The start log counts the links claimed by several
+lights.
 
 On Town10HD_Opt all 15 lights match, 56 links between them; SUMO's only other
 signal links are on emergency-only shoulder lanes.

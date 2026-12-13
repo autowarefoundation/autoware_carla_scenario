@@ -24,8 +24,9 @@ import logging
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 import numpy as np
 
@@ -34,6 +35,8 @@ from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_
 __all__ = ["annotation_dir", "kind_of_category", "load_t4_dataset"]
 
 logger = logging.getLogger(__name__)
+
+_V = TypeVar("_V")
 
 #: The words of a category's name, in the order they are looked for, and the
 #: kind each makes it: ``vehicle.bicycle`` is a bicycle, not a car.
@@ -94,6 +97,32 @@ def annotation_dir(path: Path) -> Path:
     return versions[-1][1] / "annotation"
 
 
+def _rows_by_token(
+    tables: Path,
+    name: str,
+    value: Callable[[dict[str, Any]], _V],
+    rows: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, _V]:
+    """*value* of each row of the table *name* (*rows*, if read already), by
+    its token.
+
+    Raises:
+        ValueError: Naming the table, for a row without a field *value*
+            reads, or with one of another type (#3283).
+    """
+    by_token: dict[str, _V] = {}
+    for row in _table(tables, name) if rows is None else rows:
+        try:
+            by_token[row["token"]] = value(row)
+        except (KeyError, OverflowError, TypeError, ValueError) as error:
+            # OverflowError: int() of a timestamp json reads as Infinity.
+            raise ValueError(
+                f"{tables / name}.json: row {row.get('token')!r}: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+    return by_token
+
+
 def load_t4_dataset(path: Path) -> Recording:
     """The road users of the T4 dataset at *path*.
 
@@ -104,14 +133,15 @@ def load_t4_dataset(path: Path) -> Recording:
     tables = annotation_dir(path)
     samples = _table(tables, "sample")
     annotations = _table(tables, "sample_annotation")
-    instances = {row["token"]: row for row in _table(tables, "instance")}
-    kinds = {
-        row["token"]: kind_of_category(str(row["name"]))
-        for row in _table(tables, "category")
-    }
+    instances = _rows_by_token(tables, "instance", lambda row: row)
+    kinds = _rows_by_token(
+        tables, "category", lambda row: kind_of_category(str(row["name"]))
+    )
     if not samples:
         raise ValueError(f"{tables}: the dataset has no sample")
-    stamps = {row["token"]: int(row["timestamp"]) for row in samples}
+    stamps = _rows_by_token(
+        tables, "sample", lambda row: int(row["timestamp"]), samples
+    )
     first_us = min(stamps.values())
     frame_times = np.array(
         sorted((us - first_us) * 1e-6 for us in stamps.values()), dtype=np.float64
@@ -120,12 +150,21 @@ def load_t4_dataset(path: Path) -> Recording:
     gathered: dict[str, TrackSamples] = {}
     skipped: Counter[str] = Counter()
     for row in annotations:
-        stamp = stamps.get(row.get("sample_token", ""))
-        instance = instances.get(row.get("instance_token", ""))
+        try:
+            stamp = stamps.get(row.get("sample_token", ""))
+            instance = instances.get(row.get("instance_token", ""))
+            kind = (
+                None
+                if instance is None
+                else kinds.get(instance.get("category_token", ""))
+            )
+        except TypeError as error:  # a token that is a list or a mapping
+            raise ValueError(
+                f"{tables}: sample_annotation {row.get('token')!r}: {error}"
+            ) from error
         if stamp is None or instance is None:
             skipped["boxes of no sample or instance"] += 1
             continue
-        kind = kinds.get(instance.get("category_token", ""))
         if kind is None:
             skipped["boxes that are no road user"] += 1
             continue

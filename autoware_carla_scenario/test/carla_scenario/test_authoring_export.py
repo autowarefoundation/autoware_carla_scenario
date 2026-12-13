@@ -2440,6 +2440,64 @@ class TestWheelhouseRefusals:
         assert "did not finish" in str(caught.value)
         assert not destination.exists()
 
+    @pytest.mark.parametrize(
+        "interruption", [KeyboardInterrupt, SystemExit], ids=["ctrl-c", "exit"]
+    )
+    @pytest.mark.parametrize("where", ["builder", "download"])
+    def test_an_interrupted_build_leaves_no_half_built_wheelhouse(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        interruption: type[BaseException],
+        where: str,
+    ) -> None:
+        """Ctrl-C or SIGTERM during the minutes `uv build` and pip take.
+
+        Neither is an Exception, so no clause that converts a failure into a
+        WheelhouseError catches them -- and the project wheel was already in
+        the destination, so the retry was refused for a non-empty directory.
+        The interruption itself must still propagate unchanged.
+        """
+        import autoware_carla_scenario.authoring.wheelhouse as module
+
+        (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+        destination = tmp_path / "out"
+
+        def _project_wheel(_root: Path, into: Path) -> str:
+            (into / "half-0.1.0-py3-none-any.whl").write_text("")
+            return ""
+
+        def _builder(*_args: Any) -> tuple[Path, str]:
+            if where == "builder":
+                raise interruption()
+            return tmp_path / "venv", ""
+
+        def _download(_venv: Path, _pinned: Path, into: Path) -> str:
+            (into / "dep-1.0-py3-none-any.whl").write_text("")
+            if where == "download":
+                raise interruption()
+            return ""
+
+        monkeypatch.setattr(module, "_export_requirements", lambda _r: ("", ""))
+        monkeypatch.setattr(module, "_build_project_wheel", _project_wheel)
+        monkeypatch.setattr(module, "_builder_environment", _builder)
+        monkeypatch.setattr(module, "_download_wheels", _download)
+
+        arguments: dict[str, Any] = {
+            "distribution": "nothing",
+            "version": "0.1.0",
+            "run_command": "scenario scenario=nothing",
+            "pythons": ["3.12"],
+        }
+        with pytest.raises(interruption):
+            build_wheelhouse(tmp_path, destination, **arguments)
+        assert not destination.exists()
+
+        # The retry is not refused for what the interrupted attempt left.
+        where = "neither"
+        wheelhouse = build_wheelhouse(tmp_path, destination, **arguments)
+        assert "half-0.1.0-py3-none-any.whl" in wheelhouse.wheels
+
     def test_a_non_empty_destination_is_refused(self, tmp_path: Path) -> None:
         """A stale wheel left in the directory would be installed."""
         (tmp_path / "uv.lock").write_text("", encoding="utf-8")

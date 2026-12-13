@@ -237,7 +237,13 @@ viewer and the scenario editor do.
 
 One YAML file describes everything. Relative paths in it (the `canvas` file,
 a codec's file, a `profiles` option) are relative to the file. Unknown keys
-are refused, so a typo fails at start-up instead of being ignored.
+are refused, so a typo fails at start-up instead of being ignored, and so is a
+key a mapping gives twice -- a `port` repeated under `carla`, or a device block
+copied under the same name -- which YAML would read as the last of the two,
+dropping the first without a word. Keys are compared as YAML reads them, so
+`1005` and `0x3ED` are one key. A mapping's own key still overrides one a `<<`
+merge key brings in. Keys that a device's `options` or a sensor's `attributes`
+would read as the same text, such as `1` and `'1'`, are refused too.
 
 ```yaml
 carla: {host: sim-host, port: 2000, timeout: 10.0}
@@ -252,7 +258,7 @@ devices:
 | Key | Default | |
 | --- | --- | --- |
 | `carla.host`, `carla.port` | `localhost`, `2000` | the CARLA server the scenario runs on; the port is a whole number from 1 to 65535 |
-| `carla.timeout` | `10.0` | seconds (positive), for RPCs and for each tick |
+| `carla.timeout` | `10.0` | seconds (positive, at most `1e9`, the CARLA client's limit), for RPCs and for each tick |
 | `ego.role_name` | `Ego` | the runner's ego |
 | `ego.wait` | `120.0` | seconds (not negative; wall clock) without an ego -- since the bridge reached CARLA, or since the last scenario ended -- before a warning, logged once a wait (it keeps waiting) |
 | `canvas` | none | a carla_canvas configuration: see [carla_canvas](#sensors-rendered-by-carla_canvas) |
@@ -269,11 +275,13 @@ port 2000), but for `runner.listen`, whose null turns the run link off.
 
 Names, addresses and raw bytes are text. YAML 1.1, which the bridge reads,
 turns some unquoted values into something else: `0102` is the octal number 66,
-`1:30` is 90, and `on`, `off`, `yes` and `no` are booleans. What was written
-is then lost, so the bridge refuses these forms anywhere in the file, field
-values and codec options included, naming the line and the key (write
-`true`/`false`, a decimal or `0x` number, or quote the text). `0x7DF`, `1.5`
-and `true` mean what they say and are taken.
+`1:30` is 90, `on`, `off`, `yes` and `no` are booleans, and many numbers
+with an exponent are text (`1e-3`, `2e1`, `1.0e3` and `-.5e3` are text,
+`1.0e-3` is a number), so a constant `brake: 1e-3` would name a field
+instead. What was written is then lost, so the bridge refuses these forms anywhere in the file, field values and codec
+options included, naming the line and the key (write `true`/`false`, a
+decimal or `0x` number, `1.0e-3`, or quote the text). `0x7DF`, `1.5`,
+`1.0e-3` and `true` mean what they say and are taken.
 
 Where text is expected, a value YAML reads as a number or a boolean is also
 refused (`carla.host: 10.0` is the number 10.0) and must be quoted. This
@@ -289,7 +297,7 @@ The numbers the bridge itself uses are checked as well, naming the key:
 truncated); every duration -- `carla.timeout`, `ego.wait`, a message's
 `period`, a step's `sleep` and a wait's `timeout` -- is finite (YAML's `.inf`
 and `.nan` are refused), `ego.wait` and `sleep` are not negative and the others
-are positive; and a field's `scale` and `offset`, a sensor's `transform` and
+are positive, `carla.timeout` at most `1e9`; and a field's `scale` and `offset`, a sensor's `transform` and
 its `intensity_scale` are finite.
 
 A device is one hilspy channel: `url` (the transport), `codec` (`raw` when

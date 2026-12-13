@@ -189,6 +189,7 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "jinja2",
         "lanelet2",  # simple-lanelet2
         "lxml",
+        "mini_carla",  # mini-carla
         "multipart",  # python-multipart
         "mypy",
         "numpy",
@@ -231,6 +232,7 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "hydra-core",
         "jinja2",
         "lxml",
+        "mini-carla",
         "mypy",
         "numpy",
         "omegaconf",

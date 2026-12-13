@@ -10,12 +10,14 @@ last test runs the package template's two versions on mini-carla.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 
 from autoware_carla_scenario.difftest import cli
@@ -34,10 +36,14 @@ from autoware_carla_scenario.difftest.sides import (
     MINI_CARLA_OVERRIDE,
     SideError,
     export_revision,
+    module_command,
     parse_side,
     run_command,
 )
-from autoware_carla_scenario.difftest.trajectory import read_trajectory
+from autoware_carla_scenario.difftest.trajectory import (
+    TrajectoryError,
+    read_trajectory,
+)
 
 _REPO = Path(__file__).resolve().parents[3]
 _TEMPLATE = _REPO / "examples" / "scenario_package_template"
@@ -54,6 +60,7 @@ def _trajectory(
     extra_actor: bool = False,
     collision_at: float | None = None,
     metric: float | None = None,
+    speed: float = 1.0,
 ) -> None:
     """A trajectory log of an ego driving along x (one tick per position)."""
     lines: list[dict[str, Any]] = [
@@ -80,7 +87,7 @@ def _trajectory(
         )
     for step, x in enumerate(xs):
         t = round(step * 0.05, 3)
-        actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]
+        actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, speed, 0.0, 0.0]]
         if extra_actor:
             actors.append([2, x + 10, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
         lines.append({"type": "tick", "frame": 100 + step, "t": t, "actors": actors})
@@ -272,6 +279,52 @@ def test_a_cut_off_last_line_is_left_out(tmp_path: Path) -> None:
     assert trajectory.first_satisfied("pass[0](arrived)") == 0.1
 
 
+def _pedestrian(role: str) -> bytes:
+    """An actor record as the recorder writes it: non-ASCII text raw."""
+    record = {"type": "actor", "id": 2, "role": role, "type_id": "walker.x"}
+    return orjson.dumps(record, option=orjson.OPT_APPEND_NEWLINE)
+
+
+def test_a_last_line_cut_inside_a_character_is_left_out(tmp_path: Path) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    record = _pedestrian("\u6b69\u884c\u8005")
+    cut = record.index("\u6b69".encode()) + 1
+    log.write_bytes(log.read_bytes() + record[:cut])
+    trajectory = read_trajectory(log)
+    assert list(trajectory.actors) == ["ego"]
+    assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
+    assert trajectory.first_satisfied("pass[0](arrived)") == 0.1
+
+
+def test_a_line_that_is_not_utf8_with_a_line_after_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    lines = log.read_bytes().split(b"\n")
+    lines[1] = lines[1].replace(b'"ego"', b'"\xffego"')
+    log.write_bytes(b"\n".join(lines))
+    with pytest.raises(TrajectoryError, match=r"x\.trajectory\.jsonl:2: not JSON"):
+        read_trajectory(log)
+
+
+def test_line_separators_inside_a_string_do_not_split_a_line(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "x.trajectory.jsonl"
+    _trajectory(log, _XS)
+    lines = log.read_bytes().split(b"\n")
+    # Not the last record: a split there would be dropped as a cut line.
+    role = "ped\u2028\u2029\x85estrian"
+    lines.insert(2, _pedestrian(role).rstrip(b"\n"))
+    log.write_bytes(b"\n".join(lines))
+    trajectory = read_trajectory(log)
+    assert list(trajectory.actors) == ["ego", role]
+    assert trajectory.types[role] == "walker.x"
+    assert sorted(trajectory.actors["ego"]) == [0, 1, 2, 3, 4, 5]
+
+
 # --- comparing ----------------------------------------------------------------
 
 
@@ -302,6 +355,31 @@ def test_a_moved_actor_is_reported_from_where_it_parts(tmp_path: Path) -> None:
     # Within the tolerance it is the same run.
     loose = compare_runs(base, candidate, Tolerances(position_m=0.5))
     assert loose.cases[0].same
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # #3357: 100.124 - 100.123 is 0.000999999999990564, which a 1 mm
+        # tolerance let through, as about a third of 1 mm steps.
+        ({"xs": [100.123]}, {"xs": [100.124]}),
+        ({"xs": [0.0], "speed": 100.123}, {"xs": [0.0], "speed": 100.124}),
+        ({"xs": [1.234]}, {"xs": [1.235]}),
+    ],
+)
+def test_the_default_tolerances_report_a_one_unit_change(
+    tmp_path: Path, before: dict[str, Any], after: dict[str, Any]
+) -> None:
+    """The log rounds to 3 decimals: the defaults report its smallest change."""
+    rest_before = {k: v for k, v in before.items() if k != "xs"}
+    rest_after = {k: v for k, v in after.items() if k != "xs"}
+    base = load_runs(_multirun(tmp_path / "a", {1: before["xs"]}, **rest_before))
+    candidate = load_runs(_multirun(tmp_path / "b", {1: after["xs"]}, **rest_after))
+    (case,) = compare_runs(base, candidate).cases
+    assert [d.kind for d in case.differences] == ["trajectory"]
+    # An explicit tolerance keeps its meaning: a change of it is not reported.
+    loose = Tolerances(position_m=1.001e-3, speed_mps=1.001e-3)
+    assert compare_runs(base, candidate, loose).cases[0].same
 
 
 def test_a_changed_verdict_is_an_outcome_difference(tmp_path: Path) -> None:
@@ -377,6 +455,54 @@ def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
     assert [d.kind for d in report.cases[1].differences] == ["missing"]
 
 
+def _route_batch(root: Path, matches: list[tuple[list[int], float]]) -> Path:
+    """A route sweep's batch: a case per match, each with its position
+    among the matches and their number, as ``expand_route`` writes them."""
+    root.mkdir(parents=True)
+    entries = []
+    for index, (lanelets, start_s) in enumerate(matches):
+        stem = "Demo" if index == 0 else f"Demo-{index}"
+        overrides = [
+            f"scenario.route.index={index}",
+            f"scenario.route.lanelet_ids=[{','.join(map(str, lanelets))}]",
+            f"scenario.route.start_s={start_s}",
+            f"scenario.route.case_count={len(matches)}",
+        ]
+        entries.append(
+            {
+                "scenario": f"demo/route#{index}",
+                "overrides": overrides,
+                "stem": stem,
+                **_result(True),
+            }
+        )
+        (root / f"{stem}_result.json").write_text(json.dumps(_result(True)))
+        _trajectory(root / f"{stem}.trajectory.jsonl", _XS)
+    (root / "batch_results.json").write_text(json.dumps(entries))
+    return root
+
+
+def test_a_route_case_keeps_its_pair_when_another_match_appears(
+    tmp_path: Path,
+) -> None:
+    """#3492: a route case's position among the matches and their number
+    are no part of its key, so a third match on the candidate's map leaves
+    the first two paired; what the match is (its lanelets, where it starts)
+    still tells the cases apart."""
+    two = [([10, 11], 0.0), ([10, 11], 5.0)]
+    base = load_runs(_route_batch(tmp_path / "a", two))
+    candidate = load_runs(_route_batch(tmp_path / "b", [([7, 8], 0.0), *two]))
+    report = compare_runs(base, candidate)
+    counts = report.counts()
+    assert (counts["only_base"], counts["only_candidate"]) == (0, 1)
+    assert [c.key for c in report.cases] == [
+        "demo/route|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=0.0",
+        "demo/route|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=5.0",
+        "demo/route|scenario.route.lanelet_ids=[7,8]|scenario.route.start_s=0.0",
+    ]
+    assert [c.differences for c in report.cases[:2]] == [[], []]
+
+
 # --- the command, on runs already made ----------------------------------------
 
 
@@ -405,6 +531,32 @@ def test_the_cli_compares_runs_and_writes_its_reports(
     assert "demo/one\\|seed=1" in markdown.read_text()
     # A trajectory that moved fails only --fail-on any.
     assert cli.main([str(base), str(moved), "--fail-on", "outcome"]) == 0
+
+
+def test_one_file_for_the_json_and_the_markdown_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The JSON was written over the Markdown report, silently (#3340).
+    base = _multirun(tmp_path / "a", {1: _XS})
+    candidate = _multirun(tmp_path / "b", {1: [x + 5 for x in _XS]})
+    out = tmp_path / "report.out"
+    alias = tmp_path / "alias.out"
+    alias.symlink_to(out)
+    for other in (out, alias):
+        with pytest.raises(SystemExit) as exited:
+            cli.main(
+                [
+                    str(base),
+                    str(candidate),
+                    "--json",
+                    str(out),
+                    "--markdown",
+                    str(other),
+                ]
+            )
+        assert exited.value.code == 2
+        assert "name the same file" in capsys.readouterr().err
+        assert not out.exists()
 
 
 def test_the_cli_refuses_what_it_cannot_compare(
@@ -480,19 +632,61 @@ def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
     assert not (workdir / "base").exists()  # refused before the install
 
 
+@pytest.mark.parametrize("inside", ["candidate/runs", "candidate"])
+def test_a_side_the_workdir_would_replace_is_refused_not_deleted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], inside: str
+) -> None:
+    """#3272: a package side replaces ``{workdir}/{side}`` before it runs, so
+    an earlier difftest's runs kept there were deleted before they were
+    read."""
+    workdir = tmp_path / "wd"
+    runs = _multirun(workdir / inside, {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    code = cli.main([str(runs), str(package), "scenario=x", "--workdir", str(workdir)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert f"base: {runs} is in {(workdir / 'candidate').resolve()}" in err
+    assert "choose another --workdir" in err
+    assert any(runs.iterdir())  # the runs kept
+    assert not (workdir / "candidate" / "site").exists()  # nothing installed
+
+
 # --- sides --------------------------------------------------------------------
 
 
 def test_the_run_command_selects_mini_carla(tmp_path: Path) -> None:
     command = run_command(["scenario=demo/one", "seed=1,2"], tmp_path)
-    assert command[:4] == [
-        sys.executable,
-        "-m",
-        "autoware_carla_scenario.examples.run",
-        "--multirun",
-    ]
+    assert command[0] == sys.executable
+    assert command[1] == "-c"
+    assert "'autoware_carla_scenario.examples.run'" in command[2]
+    assert command[3] == "--multirun"
     assert MINI_CARLA_OVERRIDE in command
     assert f"hydra.sweep.dir={tmp_path}" in command
+
+
+def test_a_side_imports_its_install_not_the_working_directorys(tmp_path: Path) -> None:
+    """#3271: ``python -m`` put ``--cwd`` ahead of the side's install, so a
+    package run from its own root imported its working tree on both sides."""
+    site = tmp_path / "site"
+    (site / "probe_pkg").mkdir(parents=True)
+    (site / "probe_pkg" / "__init__.py").write_text("WHERE = 'install'\n")
+    (site / "probe_run.py").write_text(
+        "import sys\nimport probe_pkg\nprint(probe_pkg.WHERE, sys.argv[1:])\n"
+    )
+    cwd = tmp_path / "tree"
+    (cwd / "probe_pkg").mkdir(parents=True)
+    (cwd / "probe_pkg" / "__init__.py").write_text("WHERE = 'working tree'\n")
+    done = subprocess.run(
+        module_command("probe_run", ["--multirun", "a=b"]),
+        cwd=cwd,
+        env={**os.environ, "PYTHONPATH": str(site)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == "install ['--multirun', 'a=b']"
 
 
 @pytest.mark.parametrize("name", ["dt (fork)", "runs,v2", "bob's", "a=b", "x y"])

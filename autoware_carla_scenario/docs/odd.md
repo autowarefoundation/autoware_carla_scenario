@@ -299,10 +299,11 @@ car in front is 15 m ahead", and from the map:
   to `AHEAD_RANGE_M` ahead and the lanelets behind it. Where the lane
   branches, **every branch** is the ego's lane: the measure does not know the
   route, so a vehicle ahead on either branch counts. Behind, the lane runs back
-  one way only, through the first of the lanelets before each (Lanelet2's
-  `previous(...)[0]`), where lanes merge; a lanelet joining the ego's lane
-  is not its lane, nor beside it. Its arc length `s` runs along their
-  centrelines, on from one to the next.
+  one way only, where lanes merge, through the lanelet that leads into each:
+  of those before it, one that is not a left or right turn of the junction
+  before, then the straightest, then the lowest id (#3400); a lanelet joining
+  the ego's lane is not its lane, nor beside it. Its arc length `s` runs
+  along their centrelines, on from one to the next.
 - **A vehicle counts** when its origin is on one of those lanelets, or on a
   lanelet beside one of them -- its left or right neighbour in the Lanelet2
   routing graph, whether a lane change is allowed across the line or not --
@@ -1077,11 +1078,18 @@ The gap is bumper to bumper, so the placement needs both vehicles' sizes
 before either is spawned. CARLA gives a blueprint no size: `vehicle_bumpers`
 reads the bounding box of a vehicle of the blueprint already in the world
 when there is one, and otherwise spawns one high above the map (higher again
-if that spawn is refused), reads its bounding box and destroys it before the
-world ticks again -- once per blueprint per process. The vehicle-ahead
-measures do not count a vehicle that far above the ego. The NPC is then spawned once, where the gap reads right, rather
-than spawned, measured and moved -- a move that would race its initial
-speed and the first tick.
+if that spawn is refused), reads its bounding box and destroys it straight
+away. The vehicle-ahead measures do not count the probe, by its role name or
+by its height. CARLA's client may not know a vehicle the world has not ticked
+since it was spawned, so when the first `destroy()` does nothing, `vehicle_bumpers`
+ticks the world once -- its own `world.tick()` in synchronous mode, a wait
+for the server's tick otherwise -- and destroys the probe then: a caller that
+does not own the ticking must allow for that one tick. The size is measured
+once per world and blueprint (`world.id`, the blueprint id), not once per
+process: another server or map is measured afresh. A probe it still cannot
+destroy is reported as a `RuntimeError` and left in the world. The NPC is then
+spawned once, where the gap reads right, rather than spawned, measured and
+moved -- a move that would race its initial speed and the first tick.
 
 Which to use:
 
@@ -1111,21 +1119,25 @@ reading them have controls of their own:
 | Probe | Key | Range |
 |---|---|---|
 | `rainfall_rate_mm_h` | `environment.rainfall_rate_mm_h` | 0-30 mm/h, within the bucket drawn (the rain intensity's: light 0.1-2.5, moderate 2.5-7.6, heavy above) |
-| `fog_visibility_range_m` | `environment.fog_visibility_range_m` | 15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600) |
+| `fog_visibility_range_m` | `environment.fog_visibility_range_m` | 15-5000 m, within the bucket drawn (the fog level's: thick under 50, heavy 50-450, medium 450-800, mist 800-1600, not detectable 1600-5000, which renders no CARLA fog: `fog_density` 0, the `fog` probe's `none`) |
 | `time_of_day` | `environment.time_of_day` | the label drawn: `day`, `dusk`, `night`, `dawn` |
 | `wind_speed_kmh` | `environment.wind_speed_kmh` | 0-100 km/h, within the bucket drawn (the wind intensity's: light 5-20, moderate 20-50, strong above) |
 | `cloud_cover` | `environment.cloud_cover` | the label drawn: `clear`, `partly_cloudy`, `overcast` |
 
-**Night, and the lights.** CARLA has no clock: night is the sun below the
-horizon, a `sun_altitude_angle` of -6 degrees or less (the `illumination`
-probe's `night`; Euro NCAP's night tests are written with -30). As the sun
-sets, CARLA's day/night cycle lights the level's street and building lights.
+**Night, and the lights.** CARLA has no clock: night is the sun more than
+6 degrees below the horizon, a `sun_altitude_angle` below -6 degrees (the
+`illumination` probe's `night`; Euro NCAP's night tests are written with
+-30). As the sun sets, CARLA's day/night cycle lights the level's street and
+building lights.
 `environment.street_lights` and `environment.building_lights` (the Set
 Weather card's *Street lights* and *Building lights*, `EnvironmentAction`'s
 `street_lights` and `building_lights`) switch them: `unchanged` (the default)
 leaves them to CARLA, `on` or `off` switches every light of the group
 (`carla.LightGroup.Street`, `carla.LightGroup.Building`) so and turns the
-day/night cycle off, so it stays so for the rest of the run. Under
+day/night cycle off, so it stays so for the rest of the run. A group left
+`unchanged` then follows the sun as the cycle would, in that action and every
+later one: on while the sun is below the horizon (`sun_altitude_angle` below
+0), off otherwise. Under
 `server.world_reset: soft` the reset after such a case loads the map
 instead, so the next case starts with the lights and the cycle of a freshly
 loaded world ([usage](usage.md#resetting-the-world-between-cases)). A night test
@@ -1187,7 +1199,9 @@ precipitation and a dry road; light rain (0.1-2.5 mm/h) a `rain` of `light`
 (precipitation 1-30) and a wet road; moderate (2.5-7.6) `moderate` (30-70)
 and heavy (from 7.6) `heavy` (from 70), each with standing water
 (`road_surface_condition`), so no case is covered as no rain on a wet road
-(#2826). The wind's levels follow its speed buckets alike.
+(#2826). The wind's levels follow its speed buckets alike. Fog not
+detectable (from 1600 m) renders a `fog_density` of 0, the `fog` probe's
+`none`: no fog (#3390).
 
 A config that sets CARLA's fields alone names no condition: the ODD's
 weather is not measured, and drivers see as they always did (a warning says
@@ -1506,7 +1520,20 @@ case at the median (read as `tire_friction` is,
 whose own overrides or whose scenario's config name the visibility or its
 quantile (a value that is not null). A run that names no
 condition records none, and its traffic sees as it always did; each run
-starts with none, whatever the last left.
+starts with none, whatever the last left. So a `sweep.odd_sample` draws the
+quantile only where the case, the sweep or the scenario's config (or the
+run's own overrides) sets a condition the rules' `visibility` reads -- with the
+bundled rules, `rainfall_rate_mm_h`, `fog_visibility_range_m` or
+`time_of_day`; with `environment.rules`, whichever its `visibility` reads.
+An ODD of CARLA's own weather fields alone (`rain`, `illumination`) names
+none, so its cases get no visibility quantile and the flaky search no
+`quantile(visibility_quantile)`: one would be recorded and searched over
+for nothing (#3391). A condition the sweep sets itself (its grid, a
+`sweep.constraints` distribution, a lanelet case's binding) counts too, and
+the choice is made once per sweep: if any case sets such a condition, every
+case draws the quantile. Such an ODD's cases are drawn in a space without it, so
+they differ from those it drew before, and the flaky search does not learn
+from runs drawn then.
 
 What follows it is the traffic backend's (`traffic.vehicles.follow_visibility`):
 the `sumo` backend holds its own

@@ -191,7 +191,9 @@ two spawn cards fired together) is not where the world shows it until the
 next tick, so it is read where it was last put.
 An entity that is not in the scene then (parked under the map included, and
 not brought in on that frame) leaves the place unresolved, said in a warning:
-the road user is brought in where it was declared, and a prop is not added.
+the road user is brought in where it was declared (a repeating spawn's later
+fire leaves one it brought in where it stands in the scene), and a prop is not
+added.
 
 How a vertex is placed, on the Lanelet2 map and its routing graph:
 
@@ -204,20 +206,28 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
    elevation, then the lowest id. `to_lanelet2` chooses by the same rule.
 2. **`ds` along the lane.** Past a lanelet's end the distance carries on into
    the lanelet that follows it in the routing graph; a negative `ds` past its
-   start into the one before it. Where several follow (a fork) or precede (a
-   merge), the one that **turns least** is taken, then the lowest id -- the
-   "straight on" a route most often takes, and deterministic. A `ds` that runs
-   off a lanelet nothing follows is an error naming that lanelet.
+   start into the one before it. Where several follow (a fork), the one that
+   **turns least** is taken, then the lowest id -- the "straight on" a route
+   most often takes, and deterministic. Where several precede (a merge, or a
+   junction's exit), the **lane that leads in** is taken: one that is not a
+   left or right turn of the junction before, then the one that turns least,
+   then the lowest id -- every lanelet of a junction ends aligned with the
+   road it leads onto, so at its exit the turns end as straight as the
+   straight lanelet (#3400). A `ds` that runs off a lanelet nothing follows
+   is an error naming that lanelet.
 3. **`d_lane` across.** At the point `ds` reached, one step per lane through
    the routing graph's left or right neighbour -- lane-changeable or not (a
    solid line still has a lane beyond it), but only lanes of the same
-   direction of travel. The point keeps abreast: its distance along the
-   neighbour is where the point projects onto it, so the outside of a bend is
-   not shortchanged. A missing neighbour is an error naming the lanelet and the
-   side. Lanelet2 only knows a neighbour that shares the lanelet's whole side,
-   so where the two lanes are split into lanelets at different points (one
-   20 m lanelet beside two 10 m ones) there is no neighbour to step to, and
-   the vertex raises the same error.
+   direction of travel. The point keeps abreast: where the two lanes are
+   split into lanelets at different points, the neighbour can end before the
+   point or start after it, so the step goes on along the neighbour's lane, to
+   the lanelet that follows or precedes it, while that is nearer the point
+   (not into or out of a junction); its distance along that lanelet is where
+   the point projects onto it, so the outside of a bend is not shortchanged
+   either. A missing neighbour is an error naming the lanelet and the side: a
+   lane the routing graph does not relate to the lanelet at all (bounds of its
+   own rather than a shared line) is no neighbour to step to, and the vertex
+   raises that error.
 4. **`offset` and `yaw`** are applied on that lanelet, which gives a
    `Lanelet2Pose`, converted to CARLA coordinates like any other.
 
@@ -285,14 +295,32 @@ every tick, sets the driver's speed to meet them (`TrafficManager`
     condition on a moving ego seldom holds it; a condition that cannot be
     predicted does. Place waypoints that wait for the ego out of its path.
 
-**An Autoware ego** takes no speed: it is given the route only, and the action
-warns once that its waypoints' times and conditions cannot be met.
+**An externally driven ego** -- Autoware, a `CarlaDriverEntity` policy, a
+ROS 2 or a HILS ego -- takes no speed: it is given the route only, and the
+action warns once that its waypoints' times and conditions cannot be met. A
+ROS 2 or HILS ego is not even given the goal (its `route_to` does nothing):
+its stack drives where it drives. Its run still ends as below (**When it
+ends**): one with `stop_at_goal`, or a route written out, is watched until
+the ego is within 1 m of the end of the path planned through its waypoints
+-- which a ROS 2 or HILS ego reaches only if its stack happens to drive there
+-- or its actor is gone. Nothing is held: it is sent no speed and no
+`finish_at`, as the stack stops where it stops. A route that cannot be
+planned on the map cannot be watched, and its run ends at once, with a
+warning. The watched run holds the ego's movement, so a later routing action
+on it, a re-route, needs `overrides=True`.
 
 **Arrivals.** In every mode, each waypoint with a time or a condition is
 logged when reached -- when it was due (its time; the moment its condition
 first held) against when the entity arrived -- as a `waypoint_arrival`
 record of the [trajectory log](trajectory_log.md), so a run can be scored on
-its timing.
+its timing. A waypoint before the point the run starts from
+(`initial_distance_offset`, or where a `driver` run finds its entity) is
+passed already, not reached, and no arrival is logged for it -- on a
+closed path not on a later lap either, as a run logs each waypoint once at
+most. In `follow` and `position` modes one at the offset itself is the
+run's first: a time there is due when the run starts on a relative `time_reference` (the trajectory's clock starts at the
+offset), and a condition there is logged against the moment it first
+holds -- the run's first tick if it holds already.
 
 **Keeping to the recorded lanes.** A vehicle's written-out waypoints are not
 routed one by one onto the nearest lane: the whole track between them is
@@ -319,6 +347,16 @@ given a `speed`, is then sent the cruise speed -- the speed limit where it
 arrives, or `speed` if that is lower -- as its desired speed, which a
 TrafficManager keeps as a fixed target through later speed zones rather than
 going back to its own); a pedestrian's ends when it arrives.
+
+A vehicle stopped at its goal by `stop_at_goal` stands there, braked, until
+it is asked to drive again. On the TrafficManager, once the route is over (it
+arrived, or the action was stopped), a speed above 0 (a `SetSpeedAction`) or
+a lane change drops the stop and puts the vehicle back on autopilot from
+where it stands; a turn does so at any time, as it gives the vehicle a new
+route. A lane change or turn after the stop leaves it the 0 km/h it stopped
+with, so it stands until given a speed (warned of), and a lane change asked
+for while it is still being driven to its goal is not made (warned of). SUMO no longer drives a vehicle it stopped at its goal in CARLA: a
+speed, lane change or turn asked of it is not carried out, with a warning.
 
 ### Who drives in follow and position modes, and when it ends
 
@@ -722,8 +760,11 @@ takes it. `DespawnAction(entity_name, condition)` (card **Despawn**, `despawn`)
 takes a vehicle or a pedestrian -- never the ego -- out of the world when its
 condition holds: the traffic backend lets go of it (and stops protecting it),
 the collision log stops listening to it, its actor is destroyed and the entity
-is unregistered. An action still naming it afterwards logs that once and does
-nothing (a routing run on it ends); a condition reads it as absent. The run
+is unregistered. A run holding a [control domain](architecture.md) of it -- a
+lane change under way, a speed ramp -- is stopped, as an override stops it, and
+gives its domains back (#3317). An action still naming it afterwards logs that
+once and does nothing (a routing run on it ends); a condition reads it as
+absent. The run
 writes a `despawn` record to the [trajectory log](trajectory_log.md).
 
 ```yaml
@@ -1162,10 +1203,12 @@ self.register_pre_tick(
   the move does not stand still for a tick.
 - **Coming and going.** A road user is brought in when the recording first has
   it, as `replay<N>` (recorded in the run's log as a spawn by the action), and
-  taken out of the world after its last sample. When the recording ends, or
-  `until` fires, every one left is taken out, and the action completes: an
-  *Action state* condition on it reaching *Complete* waits for the end of the
-  recording.
+  taken out of the world after its last sample. *N* counts from 1 in every run,
+  across all the replays of the run, so a case names its road users (and their
+  WOSAC object ids) the same whatever ran before it in a batch. When the
+  recording ends, or `until` fires, every one left is taken out, and the
+  action completes: an *Action state* condition on it reaching *Complete*
+  waits for the end of the recording.
 - **Place.** Positions are Autoware's `map` frame, so the run has to be on
   **the map the scene was recorded on**, loaded with the same projector: a
   box's centre is put in CARLA's frame with the map's offsets, and the actor's

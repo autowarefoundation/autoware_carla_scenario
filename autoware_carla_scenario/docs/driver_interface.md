@@ -8,8 +8,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.6.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.6.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.7.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.7.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -242,6 +242,9 @@ numbers, its `fps` positive and finite, its `fov` in (0, 180) degrees -- CARLA
 renders the pinhole of the horizontal `fov` -- and its mount (`position_x/y/z`,
 `roll`, `pitch`, `yaw`) finite. A camera out of these bounds is refused as the
 config is read, not when it attaches after the ego spawned.
+The pinhole sent to the driver is in OpenCV's pixel coordinates (the centre
+of the top-left pixel is (0, 0)): focal length `W / (2 tan(fov / 2))` for both
+axes, principal point `((W-1)/2, (H-1)/2)`.
 
 A camera renders at most once a 0.05 s tick, on a tick, so its frame period is
 rounded to whole ticks: an `fps` above 20 delivers 20 frames a second, and an
@@ -329,23 +332,24 @@ policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;
 it can also include the reference plan for logging. The command contains its
 Scene timestamp, target tyre angle in radians (positive left) and signed
 longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
-the output must match the Scene anchor. ACS flips the steering sign and
-holds the target between policy steps. CARLA's Ackermann controller applies
+the output must match the Scene anchor. ACS converts the positive-left target to the server's
+Ackermann convention. UE CARLA takes positive-right steering. The pinned
+mini-carla 0.15.1 takes positive-left steering. ACS holds the target
+between policy steps. CARLA's Ackermann controller applies
 the targets directly.
 
-CARLA's Ackermann controller, not ACS, tracks the target speed. It uses the
-absolute value of the optional steering rate to limit rotation (otherwise the
-target is immediate) and the absolute value of optional acceleration to limit
-its speed controller (otherwise CARLA uses its own limits). It does not track
-a signed acceleration target, and currently does not act on jerk. The original
-numerical targets are available in the trajectory log under the plan's
-`debug_scalars`, using `control.<field>` keys, and in Rerun under `plan/debug/`
-when its recording is enabled.
+Both backends track speed internally. UE CARLA takes the absolute steering
+rate and acceleration as limits. Mini-carla 0.15.1 uses the acceleration
+magnitude to cap positive acceleration and applies its own steering dynamics.
+Neither backend tracks signed acceleration or jerk directly. The trajectory
+log retains the original fields in a separate `control` record for every
+new target, including when control and planning use the same period.
 
 For independent rates, set `driver.planning_timestep_s` for the plan and
 `driver.policy_timestep_s` for control. Both run from the first live observation.
-ACS calls the same RPC when either is due and accepts a plan, a control target,
-or both at their scheduled times. It holds the latest validated command and
+ACS calls the same RPC when either is due and sets
+`CarlaRendererData.decisions.plan` and `.control` to request the corresponding
+outputs. A policy should run only those decisions. It holds the latest validated command and
 plan between their updates. The trajectory log writes one `control` record
 per new target and one `plan` record per published plan. For 100 ms plans
 and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
@@ -601,6 +605,12 @@ policy's clock started, so a camera or LiDAR with nothing newer sends nothing on
 the first step, as one that has rendered nothing yet does (#2477). `null` (the
 default) runs the policy alone, from the first tick.
 
+The policy's clock reads 0 on the frame its session started (the tick the stack
+turned ready, or the scenario's start without a bridge) and follows the world's
+frames from there, ticks it was not told of included: the runner's brake-release
+ticks before the first scenario tick count, so without a bridge or warm-up the
+policy's time reads the runner's elapsed time plus those ticks (0.1 s) (#3414).
+
 From Python the same is `CarlaDriverEntity(config, bridge=..., bridge_config=...,
 launcher=...)`; a `launcher` starts and stops the stack per scenario, as it does for
 Autoware.
@@ -629,6 +639,15 @@ CarlaDriverEntity(config, client=MyFakeDriverClient(config))
 
 ## CARLA ground truth
 
+A driver ego is not steered by the scenario's cards, but two of them reach its
+policy as requests in the payload below: a
+`set_speed` card on the ego sets `velocity_limit_mps`, and a `lane_change` card
+moves `lateral_offset_m`. The policy decides what to make of them -- stl_driver
+drives to the limit and follows the route shifted by the offset, still keeping
+clear of other road users -- and a policy that reads neither drives as before.
+`lane_change_finished` is the offset ramped all the way in, not the ego
+following it.
+
 The alpasim contract has no field for a traffic light and none for other road users.
 Both ride inside `DriveRequest.renderer_data`, an upstream-sanctioned `bytes` extension
 point, as a serialized `carla_driver.v0.CarlaRendererData`:
@@ -638,10 +657,16 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `ego_traffic_light` | State of the light governing the ego lane |
 | `ego_traffic_light_distance_m` | Distance to its stop line on the ego's own lane, **along the ego's heading**; negative once crossed or when no line applies |
 | `speed_limit_mps` | Posted limit for the ego lane, 0 when unknown |
+| `velocity_limit_mps` | The speed the scenario sets the ego (a `set_speed` card on it), as Autoware is given a velocity limit; unset until one does, 0 asks it to stand still. A policy keeps under it, in place of `speed_limit_mps` |
+| `lateral_offset_m` | How far off the published route the scenario asks the ego to drive, positive left (a `lane_change` card on it: one lane width, ramped over `lane_change_length_m` of driving, as Autoware takes a side shift); 0 for none |
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
 | `map_id`, `traffic_lights[]` | With `driver.map_dir`: which map file set describes the world, and every light with its state and stop points |
+
+On a step where collecting the ground truth failed, the payload still carries the
+sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
+lights or map; `frame_id` 0): for everything but those, the same as a missing payload.
 
 !!! warning "Turning this off is not a no-op"
     A policy reads the payload defensively — a missing one means "no light applies" and
@@ -790,9 +815,12 @@ once per map and a changed map gets a new id. The id does not depend on the form
 a run asking for a format the set lacks writes it again with the formats it already
 holds and the new ones, under the same id, so a set only grows -- except by a format
 this version or its roadgen cannot write, which is dropped with a warning. A set whose
-manifest records a `roadgen_version` other than the installed roadgen's (or none) has its
-converted formats converted again, under the same id, when a run next asks for it; the
-formats given rather than converted are kept as they are. The new set
+manifest records a `roadgen_version` other than the installed roadgen's (or none), or a
+`sanitized_sha256` -- the SHA-256 of the OpenDRIVE as the framework's sanitizer gave it
+to roadgen (`map.roadgen.xodr`) -- other than that of what the installed sanitizer gives
+now (or none, as in a set written before it was recorded), has its converted formats
+converted again, under the same id, when a run next asks for it; the formats given rather
+than converted are kept as they are. The new set
 is built beside the old one and renamed into its place whole. An old set a run could
 neither replace nor put back (another run's set took its place meanwhile, or the run was
 killed) stays in `<map_dir>/.<map_id>.*/old`: later runs read its formats into the set
@@ -813,6 +841,10 @@ class MyPolicy(BaseDriver):
         for stop in ctx.stop_lines():
             stop.state, stop.lane_ids, stop.position_local
 ```
+
+A policy the run serves itself (`driver.policy`) shares the run's file system, so
+the run gives it `driver.map_dir` when it names none of its own: set `map_dir` on
+the run, and the policy gets `ctx.map`.
 
 To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
 with `driver.lanelet2_path`:
@@ -862,20 +894,16 @@ deliberately unstructured, and a policy is free to use its own encoding.
 
 ## Turn indicators
 
-A policy commands the ego's turn indicators as well as its plan
-(`DriveResult.turn_indicator` on the policy side, carla-driver-interface 2.1+). The
-egodriver contract carries only the plan, so the command does not ride in the response:
-after each `drive` the client asks for it with `carla_driver.v0.CarlaVehicleService`'s
-`get_vehicle_command`, which the policy's server serves on the same port. A server that
-predates it answers UNIMPLEMENTED, and the policy is then taken to command nothing.
+A policy sets `DriveResult.turn_indicator`. The CARLA protocol returns the
+indicator in `drive_carla` alongside any plan and control target. Legacy
+egodriver clients fetch it with `get_vehicle_command` after each `drive`.
+Servers without that endpoint leave the indicators unchanged.
 
-The entity lights the ego's `LeftBlinker` / `RightBlinker` with the command, leaving its
-other lights as they are, and holds them until the policy asks for others: `DISABLE`
-turns both off, and `NO_COMMAND` -- the default, and what a policy that never sets it
-sends -- changes nothing. The numbers are Autoware's `TurnIndicatorsCommand` ones, so a
-planner that classifies Autoware's recorded signal (DISABLE / LEFT / RIGHT) passes its
-class plus one. `CarlaDriverEntity.turn_indicator` is what is lit now; a value the
-runtime does not know is logged and ignored.
+The entity preserves all other lights. `NO_COMMAND` keeps the current
+indicators, `DISABLE` turns both off, and `ENABLE_LEFT` or `ENABLE_RIGHT`
+selects one side. These values match Autoware's `TurnIndicatorsCommand`.
+T4Scene's `HAZARD` (4) lights both sides. The entity logs and ignores
+unknown values.
 
 Because the indicators are the CARLA vehicle's own lights, a scenario checks them with
 `TurnIndicatorCondition` -- the policy signals left before it turns, say -- and sets

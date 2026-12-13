@@ -34,6 +34,7 @@ from ..adversity.triggers import (
     adversity_command,
 )
 from ..entity_role import EntityRole
+from ..enum_settings import enum_setting
 from ..seed import check_seed, resolve_seed
 from .base import BaseCondition, ScenarioResult
 
@@ -64,7 +65,8 @@ class AdversityFeasibleCondition(BaseCondition):
     Raises:
         ValueError: If *seed* (when given) is not a whole number (``2`` or
             ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or is
-            negative.  The error names the parameter.
+            negative.  The error names the parameter.  Or if *kind* or
+            *location* names no member.
     """
 
     _entity_name: str
@@ -86,6 +88,9 @@ class AdversityFeasibleCondition(BaseCondition):
         seed: Optional[int] = None,
         thresholds: TriggerThresholds = DEFAULT_THRESHOLDS,
     ) -> None:
+        # A name as text ("CUT_IN") has no .value and matched no kind (#3296).
+        kind = enum_setting("kind", AdversityKind, kind)
+        location = enum_setting("location", AdversityLocation, location)
         # Checked at construction, as TrafficSourceAction's seed is: int()
         # alone would read 2.5 or True as a seed, and take a negative one
         # (#1495).

@@ -491,6 +491,10 @@ def test_a_constraint_or_binding_that_does_not_parse_fails_the_sweep(
             "has_adjacent constraint: unknown key(s) ['side']",
         ),
         ("++sweep.exclude=5", "sweep.exclude must map each parameter"),
+        (
+            "++sweep.sample=5",
+            "sweep has unknown key sample (did you mean samples?)",
+        ),
     ],
 )
 def test_scenario_expand_reports_a_bad_shape_in_one_line(
@@ -562,3 +566,132 @@ def test_a_route_or_odd_sample_that_is_not_a_mapping_is_refused(
     with pytest.raises(ValueError) as error:
         expand_module.expand_config(OmegaConf.create({"sweep": {section: value}}))
     assert str(error.value) == expected
+
+
+# -- #3342: a key a sweep does not take ------------------------------------------
+
+_DOCS = Path(__file__).resolve().parents[2] / "docs"
+_SCENARIO_CONFS = (
+    Path(expand_module.__file__).resolve().parents[1] / "examples" / "conf" / "scenario"
+)
+_GRID = {"scenario.params.v": [{"type": "values", "values": [10, 20, 30]}]}
+
+
+@pytest.mark.parametrize(
+    ("sweep", "named"),
+    [
+        # The scenario ran once, as if it were concrete.
+        ({"constraint": _GRID}, "constraint (did you mean constraints?)"),
+        # Every case ran.
+        (
+            {"constraints": _GRID, "relation": ["scenario.params.v > 10"]},
+            "relation (did you mean relations?)",
+        ),
+        # One case, not five.
+        ({"sample": 5}, "sample (did you mean samples?)"),
+        (
+            {"constraints": _GRID, "case_tags_filtr": ["fast"]},
+            "case_tags_filtr (did you mean case_tags_filter?)",
+        ),
+        ({"constraints": _GRID, "zzz": 1}, "zzz;"),
+    ],
+)
+def test_a_key_a_sweep_does_not_take_is_refused(
+    sweep: dict[str, Any], named: str
+) -> None:
+    """A misspelled key was read as a missing section and the batch run was
+    another than the one written (#3342): each entry path refuses it, naming
+    the key, the closest known one and the keys a sweep takes."""
+    takes = f"a sweep takes {', '.join(expand_module.SWEEP_KEYS)}"
+    for expand in (
+        lambda: expand_module.check_constraint_keys(sweep),
+        lambda: expand_module.check_constraint_keys(sweep, expands=True),
+        lambda: expand_module.expand_config(OmegaConf.create({"sweep": sweep})),
+        lambda: expand_sweep(sweep, None),
+    ):
+        with pytest.raises(ValueError) as error:
+            expand()
+        assert f"sweep has unknown key {named}" in str(error.value)
+        assert str(error.value).endswith(takes)
+
+
+def test_every_unknown_key_is_named() -> None:
+    with pytest.raises(ValueError) as error:
+        expand_module.check_sweep_keys({"constraint": {}, "bindngs": {}, "seed": 1})
+    message = str(error.value)
+    assert message.startswith(
+        "sweep has unknown keys constraint (did you mean constraints?), "
+        "bindngs (did you mean bindings?);"
+    )
+
+
+def test_the_lanelet_sweeper_refuses_an_unknown_key_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import MagicMock
+
+    from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as mod
+
+    monkeypatch.delenv("HYDRA_FULL_ERROR", raising=False)
+    sweeper = mod.LaneletConstraintSweeper()
+    sweeper.config = OmegaConf.create(
+        {
+            "map": {"source": "https://example.com/never-cloned.git"},
+            "sweep": {"constraints": {_PICK: [{"type": "is_junction"}]}, "bindigs": {}},
+            "hydra": {"runtime": {"choices": {"scenario": "cut_in/left"}}},
+        }
+    )
+    sweeper.launcher = MagicMock()
+    with pytest.raises(SystemExit) as caught:
+        sweeper.sweep([])
+    assert caught.value.code == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1, lines
+    assert lines[0].startswith(
+        "Error: cut_in/left: sweep has unknown key bindigs (did you mean bindings?)"
+    ), lines
+    sweeper.launcher.launch.assert_not_called()
+
+
+@pytest.mark.parametrize("key", expand_module.SWEEP_KEYS)
+def test_every_key_a_sweep_takes_is_accepted(key: str) -> None:
+    expand_module.check_sweep_keys({key: None})
+    # Null is a missing section: nothing else is refused of it.
+    expand_module.check_constraint_keys({key: None})
+
+
+def test_the_keys_a_sweep_takes_cover_the_sweep_config_and_the_docs() -> None:
+    """Every field of :class:`SweepConfig` and every ``sweep.<key>`` the docs
+    name is a key a sweep takes, so documenting a key without accepting it
+    (or the other way round) fails here."""
+    import dataclasses
+    import re
+
+    from autoware_carla_scenario import SweepConfig
+
+    fields = {field.name for field in dataclasses.fields(SweepConfig)}
+    assert fields <= set(expand_module.SWEEP_KEYS)
+    named = {
+        match
+        for doc in _DOCS.rglob("*.md")
+        for match in re.findall(
+            r"(?<![\w.${])sweep\.(?!yaml\b)(\w+)", doc.read_text(encoding="utf-8")
+        )
+    }
+    assert named, "the docs name no sweep key"
+    assert named <= set(expand_module.SWEEP_KEYS), named - set(expand_module.SWEEP_KEYS)
+    # And the docs say which keys a sweep takes.
+    usage = (_DOCS / "usage.md").read_text(encoding="utf-8")
+    for key in expand_module.SWEEP_KEYS:
+        assert f"`{key}`" in usage, key
+
+
+@pytest.mark.parametrize(
+    "conf",
+    sorted(_SCENARIO_CONFS.rglob("*.yaml")),
+    ids=lambda conf: str(conf.relative_to(_SCENARIO_CONFS)),
+)
+def test_the_shipped_scenarios_sweeps_take_only_known_keys(conf: Path) -> None:
+    sweep = OmegaConf.select(OmegaConf.load(conf), "sweep")
+    if sweep is not None:
+        expand_module.check_sweep_keys(sweep)

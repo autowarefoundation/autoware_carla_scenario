@@ -28,6 +28,7 @@ from ..constants import EGO_ROLE_NAME, tick_seconds
 from ..control_domain import ControlDomain
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
+from ..enum_settings import enum_setting
 from ..kinematics import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
 from ..trajectory.model import (
@@ -385,7 +386,8 @@ class ArriveTogetherAction(BaseAction):
             and no final speed; with a number out of range (a speed,
             factor, steady state, limit or tolerance negative or, where it
             has to be, not positive; any not finite or a boolean), or a final
-            speed above *max_speed_ms*.
+            speed above *max_speed_ms*; with a *meet* or *start* that names
+            no member.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -487,6 +489,9 @@ class ArriveTogetherAction(BaseAction):
         label: str = "arrive_together",
         once: bool = True,
     ) -> None:
+        # A name as text ("PATHS_CROSS") matched no member (#3296).
+        meet = enum_setting("meet", MeetingPoint, meet)
+        start = enum_setting("start", ArrivalStart, start)
         if meet is MeetingPoint.POSITIONS and (
             position is None or partner_position is None
         ):

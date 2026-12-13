@@ -72,6 +72,11 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+#: How the JSON files are written what UTF-8 cannot encode: a lone surrogate
+#: (a file name or a variable that is not UTF-8), which sits in a JSON string,
+#: as the JSON escape json.loads reads back as the same string (#3482).
+_ERRORS = "backslashreplace"
+
 #: Bumped when the manifest changes in a way an older worker cannot read.
 #: Version 2 is a batch submitted with ``launcher.remote_cwd``: its jobs find
 #: the batch at ``batch_dir_relative`` under their working directory, not at
@@ -148,11 +153,16 @@ def write_json(path: Path, data: Any) -> None:
     which strict parsers (jq, ``JSON.parse``) refuse.  A caller with such
     values writes them through
     :func:`~autoware_carla_scenario.json_finite.finite_json` (#2819).
+
+    Text is written as it reads, but for a lone surrogate (an error naming a
+    file whose name is not UTF-8, a variable of the environment that is
+    not), which no UTF-8 file can hold: it is written as its JSON escape
+    (``"\\udce9"``), which reads back as the same string (#3482).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
         os.replace(tmp, path)
@@ -228,7 +238,9 @@ def sbatch_in_flight(submission: SubmissionRecord, now: float | None = None) -> 
 def sbatch_timed_out(submission: SubmissionRecord) -> bool:
     """Whether *submission* has no job id because its sbatch timed out
     (``sbatch_timed_out``, which ``submit_cases`` records, #1791): SLURM may
-    have taken the job all the same, under a job id nobody was told.
+    have taken the job all the same, under a job id nobody was told.  An
+    sbatch interrupted while it ran is recorded so too (#3379; the record
+    also says ``sbatch_interrupted``).
 
     Such a record still counts as in flight (:func:`sbatch_in_flight`) for
     :data:`SBATCH_IN_FLIGHT_SECONDS`, as one whose sbatch has not returned."""
@@ -243,7 +255,8 @@ def no_job_note(submission: SubmissionRecord, now: float | None = None) -> str:
     if sbatch_timed_out(submission):
         at = submission.timed_out_at_text()
         return (
-            "no job id: sbatch timed out"
+            "no job id: sbatch "
+            + ("was interrupted" if submission.says_interrupted else "timed out")
             + ("" if at is None else f" at {at}")
             + "; the job may exist all the same: check `squeue --me`"
         )
@@ -276,7 +289,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
     file *tmp* (open as *fd*), which is removed; whether it was created
     (:func:`_create_exclusive`)."""
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             stream.write(text)
         try:
             os.link(tmp, path)
@@ -289,7 +302,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
                 created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
                 return False
-            with os.fdopen(created, "w", encoding="utf-8") as stream:
+            with os.fdopen(created, "w", encoding="utf-8", errors=_ERRORS) as stream:
                 stream.write(text)
         return True
     finally:
@@ -369,7 +382,8 @@ class SubmissionRecord(_Record):
     #1352), its ``cases`` and the ``chunks`` its tasks run, its ``launcher``
     settings, its ``job_id`` and ``collect_job_id`` (``null`` until sbatch
     returns), its ``sbatch`` command line, and either that its sbatch timed
-    out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791) or the
+    out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791; with
+    ``sbatch_interrupted`` when it was interrupted instead, #3379) or the
     ``collect_sbatch`` of the job collecting it and why that failed
     (``collect_error``) -- or anything a hand or another version left there.
     """
@@ -434,6 +448,12 @@ class SubmissionRecord(_Record):
         """Whether the record says its sbatch timed out: its
         ``sbatch_timed_out`` is ``true`` (``is True``: no other true value)."""
         return self.document.get("sbatch_timed_out") is True
+
+    @property
+    def says_interrupted(self) -> bool:
+        """Whether the record says its sbatch was interrupted while it ran
+        (#3379): its ``sbatch_interrupted`` is ``true`` (``is True``)."""
+        return self.document.get("sbatch_interrupted") is True
 
     def timed_out_at_text(self) -> str | None:
         """When the record says its sbatch timed out, as text: a true

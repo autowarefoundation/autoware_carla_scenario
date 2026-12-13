@@ -125,6 +125,7 @@ from .job_status import (
 from .job_status import _remove_earlier_outputs as _remove_earlier_outputs
 from .job_status import _remove_marker as _remove_marker
 from .job_status import _remove_run_stems as _remove_run_stems
+from .job_status import _remove_unplanned_jobs as _remove_unplanned_jobs
 from .job_status import _write_marker as _write_marker
 from .job_status import _write_unfinished_marker as _write_unfinished_marker
 
@@ -611,7 +612,10 @@ class LaneletConstraintSweeper(Sweeper):
         earlier sweep left there, only the entries of the jobs a
         ``--resume-from`` rerun skips (*skipped*, as :meth:`_job_paths`
         gives them; none when not resuming) are kept: any other entry is
-        not a job of this sweep (#3146).
+        not a job of this sweep (#3146).  So are the numbered job
+        directories an earlier sweep left there that are none of this
+        sweep's, which lose what that sweep's jobs left in them
+        (:func:`.job_status._remove_unplanned_jobs`, #3427).
 
         A job whose directory cannot be told is left out of the plan; a plan
         that cannot be written is logged, and the sweep runs anyway.
@@ -648,6 +652,7 @@ class LaneletConstraintSweeper(Sweeper):
                 )
             else:
                 logger.info("Planned %d job(s) in %s.", len(jobs), path)
+        _remove_unplanned_jobs(found, skipped)
         return [None if paths is None else (paths[1], paths[2]) for paths in found]
 
     def sweep(self, arguments: list[str]) -> Any:

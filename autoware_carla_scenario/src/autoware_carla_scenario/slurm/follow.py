@@ -155,7 +155,8 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
             )
             print(  # noqa: T201
                 f"Error: submission {index} of this batch has no job id to "
-                "follow: its sbatch timed out"
+                "follow: its sbatch "
+                + ("was interrupted" if submission.says_interrupted else "timed out")
                 + ("" if at is None else f" at {at}")
                 + ", and SLURM may have taken the job all the same. If "
                 "`squeue --me` lists it, collect the batch once it ends: "

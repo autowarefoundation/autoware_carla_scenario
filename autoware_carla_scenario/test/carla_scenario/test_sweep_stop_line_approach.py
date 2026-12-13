@@ -49,9 +49,10 @@ _SCENARIO_DIR = Path(examples_package.__file__).parent / "conf" / "scenario"
 _TOLERANCE_M = 0.05
 
 #: How much short of (or past) its offset any swept case may start, in metres. The
-#: walk-back measures back along the routing graph's first predecessor and
-#: this test forward along every following lane, whose centerlines can differ
-#: by a few centimetres where lanes meet; the case of #2392 was over 5 m short.
+#: walk-back measures back along the lane the walk-back takes (no turn first,
+#: then the straightest) and this test forward along every following lane,
+#: whose centerlines can differ by a few centimetres where lanes meet; the case
+#: of #2392 was over 5 m short.
 _SHORT_M = 0.5
 
 

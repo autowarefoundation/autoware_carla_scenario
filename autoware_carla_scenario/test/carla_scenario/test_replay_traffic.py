@@ -8,11 +8,15 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-from autoware_carla_scenario.actions.replay_traffic import ReplayTrafficAction
+from autoware_carla_scenario.actions.replay_traffic import (
+    ReplayTrafficAction,
+    forget_replay_roles,
+)
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.conditions.elapsed_time import ElapsedTimeCondition
 from autoware_carla_scenario.replay import (
@@ -235,6 +239,107 @@ def test_a_t4_scene_with_a_short_annotation_column_is_refused(
         match=f"annotations.{column} must have [0-9]+ entries, not shape \\(1,\\)",
     ):
         load_recording(bad)
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        [0, 5, 2, 3, 4],
+        [-1, 1, 2, 3, 4],
+        [0, 2, 1, 3, 4],
+        # Each step up once subtracted, as np.diff does, wrapped past int64.
+        [0, 2**63 - 1, -(2**63), -(2**62), 4],
+    ],
+    ids=["past the count", "negative", "decreasing", "wrapping past int64"],
+)
+def test_a_t4_scene_with_bad_offsets_is_refused(
+    tmp_path: Path, offsets: list[int]
+) -> None:
+    """Not an IndexError, nor an object read on another row: a negative
+    offset indexed from the end, a decreasing pair moved objects (#3282)."""
+    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from autoware_carla_scenario.t4_scene.convert import _array
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        *[
+            _tick(100 + i, _state(1, 0.5 * i, 0.0), _state(2, 5.0 + i, 1.0))
+            for i in range(8)
+        ],
+    )
+    path, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    scene = t4_scene_pb2.T4Scene.FromString(path.read_bytes())
+    written = np.frombuffer(scene.annotations.box_offsets.data, dtype="<i8")
+    assert written.tolist() == [0, 1, 2, 3, 4]  # four rows, an object each
+    scene.annotations.box_offsets.CopyFrom(_array(np.array(offsets, np.int64), "i8"))
+    bad = tmp_path / "bad.t4scene.pb"
+    bad.write_bytes(scene.SerializeToString())
+    with pytest.raises(ValueError, match="offsets must start at 0 and not decrease"):
+        load_recording(bad)
+
+
+@pytest.mark.parametrize(
+    ("table", "rows", "message"),
+    [
+        ("category", [{"token": "c0"}], r"category\.json: row 'c0': KeyError: 'name'"),
+        (
+            "instance",
+            [{"category_token": "c0"}],
+            r"instance\.json: row None: KeyError: 'token'",
+        ),
+        (
+            "sample",
+            [{"token": "s0", "timestamp": None}],
+            r"sample\.json: row 's0': TypeError: ",
+        ),
+        ("sample", [{"timestamp": 0}], r"sample\.json: row None: KeyError: 'token'"),
+        # json reads Infinity: int() of it overflows.
+        (
+            "sample",
+            [{"token": "s0", "timestamp": math.inf}],
+            r"sample\.json: row 's0': OverflowError",
+        ),
+        (
+            "sample_annotation",
+            [{"token": "a0", "sample_token": ["s0"], "instance_token": "i0"}],
+            r"sample_annotation 'a0': .*unhashable",
+        ),
+        (
+            "instance",
+            [{"token": "i0", "category_token": ["c0"]}],
+            r"sample_annotation 'a0': .*unhashable",
+        ),
+    ],
+)
+def test_a_t4_dataset_table_missing_a_field_is_refused_naming_it(
+    tmp_path: Path, table: str, rows: list[dict[str, Any]], message: str
+) -> None:
+    """A ValueError naming the table, as for a sample_annotation, not a bare
+    KeyError or TypeError (#3283)."""
+    tables = {
+        "sample": [{"token": "s0", "timestamp": 1_000_000}],
+        "instance": [{"token": "i0", "category_token": "c0"}],
+        "category": [{"token": "c0", "name": "car"}],
+        "sample_annotation": [
+            {
+                "token": "a0",
+                "sample_token": "s0",
+                "instance_token": "i0",
+                "translation": [0.0, 0.0, 0.0],
+                "size": [1.8, 4.0, 1.5],
+                "rotation": [1.0, 0.0, 0.0, 0.0],
+            }
+        ],
+    }
+    tables[table] = rows
+    annotation = tmp_path / "Run.t4" / "annotation"
+    annotation.mkdir(parents=True)
+    for name, content in tables.items():
+        (annotation / f"{name}.json").write_text(json.dumps(content))
+    with pytest.raises(ValueError, match=message):
+        load_recording(tmp_path / "Run.t4")
 
 
 # -- where a track is ------------------------------------------------------------
@@ -506,17 +611,19 @@ def test_until_ends_the_replay_early(
 def test_a_repeating_replay_plays_the_recording_again(
     dataset: Path, map_offsets: tuple[float, float, float]
 ) -> None:
+    forget_replay_roles()
     world = _World()
     action = ReplayTrafficAction(dataset, once=False)
     _run(action, world, 10)  # the recording is 0.4 s; its end is a run's
     assert action.state is ActionState.END_TRANSITION
     assert world.alive == {}
-    assert len(action.take_spawns()) == 1
-    # Back in standby, the next trigger starts the recording over.
+    assert [role for role, _ in action.take_spawns()] == ["replay1"]
+    # Back in standby, the next trigger starts the recording over, naming
+    # its road user afresh.
     _run(action, world, 2, start=10 * _TICK)
     assert not action.finished
     assert len(world.alive) == 1
-    assert len(action.take_spawns()) == 1
+    assert [role for role, _ in action.take_spawns()] == ["replay2"]
 
 
 def test_start_time_skips_into_the_recording(
@@ -609,3 +716,111 @@ def test_a_reset_replays_from_the_start(
 def test_bad_times_are_refused(dataset: Path, kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="must be finite and not negative"):
         ReplayTrafficAction(dataset, **kwargs)
+
+
+# -- role names across runs (#3331) ------------------------------------------
+
+
+def _two_cars(root: Path) -> Path:
+    return write_t4_dataset(
+        root,
+        {
+            "car": ("vehicle.car", _straight(range(5), 10.0, 10.0)),
+            "car2": ("vehicle.car", _straight(range(5), 30.0, 10.0)),
+        },
+    )
+
+
+def _roles(action: ReplayTrafficAction, world: _World, ticks: int = 3) -> list[str]:
+    _run(action, world, ticks)
+    return [role for role, _ in action.take_spawns()]
+
+
+def test_two_replays_of_one_run_never_share_a_name(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    forget_replay_roles()
+    world = _World()
+    first = ReplayTrafficAction(_two_cars(tmp_path / "A.t4"))
+    second = ReplayTrafficAction(_two_cars(tmp_path / "B.t4"))
+    assert _roles(first, world) == ["replay1", "replay2"]
+    assert _roles(second, world) == ["replay3", "replay4"]
+
+
+def test_each_run_names_its_road_users_from_replay1(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    """A case of a batch (or of an in-process multirun) names the road users
+    it replays as it would alone, whatever ran before it in the process: the
+    names are its WOSAC object ids, which a scenario's rollouts must share
+    (#3331).  Through run_scenario, so the runner has to start the count
+    again, not only a test."""
+    from .test_scenario_runner import _make_runner, _mock_scenario
+
+    class _Stop(Exception):
+        pass
+
+    dataset = _two_cars(tmp_path / "Run.t4")
+    # An earlier run in the process replayed the same recording.
+    _roles(ReplayTrafficAction(dataset), _World())
+
+    runner = _make_runner(None)
+    runner.output_dir = tmp_path
+    runner._world = MagicMock()
+    roles: list[str] = []
+
+    def setup() -> None:
+        roles.extend(_roles(ReplayTrafficAction(dataset), _World()))
+        raise _Stop  # enough: the names are all this run is asked for
+
+    scenario = _mock_scenario()
+    scenario.setup.side_effect = setup
+    with pytest.raises(_Stop):
+        runner.run_scenario(scenario, reset_world=False)
+
+    assert roles == ["replay1", "replay2"]
+
+
+def test_a_refused_spawn_keeps_its_name(
+    tmp_path: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    """A spawn the server refuses, tried again on a later tick, brings its
+    road user in under the name it was first tried with: a rollout in which
+    one spawn failed names each road user as one in which none did (#3331,
+    #3422)."""
+
+    class _RefusesOnce(_World):
+        def __init__(self) -> None:
+            super().__init__()
+            self.refused = False
+
+        def try_spawn_actor(self, blueprint: _Blueprint, transform: Any) -> Any:
+            if not self.refused:
+                self.refused = True
+                return None
+            return super().try_spawn_actor(blueprint, transform)
+
+    forget_replay_roles()
+    clean = ReplayTrafficAction(_two_cars(tmp_path / "Clean.t4"))
+    _run(clean, _World(), 3)
+    forget_replay_roles()
+    world = _RefusesOnce()
+    action = ReplayTrafficAction(_two_cars(tmp_path / "Run.t4"))
+    _run(action, world, 3)
+    spawns = action.take_spawns()
+    assert world.refused
+    # Each track keeps the name it has when no spawn is refused.
+    assert (
+        action.replayed
+        == clean.replayed
+        == {
+            "car": "replay1",
+            "car2": "replay2",
+        }
+    )
+    assert sorted(role for role, _ in spawns) == ["replay1", "replay2"]
+    # Each actor answers to the name it was recorded under.
+    assert {role: world.alive[actor_id].role for role, actor_id in spawns} == {
+        "replay1": "replay1",
+        "replay2": "replay2",
+    }

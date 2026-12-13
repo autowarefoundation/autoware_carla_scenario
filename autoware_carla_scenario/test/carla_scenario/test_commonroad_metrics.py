@@ -35,6 +35,7 @@ from autoware_carla_scenario.commonroad import map as cr_map
 from autoware_carla_scenario.commonroad import session as cr_session
 from autoware_carla_scenario.commonroad import worker as cr_worker
 from autoware_carla_scenario.commonroad.map import MAP_FILE, commonroad_map
+from autoware_carla_scenario.utils import cache_entry
 from autoware_carla_scenario.conditions import ComparisonRule, MetricCondition
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 from autoware_carla_scenario.failure import FailureCategory
@@ -358,7 +359,7 @@ def test_a_stale_cache_entry_moved_aside_meanwhile_is_not_an_error(
                 rename(path.parent, aside / "stale")  # the other conversion
             raise
 
-    monkeypatch.setattr(cr_map.os, "rename", racing_rename)
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
     assert cr_map.commonroad_map("<OpenDRIVE/>", tmp_path) == path
     assert path.read_text(encoding="utf-8") == "<commonRoad/>"
 
@@ -381,7 +382,7 @@ def test_a_plain_conversion_landing_while_the_stale_entry_is_aside_is_kept(
             (other / cr_map.MAP_FILE).write_text("other", encoding="utf-8")
             rename(other, path.parent)  # the other conversion, unlocked
 
-    monkeypatch.setattr(cr_map.os, "rename", racing_rename)
+    monkeypatch.setattr(cache_entry.os, "rename", racing_rename)
     assert cr_map.commonroad_map("<OpenDRIVE/>", tmp_path) == path
     assert path.read_text(encoding="utf-8") == "other"
     key = path.parent.name
@@ -1338,6 +1339,7 @@ def test_a_condition_on_a_heavy_metric_turned_off_is_not_judged(
             MetricCondition(CRIME_TTR_S, ComparisonRule.LESS_THAN, 1.0, label="ttr"),
             result=passed,
             worlds=_hit_at_two(),
+            ended_by_condition=True,
         )
     assert result.passed
     assert "crime_ttr_s is a heavy metric, and the heavy metrics are off" in caplog.text

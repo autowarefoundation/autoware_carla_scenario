@@ -66,6 +66,16 @@ def _check_number(key: str, value: float) -> None:
         raise ValueError(f"{key} must be a number, got {value!r}")
 
 
+def _finite(value: float) -> bool:
+    """``math.isfinite(value)``, false for an int no float can hold
+    (``10**400``), which it refuses with an ``OverflowError`` naming no
+    field (#3256)."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _is_host_port(address: str) -> bool:
     """Whether *address* is ``host:port``: a host, a colon, and a port of
     ASCII digits from 0 to 65535.  Split at the last colon, so a bracketed
@@ -197,7 +207,9 @@ class AutowareBridgeConfig:
         given_ticks = self.ready_timeout_ticks
         _check_number("ready_timeout_ticks", given_ticks)
         if (
-            not math.isfinite(given_ticks)
+            # An int is whole and finite however large; math.isfinite()
+            # refused one past the largest float with an OverflowError.
+            (isinstance(given_ticks, float) and not math.isfinite(given_ticks))
             or given_ticks <= 0
             or given_ticks != math.floor(given_ticks)
         ):
@@ -209,7 +221,7 @@ class AutowareBridgeConfig:
         if self.timeout_s is not None:
             timeout_s: float = self.timeout_s
             _check_number("timeout_s", timeout_s)
-            if not math.isfinite(timeout_s) or timeout_s <= 0.0:
+            if not _finite(timeout_s) or timeout_s <= 0.0:
                 raise ValueError(
                     f"timeout_s must be positive and finite, got {timeout_s!r}"
                 )
@@ -220,27 +232,27 @@ class AutowareBridgeConfig:
                 timeout_s,
             )
         _check_number("boot_timeout_s", self.boot_timeout_s)
-        if not math.isfinite(self.boot_timeout_s) or self.boot_timeout_s <= 0.0:
+        if not _finite(self.boot_timeout_s) or self.boot_timeout_s <= 0.0:
             raise ValueError(
                 "boot_timeout_s must be positive and finite, "
                 f"got {self.boot_timeout_s!r}"
             )
         _check_number("boot_tick_period_s", self.boot_tick_period_s)
-        if not math.isfinite(self.boot_tick_period_s) or self.boot_tick_period_s < 0.0:
+        if not _finite(self.boot_tick_period_s) or self.boot_tick_period_s < 0.0:
             raise ValueError(
                 "boot_tick_period_s must be finite and not negative, "
                 f"got {self.boot_tick_period_s!r}"
             )
         liveness = self.liveness_timeout_s
         _check_number("liveness_timeout_s", liveness)
-        if not math.isfinite(liveness) or liveness < 0.0:
+        if not _finite(liveness) or liveness < 0.0:
             raise ValueError(
                 f"liveness_timeout_s must be finite and not negative, got {liveness!r}"
             )
         if self.base_link_offset_m is not None:
             offset: float = self.base_link_offset_m
             _check_number("base_link_offset_m", offset)
-            if not math.isfinite(offset):
+            if not _finite(offset):
                 raise ValueError(f"base_link_offset_m must be finite, got {offset!r}")
 
 
