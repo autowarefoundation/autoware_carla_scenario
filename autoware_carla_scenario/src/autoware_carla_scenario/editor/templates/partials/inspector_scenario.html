@@ -66,7 +66,7 @@
   <p class="ed-help">Declare a parameter first: the sweep varies parameters.</p>
 {% else %}
 {% if not document.parameters %}
-  <p class="ed-help">No parameter is declared: remove these rows, or declare the parameters they name.</p>
+  <p class="ed-help">No parameter is declared: clear this sweep, or declare the parameters it names.</p>
 {% endif %}
 {% set sweep_specs = sweep_fields(document) %}
 {% set rows = sweep_rows(document) %}

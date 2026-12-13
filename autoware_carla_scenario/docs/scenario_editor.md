@@ -818,7 +818,7 @@ inspector's form (`parameters.<i>.<field>`, `parameters.__rows`,
   *Derived* (a parameter and the expression it is worked out by),
   *Relations* (conditions a case must meet) and *Tags* (a tag and the
   condition a case carries it under), with *Samples* and *Seed*. Empty
-  tables remove the sweep.
+  tables with *Samples* and *Seed* blank remove the sweep.
 
 What the tables hold is the validator's to judge, as any field is: a row
 naming no parameter, a relation naming an undeclared one, a value outside the
