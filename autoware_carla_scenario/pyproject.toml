@@ -223,9 +223,10 @@ t4 = [
 # HILS PC, that follows the run's ego through typesafe_carla (its sensors
 # optionally rendered by carla_canvas) and streams it to the ECUs under test
 # as their own traffic -- CAN frames, GNSS receiver output, LiDAR UDP packets,
-# camera frames -- through hilspy (a Rust core in one abi3 wheel).
+# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.18
+# for the Seyond and Cepton LiDARs.
 hils = [
-    "hilspy>=0.16,<0.18",
+    "hilspy>=0.18,<0.19",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
@@ -233,7 +234,7 @@ hils = [
 # runs through ansible-runner.
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.17,<0.18",
+    "hilspy>=0.18,<0.19",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
