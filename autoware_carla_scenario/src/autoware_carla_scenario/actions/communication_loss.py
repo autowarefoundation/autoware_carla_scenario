@@ -188,11 +188,12 @@ class CommunicationLossAction(BaseAction):
         self._started_at = self._now
         found = find_hils_entity(self._entity_name)
         if found is None:
-            logger.warning(
-                "CommunicationLossAction: '%s' is not driven through the HILS "
-                "bridge (ego.entity=hils); there is no communication to stop",
-                self._entity_name,
-            )
+            if self._report_unfit():
+                logger.warning(
+                    "CommunicationLossAction: '%s' is not driven through the HILS "
+                    "bridge (ego.entity=hils); there is no communication to stop",
+                    self._entity_name,
+                )
             return
         entity: HilsEgoEntity = found
         cut_id = entity.disconnect(self._device, self._messages, self._direction)
