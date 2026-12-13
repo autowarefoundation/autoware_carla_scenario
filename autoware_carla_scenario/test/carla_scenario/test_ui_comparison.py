@@ -452,3 +452,24 @@ def test_hydra_s_own_overrides_with_a_plus_are_no_part_of_the_key(
     leading ``+`` as without one, as the positional ones are."""
     assert comparison.override_key("pkg/x", ["a=1", hydra]) == "pkg/x|a=1"
     assert comparison.override_key("pkg/x", [hydra]) is None
+
+
+def test_a_route_case_s_position_among_the_matches_is_no_part_of_the_key() -> None:
+    """#3492: ``scenario.route.index`` and ``scenario.route.case_count`` say
+    where a route case stands among the matches, which another match changes;
+    the match itself (its lanelets, ``start_s``, ...) stays in the key."""
+
+    def route(index: int, count: int, start_s: float) -> list[str]:
+        return [
+            f"scenario.route.index={index}",
+            f"+scenario.route.case_count={count}",
+            "scenario.route.lanelet_ids=[10,11]",
+            f"scenario.route.start_s={start_s}",
+        ]
+
+    key = comparison.override_key("pkg/x", route(0, 2, 0.0))
+    assert key == (
+        "pkg/x|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=0.0"
+    )
+    assert comparison.override_key("pkg/x", route(1, 3, 0.0)) == key
+    assert comparison.override_key("pkg/x", route(0, 2, 5.0)) != key

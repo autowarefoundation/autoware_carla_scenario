@@ -75,7 +75,10 @@ blueprint mini-carla lacks has to be set (`ego.vehicle_type=...`).
 The cases of the two sides pair up by what they ran, as the
 [viewer's comparison](usage.md#comparing-runs) pairs them: the scenario and
 the case's own overrides -- a batch case's (its route match, its parameters),
-a multirun job's beyond those every job shares -- not by position. A case
+a multirun job's beyond those every job shares -- not by position: a route
+case's place among the matches (`scenario.route.index`) and their number
+(`scenario.route.case_count`) are left out, as the ODD sampler's `odd_case`
+is, and the match itself (`lanelet_ids`, `start_s`, ...) names it. A case
 keeps its pair when a sweep's order or size changes, and a case one side
 ran and the other did not is a difference of its own (`missing`). Cases of one
 side that ran the same (a sweep that names no case by its overrides) are
