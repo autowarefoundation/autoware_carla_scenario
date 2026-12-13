@@ -1088,12 +1088,13 @@ class GitMapCache:
         ``\\`` escapes the character after it (:func:`_literal_pattern`), so
         a map directory named ``Town[1]`` is looked for as itself rather than
         as a character class that matches nothing, which would report its
-        pointers present and skip the pull (#2233).
+        pointers present and skip the pull (#2233).  A leading ``/`` anchors
+        a pattern at the repository root, as it does for git-lfs (#3486).
         """
         return all(
             not is_lfs_pointer(path)
             for pattern in wanted
-            for path in worktree.glob(_glob_pattern(pattern))
+            for path in worktree.glob(_glob_pattern(pattern.lstrip("/")))
         )
 
     def _git(self, cwd: Optional[Path], *args: str, capture: bool = False) -> str:
