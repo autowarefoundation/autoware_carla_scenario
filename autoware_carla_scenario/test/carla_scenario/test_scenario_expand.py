@@ -989,6 +989,31 @@ def test_the_cli_refuses_a_flag_it_does_not_take(
     assert captured.err == f"Error: scenario-expand does not take {flag}\n"
 
 
+# A Hydra sweep override is refused as one, not passed to compose, which
+# asked for the --multirun just given (#3493): no batch lists its product
+# (Hydra's basic sweeper runs the scenario as configured, not its sweep).
+@pytest.mark.parametrize(
+    ("args", "override"),
+    [
+        (["scenario=cut_in/left", "seed=range(0,2)", "-m"], "seed=range(0,2)"),
+        (["scenario=cut_in/left", "seed=1,2"], "seed=1,2"),
+        (["--multirun", "scenario=cut_in/*", "seed=choice(1,2)"], "seed=choice(1,2)"),
+    ],
+)
+def test_the_cli_refuses_a_hydra_sweep_override(
+    args: list[str], override: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from autoware_carla_scenario.examples.expand import main
+
+    assert main(args) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"Error: scenario-expand does not expand Hydra sweep overrides "
+        f"({override}): list each value's cases with its own command\n"
+    )
+
+
 def test_the_cli_ctrl_c_prints_one_line_and_exits_130(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
