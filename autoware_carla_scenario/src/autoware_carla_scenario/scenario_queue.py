@@ -1064,9 +1064,13 @@ class ScenarioQueue:
         time this runs, so the road network is right there in the world -- and
         writing it to *opendrive_path* means the sweeper and the editor, which
         run before any world exists, find it on disk from then on.
+
+        It is the CARLA town's: the installation's original when
+        ``<MAP_NAME>_PATH`` names one (``capture_opendrive``, #3485), and never
+        a world this queue installed its own map into (``overwrite_xodr``).
         """
         destination = self._opendrive_path
-        if destination is None or self._runner is None:
+        if destination is None or self._runner is None or self._overwrite_xodr:
             return None
         if destination.is_file():
             return destination
@@ -1074,8 +1078,8 @@ class ScenarioQueue:
         world = runner._world
         if world is None:
             return None
-        written = capture_opendrive(world, destination)
-        logger.info("Wrote the loaded world's OpenDRIVE to %s", written)
+        written = capture_opendrive(world, destination, self._map_name)
+        logger.info("Wrote the town's OpenDRIVE to %s", written)
         return written
 
     def stop(self) -> None:

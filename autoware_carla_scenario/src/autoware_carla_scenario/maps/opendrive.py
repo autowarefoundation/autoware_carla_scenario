@@ -159,7 +159,9 @@ def _same_bytes(first: Path, second: Path) -> bool:
     return first.read_bytes() == second.read_bytes()
 
 
-def capture_opendrive(world: carla.World, destination: Path) -> Path:
+def capture_opendrive(
+    world: carla.World, destination: Path, map_name: Optional[str] = None
+) -> Path:
     """Write *world*'s OpenDRIVE to *destination*, and return it.
 
     The cheapest of the four sources: a run already has the town loaded.  It
@@ -167,8 +169,20 @@ def capture_opendrive(world: carla.World, destination: Path) -> Path:
     Fetch button does.  Written atomically: runs in other processes (the tasks
     of a SLURM batch, docs/slurm.md) may capture the same map meanwhile, and
     none of them may read half a file (``maps.cache._write_atomically``).
+
+    With *map_name*, the CARLA installation's ``.xodr`` for it is copied
+    instead when there is one, as :func:`ensure_xodr` takes it: once a run's
+    ``map.overwrite_xodr`` has installed another map over that file, the world
+    serves that map's roads, and only the original kept beside it is the
+    town's (:func:`installed_xodr`, #3485).
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
+    installed = installed_xodr(map_name) if map_name else None
+    if installed is not None:
+        # Whole and byte for byte, as ensure_xodr copies it.
+        _copy_atomically(installed, destination)
+        logger.info("Took OpenDRIVE for %s from %s", map_name, installed)
+        return destination
     _write_atomically(destination, str(world.get_map().to_opendrive()))
     return destination
 
