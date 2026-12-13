@@ -485,7 +485,9 @@ OpenDRIVE's own frame, so the two maps line up with no offset
 (`MapManager.mgrs_offset` is `(0, 0)`).
 
 The conversion needs roadgen, the `map` extra
-(`autoware-carla-scenario[map]`). Without it the run warns and goes on with no
+(`autoware-carla-scenario[map]`, roadgen 0.47.1 or later: earlier versions
+leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
+converted map's -- without its `ref_line`, so Autoware does not stop for it). Without it the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
 that is not still runs.
 
