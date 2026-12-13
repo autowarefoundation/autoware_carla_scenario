@@ -25,8 +25,10 @@ loaded by then)::
     TYPESAFE_CARLA_CARLA_REF=ue5-dev scenario ...   # a CARLA 0.10 / ue5-dev server
 
 mini-carla (``server.backend: mini_carla``, docs/mini_carla.md) speaks
-ue58-dev's RPC, whose world snapshots the 1.0 client cannot read: a run on it
-needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects itself
+ue58-dev's RPC and lays out its world snapshots as its ``--carla-ref``
+(default ``TYPESAFE_CARLA_CARLA_REF``) says; the one a run starts inherits the
+run's variable, and its ue58-dev snapshots the 1.0 client cannot read: a run
+on it needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects itself
 (:func:`client_ref_for_backend`).
 """
 

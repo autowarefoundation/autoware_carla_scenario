@@ -46,11 +46,15 @@ checked.
 
 ## The client
 
-mini-carla speaks LibCarla **ue58-dev**'s RPC, whose world snapshot the CARLA
-1.0 client (the framework's default) cannot read. `scenario` reads
-`server.backend` before it starts anything and, for mini-carla, starts itself
-again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded when
-typesafe_carla is first imported). With a sweep on the command line
+mini-carla speaks LibCarla **ue58-dev**'s RPC, and lays out its world
+snapshot as the CARLA release its `--carla-ref` names (default
+`$TYPESAFE_CARLA_CARLA_REF`, else 1.0) -- the client has to be of the same
+one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot. `scenario`
+reads `server.backend` before it starts anything and, for mini-carla, starts
+itself again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded
+when typesafe_carla is first imported), which the mini-carla it starts
+inherits; one already running at `server.host`:`server.port` has to have been
+started with `--carla-ref ue58-dev` too. With a sweep on the command line
 (`seed=1,2`, `'seed=range(0,32)'`) it reads the setting from the config
 composed without the sweep, so a backend a scenario's YAML or a server group
 of its own selects is still found; a sweep over what selects the backend
@@ -102,11 +106,12 @@ for the details.
 
 - Cameras, LiDARs, radars, depth and semantic images: refused at spawn time.
   A driver policy with sensors, `t4.enabled` and carla_canvas need CARLA.
-- The recorder: the run logs that there is no replay log and goes on.
-- Its blueprint library is CARLA 0.9/0.10's: `vehicle.mini.cooper`, the
-  framework's default ego, is missing (`vehicle.mini.cooper_s` and
-  `vehicle.lincoln.mkz` are there), so set `ego.vehicle_type` and the
-  scenario's NPC types to one it has.
+- No replayer: the recorder writes CARLA's recorder file (the run's replay
+  log), which `show_recorder_file_info` reads, but mini-carla cannot replay it.
+- Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
+  `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
+  names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
+  `--legacy-blueprints`.
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on

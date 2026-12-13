@@ -67,8 +67,7 @@ which that side's run would replace before the runs are read.
 
 The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
-difftest cannot either: a scenario that needs sensors runs in CARLA, and a
-blueprint mini-carla lacks has to be set (`ego.vehicle_type=...`).
+difftest cannot either: a scenario that needs sensors runs in CARLA.
 
 ## Pairing the cases
 

@@ -55,8 +55,7 @@ simulator released with typesafe_carla, on the map's OpenDRIVE. The
 ([`docs/mini_carla.md`](autoware_carla_scenario/docs/mini_carla.md)):
 
 ```bash
-uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla \
-  ego.vehicle_type=vehicle.lincoln.mkz scenario.npc_vehicle_type=vehicle.lincoln.mkz
+uv run scenario scenario=cut_in/left map=nishishinjuku server=mini_carla
 ```
 
 ### Working on this repository
