@@ -260,7 +260,8 @@ a machine that has run the Autoware setup, the map is **already there**:
 and a source naming that path resolves to it in about a millisecond, cloning
 nothing -- unless the source pins a commit, which an unpacked directory cannot
 vouch for (see [Pinning, and why it matters](#pinning-and-why-it-matters)). A
-map this framework did fetch itself lands under `.repos/` in the same root, so the two never collide and the copy Autoware provisioned always wins.
+map this framework did fetch itself lands under `.repos/` in the same root, so
+the two never collide and the copy Autoware provisioned always wins.
 
 An unpacked directory records no origin, and another repository can keep a map
 at the same path, so the shortcut is taken only for a source naming a
