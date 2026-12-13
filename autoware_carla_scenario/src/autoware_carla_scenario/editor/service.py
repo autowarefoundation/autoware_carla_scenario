@@ -1958,10 +1958,17 @@ class EditorService:
         buttons send.  A larger one would be stored as a column hint the
         canvas then draws a column per step for, on every later page of the
         draft (#2559).
+
+        An init action has no step to move along -- its phase runs once,
+        before the first one -- so moving it changes nothing: a column hint
+        stored for it would only be read as a floor for what waits on it
+        (#3477).
         """
         action = document.action(action_id)
         if action is None:
             raise EditorError(f"No action named {action_id!r}.")
+        if action.phase == "init":
+            return
         column = document.ui.column_of(action.id)
         step = (delta > 0) - (delta < 0)
         target = max(0, column + step)

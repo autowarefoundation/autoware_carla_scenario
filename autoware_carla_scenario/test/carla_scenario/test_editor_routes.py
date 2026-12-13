@@ -635,6 +635,22 @@ class TestPages:
         assert stored.ui.column_of(cut_in) == 2
         assert stored.ui.column_of(reaction) == 3
 
+    def test_an_init_card_offers_no_move(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The init phase has no steps to move a card along (#3477)."""
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "set_speed", "actor": "npc1", "phase": "init"},
+        )
+        init = _document(store, draft_id).actions[-1]
+        assert init.phase == "init"
+
+        body = client.get(f"/draft/{draft_id}").text
+        assert f"/action/{init.id}/move" not in body
+        client.post(f"/draft/{draft_id}/action/{init.id}/move", data={"delta": "1"})
+        assert init.id not in _document(store, draft_id).ui.nodes
+
     def test_a_condition_reads_as_subject_target_metric_value(
         self, client: TestClient, draft_id: str
     ) -> None:

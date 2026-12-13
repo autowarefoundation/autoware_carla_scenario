@@ -2345,10 +2345,13 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
     The checked :func:`~.trigger_order.step_order_warnings`', over the columns,
     titles and dependencies read off the document.
     """
+    # An init action has no step, whatever node a file stores for it: its
+    # phase runs before step 1, so nothing waiting on it is drawn too early
+    # (#3477).
     stated = {
         action.id: document.ui.nodes[action.id].column_hint
         for action in document.actions
-        if action.id in document.ui.nodes
+        if action.id in document.ui.nodes and action.phase != "init"
     }
     titles = {a.id: a.title or a.type for a in document.actions}
     dependencies = document.action_dependencies()
