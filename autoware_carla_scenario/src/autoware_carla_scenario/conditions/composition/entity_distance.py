@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
-from ...enum_settings import enum_setting
+from ...enum_settings import bool_setting, enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
@@ -115,6 +115,10 @@ class EntityDistanceCondition(CompositionCondition):
         label: str,
         signed: bool = False,
     ) -> None:
+        # "false" would read as true (#3468).
+        vertical = bool_setting("vertical", vertical)
+        edge_to_edge = bool_setting("edge_to_edge", edge_to_edge)
+        signed = bool_setting("signed", signed)
         # A name as text ("LANE") matched no member and measured the entity
         # frame (#3296).
         distance_type = enum_setting(

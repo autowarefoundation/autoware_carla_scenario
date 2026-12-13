@@ -33,6 +33,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from ..coordinate.poses import CarlaWorldPose
+from ..enum_settings import bool_setting
 from ..entity_role import _raw_role_name_in, _role_name_in, canonical_role_name
 from ..seed import check_whole_number
 from ..utils.clearance import HIDDEN_BELOW_M
@@ -164,6 +165,8 @@ class EntityFilter:
             "lanelet_ids",
             tuple(check_whole_number("EntityFilter: lanelet_ids", i) for i in ids),
         )
+        # "false" would read as true (#3468).
+        bool_setting("include_reference", self.include_reference)
 
     def validate(self) -> None:
         """Refuse bounds that can never hold.

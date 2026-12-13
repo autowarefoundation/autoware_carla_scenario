@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Optional
 
+from ..enum_settings import bool_setting
 from .base import BaseCondition, ScenarioResult, refuse_post_run
 
 if TYPE_CHECKING:
@@ -69,7 +70,9 @@ class NotCondition(BaseCondition):
         refuse_post_run(condition, "NotCondition")
         super().__init__(label=label if label is not None else condition.label)
         self._condition = condition
-        self._holds_when_pending = holds_when_pending
+        self._holds_when_pending = bool_setting(
+            "holds_when_pending", holds_when_pending
+        )
 
     def prepare(self, world: "carla.World") -> None:
         """Prepare the child (:meth:`BaseCondition.prepare`)."""
