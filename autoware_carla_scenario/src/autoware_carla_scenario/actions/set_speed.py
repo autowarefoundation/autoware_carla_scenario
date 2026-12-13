@@ -196,7 +196,13 @@ class SetSpeedAction(BaseAction):
     there rather than that the commands stopped.  On arriving the target itself
     is commanded, so that is what the vehicle is left holding.  A vehicle that
     never gets there never completes, which is the same answer a lane change
-    that does not happen gives.
+    that does not happen gives.  Without an *until* given, a vehicle that is
+    not there (despawned) when it fires is not waited for: the run holds its
+    control for the trigger's tick alone and ends, passing
+    ``endTransition`` as a reissuing action does (#3469).  A vehicle that is
+    there again before the run has ended is walked to the target after all,
+    the run holding its control again, unless another action took it
+    meanwhile.  An *until* given is still waited for.
 
     Args:
         entity_name: ``role_name`` of the vehicle to command.
@@ -255,6 +261,7 @@ class SetSpeedAction(BaseAction):
     _commanded_kmh: Optional[float]
     _velocities: WalkerVelocities
     _awaits: Optional[BaseCondition]
+    _dropped_without_vehicle: Optional[BaseCondition]
 
     def __init__(
         self,
@@ -347,6 +354,9 @@ class SetSpeedAction(BaseAction):
             )
         resolved = _ResolvedTarget()
         awaits: Optional[BaseCondition] = None
+        # The default *until* of a run that has a target to reach: a vehicle
+        # that is not there never reaches it.
+        arrival: Optional[BaseCondition] = None
         if until is None and follows:
             # It follows the reference for the rest of the run: an action with
             # no *until* would be over on the tick after it fired.
@@ -359,6 +369,7 @@ class SetSpeedAction(BaseAction):
                     entity_name, resolved, label=f"{label}_arrived"
                 )
                 until = reached
+                arrival = reached
             else:
                 arrived: BaseCondition = SpeedCondition(
                     entity_name=entity_name,
@@ -368,6 +379,7 @@ class SetSpeedAction(BaseAction):
                     label=f"{label}_arrived",
                 )
                 until = arrived
+                arrival = arrived
         elif until is None and relative_to is not None and reissue is None:
             # An immediate relative change: its target is not known until the
             # reference has a speed (#2658), so the run is held open -- the
@@ -400,6 +412,11 @@ class SetSpeedAction(BaseAction):
         self._velocities = WalkerVelocities()
         # The *until* an immediate relative change waits on, else ``None``.
         self._awaits = awaits
+        # The default *until* a run with no vehicle drops (`execute`) and the
+        # next run puts back (`_take_control`, `reset`): the waiting of an
+        # immediate relative change, the arrival of a rate-limited one; else
+        # ``None`` -- an *until* given, or a continuous one's, is kept.
+        self._dropped_without_vehicle = awaits if awaits is not None else arrival
 
     def reset(self) -> None:
         """Back to standby (:meth:`BaseAction.reset`), forgetting the walkers
@@ -409,10 +426,12 @@ class SetSpeedAction(BaseAction):
         self._velocities.clear()
 
     def _rearm(self) -> None:
-        """Put back the *until* an immediate relative change waits on, which
-        its last run dropped when it commanded the target."""
-        if self._awaits is not None:
-            self._until = self._awaits
+        """Put back the default *until* the last run dropped: the one an
+        immediate relative change waits on, dropped when it commanded the
+        target, or either that or a rate-limited change's arrival, dropped
+        when there was no vehicle."""
+        if self._dropped_without_vehicle is not None:
+            self._until = self._dropped_without_vehicle
 
     # ------------------------------------------------------------------
     # BaseAction interface
@@ -508,15 +527,31 @@ class SetSpeedAction(BaseAction):
                 logger.warning(
                     "SetSpeedAction: entity '%s' not found", str(self._entity_name)
                 )
-            if self._awaits is not None:
-                # No vehicle to command: an immediate relative change ends as
-                # an absolute one does, rather than wait for ever holding the
-                # vehicle's speed (a later speed card on it would conflict),
-                # as a lane change of no vehicle does (#2898).
+            if self._dropped_without_vehicle is not None:
+                # No vehicle to command: an immediate relative change, and a
+                # rate-limited one (whose arrival an absent vehicle never
+                # meets, #3469), end as an absolute immediate one does, rather
+                # than wait for ever holding the vehicle's speed (a later
+                # speed card on it would conflict), as a lane change of no
+                # vehicle does (#2898).
                 self._until = None
                 if self._lifecycle is not ActionState.RUNNING:
                     self._hold_for_the_trigger_tick()
             return
+
+        if (
+            self._until is None
+            and self._rate_kmh_s is not None
+            and self._dropped_without_vehicle is not None
+        ):
+            # The arrival was dropped on the trigger's tick, the vehicle not
+            # there then, and it is now, with the run not over yet (a reissue
+            # before its end): the run walks it to the target after all,
+            # holding its speed again -- unless another action took it
+            # meanwhile, which this run then leaves alone, ending.
+            if not self._resume_control():
+                return
+            self._until = self._dropped_without_vehicle
 
         found = self._target_kmh(world)
         if found is None:
