@@ -266,8 +266,9 @@ class SpawnAction(BaseAction):
             from the next tick on), where it was put; while it is not in the
             scene (not spawned yet, gone, or spawned hidden and parked under
             the map, and not brought in on this frame) the place cannot be
-            resolved (said): an entity is brought in where it was declared,
-            a prop is not added.  An entity's
+            resolved (said): an entity is brought in where it was declared
+            (on a repeating spawn's later fire, one in the scene is left
+            where it stands), a prop is not added.  An entity's
             ``None`` (or a Lanelet2 pose on lanelet 0 or less, what a card
             leaves empty): where it was declared to spawn
             (:meth:`declare_spawn`), through the same clearance check --
@@ -275,7 +276,8 @@ class SpawnAction(BaseAction):
             waits under the map; one in the scene already (not parked
             under the map, or brought in on this frame) is left where it
             stands (said once a run per action, as a warning unless this
-            action brought it in: a repeating spawn's later fires).  A
+            action brought it in: a repeating spawn's later fires, which
+            leave it there with a declared spawn too, #3491).  A
             prop needs one.
         shift_max: How far (m) on along its lane (a Lanelet2 place, or a
             route pose on a lane counted from an anchor) it may be
@@ -472,7 +474,9 @@ class SpawnAction(BaseAction):
     ) -> None:
         """Say where the entity was declared to spawn: the CARLA *pose* it is
         brought in at with no place of its own (or one that cannot be
-        resolved), through the clearance check its own place would go
+        resolved) -- on a later fire of a repeating spawn, only once it is
+        parked under the map again (one in the scene is left where it
+        stands) -- through the clearance check its own place would go
         through, shifted along *lane* (its Lanelet2 spawn) within
         *shift_max* where that is taken.  ``None``: it has no such place (a
         spawn on lanelet 0 or less), and with no place of its own it is not
@@ -549,9 +553,17 @@ class SpawnAction(BaseAction):
             2.0 * float(extent.x),
             2.0 * float(extent.y),
             walker=_is_walker(found),
+            found=found,
         )
         if place is None:
             if self._declared_given:
+                # A repeating spawn's later fire on the entity it brought in,
+                # in the scene since: left where it stands (#3491).
+                if int(found.id) in self._brought:
+                    standing = found.get_transform()
+                    z = float(standing.location.z)
+                    if not self._parked(world, z):
+                        self._say_in_scene(int(found.id), z)
                 return False
             # Not declared (a hand-written scenario's): right above where
             # it waits under the map -- if it waits there.  One in the scene
@@ -662,6 +674,7 @@ class SpawnAction(BaseAction):
         width: float,
         *,
         walker: bool,
+        found: Optional["carla.Actor"] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """Where to put a road user *length* x *width* (the action's own
         ``length`` / ``width`` where given) entering at the speed given,
@@ -669,7 +682,10 @@ class SpawnAction(BaseAction):
         when a spawn was declared for it -- where it was declared to spawn;
         ``None`` when there is neither (said where a declared spawn was
         expected) or it is taken beyond *shift_max*.  *actor_id* is its
-        actor's (``-1``: none yet)."""
+        actor's (``-1``: none yet); *found* its actor where it has one: once
+        this action brought it in this run, it goes back where it was
+        declared only while it is parked under the map again -- a repeating
+        spawn's later fire leaves it where it stands in the scene (#3491)."""
         # At the speed given, each time it is brought in: an earlier fire of a
         # repeating spawn may have slowed it behind a road user (#2597).
         self._speed = self._given_speed
@@ -683,6 +699,12 @@ class SpawnAction(BaseAction):
         place = self._place(world, actor_id, half_length, half_width)
         if place is not None or not self._declared_given:
             return place
+        if found is not None:
+            actor: "carla.Actor" = found
+            if int(actor.id) in self._brought and not self._parked(
+                world, float(actor.get_transform().location.z)
+            ):
+                return None
         # Where it was declared to spawn (#2014).
         declared = self._declared
         if declared is None:

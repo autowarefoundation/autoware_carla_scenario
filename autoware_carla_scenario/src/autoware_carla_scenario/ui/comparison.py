@@ -34,8 +34,15 @@ __all__ = [
 ]
 
 #: An override that names the case by its position (the ODD sampler's
-#: encoded case), not by what it runs: left out of a case's key.
-POSITIONAL_OVERRIDES = ("odd_case=",)
+#: encoded case; a route case's place among the matches and their number,
+#: which another match changes -- the expander leaves them out of the draws'
+#: seed too, #2607), not by what it runs: left out of a case's key, so that
+#: a case keeps its pair when a sweep's order or size changes (#3492).
+POSITIONAL_OVERRIDES = (
+    "odd_case=",
+    "scenario.route.index=",
+    "scenario.route.case_count=",
+)
 
 #: Overrides of a run that are not the case (Hydra's own).
 HYDRA_PREFIXES = ("hydra.", "hydra/")

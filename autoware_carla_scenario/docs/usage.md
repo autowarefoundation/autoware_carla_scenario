@@ -2802,8 +2802,9 @@ session's page) compares two or more sessions of the same scenarios
 (`?s=batch/2026-10-18/16-09-52&s=...`), the oldest the baseline:
 
 - **Cases** are matched by what they ran -- their sweep overrides (less
-  `++odd_case`, which names a case's position, and less the overrides of
-  the session's command line: those Hydra recorded in a CLI multirun's
+  `++odd_case`, `scenario.route.index` and `scenario.route.case_count`,
+  which name a case's position among its sweep's cases and their number,
+  and less the overrides of the session's command line: those Hydra recorded in a CLI multirun's
   `multirun.yaml`, else those every job of a multirun session shares, such
   as the Run panel's extra overrides, and all of a single run's), else the
   ODD values they were drawn at -- not by their index, so two sessions that
