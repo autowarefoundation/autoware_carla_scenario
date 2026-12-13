@@ -1065,9 +1065,10 @@ class ScenarioQueue:
         writing it to *opendrive_path* means the sweeper and the editor, which
         run before any world exists, find it on disk from then on.
 
-        It is the CARLA town's: the installation's original when
-        ``<MAP_NAME>_PATH`` names one (``capture_opendrive``, #3485), and never
-        a world this queue installed its own map into (``overwrite_xodr``).
+        It is the CARLA town's: the saved original (``.orig``) when a run
+        overwrote the town's installed file (``capture_opendrive``, #3485), and
+        never a world this queue installed its own map into
+        (``overwrite_xodr``).
         """
         destination = self._opendrive_path
         if destination is None or self._runner is None or self._overwrite_xodr:

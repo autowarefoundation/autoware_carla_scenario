@@ -414,11 +414,11 @@ CARLA's own. Before the first overwrite the installation's file is kept beside
 it as `<file>.orig` (`Town10HD_Opt.xodr.orig`), once -- an existing `.orig` is
 never replaced -- and an OpenDRIVE derived from the installation (step 2,
 **Fetch OpenDRIVE**) is copied from that original, so it is CARLA's town and
-not the last run's map. So is the one a run captures for a map that ships no
-`.xodr`: while the variable names the installation's file, the run copies its
-original rather than reading the loaded world back, whose roads are the last
-run's (#3485); a run that installs its own map (`overwrite_xodr`) captures
-nothing. To give CARLA its own roads back, copy the `.orig`
+not the last run's map. A run on a map that ships no `.xodr` captures the
+OpenDRIVE from the world it loaded; when a run overwrote the town's file, the
+capture copies the saved original (`.orig`) instead of the world, whose roads
+are then that run's (#3485). A run that installs its own map
+(`overwrite_xodr`) captures nothing. To give CARLA its own roads back, copy the `.orig`
 over the installed file. The install is a single rename, and is skipped when
 the file already holds the same bytes, so a task of a SLURM batch loading the
 map on the same installation meanwhile never reads half a file.

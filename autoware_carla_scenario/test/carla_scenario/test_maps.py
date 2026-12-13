@@ -3487,6 +3487,27 @@ def test_a_captured_opendrive_is_the_installations_original(
     assert asset.read_text() == "<OpenDRIVE>last run</OpenDRIVE>", "left as is"
 
 
+def test_a_captured_opendrive_reads_the_world_over_an_untouched_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3485: with no ``.orig`` the installed file was never overwritten, and
+    the world the run loaded (a remote server, another CARLA) is read."""
+    from types import SimpleNamespace
+
+    asset = tmp_path / "TownA.xodr"
+    asset.write_text("<OpenDRIVE>local install</OpenDRIVE>")
+    monkeypatch.setenv(map_asset_env_var("TownA"), str(asset))
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(
+            to_opendrive=lambda: "<OpenDRIVE>world</OpenDRIVE>"
+        )
+    )
+    destination = tmp_path / "derived" / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+    assert destination.read_text() == "<OpenDRIVE>world</OpenDRIVE>"
+
+
 def test_a_captured_opendrive_reads_the_world_with_no_installation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

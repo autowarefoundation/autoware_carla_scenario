@@ -162,7 +162,8 @@ def _same_bytes(first: Path, second: Path) -> bool:
 def capture_opendrive(
     world: carla.World, destination: Path, map_name: Optional[str] = None
 ) -> Path:
-    """Write *world*'s OpenDRIVE to *destination*, and return it.
+    """Write the OpenDRIVE of the town *world* has loaded to *destination*,
+    and return it.
 
     The cheapest of the four sources: a run already has the town loaded.  It
     lives beside the other three so a run fills the same cache file the editor's
@@ -170,18 +171,20 @@ def capture_opendrive(
     of a SLURM batch, docs/slurm.md) may capture the same map meanwhile, and
     none of them may read half a file (``maps.cache._write_atomically``).
 
-    With *map_name*, the CARLA installation's ``.xodr`` for it is copied
-    instead when there is one, as :func:`ensure_xodr` takes it: once a run's
-    ``map.overwrite_xodr`` has installed another map over that file, the world
-    serves that map's roads, and only the original kept beside it is the
-    town's (:func:`installed_xodr`, #3485).
+    The world is read unless a run's ``map.overwrite_xodr`` has installed
+    another map over *map_name*'s file in the CARLA installation (the
+    ``<MAP_NAME>_PATH`` variable names it): the world then serves that run's
+    roads, so the original kept beside the file (:func:`original_xodr_path`)
+    is copied instead, whole, as :func:`ensure_xodr` copies it (#3485).  An
+    untouched installation is not read: the world the run loaded -- on a
+    remote server, another CARLA, mini-carla -- is what it drives on.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    installed = installed_xodr(map_name) if map_name else None
-    if installed is not None:
-        # Whole and byte for byte, as ensure_xodr copies it.
-        _copy_atomically(installed, destination)
-        logger.info("Took OpenDRIVE for %s from %s", map_name, installed)
+    installed = map_asset_path(map_name) if map_name else None
+    original = original_xodr_path(installed) if installed is not None else None
+    if original is not None and original.is_file():
+        _copy_atomically(original, destination)
+        logger.info("Took OpenDRIVE for %s from %s", map_name, original)
         return destination
     _write_atomically(destination, str(world.get_map().to_opendrive()))
     return destination

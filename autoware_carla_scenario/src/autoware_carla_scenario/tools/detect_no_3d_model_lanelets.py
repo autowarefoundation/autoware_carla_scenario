@@ -665,7 +665,7 @@ def _opendrive_for(paths: MapPaths, world: carla.World) -> Path:
     if destination.is_file():
         return destination
     written = capture_opendrive(world, destination, paths.name)
-    logger.info("Wrote the loaded world's OpenDRIVE to %s", written)
+    logger.info("Wrote the town's OpenDRIVE to %s", written)
     return written
 
 
