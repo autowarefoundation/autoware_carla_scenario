@@ -28,7 +28,13 @@ from typing import Any, Optional
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
-from .models import ActionNode, ConditionNode, Entity, ScenarioDocument
+from .models import (
+    ActionNode,
+    ConditionNode,
+    Entity,
+    ScenarioDocument,
+    action_entity,
+)
 from .registry import (
     INT_KINDS,
     INT_LIST_KINDS,
@@ -361,7 +367,7 @@ def compile_document(
     disabled_actions = tuple(
         a.id
         for a in document.actions
-        if a.enabled is False or a.actor in disabled_entities
+        if a.enabled is False or action_entity(a) in disabled_entities
     )
     return CompiledScenario(
         document=document,

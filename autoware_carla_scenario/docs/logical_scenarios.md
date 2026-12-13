@@ -1242,7 +1242,10 @@ actions:
   their own switch says. It keeps its role (`npc<N>`), so the other
   entities' roles are the same in every case; a condition naming it --
   a collision's `target`, an `entity_distance` -- watches a role no actor
-  has, and sees no such actor.
+  has, and sees no such actor. An environment action (weather, traffic, a
+  construction zone, ...) is no entity's own: an `actor` written on one is
+  ignored -- the validator warns of it, the editor clears it -- and does not
+  take the action out with that entity.
 * The validator warns of each condition (or card field) that names an action
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
