@@ -623,6 +623,21 @@ def test_a_traffic_record_json_cannot_hold_is_left_out_not_the_result(
     assert "Leaving out what drove the traffic" in caplog.text
 
 
+def test_a_traffic_record_that_holds_itself_is_left_out_not_the_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A ``describe()`` whose record refers to itself is left out, with a
+    warning, as one JSON cannot hold is: the result is written (#3481)."""
+    looped: dict[str, Any] = {"backend": "x"}
+    looped["self"] = looped
+    with caplog.at_level("WARNING"):
+        path = _write_traffic(tmp_path, looped)
+    data = _strict_json(path.read_text())
+    assert data["passed"] is True
+    assert "traffic" not in data
+    assert "Leaving out what drove the traffic" in caplog.text
+
+
 def _ordered_npc_monitor(trajectory: MagicMock, order: list[str]) -> MagicMock:
     """A monitor with one contact still under way, which notes in *order* when
     it is finished and closed, and when *trajectory* takes its record."""
