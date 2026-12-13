@@ -30,8 +30,8 @@ from .models import (
     LaneletSlot,
     RouteSearch,
     ScenarioDocument,
-    actor_kind,
     action_entity,
+    actor_kind,
     can_be_disabled,
     color_attribute,
     condition_refs,
@@ -1106,8 +1106,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         out.warn(
             f"{path}.actor",
             f"{spec.title} acts on the world, not on an entity: its actor "
-            f"{node.actor!r} is ignored, and the action is built even where "
-            "that entity is disabled.",
+            f"{node.actor!r} is ignored (the action does not follow that "
+            "entity's `enabled`).",
             node.id,
         )
     if node.overrides and node.type not in OVERRIDING_ACTIONS:

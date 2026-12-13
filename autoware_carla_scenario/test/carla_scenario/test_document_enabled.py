@@ -207,6 +207,10 @@ def test_an_environment_action_is_built_beside_a_literally_disabled_entity() -> 
     compiled = compile_document(document)
     assert [a.node.id for a in compiled.actions] == ["gvt_enters", "weather"]
     assert compiled.disabled_actions == ("obstruction_1_parked",)
+    # It is the world's: logged on the world, not on the entity it names.
+    weather = next(a for a in compiled.actions if a.node.id == "weather")
+    assert weather.actor_role is None
+    assert compiled.actions[0].actor_role == "npc1"
 
 
 @pytest.mark.parametrize("obstructed", [0, 1])
@@ -227,6 +231,7 @@ def test_the_validator_warns_of_an_actor_on_an_environment_action() -> None:
     assert report.ok, report.errors
     warning = next(w for w in report.warnings if w.path == "actions[2].actor")
     assert "'obstruction_1' is ignored" in warning.message
+    assert "does not follow that entity's `enabled`" in warning.message
     assert warning.object_id == "weather"
 
 

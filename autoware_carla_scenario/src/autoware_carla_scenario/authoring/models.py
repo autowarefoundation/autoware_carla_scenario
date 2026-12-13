@@ -1871,8 +1871,9 @@ class ScenarioDocument(_Node):
 
         An entity or an action is out of the case when its ``enabled`` is
         false or an expression 0 there; an action is out with its entity
-        too (:func:`action_entity`: an environment action has none).  An expression with no value there (the validator reports it)
-        reads as enabled.  What the editor greys a card by.
+        too (:func:`action_entity`: an environment action has none).  An
+        expression with no value there (the validator reports it) reads as
+        enabled.  What the editor greys a card by.
         """
         from .parameters import (  # noqa: PLC0415 -- parameters imports models lazily
             ExpressionError,
