@@ -39,6 +39,7 @@ from ..authoring.models import (
     LaneletSlot,
     ScenarioDocument,
     SpawnSpec,
+    action_entity,
     condition_refs,
 )
 from ..maps import MapPaths
@@ -68,7 +69,7 @@ def _entity_of(document: ScenarioDocument, slot: LaneletSlot) -> Optional[str]:
         return slot.owner_id
     action = document.action(slot.owner_id)
     if action is not None:
-        return action.actor or None
+        return action_entity(action)
     condition = document.condition(slot.owner_id)
     if condition is not None:
         refs = condition_refs(condition, "entity")

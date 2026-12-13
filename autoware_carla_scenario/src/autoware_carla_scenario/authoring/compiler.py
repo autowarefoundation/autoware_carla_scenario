@@ -28,7 +28,13 @@ from typing import Any, Optional
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
-from .models import ActionNode, ConditionNode, Entity, ScenarioDocument
+from .models import (
+    ActionNode,
+    ConditionNode,
+    Entity,
+    ScenarioDocument,
+    action_entity,
+)
 from .registry import (
     INT_KINDS,
     INT_LIST_KINDS,
@@ -291,7 +297,10 @@ def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
     params = _resolve_entity_refs(
         spec.fields, coerce_params(spec.fields, node.params), roles
     )
-    actor_role = roles.get(node.actor) if node.actor else None
+    # An environment action's actor is never read (#3473): it is the world's,
+    # so it is logged on the world rather than on the entity it names.
+    owner = action_entity(node)
+    actor_role = roles.get(owner) if owner is not None else None
     trigger = _compile_condition(node.trigger, roles) if node.trigger else None
     advance = tuple(
         (gate.vertex - 1, _compile_condition(gate.condition, roles))
@@ -361,7 +370,7 @@ def compile_document(
     disabled_actions = tuple(
         a.id
         for a in document.actions
-        if a.enabled is False or a.actor in disabled_entities
+        if a.enabled is False or action_entity(a) in disabled_entities
     )
     return CompiledScenario(
         document=document,

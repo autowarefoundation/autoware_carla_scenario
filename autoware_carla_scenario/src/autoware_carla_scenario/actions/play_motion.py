@@ -9,6 +9,7 @@ from typing import Optional, Union
 
 import typesafe_carla.carla as carla
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions.and_condition import AndCondition
 from ..conditions.base import BaseCondition, ScenarioResult
@@ -152,9 +153,9 @@ class PlayMotionAction(BaseAction):
         self._entity_name = str(entity_name)
         self._motion_path = str(motion_path)
         self._motion = load_soma_motion(motion_path, fps)
-        self._loop = loop
+        self._loop = bool_setting("loop", loop)
         self._duration_s = duration_s
-        self._upper_body_only = upper_body_only
+        self._upper_body_only = bool_setting("upper_body_only", upper_body_only)
         self._poser = WalkerPoser(self._entity_name, "PlayMotionAction")
         self._started_at = 0.0
         self._playing = False

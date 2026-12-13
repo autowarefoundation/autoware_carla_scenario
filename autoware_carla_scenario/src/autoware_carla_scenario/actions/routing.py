@@ -46,7 +46,7 @@ from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
 from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEntity
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
-from ..enum_settings import enum_setting
+from ..enum_settings import bool_setting, enum_setting
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -593,7 +593,7 @@ class RoutingAction(TrajectoryRun):
             stop_for_walkers=stop_for_walkers,
         )
         self._goal = goal
-        self._stop_at_goal = bool(stop_at_goal)
+        self._stop_at_goal = bool_setting("stop_at_goal", stop_at_goal)
         self._until_given = until is not None
         self._finishing = False
         self._finish_m = None

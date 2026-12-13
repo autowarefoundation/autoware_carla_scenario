@@ -8,6 +8,7 @@ import math
 import operator
 from typing import TYPE_CHECKING, Optional, Sequence, Union
 
+from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
 from ..utils.traffic_light import traffic_light_state_name
@@ -116,7 +117,7 @@ class TrafficSignalAction(BaseAction):
                 self._all_lights = True
         elif lanelet2_traffic_light_ids is not None:
             self._lanelet2_ids = _traffic_light_ids(label, lanelet2_traffic_light_ids)
-        self._freeze = freeze
+        self._freeze = bool_setting("freeze", freeze)
         if route_approach not in PATH_APPROACHES:
             raise ValueError(
                 f"{label}: route_approach must be one of {list(PATH_APPROACHES)}"

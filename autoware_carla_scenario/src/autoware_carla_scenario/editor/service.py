@@ -57,6 +57,7 @@ from ..authoring.models import (
     ScenarioDocument,
     SpawnSpec,
     VertexCondition,
+    action_entity,
     as_action_phase,
     condition_refs,
 )
@@ -1596,8 +1597,9 @@ class EditorService:
         document.entities.remove(entity)
         # Through delete_action, so the conditions that waited on the entity's
         # actions go too -- dropping the actions alone would leave references
-        # to ids that no longer exist.
-        for owned in [a for a in document.actions if a.actor == entity_id]:
+        # to ids that no longer exist.  An environment action that merely names
+        # the entity is no one's and stays; sync_layout clears its actor (#3473).
+        for owned in [a for a in document.actions if action_entity(a) == entity_id]:
             self.delete_action(document, owned.id)
         # A card that cannot be without the entity (a Set Relative Speed
         # card's relative_to) goes as the entity's own do: cleared, its
