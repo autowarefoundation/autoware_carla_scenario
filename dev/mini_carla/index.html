@@ -2603,11 +2603,19 @@ version differs from the installed typesafe-carla's. Bump them together.</p>
 --release</code> in typesafe_carla's <code>simulator/</code>); the version is then not
 checked.</p>
 <h2 id="the-client">The client<a class="headerlink" href="#the-client" title="Permanent link">&para;</a></h2>
-<p>mini-carla speaks LibCarla <strong>ue58-dev</strong>'s RPC, whose world snapshot the CARLA
-1.0 client (the framework's default) cannot read. <code>scenario</code> reads
-<code>server.backend</code> before it starts anything and, for mini-carla, starts itself
-again with <code>TYPESAFE_CARLA_CARLA_REF=ue58-dev</code> (the client is loaded when
-typesafe_carla is first imported). With a sweep on the command line
+<p>mini-carla speaks LibCarla <strong>ue58-dev</strong>'s RPC, and lays out its world
+snapshot as the CARLA release its <code>--carla-ref</code> names (default
+<code>$TYPESAFE_CARLA_CARLA_REF</code>, else 1.0) -- the client has to be of the same
+one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot, and a
+ue58-dev client on a 1.0 one (a mini-carla started by hand without the
+variable) fails silently -- it connects and ticks with no error but misreads
+the world (no actors, or actors at the origin); detecting that is
+<a href="https://github.com/autowarefoundation/autoware_carla_scenario/issues/3499">#3499</a>. <code>scenario</code>
+reads <code>server.backend</code> before it starts anything and, for mini-carla, starts
+itself again with <code>TYPESAFE_CARLA_CARLA_REF=ue58-dev</code> (the client is loaded
+when typesafe_carla is first imported), which the mini-carla it starts
+inherits; one already running at <code>server.host</code>:<code>server.port</code> has to have been
+started with <code>--carla-ref ue58-dev</code> too. With a sweep on the command line
 (<code>seed=1,2</code>, <code>'seed=range(0,32)'</code>) it reads the setting from the config
 composed without the sweep, so a backend a scenario's YAML or a server group
 of its own selects is still found; a sweep over what selects the backend
@@ -2653,11 +2661,12 @@ for the details.</p>
 <ul>
 <li>Cameras, LiDARs, radars, depth and semantic images: refused at spawn time.
   A driver policy with sensors, <code>t4.enabled</code> and carla_canvas need CARLA.</li>
-<li>The recorder: the run logs that there is no replay log and goes on.</li>
-<li>Its blueprint library is CARLA 0.9/0.10's: <code>vehicle.mini.cooper</code>, the
-  framework's default ego, is missing (<code>vehicle.mini.cooper_s</code> and
-  <code>vehicle.lincoln.mkz</code> are there), so set <code>ego.vehicle_type</code> and the
-  scenario's NPC types to one it has.</li>
+<li>No replayer: the recorder writes CARLA's recorder file (the run's replay
+  log), which <code>show_recorder_file_info</code> reads, but mini-carla cannot replay it.</li>
+<li>Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
+  <code>vehicle.mini.cooper</code>, the framework's default ego, is there; CARLA 0.9's
+  names (<code>vehicle.mini.cooper_s</code>, ...) are only with mini-carla's
+  <code>--legacy-blueprints</code>.</li>
 <li>No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
@@ -2691,7 +2700,7 @@ what <code>scenario-difftest</code> compares two versions of a scenario package 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 06:31:19 UTC"><span class="timeago" datetime="2026-12-13T06:31:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 06:31:19 UTC">2026-12-13</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 06:52:06 UTC"><span class="timeago" datetime="2026-12-13T06:52:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 06:52:06 UTC">2026-12-13</span>
   </span>
 
     
