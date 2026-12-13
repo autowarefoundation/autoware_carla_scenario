@@ -49,7 +49,11 @@ checked.
 mini-carla speaks LibCarla **ue58-dev**'s RPC, and lays out its world
 snapshot as the CARLA release its `--carla-ref` names (default
 `$TYPESAFE_CARLA_CARLA_REF`, else 1.0) -- the client has to be of the same
-one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot. `scenario`
+one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot, and a
+ue58-dev client on a 1.0 one (a mini-carla started by hand without the
+variable) fails silently -- it connects and ticks with no error but misreads
+the world (no actors, or actors at the origin); detecting that is
+[#3499](https://github.com/autowarefoundation/autoware_carla_scenario/issues/3499). `scenario`
 reads `server.backend` before it starts anything and, for mini-carla, starts
 itself again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded
 when typesafe_carla is first imported), which the mini-carla it starts
