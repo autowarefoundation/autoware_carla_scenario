@@ -3132,7 +3132,11 @@ CARLA's own. Before the first overwrite the installation's file is kept beside
 it as <code>&lt;file&gt;.orig</code> (<code>Town10HD_Opt.xodr.orig</code>), once -- an existing <code>.orig</code> is
 never replaced -- and an OpenDRIVE derived from the installation (step 2,
 <strong>Fetch OpenDRIVE</strong>) is copied from that original, so it is CARLA's town and
-not the last run's map. To give CARLA its own roads back, copy the <code>.orig</code>
+not the last run's map. A run on a map that ships no <code>.xodr</code> captures the
+OpenDRIVE from the world it loaded; when a run overwrote the town's file, the
+capture copies the saved original (<code>.orig</code>) instead of the world, whose roads
+are then that run's (#3485). A run that installs its own map
+(<code>overwrite_xodr</code>) captures nothing. To give CARLA its own roads back, copy the <code>.orig</code>
 over the installed file. The install is a single rename, and is skipped when
 the file already holds the same bytes, so a task of a SLURM batch loading the
 map on the same installation meanwhile never reads half a file.</p>
@@ -3358,7 +3362,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 01:01:34 UTC"><span class="timeago" datetime="2026-12-11T01:01:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 01:01:34 UTC">2026-12-11</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 03:53:33 UTC"><span class="timeago" datetime="2026-12-13T03:53:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 03:53:33 UTC">2026-12-13</span>
   </span>
 
     
