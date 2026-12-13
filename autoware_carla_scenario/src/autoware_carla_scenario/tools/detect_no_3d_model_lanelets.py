@@ -664,8 +664,8 @@ def _opendrive_for(paths: MapPaths, world: carla.World) -> Path:
         raise MapConfigError(f"{paths.name}: no OpenDRIVE to read")
     if destination.is_file():
         return destination
-    written = capture_opendrive(world, destination)
-    logger.info("Wrote the loaded world's OpenDRIVE to %s", written)
+    written = capture_opendrive(world, destination, paths.name)
+    logger.info("Wrote the town's OpenDRIVE to %s", written)
     return written
 
 

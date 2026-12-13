@@ -1174,6 +1174,81 @@ class TestScenarioQueueUnit:
 
 
 # ---------------------------------------------------------------------------
+# The OpenDRIVE a run captures is the town's, not the last run's (#3485)
+# ---------------------------------------------------------------------------
+
+
+def _overwritten_town(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Town10HD_Opt's installed ``.xodr``, overwritten by an earlier run's
+    ``map.overwrite_xodr`` (which kept the original as its ``.orig``)."""
+    from autoware_carla_scenario.maps.opendrive import (
+        install_xodr,
+        map_asset_env_var,
+    )
+
+    asset = tmp_path / "carla" / "Town10HD_Opt.xodr"
+    asset.parent.mkdir()
+    asset.write_text("CARLA ORIGINAL")
+    monkeypatch.setenv(map_asset_env_var("Town10HD_Opt"), str(asset))
+    custom = tmp_path / "custom.xodr"
+    custom.write_text("LAST RUN CUSTOM")
+    install_xodr(custom, asset)
+    return asset
+
+
+def _serving(asset: Path) -> MagicMock:
+    """A world whose map is what the installation's file holds now."""
+    world = MagicMock()
+    world.get_map.return_value.to_opendrive.side_effect = asset.read_text
+    return world
+
+
+def test_the_captured_opendrive_is_the_installations_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asset = _overwritten_town(tmp_path, monkeypatch)
+    queue, mock_runner = _make_queue_with_mock_runner()
+    mock_runner._world = _serving(asset)
+    destination = tmp_path / ".derived" / "Town10HD_Opt.xodr"
+    queue._opendrive_path = destination
+
+    assert queue._capture_opendrive() == destination
+    assert destination.read_text() == "CARLA ORIGINAL"
+
+
+def test_a_world_with_the_queues_own_map_installed_is_never_captured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With overwrite_xodr the world is the run's map, not the town."""
+    asset = _overwritten_town(tmp_path, monkeypatch)
+    queue, mock_runner = _make_queue_with_mock_runner()
+    mock_runner._world = _serving(asset)
+    destination = tmp_path / ".derived" / "Town10HD_Opt.xodr"
+    queue._opendrive_path = destination
+    queue._overwrite_xodr = True
+
+    assert queue._capture_opendrive() is None
+    assert not destination.exists()
+
+
+def test_with_no_installation_the_loaded_world_is_captured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.maps.opendrive import map_asset_env_var
+
+    monkeypatch.delenv(map_asset_env_var("Town10HD_Opt"), raising=False)
+    queue, mock_runner = _make_queue_with_mock_runner()
+    world = MagicMock()
+    world.get_map.return_value.to_opendrive.return_value = "<OpenDRIVE/>"
+    mock_runner._world = world
+    destination = tmp_path / ".derived" / "Town10HD_Opt.xodr"
+    queue._opendrive_path = destination
+
+    assert queue._capture_opendrive() == destination
+    assert destination.read_text() == "<OpenDRIVE/>"
+
+
+# ---------------------------------------------------------------------------
 # A start() that fails undoes what it started (#711)
 # ---------------------------------------------------------------------------
 

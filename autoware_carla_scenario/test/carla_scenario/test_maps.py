@@ -3463,6 +3463,68 @@ def test_a_captured_opendrive_takes_a_scratch_name_of_its_own(tmp_path: Path) ->
     assert len(list(tmp_path.iterdir())) == 2
 
 
+def test_a_captured_opendrive_is_the_installations_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3485: once an overwrite_xodr run has installed another map over the
+    town, the world serves that map; the town's capture is the ``.orig``."""
+    from types import SimpleNamespace
+
+    asset = tmp_path / "carla" / "TownA.xodr"
+    asset.parent.mkdir()
+    asset.write_text("<OpenDRIVE>carla</OpenDRIVE>")
+    monkeypatch.setenv(map_asset_env_var("TownA"), str(asset))
+    custom = tmp_path / "custom.xodr"
+    custom.write_text("<OpenDRIVE>last run</OpenDRIVE>")
+    install_xodr(custom, asset)
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(to_opendrive=asset.read_text)
+    )
+    destination = tmp_path / "derived" / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+
+    assert destination.read_text() == "<OpenDRIVE>carla</OpenDRIVE>"
+    assert asset.read_text() == "<OpenDRIVE>last run</OpenDRIVE>", "left as is"
+
+
+def test_a_captured_opendrive_reads_the_world_over_an_untouched_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3485: with no ``.orig`` the installed file was never overwritten, and
+    the world the run loaded (a remote server, another CARLA) is read."""
+    from types import SimpleNamespace
+
+    asset = tmp_path / "TownA.xodr"
+    asset.write_text("<OpenDRIVE>local install</OpenDRIVE>")
+    monkeypatch.setenv(map_asset_env_var("TownA"), str(asset))
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(
+            to_opendrive=lambda: "<OpenDRIVE>world</OpenDRIVE>"
+        )
+    )
+    destination = tmp_path / "derived" / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+    assert destination.read_text() == "<OpenDRIVE>world</OpenDRIVE>"
+
+
+def test_a_captured_opendrive_reads_the_world_with_no_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No ``<MAP_NAME>_PATH`` (a remote server): the world is read, as before."""
+    from types import SimpleNamespace
+
+    monkeypatch.delenv(map_asset_env_var("TownA"), raising=False)
+    world = SimpleNamespace(
+        get_map=lambda: SimpleNamespace(to_opendrive=lambda: "<OpenDRIVE/>")
+    )
+    destination = tmp_path / "TownA.xodr"
+
+    assert capture_opendrive(world, destination, "TownA") == destination  # type: ignore[arg-type]
+    assert destination.read_text() == "<OpenDRIVE/>"
+
+
 # -- ensure_xodr replaces the file whole (#1264) ------------------------------
 
 
