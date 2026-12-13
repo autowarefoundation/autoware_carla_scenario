@@ -25,9 +25,11 @@ loaded by then)::
     TYPESAFE_CARLA_CARLA_REF=ue5-dev scenario ...   # a CARLA 0.10 / ue5-dev server
 
 mini-carla (``server.backend: mini_carla``, docs/mini_carla.md) speaks
-ue58-dev's RPC, whose world snapshots the 1.0 client cannot read: a run on it
-needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects itself
-(:func:`client_ref_for_backend`).
+ue58-dev's RPC and lays out its world snapshots as its ``--carla-ref``
+(default ``TYPESAFE_CARLA_CARLA_REF``) says; the one a run starts inherits the
+run's variable (ue58-dev), whose snapshots the 1.0 client cannot read, so a
+run on it needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects
+itself (:func:`client_ref_for_backend`).
 """
 
 from __future__ import annotations
@@ -71,9 +73,11 @@ otherwise: the CARLA 1.0 release's."""
 
 MINI_CARLA_CLIENT_REF = "ue58-dev"
 """The LibCarla a run on mini-carla needs: the simulator speaks ue58-dev's
-RPC, whose world snapshot leaves the static actors out (typesafe_carla 0.9's
-``World.get_static_actors``); the 1.0 client, cut before that change, waits for
-a world it cannot read and times out."""
+RPC and lays out its world snapshot as its ``--carla-ref`` says, which for the
+mini-carla a run starts is this one (it inherits the run's
+``TYPESAFE_CARLA_CARLA_REF``).  ue58-dev's snapshot leaves the static actors
+out (typesafe_carla 0.9's ``World.get_static_actors``); the 1.0 client, cut
+before that change, waits for a world it cannot read and times out."""
 
 #: The client to name for each server family, in :func:`client_server_mismatch`.
 _REF_FOR_FAMILY = {

@@ -87,7 +87,7 @@ class ServerConfig:
     #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras, LiDARs and the recorder.
+    #: and cached), and refuses cameras and LiDARs.
     backend: str = "carla"
 
     #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
