@@ -775,9 +775,10 @@ def test_a_reused_carla_is_not_asked_for_served_maps(
 
 
 class _Snapshot:
-    def __init__(self, frame: int, ids: list[int]) -> None:
+    def __init__(self, frame: int, ids: list[int], episode: int = 7) -> None:
         self.frame = frame
         self._ids = ids
+        self.id = episode
 
     def has_actor(self, actor_id: int) -> bool:
         return actor_id in self._ids
@@ -793,6 +794,7 @@ class _LayoutClient:
 
     frame = 21
     ids: list[int] = [1, 18]
+    id = 7  # the world's episode
 
     def __init__(self, host: str, port: int) -> None:
         pass
@@ -838,6 +840,7 @@ def test_a_reused_mini_carla_of_another_carla_ref_is_refused(
         manager.start()
     message = str(raised.value)
     assert "127.0.0.1:2631" in message and "let the run start" in message
+    assert "does not match the ue58-dev client" in message
     assert not manager.reused
 
 
@@ -887,6 +890,65 @@ def test_a_reused_mini_carla_that_sent_no_snapshot_is_reused_with_a_warning(
         manager.start()
     assert manager.reused
     assert "--carla-ref ue58-dev" in caplog.text and "no world snapshot" in caplog.text
+
+
+class _Reloading(_LayoutClient):
+    """A mini-carla whose world another client reloads :attr:`reloads`
+    times, each time between the read of a world (and its spectator) and of
+    its snapshot, which is then the next world's."""
+
+    reloads = 1
+    worlds = 0
+
+    def get_world(self) -> "_LayoutClient":
+        cls = type(self)
+        cls.worlds += 1
+        reloaded = cls.worlds <= cls.reloads
+
+        class _World(_LayoutClient):
+            id = cls.worlds
+
+            def get_snapshot(self) -> _Snapshot:
+                if reloaded:  # the next world's spectator, not this one's
+                    return _Snapshot(21, [5], episode=self.id + 1)
+                return _Snapshot(21, [1], episode=self.id)
+
+        return _World(self.host, self.port)
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = port
+
+
+def test_a_world_changed_between_the_reads_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another client's load_world between get_spectator and the snapshot
+    replaces the spectator: the miss is not the layout's."""
+
+    class _Once(_Reloading):
+        reloads = 1
+        worlds = 0
+
+    manager = _reusing_layout(monkeypatch, _Once, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "carla-ref" not in caplog.text
+
+
+def test_a_world_that_keeps_changing_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Always(_Reloading):
+        reloads = 100
+        worlds = 0
+
+    manager = _reusing_layout(monkeypatch, _Always, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "kept changing" in caplog.text and "--carla-ref ue58-dev" in caplog.text
 
 
 def test_a_reused_mini_carla_that_cannot_be_checked_is_reused_with_a_warning(

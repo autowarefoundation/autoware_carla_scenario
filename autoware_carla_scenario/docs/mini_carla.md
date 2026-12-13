@@ -79,11 +79,13 @@ The snapshot mini-carla sends follows its own `--carla-ref` (default
 tell. A mini-carla the run starts inherits the variable; one started by hand
 must be given it, `mini-carla --carla-ref ue58-dev`, or the ue58-dev client
 reads its 1.0 snapshot without an error but without its actors (none, or
-all at the origin). A reused mini-carla is checked for it: a snapshot that
-lacks the world's spectator is refused with a `RuntimeError` saying to start
-the simulator with `--carla-ref ue58-dev` or let the run start its own. A
-simulator that sends no snapshot within a few seconds, or does not answer,
-cannot tell, and is reused with a warning.
+all at the origin). A reused mini-carla is checked for it: one whose snapshot
+lacks the world's spectator has a snapshot layout that does not match the
+ue58-dev client, and is refused with a `RuntimeError` saying to start the
+simulator with `--carla-ref ue58-dev` or let the run start its own. A
+simulator that sends no snapshot within a few seconds, whose world keeps
+changing (another client loading maps) or that does not answer cannot tell,
+and is reused with a warning.
 
 ## Maps
 
