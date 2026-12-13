@@ -348,6 +348,7 @@ if TYPE_CHECKING:
         DriverCameraSpec as DriverCameraSpec,
         DriverConfig as DriverConfig,
         DriverControlSpec as DriverControlSpec,
+        DriverActorSensorSpec as DriverActorSensorSpec,
         DriverLidarSpec as DriverLidarSpec,
         EgoVehicleConfig as EgoVehicleConfig,
         EntityConfig as EntityConfig,
@@ -504,6 +505,7 @@ __all__ = [
     "DriverConfig",
     "DriverControlSpec",
     "DriverLidarConfig",
+    "DriverActorSensorSpec",
     "DriverLidarSpec",
     "EgoDriverGrpcClient",
     "EgoConfig",
@@ -901,6 +903,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "DriverCameraLensSpec": (".scenario_config", "DriverCameraLensSpec"),
     "DriverCameraSpec": (".scenario_config", "DriverCameraSpec"),
     "DriverControlSpec": (".scenario_config", "DriverControlSpec"),
+    "DriverActorSensorSpec": (".scenario_config", "DriverActorSensorSpec"),
     "DriverLidarSpec": (".scenario_config", "DriverLidarSpec"),
     # traffic backends
     "NullTrafficBackend": (".traffic", "NullTrafficBackend"),

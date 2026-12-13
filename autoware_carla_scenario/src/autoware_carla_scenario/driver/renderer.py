@@ -33,12 +33,14 @@ import numpy as np
 import numpy.typing as npt
 
 from ..coordinate.map_manager import run_carla_map
+from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
 from ..perception_fault import PerceivedCategory, perception_fault, renderer_type_id
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
 from carla_driver_interface.protocol import carla_driver_pb2, common_pb2
 
+from .actor_visibility import ActorFootprint, visible_actors
 from .base import DriverClientConfig
 from .geometry import Pose
 from .observation import to_local_pose, to_local_vector
@@ -63,6 +65,11 @@ _US_PER_S: float = 1e6
 #: :meth:`RendererDataBuilder._actor_states` still keeps an actor: rounding
 #: only, as the bound it checks is exact (#2336).
 _HORIZON_MARGIN_M: float = 1.0
+
+#: An actor within the horizon, before the sensors' view is checked: the
+#: actor, its box centre pose in the local frame, its box's full size and its
+#: measured walker velocity, if it is a walker.
+_Candidate = Tuple["carla.Actor", Pose, Tuple[float, float, float], Optional[Vector3]]
 
 #: Proto states by :func:`traffic_light_state_name`.
 _LIGHT_STATES: Dict[str, "carla_driver_pb2.TrafficLightState"] = {
@@ -387,6 +394,7 @@ class RendererDataBuilder:
         resolved in the local frame.
         """
         states: List[carla_driver_pb2.CarlaActorState] = []
+        candidates: List[_Candidate] = []
         horizon = self._config.actor_horizon_m
         ego_position = ego_pose.position
         # One fetch from the server; CARLA's filter matches type_ids locally.
@@ -440,6 +448,14 @@ class RendererDataBuilder:
             )
             if float(np.linalg.norm(pose.position - ego_position)) > horizon:
                 continue
+            extent = box.extent
+            size = (2.0 * float(extent.x), 2.0 * float(extent.y), 2.0 * float(extent.z))
+            candidates.append((actor, pose, size, walker_velocity))
+        # Walkers gone from the world: nothing more to measure.
+        for gone in self._walker_ids - walker_ids:
+            self._walkers.forget(gone)
+        self._walker_ids = walker_ids
+        for actor, pose, size, walker_velocity in self._seen(candidates):
             # What a PerceptionFaultInjectionAction has the policy told of it.
             fault = perception_fault(int(actor.id))
             if fault is not None and not fault.visible:
@@ -448,8 +464,6 @@ class RendererDataBuilder:
             velocity = (
                 walker_velocity if walker_velocity is not None else actor.get_velocity()
             )
-            extent = box.extent
-            size = (2.0 * float(extent.x), 2.0 * float(extent.y), 2.0 * float(extent.z))
             type_id = str(actor.type_id)
             if fault is not None:
                 size = fault.size(*size)
@@ -475,11 +489,33 @@ class RendererDataBuilder:
                     ),
                 )
             )
-        # Walkers gone from the world: nothing more to measure.
-        for gone in self._walker_ids - walker_ids:
-            self._walkers.forget(gone)
-        self._walker_ids = walker_ids
         return states
+
+    def _seen(self, candidates: List[_Candidate]) -> List[_Candidate]:
+        """The *candidates* one of ``driver.actor_sensors`` sees; every one
+        when there are none (:mod:`~.actor_visibility`).
+
+        A candidate hides another (``driver.actor_occlusion``) by its true
+        footprint, whatever a perception fault has the policy told of it: the
+        fault is what the policy perceives, not what stands in the way.
+        """
+        sensors = self._config.actor_sensors
+        if not sensors or not candidates:
+            return candidates
+        ego = to_local_pose(self._ego.get_transform())
+        views = [sensor.view(ego) for sensor in sensors]
+        footprints = [
+            ActorFootprint(
+                x=float(pose.position[0]),
+                y=float(pose.position[1]),
+                yaw=pose.yaw,
+                length=size[0],
+                width=size[1],
+            )
+            for _, pose, size, _ in candidates
+        ]
+        seen = visible_actors(views, footprints, occlusion=self._config.actor_occlusion)
+        return [candidate for candidate, flag in zip(candidates, seen) if flag]
 
 
 def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:
