@@ -9,6 +9,7 @@ the running holder, ``continuous="true"`` was a one-shot relative change and
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 import pytest
@@ -29,15 +30,18 @@ from autoware_carla_scenario import (
 from autoware_carla_scenario.actions._trajectory_run import TrajectoryRun
 from autoware_carla_scenario.actions.adversarial_traffic import AdversarialTrafficAction
 from autoware_carla_scenario.actions.background_traffic import LaneletRegion
+from autoware_carla_scenario.actions.replay_traffic import ReplayTrafficAction
 from autoware_carla_scenario.actions.routing import RoutingAction
 from autoware_carla_scenario.adversity.nade import NadeAdversity
 from autoware_carla_scenario.adversity.triggers import AdversityKind, AdversityLocation
 from autoware_carla_scenario.conditions.always_true import AlwaysTrueCondition
+from autoware_carla_scenario.conditions.entity_filter import EntityFilter
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose
 from autoware_carla_scenario.trajectory.model import Trajectory, TrajectoryVertex
 
 from . import _route_maps as rm
 from .test_construction_zone import SHORT
+from .test_replay_traffic import dataset  # noqa: F401  (a fixture)
 
 
 def _line() -> Trajectory:
@@ -103,6 +107,10 @@ _FLAGS: dict[str, tuple[str, Callable[[Any], object]]] = {
         "warn_if_empty",
         lambda v: LaneletRegion([{"type": "is_junction"}], warn_if_empty=v),
     ),
+    "entity_filter.include_reference": (
+        "include_reference",
+        lambda v: EntityFilter(include_reference=v),
+    ),
     "not.holds_when_pending": (
         "holds_when_pending",
         lambda v: NotCondition(AlwaysTrueCondition(), holds_when_pending=v),
@@ -167,6 +175,18 @@ def test_hidden_outside_trajectory_must_be_a_bool(value: Any) -> None:
     TrajectoryRun("npc1", _line(), hidden_outside_trajectory=False)
     with pytest.raises(ValueError, match="^hidden_outside_trajectory must be"):
         TrajectoryRun("npc1", _line(), hidden_outside_trajectory=value)
+
+
+@pytest.mark.parametrize("value", ["false", "true", 0, 1])
+def test_include_pedestrians_must_be_a_bool(
+    dataset: Path,  # noqa: F811
+    value: Any,
+) -> None:
+    """``"false"`` replayed the recording's pedestrians too."""
+    ReplayTrafficAction(dataset, include_pedestrians=True)
+    ReplayTrafficAction(dataset, include_pedestrians=False)
+    with pytest.raises(ValueError, match="^include_pedestrians must be True or False"):
+        ReplayTrafficAction(dataset, include_pedestrians=value)
 
 
 def _text(value: str) -> Any:
