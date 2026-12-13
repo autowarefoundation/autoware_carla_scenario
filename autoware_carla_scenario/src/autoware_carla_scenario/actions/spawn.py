@@ -274,8 +274,9 @@ class SpawnAction(BaseAction):
             or, in a scenario that declares none, right above where it
             waits under the map; one in the scene already (not parked
             under the map, or brought in on this frame) is left where it
-            stands (said once a run per action, as a warning unless this
-            action brought it in: a repeating spawn's later fires).  A
+            stands, declared spawn or not (#3491) (said once a run per
+            action, as a warning unless this action brought it in: a
+            repeating spawn's later fires).  A
             prop needs one.
         shift_max: How far (m) on along its lane (a Lanelet2 place, or a
             route pose on a lane counted from an anchor) it may be
@@ -472,8 +473,9 @@ class SpawnAction(BaseAction):
     ) -> None:
         """Say where the entity was declared to spawn: the CARLA *pose* it is
         brought in at with no place of its own (or one that cannot be
-        resolved), through the clearance check its own place would go
-        through, shifted along *lane* (its Lanelet2 spawn) within
+        resolved) while it is parked under the map (one in the scene is
+        left where it stands), through the clearance check its own place
+        would go through, shifted along *lane* (its Lanelet2 spawn) within
         *shift_max* where that is taken.  ``None``: it has no such place (a
         spawn on lanelet 0 or less), and with no place of its own it is not
         brought in (said).  Not called: right above where it waits under
@@ -549,18 +551,22 @@ class SpawnAction(BaseAction):
             2.0 * float(extent.x),
             2.0 * float(extent.y),
             walker=_is_walker(found),
+            found=found,
         )
         if place is None:
-            if self._declared_given:
-                return False
-            # Not declared (a hand-written scenario's): right above where
-            # it waits under the map -- if it waits there.  One in the scene
-            # (never hidden, or brought in already: a repeating spawn's
-            # second fire) was lifted 500 m and fell (#3456).
+            # Only one parked under the map falls back to where it was
+            # declared or where it waits: one in the scene (never hidden, or
+            # brought in already: a repeating spawn's later fires) was
+            # lifted 500 m and fell (#3456), or snapped back to its declared
+            # spawn (#3491).
             standing = found.get_transform()
             if not self._parked(world, float(standing.location.z)):
                 self._say_in_scene(int(found.id), float(standing.location.z))
                 return False
+            if self._declared_given:
+                return False
+            # Not declared (a hand-written scenario's): right above where
+            # it waits under the map.
             place = (
                 standing.location.x,
                 standing.location.y,
@@ -662,6 +668,7 @@ class SpawnAction(BaseAction):
         width: float,
         *,
         walker: bool,
+        found: Optional["carla.Actor"] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """Where to put a road user *length* x *width* (the action's own
         ``length`` / ``width`` where given) entering at the speed given,
@@ -669,7 +676,9 @@ class SpawnAction(BaseAction):
         when a spawn was declared for it -- where it was declared to spawn;
         ``None`` when there is neither (said where a declared spawn was
         expected) or it is taken beyond *shift_max*.  *actor_id* is its
-        actor's (``-1``: none yet)."""
+        actor's (``-1``: none yet); *found* its actor where it has one, which
+        goes back where it was declared only while it is parked under the
+        map: one in the scene is not snapped back (#3491)."""
         # At the speed given, each time it is brought in: an earlier fire of a
         # repeating spawn may have slowed it behind a road user (#2597).
         self._speed = self._given_speed
@@ -683,6 +692,10 @@ class SpawnAction(BaseAction):
         place = self._place(world, actor_id, half_length, half_width)
         if place is not None or not self._declared_given:
             return place
+        if found is not None:
+            actor: "carla.Actor" = found
+            if not self._parked(world, float(actor.get_transform().location.z)):
+                return None
         # Where it was declared to spawn (#2014).
         declared = self._declared
         if declared is None:
