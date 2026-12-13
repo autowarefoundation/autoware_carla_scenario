@@ -846,6 +846,17 @@ class TestMapManagerInit:
     def test_singleton_same_instance(self, map_manager):
         assert MapManager.get_instance() is map_manager
 
+    def test_map_files_are_the_ones_loaded(self, map_manager):
+        # A driver policy in the scenario's process (Autoware's map loader) reads them.
+        assert map_manager.lanelet2_path == OSM_PATH
+        assert map_manager.xodr_path == XODR_PATH
+
+    def test_lanelet2_path_before_initialize_raises(self):
+        raw_mm = object.__new__(MapManager)
+        raw_mm._lanelet2_path = None
+        with pytest.raises(RuntimeError, match="not initialized"):
+            _ = raw_mm.lanelet2_path
+
     def test_double_init_raises(self, map_manager):
         with pytest.raises(RuntimeError, match="already initialized"):
             map_manager.initialize(XODR_PATH, OSM_PATH)

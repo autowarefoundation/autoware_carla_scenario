@@ -128,6 +128,7 @@ class MapManager:
     _z_offset: Optional[float]
     _carla_map: Optional[carla.Map]
     _xodr_path: Optional[Path]
+    _lanelet2_path: Optional[Path]
 
     def __new__(cls) -> "MapManager":
         if cls._instance is None:
@@ -140,6 +141,7 @@ class MapManager:
             cls._instance._z_offset = None
             cls._instance._carla_map = None
             cls._instance._xodr_path = None
+            cls._instance._lanelet2_path = None
         return cls._instance
 
     def __init__(self) -> None:
@@ -264,6 +266,7 @@ class MapManager:
 
         self._road_network = open_road_network(xodr_path)
         self._xodr_path = xodr_path
+        self._lanelet2_path = lanelet2_path
 
         # Build carla.Map for waypoint-based road/lane lookups (optional).
         # First, so the z offset below reads its spawn points off this map
@@ -367,6 +370,17 @@ class MapManager:
                 "MapManager is not initialized. Call initialize() first."
             )
         return self._xodr_path
+
+    @property
+    def lanelet2_path(self) -> Path:
+        """The Lanelet2 file the map was initialised with: what a driver
+        policy that loads the map itself (Autoware's map loader, run in the
+        scenario's process) reads, whichever run or batch case loaded it."""
+        if self._lanelet2_path is None:
+            raise RuntimeError(
+                "MapManager is not initialized. Call initialize() first."
+            )
+        return self._lanelet2_path
 
     @property
     def mgrs_offset(self) -> tuple[float, float]:
