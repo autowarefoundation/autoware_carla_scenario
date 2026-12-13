@@ -811,7 +811,8 @@ inspector's form (`parameters.<i>.<field>`, `parameters.__rows`,
 - **Parameters**: a row per parameter -- *Name*, *Default*, *Unit*,
   *Description*, *Min*, *Max*. A word in a number is refused with the row it
   is in, and nothing is stored.
-- **Sweep** (once a parameter is declared): the tables *Values* (a parameter,
+- **Sweep** (once a parameter is declared, or while the document has a
+  sweep): the tables *Values* (a parameter,
   its kind -- *Values* lists comma-separated values, each a case; *Uniform*
   and *Normal* draw one from *Low*/*High* or *Mean*/*Std* -- one row each),
   *Derived* (a parameter and the expression it is worked out by),
@@ -823,6 +824,10 @@ What the tables hold is the validator's to judge, as any field is: a row
 naming no parameter, a relation naming an undeclared one, a value outside the
 parameter's range is reported in the validation panel at its path
 (`sweep.relations[0]`, `sweep.constraints.vut_speed_kmh`).
+Removing a parameter keeps the sweep rows naming it, as it keeps the
+expressions that read it: each shows its parameter as *not an option*, the
+validator reports it, and its own button removes it -- the sweep form stays
+while the document has a sweep, its last parameter removed too.
 
 Once the document has a parameter, every number field -- a card's, a record's,
 the timeout and an entity's initial speed -- is a text input (`inputmode=
