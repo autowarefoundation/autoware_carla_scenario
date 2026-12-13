@@ -2602,33 +2602,81 @@ def _merge_binding(
 
 
 def _purge_references(document: ScenarioDocument, kind: str, target: str) -> None:
-    """Drop every trigger and assertion that names *target* through a *kind* field.
+    """Drop every condition that names *target* through a *kind* field.
+
+    Only the subtrees naming *target* go (:func:`_prune_condition`): an ``ANY``
+    with a collision against the deleted NPC and another against a surviving
+    one keeps the second, and a trigger that also waits on elapsed time stays
+    gated on it (#3475).  A trigger, waypoint condition or assertion goes
+    whole only when nothing of it is left.
 
     One purge for both delete paths: an entity and an action are referenced the
     same way, so a third kind of reference cannot be remembered in one deletion
     and forgotten in the other.
     """
 
-    def names_target(root: ConditionNode) -> bool:
-        return any(target in condition_refs(node, kind) for node in root.walk())
+    def prune(root: ConditionNode) -> Optional[ConditionNode]:
+        return _prune_condition(root, lambda node: target in condition_refs(node, kind))
 
     for action in document.actions:
-        if action.trigger is not None and names_target(action.trigger):
-            action.trigger = None
+        if action.trigger is not None:
+            action.trigger = prune(action.trigger)
         # A waypoint condition that names what is gone could never be
         # evaluated; the gate goes with it, as a trigger does.
-        action.advance_conditions = [
-            gate
-            for gate in action.advance_conditions
-            if not names_target(gate.condition)
-        ]
+        gates = []
+        for gate in action.advance_conditions:
+            pruned = prune(gate.condition)
+            if pruned is not None:
+                gate.condition = pruned
+                gates.append(gate)
+        action.advance_conditions = gates
     assertions = document.assertions
     assertions.pass_conditions = [
-        c for c in assertions.pass_conditions if not names_target(c)
+        pruned
+        for pruned in map(prune, assertions.pass_conditions)
+        if pruned is not None
     ]
     assertions.fail_conditions = [
-        c for c in assertions.fail_conditions if not names_target(c)
+        pruned
+        for pruned in map(prune, assertions.fail_conditions)
+        if pruned is not None
     ]
+
+
+def _prune_condition(
+    node: ConditionNode, doomed: Callable[[ConditionNode], bool]
+) -> Optional[ConditionNode]:
+    """Return *node* without the subtrees whose root is *doomed*, or ``None``.
+
+    A node that is *doomed* goes with everything under it.  A composition
+    that loses children to the prune and is left with fewer than its spec's
+    ``min_children`` collapses: an ``ALL`` or ``ANY`` of one child is that
+    child, so it is replaced by it (the inverse of :func:`_attach_trigger`
+    wrapping a second condition in an ``ALL``); with none left, or a wrapper
+    (``NOT``, ``Sticky``, ``Persistent``) that lost its only child, it goes
+    too, and the collapse carries on upward.  A node the prune did not touch
+    is returned as it was, short of children or not.
+    """
+    if doomed(node):
+        return None
+    if not node.children:
+        return node
+    kept = [
+        pruned
+        for pruned in (_prune_condition(child, doomed) for child in node.children)
+        if pruned is not None
+    ]
+    if len(kept) == len(node.children) and all(
+        new is old for new, old in zip(kept, node.children)
+    ):
+        return node
+    node.children = kept
+    spec = get_condition_spec(node.type)
+    if spec is None or len(kept) >= spec.min_children:
+        return node
+    if spec.kind == "composite" and len(kept) == 1:
+        return kept[0]
+    return None
 
 
 def _requires_entity(action: ActionNode, entity_id: str) -> bool:

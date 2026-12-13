@@ -885,6 +885,167 @@ class TestEntityEditing:
         ]
 
 
+class TestDeletePrunesOnlyWhatNamedIt:
+    """Deleting an entity or an action takes the conditions that named it,
+    not the condition trees they sat in (#3475)."""
+
+    @staticmethod
+    def _setup(tmp_path: Path) -> tuple[EditorService, ScenarioDocument, str]:
+        from autoware_carla_scenario.authoring.starter import new_document
+
+        service = EditorService(DraftStore(tmp_path / "drafts"))
+        document = new_document()
+        cut_in = document.actions[0].id
+        return service, document, cut_in
+
+    @staticmethod
+    def _errors(document: ScenarioDocument) -> list[str]:
+        return [
+            i.message
+            for i in validate_document(document).issues
+            if i.severity == "error"
+        ]
+
+    @staticmethod
+    def _collision(target: str) -> ConditionNode:
+        return ConditionNode(
+            type="collision", params={"entity": "ego", "target": target}
+        )
+
+    def test_an_any_keeps_the_collision_with_the_surviving_npc(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        survivor = self._collision("npc1")
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="any", children=[survivor, self._collision(npc2)])
+        )
+        before = len(document.assertions.fail_conditions)
+        assert not self._errors(document)
+
+        service.delete_entity(document, npc2)
+
+        fail = document.assertions.fail_conditions
+        assert len(fail) == before, "the assertion survives"
+        # An ANY of one child is that child.
+        assert fail[-1] is survivor
+        assert not self._errors(document)
+
+    def test_a_trigger_stays_gated_on_what_did_not_name_the_action(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+        elapsed = service.add_condition(
+            document, f"trigger:{reaction.id}", "elapsed_time"
+        )
+        waits = service.add_condition(
+            document, f"trigger:{reaction.id}", "action_state"
+        )
+        waits.params.update({"action": cut_in, "state": "completeState"})
+        trigger = reaction.trigger
+        assert trigger is not None and trigger.type == "all"
+        assert not self._errors(document)
+
+        service.delete_action(document, cut_in)
+
+        assert reaction.trigger is elapsed, "still gated on elapsed time"
+        assert not self._errors(document)
+
+    def test_a_not_around_the_named_leaf_goes_with_it(self, tmp_path: Path) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        keep = self._collision("npc1")
+        document.assertions.fail_conditions.append(
+            ConditionNode(
+                type="any",
+                children=[
+                    keep,
+                    ConditionNode(type="not", children=[self._collision(npc2)]),
+                    self._collision("npc1"),
+                ],
+            )
+        )
+        lone = ConditionNode(type="not", children=[self._collision(npc2)])
+        document.assertions.pass_conditions.append(lone)
+
+        service.delete_entity(document, npc2)
+
+        root = document.assertions.fail_conditions[-1]
+        assert root.type == "any"
+        assert [c.type for c in root.children] == ["collision", "collision"]
+        assert root.children[0] is keep
+        assert all(c.id != lone.id for c in document.assertions.pass_conditions)
+        assert not self._errors(document)
+
+    def test_nested_compositions_collapse_upward(self, tmp_path: Path) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+
+        def waits() -> ConditionNode:
+            return ConditionNode(
+                type="action_state",
+                params={"action": cut_in, "state": "completeState"},
+            )
+
+        elapsed = ConditionNode(type="elapsed_time")
+        # ALL[ ANY[waits, NOT[waits]], ALL[elapsed, sticky[waits]] ]
+        reaction.trigger = ConditionNode(
+            type="all",
+            children=[
+                ConditionNode(
+                    type="any",
+                    children=[
+                        waits(),
+                        ConditionNode(type="not", children=[waits()]),
+                    ],
+                ),
+                ConditionNode(
+                    type="all",
+                    children=[
+                        elapsed,
+                        ConditionNode(type="sticky", children=[waits()]),
+                    ],
+                ),
+            ],
+        )
+
+        service.delete_action(document, cut_in)
+
+        # The ANY lost every child, the inner ALL kept only the elapsed time,
+        # and the outer ALL was left with that alone.
+        assert reaction.trigger is elapsed
+        assert not self._errors(document)
+
+    def test_a_trigger_that_only_named_the_action_goes(self, tmp_path: Path) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+        waits = service.add_condition(
+            document, f"trigger:{reaction.id}", "action_state"
+        )
+        waits.params.update({"action": cut_in, "state": "completeState"})
+
+        service.delete_action(document, cut_in)
+
+        assert reaction.trigger is None
+        assert not self._errors(document)
+
+    def test_an_untouched_tree_is_left_as_it_was(self, tmp_path: Path) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        root = ConditionNode(
+            type="any", children=[self._collision("npc1"), self._collision("ego")]
+        )
+        document.assertions.fail_conditions.append(root)
+        dumped = root.model_dump()
+
+        service.delete_entity(document, npc2)
+
+        assert document.assertions.fail_conditions[-1] is root
+        assert root.model_dump() == dumped
+
+
 class TestActionEditing:
     def test_add_update_and_delete(
         self, client: TestClient, store: DraftStore, draft_id: str
