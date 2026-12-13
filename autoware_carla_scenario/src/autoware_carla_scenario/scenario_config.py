@@ -164,8 +164,10 @@ class MapConfig:
     #:
     #: The repository is cloned into ``~/autoware_data/maps`` -- the same place
     #: Autoware's own setup downloads map datasets to, so a map it already
-    #: fetched is used as it sits -- and its ``lanelet2_map.osm`` becomes this
-    #: scenario's Lanelet2 map.  See :mod:`autoware_carla_scenario.maps`.
+    #: fetched is used as it sits, unless the source pins a commit (an
+    #: unpacked copy records no revision, so a pinned source is always cloned)
+    #: -- and its ``lanelet2_map.osm`` becomes this scenario's Lanelet2 map.
+    #: See :mod:`autoware_carla_scenario.maps`.
     #:
     #: ``xodr_path`` and ``lanelet2_path`` still win where they are set, so a
     #: single file can be overridden without abandoning the source.

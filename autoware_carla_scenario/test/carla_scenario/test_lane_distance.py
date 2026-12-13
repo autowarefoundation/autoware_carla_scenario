@@ -329,7 +329,7 @@ class TestWhenThereIsNoAnswer:
 #: 11 m ahead **along the lane** from ``s = 1.5`` reads 1.8 m in the entity
 #: frame, because at that curvature the chord to it is nearly square to the
 #: direction of travel.  (The road is a U-turn whose reference line cuts
-#: across it; further up the lane, a point lies over road 196 and is placed
+#: across it; further up the lane, a point lies over road 197 and is placed
 #: there, so the gap stays short of that.)  Same geometry, same threshold, opposite answers.
 BEND = "193"
 BEND_START = 1.5
