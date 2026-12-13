@@ -755,6 +755,20 @@ def is_environment_action(action: "ActionNode") -> bool:
     return spec is not None and spec.scope == "environment"
 
 
+def action_entity(action: "ActionNode") -> Optional[str]:
+    """Return the entity *action* is performed by, or ``None`` for none.
+
+    Its ``actor``, except for an environment action
+    (:func:`is_environment_action`), whose ``actor`` is never read: such an
+    action is no entity's own, so it is not switched off with the entity it
+    happens to name, nor drawn in that entity's lane (#3473).  The one place
+    the compiler, the validator and the editor ask whose an action is.
+    """
+    if is_environment_action(action):
+        return None
+    return action.actor or None
+
+
 def condition_refs(node: "ConditionNode", kind: str) -> list[str]:
     """Return the ids *node* itself names through fields of *kind*, in order.
 
@@ -1857,8 +1871,9 @@ class ScenarioDocument(_Node):
 
         An entity or an action is out of the case when its ``enabled`` is
         false or an expression 0 there; an action is out with its entity
-        too.  An expression with no value there (the validator reports it)
-        reads as enabled.  What the editor greys a card by.
+        too (:func:`action_entity`: an environment action has none).  An
+        expression with no value there (the validator reports it) reads as
+        enabled.  What the editor greys a card by.
         """
         from .parameters import (  # noqa: PLC0415 -- parameters imports models lazily
             ExpressionError,
@@ -1880,8 +1895,9 @@ class ScenarioDocument(_Node):
             values = parameter_values(self)
         if not flag(node.enabled, values):
             return False
-        if isinstance(node, ActionNode) and node.actor:
-            entity = self.entity(node.actor)
+        owner = action_entity(node) if isinstance(node, ActionNode) else None
+        if owner is not None:
+            entity = self.entity(owner)
             if entity is not None and not flag(entity.enabled, values):
                 return False
         return True
@@ -2063,12 +2079,8 @@ class ScenarioDocument(_Node):
         which is what the init cell wants: its phase has no columns to sort by.
         """
         if entity_id is None:
-            return [a for a in self.actions if is_environment_action(a) or not a.actor]
-        return [
-            a
-            for a in self.actions
-            if a.actor == entity_id and not is_environment_action(a)
-        ]
+            return [a for a in self.actions if action_entity(a) is None]
+        return [a for a in self.actions if action_entity(a) == entity_id]
 
     def actions_for(self, entity_id: str) -> list[ActionNode]:
         """Return the actions *entity_id* performs, in column order."""

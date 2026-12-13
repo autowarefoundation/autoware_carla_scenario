@@ -33,6 +33,7 @@ from autoware_carla_scenario.authoring.models import (
     Entity,
     EntitySize,
     ScenarioDocument,
+    VertexCondition,
 )
 from autoware_carla_scenario.authoring.persistence import Draft, DraftStore
 from autoware_carla_scenario.authoring.registry import (
@@ -899,6 +900,225 @@ class TestEntityEditing:
         assert not [
             i for i in validate_document(document).issues if i.severity == "error"
         ]
+
+
+class TestDeletePrunesOnlyWhatNamedIt:
+    """Deleting an entity or an action takes the conditions that named it,
+    not the condition trees they sat in (#3475)."""
+
+    @staticmethod
+    def _setup(tmp_path: Path) -> tuple[EditorService, ScenarioDocument, str]:
+        from autoware_carla_scenario.authoring.starter import new_document
+
+        service = EditorService(DraftStore(tmp_path / "drafts"))
+        document = new_document()
+        cut_in = document.actions[0].id
+        return service, document, cut_in
+
+    @staticmethod
+    def _errors(document: ScenarioDocument) -> list[str]:
+        return [
+            i.message
+            for i in validate_document(document).issues
+            if i.severity == "error"
+        ]
+
+    @staticmethod
+    def _collision(target: str) -> ConditionNode:
+        return ConditionNode(
+            type="collision", params={"entity": "ego", "target": target}
+        )
+
+    def test_an_any_keeps_the_collision_with_the_surviving_npc(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        survivor = self._collision("npc1")
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="any", children=[survivor, self._collision(npc2)])
+        )
+        before = len(document.assertions.fail_conditions)
+        assert not self._errors(document)
+
+        service.delete_entity(document, npc2)
+
+        fail = document.assertions.fail_conditions
+        assert len(fail) == before, "the assertion survives"
+        # An ANY of one child is that child.
+        assert fail[-1] is survivor
+        assert not self._errors(document)
+
+    def test_a_trigger_stays_gated_on_what_did_not_name_the_action(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+        elapsed = service.add_condition(
+            document, f"trigger:{reaction.id}", "elapsed_time"
+        )
+        waits = service.add_condition(
+            document, f"trigger:{reaction.id}", "action_state"
+        )
+        waits.params.update({"action": cut_in, "state": "completeState"})
+        trigger = reaction.trigger
+        assert trigger is not None and trigger.type == "all"
+        assert not self._errors(document)
+
+        service.delete_action(document, cut_in)
+
+        assert reaction.trigger is elapsed, "still gated on elapsed time"
+        assert not self._errors(document)
+
+    def test_a_not_around_the_named_leaf_goes_with_it(self, tmp_path: Path) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        keep = self._collision("npc1")
+        document.assertions.fail_conditions.append(
+            ConditionNode(
+                type="any",
+                children=[
+                    keep,
+                    ConditionNode(type="not", children=[self._collision(npc2)]),
+                    self._collision("npc1"),
+                ],
+            )
+        )
+        lone = ConditionNode(type="not", children=[self._collision(npc2)])
+        document.assertions.pass_conditions.append(lone)
+
+        service.delete_entity(document, npc2)
+
+        root = document.assertions.fail_conditions[-1]
+        assert root.type == "any"
+        assert [c.type for c in root.children] == ["collision", "collision"]
+        assert root.children[0] is keep
+        assert all(c.id != lone.id for c in document.assertions.pass_conditions)
+        assert not self._errors(document)
+
+    def test_nested_compositions_collapse_upward(self, tmp_path: Path) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+
+        def waits() -> ConditionNode:
+            return ConditionNode(
+                type="action_state",
+                params={"action": cut_in, "state": "completeState"},
+            )
+
+        elapsed = ConditionNode(type="elapsed_time")
+        # ALL[ ANY[waits, NOT[waits]], ALL[elapsed, sticky[waits]] ]
+        reaction.trigger = ConditionNode(
+            type="all",
+            children=[
+                ConditionNode(
+                    type="any",
+                    children=[
+                        waits(),
+                        ConditionNode(type="not", children=[waits()]),
+                    ],
+                ),
+                ConditionNode(
+                    type="all",
+                    children=[
+                        elapsed,
+                        ConditionNode(type="sticky", children=[waits()]),
+                    ],
+                ),
+            ],
+        )
+
+        service.delete_action(document, cut_in)
+
+        # The ANY lost every child, the inner ALL kept only the elapsed time,
+        # and the outer ALL was left with that alone.
+        assert reaction.trigger is elapsed
+        assert not self._errors(document)
+
+    def test_a_trigger_that_only_named_the_action_goes(self, tmp_path: Path) -> None:
+        service, document, cut_in = self._setup(tmp_path)
+        reaction = service.add_action(document, "set_speed", "ego")
+        waits = service.add_condition(
+            document, f"trigger:{reaction.id}", "action_state"
+        )
+        waits.params.update({"action": cut_in, "state": "completeState"})
+
+        service.delete_action(document, cut_in)
+
+        assert reaction.trigger is None
+        assert not self._errors(document)
+
+    def test_a_short_composition_left_short_by_the_author_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """Only a node that lost a child collapses: a draft's one-child ALL
+        whose grandchild was pruned stays for the author to finish."""
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        keep = self._collision("npc1")
+        inner = ConditionNode(type="any", children=[keep, self._collision(npc2)])
+        draft = ConditionNode(type="all", children=[inner])
+        document.assertions.fail_conditions.append(draft)
+
+        service.delete_entity(document, npc2)
+
+        assert document.assertions.fail_conditions[-1] is draft
+        assert draft.children == [keep]
+
+    def test_a_waypoint_condition_keeps_what_did_not_name_the_entity(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        routing = service.add_action(document, "routing", "ego")
+        keep = self._collision("npc1")
+        routing.advance_conditions.append(
+            VertexCondition(
+                vertex=1,
+                condition=ConditionNode(
+                    type="any", children=[keep, self._collision(npc2)]
+                ),
+            )
+        )
+
+        service.delete_entity(document, npc2)
+
+        assert [g.vertex for g in routing.advance_conditions] == [1]
+        assert routing.advance_conditions[0].condition is keep
+
+    def test_a_waypoint_condition_that_only_named_the_entity_goes(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        routing = service.add_action(document, "routing", "ego")
+        routing.advance_conditions.append(
+            VertexCondition(
+                vertex=1,
+                condition=ConditionNode(type="not", children=[self._collision(npc2)]),
+            )
+        )
+        routing.advance_conditions.append(
+            VertexCondition(vertex=2, condition=self._collision("npc1"))
+        )
+
+        service.delete_entity(document, npc2)
+
+        assert [g.vertex for g in routing.advance_conditions] == [2]
+
+    def test_an_untouched_tree_is_left_as_it_was(self, tmp_path: Path) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        root = ConditionNode(
+            type="any", children=[self._collision("npc1"), self._collision("ego")]
+        )
+        document.assertions.fail_conditions.append(root)
+        dumped = root.model_dump()
+
+        service.delete_entity(document, npc2)
+
+        assert document.assertions.fail_conditions[-1] is root
+        assert root.model_dump() == dumped
 
 
 class TestActionEditing:
@@ -7550,3 +7770,108 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
         assert response.status_code == 200
         assert _draft(store, draft_id).revision == before + 1
         assert f'name="draft_revision" value="{before + 1}"' in response.text
+
+
+class TestASweepOutlivesItsParameters:
+    """Removing a parameter keeps the sweep rows naming it, as an expression
+    outlives its parameter: the validator reports them, so the sweep form
+    stays to show and remove them -- with no parameter left too (#3476)."""
+
+    @staticmethod
+    def _parameters(*rows: tuple[str, float]) -> dict[str, str]:
+        form = {"parameters_form": "1", "parameters.__rows": str(len(rows))}
+        for index, (name, default) in enumerate(rows):
+            form[f"parameters.{index}.name"] = name
+            form[f"parameters.{index}.default"] = str(default)
+        return form
+
+    @staticmethod
+    def _sweep_errors(store: DraftStore, draft_id: str) -> list[str]:
+        report = validate_document(_document(store, draft_id))
+        return [i.path for i in report.errors if i.path.startswith("sweep")]
+
+    def _round_trip(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> dict[str, Any]:
+        """Post the rendered sweep form unchanged: nothing is saved."""
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = TestAnEditThatChangesNothingKeepsTheRevision._scenario_form(
+            client, draft_id, "sweep_form"
+        )
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+        return form
+
+    def test_the_last_parameter_removed_leaves_the_sweep_clearable(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        url = f"/draft/{draft_id}/scenario"
+        client.post(url, data=self._parameters(("v", 5)))
+        client.post(
+            url,
+            data={
+                "sweep_form": "1",
+                "sweep_grid.__rows": "1",
+                "sweep_grid.0.parameter": "v",
+                "sweep_grid.0.kind": "values",
+                "sweep_grid.0.values": "1, 2",
+            },
+        )
+        client.post(url, data=self._parameters())
+        document = _document(store, draft_id)
+        assert document.parameters == []
+        assert document.sweep is not None
+        assert document.sweep.constraints == {
+            "v": [{"type": "values", "values": [1.0, 2.0]}]
+        }
+        assert self._sweep_errors(store, draft_id) == ["sweep.constraints.v"]
+
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert 'name="sweep_form"' in page
+        assert "v — not an option" in page
+        assert "Declare a parameter first" not in page
+
+        form = self._round_trip(client, store, draft_id)
+        form["sweep_grid.__op"] = "delete:0"
+        response = client.post(url, data=form)
+        assert response.status_code == 200
+        assert _document(store, draft_id).sweep is None
+        assert self._sweep_errors(store, draft_id) == []
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert 'name="sweep_form"' not in page
+        assert "Declare a parameter first" in page
+
+    def test_one_parameter_removed_keeps_its_rows_to_remove(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        url = f"/draft/{draft_id}/scenario"
+        client.post(url, data=self._parameters(("a", 1), ("b", 2)))
+        client.post(
+            url,
+            data={
+                "sweep_form": "1",
+                "sweep_grid.__rows": "2",
+                "sweep_grid.0.parameter": "a",
+                "sweep_grid.0.kind": "values",
+                "sweep_grid.0.values": "1, 2",
+                "sweep_grid.1.parameter": "b",
+                "sweep_grid.1.kind": "values",
+                "sweep_grid.1.values": "3, 4",
+            },
+        )
+        client.post(url, data=self._parameters(("b", 2)))
+        assert self._sweep_errors(store, draft_id) == ["sweep.constraints.a"]
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert "a — not an option" in page
+
+        form = self._round_trip(client, store, draft_id)
+        form["sweep_grid.__op"] = "delete:0"
+        client.post(url, data=form)
+        sweep = _document(store, draft_id).sweep
+        assert sweep is not None
+        assert sweep.constraints == {"b": [{"type": "values", "values": [3.0, 4.0]}]}
+        assert self._sweep_errors(store, draft_id) == []
