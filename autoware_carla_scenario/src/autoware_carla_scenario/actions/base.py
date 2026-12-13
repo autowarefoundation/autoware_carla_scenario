@@ -131,6 +131,7 @@ class BaseAction(ABC):
     _overrides: bool
     _claims_control: bool
     _missing_reported: bool
+    _unfit_reported: bool
 
     def __init__(
         self,
@@ -170,6 +171,7 @@ class BaseAction(ABC):
         # adversity's path), whose domains that one holds.
         self._claims_control = True
         self._missing_reported = False
+        self._unfit_reported = False
 
     @property
     def timing(self) -> TickTiming:
@@ -363,6 +365,23 @@ class BaseAction(ABC):
         self._missing_reported = True
         return True
 
+    def _report_unfit(self) -> bool:
+        """Whether to log that the entity the action names is in the world but
+        is not one it can act on (a walker for an action on a vehicle's lights,
+        an ego not driven through the HILS bridge): ``True`` the first time it
+        is asked in a run, ``False`` after.
+
+        What an entity is does not change while a run lasts, so an action that
+        repeats or reissues would say the same thing on every tick (#3470).
+        Kept apart from :meth:`_report_missing`, so an entity that is first
+        missing and then spawns as the wrong kind is still said to be that.
+        :meth:`reset` lets the next run say it again.
+        """
+        if self._unfit_reported:
+            return False
+        self._unfit_reported = True
+        return True
+
     def _retime_path(
         self, target_speed: float, rate: float, at: float, delay: float = 0.0
     ) -> str:
@@ -471,6 +490,7 @@ class BaseAction(ABC):
         self._done = False
         self._lifecycle = ActionState.STANDBY
         self._missing_reported = False
+        self._unfit_reported = False
         self._condition.reset()
         if self._until is not None:
             until: BaseCondition = self._until

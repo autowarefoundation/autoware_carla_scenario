@@ -121,6 +121,27 @@ def test_the_action_skips_a_missing_entity_or_a_walker() -> None:
     walker.get_actors.return_value[0].set_light_state.assert_not_called()
 
 
+def test_a_repeating_action_says_a_walker_once_a_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Not a vehicle on every firing is said once a run, as not found is
+    (#3470); the next run says it again, and a missing entity before it does
+    not silence it."""
+    action = TurnIndicatorAction("ego", TurnIndicatorState.LEFT, once=False)
+    walker = _world(0, type_id="walker.pedestrian.0001")
+    with caplog.at_level("WARNING"):
+        for tick, world in enumerate([_world(None)] * 2 + [walker] * 3):
+            action.tick(world, tick * 0.1)
+    assert caplog.text.count("not found") == 1
+    assert caplog.text.count("not a vehicle") == 1
+    caplog.clear()
+    action.reset()
+    with caplog.at_level("WARNING"):
+        for tick in range(3):
+            action.tick(walker, tick * 0.1)
+    assert caplog.text.count("not a vehicle") == 1
+
+
 def test_two_names_of_the_ego_in_one_tick_conflict() -> None:
     """The ego under two of its names is one entity's lights (#2273)."""
     from autoware_carla_scenario.control_domain import ControlConflictError

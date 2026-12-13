@@ -84,11 +84,12 @@ class TurnIndicatorAction(BaseAction):
                 )
             return
         if not is_vehicle(actor):
-            logger.warning(
-                "TurnIndicatorAction: entity '%s' is not a vehicle; it has no turn "
-                "indicators",
-                self._entity_name,
-            )
+            if self._report_unfit():
+                logger.warning(
+                    "TurnIndicatorAction: entity '%s' is not a vehicle; it has no "
+                    "turn indicators",
+                    self._entity_name,
+                )
             return
         set_turn_indicators(actor, self._state)
         logger.info(
