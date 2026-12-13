@@ -33,6 +33,7 @@ from autoware_carla_scenario.authoring.models import (
     Entity,
     EntitySize,
     ScenarioDocument,
+    VertexCondition,
 )
 from autoware_carla_scenario.authoring.persistence import Draft, DraftStore
 from autoware_carla_scenario.authoring.registry import (
@@ -1030,6 +1031,64 @@ class TestDeletePrunesOnlyWhatNamedIt:
 
         assert reaction.trigger is None
         assert not self._errors(document)
+
+    def test_a_short_composition_left_short_by_the_author_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """Only a node that lost a child collapses: a draft's one-child ALL
+        whose grandchild was pruned stays for the author to finish."""
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        keep = self._collision("npc1")
+        inner = ConditionNode(type="any", children=[keep, self._collision(npc2)])
+        draft = ConditionNode(type="all", children=[inner])
+        document.assertions.fail_conditions.append(draft)
+
+        service.delete_entity(document, npc2)
+
+        assert document.assertions.fail_conditions[-1] is draft
+        assert draft.children == [keep]
+
+    def test_a_waypoint_condition_keeps_what_did_not_name_the_entity(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        routing = service.add_action(document, "routing", "ego")
+        keep = self._collision("npc1")
+        routing.advance_conditions.append(
+            VertexCondition(
+                vertex=1,
+                condition=ConditionNode(
+                    type="any", children=[keep, self._collision(npc2)]
+                ),
+            )
+        )
+
+        service.delete_entity(document, npc2)
+
+        assert [g.vertex for g in routing.advance_conditions] == [1]
+        assert routing.advance_conditions[0].condition is keep
+
+    def test_a_waypoint_condition_that_only_named_the_entity_goes(
+        self, tmp_path: Path
+    ) -> None:
+        service, document, _ = self._setup(tmp_path)
+        npc2 = service.add_entity(document, "vehicle").id
+        routing = service.add_action(document, "routing", "ego")
+        routing.advance_conditions.append(
+            VertexCondition(
+                vertex=1,
+                condition=ConditionNode(type="not", children=[self._collision(npc2)]),
+            )
+        )
+        routing.advance_conditions.append(
+            VertexCondition(vertex=2, condition=self._collision("npc1"))
+        )
+
+        service.delete_entity(document, npc2)
+
+        assert [g.vertex for g in routing.advance_conditions] == [2]
 
     def test_an_untouched_tree_is_left_as_it_was(self, tmp_path: Path) -> None:
         service, document, _ = self._setup(tmp_path)

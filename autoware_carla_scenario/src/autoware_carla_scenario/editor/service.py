@@ -2654,8 +2654,10 @@ def _prune_condition(
     child, so it is replaced by it (the inverse of :func:`_attach_trigger`
     wrapping a second condition in an ``ALL``); with none left, or a wrapper
     (``NOT``, ``Sticky``, ``Persistent``) that lost its only child, it goes
-    too, and the collapse carries on upward.  A node the prune did not touch
-    is returned as it was, short of children or not.
+    too, and the collapse carries on upward.  Only a node that lost a child
+    collapses: one already short of children in the draft is kept as it is,
+    with whatever changed further down, and a node the prune did not touch
+    is returned as it was.
     """
     if doomed(node):
         return None
@@ -2666,11 +2668,10 @@ def _prune_condition(
         for pruned in (_prune_condition(child, doomed) for child in node.children)
         if pruned is not None
     ]
-    if len(kept) == len(node.children) and all(
-        new is old for new, old in zip(kept, node.children)
-    ):
-        return node
+    lost_children = len(kept) < len(node.children)
     node.children = kept
+    if not lost_children:
+        return node
     spec = get_condition_spec(node.type)
     if spec is None or len(kept) >= spec.min_children:
         return node
