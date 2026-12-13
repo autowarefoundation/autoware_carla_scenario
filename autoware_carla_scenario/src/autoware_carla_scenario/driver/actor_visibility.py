@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, Optional, Sequence
 
+from ..kinematics.angle import normalize_angle_rad
 from ..number_settings import finite_number_setting, number_setting
+from ..utils.polygon import Point, cross, oriented_box, point_segment_distance
 from .geometry import Pose
 
 __all__ = [
@@ -44,8 +46,6 @@ DEFAULT_ACTOR_SENSOR_LOGICAL_ID: str = "actor_sensor"
 #: Points shorter than this (m) from a sensor are at its mount: in every
 #: direction, so in its field of view.
 _AT_MOUNT_M: float = 1e-9
-
-Point = Tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ class ActorSensorConfig:
             )
         object.__setattr__(self, "horizontal_fov_deg", fov)
         reach = number_setting("range_m", self.range_m)
-        if math.isnan(reach) or reach <= 0.0:
+        if not reach > 0.0:
             raise ValueError(f"range_m must be positive, got {reach}")
         object.__setattr__(self, "range_m", reach)
 
@@ -171,9 +171,9 @@ class SensorView:
             return False
         if self.half_fov >= math.pi or distance < _AT_MOUNT_M:
             return True
-        offset = math.atan2(dy, dx) - self.heading
-        offset = math.atan2(math.sin(offset), math.cos(offset))
-        return abs(offset) <= self.half_fov
+        return (
+            abs(normalize_angle_rad(math.atan2(dy, dx) - self.heading)) <= self.half_fov
+        )
 
 
 @dataclass(frozen=True)
@@ -190,69 +190,66 @@ class ActorFootprint:
     """Along the actor's own y."""
 
     def corners(self) -> List[Point]:
-        """The four corners, counter-clockwise."""
-        cos, sin = math.cos(self.yaw), math.sin(self.yaw)
-        half_x, half_y = self.length / 2.0, self.width / 2.0
-        return [
-            (self.x + cos * u - sin * v, self.y + sin * u + cos * v)
-            for u, v in (
-                (half_x, half_y),
-                (-half_x, half_y),
-                (-half_x, -half_y),
-                (half_x, -half_y),
-            )
-        ]
-
-    def samples(self) -> List[Point]:
-        """The points that count for seeing it: centre, corners, side middles."""
-        corners = self.corners()
-        middles = [
-            (
-                (corners[i][0] + corners[(i + 1) % 4][0]) / 2.0,
-                (corners[i][1] + corners[(i + 1) % 4][1]) / 2.0,
-            )
-            for i in range(4)
-        ]
-        return [(self.x, self.y), *corners, *middles]
+        """The four corners, counter-clockwise (the local frame is right-handed)."""
+        return oriented_box(
+            self.x, self.y, self.yaw, self.length / 2.0, self.width / 2.0
+        )
 
 
-def _cross(o: Point, a: Point, b: Point) -> float:
-    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+def _samples(corners: Sequence[Point], centre: Point) -> List[Point]:
+    """The points that count for seeing a box: centre, corners, side middles."""
+    middles = [
+        (
+            (corners[i][0] + corners[i - 1][0]) / 2.0,
+            (corners[i][1] + corners[i - 1][1]) / 2.0,
+        )
+        for i in range(4)
+    ]
+    return [centre, *corners, *middles]
 
 
 def _segments_cross(p: Point, q: Point, a: Point, b: Point) -> bool:
     """Whether segment *pq* crosses segment *ab* at a point inside both.
 
-    Touching (an endpoint on the other segment, or collinear overlap) does not
-    count: a sight line grazing a corner is not blocked by it.
+    Strict, unlike :func:`~autoware_carla_scenario.utils.polygon.segments_cross`:
+    a sight line grazing a corner is not blocked by it.
     """
-    d1 = _cross(a, b, p)
-    d2 = _cross(a, b, q)
-    d3 = _cross(p, q, a)
-    d4 = _cross(p, q, b)
-    return d1 * d2 < 0.0 and d3 * d4 < 0.0
-
-
-def _inside(point: Point, corners: Sequence[Point]) -> bool:
-    """Whether *point* is strictly inside the convex, counter-clockwise *corners*."""
-    return all(
-        _cross(corners[i], corners[(i + 1) % len(corners)], point) > 0.0
-        for i in range(len(corners))
+    return (
+        cross(a, b, p) * cross(a, b, q) < 0.0 and cross(p, q, a) * cross(p, q, b) < 0.0
     )
 
 
-def _blocked(start: Point, end: Point, corners: Sequence[Point]) -> bool:
-    """Whether the footprint *corners* hides *end* from *start*."""
-    if _inside(start, corners) or _inside(end, corners):
-        return True
-    if any(
-        _segments_cross(start, end, corners[i], corners[(i + 1) % 4]) for i in range(4)
-    ):
-        return True
-    # A line through two opposite corners crosses no side strictly; its middle
-    # is then inside.
-    middle = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
-    return _inside(middle, corners)
+def _inside(point: Point, corners: Sequence[Point]) -> bool:
+    """Whether *point* is strictly inside the convex, counter-clockwise *corners*.
+
+    Strict, unlike :func:`~autoware_carla_scenario.utils.polygon.point_in_box`.
+    """
+    return all(cross(corners[i - 1], corners[i], point) > 0.0 for i in range(4))
+
+
+@dataclass(frozen=True)
+class _Occluder:
+    """A footprint as a sight line meets it: its corners and bounding circle."""
+
+    corners: List[Point]
+    centre: Point
+    radius: float
+
+    def hides(self, start: Point, end: Point) -> bool:
+        """Whether this footprint hides *end* from *start*."""
+        # Most occluders are nowhere near the line: one distance rules them out.
+        if point_segment_distance(self.centre, start, end) > self.radius:
+            return False
+        corners = self.corners
+        if _inside(start, corners) or _inside(end, corners):
+            return True
+        if any(
+            _segments_cross(start, end, corners[i - 1], corners[i]) for i in range(4)
+        ):
+            return True
+        # A line through two opposite corners crosses no side strictly; its
+        # middle is then inside.
+        return _inside(((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0), corners)
 
 
 def visible_actors(
@@ -273,22 +270,32 @@ def visible_actors(
     Returns:
         One flag per footprint.
     """
-    corners = [footprint.corners() for footprint in footprints]
-    seen: List[bool] = []
-    for index, footprint in enumerate(footprints):
-        seen.append(
-            any(
-                sensor.covers(point)
-                and not (
-                    occlusion
-                    and any(
-                        _blocked((sensor.x, sensor.y), point, other)
-                        for other_index, other in enumerate(corners)
-                        if other_index != index
-                    )
-                )
-                for sensor in sensors
-                for point in footprint.samples()
-            )
+    occluders = [
+        _Occluder(
+            corners=footprint.corners(),
+            centre=(footprint.x, footprint.y),
+            radius=math.hypot(footprint.length, footprint.width) / 2.0,
         )
-    return seen
+        for footprint in footprints
+    ]
+
+    def seen(index: int, sensor: SensorView, point: Point) -> bool:
+        if not sensor.covers(point):
+            return False
+        if not occlusion:
+            return True
+        origin = (sensor.x, sensor.y)
+        return not any(
+            other.hides(origin, point)
+            for other_index, other in enumerate(occluders)
+            if other_index != index
+        )
+
+    return [
+        any(
+            seen(index, sensor, point)
+            for point in _samples(occluder.corners, occluder.centre)
+            for sensor in sensors
+        )
+        for index, occluder in enumerate(occluders)
+    ]

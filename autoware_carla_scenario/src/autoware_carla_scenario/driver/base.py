@@ -726,13 +726,6 @@ class DriverClientConfig:
             "actor_occlusion",
             check_flag("driver.actor_occlusion", self.actor_occlusion),
         )
-        if not isinstance(self.actor_sensors, tuple) or not all(
-            isinstance(sensor, ActorSensorConfig) for sensor in self.actor_sensors
-        ):
-            raise ValueError(
-                "driver.actor_sensors must be a tuple of ActorSensorConfig, got "
-                f"{self.actor_sensors!r}"
-            )
         # Not coerced: a null address would be dialled as "None", or fail
         # naming no key (#2228).  Left out, it is the default.
         if not isinstance(self.address, str) or not self.address:

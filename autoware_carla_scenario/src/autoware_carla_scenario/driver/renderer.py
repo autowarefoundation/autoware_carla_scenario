@@ -27,7 +27,16 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, cast
+from typing import (
+    TYPE_CHECKING,
+    Dict,
+    List,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    cast,
+)
 
 import numpy as np
 import numpy.typing as npt
@@ -66,10 +75,18 @@ _US_PER_S: float = 1e6
 #: only, as the bound it checks is exact (#2336).
 _HORIZON_MARGIN_M: float = 1.0
 
-#: An actor within the horizon, before the sensors' view is checked: the
-#: actor, its box centre pose in the local frame, its box's full size and its
-#: measured walker velocity, if it is a walker.
-_Candidate = Tuple["carla.Actor", Pose, Tuple[float, float, float], Optional[Vector3]]
+
+class _Candidate(NamedTuple):
+    """An actor within the horizon, before the sensors' view is checked."""
+
+    actor: "carla.Actor"
+    pose: Pose
+    """Its box centre in the local frame."""
+    size: Tuple[float, float, float]
+    """Its box's full size."""
+    walker_velocity: Optional[Vector3]
+    """Measured, if it is a walker."""
+
 
 #: Proto states by :func:`traffic_light_state_name`.
 _LIGHT_STATES: Dict[str, "carla_driver_pb2.TrafficLightState"] = {
@@ -450,7 +467,7 @@ class RendererDataBuilder:
                 continue
             extent = box.extent
             size = (2.0 * float(extent.x), 2.0 * float(extent.y), 2.0 * float(extent.z))
-            candidates.append((actor, pose, size, walker_velocity))
+            candidates.append(_Candidate(actor, pose, size, walker_velocity))
         # Walkers gone from the world: nothing more to measure.
         for gone in self._walker_ids - walker_ids:
             self._walkers.forget(gone)
@@ -506,13 +523,13 @@ class RendererDataBuilder:
         views = [sensor.view(ego) for sensor in sensors]
         footprints = [
             ActorFootprint(
-                x=float(pose.position[0]),
-                y=float(pose.position[1]),
-                yaw=pose.yaw,
-                length=size[0],
-                width=size[1],
+                x=float(candidate.pose.position[0]),
+                y=float(candidate.pose.position[1]),
+                yaw=candidate.pose.yaw,
+                length=candidate.size[0],
+                width=candidate.size[1],
             )
-            for _, pose, size, _ in candidates
+            for candidate in candidates
         ]
         seen = visible_actors(views, footprints, occlusion=self._config.actor_occlusion)
         return [candidate for candidate, flag in zip(candidates, seen) if flag]
