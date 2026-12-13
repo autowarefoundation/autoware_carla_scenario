@@ -51,8 +51,10 @@ Scenario inspector shows, per scenario, whether the map is downloaded and
 whether its revision is pinned.
 
 See [HD Maps from a Git Repository](maps.md). Two things are worth knowing here:
-a map Autoware's own setup already downloaded is used as it sits, and OpenDRIVE
-is not needed to author a scenario -- lanelets are.
+a map Autoware's own setup already downloaded is used as it sits (unless the
+source pins a commit: an unpacked copy records no revision, so a pinned source
+is always cloned), and OpenDRIVE is not needed to author a scenario -- lanelets
+are.
 
 A scenario on a map from the library (or a **Map directory**) is exported with a
 map group of its own, `conf/map/<id>_map.yaml` in the package, and run with

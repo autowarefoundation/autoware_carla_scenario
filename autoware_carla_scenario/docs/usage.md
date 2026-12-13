@@ -435,7 +435,10 @@ reset between its cases.
 A map group can name a git repository instead of local files, and the map is
 fetched into `~/autoware_data/maps` on first use -- the same directory
 Autoware's own setup downloads maps into, so a machine that has run it clones
-nothing:
+nothing for an unpinned source (`@main`). A source pinned to a commit, as
+`map=town10hd_opt` is, never uses that unpacked copy, which records no revision:
+it is cloned once under `~/autoware_data/maps/.repos/`
+([maps.md](maps.md#pinning-and-why-it-matters)):
 
 ```bash
 # Town10HD_Opt, as published for CARLA 0.10, pinned to a commit. The built-in

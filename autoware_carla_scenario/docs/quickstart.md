@@ -84,8 +84,9 @@ The single command does everything:
 
 1. It launches CARLA (`CarlaUnreal.sh`, on `server.port`). The first boot takes a
    minute or two. A CARLA already listening on that port is used instead.
-2. It fetches the Town10HD_Opt Lanelet2 map into `~/autoware_data/maps`, the first
-   time only.
+2. It fetches the Town10HD_Opt Lanelet2 map into `~/autoware_data/maps/.repos/`,
+   the first time only. The group pins a commit, so it is cloned even where
+   Autoware's setup already unpacked the map.
 3. It serves `route_follower`, a reference policy, inside the scenario's own process.
 4. It runs the scenario, prints the pass/fail result, writes it under `outputs/`,
    and stops CARLA again. It does so even when the run is stopped with
