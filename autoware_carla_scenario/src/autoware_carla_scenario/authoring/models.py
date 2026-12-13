@@ -2188,15 +2188,24 @@ class ScenarioDocument(_Node):
         A cycle -- two actions each waiting on the other, which can never fire
         at runtime either -- leaves the layout untouched for
         :mod:`.validator` to report.
+
+        Only the run's steps have columns.  An init action has none -- its
+        phase runs once, before the first step -- so waiting on one sets no
+        floor: what waits on it is already after it in step 1 (#3477).  Read
+        as column 0, it pushed its dependent to step 2 and kept it there.
         """
         dependencies = self.action_dependencies()
         if not dependencies:
             return
 
-        columns = {a.id: self.ui.column_of(a.id) for a in self.actions}
+        columns = {
+            a.id: self.ui.column_of(a.id) for a in self.actions if a.phase != "init"
+        }
         for _ in range(len(self.actions) + 1):
             moved = False
             for action_id, needs in dependencies.items():
+                if action_id not in columns:
+                    continue
                 floor = max(
                     (columns[need] for need in needs if need in columns), default=-1
                 )

@@ -1267,6 +1267,85 @@ class TestAddingToTheInitPhase:
         ]
 
 
+class TestWaitingOnAnInitAction:
+    """An init action sets no column floor for what waits on it (#3477).
+
+    Its phase runs once, before the first step, so an action waiting on it is
+    already after it in step 1.  Read as column 0, it pushed the dependent to
+    step 2 and kept it there.
+    """
+
+    @staticmethod
+    def _document():
+        from autoware_carla_scenario.editor.service import EditorService
+
+        service = EditorService.__new__(EditorService)
+        document = ScenarioDocument(id="s", title="s")
+        service.add_entity(document, "ego")
+        npc = service.add_entity(document, "vehicle")
+        assert document.ego is not None
+        init = service.add_action(document, "set_speed", npc.id, "init")
+        waiting = service.add_action(document, "set_speed", document.ego.id)
+        waiting.trigger = ConditionNode(type="action_state", params={"action": init.id})
+        return document, service, init, waiting
+
+    def test_the_dependent_stays_in_step_one(self):
+        document, _, _, waiting = self._document()
+        document.sync_layout()
+
+        assert document.ui.column_of(waiting.id) == 0
+        assert document.ego is not None
+        assert document.action_slots(document.ego.id) == [[waiting]]
+
+    def test_the_dependent_moves_back_to_step_one(self):
+        document, service, _, waiting = self._document()
+        document.sync_layout()
+        service.move_action(document, waiting.id, 1)
+        assert document.ui.column_of(waiting.id) == 1
+
+        service.move_action(document, waiting.id, -1)
+        assert document.ui.column_of(waiting.id) == 0
+
+    def test_a_stored_column_for_the_init_action_sets_no_floor(self):
+        """A hand-written file may store a node for an init action."""
+        document, _, init, waiting = self._document()
+        document.ui.set_column(init.id, 3)
+        document.ui.set_column(waiting.id, 0)
+
+        document.enforce_dependency_order()
+        assert document.ui.column_of(waiting.id) == 0
+        assert not [
+            w
+            for w in validate_document(document).warnings
+            if w.path.endswith(".column_hint")
+        ]
+
+    def test_moving_the_init_action_writes_no_column(self):
+        document, service, init, _ = self._document()
+        document.sync_layout()
+
+        service.move_action(document, init.id, 1)
+        assert init.id not in document.ui.nodes
+
+    def test_a_tick_dependency_still_sets_the_floor(self):
+        document, service, init, waiting = self._document()
+        npc = document.ordered_entities()[-1]
+        tick = service.add_action(document, "set_speed", npc.id)
+        waiting.trigger = ConditionNode(
+            type="all",
+            children=[
+                ConditionNode(type="action_state", params={"action": init.id}),
+                ConditionNode(type="action_state", params={"action": tick.id}),
+            ],
+        )
+        document.sync_layout()
+
+        assert document.ui.column_of(tick.id) == 0
+        assert document.ui.column_of(waiting.id) == 1
+        service.move_action(document, waiting.id, -1)
+        assert document.ui.column_of(waiting.id) == 1
+
+
 class TestInitTakesNoCondition:
     """The init phase has nothing to wait for, so it offers nowhere to wait.
 

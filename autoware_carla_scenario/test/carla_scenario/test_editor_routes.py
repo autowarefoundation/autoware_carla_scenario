@@ -636,6 +636,22 @@ class TestPages:
         assert stored.ui.column_of(cut_in) == 2
         assert stored.ui.column_of(reaction) == 3
 
+    def test_an_init_card_offers_no_move(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        """The init phase has no steps to move a card along (#3477)."""
+        client.post(
+            f"/draft/{draft_id}/action",
+            data={"type_id": "set_speed", "actor": "npc1", "phase": "init"},
+        )
+        init = _document(store, draft_id).actions[-1]
+        assert init.phase == "init"
+
+        body = client.get(f"/draft/{draft_id}").text
+        assert f"/action/{init.id}/move" not in body
+        client.post(f"/draft/{draft_id}/action/{init.id}/move", data={"delta": "1"})
+        assert init.id not in _document(store, draft_id).ui.nodes
+
     def test_a_condition_reads_as_subject_target_metric_value(
         self, client: TestClient, draft_id: str
     ) -> None:
@@ -7754,3 +7770,108 @@ class TestAnEditThatChangesNothingKeepsTheRevision:
         assert response.status_code == 200
         assert _draft(store, draft_id).revision == before + 1
         assert f'name="draft_revision" value="{before + 1}"' in response.text
+
+
+class TestASweepOutlivesItsParameters:
+    """Removing a parameter keeps the sweep rows naming it, as an expression
+    outlives its parameter: the validator reports them, so the sweep form
+    stays to show and remove them -- with no parameter left too (#3476)."""
+
+    @staticmethod
+    def _parameters(*rows: tuple[str, float]) -> dict[str, str]:
+        form = {"parameters_form": "1", "parameters.__rows": str(len(rows))}
+        for index, (name, default) in enumerate(rows):
+            form[f"parameters.{index}.name"] = name
+            form[f"parameters.{index}.default"] = str(default)
+        return form
+
+    @staticmethod
+    def _sweep_errors(store: DraftStore, draft_id: str) -> list[str]:
+        report = validate_document(_document(store, draft_id))
+        return [i.path for i in report.errors if i.path.startswith("sweep")]
+
+    def _round_trip(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> dict[str, Any]:
+        """Post the rendered sweep form unchanged: nothing is saved."""
+        before = _draft(store, draft_id)
+        content = EditorService.content(before)
+        form = TestAnEditThatChangesNothingKeepsTheRevision._scenario_form(
+            client, draft_id, "sweep_form"
+        )
+        response = client.post(f"/draft/{draft_id}/scenario", data=form)
+        assert response.status_code == 200
+        after = _draft(store, draft_id)
+        assert after.revision == before.revision
+        assert EditorService.content(after) == content
+        return form
+
+    def test_the_last_parameter_removed_leaves_the_sweep_clearable(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        url = f"/draft/{draft_id}/scenario"
+        client.post(url, data=self._parameters(("v", 5)))
+        client.post(
+            url,
+            data={
+                "sweep_form": "1",
+                "sweep_grid.__rows": "1",
+                "sweep_grid.0.parameter": "v",
+                "sweep_grid.0.kind": "values",
+                "sweep_grid.0.values": "1, 2",
+            },
+        )
+        client.post(url, data=self._parameters())
+        document = _document(store, draft_id)
+        assert document.parameters == []
+        assert document.sweep is not None
+        assert document.sweep.constraints == {
+            "v": [{"type": "values", "values": [1.0, 2.0]}]
+        }
+        assert self._sweep_errors(store, draft_id) == ["sweep.constraints.v"]
+
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert 'name="sweep_form"' in page
+        assert "v — not an option" in page
+        assert "Declare a parameter first" not in page
+
+        form = self._round_trip(client, store, draft_id)
+        form["sweep_grid.__op"] = "delete:0"
+        response = client.post(url, data=form)
+        assert response.status_code == 200
+        assert _document(store, draft_id).sweep is None
+        assert self._sweep_errors(store, draft_id) == []
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert 'name="sweep_form"' not in page
+        assert "Declare a parameter first" in page
+
+    def test_one_parameter_removed_keeps_its_rows_to_remove(
+        self, client: TestClient, store: DraftStore, draft_id: str
+    ) -> None:
+        url = f"/draft/{draft_id}/scenario"
+        client.post(url, data=self._parameters(("a", 1), ("b", 2)))
+        client.post(
+            url,
+            data={
+                "sweep_form": "1",
+                "sweep_grid.__rows": "2",
+                "sweep_grid.0.parameter": "a",
+                "sweep_grid.0.kind": "values",
+                "sweep_grid.0.values": "1, 2",
+                "sweep_grid.1.parameter": "b",
+                "sweep_grid.1.kind": "values",
+                "sweep_grid.1.values": "3, 4",
+            },
+        )
+        client.post(url, data=self._parameters(("b", 2)))
+        assert self._sweep_errors(store, draft_id) == ["sweep.constraints.a"]
+        page = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        assert "a — not an option" in page
+
+        form = self._round_trip(client, store, draft_id)
+        form["sweep_grid.__op"] = "delete:0"
+        client.post(url, data=form)
+        sweep = _document(store, draft_id).sweep
+        assert sweep is not None
+        assert sweep.constraints == {"b": [{"type": "values", "values": [3.0, 4.0]}]}
+        assert self._sweep_errors(store, draft_id) == []
