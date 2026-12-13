@@ -455,6 +455,54 @@ def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
     assert [d.kind for d in report.cases[1].differences] == ["missing"]
 
 
+def _route_batch(root: Path, matches: list[tuple[list[int], float]]) -> Path:
+    """A route sweep's batch: a case per match, each with its position
+    among the matches and their number, as ``expand_route`` writes them."""
+    root.mkdir(parents=True)
+    entries = []
+    for index, (lanelets, start_s) in enumerate(matches):
+        stem = "Demo" if index == 0 else f"Demo-{index}"
+        overrides = [
+            f"scenario.route.index={index}",
+            f"scenario.route.lanelet_ids=[{','.join(map(str, lanelets))}]",
+            f"scenario.route.start_s={start_s}",
+            f"scenario.route.case_count={len(matches)}",
+        ]
+        entries.append(
+            {
+                "scenario": f"demo/route#{index}",
+                "overrides": overrides,
+                "stem": stem,
+                **_result(True),
+            }
+        )
+        (root / f"{stem}_result.json").write_text(json.dumps(_result(True)))
+        _trajectory(root / f"{stem}.trajectory.jsonl", _XS)
+    (root / "batch_results.json").write_text(json.dumps(entries))
+    return root
+
+
+def test_a_route_case_keeps_its_pair_when_another_match_appears(
+    tmp_path: Path,
+) -> None:
+    """#3492: a route case's position among the matches and their number
+    are no part of its key, so a third match on the candidate's map leaves
+    the first two paired; what the match is (its lanelets, where it starts)
+    still tells the cases apart."""
+    two = [([10, 11], 0.0), ([10, 11], 5.0)]
+    base = load_runs(_route_batch(tmp_path / "a", two))
+    candidate = load_runs(_route_batch(tmp_path / "b", [([7, 8], 0.0), *two]))
+    report = compare_runs(base, candidate)
+    counts = report.counts()
+    assert (counts["only_base"], counts["only_candidate"]) == (0, 1)
+    assert [c.key for c in report.cases] == [
+        "demo/route|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=0.0",
+        "demo/route|scenario.route.lanelet_ids=[10,11]|scenario.route.start_s=5.0",
+        "demo/route|scenario.route.lanelet_ids=[7,8]|scenario.route.start_s=0.0",
+    ]
+    assert [c.differences for c in report.cases[:2]] == [[], []]
+
+
 # --- the command, on runs already made ----------------------------------------
 
 
