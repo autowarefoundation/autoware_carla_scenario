@@ -224,7 +224,10 @@ same way, as its scenario list does.
 - `batch_results.json` is strict JSON, as each run's `_result.json` is: a
   number that is not finite (a TTC of infinity in a condition's details) is
   `null`, never `NaN` or `Infinity`, and so is a SLURM or Flyte task's
-  record of a case (`slurm/results/<i>.json`). A resumed batch
+  record of a case (`slurm/results/<i>.json`). Text is written as it reads,
+  but for what no UTF-8 file can hold (an error naming a file whose name is
+  not UTF-8): it is its JSON escape (`"\udce9"`), never the end of the
+  summary. A resumed batch
   (`--resume-into`) rewrites such values of an older summary as `null`;
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it

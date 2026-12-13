@@ -72,8 +72,12 @@ def _replace(name: str, path: str) -> None:
     os.replace(name, path)
 
 
-def write_text_atomically(path: Path, text: str) -> None:
+def write_text_atomically(path: Path, text: str, *, errors: str = "strict") -> None:
     """Replace *path* with a file holding *text* (UTF-8), in one rename.
+
+    *errors* is how what UTF-8 cannot encode (a lone surrogate) is written,
+    as :meth:`str.encode` takes it: ``"backslashreplace"`` writes it as the
+    escape (``\\udce9``) a JSON document reads back as the same string.
 
     The scratch file is removed when the write fails (an exception, or
     Ctrl-C, before the rename), so nothing that looks for the file finds one
@@ -83,7 +87,7 @@ def write_text_atomically(path: Path, text: str) -> None:
     target = os.path.realpath(path)
     name = _scratch(target)
     try:
-        Path(name).write_text(text, encoding="utf-8")
+        Path(name).write_text(text, encoding="utf-8", errors=errors)
         _replace(name, target)
     except BaseException:
         Path(name).unlink(missing_ok=True)
