@@ -16,6 +16,7 @@ import logging
 import multiprocessing
 import os
 import re
+import shutil
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -4044,6 +4045,55 @@ class TestGitLfs:
             (tmp_path / f"{name}x" / "m.osm").write_text("other")
             glob = cache_module._glob_pattern(f"{literal(name)}/*.osm")
             assert found / "m.osm" in list(tmp_path.glob(glob)), (name, glob)
+
+    def test_a_root_map_is_included_at_the_root_only(self, tmp_path: Path) -> None:
+        """A map at the repository root pulls its own files, not every
+        repository file of the same kind: an unanchored ``*.osm`` matches at
+        any depth for git-lfs, so the patterns are anchored with ``/`` and
+        read back the same way (#3486)."""
+        from autoware_carla_scenario.maps import cache as cache_module
+        from autoware_carla_scenario.maps.resolver import _include_patterns
+
+        patterns = _include_patterns("")
+        assert patterns == ("/*.osm", "/*.xodr", "/*.yaml", "/*.yml")
+        (tmp_path / "root.osm").write_text("real")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "deep.osm").write_text(
+            "version https://git-lfs.github.com/spec/v1\n"
+            "oid sha256:" + "0" * 64 + "\nsize 1\n"
+        )
+        assert cache_module.GitMapCache._content_present(tmp_path, patterns)
+        (tmp_path / "root.osm").write_text(
+            "version https://git-lfs.github.com/spec/v1\n"
+            "oid sha256:" + "0" * 64 + "\nsize 1\n"
+        )
+        assert not cache_module.GitMapCache._content_present(tmp_path, patterns)
+
+    @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
+    def test_a_root_map_pulls_only_its_own_files(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """Only the root map's files leave LFS, not another map's in a
+        subdirectory (#3486)."""
+        repo = tmp_path / "remote"
+        (repo / "sub" / "T").mkdir(parents=True)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "lfs", "install", "--local")
+        _git(repo, "lfs", "track", "*.osm", "*.yaml")
+        projector = "projector_type: Local\n"
+        for directory in (repo, repo / "sub" / "T"):
+            (directory / "lanelet2_map.osm").write_text(_OSM)
+            (directory / "map_projector_info.yaml").write_text(projector)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Two maps in LFS")
+
+        resolved = resolve_map(_uri(repo, ""), cache=cache)
+        assert resolved.lanelet2_path.read_text() == _OSM
+        assert resolved.projector_info_path is not None
+        assert resolved.projector_info_path.read_text() == projector
+        nested = resolved.directory / "sub" / "T"
+        for name in ("lanelet2_map.osm", "map_projector_info.yaml"):
+            assert is_lfs_pointer(nested / name), name
 
     def test_a_git_error_names_gits_own_line(self) -> None:
         from autoware_carla_scenario.maps.cache import _git_error_line

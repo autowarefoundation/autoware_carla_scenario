@@ -162,9 +162,12 @@ def _include_patterns(path: str) -> tuple[str, ...]:
 
     The directory is matched as itself (:func:`~.cache._literal_pattern`): a
     ``,`` or a glob character in its name neither splits the list git-lfs
-    reads nor makes a pattern of it (#2233).
+    reads nor makes a pattern of it (#2233).  A map at the repository root
+    is anchored there with a leading ``/``: git-lfs matches a pattern with no
+    ``/`` in it (``*.osm``) at any depth, which would pull every map of the
+    repository out of LFS (#3486).
     """
-    prefix = f"{_literal_pattern(path)}/" if path else ""
+    prefix = f"{_literal_pattern(path)}/" if path else "/"
     return tuple(f"{prefix}{pattern}" for pattern in MAP_FILE_PATTERNS)
 
 

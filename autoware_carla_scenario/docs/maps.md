@@ -294,8 +294,10 @@ in that repository shares it. Its sparse checkout only grows: resolving
 `#autoware_maps/TownB` after `#autoware_maps/TownA` adds TownB beside TownA
 rather than replacing it, so a map resolved earlier -- held by the editor, a
 running case or a sweep over both -- keeps its files. The repository root (a
-source with no `#path`) checks the whole tree out. The entry's `meta.json`
-lists every directory checked out in it under `materialised`.
+source with no `#path`) checks the whole tree out, but pulls out of git-lfs only
+the map files at the root itself, not those of the maps in its subdirectories.
+The entry's `meta.json` lists every directory checked out in it under
+`materialised`.
 
 That holds across processes too -- a sweep or a SLURM array resolving several
 towns of one dataset at once, the editor beside a run. Every clone, fetch and
