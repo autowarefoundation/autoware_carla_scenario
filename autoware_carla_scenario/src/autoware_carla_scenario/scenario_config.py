@@ -475,6 +475,24 @@ class DriverLidarSpec:
 
 
 @dataclass
+class DriverActorSensorSpec:
+    """One sensor on the ego whose view limits the road users a policy is told of.
+
+    Mirrors :class:`~autoware_carla_scenario.driver.actor_visibility.ActorSensorConfig`;
+    see that class for the meaning of each field.  It renders nothing.  The mount
+    uses CARLA's convention relative to the vehicle (x forward, y right; yaw in
+    degrees, positive turning right), as for a camera.
+    """
+
+    logical_id: str = "actor_sensor"
+    position_x: float = 0.0
+    position_y: float = 0.0
+    yaw: float = 0.0
+    horizontal_fov_deg: float = 360.0
+    range_m: float = 100.0
+
+
+@dataclass
 class DriverLateralSpec:
     """The lateral control chain that steers the policy's plan (``driver.lateral``).
 
@@ -675,6 +693,15 @@ class DriverConfig:
     #: Radius within which other vehicles, pedestrians and props are reported
     #: to the policy.
     actor_horizon_m: float = 150.0
+
+    #: Sensors on the ego whose view limits the road users reported to the
+    #: policy: one within the horizon is reported only when one of them sees
+    #: it.  Empty reports every one within the horizon.
+    actor_sensors: list[DriverActorSensorSpec] = field(default_factory=list)
+
+    #: Whether a road user hidden behind another from every sensor of
+    #: ``actor_sensors`` goes unreported (planar; buildings hide nothing).
+    actor_occlusion: bool = False
 
     #: Seed handed to the policy in ``start_session``; ``null`` hands it the
     #: run's seed (the config's ``seed``).
