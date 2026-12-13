@@ -588,7 +588,9 @@ class CarlaServerManager:
                 to reuse, there is no launcher (when a new process must be
                 launched), the launched process exits before it answers,
                 the executable does not exist, or the server does not become
-                reachable within *timeout* seconds.
+                reachable within *timeout* seconds, or a reused mini-carla
+                does not offer a map :meth:`serve_map` (or
+                :attr:`mini_carla_maps_dir`) serves (#3497).
         """
         process = self._process
         if process is not None and process.poll() is None:
@@ -683,6 +685,8 @@ class CarlaServerManager:
         map *name* (its short name: ``load_world(name)`` loads it).
 
         Only for ``backend="mini_carla"``; takes effect at the next launch.
+        A mini-carla :meth:`start` reuses instead is not given the map, so
+        reusing one that does not offer it is refused (#3497).
 
         Raises:
             FileNotFoundError: If *xodr_path* is not an existing file: it
@@ -935,6 +939,7 @@ class CarlaServerManager:
     def _reuse(self) -> None:
         """Record that the server already running is reused."""
         self._check_client_matches()
+        self._check_served_maps()
         self._reused = True
         if self.extra_args:
             logger.warning(
@@ -949,6 +954,60 @@ class CarlaServerManager:
                 "they apply to a server the run starts",
                 _host_port(self.host, self.port),
                 ", ".join(self.engine_settings),
+            )
+
+    def _served_map_names(self) -> List[str]:
+        """The short names of the maps a mini-carla this manager launches
+        would offer: those :meth:`serve_map` named and those of
+        :attr:`mini_carla_maps_dir` (as :meth:`_mini_carla_maps` links them)."""
+        names: Dict[str, None] = {}
+        extra = self.mini_carla_maps_dir
+        if extra is not None:
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
+                names[entry.stem] = None
+        for name in self._maps:
+            names[name] = None
+        return list(names)
+
+    def _check_served_maps(self) -> None:
+        """Raise when a reused mini-carla does not offer a map this manager
+        serves (#3497).
+
+        The ``.xodr`` maps are served through ``--maps-dir``, which only a
+        mini-carla this manager launches is given: a reused one offers its
+        own, and ``load_world`` would fail later with a bare "not found". A
+        server that does not answer the question is reused with a warning.
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        served = self._served_map_names()
+        if not served:
+            return
+        where = _host_port(self.host, self.port)
+        try:
+            client = carla.Client(self.host, self.port)
+            client.set_timeout(10.0)
+            available = {
+                str(name).split("/")[-1] for name in client.get_available_maps()
+            }
+        except Exception as exc:  # typesafe_carla raises RuntimeError and others
+            logger.warning(
+                "Reusing the mini-carla at %s: could not ask it for its maps "
+                "(%s); the served map(s) %s are offered only by a mini-carla "
+                "the run starts",
+                where,
+                exc,
+                ", ".join(served),
+            )
+            return
+        missing = [name for name in served if name not in available]
+        if missing:
+            raise RuntimeError(
+                f"The mini-carla already running at {where} does not offer the "
+                f"map(s) {', '.join(missing)}: a map given as an .xodr is served "
+                "only by a mini-carla the run starts (--maps-dir), not by one it "
+                "reuses. Stop the running simulator, or choose another "
+                "server.port for the run to start its own."
             )
 
     def _check_client_matches(self) -> None:

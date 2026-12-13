@@ -643,3 +643,110 @@ def test_a_launched_mini_carla_serves_the_map(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "OK" in done.stdout
+
+
+class _MapsClient:
+    """A fake client of a running mini-carla that offers :attr:`maps`."""
+
+    maps: list[str] = ["Carla/Maps/GridTown", "Carla/Maps/Town10HD_Opt"]
+
+    def __init__(self, host: str, port: int) -> None:
+        pass
+
+    def set_timeout(self, seconds: float) -> None:
+        pass
+
+    def get_available_maps(self) -> list[str]:
+        return list(self.maps)
+
+
+def _reusing(
+    monkeypatch: pytest.MonkeyPatch, client: type, **kwargs: Any
+) -> CarlaServerManager:
+    """A manager that finds *client*'s server running on its port."""
+    monkeypatch.setattr(server.carla, "Client", client)
+    monkeypatch.setattr(CarlaServerManager, "_check_client_matches", lambda self: None)
+    manager = CarlaServerManager(host="127.0.0.1", port=2631, **kwargs)
+    monkeypatch.setattr(manager, "_ping", lambda: True)
+    return manager
+
+
+def test_a_reused_mini_carla_without_the_served_map_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3497: it was reused silently, and load_world then failed with a bare
+    "not found"."""
+    manager = _reusing(monkeypatch, _MapsClient, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
+        manager.start()
+    message = str(raised.value)
+    assert ".xodr" in message and "server.port" in message
+    assert "127.0.0.1:2631" in message
+    assert not manager.reused
+
+
+def test_a_reused_mini_carla_without_a_map_of_the_maps_dir_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "Other.xodr").write_text("<OpenDRIVE/>")
+    manager = _reusing(
+        monkeypatch,
+        _MapsClient,
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir=str(tmp_path),
+    )
+    with pytest.raises(RuntimeError, match="Other"):
+        manager.start()
+
+
+def test_a_reused_mini_carla_that_offers_the_served_map_is_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Offers(_MapsClient):
+        maps = ["Carla/Maps/GridTown", "NishishinjukuMap"]
+
+    manager = _reusing(monkeypatch, _Offers, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("/Game/Carla/Maps/NishishinjukuMap", str(_XODR))
+    manager.start()
+    assert manager.reused
+
+
+def test_a_reused_mini_carla_that_does_not_list_its_maps_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Silent(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise RuntimeError("time-out of 10000ms")
+
+    manager = _reusing(monkeypatch, _Silent, backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "NishishinjukuMap" in caplog.text and "time-out" in caplog.text
+
+
+def test_a_reused_mini_carla_serving_no_map_is_not_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Unasked(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise AssertionError("asked for maps though none is served")
+
+    manager = _reusing(monkeypatch, _Unasked, backend=BACKEND_MINI_CARLA)
+    manager.start()
+    assert manager.reused
+
+
+def test_a_reused_carla_is_not_asked_for_served_maps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Unasked(_MapsClient):
+        def get_available_maps(self) -> list[str]:
+            raise AssertionError("a CARLA server was asked for served maps")
+
+    manager = _reusing(monkeypatch, _Unasked, backend=BACKEND_CARLA)
+    manager._maps["NishishinjukuMap"] = str(_XODR)
+    manager.start()
+    assert manager.reused
