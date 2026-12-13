@@ -230,12 +230,29 @@ def test_write_json_refuses_a_circular_document(tmp_path: Path) -> None:
     assert _names(tmp_path) == []
 
 
-def test_write_json_refuses_a_lone_surrogate(tmp_path: Path) -> None:
-    # ensure_ascii=False writes the str itself, which UTF-8 cannot encode.
+def test_write_json_writes_a_lone_surrogate_as_its_escape(tmp_path: Path) -> None:
+    # ensure_ascii=False writes the str itself, which UTF-8 cannot encode: a
+    # lone surrogate (a file name that is not UTF-8) is written as its JSON
+    # escape, and reads back as the same string; other text as it reads
+    # (#3482).
     path = tmp_path / "doc.json"
-    with pytest.raises(UnicodeEncodeError):
-        write_json(path, {"s": "\ud800"})
-    assert _names(tmp_path) == []
+    bad = os.fsdecode(b"/data/carte_\xe9t\xe9.osm")
+    write_json(path, {"s": "\ud800", "path": bad, "t": "\u00e9t\u00e9"})
+    assert path.read_bytes() == (
+        b'{\n  "s": "\\ud800",\n  "path": "/data/carte_\\udce9t\\udce9.osm",\n'
+        b'  "t": "\xc3\xa9t\xc3\xa9"\n}\n'
+    )
+    assert read_json(path) == {"s": "\ud800", "path": bad, "t": "\u00e9t\u00e9"}
+    assert _names(tmp_path) == ["doc.json"]
+
+
+def test_a_record_created_once_writes_a_lone_surrogate_as_its_escape(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "0.json"
+    assert manifest._create_exclusive(path, {"error": "lone \udfff"})
+    assert read_json(path) == {"error": "lone \udfff"}
+    assert b"\\udfff" in path.read_bytes()
 
 
 def test_write_json_makes_the_directory_before_it_fails(tmp_path: Path) -> None:

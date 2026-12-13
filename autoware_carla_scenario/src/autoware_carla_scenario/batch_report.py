@@ -234,7 +234,12 @@ def write_batch_result_json(
     own (:meth:`~autoware_carla_scenario.conditions.ScenarioResult.to_json`):
     a float that is not finite anywhere in a result is written as ``null``
     (:func:`~autoware_carla_scenario.json_finite.finite_json`), never as
-    ``NaN`` or ``Infinity``, which strict parsers refuse (#2762).
+    ``NaN`` or ``Infinity``, which strict parsers refuse (#2762).  Text is
+    written as it reads (``ensure_ascii=False``), but for a lone surrogate (an
+    error that names a file whose name is not UTF-8), which no UTF-8 file
+    can hold: it is written as its JSON escape (``"\\udce9"``), as a
+    result's own file writes it, rather than cost the batch its summary
+    (#3482).
 
     It is replaced in one rename
     (:func:`~autoware_carla_scenario.atomic_file.write_text_atomically`): a
@@ -317,7 +322,9 @@ def write_batch_result_json(
         for i in range(len(results), len(names)):
             entries.append(_pending_entry(names[i], overrides, i, stems))
     text = "[\n" + ",\n".join(entries) + "\n]" if entries else "[]"
-    write_text_atomically(json_path, text)
+    # Only a lone surrogate, which sits in a JSON string, is not UTF-8: as a
+    # backslash escape it is the JSON escape json.loads reads back (#3482).
+    write_text_atomically(json_path, text, errors="backslashreplace")
     return json_path
 
 

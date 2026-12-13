@@ -1250,3 +1250,15 @@ def test_a_slurm_manifest_or_outcome_nested_too_deep_is_unreadable(
     names, total, why = unrecorded._slurm_cases(layout.batch_dir)
     assert (names, total) == ([], 0)
     assert why is not None and "the SLURM manifest cannot be read" in why
+
+
+def test_a_plan_names_a_directory_that_is_not_utf8(tmp_path: Path) -> None:
+    """A job directory or an override whose name is not UTF-8 holds a lone
+    surrogate, which no UTF-8 file can: the plan writes it as its JSON
+    escape, and reads it back as the same name (#3482)."""
+    sweep = tmp_path / "sweep"
+    job = sweep / os.fsdecode(b"carte_\xe9t\xe9")
+    override = "map=" + os.fsdecode(b"/m/\xe9.osm")
+    plan = write_sweep_plan(sweep, [(job, [override])])
+    assert b"carte_\\udce9t\\udce9" in plan.read_bytes()
+    assert read_sweep_plan(plan) == [(job, [override])]

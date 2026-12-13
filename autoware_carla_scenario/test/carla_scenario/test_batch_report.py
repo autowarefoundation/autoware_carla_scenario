@@ -408,3 +408,57 @@ def test_a_value_that_is_not_finite_is_written_as_the_result_writes_it(
     }
     assert entries[1] == {"scenario": "T", "passed": True, "elapsed_seconds": None}
     assert text == json.dumps(entries, indent=2, ensure_ascii=False)
+
+
+def test_a_lone_surrogate_is_written_as_its_json_escape(tmp_path: Path) -> None:
+    """An error naming a file whose name is not UTF-8 holds a lone surrogate,
+    which no UTF-8 file can: it is written as its JSON escape, which reads
+    back as the same string, rather than cost the batch its summary; other
+    text is written as it reads (#3482)."""
+    import os
+
+    bad = os.fsdecode(b"/data/carte_\xe9t\xe9/lanelet2_map.osm")
+    message = f"Errored after 1 attempt(s): cannot read '{bad}'"
+    results = [
+        ScenarioResult(False, message, 0.0),
+        ScenarioResult(True, "été", 1.0),
+    ]
+    path = write_batch_result_json(
+        ["A", "B\udfff"],
+        results,
+        tmp_path,
+        overrides=[["map=" + bad], []],
+        errored={0},
+        stems=["A-1", "B-2"],
+    )
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    assert "carte_\\udce9t\\udce9" in text
+    assert '"scenario": "B\\udfff"' in text
+    assert '"message": "été"' in text
+    data = json.loads(text)
+    assert data[0]["message"] == message
+    assert data[0]["overrides"] == ["map=" + bad]
+    assert data[0]["error"] is True
+    assert data[1]["scenario"] == "B\udfff"
+    # The text is what json.dumps gives, but for the escapes.
+    expected = json.dumps(
+        [
+            {
+                "scenario": "A",
+                "overrides": ["map=" + bad],
+                "stem": "A-1",
+                **finite_json(results[0].to_dict()),
+                "error": True,
+            },
+            {
+                "scenario": "B\udfff",
+                "overrides": [],
+                "stem": "B-2",
+                **finite_json(results[1].to_dict()),
+            },
+        ],
+        indent=2,
+        ensure_ascii=False,
+    )
+    assert raw == expected.encode("utf-8", "backslashreplace")

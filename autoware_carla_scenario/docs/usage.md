@@ -224,7 +224,11 @@ same way, as its scenario list does.
 - `batch_results.json` is strict JSON, as each run's `_result.json` is: a
   number that is not finite (a TTC of infinity in a condition's details) is
   `null`, never `NaN` or `Infinity`, and so is a SLURM or Flyte task's
-  record of a case (`slurm/results/<i>.json`). A resumed batch
+  record of a case (`slurm/results/<i>.json`). Text is written as it reads,
+  but for what no UTF-8 file can hold (an error naming a file whose name is
+  not UTF-8): it is its JSON escape (`"\udce9"`), never the end of the
+  summary, though a strict parser outside Python may refuse such an escape. A
+  resumed batch
   (`--resume-into`) rewrites such values of an older summary as `null`;
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it
@@ -2168,7 +2172,9 @@ run, below) when they apply, then `environment` (the summary of
 `_environment.json`) and `traffic` (what drove the traffic: the backend's
 name, its settings and seed, and with SUMO how many vehicles it simulated at
 each level when the run ended). Either of the last two is left out when it
-could not be read. The scenario's name is not in it: the file is named after
+could not be read; `traffic` also when it holds a value JSON cannot (a
+plugin backend's path object), with a warning, and a number in it that is
+not finite is `null`. The scenario's name is not in it: the file is named after
 it, and `batch_results.json` adds it to each of its entries.
 
 On a pass, `message` is the message of the pass condition that fired -- here

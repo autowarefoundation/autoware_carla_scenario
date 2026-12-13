@@ -274,29 +274,12 @@ def test_the_overrides_are_copied_not_held(tmp_path: Path) -> None:
             TypeError,
             "keys must be str, int, float, bool or None, not tuple",
         ),
-        (
-            # A lone surrogate is JSON, but not UTF-8.
-            ["\ud800"],
-            1,
-            "r",
-            UnicodeEncodeError,
-            "surrogates not allowed",
-        ),
-        (
-            ["a"],
-            1,
-            "lone \udfff",
-            UnicodeEncodeError,
-            "surrogates not allowed",
-        ),
     ],
     ids=[
         "object-override",
         "set-exit-code",
         "first-member-reported",
         "tuple-key",
-        "surrogate-override",
-        "surrogate-reason",
     ],
 )
 def test_what_json_or_utf8_cannot_hold_raises_and_writes_nothing(
@@ -316,6 +299,21 @@ def test_what_json_or_utf8_cannot_hold_raises_and_writes_nothing(
     # The directory is made first; no marker and no scratch file is left.
     assert job.is_dir()
     assert list(job.iterdir()) == []
+
+
+def test_a_lone_surrogate_is_written_as_its_json_escape(tmp_path: Path) -> None:
+    """A lone surrogate is JSON, but not UTF-8: it is written as its escape,
+    which reads back as the same string, rather than cost the marker
+    (#3482)."""
+    path = write_case_errored(
+        tmp_path, overrides=["\ud800"], exit_code=1, attempts=1, reason="lone \udfff"
+    )
+    text = path.read_bytes().decode("ascii")
+    assert '"\\ud800"' in text
+    assert '"reason": "lone \\udfff"' in text
+    data = json.loads(text)
+    assert data["overrides"] == ["\ud800"]
+    assert data["reason"] == "lone \udfff"
 
 
 def test_a_failed_write_keeps_the_marker_there(tmp_path: Path) -> None:

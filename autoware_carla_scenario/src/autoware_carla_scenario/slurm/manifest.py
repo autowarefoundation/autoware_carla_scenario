@@ -72,6 +72,11 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+#: How the JSON files are written what UTF-8 cannot encode: a lone surrogate
+#: (a file name or a variable that is not UTF-8), which sits in a JSON string,
+#: as the JSON escape json.loads reads back as the same string (#3482).
+_ERRORS = "backslashreplace"
+
 #: Bumped when the manifest changes in a way an older worker cannot read.
 #: Version 2 is a batch submitted with ``launcher.remote_cwd``: its jobs find
 #: the batch at ``batch_dir_relative`` under their working directory, not at
@@ -148,11 +153,16 @@ def write_json(path: Path, data: Any) -> None:
     which strict parsers (jq, ``JSON.parse``) refuse.  A caller with such
     values writes them through
     :func:`~autoware_carla_scenario.json_finite.finite_json` (#2819).
+
+    Text is written as it reads, but for a lone surrogate (an error naming a
+    file whose name is not UTF-8, a variable of the environment that is
+    not), which no UTF-8 file can hold: it is written as its JSON escape
+    (``"\\udce9"``), which reads back as the same string (#3482).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
         os.replace(tmp, path)
@@ -279,7 +289,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
     file *tmp* (open as *fd*), which is removed; whether it was created
     (:func:`_create_exclusive`)."""
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             stream.write(text)
         try:
             os.link(tmp, path)
@@ -292,7 +302,7 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
                 created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
                 return False
-            with os.fdopen(created, "w", encoding="utf-8") as stream:
+            with os.fdopen(created, "w", encoding="utf-8", errors=_ERRORS) as stream:
                 stream.write(text)
         return True
     finally:
