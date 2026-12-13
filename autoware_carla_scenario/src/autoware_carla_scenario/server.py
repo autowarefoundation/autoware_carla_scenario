@@ -26,7 +26,11 @@ import typesafe_carla.carla as carla
 
 from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
-from .carla_release import backend_client_problem, client_server_mismatch
+from .carla_release import (
+    MINI_CARLA_CLIENT_REF,
+    backend_client_problem,
+    client_server_mismatch,
+)
 from .dotenv_file import load_run_dotenv
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
@@ -460,6 +464,9 @@ class CarlaServerManager:
     #: connection but did not answer as CARLA within one ping, before it
     #: gives up (with *reuse_if_running*): a busy CARLA is slow to answer.
     REUSE_PING_S: ClassVar[float] = 30.0
+    #: How long a reused mini-carla's first world snapshot is waited for, to
+    #: check its ``--carla-ref`` (:meth:`_check_snapshot_layout`).
+    SNAPSHOT_WAIT_S: ClassVar[float] = 3.0
 
     host: str
     port: int
@@ -938,6 +945,7 @@ class CarlaServerManager:
     def _reuse(self) -> None:
         """Record that the server already running is reused."""
         self._check_client_matches()
+        self._check_snapshot_layout()
         self._check_served_maps()
         self._reused = True
         if self.extra_args:
@@ -1022,6 +1030,70 @@ class CarlaServerManager:
                 where,
                 ", ".join(lacking),
             )
+
+    def _check_snapshot_layout(self) -> None:
+        """Raise when a reused mini-carla sends another CARLA ref's world
+        snapshot than the client reads (#3499).
+
+        mini-carla's snapshot layout follows its ``--carla-ref`` (default
+        ``$TYPESAFE_CARLA_CARLA_REF``, else 1.0), which its version string
+        does not tell. The ue58-dev client reads a 1.0 snapshot without an
+        error but without its actors: none at all, and every actor at the
+        origin. Every world has a spectator, which the RPC names
+        (``get_spectator``) and a snapshot the client reads correctly
+        holds; one that does not is refused. A server that sent no snapshot
+        within :attr:`SNAPSHOT_WAIT_S` or does not answer cannot tell, and
+        is reused with a warning.
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        where = _host_port(self.host, self.port)
+        try:
+            # self.host is unbracketed already, as the other clients take it.
+            client = carla.Client(self.host, self.port)
+            client.set_timeout(10.0)
+            world = client.get_world()
+            spectator = world.get_spectator()
+            # A synchronous mini-carla sends its first snapshot shortly
+            # after a client subscribes, not with get_world.
+            deadline = time.monotonic() + self.SNAPSHOT_WAIT_S
+            snapshot = world.get_snapshot()
+            while not snapshot.frame and time.monotonic() < deadline:
+                time.sleep(0.1)
+                snapshot = world.get_snapshot()
+            frame = snapshot.frame
+            readable = snapshot.has_actor(spectator.id)
+        except Exception as exc:  # typesafe_carla raises RuntimeError and others
+            logger.warning(
+                "Reusing the mini-carla at %s: could not check that it was "
+                "started with --carla-ref %s (%s)",
+                where,
+                MINI_CARLA_CLIENT_REF,
+                exc,
+            )
+            return
+        if readable:
+            return
+        if not frame:
+            logger.warning(
+                "Reusing the mini-carla at %s: it has sent no world snapshot "
+                "within %gs, so it is not checked "
+                "that it was started with --carla-ref %s; one started without "
+                "it shows the run no actors",
+                where,
+                self.SNAPSHOT_WAIT_S,
+                MINI_CARLA_CLIENT_REF,
+            )
+            return
+        raise RuntimeError(
+            f"The mini-carla already running at {where} was not started with "
+            f"--carla-ref {MINI_CARLA_CLIENT_REF}: its world snapshot, which "
+            f"follows its --carla-ref, is not the one the {MINI_CARLA_CLIENT_REF} "
+            "client reads, which would see no actors (or all of them at the "
+            f"origin). Start it with `mini-carla --carla-ref "
+            f"{MINI_CARLA_CLIENT_REF}` (or TYPESAFE_CARLA_CARLA_REF="
+            f"{MINI_CARLA_CLIENT_REF}), or stop it and let the run start its own."
+        )
 
     def _check_client_matches(self) -> None:
         """Raise when the server speaks another CARLA branch's RPC than the client.

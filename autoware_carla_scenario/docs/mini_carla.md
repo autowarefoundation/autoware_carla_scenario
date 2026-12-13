@@ -74,6 +74,17 @@ TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
 
 and the server manager refuses another client with that advice.
 
+The snapshot mini-carla sends follows its own `--carla-ref` (default
+`$TYPESAFE_CARLA_CARLA_REF`, else 1.0), which its version string does not
+tell. A mini-carla the run starts inherits the variable; one started by hand
+must be given it, `mini-carla --carla-ref ue58-dev`, or the ue58-dev client
+reads its 1.0 snapshot without an error but without its actors (none, or
+all at the origin). A reused mini-carla is checked for it: a snapshot that
+lacks the world's spectator is refused with a `RuntimeError` saying to start
+the simulator with `--carla-ref ue58-dev` or let the run start its own. A
+simulator that sends no snapshot within a few seconds, or does not answer,
+cannot tell, and is reused with a warning.
+
 ## Maps
 
 mini-carla runs a map's OpenDRIVE, so a map config written for CARLA runs on
