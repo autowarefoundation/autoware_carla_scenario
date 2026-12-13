@@ -32,6 +32,13 @@ server:
 Like a CARLA server, a simulator that already answers at
 `server.host`:`server.port` is reused; otherwise the run starts mini-carla
 there and stops it when it ends (a batch keeps one for all its cases).
+The `.xodr` maps a run serves (see [Maps](#maps)) are given only to a
+mini-carla the run starts: a reused one is asked for its maps, and one that
+does not offer the run's own `.xodr` map is refused with a `RuntimeError`
+naming it -- stop the running simulator, or choose another `server.port`.
+The maps of `server.mini_carla_maps_dir` are only offered, not needed, so one
+the reused simulator lacks is warned about and the simulator is reused, as
+is one that does not answer the question.
 
 ## Versions
 
