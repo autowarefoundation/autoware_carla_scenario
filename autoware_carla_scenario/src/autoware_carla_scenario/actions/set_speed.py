@@ -6,6 +6,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Optional, Union, cast
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions.always_true import NeverCondition
 from ..conditions.base import BaseCondition, ScenarioResult, find_actor_by_role_name
@@ -274,6 +275,8 @@ class SetSpeedAction(BaseAction):
         factor: Optional[float] = None,
         continuous: Optional[bool] = None,
     ) -> None:
+        # None is "not given"; "true" would read as true (#3468).
+        follows = continuous is not None and bool_setting("continuous", continuous)
         if relative_to is None:
             if target_speed_kmh is None:
                 raise ValueError(
@@ -284,7 +287,7 @@ class SetSpeedAction(BaseAction):
                 ("delta_kmh", delta_kmh is not None),
                 ("factor", factor is not None),
                 # False is the default an editor's checkbox sends.
-                ("continuous", continuous is True),
+                ("continuous", follows),
             ):
                 if given:
                     raise ValueError(
@@ -339,7 +342,6 @@ class SetSpeedAction(BaseAction):
             )
 
         # Refused above without relative_to.
-        follows = continuous is True
         if follows and reissue is False:
             raise ValueError(
                 "a continuous relative speed follows the reference by being "

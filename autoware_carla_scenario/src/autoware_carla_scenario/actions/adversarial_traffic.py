@@ -44,7 +44,7 @@ from ..adversity.snapshot import scene_at
 from ..adversity.triggers import DEFAULT_THRESHOLDS, AdversityKind, TriggerThresholds
 from ..conditions.base import BaseCondition, find_actor_by_role_name
 from ..constants import EGO_ROLE_NAME
-from ..enum_settings import enum_setting
+from ..enum_settings import bool_setting, enum_setting
 from ..seed import check_seed, resolve_seed
 from ..traffic.base import TrafficBackend
 from ..trajectory.model import TrajectoryFollowingMode
@@ -169,7 +169,7 @@ class AdversarialTrafficAction(BaseAction):
         self._events = []
         self._sampled_now = None
         self._elapsed = 0.0
-        self._drive_background = drive_background
+        self._drive_background = bool_setting("drive_background", drive_background)
         self._backend = None
         self._background = {}
 

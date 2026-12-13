@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Optional
 import lanelet2.core
 import lanelet2.geometry
 
+from ..enum_settings import bool_setting
 from ..adversity.construction import (
     BARRIER,
     CONE,
@@ -186,8 +187,8 @@ class ConstructionZoneAction(_BackendAction):
         self._settings = settings
         self._start_time = float(start_time)
         self._end_time = end_time
-        self._close_lane = close_lane
-        self._clear_traffic = clear_traffic
+        self._close_lane = bool_setting("close_lane", close_lane)
+        self._clear_traffic = bool_setting("clear_traffic", clear_traffic)
         chosen = dict(DEFAULT_PROP_BLUEPRINTS)
         if blueprints is not None:
             chosen.update(blueprints)

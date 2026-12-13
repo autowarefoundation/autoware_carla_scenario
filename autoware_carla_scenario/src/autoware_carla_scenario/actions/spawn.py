@@ -40,6 +40,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
+from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import ReferencePoses
 from ..constants import EGO_ROLE_NAME
@@ -448,7 +449,7 @@ class SpawnAction(BaseAction):
         # As given: a run may slow the entry behind a slower road user.
         self._given_speed = self._speed
         self._blueprint = blueprint
-        self._on_ground = on_ground
+        self._on_ground = bool_setting("on_ground", on_ground)
         self._ahead = 0.0
         self._length = float(length)
         self._width = float(width)

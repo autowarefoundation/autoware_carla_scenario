@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from ..adversity.triggers import AdversityKind
 from ..adversity_activity import ActiveAdversity, active_adversities
-from ..enum_settings import enum_setting
+from ..enum_settings import bool_setting, enum_setting
 from .base import BaseCondition, ScenarioResult
 from .entity_filter import EntityFilter
 
@@ -67,7 +67,7 @@ class AdversityActiveCondition(BaseCondition):
             chosen = given
         self._entities = chosen
         self._kinds = values
-        self._include_responses = include_responses
+        self._include_responses = bool_setting("include_responses", include_responses)
         self._active = []
 
     @property

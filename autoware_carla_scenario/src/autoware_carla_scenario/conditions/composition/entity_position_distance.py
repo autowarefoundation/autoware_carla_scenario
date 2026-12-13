@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Optional, Union
 
+from ...enum_settings import bool_setting
 from ...coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ...coordinate.transform import to_carla_location
 from ...trajectory.model import (
@@ -146,7 +147,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             world_pose: CarlaWorldPose = held
             self._target = self._located(to_carla_location(world_pose))
         self._placed_on_build = self._target is not None
-        self._vertical = vertical
+        self._vertical = bool_setting("vertical", vertical)
 
     @staticmethod
     def _located(location: "carla.Location") -> Vector3:
