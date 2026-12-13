@@ -737,7 +737,8 @@ def _traffic_record(backend: TrafficBackend, scenario_name: str) -> Optional[Any
 
     Read before the backend closes, which forgets both.  ``None`` when the
     backend cannot say: a record must not end a run.  Dicts of mixed value
-    types.
+    types: :func:`_write_result` writes a number that is not finite as
+    ``null`` and leaves out a record holding a value JSON cannot (#3481).
     """
     try:
         record = dict(backend.describe())
@@ -795,18 +796,37 @@ def _write_result(
     traffic (*traffic*, :func:`_traffic_record`).  It merges values of mixed
     types (the traffic record, ``Any``, and :mod:`.environment`'s record:
     platform, importlib.metadata) into the result document.
+
+    The document is strict JSON, as the result's own
+    (:meth:`~.conditions.ScenarioResult.to_json`): a number of the traffic
+    record that is not finite is ``null``
+    (:func:`~.json_finite.finite_json`), and a record holding a value JSON
+    cannot (a plugin backend's ``Path``) is left out with a warning, as one
+    :func:`_traffic_record` cannot read is, rather than cost the run its
+    result (#3481).
     """
     import json  # noqa: PLC0415
 
     from .atomic_file import write_text_atomically  # noqa: PLC0415
     from .environment import write as write_environment  # noqa: PLC0415
+    from .json_finite import finite_json  # noqa: PLC0415
 
     environment = write_environment(output_dir, file_stem, scenario)
     data = json.loads(result.to_json())
     if environment is not None:
         data["environment"] = environment
     if traffic is not None:
-        data["traffic"] = traffic
+        traffic = finite_json(traffic)
+        try:
+            json.dumps(traffic, allow_nan=False)
+        except (TypeError, ValueError, RecursionError) as exc:
+            logger.warning(
+                "[%s] Leaving out what drove the traffic: JSON cannot hold it (%s)",
+                file_stem,
+                exc,
+            )
+        else:
+            data["traffic"] = traffic
     # In one rename: a viewer polling a running sweep never reads it half
     # written, and a run killed while writing it leaves none (#1956).
     write_text_atomically(json_path, json.dumps(data, indent=2))
