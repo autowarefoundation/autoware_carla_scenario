@@ -38,7 +38,7 @@ XODR_PATH = _DATA / "nishishinjuku_carla.xodr"
 OSM_PATH = _DATA / "nishishinjuku.osm"
 
 #: The fixture road the pedestrian crosses, and where along it.
-ROAD = "170"
+ROAD = "173"
 CROSSING_S = 60.0
 #: The road's edge (the kerb), as an offset from its reference line (m).
 KERB_T = -3.0

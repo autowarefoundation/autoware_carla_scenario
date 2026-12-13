@@ -46,7 +46,7 @@ OSM_PATH = _CONVERTER_TEST_DATA / "nishishinjuku.osm"
 
 #: A road long enough to put two vehicles far apart on, and curved enough that
 #: the along-road distance and the straight line are not the same number.
-ROAD = "138"
+ROAD = "144"
 
 
 @pytest.fixture(scope="module")
@@ -76,7 +76,7 @@ def _road_direction(s: float, *, road: str = ROAD) -> tuple[float, float]:
     """Return the road's own unit direction at arc length *s*.
 
     A vehicle's velocity has to be built from the tangent **at its own
-    position**.  On a sharp bend that matters a great deal: road 193's
+    position**.  On a sharp bend that matters a great deal: road 286's
     tangents at ``s = 1.5`` and ``s = 12.5`` are about 155 degrees apart, so borrowing one end's
     tangent for a car at the other end describes a car driving across the road
     rather than along it -- and then a test proves nothing about the thing it
@@ -288,7 +288,7 @@ class TestWhenThereIsNoAnswer:
         says so -- see :class:`TestThroughAJunction`.
         """
         here = _at(10.0)
-        elsewhere = _at(10.0, road="683")
+        elsewhere = _at(10.0, road="674")
         assert math.hypot(here.x - elsewhere.x, here.y - elsewhere.y) < 20.0
 
         assert lane_separation(here, elsewhere) is None
@@ -329,9 +329,9 @@ class TestWhenThereIsNoAnswer:
 #: 11 m ahead **along the lane** from ``s = 1.5`` reads 1.8 m in the entity
 #: frame, because at that curvature the chord to it is nearly square to the
 #: direction of travel.  (The road is a U-turn whose reference line cuts
-#: across it; further up the lane, a point lies over road 197 and is placed
+#: across it; further up the lane, a point lies over road 290 and is placed
 #: there, so the gap stays short of that.)  Same geometry, same threshold, opposite answers.
-BEND = "193"
+BEND = "286"
 BEND_START = 1.5
 BEND_GAP = 11.0
 
@@ -697,13 +697,13 @@ class TestRefusedCombinations:
 #: The middle one is 23 m long, which is the point: an OpenDRIVE map is cut
 #: into roads far shorter than a following distance, so a leader 20 m ahead is
 #: routinely on the next road rather than this one.
-CHAIN = ("141", "143", "142")
+CHAIN = ("151", "153", "152")
 
 
 #: An ordinary road and a connecting road linked from one side only: road 127
-#: names junction 1000 as its successor, and only 425, a connecting road of
+#: names junction 1000 as its successor, and only 416, a connecting road of
 #: that junction, names the other as a road (127, at its end).
-ONE_SIDED = ("127", "425")
+ONE_SIDED = ("127", "416")
 
 
 def _chain_lengths() -> "tuple[float, float, float]":
@@ -830,22 +830,22 @@ class TestAcrossConnectedRoads:
 # ---------------------------------------------------------------------------
 
 #: An ordinary road, and the connecting road inside a junction it leads onto.
-#: `127` leaves by its `end` into `425`, which belongs to junction `1000`.
-APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "425", "1000"
+#: `127` leaves by its `end` into `416`, which belongs to junction `1000`.
+APPROACH, CONNECTING, JUNCTION_OF_CONNECTING = "127", "416", "1000"
 
 #: A road whose `end` two roads claim: two connecting roads of the junction it
 #: leads into, one per way out.  Which of them a single-edge graph kept was the
 #: order they happened to appear in the file.
 FORK = "100"
-FORK_ONE_WAY = "554"
-FORK_OTHER_WAY = "555"
+FORK_ONE_WAY = "545"
+FORK_OTHER_WAY = "546"
 
 
 class TestThroughAJunction:
     """A junction is measured, and every measurement says whether it crossed one.
 
     A connecting road is an ordinary ``<road>`` carrying ``junction="<id>"`` --
-    505 of this fixture's 810 -- and it names its incoming and outgoing roads as
+    504 of this fixture's 801 -- and it names its incoming and outgoing roads as
     roads, so a chain reaches it like any other.  Refusing there would refuse
     the measurement inside an intersection, which is one a scenario legitimately
     wants.
@@ -1082,19 +1082,19 @@ class TestRoadLengthIsTheSampledLines:
     def test_it_is_the_reference_lines_arc_length(self, loaded_map: MapManager) -> None:
         from autoware_carla_scenario.coordinate.transform import _road_arc_lengths
 
-        for road in ("85", "138", "595"):
+        for road in ("85", "144", "586"):
             expected = float(_road_arc_lengths(loaded_map.road_network, road)[-1])
             assert lane_distance._road_length(road) == pytest.approx(expected)
 
     def test_a_road_too_short_to_sample_keeps_its_xml_length(
         self, loaded_map: MapManager
     ) -> None:
-        xml = float(loaded_map.road_network.road_ids_to_object["346"]["length"])
-        assert lane_distance._road_length("346") == pytest.approx(xml)
+        xml = float(loaded_map.road_network.road_ids_to_object["337"]["length"])
+        assert lane_distance._road_length("337") == pytest.approx(xml)
 
 
 #: A lanelet that runs about 6 m to the left of its road's reference line
-#: round a right-hand bend (road 143), and the stretch of it measured: there
+#: round a right-hand bend (road 153), and the stretch of it measured: there
 #: the reference line bends at about 0.3 /m, so a point on the lane covers
 #: ``s`` at little over a third of its own speed.
 _OFFSET_LANELET = 468
