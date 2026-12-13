@@ -2586,7 +2586,14 @@ line, or in a scenario's YAML, does the same:</p>
 </code></pre></div>
 <p>Like a CARLA server, a simulator that already answers at
 <code>server.host</code>:<code>server.port</code> is reused; otherwise the run starts mini-carla
-there and stops it when it ends (a batch keeps one for all its cases).</p>
+there and stops it when it ends (a batch keeps one for all its cases).
+The <code>.xodr</code> maps a run serves (see <a href="#maps">Maps</a>) are given only to a
+mini-carla the run starts: a reused one is asked for its maps, and one that
+does not offer the run's own <code>.xodr</code> map is refused with a <code>RuntimeError</code>
+naming it -- stop the running simulator, or choose another <code>server.port</code>.
+The maps of <code>server.mini_carla_maps_dir</code> are only offered, not needed, so one
+the reused simulator lacks is warned about and the simulator is reused, as
+is one that does not answer the question.</p>
 <h2 id="versions">Versions<a class="headerlink" href="#versions" title="Permanent link">&para;</a></h2>
 <p>mini-carla is released with typesafe-carla under the same version and tested
 against that client only. The framework pins both to one release (two
@@ -2684,7 +2691,7 @@ what <code>scenario-difftest</code> compares two versions of a scenario package 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 08:17:51 UTC"><span class="timeago" datetime="2026-12-12T08:17:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 08:17:51 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 06:31:19 UTC"><span class="timeago" datetime="2026-12-13T06:31:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 06:31:19 UTC">2026-12-13</span>
   </span>
 
     
