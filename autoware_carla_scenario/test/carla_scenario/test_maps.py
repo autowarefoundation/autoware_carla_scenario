@@ -16,6 +16,7 @@ import logging
 import multiprocessing
 import os
 import re
+import shutil
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -4006,9 +4007,7 @@ class TestGitLfs:
         )
         assert not cache_module.GitMapCache._content_present(tmp_path, patterns)
 
-    @pytest.mark.skipif(
-        __import__("shutil").which("git-lfs") is None, reason="needs git-lfs"
-    )
+    @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
     def test_a_root_map_pulls_only_its_own_files(
         self, tmp_path: Path, cache: GitMapCache
     ) -> None:
