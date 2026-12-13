@@ -780,16 +780,53 @@ class TestBroughtInWhereItWaits:
         said = [r for r in caplog.records if "stands in the scene" in r.message]
         assert [r.levelno for r in said] == [logging.DEBUG]
 
-    def test_a_declared_spawn_leaves_one_never_hidden_where_it_stands(
+    def test_a_declared_spawn_puts_one_never_hidden_there_once(
         self, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
     ) -> None:
-        _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
-        action = SpawnAction("npc1")
+        # Its first fire puts one never hidden at its declared spawn
+        # (docs/logical_scenarios.md); its later fires leave it (#3491).
+        found = _standing(bring_in, "npc1", 10.0, 20.0, 3.0)
+        action = SpawnAction("npc1", once=False)
         action.declare_spawn(CarlaWorldPose(0.0, 0.0, 0.5, yaw=0.0))
-        with caplog.at_level(logging.WARNING, logger=spawn_module.__name__):
-            assert not action.apply(_World())  # type: ignore[arg-type]
-        assert bring_in["moves"] == []
-        assert "stands in the scene" in caplog.text
+        world = _World()
+        with caplog.at_level(logging.DEBUG, logger=spawn_module.__name__):
+            assert action.apply(world)  # type: ignore[arg-type]
+            for frame in (4, 5):
+                world.frame = frame
+                found.get_transform.return_value = carla.Transform(
+                    carla.Location(x=10.0 + frame, y=20.0, z=3.0)
+                )
+                assert not action.apply(world)  # type: ignore[arg-type]
+        assert bring_in["moves"] == [("npc1", pytest.approx((0.0, 0.0, 0.5, 0.0)))]
+        said = [r for r in caplog.records if "stands in the scene" in r.message]
+        assert [r.levelno for r in said] == [logging.DEBUG]
+        # A new run's first fire puts it there again.
+        action.reset()
+        world.frame = 6
+        assert action.apply(world)  # type: ignore[arg-type]
+        assert len(bring_in["moves"]) == 2
+
+    def test_a_declared_spawn_brings_one_hidden_again_back_there(
+        self, bring_in: dict[str, Any]
+    ) -> None:
+        # Hidden between its fires (a trajectory's _hide, which forgets that
+        # it was brought in), a repeating spawn brings it back to its
+        # declared spawn.
+        found = _standing(bring_in, "npc1", 10.0, 20.0, 3.0 - HIDDEN_DEPTH_M)
+        action = SpawnAction("npc1", once=False)
+        action.declare_spawn(CarlaWorldPose(0.0, 0.0, 0.5, yaw=0.0))
+        world = _World()
+        assert action.apply(world)  # type: ignore[arg-type]
+        found.get_transform.return_value = carla.Transform(
+            carla.Location(x=30.0, y=20.0, z=0.5 - HIDDEN_DEPTH_M)
+        )
+        spawn_module.forget_brought_in(world, "npc1")  # type: ignore[arg-type]
+        world.frame = 4
+        assert action.apply(world)  # type: ignore[arg-type]
+        assert [where for _, where in bring_in["moves"]] == [
+            pytest.approx((0.0, 0.0, 0.5, 0.0)),
+            pytest.approx((0.0, 0.0, 0.5, 0.0)),
+        ]
 
     def test_a_place_of_its_own_still_moves_one_in_the_scene(
         self, bring_in: dict[str, Any]
