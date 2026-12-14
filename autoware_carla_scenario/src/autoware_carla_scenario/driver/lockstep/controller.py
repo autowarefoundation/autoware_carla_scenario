@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from numbers import Real
 from pathlib import Path
 from uuid import uuid4
@@ -18,7 +19,10 @@ from autoware_testing.planning import (
     TopicSpec,
 )
 from autoware_vehicle_msgs.msg import SteeringReport
-from t4scene import ControlOutput, T4Scene
+from t4scene import ControlOutput, PlanningOutput, T4Scene
+from t4scene.protobuf import from_proto, t4_scene_pb2
+from geometry_msgs.msg import AccelWithCovarianceStamped
+from nav_msgs.msg import Odometry
 from t4scene.data.array_ops import to_numpy
 from t4scene_ros import feedback, from_control
 from t4scene_ros import stamp as ros_time
@@ -40,7 +44,9 @@ def _number(value: object, name: str, *, allow_zero: bool = False) -> float:
     return float(value)
 
 
-def _configuration(paths, period_s, domain_id):
+def _configuration(
+    paths: list[Path], period_s: float, domain_id: int | None
+) -> PlannerConfig:
     """Use private component topics and keep the simulated clock off the global /clock."""
     namespace = f"/t4scene/run_{uuid4().hex}"
     root = namespace + "/controller"
@@ -87,18 +93,18 @@ def _configuration(paths, period_s, domain_id):
     )
 
 
-class T4SceneController:
+class LockstepFollower:
     """One component and one default rclcpp context per active rollout process."""
 
     def __init__(
         self,
-        params_dir,
-        controller_files,
+        params_dir: str | Path,
+        controller_files: Sequence[str],
         *,
-        control_period_s=None,
-        wheel_base_atol_m=0.05,
-        domain_id=None,
-    ):
+        control_period_s: float | None = None,
+        wheel_base_atol_m: float = 0.05,
+        domain_id: int | None = None,
+    ) -> None:
         self._tolerance = _number(
             wheel_base_atol_m, "wheel_base_atol_m", allow_zero=True
         )
@@ -125,9 +131,11 @@ class T4SceneController:
         if self.period_ns < 1:
             raise ValueError("the control period must be at least 1 ns")
         self._wheel_base = _number(params.get("wheel_base"), "wheel_base")
-        self._previous_ns = None
-        self._reference = None
-        self._adapter = PlannerAdapter(
+        self._ros_offset_ns = 0
+        self._previous_ns: int | None = None
+        self._reference: Reference | None = None
+        self._published: Reference | None = None
+        self._adapter: PlannerAdapter | None = PlannerAdapter(
             _configuration(paths, self.period_ns / 1e9, domain_id)
         )
         try:
@@ -136,50 +144,84 @@ class T4SceneController:
             self.close()
             raise
 
-    def close(self):
+    def close(self) -> None:
         """Unload the component before closing the ROS context."""
         if self._adapter is not None:
             self._adapter.close()
             self._adapter = None
-            self._reference = None
+            self._reference = self._published = None
 
-    def _feedback(self, scene: T4Scene, now: int):
+    def _feedback(
+        self, scene: T4Scene, now: int
+    ) -> tuple[Odometry, SteeringReport, AccelWithCovarianceStamped]:
         """Check the control period and wheel base before converting current ego measurements."""
         if self._previous_ns is not None and now - self._previous_ns != self.period_ns:
             raise ValueError(
-                f"T4SceneController expected a {self.period_ns} ns control tick, "
+                f"LockstepFollower expected a {self.period_ns} ns control tick, "
                 f"got {now - self._previous_ns} ns"
             )
         ego = to_numpy(scene.current_frame.ego_status, detach=True, copy_arrays=False)
         if ego is None or ego.ego_shape is None or ego.ego_shape.wheel_base is None:
-            raise ValueError("T4SceneController needs the simulated ego's wheel base")
+            raise ValueError("LockstepFollower needs the simulated ego's wheel base")
         wheel_base = ego.ego_shape.wheel_base
         if (
             not math.isfinite(wheel_base)
             or abs(wheel_base - self._wheel_base) > self._tolerance
         ):
             raise ValueError(
-                f"T4SceneController parameters have wheel base {self._wheel_base} m, "
+                f"LockstepFollower parameters have wheel base {self._wheel_base} m, "
                 f"but the simulated ego has {wheel_base} m"
             )
         return feedback(ego, world_pose(scene), now)
 
+    def step(
+        self, scene: t4_scene_pb2.T4Scene, plan: PlanningOutput | None, *, control: bool
+    ) -> ControlOutput | None:
+        """Anchor a plan on arrival, then follow it with fresh ego feedback when due."""
+        if self._adapter is None:
+            raise RuntimeError("LockstepFollower is closed")
+        if plan is None and (not control or self._reference is None):
+            return None
+        # Only the current ego row and its world registration are needed.
+        index = scene.current_index
+        ego_scene = t4_scene_pb2.T4Scene(
+            scene_metadata=scene.scene_metadata,
+            timestamps_ns=scene.timestamps_ns,
+            current_index=index,
+            global_origin_3d=scene.global_origin_3d,
+            ego=scene.ego,
+        )
+        current = from_proto(ego_scene, rows=(index, index + 1)).reanchor()
+        if plan is not None:
+            self._reference = Reference.from_scene(current, plan)
+        if not control or self._reference is None:
+            return None
+        return self.control(current, self._reference)
+
     def control(self, scene: T4Scene, reference: Reference) -> ControlOutput:
         """Publish each plan once and accept only this timer tick's command."""
         if self._adapter is None:
-            raise RuntimeError("T4SceneController is closed")
+            raise RuntimeError("LockstepFollower is closed")
         now = int(scene.timestamps_ns[scene.current_index])
         plan = reference.plan
         horizon_ns = int(plan.poses.shape[1]) * int(plan.interval_ns)
         if not 0 <= now - int(plan.timestamp_ns) <= horizon_ns:
             raise ValueError("the control tick falls outside the reference trajectory")
         odom, steering, accel = self._feedback(scene, now)
-        stamp = odom.header.stamp
+        # The ROS timer first fires one period after clock zero. Keep one
+        # translation for the whole session, including every plan's origin.
+        if self._previous_ns is None:
+            self._ros_offset_ns = max(0, self.period_ns - now)
+        stamp = ros_time(now + self._ros_offset_ns)
+        odom.header.stamp = steering.stamp = accel.header.stamp = stamp
         inputs = PlanningInput(
             stamp=stamp, odometry=odom, acceleration=accel, extra={"steering": steering}
         )
-        if reference is not self._reference:
+        if reference is not self._published:
             inputs.trajectory = reference_trajectory(reference)
+            inputs.trajectory.header.stamp = ros_time(
+                int(reference.plan.timestamp_ns) + self._ros_offset_ns
+            )
         if self._previous_ns is None:
             # Humble may fire the timer twice on a jump of several periods.
             # Drain overdue callbacks before the component sees any vehicle input.
@@ -203,10 +245,23 @@ class T4SceneController:
         # The pinned PID writes acceleration but omits its presence flag. Keep this
         # producer-specific policy out of the shared ROS conversion.
         output = from_control(command)
+        output.timestamp_ns -= self._ros_offset_ns
         if output.timestamp_ns != now:
             raise RuntimeError(f"Controller node returned a stale command at {now} ns")
         if output.acceleration_mps2 is None:
             output.acceleration_mps2 = command.longitudinal.acceleration
             output.validate()
-        self._previous_ns, self._reference = now, reference
+        self._previous_ns, self._published = now, reference
         return output
+
+
+def trajectory_controller(config_path: str) -> LockstepFollower:
+    """Build one controller per scenario from a trusted YAML configuration."""
+    path = Path(config_path)
+    options = yaml.safe_load(path.read_text())
+    if not isinstance(options, dict) or not isinstance(options.get("params_dir"), str):
+        raise ValueError("controller config must be a mapping with params_dir")
+    if not options["params_dir"].strip():
+        raise ValueError("params_dir must be a nonempty path")
+    options["params_dir"] = path.parent / options["params_dir"]
+    return LockstepFollower(**options)

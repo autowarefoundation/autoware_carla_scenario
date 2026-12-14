@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent import futures
 from types import SimpleNamespace
 
+import numpy as np
 import grpc
 import pytest
 from carla_driver_interface.driver import (
@@ -19,7 +20,7 @@ from carla_driver_interface.protocol import (
     carla_driver_pb2,
 )
 from carla_driver_interface.service import EgodriverServicer
-from t4scene import ControlOutput
+from t4scene import ControlOutput, PlanningOutput
 from t4scene.protobuf import control_output_pb2
 
 from autoware_carla_scenario.driver import DriverClientConfig, EgoDriverGrpcClient
@@ -106,7 +107,8 @@ class _DecisionPolicy(BaseDriver):
             debug_scalars={"confidence": 0.5},
         )
         # Only used when the installed CDI exposes the new RPC.
-        setattr(result, "planning_output", b"serialized plan")
+        plan = PlanningOutput(8_000_000_000, 100_000_000, np.zeros((1, 2, 3)))
+        setattr(result, "planning_output", plan.to_proto().SerializeToString())
         setattr(result, "control_output", _MESSAGE.SerializeToString())
         return result
 
@@ -142,7 +144,9 @@ def test_carla_policy_step_fetches_one_reply_on_the_request_clock() -> None:
         client.start_session("control-session", "Town10HD_Opt")
         outcome = client.drive(100_000, 200_000)
         assert outcome.control_output == ControlOutput(8_000_000_000, 0.21, -4.3)
-        assert outcome.planning_output == b"serialized plan"
+        assert outcome.planning_output is not None
+        assert outcome.planning_output.timestamp_ns == 8_000_000_000
+        assert outcome.planning_output.poses.shape == (1, 2, 3)
         assert outcome.turn_indicator == TurnIndicator.ENABLE_LEFT
         assert outcome.terminate_session
         assert outcome.policy_name == "control_test"

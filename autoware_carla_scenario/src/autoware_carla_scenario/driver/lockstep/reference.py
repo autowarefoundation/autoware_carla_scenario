@@ -67,7 +67,7 @@ def reference_trajectory(reference: Reference) -> Trajectory:
         speed = np.asarray(plan.longitudinal_velocity_mps)[0]
         speed = speed.astype(np.result_type(speed, np.float32), copy=False)
     if (advance < -1e-6).any() or (speed < 0).any():
-        raise ValueError("T4SceneController only supports forward trajectories")
+        raise ValueError("LockstepFollower only supports forward trajectories")
 
     if plan.acceleration_mps2 is None:
         acceleration = np.diff(speed, append=speed[-1:]) / dt

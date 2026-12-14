@@ -377,11 +377,15 @@ Use a fixed controller in ACS to compare planning policies. The policy only
 supplies plans. ACS owns one controller instance per scenario attempt. For
 example, with ROS 2 and the Lockstep test tools in the ACS Python
 environment and a live T4Scene map configured, add these Hydra overrides.
+Replace the example wheelbase with the actual value for the simulated vehicle.
+If a launcher clears the Python search path, source the ROS workspace inside
+the ACS process launcher before running `scenario`.
 
 ```text
 driver.output_mode=trajectory
 driver.carla_protocol=true
 driver.t4_scene=true
+driver.t4_scene_wheel_base_m=3.02455322265625
 driver.trajectory_controller=autoware_carla_scenario.driver.lockstep:trajectory_controller
 driver.trajectory_controller_config=/absolute/path/to/controller.yaml
 driver.planning_timestep_s=0.1
@@ -392,15 +396,26 @@ driver.lidars=[]
 ```
 
 ACS requests a plan every 100 ms with `decisions.plan=true` and
-`decisions.control=false`. The controller receives the original serialized
-`PlanningOutput`, including any velocity, acceleration and front wheel angle
-arrays. On the 30 ms control clock it uses a fresh live T4Scene and its last
-plan. Control-only ticks make no policy calls. When the clocks coincide, the
-controller gets the same scene as the planner and the new plan in a single
-step. Both modes validate and apply `ControlOutput` through the same Ackermann
-path. The warm-up and brake release rules above apply to both.
+`decisions.control=false`. The client decodes the plan once. The follower
+receives the full `PlanningOutput`, including any velocity, acceleration
+and front wheel angle arrays. Plan markers use only candidate zero's poses
+and times. Every 30 ms the follower uses the latest live T4Scene and its
+last plan. Control-only ticks make no policy calls. When both clocks are
+due, the follower accepts the new plan before calculating the command.
+The warm-up and brake release rules above apply to both modes.
 
-The optional adapter runs the Autoware trajectory follower component using
+Both modes use the same `AckermannActuator`. It checks the timestamp and
+CARLA numeric range, holds a copy of the latest target between decisions
+and applies the simulator's steering convention. A new control decision
+invalidates the old target. Neither mode constructs the pedal follower.
+
+In trajectory mode, `LockstepFollower` keeps the plan, its original pose and
+the ROS node together for one scenario attempt. ROS timers first fire after
+one period. If control starts at zero, the adapter offsets the ROS clock,
+feedback and plan stamps by one period for that session, then maps commands
+back to the original Scene clock. This adds no simulation tick or input delay.
+
+The follower runs the Autoware trajectory follower component using
 [autoware_testing](https://github.com/autowarefoundation/autoware_core/pull/1594).
 Build and source a ROS 2 workspace containing that package,
 `autoware_trajectory_follower_node` and `t4scene_ros`. The ACS interpreter must
@@ -426,13 +441,21 @@ the first candidate. Supply a new plan before the previous horizon expires.
 The trusted `module:factory` setting executes Python code in the ACS process.
 The factory takes the configuration path and returns an object with
 `period_ns`, `step(scene, plan, *, control)` and `close()`. Its period must
-match `driver.policy_timestep_s`. Scene, plan and return values are serialized
-T4Scene protobufs. A missing fresh plan is passed as `None`. Return `None` on
+match `driver.policy_timestep_s`. The in-process interface takes the live
+`t4_scene_pb2.T4Scene` and an SDK `PlanningOutput` (or `None`). It returns an
+SDK `ControlOutput` directly. Only CDI needs serialized messages. Return `None` on
 plan-only ticks and until a plan is available. ACS closes the controller at
 session teardown. Leave both controller settings unset to keep the built-in
 follower without installing a ROS runtime.
 
-### How the plan is tracked
+To check the installed node, set `ACS_LOCKSTEP_CONFIG` to the controller
+file and run `test_lockstep_controller.py` in the ACS ROS environment.
+
+### How the pedal follower tracks a plan
+
+Without either controller, `PedalTracking` handles the original CARLA
+`VehicleControl` path. Other users of the Python follower can continue to
+run without ROS.
 
 `TrajectoryFollower` (`driver/control.py`) does what Autoware's control stack does
 behind an end-to-end planner:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Optional, Protocol
+from dataclasses import fields, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 from google.protobuf.message import DecodeError
@@ -13,46 +13,8 @@ from t4scene.protobuf import control_output_pb2
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-    from .base import DriverClientConfig
 
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
-
-
-class TrajectoryController(Protocol):
-    """One scenario's local controller. All messages are serialized T4Scene protos."""
-
-    period_ns: int
-
-    def step(
-        self, scene: bytes, plan: Optional[bytes], *, control: bool
-    ) -> Optional[bytes]:
-        """Ingest a fresh plan when available and emit ControlOutput when due."""
-        ...
-
-    def close(self) -> None:
-        """Release all scenario state."""
-        ...
-
-
-def open_trajectory_controller(
-    config: DriverClientConfig, period_us: int
-) -> Optional[TrajectoryController]:
-    """Load the trusted factory without requiring ROS in a default ACS install."""
-    if config.trajectory_controller is None:
-        return None
-    module, name = config.trajectory_controller.split(":")
-    factory = getattr(import_module(module), name)
-    controller: TrajectoryController = factory(config.trajectory_controller_config)
-    try:
-        if controller.period_ns != period_us * 1_000:
-            raise ValueError(
-                f"trajectory_controller period {controller.period_ns} ns does not "
-                f"match driver.policy_timestep_s={config.policy_timestep_s}"
-            )
-    except BaseException:
-        controller.close()
-        raise
-    return controller
 
 
 def decode_control_output(payload: bytes) -> ControlOutput:
@@ -62,27 +24,71 @@ def decode_control_output(payload: bytes) -> ControlOutput:
     except DecodeError as exc:
         raise ValueError("invalid T4Scene ControlOutput protobuf") from exc
     target = ControlOutput.from_proto(message)
-    for field, value in message.ListFields():
-        if field.type == field.TYPE_DOUBLE and abs(value) > _FLOAT32_MAX:
-            raise ValueError(f"ControlOutput.{field.name} must fit a finite float32")
+    _check_range(target)
     return target
 
 
-def apply_control_output(
-    target: ControlOutput, vehicle: carla.Actor, *, positive_left: bool
-) -> None:
-    """Apply one SDK command without the ACS trajectory follower or ROS 2."""
-    import typesafe_carla.carla as carla  # noqa: PLC0415
+def _check_range(target: ControlOutput) -> None:
+    for field in fields(target):
+        value = getattr(target, field.name)
+        if value is not None and abs(value) > _FLOAT32_MAX:
+            raise ValueError(f"ControlOutput.{field.name} must fit a finite float32")
 
-    vehicle.apply_ackermann_control(
-        carla.VehicleAckermannControl(
-            # UE passes the Ackermann angle through. mini-carla negates it internally.
-            steer=target.steering_tire_angle_rad
-            if positive_left
-            else -target.steering_tire_angle_rad,
-            steer_speed=abs(target.steering_tire_rotation_rate_radps or 0.0),
-            speed=target.velocity_mps,
-            acceleration=abs(target.acceleration_mps2 or 0.0),
-            jerk=abs(target.jerk_mps3 or 0.0),
+
+class AckermannActuator:
+    """Latch fresh targets from either controller and apply them on physics ticks."""
+
+    def __init__(self, *, positive_left: bool) -> None:
+        self._positive_left = positive_left
+        self.target: ControlOutput | None = None
+
+    def reset(self) -> None:
+        """Release the previous command on termination, restart or a new decision."""
+        self.target = None
+
+    def update(
+        self, target: ControlOutput | None, *, due: bool, anchor_ns: int | None
+    ) -> None:
+        """A plan-only tick retains the previous target. A missed control tick never does."""
+        if due:
+            self.reset()
+        if target is None:
+            return
+        if not due:
+            raise RuntimeError(
+                "received ControlOutput outside a scheduled control step"
+            )
+        if anchor_ns is not None and target.timestamp_ns != anchor_ns:
+            raise RuntimeError(
+                f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
+                f"the current T4Scene anchor {anchor_ns} ns"
+            )
+        target.validate()
+        _check_range(target)
+        # A local follower can reuse its mutable SDK object on the next tick.
+        self.target = replace(target)
+
+    def apply(self, vehicle: carla.Actor, *, required: bool) -> None:
+        """A split clock may have no target yet before its first control tick."""
+        target = self.target
+        if target is None:
+            if required:
+                raise RuntimeError(
+                    "Ackermann control requires a fresh ControlOutput "
+                    "on each control step after warm-up"
+                )
+            return
+        import typesafe_carla.carla as carla  # noqa: PLC0415
+
+        vehicle.apply_ackermann_control(
+            carla.VehicleAckermannControl(
+                # UE passes the Ackermann angle through. mini-carla negates it internally.
+                steer=target.steering_tire_angle_rad
+                if self._positive_left
+                else -target.steering_tire_angle_rad,
+                steer_speed=abs(target.steering_tire_rotation_rate_radps or 0.0),
+                speed=target.velocity_mps,
+                acceleration=abs(target.acceleration_mps2 or 0.0),
+                jerk=abs(target.jerk_mps3 or 0.0),
+            )
         )
-    )

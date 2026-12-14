@@ -1,12 +1,12 @@
 """Run the ROS message path with a controlled component publication schedule."""
 
+import os
 from contextlib import closing
 
 import numpy as np
 import pytest
 from t4scene import ControlOutput, PlanningOutput, SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus, planar_pose_3d
-from t4scene.protobuf import control_output_pb2
 
 planning = pytest.importorskip("autoware_testing.planning")
 pytest.importorskip("t4scene_ros")
@@ -84,16 +84,14 @@ def adapters(tmp_path, monkeypatch):
 
 @pytest.fixture
 def controller(tmp_path, adapters):
-    instance = node.T4SceneController(tmp_path, ["test.yaml"])
+    instance = node.LockstepFollower(tmp_path, ["test.yaml"])
     try:
         yield instance, adapters[0]
     finally:
         instance.close()
 
 
-def test_serialized_session_uses_the_plan_anchor_and_latest_feedback(
-    adapters, tmp_path
-):
+def test_local_follower_uses_the_plan_anchor_and_latest_feedback(adapters, tmp_path):
     config = tmp_path / "controller.yaml"
     config.write_text("params_dir: .\ncontroller_files: [test.yaml]\n")
     with closing(trajectory_controller(str(config))) as tracker:
@@ -101,19 +99,16 @@ def test_serialized_session_uses_the_plan_anchor_and_latest_feedback(
         ref.plan.longitudinal_velocity_mps = np.full((1, 50), 1.75)
         ref.plan.acceleration_mps2 = np.full((1, 50), 0.2)
         ref.plan.front_wheel_angle_rad = np.full((1, 50), 0.01)
-        plan = ref.plan.to_proto().SerializeToString()
+        plan = ref.plan
         assert tracker.period_ns == 30_000_000
         message = scene.to_proto()
         message.map.sha256 = "a" * 64
-        assert tracker.step(message.SerializeToString(), plan, control=False) is None
+        assert tracker.step(message, plan, control=False) is None
         assert not adapters[0].calls
         feedback, _ = _decision(120_000_000, ego_x=2.04)
-        command = tracker.step(
-            feedback.to_proto().SerializeToString(), None, control=True
-        )
-        output = ControlOutput.from_proto(
-            control_output_pb2.ControlOutput.FromString(command)
-        )
+        command = tracker.step(feedback.to_proto(), None, control=True)
+        assert isinstance(command, ControlOutput)
+        output = command
         assert output.timestamp_ns == 120_000_000
         assert output.acceleration_mps2 == -0.25
         first = adapters[0].calls[-1]
@@ -124,13 +119,13 @@ def test_serialized_session_uses_the_plan_anchor_and_latest_feedback(
         assert start.front_wheel_angle_rad == pytest.approx(0.01)
         assert first.odometry.pose.pose.position.y == pytest.approx(22.04)
         later, _ = _decision(150_000_000, ego_x=2.1)
-        tracker.step(later.to_proto().SerializeToString(), None, control=True)
+        tracker.step(later.to_proto(), None, control=True)
         assert adapters[0].calls[-1].trajectory is None
     assert not adapters[0].active
     with closing(trajectory_controller(str(config))) as retry:
-        assert retry.step(message.SerializeToString(), None, control=True) is None
+        assert retry.step(message, None, control=True) is None
         with pytest.raises(ValueError, match="reference timestamp"):
-            retry.step(feedback.to_proto().SerializeToString(), plan, control=True)
+            retry.step(feedback.to_proto(), plan, control=True)
         assert not adapters[1].calls
 
 
@@ -211,6 +206,30 @@ def test_missing_or_stale_output_is_an_error(controller, publish, error):
         driver.control(*_decision(60_000_000))
 
 
+def test_plan_at_clock_zero_keeps_the_same_offset_for_feedback_and_new_plans(
+    controller,
+):
+    driver, adapter = controller
+    _, first = _decision(0)
+    _, later = _decision(100_000_000)
+    for ms in (0, 30, 60, 90, 120):
+        scene, _ = _decision(ms * 1_000_000)
+        output = driver.control(scene, first if ms < 100 else later)
+        assert output.timestamp_ns == ms * 1_000_000
+        tick = adapter.calls[-1]
+        assert tick.stamp.nanosec == (ms + 30) * 1_000_000
+        assert (
+            tick.odometry.header.stamp == tick.acceleration.header.stamp == tick.stamp
+        )
+        assert tick.extra["steering"].stamp == tick.stamp
+    assert adapter.calls[0].extra["mode"].stamp == adapter.calls[0].stamp
+    assert [
+        tick.trajectory.header.stamp.nanosec
+        for tick in adapter.calls
+        if tick.trajectory
+    ] == [30_000_000, 130_000_000]
+
+
 def test_invalid_vehicle_feedback_or_control_period_fails_before_ticking(controller):
     driver, adapter = controller
     with pytest.raises(ValueError, match="wheel base"):
@@ -253,7 +272,7 @@ def test_first_candidate_uses_supplied_speed_to_fill_missing_acceleration(contro
 
 def test_private_clock_and_controller_settings(tmp_path, adapters):
     with closing(
-        node.T4SceneController(
+        node.LockstepFollower(
             tmp_path, ["test.yaml"], control_period_s=0.05, domain_id=23
         )
     ) as driver:
@@ -267,7 +286,7 @@ def test_private_clock_and_controller_settings(tmp_path, adapters):
         assert not component.use_intra_process_comms
         assert config.clock_topic == component.namespace + "/clock"
         assert component.remappings["/clock"] == config.clock_topic
-    with closing(node.T4SceneController(tmp_path, ["test.yaml"])):
+    with closing(node.LockstepFollower(tmp_path, ["test.yaml"])):
         assert config.clock_topic != adapters[1].config.clock_topic
 
 
@@ -302,5 +321,23 @@ def test_control_accepts_last_reference_point(controller):
 def test_invalid_parameters_do_not_start_a_component(tmp_path, adapters, overrides):
     options = {"controller_files": ["test.yaml"], **overrides}
     with pytest.raises(ValueError):
-        node.T4SceneController(tmp_path, **options)
+        node.LockstepFollower(tmp_path, **options)
     assert not adapters
+
+
+def test_real_follower_can_start_at_zero() -> None:
+    """Exercise the ROS timer with a planner that needs no warm-up history."""
+    config = os.environ.get("ACS_LOCKSTEP_CONFIG")
+    if not config:
+        pytest.skip("Set ACS_LOCKSTEP_CONFIG to test the installed Autoware node")
+    with closing(trajectory_controller(config)) as follower:
+        for tick in range(4):
+            now = tick * follower.period_ns
+            scene, reference = _decision(
+                now, wheel_base=follower._wheel_base, ego_x=now * 2e-9
+            )
+            output = follower.step(
+                scene.to_proto(), reference.plan if tick == 0 else None, control=True
+            )
+            assert output is not None
+            assert output.timestamp_ns == now

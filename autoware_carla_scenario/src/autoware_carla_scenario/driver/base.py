@@ -33,7 +33,7 @@ from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
 
 if TYPE_CHECKING:
-    from t4scene import ControlOutput
+    from t4scene import ControlOutput, PlanningOutput
 
 
 __all__ = [
@@ -1084,7 +1084,7 @@ class DriveOutcome:
             0 leaves the indicators as they are.
         control_output: The synchronous T4Scene command in control mode, or
             ``None`` if the policy did not give one.
-        planning_output: The serialized T4Scene plan from the CARLA RPC, in
+        planning_output: The decoded T4Scene plan from the CARLA RPC, in
             its ego frame until the runtime binds it to the observed pose.
     """
 
@@ -1096,7 +1096,7 @@ class DriveOutcome:
     debug_scalars: Dict[str, float] = field(default_factory=dict)
     turn_indicator: int = 0
     control_output: Optional[ControlOutput] = None
-    planning_output: bytes = b""
+    planning_output: Optional[PlanningOutput] = None
 
 
 class BaseEgoDriverClient(ABC):

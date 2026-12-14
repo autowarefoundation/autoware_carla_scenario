@@ -31,7 +31,7 @@ from carla_driver_interface.protocol import (
 )
 from carla_driver_interface.server import serving
 from carla_driver_interface.service import EgodriverServicer
-from t4scene import ControlOutput
+from t4scene import ControlOutput, PlanningOutput
 
 from autoware_carla_scenario.autoware_bridge import (
     AutowareBridgeConfig,
@@ -619,17 +619,7 @@ def test_control_mode_refuses_a_missing_command_instead_of_reusing_the_last() ->
 def test_control_and_planning_share_one_clock_at_independent_rates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from t4scene.protobuf import common_pb2, planning_output_pb2
-
-    entity, client = _entity(
-        output_mode="control",
-        t4_scene=True,
-        send_renderer_data=True,
-        map_dir=str(tmp_path),
-        simulation_timestep_s=0.01,
-        policy_timestep_s=0.03,
-        planning_timestep_s=0.10,
-    )
+    entity, client = _ackermann_entity(monkeypatch, tmp_path)
     actor = entity.actor
     assert isinstance(actor, MagicMock)
     world = _world_with_route()
@@ -649,17 +639,11 @@ def test_control_and_planning_share_one_clock_at_independent_rates(
     def decide(now_us: int, query_us: int, renderer_data: bytes) -> DriveOutcome:
         assert renderer_data == bytes([now_us % 100_000 == 0, now_us % 30_000 == 0])
         requests.append((now_us, query_us))
-        plan = b""
+        plan = None
         if now_us % 100_000 == 0:
-            plan = planning_output_pb2.PlanningOutput(
-                timestamp_ns=now_us * 1000,
-                interval_ns=100_000_000,
-                poses=common_pb2.NumericArray(
-                    shape=[1, 1, 3],
-                    dtype=common_pb2.NumericArray.FLOAT64,
-                    data=np.array([1.0, 0.0, 0.0], dtype="<f8").tobytes(),
-                ),
-            ).SerializeToString()
+            plan = PlanningOutput(
+                now_us * 1000, 100_000_000, np.array([[[1.0, 0.0, 0.0]]])
+            )
         control = None
         if now_us % 30_000 == 0:
             control = ControlOutput(now_us * 1000, 0.0, now_us / 30_000)
@@ -698,17 +682,28 @@ def test_control_and_planning_share_one_clock_at_independent_rates(
     assert published == [(1, 0), (2, 100_000), (3, 200_000), (4, 300_000)]
 
 
-def _local_controller_entity(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, factory: MagicMock
+def _ackermann_entity(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    factory: MagicMock | None = None,
+    *,
+    backend: str = "carla",
 ) -> Tuple[CarlaDriverEntity, _FakeDriverClient]:
-    monkeypatch.setattr(__name__ + ".controller_factory", factory, raising=False)
+    if factory is not None:
+        monkeypatch.setattr(__name__ + ".controller_factory", factory, raising=False)
     entity, client = _entity(
+        server_backend=backend,
+        output_mode="trajectory" if factory is not None else "control",
         carla_protocol=True,
         t4_scene=True,
         send_renderer_data=True,
         map_dir=str(tmp_path),
-        trajectory_controller=f"{__name__}:controller_factory",
-        trajectory_controller_config="/controller.yaml",
+        trajectory_controller=f"{__name__}:controller_factory"
+        if factory is not None
+        else None,
+        trajectory_controller_config="/controller.yaml"
+        if factory is not None
+        else None,
         simulation_timestep_s=0.01,
         policy_timestep_s=0.03,
         planning_timestep_s=0.10,
@@ -724,7 +719,7 @@ def test_local_controller_tracks_full_plan_without_control_rpcs(
 
     controller = MagicMock(period_ns=30_000_000)
     factory = MagicMock(return_value=controller)
-    entity, client = _local_controller_entity(monkeypatch, tmp_path, factory)
+    entity, client = _ackermann_entity(monkeypatch, tmp_path, factory)
     world = _world_with_route()
     actor = entity.actor
     assert isinstance(actor, MagicMock)
@@ -766,23 +761,21 @@ def test_local_controller_tracks_full_plan_without_control_rpcs(
                     data=np.array([value], dtype="<f8").tobytes(),
                 )
             )
-        plans[now_us] = message.SerializeToString()
+        plans[now_us] = PlanningOutput.from_proto(message)
         return DriveOutcome(Trajectory.empty(), planning_output=plans[now_us])
 
     def track(scene, plan, *, control):
         now_us = tick * 10_000
         calls.append(now_us)
-        assert plan == plans.get(now_us)
+        assert plan is plans.get(now_us)
         if plan is not None:
-            assert scene == sent[now_us]
-        stamp = t4_scene_pb2.T4Scene.FromString(scene).timestamps_ns.data
+            assert scene.SerializeToString() == sent[now_us]
+        stamp = scene.timestamps_ns.data
         assert int.from_bytes(stamp, "little") == now_us * 1000
         assert control == (tick % 3 == 0)
         if not control:
             return None
-        return (
-            ControlOutput(now_us * 1000, 0.0, tick // 3).to_proto().SerializeToString()
-        )
+        return ControlOutput(now_us * 1000, 0.0, tick // 3)
 
     monkeypatch.setattr(entity, "_t4_scene", make_scene)
     monkeypatch.setattr(client, "drive", decide)
@@ -807,7 +800,7 @@ def test_terminal_plan_at_a_control_tick_skips_the_local_controller(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     controller = MagicMock(period_ns=30_000_000)
-    entity, client = _local_controller_entity(
+    entity, client = _ackermann_entity(
         monkeypatch, tmp_path, MagicMock(return_value=controller)
     )
     world = _world_with_route()
@@ -833,7 +826,7 @@ def test_controller_recreated_after_bad_period_or_failed_session(
     failed = MagicMock(period_ns=30_000_000)
     fresh = MagicMock(period_ns=30_000_000)
     factory = MagicMock(side_effect=[wrong, failed, fresh])
-    entity, client = _local_controller_entity(monkeypatch, tmp_path, factory)
+    entity, client = _ackermann_entity(monkeypatch, tmp_path, factory)
     world = _world_with_route()
     with pytest.raises(ValueError, match="period"):
         entity.on_scenario_start(world)
@@ -1680,7 +1673,10 @@ def test_a_non_finite_mpc_angle_is_logged_once(
     entity._vehicle = actor  # noqa: SLF001 - stands in for spawn()
     world = _world_with_route()
     entity.on_scenario_start(world)
-    chain = entity._lateral  # noqa: SLF001 - the chain the entity steers by
+    from autoware_carla_scenario.entity._pedal_tracking import PedalTracking
+
+    assert isinstance(entity._actuator, PedalTracking)
+    chain = entity._actuator._lateral  # noqa: SLF001 - the chain the entity steers by
     assert chain is not None
     chain.step = lambda *args, **kwargs: math.nan  # type: ignore[method-assign]
     with caplog.at_level("WARNING"):
@@ -2576,8 +2572,6 @@ def test_hazard_switches_on_both_indicators() -> None:
 def test_trajectory_mode_rejects_a_single_future_pose(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from t4scene.protobuf import common_pb2, planning_output_pb2
-
     entity, client = _entity(
         carla_protocol=True,
         t4_scene=True,
@@ -2590,19 +2584,80 @@ def test_trajectory_mode_rejects_a_single_future_pose(
     monkeypatch.setattr(
         entity, "_renderer_data", lambda observation, step: (b"scene", 10, b"scene")
     )
-    payload = planning_output_pb2.PlanningOutput(
-        timestamp_ns=10,
-        interval_ns=100_000_000,
-        poses=common_pb2.NumericArray(
-            shape=[1, 1, 3],
-            dtype=common_pb2.NumericArray.FLOAT64,
-            data=np.array([1.0, 0.0, 0.0], dtype="<f8").tobytes(),
-        ),
-    ).SerializeToString()
+    plan = PlanningOutput(10, 100_000_000, np.array([[[1.0, 0.0, 0.0]]]))
     monkeypatch.setattr(
         client,
         "drive",
-        lambda *_: DriveOutcome(Trajectory.empty(), planning_output=payload),
+        lambda *_: DriveOutcome(Trajectory.empty(), planning_output=plan),
     )
     with pytest.raises(ValueError, match="at least two future poses"):
         entity.on_tick(world, 0.0)
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["CDI", "Lockstep"])
+@pytest.mark.parametrize("backend, sign", [("mini_carla", 1), ("carla", -1)])
+def test_both_sources_drive_the_same_actuator_without_a_pedal_follower(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    local: bool,
+    backend: str,
+    sign: int,
+) -> None:
+    from t4scene.protobuf import t4_scene_pb2
+
+    monkeypatch.setattr(
+        "autoware_carla_scenario.entity._pedal_tracking.TrajectoryFollower",
+        MagicMock(side_effect=AssertionError("unexpected pedal tracker")),
+    )
+    follower = MagicMock(period_ns=30_000_000)
+    entity, client = _ackermann_entity(
+        monkeypatch,
+        tmp_path,
+        MagicMock(return_value=follower) if local else None,
+        backend=backend,
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    command = ControlOutput(0, 0.23, 4.5, -0.7, -0.2, -0.1)
+    follower.step.side_effect = [command, None]
+    monkeypatch.setattr(
+        entity,
+        "_renderer_data",
+        lambda observation, step: (
+            b"",
+            observation.timestamp_us * 1000,
+            t4_scene_pb2.T4Scene(),
+        ),
+    )
+    monkeypatch.setattr(
+        client,
+        "drive",
+        lambda now, *_: DriveOutcome(
+            Trajectory.empty(),
+            control_output=command if not local and now == 0 else None,
+        ),
+    )
+    try:
+        entity.on_tick(world, 0.0)
+        command.velocity_mps = 99.0
+        for tick in (1, 2):
+            entity.on_tick(world, tick * 0.01)
+        assert actor.apply_ackermann_control.call_count == 3
+        for call in actor.apply_ackermann_control.call_args_list:
+            target = call.args[0]
+            assert (
+                target.steer,
+                target.steer_speed,
+                target.speed,
+                target.acceleration,
+                target.jerk,
+            ) == pytest.approx((sign * 0.23, 0.2, 4.5, 0.7, 0.1))
+        with pytest.raises(RuntimeError, match="fresh ControlOutput"):
+            entity.on_tick(world, 0.03)
+        assert entity.debug_control_output() is None
+        assert actor.apply_ackermann_control.call_count == 3
+        actor.apply_control.assert_not_called()
+    finally:
+        entity.on_scenario_end(world)
