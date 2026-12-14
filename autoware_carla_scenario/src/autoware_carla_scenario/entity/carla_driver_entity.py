@@ -47,6 +47,7 @@ from ..coordinate.map_manager import run_carla_map
 from ..debug_markers import DebugMarkers
 from ..driver.base import (
     BaseEgoDriverClient,
+    DriveOutcome,
     DriverClientConfig,
     EgoObservation,
     PolicyStep,
@@ -57,7 +58,12 @@ from ..driver.control import (
     steer_angle,
     steer_command,
 )
-from ..driver.control_output import apply_control_output
+from ..driver.control_output import (
+    TrajectoryController,
+    apply_control_output,
+    decode_control_output,
+    open_trajectory_controller,
+)
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
@@ -255,6 +261,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._world: Optional["carla.World"] = None
         self._plan: Trajectory = Trajectory.empty()
         self._control_output: Optional["ControlOutput"] = None
+        self._trajectory_controller: Optional[TrajectoryController] = None
         self._needs_active_control = False
         #: The plan as debug markers, built once per plan.
         self._plan_markers: DebugMarkers = DebugMarkers()
@@ -425,6 +432,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             raise RuntimeError(
                 "CarlaDriverEntity.on_scenario_start called before spawn()"
             )
+        self._close_trajectory_controller()
         # A retried scenario runs this entity again: the policy's request to end
         # the attempt before does not end this one.
         self._reset_termination()
@@ -469,7 +477,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         # A new session: nothing of a previous run's plans or control state.
         self._control_output = None
         self._needs_active_control = False
-        if self._config.output_mode == "trajectory":
+        if not self._config.uses_ackermann_control:
             # Work out the pedals from the ego's native CARLA vehicle physics.
             self._follower.powertrain = ChaosPowertrain.from_physics_control(
                 actor.get_physics_control()
@@ -510,6 +518,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: What the run's T4Scenes are named: the session's.
         self._scene_id = session_uuid
         try:
+            self._trajectory_controller = open_trajectory_controller(
+                self._config, self._control_step_us
+            )
             self._client.start_session(
                 session_uuid,
                 str(self._map.name),
@@ -519,6 +530,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # No session, so nothing feeds a dataset: do not leave the offer
             # standing for the next recording in this process.
             withdraw_driver_sensors()
+            self._close_trajectory_controller()
             raise
         self._session_open = True
 
@@ -545,6 +557,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             )
             self._pending_egomotion = []
             return
+        if self._planning_step_us is not None:
+            # Independent clocks start at the first live observation. Sending
+            # the spawn pose here would duplicate its timestamp and route.
+            return
         observation = self._ego_observation(actor)
         self._pending_egomotion = [observation]
         self._submit_route(actor, observation)
@@ -561,7 +577,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """Keep live T4Scene history continuous between warm-up and active driving."""
         if self._t4 is None:
             return
-        if self._config.output_mode == "control":
+        if self._config.uses_ackermann_control:
             self._needs_active_control = True
         elif not self._config.carla_protocol:
             return
@@ -573,7 +589,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         actor = self.actor
         if actor is None or not self._session_open:
             return
-        if self._config.output_mode == "control" and self.termination_requested:
+        if self._config.uses_ackermann_control and self.termination_requested:
             return
         if self._handshake is not None and not self._await_stack(world, actor):
             return
@@ -590,8 +606,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if self._t4 is not None:
             self._record_t4(world, elapsed, actor, observation)
 
-        # A trajectory policy needs these history rows, but plans only while driving.
-        if not actuate and self._config.output_mode == "trajectory":
+        # The built-in follower only needs the history rows during brake release.
+        if not actuate and not self._config.uses_ackermann_control:
             return
 
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
@@ -615,13 +631,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._warmup.advance()
             if self._warmup.done:
                 self._warmup = None
-                if self._config.output_mode == "control":
+                if self._config.uses_ackermann_control:
                     self._needs_active_control = True
                 logger.info(
                     "Policy warm-up over after %d policy step(s)", self._drive_count
                 )
             return
-        if self._config.output_mode == "control":
+        if self._config.uses_ackermann_control:
             if self.termination_requested:
                 return
             if self._control_output is None:
@@ -631,8 +647,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     # Before the first control step there is nothing to apply.
                     return
                 raise RuntimeError(
-                    "driver.output_mode=control requires a fresh ControlOutput "
-                    "on each policy step after warm-up"
+                    "Ackermann control requires a fresh ControlOutput "
+                    "on each control step after warm-up"
                 )
             apply_control_output(
                 self._control_output, actor, positive_left=self._ackermann_positive_left
@@ -770,6 +786,17 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return False
         return True
 
+    def _close_trajectory_controller(self) -> None:
+        controller = self._trajectory_controller
+        self._trajectory_controller = None
+        if controller is not None:
+            try:
+                controller.close()
+            except Exception:  # noqa: BLE001 - teardown must not raise
+                logger.warning(
+                    "Failed to close the trajectory controller", exc_info=True
+                )
+
     def on_scenario_end(self, world: "carla.World") -> None:
         """Close the driver session, the bridged stack and the cameras.
 
@@ -777,6 +804,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         cannot abort the rest of the scenario cleanup.
         """
         withdraw_driver_sensors()
+        self._close_trajectory_controller()
         clear_ego_base_link()
         if self._warmup is not None:
             # A dead server times out every freeze RPC: the session, the stack
@@ -1107,7 +1135,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 route_reference_trajectory(
                     waypoints,
                     self._sim_time_us,
-                    int(round(self._config.policy_timestep_s * _US_PER_S)),
+                    self._planning_step_us or self._control_step_us,
                 ),
             )
 
@@ -1124,7 +1152,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 return None
             return PolicyStep(
                 plan=True,
-                control=self._config.output_mode == "control",
+                control=self._config.uses_ackermann_control,
                 query_us=now + period,
             )
         plan = now % planning == 0
@@ -1145,41 +1173,56 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     ) -> None:
         """Submit observations, ask the policy to plan, and cache the result
         (*steer*, the measured tire angle, for Autoware's chain)."""
-        self._submit_camera_frames()
-        self._submit_route(actor, observation)
-        self._client.submit_egomotion_observation(self._pending_egomotion)
-        self._pending_egomotion = []
-
-        renderer_data, scene_anchor_ns = self._renderer_data(observation, step)
-        outcome = self._client.drive(self._sim_time_us, step.query_us, renderer_data)
-        plan = outcome.trajectory
-        if outcome.planning_output:
-            if not step.plan:
-                raise RuntimeError(
-                    "received PlanningOutput outside a scheduled planning step"
+        controller = self._trajectory_controller
+        request: Optional[PolicyStep] = step
+        if controller is not None:
+            # The remote policy sees only the planning clock. The local
+            # controller consumes the same scene on joint ticks.
+            assert self._planning_step_us is not None  # noqa: S101 - checked by config
+            request = (
+                PolicyStep(
+                    plan=True,
+                    control=False,
+                    query_us=self._sim_time_us + self._planning_step_us,
                 )
-            plan = planning_output_to_local(
-                outcome.planning_output,
-                scene_anchor_ns=scene_anchor_ns,
-                time_now_us=self._sim_time_us,
-                anchor=observation.pose,
+                if step.plan
+                else None
             )
-            # The follower drops the anchor to estimate a speed profile.
-            if self._config.output_mode == "trajectory" and len(plan) < 3:
-                raise ValueError(
-                    "ACS trajectory tracking needs at least two future poses"
-                )
-        elif self._config.carla_protocol and self._config.output_mode == "trajectory":
-            # A policy without enough history can withhold its plan. Match the
-            # anchor-only trajectory the legacy wire returns in that case.
-            plan = Trajectory([self._sim_time_us], [observation.pose])
-        has_plan = self._config.output_mode != "control" or bool(len(plan))
-        if has_plan:
-            self._plan = plan
+        if request is not None:
+            self._submit_camera_frames()
+            self._submit_route(actor, observation)
+            self._client.submit_egomotion_observation(self._pending_egomotion)
+            self._pending_egomotion = []
+
+        renderer_data, scene_anchor_ns, scene = self._renderer_data(
+            observation, request
+        )
+        outcome = None
+        if request is not None:
+            outcome = self._client.drive(
+                self._sim_time_us, request.query_us, renderer_data
+            )
+            self._accept_plan(
+                actor, observation, steer, outcome, scene_anchor_ns, step, actuate
+            )
+
         if step.control:
             self._control_output = None
-        if self._config.output_mode == "control" and outcome.control_output is not None:
+        target = None
+        if controller is not None:
+            if self.termination_requested:
+                # There is no next control interval on a terminal response.
+                self._control_output = None
+                return
+            if not scene or scene_anchor_ns is None:
+                raise RuntimeError("trajectory_controller requires a live T4Scene")
+            fresh = outcome.planning_output if outcome is not None else None
+            command = controller.step(scene, fresh or None, control=step.control)
+            if command is not None:
+                target = decode_control_output(command)
+        elif self._config.output_mode == "control" and outcome is not None:
             target = outcome.control_output
+        if target is not None:
             if (
                 self._config.t4_scene
                 and scene_anchor_ns is None
@@ -1199,6 +1242,42 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     "received ControlOutput outside a scheduled control step"
                 )
             self._control_output = target
+
+    def _accept_plan(
+        self,
+        actor: "carla.Actor",
+        observation: EgoObservation,
+        steer: float,
+        outcome: DriveOutcome,
+        scene_anchor_ns: Optional[int],
+        step: PolicyStep,
+        actuate: bool,
+    ) -> None:
+        """Validate and record one policy response before tracking its plan."""
+        plan = outcome.trajectory
+        if outcome.planning_output:
+            if not step.plan:
+                raise RuntimeError(
+                    "received PlanningOutput outside a scheduled planning step"
+                )
+            plan = planning_output_to_local(
+                outcome.planning_output,
+                scene_anchor_ns=scene_anchor_ns,
+                time_now_us=self._sim_time_us,
+                anchor=observation.pose,
+            )
+            # The follower drops the anchor to estimate a speed profile.
+            if not self._config.uses_ackermann_control and len(plan) < 3:
+                raise ValueError(
+                    "ACS trajectory tracking needs at least two future poses"
+                )
+        elif self._config.carla_protocol and not self._config.uses_ackermann_control:
+            # A policy without enough history can withhold its plan. Match the
+            # anchor-only trajectory the legacy wire returns in that case.
+            plan = Trajectory([self._sim_time_us], [observation.pose])
+        has_plan = not self._config.uses_ackermann_control or bool(len(plan))
+        if has_plan:
+            self._plan = plan
         if self._lateral is not None and len(plan):
             self._lateral.submit(
                 plan,
@@ -1235,7 +1314,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if outcome.terminate_session and not self.termination_requested:
             self._terminate("The driver policy requested session termination")
 
-        if actuate and (self._config.output_mode != "control" or self._warmup is None):
+        if actuate and (
+            not self._config.uses_ackermann_control or self._warmup is None
+        ):
             self._show_turn_indicator(
                 actor, outcome.turn_indicator, outcome.policy_name
             )
@@ -1277,9 +1358,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         )
 
     def _renderer_data(
-        self, observation: EgoObservation, step: PolicyStep
-    ) -> Tuple[bytes, Optional[int]]:
-        """Return the CARLA ground-truth payload and the sent Scene's anchor.
+        self, observation: EgoObservation, step: Optional[PolicyStep]
+    ) -> Tuple[bytes, Optional[int], bytes]:
+        """Return the policy payload, live anchor and serialized T4Scene.
 
         Empty when ``send_renderer_data`` is off.  Note that a policy cannot tell
         that apart from "nothing to report": both read as no traffic light and no
@@ -1287,7 +1368,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         reasons about them.
         """
         if self._renderer is None:
-            return b"", None
+            return b"", None, b""
         sweeps = self._lidar_sweeps(observation.pose)
         scene = self._t4_scene(sweeps)
         anchor_ns = None
@@ -1299,16 +1380,19 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if len(anchor) != 8:
                 raise RuntimeError("live T4Scene has no timestamp at its current row")
             anchor_ns = int.from_bytes(anchor, "little", signed=True)
+        scene_bytes = b"" if scene is None else scene.SerializeToString()
+        if step is None:
+            return b"", anchor_ns, scene_bytes
         payload = self._renderer.build(
             self._sim_time_us,
             observation.pose,
             lidar=sweeps,
-            t4_scene=b"" if scene is None else scene.SerializeToString(),
+            t4_scene=scene_bytes,
             decisions=step if self._planning_step_us is not None else None,
             velocity_limit_mps=self._velocity_limit_mps,
             lateral_offset_m=self._lateral_offset_m,
         )
-        return payload, anchor_ns
+        return payload, anchor_ns, scene_bytes
 
     def _record_t4(
         self,

@@ -19,8 +19,12 @@ driver:
   output_mode: trajectory
   # Use the CARLA decision RPC for a T4Scene trajectory policy.
   carla_protocol: false
+  # Trusted local module:factory and config for tracking T4Scene plans in ACS.
+  # Leave both null for the built-in Python follower.
+  trajectory_controller: null
+  trajectory_controller_config: null
   timeout_s: 60.0
-  # Must be a positive integer multiple of the 0.05 s simulation step.
+  # Must be a positive integer multiple of the simulation step.
   policy_timestep_s: 0.1
   planning_timestep_s: null
   image_quality: 90

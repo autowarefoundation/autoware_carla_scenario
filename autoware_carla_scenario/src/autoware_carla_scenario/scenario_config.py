@@ -657,6 +657,10 @@ class DriverConfig:
     #: Use the single CARLA decision RPC for a T4Scene trajectory policy.
     carla_protocol: bool = False
 
+    #: Trusted local trajectory controller factory and its configuration file.
+    trajectory_controller: str | None = None
+    trajectory_controller_config: str | None = None
+
     #: Per-RPC deadline in seconds.
     timeout_s: float = 60.0
 
@@ -664,8 +668,8 @@ class DriverConfig:
     #: has its own cadence. A positive multiple of the simulation tick.
     policy_timestep_s: float = 0.1
 
-    #: An independent plan cadence in T4Scene control mode. Both rates start
-    #: at the first live observation and share the same CARLA RPC.
+    #: Independent plan cadence for a driver or local controller. Both rates
+    #: start at the first live observation.
     planning_timestep_s: float | None = None
 
     #: JPEG quality (1-100) for streamed camera frames.

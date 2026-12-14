@@ -326,7 +326,7 @@ alpasim's legacy trajectory API unless the CARLA protocol is selected.
 With `driver.output_mode=trajectory` and the CARLA protocol selected, enable
 `driver.t4_scene=true`. The policy serializes a T4Scene `PlanningOutput` into
 `DriveResult.planning_output`. ACS takes candidate zero and places the future
-poses relative to the observed ego pose at the Scene anchor. The existing
+poses relative to the observed ego pose at the Scene anchor. By default, the built-in Python
 trajectory follower then tracks them. It accepts plans with or without the
 optional velocity, acceleration and front wheel angle arrays and uses only
 the poses and their timing. In control mode the policy can use those arrays
@@ -350,7 +350,7 @@ Neither backend tracks signed acceleration or jerk directly. The trajectory
 log retains the original fields in a separate `control` record for every
 new target, including when control and planning use the same period.
 
-For independent rates, set `driver.planning_timestep_s` for the plan and
+For independent rates in control mode, set `driver.planning_timestep_s` for the plan and
 `driver.policy_timestep_s` for control. Both run from the first live observation.
 ACS calls the same RPC when either is due and sets
 `CarlaRendererData.decisions.plan` and `.control` to request the corresponding
@@ -359,7 +359,8 @@ plan between their updates. The trajectory log writes one `control` record
 per new target and one `plan` record per published plan. For 100 ms plans
 and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
 be whole multiples of the physics tick. A custom tick is currently supported
-in control mode without cameras, LiDARs, or T4 dataset sensors.
+in control mode or with a local trajectory controller. Disable cameras, LiDARs
+and T4 dataset sensors when using a custom tick.
 
 During `driver.warmup_s`, ACS carries the ego while the policy receives its
 observations. Set a warm-up long enough for the policy's required history if it
@@ -369,6 +370,44 @@ its commands. The single-rate loop asks for a fresh command on the first
 active tick. Independent rates keep their scheduled ticks through warm-up
 and brake release. A missing, stale, or invalid command on an active control
 decision ends the case.
+
+### Tracking trajectories with a local controller
+
+Use a fixed controller in ACS to compare planning policies. The policy only
+supplies plans. ACS owns one controller instance per scenario attempt. For
+example, with a ROS 2 Lockstep controller installed in the ACS Python
+environment and a live T4Scene map configured, add these Hydra overrides.
+
+```text
+driver.output_mode=trajectory
+driver.carla_protocol=true
+driver.t4_scene=true
+driver.trajectory_controller=evaluation.e2e_devkit.lockstep_controller:trajectory_controller
+driver.trajectory_controller_config=/absolute/path/to/controller.yaml
+driver.planning_timestep_s=0.1
+driver.policy_timestep_s=0.03
+server.fixed_delta_seconds=0.01
+driver.cameras=[]
+driver.lidars=[]
+```
+
+ACS requests a plan every 100 ms with `decisions.plan=true` and
+`decisions.control=false`. The controller receives the original serialized
+`PlanningOutput`, including any velocity, acceleration and front wheel angle
+arrays. On the 30 ms control clock it uses a fresh live T4Scene and its last
+plan. Control-only ticks make no policy calls. When the clocks coincide, the
+controller gets the same scene as the planner and the new plan in a single
+step. Both modes validate and apply `ControlOutput` through the same Ackermann
+path. The warm-up and brake release rules above apply to both.
+
+The trusted `module:factory` setting executes Python code in the ACS process.
+The factory takes the configuration path and returns an object with
+`period_ns`, `step(scene, plan, *, control)` and `close()`. Its period must
+match `driver.policy_timestep_s`. Scene, plan and return values are serialized
+T4Scene protobufs. A missing fresh plan is passed as `None`. Return `None` on
+plan-only ticks and until a plan is available. ACS closes the controller at
+session teardown. Leave both controller settings unset to keep the built-in
+follower without installing a ROS runtime.
 
 ### How the plan is tracked
 

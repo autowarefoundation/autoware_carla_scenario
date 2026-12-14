@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from importlib import import_module
+from typing import TYPE_CHECKING, Optional, Protocol
 
 import numpy as np
 from google.protobuf.message import DecodeError
@@ -12,7 +13,46 @@ from t4scene.protobuf import control_output_pb2
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
+    from .base import DriverClientConfig
+
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
+
+
+class TrajectoryController(Protocol):
+    """One scenario's local controller. All messages are serialized T4Scene protos."""
+
+    period_ns: int
+
+    def step(
+        self, scene: bytes, plan: Optional[bytes], *, control: bool
+    ) -> Optional[bytes]:
+        """Ingest a fresh plan when available and emit ControlOutput when due."""
+        ...
+
+    def close(self) -> None:
+        """Release all scenario state."""
+        ...
+
+
+def open_trajectory_controller(
+    config: DriverClientConfig, period_us: int
+) -> Optional[TrajectoryController]:
+    """Load the trusted factory without requiring ROS in a default ACS install."""
+    if config.trajectory_controller is None:
+        return None
+    module, name = config.trajectory_controller.split(":")
+    factory = getattr(import_module(module), name)
+    controller: TrajectoryController = factory(config.trajectory_controller_config)
+    try:
+        if controller.period_ns != period_us * 1_000:
+            raise ValueError(
+                f"trajectory_controller period {controller.period_ns} ns does not "
+                f"match driver.policy_timestep_s={config.policy_timestep_s}"
+            )
+    except BaseException:
+        controller.close()
+        raise
+    return controller
 
 
 def decode_control_output(payload: bytes) -> ControlOutput:
