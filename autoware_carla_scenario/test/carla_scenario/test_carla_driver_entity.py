@@ -1249,6 +1249,29 @@ def test_control_mode_allows_no_command_during_warmup_and_refreshes_on_release()
     assert actor.apply_ackermann_control.call_args.args[0].speed == pytest.approx(2.0)
 
 
+def test_trajectory_records_brake_release_without_requesting_plans(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entity, client = _entity(
+        carla_protocol=True,
+        t4_scene=True,
+        send_renderer_data=True,
+        map_dir=str(tmp_path),
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    world = _world_with_route()
+    monkeypatch.setattr(entity, "_write_map", lambda: None)
+    entity.on_scenario_start(world)
+    live = MagicMock()
+    entity._t4 = live  # noqa: SLF001 - stand in for the real tick recorder
+    entity.on_brake_release_tick(world)
+    entity.on_brake_release_tick(world)
+    assert live.record.call_count == 2
+    assert not client.drives
+    actor.apply_control.assert_not_called()
+
+
 def test_live_control_requests_continue_through_brake_release_without_actuating() -> (
     None
 ):

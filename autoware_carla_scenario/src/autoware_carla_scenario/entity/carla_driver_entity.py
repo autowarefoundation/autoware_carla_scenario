@@ -558,10 +558,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._drive_tick(world, elapsed, actuate=True)
 
     def on_brake_release_tick(self, world: "carla.World") -> None:
-        """Keep a T4Scene controller's history and decisions on real ticks."""
-        if self._config.output_mode == "control" and self._t4 is not None:
+        """Keep live T4Scene history continuous between warm-up and active driving."""
+        if self._t4 is None:
+            return
+        if self._config.output_mode == "control":
             self._needs_active_control = True
-            self._drive_tick(world, 0.0, actuate=False)
+        elif not self._config.carla_protocol:
+            return
+        self._drive_tick(world, 0.0, actuate=False)
 
     def _drive_tick(
         self, world: "carla.World", elapsed: float, *, actuate: bool
@@ -585,6 +589,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._record_tilt(world, actor)
         if self._t4 is not None:
             self._record_t4(world, elapsed, actor, observation)
+
+        # A trajectory policy needs these history rows, but plans only while driving.
+        if not actuate and self._config.output_mode == "trajectory":
+            return
 
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
         steer = self._measured_steer(actor) if self._lateral is not None else 0.0
