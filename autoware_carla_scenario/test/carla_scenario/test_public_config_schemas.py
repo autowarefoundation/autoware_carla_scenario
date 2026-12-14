@@ -366,8 +366,8 @@ def test_the_driver_schema_has_the_runtime_driver_fields() -> None:
     runtime = _defaults(DriverClientConfig)
     assert set(schema) - {"control", "bridge", "lateral"} == set(runtime)
     for key, value in runtime.items():
-        if key in ("cameras", "lidars"):
-            continue  # Specs here, DriverCameraConfig / DriverLidarConfig there.
+        if key in ("cameras", "lidars", "actor_sensors"):
+            continue  # Specs here, DriverCameraConfig / ... there.
         if isinstance(value, tuple):
             value = list(value)
         assert schema[key] == value, f"driver.{key}"

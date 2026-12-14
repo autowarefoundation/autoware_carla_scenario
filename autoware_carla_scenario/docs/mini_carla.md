@@ -59,8 +59,8 @@ snapshot as the CARLA release its `--carla-ref` names (default
 one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot, and a
 ue58-dev client on a 1.0 one (a mini-carla started by hand without the
 variable) fails silently -- it connects and ticks with no error but misreads
-the world (no actors, or actors at the origin); detecting that is
-[#3499](https://github.com/autowarefoundation/autoware_carla_scenario/issues/3499). `scenario`
+the world (no actors, or actors at the origin), which a reused mini-carla is
+checked for (below). `scenario`
 reads `server.backend` before it starts anything and, for mini-carla, starts
 itself again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded
 when typesafe_carla is first imported), which the mini-carla it starts
@@ -81,6 +81,19 @@ TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
 ```
 
 and the server manager refuses another client with that advice.
+
+The snapshot mini-carla sends follows its own `--carla-ref` (default
+`$TYPESAFE_CARLA_CARLA_REF`, else 1.0), which its version string does not
+tell. A mini-carla the run starts inherits the variable; one started by hand
+must be given it, `mini-carla --carla-ref ue58-dev`, or the ue58-dev client
+reads its 1.0 snapshot without an error but without its actors (none, or
+all at the origin). A reused mini-carla is checked for it: one whose snapshot
+lacks the world's spectator has a snapshot layout that does not match the
+ue58-dev client, and is refused with a `RuntimeError` saying to start the
+simulator with `--carla-ref ue58-dev` or let the run start its own. A
+simulator that sends no snapshot within a few seconds, whose world keeps
+changing (another client loading maps) or that does not answer cannot tell,
+and is reused with a warning.
 
 ## Maps
 

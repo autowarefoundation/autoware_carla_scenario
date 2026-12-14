@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "31.10.56"
+version = "31.13.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -167,19 +167,23 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.45.0",
+    "roadgen>=0.47.2",
 ]
 # Map files for a driver policy (`driver.map_dir`): roadgen converts the
 # world's OpenDRIVE into Lanelet2 and friends, with the stop lines CARLA
 # paints (0.33), each junction lanelet's `turn_direction` (0.34), the
 # traffic-light regulatory elements on the lanelets through the junction
 # with the stop line before them (0.35), and a stop sign's `traffic_sign`
-# element (0.36), and walkways open both ways (`one_way: no`, 0.41.2), as
+# element (0.36) with its stop line drawn across the junction mouth when the
+# OpenDRIVE has none, as CARLA writes a converted map's stop signs (0.47.1),
+# straight lanelet bounds with a vertex every 2 m, which Autoware's path
+# generator needs to place the ego on a straight lanelet (0.47.2),
+# and walkways open both ways (`one_way: no`, 0.41.2), as
 # Autoware's maps have them, and CommonRoad (`map_formats: [commonroad]`, and
 # the map the CommonRoad metrics measure on, 0.42.0); the same version as the
 # `sumo` extra's, so the two install together.
 map = [
-    "roadgen>=0.45.0",
+    "roadgen>=0.47.2",
 ]
 # An ego driven by ROS 2 nodes over DDS (`ego.entity=ros2`, docs/ros2.md):
 # Cyclone DDS's Python binding, which speaks to rmw_cyclonedds_cpp nodes with
@@ -223,9 +227,10 @@ t4 = [
 # HILS PC, that follows the run's ego through typesafe_carla (its sensors
 # optionally rendered by carla_canvas) and streams it to the ECUs under test
 # as their own traffic -- CAN frames, GNSS receiver output, LiDAR UDP packets,
-# camera frames -- through hilspy (a Rust core in one abi3 wheel).
+# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.18
+# for the Seyond and Cepton LiDARs.
 hils = [
-    "hilspy>=0.16,<0.18",
+    "hilspy>=0.18,<0.19",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
@@ -233,7 +238,7 @@ hils = [
 # runs through ansible-runner.
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.17,<0.18",
+    "hilspy>=0.18,<0.19",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]

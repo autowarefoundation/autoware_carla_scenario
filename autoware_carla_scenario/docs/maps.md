@@ -470,6 +470,34 @@ from autoware_carla_scenario.maps import ensure_xodr, resolve_map
 ensure_xodr(resolve_map(uri), host="localhost", port=2000)
 ```
 
+## A map with only an OpenDRIVE file
+
+A map is often an OpenDRIVE file and nothing else (`map.xodr_path` set,
+`map.lanelet2_path` null). A run then reads the Lanelet2 map roadgen converts
+that OpenDRIVE to -- the conversion a driver policy's map set uses
+(`driver.map_dir`, [Driver interface](driver_interface.md)) -- for everything
+the framework does on Lanelet2: the `MapManager`, spawn snapping, routes and
+the lanelet conditions. It is converted once, under the cache's
+`.derived/lanelet2_from_opendrive/<name>-<hash>/lanelet2_map.osm` (named by the
+OpenDRIVE's content, and converted again only by another roadgen), and read
+from its `local_x` / `local_y` tags (`local_xy`): roadgen writes it in the
+OpenDRIVE's own frame, so the two maps line up with no offset
+(`MapManager.mgrs_offset` is `(0, 0)`).
+
+The conversion needs roadgen, the `map` extra
+(`autoware-carla-scenario[map]`, roadgen 0.47.2 or later). Earlier versions
+leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
+converted map's -- without its `ref_line` (before 0.47.1), and write a straight
+lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
+then finds no vertex of a long straight lanelet near the ego and starts the
+path at the next one, past a stop line at its start. Either way Autoware does
+not stop for the sign. Without roadgen the run warns and goes on with no
+Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
+that is not still runs.
+
+Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
+same roads: a scenario written for one does not run on the other by its ids.
+
 ## In the library
 
 ### Selecting a published map

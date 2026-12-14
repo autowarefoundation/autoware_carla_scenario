@@ -666,6 +666,7 @@ def _reusing(
     """A manager that finds *client*'s server running on its port."""
     monkeypatch.setattr(server.carla, "Client", client)
     monkeypatch.setattr(CarlaServerManager, "_check_client_matches", lambda self: None)
+    monkeypatch.setattr(CarlaServerManager, "_check_snapshot_layout", lambda self: None)
     manager = CarlaServerManager(host="127.0.0.1", port=2631, **kwargs)
     monkeypatch.setattr(manager, "_ping", lambda: True)
     return manager
@@ -769,5 +770,237 @@ def test_a_reused_carla_is_not_asked_for_served_maps(
 
     manager = _reusing(monkeypatch, _Unasked, backend=BACKEND_CARLA)
     manager._maps["NishishinjukuMap"] = str(_XODR)
+    manager.start()
+    assert manager.reused
+
+
+class _Snapshot:
+    def __init__(self, frame: int, ids: list[int], episode: int = 7) -> None:
+        self.frame = frame
+        self._ids = ids
+        self.id = episode
+
+    def has_actor(self, actor_id: int) -> bool:
+        return actor_id in self._ids
+
+
+class _Spectator:
+    id = 1
+
+
+class _LayoutClient:
+    """A fake client of a running mini-carla whose snapshot (as the client
+    reads it) is at :attr:`frame` and holds :attr:`ids`."""
+
+    frame = 21
+    ids: list[int] = [1, 18]
+    id = 7  # the world's episode
+
+    def __init__(self, host: str, port: int) -> None:
+        pass
+
+    def set_timeout(self, seconds: float) -> None:
+        pass
+
+    def get_world(self) -> "_LayoutClient":
+        return self
+
+    def get_snapshot(self) -> _Snapshot:
+        return _Snapshot(self.frame, list(self.ids))
+
+    def get_spectator(self) -> _Spectator:
+        return _Spectator()
+
+
+def _reusing_layout(
+    monkeypatch: pytest.MonkeyPatch, client: type, **kwargs: Any
+) -> CarlaServerManager:
+    """A manager that finds *client*'s server running, checking only its
+    snapshot layout."""
+    monkeypatch.setattr(server.carla, "Client", client)
+    monkeypatch.setattr(CarlaServerManager, "_check_client_matches", lambda self: None)
+    monkeypatch.setattr(CarlaServerManager, "_check_served_maps", lambda self: None)
+    monkeypatch.setattr(CarlaServerManager, "SNAPSHOT_WAIT_S", 0.0)
+    manager = CarlaServerManager(host="127.0.0.1", port=2631, **kwargs)
+    monkeypatch.setattr(manager, "_ping", lambda: True)
+    return manager
+
+
+def test_a_reused_mini_carla_of_another_carla_ref_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3499: a mini-carla started without --carla-ref ue58-dev sends the 1.0
+    snapshot, which the ue58-dev client reads without its actors."""
+
+    class _OtherRef(_LayoutClient):
+        ids: list[int] = []
+
+    manager = _reusing_layout(monkeypatch, _OtherRef, backend=BACKEND_MINI_CARLA)
+    with pytest.raises(RuntimeError, match="--carla-ref ue58-dev") as raised:
+        manager.start()
+    message = str(raised.value)
+    assert "127.0.0.1:2631" in message and "let the run start" in message
+    assert "does not match the ue58-dev client" in message
+    assert not manager.reused
+
+
+def test_a_reused_mini_carla_of_the_client_s_carla_ref_is_reused(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    manager = _reusing_layout(monkeypatch, _LayoutClient, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "carla-ref" not in caplog.text
+
+
+def test_the_first_snapshot_of_a_reused_mini_carla_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A synchronous mini-carla sends its first snapshot shortly after the
+    client subscribes: the one read before it is frame 0."""
+
+    class _Late(_LayoutClient):
+        reads = 0
+        ids: list[int] = []
+
+        def get_snapshot(self) -> _Snapshot:
+            _Late.reads += 1
+            return _Snapshot(0 if _Late.reads < 3 else 1, [])
+
+    manager = _reusing_layout(monkeypatch, _Late, backend=BACKEND_MINI_CARLA)
+    monkeypatch.setattr(CarlaServerManager, "SNAPSHOT_WAIT_S", 5.0)
+    with pytest.raises(RuntimeError, match="--carla-ref ue58-dev"):
+        manager.start()
+    assert _Late.reads == 3
+
+
+def test_a_reused_mini_carla_that_sent_no_snapshot_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A snapshot not arrived yet (frame 0) cannot tell, whatever its
+    --carla-ref."""
+
+    class _Unticked(_LayoutClient):
+        frame = 0
+        ids: list[int] = []
+
+    manager = _reusing_layout(monkeypatch, _Unticked, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "--carla-ref ue58-dev" in caplog.text and "no world snapshot" in caplog.text
+
+
+class _Reloading(_LayoutClient):
+    """A mini-carla whose world another client reloads :attr:`reloads`
+    times, each time between the read of a world (and its spectator) and of
+    its snapshot, which is then the next world's."""
+
+    reloads = 1
+    worlds = 0
+
+    def get_world(self) -> "_LayoutClient":
+        cls = type(self)
+        cls.worlds += 1
+        reloaded = cls.worlds <= cls.reloads
+
+        class _World(_LayoutClient):
+            id = cls.worlds
+
+            def get_snapshot(self) -> _Snapshot:
+                if reloaded:  # the next world's spectator, not this one's
+                    return _Snapshot(21, [5], episode=self.id + 1)
+                return _Snapshot(21, [1], episode=self.id)
+
+        return _World(self.host, self.port)
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = port
+
+
+def test_a_world_changed_between_the_reads_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another client's load_world between get_spectator and the snapshot
+    replaces the spectator: the miss is not the layout's."""
+
+    class _Once(_Reloading):
+        reloads = 1
+        worlds = 0
+
+    manager = _reusing_layout(monkeypatch, _Once, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "carla-ref" not in caplog.text
+
+
+def test_a_spectator_changed_between_the_reads_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The world's id is the client's cached episode, which can lag the
+    server's: a server already on a new episode names a new spectator while
+    the id and the snapshot still say the old one."""
+
+    class _Lagging(_LayoutClient):
+        spectators = 0
+
+        def get_snapshot(self) -> _Snapshot:
+            # The old episode's snapshot, without the first spectator.
+            return _Snapshot(21, [2], episode=self.id)
+
+        def get_spectator(self) -> _Spectator:
+            _Lagging.spectators += 1
+            spectator = _Spectator()
+            spectator.id = 1 if _Lagging.spectators == 1 else 2
+            return spectator
+
+    manager = _reusing_layout(monkeypatch, _Lagging, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "carla-ref" not in caplog.text
+    # Read before the snapshot, then again after it, then for the retry.
+    assert _Lagging.spectators == 3
+
+
+def test_a_world_that_keeps_changing_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Always(_Reloading):
+        reloads = 100
+        worlds = 0
+
+    manager = _reusing_layout(monkeypatch, _Always, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "kept changing" in caplog.text and "--carla-ref ue58-dev" in caplog.text
+
+
+def test_a_reused_mini_carla_that_cannot_be_checked_is_reused_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Silent(_LayoutClient):
+        def get_world(self) -> "_LayoutClient":
+            raise RuntimeError("time-out of 10000ms")
+
+    manager = _reusing_layout(monkeypatch, _Silent, backend=BACKEND_MINI_CARLA)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "--carla-ref ue58-dev" in caplog.text and "time-out" in caplog.text
+
+
+def test_a_reused_carla_is_not_checked_for_its_snapshot_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Unasked(_LayoutClient):
+        def get_world(self) -> "_LayoutClient":
+            raise AssertionError("a CARLA server was checked for its layout")
+
+    manager = _reusing_layout(monkeypatch, _Unasked, backend=BACKEND_CARLA)
     manager.start()
     assert manager.reused

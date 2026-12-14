@@ -28,6 +28,7 @@ from ..seed import check_seed, check_whole_number
 from ..sensor.base import check_camera_settings
 from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
+from .actor_visibility import ActorSensorConfig
 from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
 
@@ -520,7 +521,8 @@ class DriverClientConfig:
     """Whether the payload includes the other road users' poses and velocities.
 
     Vehicles, pedestrians and props (``vehicle.*``, ``walker.*``,
-    ``static.prop.*``), within :attr:`actor_horizon_m`.
+    ``static.prop.*``), within :attr:`actor_horizon_m` and, with
+    :attr:`actor_sensors`, seen by one of them.
     """
 
     traffic_light_sight_distance_m: float = 60.0
@@ -534,7 +536,24 @@ class DriverClientConfig:
     actor_horizon_m: float = 150.0
     """Radius within which other vehicles, pedestrians and props are reported to
     the policy (``renderer_data.actors``), measured in 3D from the ego; not
-    negative (0 reports none)."""
+    negative (0 reports none).  A circle only: :attr:`actor_sensors` narrows it
+    to what the ego's sensors see."""
+
+    actor_sensors: Tuple[ActorSensorConfig, ...] = ()
+    """Sensors whose view limits the road users reported to the policy.
+
+    Empty (the default) reports every one within :attr:`actor_horizon_m`.
+    Otherwise an actor within the horizon is reported only when part of its
+    footprint is within the range and horizontal field of view of at least one
+    of these, mounted on the ego (:mod:`~.actor_visibility`).  They render
+    nothing; logical ids are unique.
+    """
+
+    actor_occlusion: bool = False
+    """Whether a road user hidden behind another, from every sensor of
+    :attr:`actor_sensors`, goes unreported.  Planar, and only road users and
+    props hide one another: not buildings or terrain.  Needs
+    :attr:`actor_sensors`."""
 
     random_seed: Optional[int] = None
     """Seed handed to the policy in ``start_session``; ``None`` hands it the run's
@@ -654,6 +673,17 @@ class DriverClientConfig:
         ids = [lidar.logical_id for lidar in self.lidars]
         if len(set(ids)) != len(ids):
             raise ValueError(f"LiDAR logical ids must be unique, got {ids}")
+        sensor_ids = [sensor.logical_id for sensor in self.actor_sensors]
+        if len(set(sensor_ids)) != len(sensor_ids):
+            raise ValueError(
+                f"driver.actor_sensors logical ids must be unique, got {sensor_ids}"
+            )
+        if self.actor_occlusion and not self.actor_sensors:
+            raise ValueError(
+                "driver.actor_occlusion hides road users from the sensors of "
+                "driver.actor_sensors, which is empty; add a sensor, or set "
+                "actor_occlusion=false"
+            )
         if self.lanelet2_path is not None and self.map_dir is None:
             raise ValueError(
                 "driver.lanelet2_path is written into the map set under "
@@ -731,6 +761,11 @@ class DriverClientConfig:
             self,
             "carla_protocol",
             check_flag("driver.carla_protocol", self.carla_protocol),
+        )
+        object.__setattr__(
+            self,
+            "actor_occlusion",
+            check_flag("driver.actor_occlusion", self.actor_occlusion),
         )
         # Not coerced: a null address would be dialled as "None", or fail
         # naming no key (#2228).  Left out, it is the default.
@@ -896,7 +931,9 @@ class DriverClientConfig:
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "DriverClientConfig":
         """Return a client config built from a plain mapping (e.g. a Hydra node).
 
-        The ``cameras`` entry is converted to :class:`DriverCameraConfig` objects; a
+        The ``cameras`` entry is converted to :class:`DriverCameraConfig` objects,
+        ``lidars`` to :class:`DriverLidarConfig` and ``actor_sensors`` to
+        :class:`~.actor_visibility.ActorSensorConfig` ones; a
         ``control``, a ``lateral`` and a ``bridge`` entry, if present, are ignored --
         the controller is configured via :meth:`ControlConfig.from_mapping` and
         :meth:`~.autoware_lateral.LateralChainConfig.from_mapping`, and the bridge by
@@ -918,6 +955,16 @@ class DriverClientConfig:
                 DriverCameraConfig.from_mapping(camera, key=f"driver.cameras[{index}]")
                 for index, camera in enumerate(
                     checked_mapping_list("driver.cameras", cameras)
+                )
+            )
+        sensors = values.pop("actor_sensors", None)
+        if sensors is not None:
+            values["actor_sensors"] = tuple(
+                ActorSensorConfig.from_mapping(
+                    sensor, key=f"driver.actor_sensors[{index}]"
+                )
+                for index, sensor in enumerate(
+                    checked_mapping_list("driver.actor_sensors", sensors)
                 )
             )
         lidars = values.pop("lidars", None)

@@ -429,7 +429,7 @@ front_camera:
 ```
 
 - **LiDAR** (`sensor.lidar.ray_cast`, with a `lidar:MODEL` codec: Hesai
-  Pandar and Velodyne models). CARLA measures the arc a LiDAR sweeps in one
+  Pandar, Velodyne, Seyond and KOITO/Cepton models). CARLA measures the arc a LiDAR sweeps in one
   tick; the bridge gathers the arcs into whole revolutions (by
   `rotation_frequency` and the time between measurements, splitting the arc
   that completes one by each point's azimuth, so each covers the field of
@@ -451,6 +451,35 @@ front_camera:
   revolution's packets by its `rpm` option, not by the scan: the device's
   `rpm` is `rotation_frequency` times 60 (600 at CARLA's default 10 Hz)
   when left out, and one given that differs is refused.
+
+  Seyond (Falcon-K1/K2, Robin-W, Robin-E1X, Hummingbird-D1) and Cepton
+  (Nova, Nova Ultra, Vista-X90/X90 Plus/X120 Plus, Vista Ultra) sensors scan
+  a field of view instead of rotating: each revolution the bridge gathers is
+  one of their frames, so `rotation_frequency` is the frame rate (10 Hz for
+  every profile) and the codec keeps the points in the model's field of
+  view (set `horizontal_fov`, `upper_fov` and `lower_fov` to it, so CARLA
+  casts no ray the sensor would not). The codec takes `frame_rate` as well as
+  `rpm`: give at most one, which must be the sensor's
+  `rotation_frequency`. A Robin-E1X or Hummingbird-D1 aims its points by its
+  own factory angle table: pass the table the sensor serves with
+  `angle_table` (a file, relative to the configuration), or a profile that
+  embeds it with `profiles`. With `http: "HOST:8010"` the codec also answers
+  the HTTP command API the Seyond SDK and ROS driver ask a sensor before they
+  read packets (versions, frame rate, UDP ports, the angle table), so they
+  read the bridge's stream as a live sensor ([hilspy's
+  README](https://github.com/hakuturu583/hilspy#lidar-hesai-velodyne-seyond-cepton)):
+
+  ```yaml
+  lidar_front:
+    url: udp://192.168.1.10:8010
+    codec: lidar:robin_e1x
+    options: {angle_table: robin_e1x_table.bin, http: "0.0.0.0:8010"}
+    sensor:
+      blueprint: sensor.lidar.ray_cast
+      transform: {x: 2.0, z: 1.8}
+      attributes: {rotation_frequency: 10, channels: 64, horizontal_fov: 120,
+                   upper_fov: 12.5, lower_fov: -12.5, points_per_second: 4000000}
+  ```
 
   Nor are the attributes CARLA casts nothing with (or asserts on)
   accepted, and the bridge would otherwise send nothing without a word:

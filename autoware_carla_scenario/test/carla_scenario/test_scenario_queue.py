@@ -1104,6 +1104,45 @@ class TestScenarioQueueUnit:
         )
         runner.return_value.load_map_by_name.assert_not_called()
 
+    def test_an_opendrive_only_map_gets_the_lanelet2_map_roadgen_converts(
+        self, tmp_path: Path
+    ) -> None:
+        xodr = tmp_path / "map.xodr"
+        xodr.write_text("<OpenDRIVE/>", encoding="utf-8")
+        derived = tmp_path / "derived" / "lanelet2_map.osm"
+        with (
+            patch("autoware_carla_scenario.scenario_queue.ScenarioRunner") as runner,
+            patch("autoware_carla_scenario.scenario_queue.MapManager") as manager,
+            patch(
+                "autoware_carla_scenario.maps.derived_lanelet2.lanelet2_from_opendrive",
+                return_value=derived,
+            ) as convert,
+        ):
+            ScenarioQueue(server=MagicMock(), xodr_path=xodr, map_name="Town").start()
+        convert.assert_called_once_with(xodr)
+        kwargs = manager.get_instance.return_value.initialize.call_args.kwargs
+        assert kwargs["lanelet2_path"] == derived
+        assert kwargs["projector_type"] == "local_xy"
+        assert runner.return_value.lanelet2_path == derived
+
+    def test_without_roadgen_an_opendrive_only_map_runs_without_lanelet2(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        xodr = tmp_path / "map.xodr"
+        xodr.write_text("<OpenDRIVE/>", encoding="utf-8")
+        with (
+            patch("autoware_carla_scenario.scenario_queue.ScenarioRunner") as runner,
+            patch("autoware_carla_scenario.scenario_queue.MapManager") as manager,
+            patch(
+                "autoware_carla_scenario.maps.derived_lanelet2.lanelet2_from_opendrive",
+                side_effect=ImportError("needs roadgen"),
+            ),
+        ):
+            ScenarioQueue(server=MagicMock(), xodr_path=xodr, map_name="Town").start()
+        manager.get_instance.return_value.initialize.assert_not_called()
+        assert runner.return_value.lanelet2_path is None
+        assert "needs roadgen; running without a Lanelet2 map" in caplog.text
+
     def test_a_failed_add_after_start_leaves_the_queue_as_it_was(self) -> None:
         """#2584: the scenario was queued before its backends were prepared,
         and its timeout, case and stem recorded after: a preparation that

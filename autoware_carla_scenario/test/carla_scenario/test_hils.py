@@ -605,6 +605,49 @@ def test_a_lidar_codec_rpm_other_than_the_sensor_s_is_refused(rpm: Any) -> None:
         parse_config(_rpm_device({"rpm": rpm}, 20))
 
 
+@pytest.mark.parametrize("frame_rate", [20, 20.0])
+def test_a_scanning_lidar_codec_takes_the_frame_rate(frame_rate: float) -> None:
+    # A Seyond or Cepton sensor scans frames: frame_rate stands for rpm,
+    # and is the sensor's rotation_frequency too.
+    document = _rpm_device({"frame_rate": frame_rate}, 20)
+    document["devices"]["lidar"]["codec"] = "lidar:falcon_k1"
+    options = parse_config(document).devices[0].options
+    assert options == {"frame_rate": frame_rate}
+
+
+@pytest.mark.parametrize(
+    "options, match",
+    [
+        ({"frame_rate": 10}, r"options\.frame_rate: .*20 Hz.*20 frames a second"),
+        ({"frame_rate": "20"}, r"options\.frame_rate: "),
+        ({"frame_rate": 20, "rpm": 1200}, r"options: rpm and frame_rate"),
+    ],
+)
+def test_a_lidar_frame_rate_other_than_the_sensor_s_is_refused(
+    options: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(HilsConfigError, match=match):
+        parse_config(_rpm_device(options, 20))
+
+
+def test_an_angle_table_is_relative_to_the_configuration(tmp_path: Path) -> None:
+    (tmp_path / "table.bin").write_bytes(b"\0")
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  lidar:\n"
+        "    url: udp://127.0.0.1:8010\n"
+        "    codec: lidar:robin_e1x\n"
+        "    options: {angle_table: table.bin, http: '127.0.0.1:8010'}\n"
+        "    sensor: {blueprint: sensor.lidar.ray_cast}\n"
+    )
+    assert load_config(path).devices[0].options == {
+        "angle_table": str(tmp_path / "table.bin"),
+        "http": "127.0.0.1:8010",
+        "rpm": 600.0,
+    }
+
+
 def _scan_packets(codec: str, options: dict[str, Any]) -> int:
     """How many packets the codec sends one 4-point revolution in."""
     url = _mem()
@@ -1347,6 +1390,56 @@ def test_lidar_revolutions_go_out_as_the_sensors_packets(world: _World) -> None:
         packets = _drain(receiver)
         assert packets and all(p.name == "scan" for p in packets)
         assert sum(len(p["x"]) for p in packets) == 1000
+    finally:
+        bridge.close()
+        receiver.close()
+
+
+@pytest.mark.parametrize("model", ["robin_w", "hummingbird_d1", "vista_x90"])
+def test_scanning_lidar_frames_go_out_as_the_sensors_packets(
+    world: _World, model: str
+) -> None:
+    # A Seyond or Cepton sensor scans a field of view: each revolution the
+    # bridge gathers is one frame, of the points in the model's field of view.
+    url = _mem()
+    receiver = hilspy.open(url, f"lidar:{model}")
+    bridge = _bridge(
+        {
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": f"lidar:{model}",
+                    "options": {"frame_rate": 10},
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {"rotation_frequency": 10, "channels": 16},
+                    },
+                }
+            }
+        },
+        world,
+    )
+    try:
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        for time, half in ((0.05, 0), (0.10, 1), (0.15, 0), (0.20, 1), (0.25, 0)):
+            sensor.callback(_lidar_measurement(time, 500, half))
+            for _ in range(3):
+                world.tick()
+                bridge.step()
+        for _ in range(4):
+            world.tick()
+            bridge.step()
+        scan = receiver.recv(timeout=2)
+        assert scan is not None and scan.name == "scan"
+        assert scan["rpm"] is None  # it scans frames, it does not rotate
+        # The points ahead, in the field of view, come back where they were.
+        x, y = np.asarray(scan["x"]), np.asarray(scan["y"])
+        assert len(x) > 0
+        assert np.all(x > 0)
+        np.testing.assert_allclose(np.hypot(x, y), 10.0, atol=0.01)
     finally:
         bridge.close()
         receiver.close()

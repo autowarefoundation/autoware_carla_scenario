@@ -152,6 +152,8 @@ driver:
   send_actor_ground_truth: true
   traffic_light_sight_distance_m: 60.0
   actor_horizon_m: 150.0
+  actor_sensors: []          # see "Reporting only what the sensors see"
+  actor_occlusion: false
   random_seed: null           # null: the run's seed (`seed`); else a whole number in 0..2**31 - 1
   cameras:
     - logical_id: camera_front_wide_120fov
@@ -709,6 +711,42 @@ This logic is ported from `carla_driver_interface`'s reference runtime
 (`runtime/carla_world.py` at `af1dcd3`) so that a policy tuned against that runtime sees
 the same numbers here.
 
+### Reporting only what the sensors see
+
+By default every road user within `actor_horizon_m` -- a circle around the ego -- is
+reported in `renderer_data.actors`, whichever way it lies and whatever stands in
+between. `driver.actor_sensors` narrows that to what the ego's sensors would see:
+
+```yaml
+driver:
+  actor_horizon_m: 150.0
+  actor_sensors:
+    - {logical_id: front, position_x: 2.0, horizontal_fov_deg: 120.0, range_m: 120.0}
+    - {logical_id: rear, position_x: -1.0, yaw: 180.0, horizontal_fov_deg: 90.0, range_m: 40.0}
+  actor_occlusion: true
+```
+
+Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle's
+origin (`position_x` forward, `position_y` right, `yaw` in degrees, positive turning
+right, 180 looking backwards), and sees the ground-plane sector of `horizontal_fov_deg`
+(more than 0, at most 360, the default: all round) out to `range_m` (positive, or
+`.inf`). It renders nothing: it only decides what the policy is told. An actor within
+`actor_horizon_m` is reported when at least one sensor sees part of it: one of nine
+points of its bounding box seen from above -- the centre, the four corners, the middles
+of the four sides -- within that sensor's range and field of view.
+
+With `actor_occlusion: true` a point also counts only when the straight line from the
+sensor to it crosses no other road user's or prop's footprint. So a pedestrian behind a
+parked truck is not reported until it steps out, and a car half behind another still
+is. `actor_occlusion` needs `actor_sensors`; logical ids must be unique.
+
+The check is planar and knows only the road users and props: there is no vertical
+field of view, and buildings, terrain and the ego's own body hide nothing -- neither
+CARLA's actor list nor mini-carla gives their geometry. An actor hides another by its
+true box, whatever a [perception fault](#perception-faults) has the policy told of it;
+a fault then applies to what is seen as before. `actor_sensors: []`, the default,
+keeps the circle.
+
 ### LiDAR
 
 The contract has no LiDAR submission RPC, so sweeps ride in `renderer_data` too. Each
@@ -1122,5 +1160,8 @@ drift from the `.proto` files (`compile_protos.py --check` runs the same check).
   measures it: CARLA reports 0 for a walker walking on its controller. At the first step,
   and right after a walker is teleported (brought in from under the map, put where its
   walk starts), there is nothing to measure from and it is the one CARLA reports.
+* With `actor_sensors` set, an actor within `actor_horizon_m` is reported only when
+  one of those sensors sees it, and with `actor_occlusion` only when another road user
+  does not hide it: see [Reporting only what the sensors see](#reporting-only-what-the-sensors-see).
 * Actor `dynamic_state` carries linear velocity; angular velocity and acceleration are
   left zero, matching the reference runtime.

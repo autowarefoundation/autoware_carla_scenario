@@ -26,7 +26,11 @@ import typesafe_carla.carla as carla
 
 from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
-from .carla_release import backend_client_problem, client_server_mismatch
+from .carla_release import (
+    MINI_CARLA_CLIENT_REF,
+    backend_client_problem,
+    client_server_mismatch,
+)
 from .dotenv_file import load_run_dotenv
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
@@ -460,6 +464,12 @@ class CarlaServerManager:
     #: connection but did not answer as CARLA within one ping, before it
     #: gives up (with *reuse_if_running*): a busy CARLA is slow to answer.
     REUSE_PING_S: ClassVar[float] = 30.0
+    #: How long a reused mini-carla's first world snapshot is waited for, to
+    #: check its ``--carla-ref`` (:meth:`_check_snapshot_layout`).
+    SNAPSHOT_WAIT_S: ClassVar[float] = 3.0
+    #: How many times that check reads the world, while another client's
+    #: ``load_world`` changes it between the reads.
+    SNAPSHOT_ATTEMPTS: ClassVar[int] = 3
 
     host: str
     port: int
@@ -938,6 +948,7 @@ class CarlaServerManager:
     def _reuse(self) -> None:
         """Record that the server already running is reused."""
         self._check_client_matches()
+        self._check_snapshot_layout()
         self._check_served_maps()
         self._reused = True
         if self.extra_args:
@@ -1022,6 +1033,102 @@ class CarlaServerManager:
                 where,
                 ", ".join(lacking),
             )
+
+    def _check_snapshot_layout(self) -> None:
+        """Raise when a reused mini-carla's world snapshot layout does not
+        match the client's (#3499).
+
+        mini-carla's snapshot layout follows its ``--carla-ref`` (default
+        ``$TYPESAFE_CARLA_CARLA_REF``, else 1.0), which its version string
+        does not tell. The ue58-dev client reads a 1.0 snapshot without an
+        error but without its actors: none at all, and every actor at the
+        origin. Every world has a spectator, which the RPC names
+        (``get_spectator``) and a snapshot the client reads correctly
+        holds; one that does not is refused.
+
+        Another client's ``load_world`` between the reads replaces the
+        spectator, so a miss counts only when the world (its episode id, as
+        the client and the snapshot know it) and the spectator (as the
+        server names it) stayed the same through them; otherwise the check
+        is tried again,
+        :attr:`SNAPSHOT_ATTEMPTS` times in all. A server whose world keeps
+        changing, that sends no snapshot within :attr:`SNAPSHOT_WAIT_S`, or
+        that does not answer cannot tell, and is reused with a warning.
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        where = _host_port(self.host, self.port)
+        try:
+            # self.host is unbracketed already, as the other clients take it.
+            client = carla.Client(self.host, self.port)
+            client.set_timeout(10.0)
+            for _ in range(self.SNAPSHOT_ATTEMPTS):
+                world = client.get_world()
+                episode = world.id
+                spectator = world.get_spectator()
+                # A synchronous mini-carla sends its first snapshot shortly
+                # after a client subscribes, not with get_world.
+                deadline = time.monotonic() + self.SNAPSHOT_WAIT_S
+                snapshot = world.get_snapshot()
+                while not snapshot.frame and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    snapshot = world.get_snapshot()
+                if snapshot.has_actor(spectator.id):
+                    return
+                if not snapshot.frame:
+                    logger.warning(
+                        "Reusing the mini-carla at %s: it has sent no world "
+                        "snapshot within %gs, so it is not checked that its "
+                        "snapshot layout matches the %s client (start it with "
+                        "--carla-ref %s); one that does not shows the run no "
+                        "actors",
+                        where,
+                        self.SNAPSHOT_WAIT_S,
+                        MINI_CARLA_CLIENT_REF,
+                        MINI_CARLA_CLIENT_REF,
+                    )
+                    return
+                # The episode the snapshot header names reads right in
+                # either layout. The world's id is the client's cached
+                # episode, which can lag the server's: the spectator, which
+                # the server names, must not have changed either.
+                if (
+                    snapshot.id == episode
+                    and client.get_world().id == episode
+                    and world.get_spectator().id == spectator.id
+                ):
+                    break
+            else:
+                logger.warning(
+                    "Reusing the mini-carla at %s: its world kept changing "
+                    "(another client loading maps), so it is not checked that "
+                    "its snapshot layout matches the %s client (start it with "
+                    "--carla-ref %s)",
+                    where,
+                    MINI_CARLA_CLIENT_REF,
+                    MINI_CARLA_CLIENT_REF,
+                )
+                return
+        except Exception as exc:  # typesafe_carla raises RuntimeError and others
+            logger.warning(
+                "Reusing the mini-carla at %s: could not check that its "
+                "snapshot layout matches the %s client (start it with "
+                "--carla-ref %s) (%s)",
+                where,
+                MINI_CARLA_CLIENT_REF,
+                MINI_CARLA_CLIENT_REF,
+                exc,
+            )
+            return
+        raise RuntimeError(
+            f"The world snapshot layout of the mini-carla already running at "
+            f"{where} does not match the {MINI_CARLA_CLIENT_REF} client, which "
+            "would see no actors in it (or all of them at the origin). The "
+            "layout follows mini-carla's --carla-ref: start it with "
+            f"`mini-carla --carla-ref {MINI_CARLA_CLIENT_REF}` (or "
+            f"TYPESAFE_CARLA_CARLA_REF={MINI_CARLA_CLIENT_REF}), or stop it and "
+            "let the run start its own."
+        )
 
     def _check_client_matches(self) -> None:
         """Raise when the server speaks another CARLA branch's RPC than the client.

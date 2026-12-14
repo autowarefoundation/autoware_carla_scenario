@@ -31,7 +31,7 @@ and ``inputs`` (ECU messages that carry the command driving the ego), or a
 starts a constant beginning with ``$``.  ``runner.listen`` is where runs with
 ``ego.entity=hils`` reach the bridge, ``commands.mode`` how the ECUs' command
 drives the ego, and ``lifecycle`` the steps run at :data:`PHASES`.  Relative files (the configuration's ``canvas``, a codec's file,
-a ``profiles`` option) are relative to the configuration file.  Unknown keys
+a ``profiles`` or ``angle_table`` option) are relative to the configuration file.  Unknown keys
 are refused, so a typo fails loudly instead of being ignored.
 
 Names, addresses and raw bytes are text, and a value YAML reads as something
@@ -948,7 +948,9 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(f"{where}.url: a device has a url, got {_shown(url)}")
     codec = _codec(_get(section, "codec", "raw"), base, f"{where}.codec")
     options = {
-        name: _relative_file(v, base) if k == "profiles" and isinstance(v, str) else v
+        name: _relative_file(v, base)
+        if k in _FILE_OPTIONS and isinstance(v, str)
+        else v
         for k, name, v in _named(
             _mapping(section.get("options"), f"{where}.options"), f"{where}.options"
         )
@@ -1001,6 +1003,11 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     )
 
 
+#: The codec options that name a file: a ``lidar:MODEL`` codec's profiles
+#: and a Seyond sensor's own angle table.
+_FILE_OPTIONS: Tuple[str, ...] = ("profiles", "angle_table")
+
+
 def _close_to(value: float, target: float) -> bool:
     """Whether the number *value* is *target*, to a relative 1e-9; not when
     it is an integer too large for a float, which ``float()`` raises an
@@ -1012,27 +1019,40 @@ def _close_to(value: float, target: float) -> bool:
 
 
 def _codec_rpm(options: Dict[str, Any], sensor: SensorSpec, where: str) -> None:
-    """Give a LiDAR device's codec the sensor's ``rpm``
-    (:func:`~.sensor_spec.lidar_rpm`), or refuse one given that is not it:
-    the codec dates the rays and paces each revolution by its ``rpm``
-    (600 unless given), the bridge gathers revolutions by the sensor's
-    ``rotation_frequency``, and two rates would drop or overlap revolutions
-    and stamp each ray at another time than it was measured at (#2872)."""
+    """Give a LiDAR device's codec the sensor's scan rate, or refuse one
+    given that is not it: the codec dates the rays and paces each scan by
+    its ``rpm`` (600 unless given) or, for a sensor that scans frames
+    without rotating (Seyond, Cepton), its ``frame_rate``, while the bridge
+    gathers scans by the sensor's ``rotation_frequency``; two rates would
+    drop or overlap scans and stamp each ray at another time than it was
+    measured at (#2872).  ``rpm`` is the sensor's
+    (:func:`~.sensor_spec.lidar_rpm`) unless ``frame_rate`` is given, which
+    must then be its ``rotation_frequency``: hilspy takes one of the two."""
     rpm = lidar_rpm(sensor.attributes, f"{where}.sensor.attributes")
-    given = options.get("rpm")
-    if given is None:
+    if "rpm" in options and "frame_rate" in options:
+        raise HilsConfigError(
+            f"{where}.options: rpm and frame_rate set the same scan rate; "
+            "give at most one (frame_rate for a sensor that scans frames)"
+        )
+    key, want, unit = (
+        ("frame_rate", rpm / 60.0, "frames a second")
+        if "frame_rate" in options
+        else ("rpm", rpm, "revolutions a minute")
+    )
+    given = options.get(key)
+    if given is None and key == "rpm":
         options["rpm"] = rpm
         return
     if (
         isinstance(given, bool)
         or not isinstance(given, (int, float))
-        # An integer too large for a float is no rpm either (#2970).
-        or not _close_to(given, rpm)
+        # An integer too large for a float is no rate either (#2970).
+        or not _close_to(given, want)
     ):
         raise HilsConfigError(
-            f"{where}.options.rpm: the codec turns at the sensor's "
-            f"rotation_frequency ({rpm / 60.0:g} Hz), {rpm:g} revolutions a "
-            f"minute, got {_shown(given)}; leave rpm out to take it from "
+            f"{where}.options.{key}: the codec scans at the sensor's "
+            f"rotation_frequency ({rpm / 60.0:g} Hz), {want:g} {unit}, "
+            f"got {_shown(given)}; leave {key} out to take it from "
             "rotation_frequency"
         )
 

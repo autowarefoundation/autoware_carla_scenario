@@ -1394,7 +1394,7 @@ class TestAStopMarginSpillsIntoAJunction:
 
 class TestAStopBeforeAJunctionOnTheFixtureMap:
     """On the nishishinjuku map road 127 runs into junction 1000, where
-    connecting road 425 takes it on to road 128."""
+    connecting road 416 takes it on to road 128."""
 
     @pytest.fixture(scope="class")
     def loaded_map(self) -> Generator[None, None, None]:
@@ -1409,46 +1409,46 @@ class TestAStopBeforeAJunctionOnTheFixtureMap:
             )
         ]
         assert past_end[0][0] == "127"
-        assert ("425", 0.0, 4.0) in past_end
-        # And back from road 128, into 425 and 426, which lead into it.
+        assert ("416", 0.0, 4.0) in past_end
+        # And back from road 128, into 416 and 417, which lead into it.
         before_start = _road_stretches(OpenDrivePose("128", -1, s=1.0), 3.0)
         assert sorted(road_id for road_id, _, _ in before_start) == [
             "128",
-            "425",
-            "426",
+            "416",
+            "417",
         ]
 
     def test_a_chain_s_later_pieces_are_not_at_the_road_s_end(
         self, loaded_map: None
     ) -> None:
-        # The junction after road 270 lists 731-734 under it too, though they
-        # start 36-66 m on (731 after 740, 732-734 after 731): a stop at its
+        # The junction after road 252 lists 722-725 under it too, though they
+        # start 36-66 m on (722 after 731, 723-725 after 722): a stop at its
         # end must not pass with the ego halted that deep in the junction.
-        length = TemporaryStopCondition._get_road_length("270")
+        length = TemporaryStopCondition._get_road_length("252")
         past_end = {
             road_id
             for road_id, _, _ in _road_stretches(
-                OpenDrivePose("270", -1, s=length - 1.0), 5.0
+                OpenDrivePose("252", -1, s=length - 1.0), 5.0
             )
         }
-        assert {"738", "739", "740"} <= past_end
-        assert not past_end & {"731", "732", "733", "734"}
-        # Road 243: 693 starts at its end; 679, 683 and 684 28.5 m after it.
-        assert TemporaryStopCondition._find_linked_roads("243", "successor") == [
-            ("693", "start")
+        assert {"729", "730", "731"} <= past_end
+        assert not past_end & {"722", "723", "724", "725"}
+        # Road 222: 684 starts at its end; 670, 674 and 675 28.5 m after it.
+        assert TemporaryStopCondition._find_linked_roads("222", "successor") == [
+            ("684", "start")
         ]
 
     def test_a_road_with_both_ends_in_one_junction(self, loaded_map: None) -> None:
-        # Road 242's connection to 677 starts 23 m from its start and 26 m
-        # from its end (677 follows 673): at neither end.
+        # Road 221's connection to 668 starts 23 m from its start and 26 m
+        # from its end (668 follows 664): at neither end.
         for direction in ("successor", "predecessor"):
-            linked = TemporaryStopCondition._find_linked_roads("242", direction)
-            assert "677" not in {road_id for road_id, _ in linked}
+            linked = TemporaryStopCondition._find_linked_roads("221", direction)
+            assert "668" not in {road_id for road_id, _ in linked}
 
     def test_a_connecting_road_at_the_end_is_kept(self, loaded_map: None) -> None:
-        # 443 links only to 159 at its start, but starts where road 204 ends.
-        linked = TemporaryStopCondition._find_linked_roads("204", "successor")
-        assert {"443", "445", "448"} <= {road_id for road_id, _ in linked}
+        # 434 links only to 133 at its start, but starts where road 135 ends.
+        linked = TemporaryStopCondition._find_linked_roads("135", "successor")
+        assert {"434", "436", "439"} <= {road_id for road_id, _ in linked}
 
 
 def _road_stretches(
