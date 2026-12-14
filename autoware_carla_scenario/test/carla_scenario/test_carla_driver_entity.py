@@ -31,6 +31,7 @@ from carla_driver_interface.protocol import (
 )
 from carla_driver_interface.server import serving
 from carla_driver_interface.service import EgodriverServicer
+from t4scene import ControlOutput
 
 from autoware_carla_scenario.autoware_bridge import (
     AutowareBridgeConfig,
@@ -44,7 +45,6 @@ from autoware_carla_scenario.driver.base import (
     DriverClientConfig,
     EgoObservation,
 )
-from autoware_carla_scenario.driver.control_output import ControlOutput
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import PlanMarkers
 from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
@@ -619,7 +619,7 @@ def test_control_mode_refuses_a_missing_command_instead_of_reusing_the_last() ->
 def test_control_and_planning_share_one_clock_at_independent_rates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
+    from t4scene.protobuf import common_pb2, planning_output_pb2
 
     entity, client = _entity(
         output_mode="control",
@@ -2135,7 +2135,7 @@ class _FakeLiveScene:
         self.ticks.append((elapsed, extras))
 
     def scene(self, stem, **kwargs):
-        from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+        from t4scene.protobuf import t4_scene_pb2
 
         self.asked.append(kwargs)
         return t4_scene_pb2.T4Scene(current_index=len(self.ticks) - 1)
@@ -2166,8 +2166,9 @@ class _FakeRenderer:
 def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from t4scene.protobuf import t4_scene_pb2
+
     from autoware_carla_scenario.entity import carla_driver_entity as module
-    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
 
     live = _FakeLiveScene()
     monkeypatch.setattr(module, "_live_t4_scene", lambda config, offset: live)
@@ -2396,7 +2397,7 @@ def test_hazard_switches_on_both_indicators() -> None:
 def test_trajectory_mode_rejects_a_single_future_pose(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
+    from t4scene.protobuf import common_pb2, planning_output_pb2
 
     entity, client = _entity(
         carla_protocol=True,

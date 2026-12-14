@@ -25,8 +25,6 @@ from typing import Any, Optional, Sequence, cast
 
 import grpc
 import numpy as np
-from numpy.typing import NDArray
-
 from carla_driver_interface.contract import (
     CONTRACT_REVISION,
     cameras_to_revision,
@@ -36,8 +34,6 @@ from carla_driver_interface.contract import (
 from carla_driver_interface.driver import BaseDriver
 from carla_driver_interface.geometry import body_to_optical
 from carla_driver_interface.policies import load_policy
-from carla_driver_interface.server import build_server
-from carla_driver_interface.service import EgodriverServicer
 from carla_driver_interface.protocol import (
     EGODRIVER_SERVICE_FULL_NAME,
     MAX_MESSAGE_BYTES,
@@ -52,7 +48,11 @@ from carla_driver_interface.protocol import (
     sensorsim_pb2,
     unpack_debug_info,
 )
+from carla_driver_interface.server import build_server
+from carla_driver_interface.service import EgodriverServicer
+from numpy.typing import NDArray
 
+from ..seed import resolve_seed
 from .base import (
     BaseEgoDriverClient,
     DriveOutcome,
@@ -60,11 +60,9 @@ from .base import (
     DriverClientConfig,
     EgoObservation,
 )
-from ..seed import resolve_seed
-from .control_output import ControlOutput
+from .control_output import decode_control_output
 from .geometry import Pose, Trajectory, waypoints_to_proto
 from .observation import sensor_pose_in_rig
-
 
 logger = logging.getLogger(__name__)
 
@@ -413,7 +411,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             trajectory=Trajectory.empty(),
             planning_output=response.planning_output,
             control_output=(
-                ControlOutput.from_bytes(response.control_output)
+                decode_control_output(response.control_output)
                 if response.control_output and self._config.output_mode == "control"
                 else None
             ),

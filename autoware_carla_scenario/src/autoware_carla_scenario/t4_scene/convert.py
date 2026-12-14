@@ -3,8 +3,7 @@
 The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
-a T4Scene, the Protobuf exchange contract of tier4/T4Scene
-(vendored T4Scene v1.0.0): the ego's poses and motion, every other
+a Scene with the official T4Scene SDK. It includes the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
 Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the
@@ -42,6 +41,9 @@ from typing import Any, NamedTuple, Optional
 import numpy as np
 import numpy.typing as npt
 import orjson
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
+from t4scene.protobuf.arrays import array_from_proto, array_to_proto
 
 from ..atomic_file import write_bytes_atomically
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
@@ -50,8 +52,6 @@ from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
-from ._proto import common_pb2 as common
-from ._proto import t4_scene_pb2 as pb
 
 # The contract's codes and the reading of a nullable number are
 # t4_scene.codes'.
@@ -112,12 +112,6 @@ MAP_SUFFIX = T4SCENE_MAP_SUFFIX
 _ROUTE_SPACING_M = 1.0
 
 _TICK_NS = round(FIXED_DELTA_SECONDS * 1e9)
-_DTYPES = {
-    "?": common.NumericArray.BOOL,
-    "i8": common.NumericArray.INT64,
-    "f4": common.NumericArray.FLOAT32,
-    "f8": common.NumericArray.FLOAT64,
-}
 #: The reflection ``_FLIP_Y`` (t4_scene.frames) of an *axial* vector (an
 #: angular velocity): ``x`` and ``z`` flip, as
 #: ``driver.observation._to_local_axial`` turns one (the driver package, gRPC
@@ -423,15 +417,12 @@ def _array(
 ) -> common.NumericArray:
     """*values* as a ``NumericArray``: little-endian bytes of *dtype*, zeroed
     where *mask* marks them missing."""
-    data = np.array(values, dtype=dtype if dtype == "?" else "<" + dtype)
-    result = common.NumericArray(dtype=_DTYPES[dtype], shape=data.shape)
+    data = np.asarray(values, dtype=dtype)
     if mask is not None:
         missing = np.broadcast_to(np.asarray(mask, dtype=bool), data.shape)
         if missing.any():
-            data[missing] = 0
-            result.mask = missing.tobytes()
-    result.data = data.tobytes()
-    return result
+            return array_to_proto(np.ma.MaskedArray(data, mask=missing))
+    return array_to_proto(data)
 
 
 def _register_in_map_frame(target: Any) -> None:
@@ -939,8 +930,7 @@ def ego_poses(ego: pb.EgoSequence) -> npt.NDArray[np.float64]:
     """The ego's planar ``base_link`` poses, ``[T, 3]`` x/y/yaw, from its
     ``poses_3d``: the translation's x and y and the rotation's heading, as the
     T4Scene derives them."""
-    rows = int(ego.poses_3d.shape[0])
-    transforms = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
+    transforms = np.asarray(array_from_proto(ego.poses_3d))
     yaw = np.arctan2(transforms[:, 1, 0], transforms[:, 0, 0])
     return np.column_stack([transforms[:, 0, 3], transforms[:, 1, 3], yaw])
 
@@ -959,7 +949,7 @@ def driven_route(scene: pb.T4Scene, graph: RouteGraph) -> list[int]:
     """
     ego = scene.ego
     poses = ego_poses(ego)
-    available = np.frombuffer(ego.available.data, dtype=np.bool_)
+    available = array_from_proto(ego.available)
     kept: list[npt.NDArray[np.float64]] = []
     for xy in poses[available, :2]:
         if not kept or float(np.linalg.norm(xy - kept[-1])) >= _ROUTE_SPACING_M:

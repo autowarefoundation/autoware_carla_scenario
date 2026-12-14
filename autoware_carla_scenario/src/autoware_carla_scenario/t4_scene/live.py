@@ -44,32 +44,34 @@ from typing import IO, Any, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
+from t4scene.protobuf.arrays import array_from_proto
 
 from ..constants import FIXED_DELTA_SECONDS
 from ..coordinate.projection import LOCAL_XY
 from ..perception_fault import perception_faults
 from ..trajectory_recorder import TrajectoryRecorder
-from ._proto import t4_scene_pb2 as pb
-from .convert import (
-    _array,
-    _route_data,
-    _route_on_every_row,
-    _element_lights,
-    _Log,
-    _load_map,
-    _Map,
-    _MapFrame,
-    _read_map,
-    checked_rear_axle_offset,
-    ego_poses,
-    log_to_scene,
-    map_of,
-)
 
 # The level rig's rotations and the LiDAR sweep in T4's layout are
 # t4_scene._live_geometry's, re-exported here under their old names.
 from ._live_geometry import _t4_points as _t4_points
 from ._live_geometry import _yaw_rotations as _yaw_rotations
+from .convert import (
+    _array,
+    _element_lights,
+    _load_map,
+    _Log,
+    _Map,
+    _MapFrame,
+    _read_map,
+    _route_data,
+    _route_on_every_row,
+    checked_rear_axle_offset,
+    ego_poses,
+    log_to_scene,
+    map_of,
+)
 from .grid import checked_max_distance, step_frames
 from .route import RouteGraph
 
@@ -83,6 +85,14 @@ logger = logging.getLogger(__name__)
 _ROUTE_KEPT_BEHIND = 4
 #: How far the ego may be from a route lanelet's centreline and be on it.
 _ON_ROUTE_M = 3.0
+
+
+def _writable_motion(
+    field: common.NumericArray,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """Copy the SDK's read-only arrays before overlaying live measurements."""
+    values = array_from_proto(field)
+    return np.array(values, copy=True), np.ma.getmaskarray(values).copy()
 
 
 @dataclass(frozen=True)
@@ -437,32 +447,12 @@ class LiveT4Scene:
         """
         ego = scene.ego
         rows = len(frames)
-        rotations = _yaw_rotations(
-            np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
-        )
-        velocities = (
-            np.frombuffer(ego.velocities_3d.data, dtype="<f8").reshape(rows, 3).copy()
-        )
-        velocity_mask = (
-            np.frombuffer(ego.velocities_3d.mask, dtype=bool).reshape(rows, 3).copy()
-            if ego.velocities_3d.HasField("mask")
-            else np.zeros((rows, 3), dtype=bool)
-        )
+        rotations = _yaw_rotations(np.asarray(array_from_proto(ego.poses_3d)))
+        velocities, velocity_mask = _writable_motion(ego.velocities_3d)
         accelerations = np.zeros((rows, 3))
         # The log's angular velocity where it has one; the policy's over it.
         if ego.HasField("angular_velocities_3d"):
-            angular = (
-                np.frombuffer(ego.angular_velocities_3d.data, dtype="<f8")
-                .reshape(rows, 3)
-                .copy()
-            )
-            angular_mask = (
-                np.frombuffer(ego.angular_velocities_3d.mask, dtype=bool)
-                .reshape(rows, 3)
-                .copy()
-                if ego.angular_velocities_3d.HasField("mask")
-                else np.zeros((rows, 3), dtype=bool)
-            )
+            angular, angular_mask = _writable_motion(ego.angular_velocities_3d)
         else:
             angular = np.zeros((rows, 3))
             angular_mask = np.ones((rows, 3), dtype=bool)
@@ -492,7 +482,7 @@ class LiveT4Scene:
         ego.angular_velocities_3d.CopyFrom(_array(angular, "f8", angular_mask))
         ego.tire_steering_angles.CopyFrom(_array(steering, "f8", ~steered))
         available = (
-            np.frombuffer(ego.available.data, dtype=np.bool_).reshape(rows)
+            array_from_proto(ego.available)
             if ego.HasField("available")
             else np.ones(rows, dtype=bool)
         )
@@ -516,9 +506,9 @@ def _ego_z(ego: pb.EgoSequence) -> float:
     rows = int(ego.poses_3d.shape[0]) if ego.HasField("poses_3d") else 0
     if not rows:
         return 0.0
-    z = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)[:, 2, 3]
+    z = array_from_proto(ego.poses_3d)[:, 2, 3]
     on = (
-        np.frombuffer(ego.available.data, dtype="?")
+        array_from_proto(ego.available)
         if ego.HasField("available")
         else np.ones(rows, dtype=bool)
     )

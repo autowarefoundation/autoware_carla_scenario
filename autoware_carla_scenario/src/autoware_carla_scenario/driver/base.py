@@ -33,7 +33,7 @@ from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
 
 if TYPE_CHECKING:
-    from .control_output import ControlOutput
+    from t4scene import ControlOutput
 
 
 __all__ = [

@@ -1,7 +1,6 @@
 """A T4Scene's road users as a :class:`~.recording.Recording`.
 
-A T4Scene (``.t4scene.pb``, tier4/T4Scene's exchange contract, vendored in
-``t4_scene/_proto``; docs/t4_scene.md) carries every road user but its ego as
+A T4Scene (``.t4scene.pb``, docs/t4_scene.md) carries all non-ego road users as
 the reference objects of its ``annotations``: on each row of the scene's time
 grid, a batch of boxes, cylinders and polygons, each with a ``track_id``.
 Its boxes and cylinders are read; a polygon has no box to stand a vehicle
@@ -18,14 +17,16 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
 import numpy.typing as npt
+from google.protobuf.message import DecodeError
+from t4scene.protobuf import common_pb2, t4_scene_pb2
+from t4scene.protobuf.arrays import array_from_proto
+from t4scene.taxonomy import PerceptionLabelV1
 
-from ..t4_scene.codes import BICYCLE, PEDESTRIAN, VEHICLE
 from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
 __all__ = ["LABEL_KINDS", "load_t4_scene", "recording_of_scene"]
@@ -36,30 +37,14 @@ logger = logging.getLogger(__name__)
 #: and the kind each is replayed as.  A vehicle of no subtype and a trailer
 #: are a car and a truck.
 LABEL_KINDS: dict[int, str] = {
-    VEHICLE: "car",
-    2: "car",
-    3: "truck",
-    4: "bus",
-    5: "motorcycle",
-    BICYCLE: "bicycle",
-    PEDESTRIAN: "pedestrian",
-    8: "truck",  # trailer
-}
-
-#: ``NumericArray.DType`` -> numpy dtype (little-endian).
-_DTYPES: dict[int, str] = {
-    1: "?",
-    2: "<i4",
-    3: "<i8",
-    4: "<f4",
-    5: "<f8",
-    6: "u1",
-    7: "<u4",
-    8: "<u8",
-    9: "i1",
-    10: "<i2",
-    11: "<u2",
-    12: "<f2",
+    PerceptionLabelV1.VEHICLE.value: "car",
+    PerceptionLabelV1.CAR.value: "car",
+    PerceptionLabelV1.TRUCK.value: "truck",
+    PerceptionLabelV1.BUS.value: "bus",
+    PerceptionLabelV1.MOTORCYCLE.value: "motorcycle",
+    PerceptionLabelV1.BICYCLE.value: "bicycle",
+    PerceptionLabelV1.PEDESTRIAN.value: "pedestrian",
+    PerceptionLabelV1.TRAILER.value: "truck",
 }
 
 
@@ -70,11 +55,9 @@ def load_t4_scene(path: Path) -> Recording:
         ValueError: If the file is no T4Scene, or its arrays are not the
             contract's.
     """
-    from ..t4_scene._proto import t4_scene_pb2  # noqa: PLC0415
-
     try:
         scene = t4_scene_pb2.T4Scene.FromString(path.read_bytes())
-    except Exception as error:  # noqa: BLE001 - protobuf's DecodeError
+    except DecodeError as error:
         raise ValueError(f"{path}: not a T4Scene ({error})") from error
     return recording_of_scene(scene, str(path))
 
@@ -251,23 +234,14 @@ def _required(array: Any, source: str, name: str, width: int) -> np.ma.MaskedArr
     return values
 
 
-def _numeric(array: Any, source: str, name: str) -> Optional[np.ma.MaskedArray]:
+def _numeric(
+    array: common_pb2.NumericArray, source: str, name: str
+) -> Optional[np.ma.MaskedArray]:
     """The ``NumericArray`` *array* as a masked numpy array; ``None`` when it
     is absent (its dtype unset)."""
     if array.dtype == 0:
         return None
-    dtype = _DTYPES.get(int(array.dtype))
-    if dtype is None:
-        raise ValueError(f"{source}: {name} has an unknown dtype {array.dtype}")
-    shape: Sequence[int] = tuple(int(n) for n in array.shape)
-    values = np.frombuffer(array.data, dtype=dtype)
-    if values.size != int(np.prod(shape)):
-        raise ValueError(f"{source}: {name} has {values.size} values for {shape}")
-    values = values.reshape(shape)
-    mask: Any = False
-    if array.HasField("mask"):
-        mask = np.frombuffer(array.mask, dtype="u1")
-        if mask.size != values.size:
-            raise ValueError(f"{source}: {name}'s mask has {mask.size} entries")
-        mask = mask.reshape(shape).astype(bool)
-    return np.ma.MaskedArray(values, mask=mask)
+    try:
+        return np.ma.asarray(array_from_proto(array))
+    except ValueError as error:
+        raise ValueError(f"{source}: {name}: {error}") from error

@@ -6,20 +6,19 @@ from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
-
-    from ..driver.control_output import ControlOutput
+    from t4scene import ControlOutput
 
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
 from ..ego_route import EgoRoute
+from ..traffic.driven import BackendDriven
 from ._spawn import SpawnLocation, spawn_vehicle_actor
 from .vehicle_entity import (
     VehicleEntityConfig,
     _same_vehicle_config,
     _vehicle_config_repr_fields,
 )
-from ..traffic.driven import BackendDriven
 
 
 class EgoConfig(VehicleEntityConfig):

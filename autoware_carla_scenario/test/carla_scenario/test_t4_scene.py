@@ -16,6 +16,8 @@ import jsonschema
 import lanelet2
 import numpy as np
 import pytest
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
 
 from autoware_carla_scenario.coordinate.projection import load_lanelet2, map_origin
 from autoware_carla_scenario.t4_scene import (
@@ -26,8 +28,6 @@ from autoware_carla_scenario.t4_scene import (
     write_t4_scene,
 )
 from autoware_carla_scenario.t4_scene.__main__ import main
-from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
-from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.map_resource import (
     CENTERLINE_INVERTED_TAG,
     resource_digest,
@@ -2215,6 +2215,7 @@ def test_the_queue_hands_its_exporter_to_the_runner() -> None:
 
 def test_export_uses_the_recorded_world_tick(tmp_path: Path) -> None:
     from autoware_carla_scenario.examples import run
+
     from .test_video_removed import _shipped
 
     log = _write_log(

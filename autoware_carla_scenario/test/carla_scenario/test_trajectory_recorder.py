@@ -16,14 +16,14 @@ from unittest.mock import MagicMock
 import jsonschema
 import pytest
 import typesafe_carla.carla as carla
+from t4scene import ControlOutput
 
+from autoware_carla_scenario import trajectory_recorder
 from autoware_carla_scenario.conditions.base import ConditionStatus, ScenarioResult
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
-from autoware_carla_scenario.driver.control_output import ControlOutput
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import EgoPlan, PlanMarkers, ego_plan_markers
-from autoware_carla_scenario import trajectory_recorder
 from autoware_carla_scenario.ego_route import EgoRoute
 from autoware_carla_scenario.trajectory_recorder import (
     CANVAS_CONFIG_ENV,

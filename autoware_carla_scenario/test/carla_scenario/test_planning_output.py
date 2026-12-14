@@ -4,10 +4,10 @@ import math
 
 import numpy as np
 import pytest
+from t4scene.protobuf import common_pb2, planning_output_pb2
 
 from autoware_carla_scenario.driver.geometry import Pose
 from autoware_carla_scenario.driver.planning_output import planning_output_to_local
-from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
 
 
 def _plan() -> planning_output_pb2.PlanningOutput:

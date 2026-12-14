@@ -19,11 +19,12 @@ from carla_driver_interface.protocol import (
     carla_driver_pb2,
 )
 from carla_driver_interface.service import EgodriverServicer
+from t4scene import ControlOutput
+from t4scene.protobuf import control_output_pb2
 
 from autoware_carla_scenario.driver import DriverClientConfig, EgoDriverGrpcClient
-from autoware_carla_scenario.driver.control_output import ControlOutput
+from autoware_carla_scenario.driver.control_output import decode_control_output
 from autoware_carla_scenario.driver.geometry import Trajectory
-from autoware_carla_scenario.t4_scene._proto import control_output_pb2
 
 _MESSAGE = control_output_pb2.ControlOutput(
     timestamp_ns=8_000_000_000, steering_tire_angle_rad=0.21, velocity_mps=-4.3
@@ -41,9 +42,14 @@ def test_control_output_config_defaults_to_trajectory() -> None:
 
 
 def test_control_output_preserves_required_and_missing_optional_fields() -> None:
-    assert ControlOutput.from_bytes(_MESSAGE.SerializeToString()) == ControlOutput(
+    assert decode_control_output(_MESSAGE.SerializeToString()) == ControlOutput(
         8_000_000_000, 0.21, -4.3
     )
+
+
+def test_explicit_zero_control_targets_survive_the_sdk_round_trip() -> None:
+    target = ControlOutput(0, 0.0, 0.0, acceleration_mps2=0.0)
+    assert decode_control_output(target.to_proto().SerializeToString()) == target
 
 
 @pytest.mark.parametrize(
@@ -53,8 +59,8 @@ def test_control_output_refuses_missing_required_fields(name: str) -> None:
     message = control_output_pb2.ControlOutput()
     message.CopyFrom(_MESSAGE)
     message.ClearField(name)
-    with pytest.raises(ValueError, match=f"ControlOutput.{name} is missing"):
-        ControlOutput.from_bytes(message.SerializeToString())
+    with pytest.raises(ValueError, match=f"{name} must be present"):
+        decode_control_output(message.SerializeToString())
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), 1.0e100])
@@ -62,13 +68,13 @@ def test_control_output_refuses_values_unsafe_to_cast_to_carla(value: float) -> 
     message = control_output_pb2.ControlOutput()
     message.CopyFrom(_MESSAGE)
     message.acceleration_mps2 = value
-    with pytest.raises(ValueError, match="acceleration_mps2.*finite float32"):
-        ControlOutput.from_bytes(message.SerializeToString())
+    with pytest.raises(ValueError, match="acceleration_mps2.*finite"):
+        decode_control_output(message.SerializeToString())
 
 
 def test_control_output_refuses_malformed_protobuf() -> None:
     with pytest.raises(ValueError, match="invalid T4Scene ControlOutput protobuf"):
-        ControlOutput.from_bytes(b"\xff")
+        decode_control_output(b"\xff")
 
 
 def test_an_older_cdi_can_still_connect_in_trajectory_mode(

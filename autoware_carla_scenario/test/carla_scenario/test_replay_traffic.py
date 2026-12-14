@@ -13,11 +13,11 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions.replay_traffic import (
     ReplayTrafficAction,
     forget_replay_roles,
 )
-from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.conditions.elapsed_time import ElapsedTimeCondition
 from autoware_carla_scenario.replay import (
     RecordedTrack,
@@ -214,7 +214,8 @@ def test_a_t4_scene_with_a_short_annotation_column_is_refused(
     tmp_path: Path, column: str
 ) -> None:
     """A ValueError, as for a bad recording, not numpy's IndexError (#3191)."""
-    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from t4scene.protobuf import t4_scene_pb2
+
     from autoware_carla_scenario.t4_scene.convert import _array
 
     log = _write_log(
@@ -257,7 +258,8 @@ def test_a_t4_scene_with_bad_offsets_is_refused(
 ) -> None:
     """Not an IndexError, nor an object read on another row: a negative
     offset indexed from the end, a decreasing pair moved objects (#3282)."""
-    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from t4scene.protobuf import t4_scene_pb2
+
     from autoware_carla_scenario.t4_scene.convert import _array
 
     log = _write_log(

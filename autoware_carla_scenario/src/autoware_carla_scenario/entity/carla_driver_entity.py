@@ -57,6 +57,7 @@ from ..driver.control import (
     steer_angle,
     steer_command,
 )
+from ..driver.control_output import apply_control_output
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
@@ -94,16 +95,16 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
     import typesafe_carla.carla as carla
+    from t4scene import ControlOutput
+    from t4scene.protobuf import t4_scene_pb2
 
     from ..autoware_bridge.base import AutowareBridge, AutowareBridgeConfig
     from ..autoware_stack.launcher import AutowareLauncher
     from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
     from ..driver.autoware_lateral import AutowareLateralChain, LateralChainConfig
-    from ..driver.control_output import ControlOutput
     from ..rerun_lidar import SensorRecorder
     from ..sensor.carla_camera import CarlaCameraSensor
     from ..sensor.carla_lidar import CarlaLidarSensor
-    from ..t4_scene._proto.t4_scene_pb2 import T4Scene
     from ..t4_scene.live import LiveT4Scene
     from ..traffic.base import LaneChangeDirection
 
@@ -625,8 +626,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     "driver.output_mode=control requires a fresh ControlOutput "
                     "on each policy step after warm-up"
                 )
-            self._control_output.apply(
-                actor, positive_left=self._ackermann_positive_left
+            apply_control_output(
+                self._control_output, actor, positive_left=self._ackermann_positive_left
             )
             return
         self._apply_control(actor, observation, steer)
@@ -1329,7 +1330,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             ),
         )
 
-    def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> Optional[T4Scene]:
+    def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> Optional[t4_scene_pb2.T4Scene]:
         """The run so far as a T4Scene, the current sweep (the first
         LiDAR's, none when it has none this step) on its last row; ``None``
         without ``driver.t4_scene``."""

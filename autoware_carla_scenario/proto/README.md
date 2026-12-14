@@ -4,17 +4,10 @@
 authored in this repository; its Python modules are generated into
 `src/autoware_carla_scenario/autoware_bridge/_proto/`.
 
-`t4scene/t4_scene/protobuf/` holds the official
-[T4Scene](https://github.com/tier4/T4Scene) schemas (Apache-2.0, license beside
-them). The Scene is from v1.0.0. `PlanningOutput` and `ControlOutput` come
-from [T4Scene #61](https://github.com/tier4/T4Scene/pull/61), commit
-`0011ae752bfc9096ba2c7f2abfbcf83f7130238b`. The generator writes Python bindings
-under `src/autoware_carla_scenario/t4_scene/_proto/` using their qualified
-descriptor names so that the official SDK can also load in the same process.
-The Scene is used for live policy observations and trajectory log export.
-`CarlaVehicleService.drive_carla` carries the planning and control messages as
-serialized bytes. Update these schemas by copying the upstream files and
-regenerating the bindings.
+The [T4Scene SDK](https://github.com/tier4/T4Scene/pull/61) supplies the Python
+messages for Scenes, map resources and individual policy decisions. Update its
+revision in the package manifest and refresh the workspace lock with `uv lock`.
+The SDK generates its own bindings during installation.
 
 `pedestrian_motion/v0/pedestrian_motion.proto` is the `PedestrianMotion` contract
 between `SmartPedestrianControllerAction` (the client) and a pedestrian motion
@@ -40,7 +33,9 @@ The alpasim `egodriver` contract (vendored from NVlabs/alpasim) lives with the p
 that implements both of its ends,
 [carla-driver-interface](https://github.com/hakuturu583/carla_driver_interface).
 
-Regenerate every group with:
+Use Python 3.10–3.12 to regenerate the remaining groups. The script runs
+`grpcio-tools==1.62.3` in a separate uv environment to keep protobuf 4
+compatibility for bridge clients while ACS runs with protobuf 6 or later.
 
 ```bash
 uv run python autoware_carla_scenario/scripts/compile_protos.py

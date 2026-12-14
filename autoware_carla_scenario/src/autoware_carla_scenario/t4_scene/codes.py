@@ -14,6 +14,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Optional
 
+from t4scene.data.ego import TurnIndicator
+from t4scene.data.traffic_light import SignalShape, SignalState, SignalStatus
+from t4scene.taxonomy import PerceptionLabelV1
+
 from ..constants import CARLA_BICYCLE_BLUEPRINTS
 
 __all__ = [
@@ -33,24 +37,33 @@ __all__ = [
 ]
 
 #: The contract's object categories the converter writes (``BoxObjects.labels``).
-VEHICLE = 1
-BICYCLE = 6
-PEDESTRIAN = 7
+VEHICLE = PerceptionLabelV1.VEHICLE.value
+BICYCLE = PerceptionLabelV1.BICYCLE.value
+PEDESTRIAN = PerceptionLabelV1.PEDESTRIAN.value
 #: The contract's bulb colours (``TrafficLights.element_colors``) of CARLA's
 #: light states; any other (``Off``, ``Unknown``) is UNKNOWN, 0.
-COLORS: dict[str, int] = {"red": 1, "yellow": 2, "green": 3}
+COLORS: dict[str, int] = {
+    "red": SignalState.RED.value,
+    "yellow": SignalState.YELLOW.value,
+    "green": SignalState.GREEN.value,
+}
 #: ``TrafficLights.element_shapes``: CARLA's lamp is one round bulb.
-CIRCLE = 1
+CIRCLE = SignalShape.CIRCLE.value
 #: ``TrafficLights.element_statuses``.
-STATUS_UNKNOWN = 0
-STATUS_OFF = 1
-STATUS_ON = 2
+STATUS_UNKNOWN = SignalStatus.UNKNOWN.value
+STATUS_OFF = SignalStatus.OFF.value
+STATUS_ON = SignalStatus.ON.value
 #: Each colour of :data:`COLORS` is on; ``off`` is off.
 STATUSES: dict[str, int] = {color: STATUS_ON for color in COLORS}
 STATUSES["off"] = STATUS_OFF
 #: The contract's turn indicators (``EgoSequence.turn_indicators``) of the
 #: log's ``turn_indicators`` states.
-TURN_INDICATORS: dict[str, int] = {"off": 1, "left": 2, "right": 3, "hazard": 4}
+TURN_INDICATORS: dict[str, int] = {
+    "off": TurnIndicator.DISABLED.value,
+    "left": TurnIndicator.LEFT.value,
+    "right": TurnIndicator.RIGHT.value,
+    "hazard": TurnIndicator.HAZARD.value,
+}
 
 
 def nullable_xyz(values: Sequence[Optional[float]]) -> tuple[float, float, float]:

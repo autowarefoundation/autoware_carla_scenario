@@ -11,9 +11,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import from_proto
+from t4scene.protobuf import t4_scene_pb2 as pb
 
-from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
-from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.convert import (
     _array,
     _Log,
@@ -157,6 +158,16 @@ def test_the_scene_is_the_last_rows_on_the_grid_the_current_one_last() -> None:
         400_000_000,
     ]
     assert list(_numeric(scene.ego.available)) == [True, True, True]
+
+
+def test_sdk_reads_the_live_scene_and_control_feedback() -> None:
+    message = _run(ticks=9).scene("run")
+    assert message is not None
+    scene = from_proto(message)
+    assert scene.ego is not None
+    assert scene.timestamps_ns[scene.current_index] == 400_000_000
+    assert scene.ego.tire_steering_angles is not None
+    assert scene.ego.tire_steering_angles[scene.current_index] == pytest.approx(0.02)
 
 
 def test_a_tick_between_grid_rows_is_the_current_row() -> None:

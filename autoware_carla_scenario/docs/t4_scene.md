@@ -2,7 +2,7 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-([`v1.0.0`](https://github.com/tier4/T4Scene/releases/tag/v1.0.0)),
+([`d167ede`](https://github.com/tier4/T4Scene/commit/d167ede8176fcc317da5272054971d72907d5d05)),
 which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
 a training pipeline or an evaluation tool
 works on. It
@@ -258,17 +258,18 @@ projection the run read it with, and written in the contract's one profile,
 `LANELET2_OSM` in `LOCAL_METERS`: OSM XML whose nodes carry their exact map
 coordinates as `local_x`/`local_y`/`ele`, with auxiliary `lat`/`lon` that are
 not a geolocation. Its SHA-256 is over the encoding, the projection and those
-bytes. This is T4Scene's own encoding (`t4scene.protobuf._lanelet.osm_bytes`),
-reimplemented on Lanelet2 so that writing a scene needs no `t4scene` install;
-its `MapResourceStore.register` verifies it.
+bytes. The SDK's `MapResourceStore.export_map` produces the resource and
+`MapResourceStore.register` verifies it when reading.
 
 ## Reading it with T4Scene
 
-The `t4scene` package (with its `maps` extra for the map) reads both files.
-Install it from the corresponding release
-(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0"`):
+The ACS environment already includes the SDK and Lanelet2. In a separate
+environment install the [matching SDK](https://github.com/tier4/T4Scene/pull/61)
+with its `maps` extra.
 
 ```python
+# Register Autoware map rules such as road_marking before loading Lanelet2.
+import autoware_lanelet2_extension_python.regulatory_elements
 from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
 
 store = MapResourceStore()
@@ -284,7 +285,9 @@ frame = scene.current_frame  # the row at current_index
 
 ## The contract
 
-`proto/t4scene/t4_scene/protobuf/` holds the vendored exchange schemas.
-`scripts/compile_protos.py` generates `t4_scene/_proto/` with the official
-descriptor names so the bindings can load alongside the T4Scene SDK.
-See [Protobuf definitions](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md) for source revisions.
+ACS imports the Scene and map messages from `t4scene.protobuf`. The same SDK
+encodes numeric arrays for live observations and log exports and decodes the
+individual `PlanningOutput` and `ControlOutput` messages received over
+`CarlaVehicleService.drive_carla`. The SDK checks field presence, shapes, masks
+and finite targets. ACS checks the Scene timestamp and applies the simulator's
+time units and steering convention. The export remains a Scene and its map.
