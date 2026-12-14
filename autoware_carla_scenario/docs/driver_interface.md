@@ -375,14 +375,14 @@ decision ends the case.
 
 Use a fixed controller in ACS to compare planning policies. The policy only
 supplies plans. ACS owns one controller instance per scenario attempt. For
-example, with a ROS 2 Lockstep controller installed in the ACS Python
+example, with ROS 2 and the Lockstep test tools in the ACS Python
 environment and a live T4Scene map configured, add these Hydra overrides.
 
 ```text
 driver.output_mode=trajectory
 driver.carla_protocol=true
 driver.t4_scene=true
-driver.trajectory_controller=evaluation.e2e_devkit.lockstep_controller:trajectory_controller
+driver.trajectory_controller=autoware_carla_scenario.driver.lockstep:trajectory_controller
 driver.trajectory_controller_config=/absolute/path/to/controller.yaml
 driver.planning_timestep_s=0.1
 driver.policy_timestep_s=0.03
@@ -399,6 +399,29 @@ plan. Control-only ticks make no policy calls. When the clocks coincide, the
 controller gets the same scene as the planner and the new plan in a single
 step. Both modes validate and apply `ControlOutput` through the same Ackermann
 path. The warm-up and brake release rules above apply to both.
+
+The optional adapter runs the Autoware trajectory follower component using
+[autoware_testing](https://github.com/autowarefoundation/autoware_core/pull/1594).
+Build and source a ROS 2 workspace containing that package,
+`autoware_trajectory_follower_node` and `t4scene_ros`. The ACS interpreter must
+match the workspace Python ABI. Only one active ROS context per process is
+supported. The example above reads this controller file.
+
+```yaml
+params_dir: ./vehicle
+controller_files:
+  - nearest_search.param.yaml
+  - trajectory_follower_node.param.yaml
+  - pid.param.yaml
+  - mpc.param.yaml
+  - vehicle_info.param.yaml
+control_period_s: 0.03
+```
+
+Resolve the parameter directory relative to the controller file. Supply
+ROS parameter files for the vehicle being simulated. ACS checks the wheel
+base and control period. This adapter supports forward trajectories and uses
+the first candidate. Supply a new plan before the previous horizon expires.
 
 The trusted `module:factory` setting executes Python code in the ACS process.
 The factory takes the configuration path and returns an object with
