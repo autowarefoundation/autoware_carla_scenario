@@ -40,12 +40,13 @@ def test_selected_plan_uses_the_observed_rig_and_cumulative_time_offsets(
             field.dtype = common_pb2.NumericArray.FLOAT64
             field.shape.extend(plan.poses.shape[:2])
             field.data = np.full(field.shape, value, dtype="<f8").tobytes()
-    trajectory = planning_output_to_local(
+    trajectory, indicator = planning_output_to_local(
         plan.SerializeToString(),
         scene_anchor_ns=8_000_000_000,
         time_now_us=100_000,
         anchor=Pose.from_xyz_yaw(10.0, 5.0, 2.0, math.pi / 2),
     )
+    assert indicator == 0
     assert list(trajectory.timestamps_us) == [100_000, 100_001, 100_003]
     assert len(trajectory.poses) == 3
     for pose, expected_xy, expected_yaw in zip(

@@ -1165,17 +1165,21 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         renderer_data, scene_anchor_ns = self._renderer_data(observation, step)
         outcome = self._client.drive(self._sim_time_us, step.query_us, renderer_data)
         plan = outcome.trajectory
+        indicator = outcome.turn_indicator
         if outcome.planning_output:
             if not step.plan:
                 raise RuntimeError(
                     "received PlanningOutput outside a scheduled planning step"
                 )
-            plan = planning_output_to_local(
+            plan, planned_indicator = planning_output_to_local(
                 outcome.planning_output,
                 scene_anchor_ns=scene_anchor_ns,
                 time_now_us=self._sim_time_us,
                 anchor=observation.pose,
             )
+            # A separate light command overrides the planner's intent for this tick.
+            if indicator == TurnIndicator.NO_COMMAND:
+                indicator = planned_indicator
             # The follower drops the anchor to estimate a speed profile.
             if self._config.output_mode == "trajectory" and len(plan) < 3:
                 raise ValueError(
@@ -1201,10 +1205,19 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 raise RuntimeError(
                     "cannot apply ControlOutput without the requested live T4Scene"
                 )
-            if scene_anchor_ns is not None and target.timestamp_ns != scene_anchor_ns:
+            if scene_anchor_ns is not None:
+                if target.timestamp_ns != scene_anchor_ns:
+                    raise RuntimeError(
+                        f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
+                        f"the current T4Scene anchor {scene_anchor_ns} ns"
+                    )
+            elif (
+                not self._config.t4_scene
+                and target.timestamp_ns != self._sim_time_us * 1000
+            ):
                 raise RuntimeError(
                     f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
-                    f"the current T4Scene anchor {scene_anchor_ns} ns"
+                    f"the request time {self._sim_time_us * 1000} ns"
                 )
             if not step.control:
                 raise RuntimeError(
@@ -1229,7 +1242,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 self._plan_count,
                 policy_name=outcome.policy_name,
                 inference_seconds=outcome.inference_seconds,
-                turn_indicator=outcome.turn_indicator,
+                turn_indicator=indicator,
                 debug_scalars=outcome.debug_scalars,
             )
         self._last_policy_time_us = self._sim_time_us
@@ -1249,9 +1262,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._terminate("The driver policy requested session termination")
 
         if actuate and (self._config.output_mode != "control" or self._warmup is None):
-            self._show_turn_indicator(
-                actor, outcome.turn_indicator, outcome.policy_name
-            )
+            self._show_turn_indicator(actor, indicator, outcome.policy_name)
 
     def _show_turn_indicator(
         self, actor: "carla.Actor", requested: int, policy_name: str

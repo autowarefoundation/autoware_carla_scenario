@@ -397,7 +397,7 @@ requires-dist = [
     { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
-    { name = "carla-driver-interface", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=0d30cdeabf4f487eda7cd7c7f0c4e22b80f66d4f" },
+    { name = "carla-driver-interface", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=b10bc943feccf5f1745b4284b958489ef5c5f47b" },
     { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.5,<0.6" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -436,7 +436,7 @@ requires-dist = [
     { name = "simple-lanelet2", specifier = ">=1.4" },
     { name = "starlette", specifier = ">=0.37.2" },
     { name = "sumolib", marker = "extra == 'sumo'", specifier = ">=1.23" },
-    { name = "t4scene", git = "https://github.com/tier4/T4Scene.git?rev=d167ede8176fcc317da5272054971d72907d5d05" },
+    { name = "t4scene", git = "https://github.com/tier4/T4Scene.git?rev=d6d3683ebd1a20df833265c9f2bad312a02458c2" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=1.1.0" },
     { name = "tqdm", specifier = ">=4.67.1" },
     { name = "traci", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -642,7 +642,7 @@ wheels = [
 [[package]]
 name = "carla-driver-interface"
 version = "2.8.0"
-source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=0d30cdeabf4f487eda7cd7c7f0c4e22b80f66d4f#0d30cdeabf4f487eda7cd7c7f0c4e22b80f66d4f" }
+source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=b10bc943feccf5f1745b4284b958489ef5c5f47b#b10bc943feccf5f1745b4284b958489ef5c5f47b" }
 dependencies = [
     { name = "grpcio" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -5143,8 +5143,8 @@ dependencies = [
 
 [[package]]
 name = "t4scene"
-version = "1.0.0"
-source = { git = "https://github.com/tier4/T4Scene.git?rev=d167ede8176fcc317da5272054971d72907d5d05#d167ede8176fcc317da5272054971d72907d5d05" }
+version = "1.1.0"
+source = { git = "https://github.com/tier4/T4Scene.git?rev=d6d3683ebd1a20df833265c9f2bad312a02458c2#d6d3683ebd1a20df833265c9f2bad312a02458c2" }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },

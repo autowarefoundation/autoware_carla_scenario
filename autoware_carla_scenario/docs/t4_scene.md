@@ -2,7 +2,7 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-([`d167ede`](https://github.com/tier4/T4Scene/commit/d167ede8176fcc317da5272054971d72907d5d05)),
+([`d6d3683`](https://github.com/tier4/T4Scene/commit/d6d3683ebd1a20df833265c9f2bad312a02458c2)),
 which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
 a training pipeline or an evaluation tool
 works on. It

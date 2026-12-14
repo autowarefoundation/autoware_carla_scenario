@@ -337,7 +337,8 @@ policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;
 it can also include the reference plan for logging. The command contains its
 Scene timestamp, target tyre angle in radians (positive left) and signed
 longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
-the output must match the Scene anchor. ACS converts the positive-left target to the server's
+the output must match the Scene anchor. Without a Scene, use the request's
+`time_now_us * 1000` in nanoseconds. Stale commands fail the active tick. ACS converts the positive-left target to the server's
 Ackermann convention. UE CARLA takes positive-right steering. The pinned
 mini-carla 0.15.1 takes positive-left steering. ACS holds the target
 between policy steps. CARLA's Ackermann controller applies
@@ -349,6 +350,12 @@ magnitude to cap positive acceleration and applies its own steering dynamics.
 Neither backend tracks signed acceleration or jerk directly. The trajectory
 log retains the original fields in a separate `control` record for every
 new target, including when control and planning use the same period.
+
+The planner can express its intent in `PlanningOutput.turn_indicator`.
+An explicit `CarlaDriveResponse.turn_indicator` command takes priority on
+that tick, including DISABLE. With NO_COMMAND, ACS uses the new plan's
+indication if present. Otherwise the previous lights stay unchanged. ACS
+does not reapply a cached plan's signal on control-only ticks.
 
 For independent rates, set `driver.planning_timestep_s` for the plan and
 `driver.policy_timestep_s` for control. Both run from the first live observation.

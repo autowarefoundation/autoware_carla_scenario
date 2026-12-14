@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Tuple
 
 from google.protobuf.message import DecodeError
 from t4scene import PlanningOutput
@@ -19,8 +19,8 @@ def planning_output_to_local(
     scene_anchor_ns: Optional[int],
     time_now_us: int,
     anchor: Pose,
-) -> Trajectory:
-    """Decode candidate zero, using the same anchor and time grid as egodriver."""
+) -> Tuple[Trajectory, int]:
+    """Return candidate zero on the egodriver grid and the plan’s turn indication."""
     try:
         plan = PlanningOutput.from_proto(
             planning_output_pb2.PlanningOutput.FromString(payload)
@@ -39,4 +39,4 @@ def planning_output_to_local(
     for step, (x, y, yaw) in enumerate(plan.poses[0], start=1):
         time_us = time_now_us + step * plan.interval_ns // _NS_PER_US
         trajectory.append(time_us, anchor @ Pose.from_xyz_yaw(x, y, 0.0, yaw))
-    return trajectory
+    return trajectory, int(plan.turn_indicator or 0)

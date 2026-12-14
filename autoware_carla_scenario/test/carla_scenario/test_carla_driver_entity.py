@@ -567,8 +567,8 @@ def test_the_policy_is_queried_at_the_configured_cadence() -> None:
 def test_policy_controls_are_held_between_steps_without_tracking_the_plan(
     backend: str, sign: int
 ) -> None:
-    first = ControlOutput(23, 0.25, -3.0, -2.0, -0.2, -0.1)
-    second = ControlOutput(24, -0.1, 4.0)
+    first = ControlOutput(50_000_000, 0.25, -3.0, -2.0, -0.2, -0.1)
+    second = ControlOutput(150_000_000, -0.1, 4.0)
     entity, client = _entity(
         output_mode="control", control_outputs=(first, second), server_backend=backend
     )
@@ -603,7 +603,7 @@ def test_policy_controls_are_held_between_steps_without_tracking_the_plan(
 
 
 def test_control_mode_refuses_a_missing_command_instead_of_reusing_the_last() -> None:
-    control = ControlOutput(0, 0.0, 0.0)
+    control = ControlOutput(50_000_000, 0.0, 0.0)
     entity, _ = _entity(
         output_mode="control", policy_timestep_s=_TICK_S, control_outputs=(control,)
     )
@@ -635,7 +635,7 @@ def _single_pose_plan(timestamp_ns: int) -> bytes:
 @pytest.mark.parametrize("speed", [float("nan"), 1e100])
 def test_control_mode_validates_commands_from_in_process_clients(speed: float) -> None:
     entity, _ = _entity(
-        output_mode="control", control_outputs=(ControlOutput(0, 0.0, speed),)
+        output_mode="control", control_outputs=(ControlOutput(50_000_000, 0.0, speed),)
     )
     world = _world_with_route()
     entity.on_scenario_start(world)
@@ -1251,7 +1251,7 @@ def test_control_mode_allows_no_command_during_warmup_and_refreshes_on_release()
         output_mode="control",
         warmup_s=0.05,
         policy_timestep_s=0.1,
-        control_outputs=(None, ControlOutput(0, 0.0, 2.0)),
+        control_outputs=(None, ControlOutput(100_000_000, 0.0, 2.0)),
     )
     actor = entity.actor
     assert isinstance(actor, MagicMock)
@@ -1298,7 +1298,9 @@ def test_live_control_requests_continue_through_brake_release_without_actuating(
         output_mode="control",
         warmup_s=_TICK_S,
         policy_timestep_s=_TICK_S,
-        control_outputs=(ControlOutput(0, 0.0, 2.0),) * 4,
+        control_outputs=tuple(
+            ControlOutput(i * 50_000_000, 0.0, 2.0) for i in range(1, 5)
+        ),
     )
     actor = entity.actor
     assert isinstance(actor, MagicMock)
@@ -2459,3 +2461,42 @@ def test_trajectory_mode_rejects_a_single_future_pose(
     )
     with pytest.raises(ValueError, match="at least two future poses"):
         entity.on_tick(world, 0.0)
+
+
+def test_no_scene_command_must_match_the_request_clock() -> None:
+    entity, _ = _entity(
+        output_mode="control", control_outputs=(ControlOutput(0, 0, 2),)
+    )
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    with pytest.raises(RuntimeError, match="request time 50000000 ns"):
+        entity.on_tick(world, 0.0)
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    actor.apply_ackermann_control.assert_not_called()
+
+
+@pytest.mark.parametrize("indicator", [0, 1, 2, 3, 4])
+def test_plan_turn_indicator_and_carla_command(
+    monkeypatch: pytest.MonkeyPatch, indicator: int
+) -> None:
+    from t4scene.protobuf import planning_output_pb2
+
+    entity, client = _entity(output_mode="control")
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    monkeypatch.setattr(entity, "_renderer_data", lambda *_: (b"scene", 10))
+    plan = planning_output_pb2.PlanningOutput.FromString(_single_pose_plan(10))
+    plan.turn_indicator = 2
+    monkeypatch.setattr(
+        client,
+        "drive",
+        lambda *_: DriveOutcome(
+            Trajectory.empty(),
+            planning_output=plan.SerializeToString(),
+            turn_indicator=indicator,
+            control_output=ControlOutput(10, 0.0, 2.0),
+        ),
+    )
+    entity.on_tick(world, 0.0)
+    assert entity.turn_indicator == (indicator or TurnIndicator.ENABLE_LEFT)
