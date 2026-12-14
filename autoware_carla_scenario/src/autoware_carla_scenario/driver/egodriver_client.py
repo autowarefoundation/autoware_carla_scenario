@@ -61,7 +61,6 @@ from .base import (
     EgoObservation,
 )
 from .control_output import decode_control_output
-from .planning_output import decode_planning_output
 from .geometry import Pose, Trajectory, waypoints_to_proto
 from .observation import sensor_pose_in_rig
 
@@ -410,11 +409,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         response = drive_carla(request, timeout=self._config.timeout_s)
         outcome = DriveOutcome(
             trajectory=Trajectory.empty(),
-            planning_output=(
-                decode_planning_output(response.planning_output)
-                if response.planning_output
-                else None
-            ),
+            planning_output=response.planning_output,
             control_output=(
                 decode_control_output(response.control_output)
                 if response.control_output and self._config.output_mode == "control"

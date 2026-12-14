@@ -3054,17 +3054,14 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
         driver = cfg.get("driver") or {}
         if (
             _ego_entity_setting(cfg) != "carla_driver"
-            or (
-                driver.get("output_mode") != "control"
-                and not driver.get("trajectory_controller")
-            )
+            or driver.get("output_mode") != "control"
             or driver.get("cameras")
             or driver.get("lidars")
             or _switch(cfg, "t4", "enabled")
         ):
             raise ValueError(
                 "a custom server.fixed_delta_seconds requires a CARLA policy in control "
-                "mode or a local trajectory controller, without cameras, LiDAR or T4 dataset sensors"
+                "mode without cameras, LiDAR or T4 dataset sensors"
             )
     world_reset_settings(cfg)
     # server.fog_density_scale, checked whether or not a LiDAR reads it, and

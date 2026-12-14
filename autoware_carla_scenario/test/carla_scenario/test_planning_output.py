@@ -7,10 +7,7 @@ import pytest
 from t4scene.protobuf import common_pb2, planning_output_pb2
 
 from autoware_carla_scenario.driver.geometry import Pose
-from autoware_carla_scenario.driver.planning_output import (
-    decode_planning_output,
-    planning_output_to_local,
-)
+from autoware_carla_scenario.driver.planning_output import planning_output_to_local
 
 
 def _plan() -> planning_output_pb2.PlanningOutput:
@@ -44,7 +41,7 @@ def test_selected_plan_uses_the_observed_rig_and_cumulative_time_offsets(
             field.shape.extend(plan.poses.shape[:2])
             field.data = np.full(field.shape, value, dtype="<f8").tobytes()
     trajectory = planning_output_to_local(
-        decode_planning_output(plan.SerializeToString()),
+        plan.SerializeToString(),
         scene_anchor_ns=8_000_000_000,
         time_now_us=100_000,
         anchor=Pose.from_xyz_yaw(10.0, 5.0, 2.0, math.pi / 2),
@@ -64,20 +61,8 @@ def test_selected_plan_uses_the_observed_rig_and_cumulative_time_offsets(
 def test_rejects_a_plan_from_another_scene_tick() -> None:
     with pytest.raises(ValueError, match="current T4Scene anchor"):
         planning_output_to_local(
-            decode_planning_output(_plan().SerializeToString()),
+            _plan().SerializeToString(),
             scene_anchor_ns=8_050_000_000,
             time_now_us=100_000,
             anchor=Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0),
-        )
-
-
-def test_direct_driver_cannot_bypass_optional_motion_validation() -> None:
-    plan = decode_planning_output(_plan().SerializeToString())
-    plan.front_wheel_angle_rad = np.zeros((1, 1))
-    with pytest.raises(ValueError, match="front_wheel_angle_rad"):
-        planning_output_to_local(
-            plan,
-            scene_anchor_ns=plan.timestamp_ns,
-            time_now_us=0,
-            anchor=Pose.identity(),
         )

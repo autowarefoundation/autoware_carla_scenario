@@ -13,25 +13,20 @@ from .geometry import Pose, Trajectory
 _NS_PER_US = 1_000
 
 
-def decode_planning_output(payload: bytes) -> PlanningOutput:
-    """Validate the complete plan once at the CDI boundary."""
-    try:
-        return PlanningOutput.from_proto(
-            planning_output_pb2.PlanningOutput.FromString(payload)
-        )
-    except DecodeError as exc:
-        raise ValueError("invalid T4Scene PlanningOutput protobuf") from exc
-
-
 def planning_output_to_local(
-    plan: PlanningOutput,
+    payload: bytes,
     *,
     scene_anchor_ns: Optional[int],
     time_now_us: int,
     anchor: Pose,
 ) -> Trajectory:
-    """Bind candidate zero to the observation for markers and pedal tracking."""
-    plan.validate()
+    """Decode candidate zero, using the same anchor and time grid as egodriver."""
+    try:
+        plan = PlanningOutput.from_proto(
+            planning_output_pb2.PlanningOutput.FromString(payload)
+        )
+    except DecodeError as exc:
+        raise ValueError("invalid T4Scene PlanningOutput protobuf") from exc
     if scene_anchor_ns is None or plan.timestamp_ns != scene_anchor_ns:
         raise ValueError(
             f"PlanningOutput timestamp {plan.timestamp_ns} ns does not match "

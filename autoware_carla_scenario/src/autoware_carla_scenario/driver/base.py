@@ -33,7 +33,7 @@ from .geometry import Pose, Trajectory
 from .hdmap_files import MAP_FORMATS
 
 if TYPE_CHECKING:
-    from t4scene import ControlOutput, PlanningOutput
+    from t4scene import ControlOutput
 
 
 __all__ = [
@@ -437,7 +437,7 @@ class DriverClientConfig:
     """Per-RPC deadline in seconds."""
 
     policy_timestep_s: float = 0.1
-    """Interval between decisions, or control ticks when planning separately.
+    """Interval between ``drive`` calls.
 
     Must be a positive integer multiple of the simulation step (0.05 s at CARLA's
     20 Hz), matching ``RuntimeConfig.policy_timestep_s`` upstream; any other value
@@ -446,7 +446,7 @@ class DriverClientConfig:
     """
 
     planning_timestep_s: Optional[float] = None
-    """Independent plan cadence for a driver or local controller, in seconds."""
+    """Independent plan cadence for T4Scene control mode, in simulated seconds."""
 
     simulation_timestep_s: float = FIXED_DELTA_SECONDS
     """Physics tick used to schedule requests and build live T4Scene history."""
@@ -629,17 +629,6 @@ class DriverClientConfig:
     carla_protocol: bool = False
     """Use the single CARLA decision RPC for a T4Scene trajectory policy."""
 
-    trajectory_controller: Optional[str] = None
-    """Trusted local module:factory that tracks a T4Scene trajectory in ACS."""
-
-    trajectory_controller_config: Optional[str] = None
-    """Configuration path passed to the local factory once per scenario."""
-
-    @property
-    def uses_ackermann_control(self) -> bool:
-        """Apply ControlOutput from the policy or the local trajectory controller."""
-        return self.output_mode == "control" or self.trajectory_controller is not None
-
     @property
     def uses_carla_protocol(self) -> bool:
         """Control mode always uses the CARLA decision RPC."""
@@ -647,36 +636,9 @@ class DriverClientConfig:
 
     def check_lateral_controller(self, mpc_enabled: bool) -> None:
         """Ensure the policy and the ACS lateral controller cannot both steer."""
-        if self.uses_ackermann_control and mpc_enabled:
+        if self.output_mode == "control" and mpc_enabled:
             raise ValueError(
-                "Ackermann control cannot use driver.lateral.controller=mpc"
-            )
-
-    def _check_trajectory_controller(self) -> None:
-        factory = self.trajectory_controller
-        path = self.trajectory_controller_config
-        if (
-            not isinstance(factory, str)
-            or not isinstance(path, str)
-            or not path.strip()
-        ):
-            raise ValueError(
-                "set driver.trajectory_controller and driver.trajectory_controller_config together"
-            )
-        module, _, name = factory.partition(":")
-        if not name.isidentifier() or not all(
-            part.isidentifier() for part in module.split(".")
-        ):
-            raise ValueError("driver.trajectory_controller must be module:factory")
-        if (
-            self.output_mode != "trajectory"
-            or not self.carla_protocol
-            or not self.t4_scene
-            or self.planning_timestep_s is None
-        ):
-            raise ValueError(
-                "driver.trajectory_controller requires driver.output_mode=trajectory, "
-                "driver.carla_protocol, driver.t4_scene and driver.planning_timestep_s"
+                "driver.output_mode=control cannot use driver.lateral.controller=mpc"
             )
 
     def __post_init__(self) -> None:
@@ -690,11 +652,6 @@ class DriverClientConfig:
                 "driver.output_mode must be 'trajectory' or 'control', "
                 f"got {self.output_mode!r}"
             )
-        if (
-            self.trajectory_controller is not None
-            or self.trajectory_controller_config is not None
-        ):
-            self._check_trajectory_controller()
         if self.transport not in DRIVER_TRANSPORTS:
             raise ValueError(
                 "driver.transport must be one of tcp, unix, direct, "
@@ -909,9 +866,9 @@ class DriverClientConfig:
         tick_multiple(tick, "driver.simulation_timestep_s", 1e-6)
         tick_multiple(self.policy_timestep_s, "driver.policy_timestep_s", tick)
         if self.planning_timestep_s is not None:
-            if not self.uses_ackermann_control or not self.t4_scene:
+            if self.output_mode != "control" or not self.t4_scene:
                 raise ValueError(
-                    "driver.planning_timestep_s requires T4Scene control mode or a trajectory_controller"
+                    "driver.planning_timestep_s requires T4Scene control mode"
                 )
             tick_multiple(self.planning_timestep_s, "driver.planning_timestep_s", tick)
         if self.t4_scene:
@@ -1084,7 +1041,7 @@ class DriveOutcome:
             0 leaves the indicators as they are.
         control_output: The synchronous T4Scene command in control mode, or
             ``None`` if the policy did not give one.
-        planning_output: The decoded T4Scene plan from the CARLA RPC, in
+        planning_output: The serialized T4Scene plan from the CARLA RPC, in
             its ego frame until the runtime binds it to the observed pose.
     """
 
@@ -1096,7 +1053,7 @@ class DriveOutcome:
     debug_scalars: Dict[str, float] = field(default_factory=dict)
     turn_indicator: int = 0
     control_output: Optional[ControlOutput] = None
-    planning_output: Optional[PlanningOutput] = None
+    planning_output: bytes = b""
 
 
 class BaseEgoDriverClient(ABC):

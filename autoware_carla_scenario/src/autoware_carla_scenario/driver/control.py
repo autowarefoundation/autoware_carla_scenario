@@ -29,7 +29,7 @@ right-handed.  Steering angles follow the same convention (positive = left).
 right), and :meth:`VehicleCommand.to_carla_control` passes it through unchanged: the flip
 from a rig-frame angle happens where the steer is computed, in
 :meth:`TrajectoryFollower._lateral`, and in
-:class:`~..entity._pedal_tracking.PedalTracking` where the MPC's angle replaces
+:class:`~..entity.carla_driver_entity.CarlaDriverEntity` where the MPC's angle replaces
 the follower's.  A command built from a rig-frame angle must negate it.
 """
 
