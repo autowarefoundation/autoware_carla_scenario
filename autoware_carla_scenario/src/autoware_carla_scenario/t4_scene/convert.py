@@ -78,11 +78,11 @@ from .frames import quaternions as _quaternions
 from .frames import rotations as _rotations
 from .grid import (
     checked_max_distance,
+    checked_step,
     indicator_at,
     is_ego,
     on_scene,
     scene_stem,
-    step_frames,
 )
 from .map_resource import map_resource
 from .route import RouteGraph
@@ -321,6 +321,7 @@ def _read_log(path: Path, *, step_s: float) -> _Log:
     line after it, and a record that cannot be used wherever it is, are
     refused with the file and line number.
     """
+    step_s = checked_step(step_s, tick_s=None)
     log = _Log()
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
@@ -339,7 +340,7 @@ def _read_log(path: Path, *, step_s: float) -> _Log:
                 # A world record sets the tick before the first sample. Legacy
                 # logs without this metadata keep the default world clock.
                 if log.first_frame < 0 and record.get("type") == "tick":
-                    log.step_frames = step_frames(step_s, log.tick_ns / 1e9)
+                    log.step_frames = tick_multiple(step_s, "step_s", log.tick_ns / 1e9)
                 log.feed(record)
             except (
                 ValueError,

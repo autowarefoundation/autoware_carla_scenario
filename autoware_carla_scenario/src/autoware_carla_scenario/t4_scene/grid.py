@@ -46,10 +46,9 @@ def step_frames(step_s: float, tick_s: float = FIXED_DELTA_SECONDS) -> int:
 
 
 def checked_step(
-    step_s: float, key: str = "step_s", tick_s: float = FIXED_DELTA_SECONDS
+    step_s: float, key: str = "step_s", tick_s: Optional[float] = FIXED_DELTA_SECONDS
 ) -> float:
-    """*step_s* as a float, which must be a number and a positive multiple of
-    the tick (:func:`~autoware_carla_scenario.constants.tick_multiple`).
+    """Validate a positive interval and, when known, its alignment to the tick.
 
     A bool is refused: Hydra reads ``step_s=true`` as one, and ``float()``
     would take it for 1 s, a valid step, so every scene would be written at
@@ -59,6 +58,8 @@ def checked_step(
     Args:
         step_s: The step, seconds.
         key: The setting's name, which the error names (``t4scene.step_s``).
+        tick_s: Pass ``None`` before reading a log's recorded clock. The caller
+            then checks alignment with that clock before sampling any frames.
 
     Raises:
         ValueError: If *step_s* is a bool or not a number, or not a positive
@@ -71,7 +72,10 @@ def checked_step(
         value = float(step_s)
     except (TypeError, OverflowError):
         raise error
-    tick_multiple(value, key, tick_s)
+    if tick_s is not None:
+        tick_multiple(value, key, tick_s)
+    elif not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{key} must be positive and finite, got {value!r}")
     return value
 
 

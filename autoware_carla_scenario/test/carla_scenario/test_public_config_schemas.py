@@ -364,6 +364,12 @@ def test_the_driver_schema_has_the_runtime_driver_fields() -> None:
     # their own.
     schema = _defaults(DriverConfig)
     runtime = _defaults(DriverClientConfig)
+    # The runner injects the server clock. A second driver setting could disagree.
+    assert "simulation_timestep_s" not in schema
+    assert (
+        runtime.pop("simulation_timestep_s")
+        == _defaults(ServerConfig)["fixed_delta_seconds"]
+    )
     assert set(schema) - {"control", "bridge", "lateral"} == set(runtime)
     for key, value in runtime.items():
         if key in ("cameras", "lidars", "actor_sensors"):
