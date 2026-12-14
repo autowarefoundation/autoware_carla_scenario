@@ -56,7 +56,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-testmon", specifier = ">=2.2.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "roadgen", specifier = ">=0.47.1" },
+    { name = "roadgen", specifier = ">=0.47.2" },
     { name = "ruff", specifier = "==0.7.4" },
     { name = "sumolib", specifier = ">=1.23" },
     { name = "t4-devkit", marker = "python_full_version < '3.13'", git = "https://github.com/tier4/t4-devkit?tag=v0.8.0" },
@@ -430,8 +430,8 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = ">=0.38.1,<0.39" },
     { name = "rerun-sdk", marker = "extra == 'rerun-lidar'", specifier = ">=0.38.1,<0.39" },
-    { name = "roadgen", marker = "extra == 'map'", specifier = ">=0.47.1" },
-    { name = "roadgen", marker = "extra == 'sumo'", specifier = ">=0.47.1" },
+    { name = "roadgen", marker = "extra == 'map'", specifier = ">=0.47.2" },
+    { name = "roadgen", marker = "extra == 'sumo'", specifier = ">=0.47.2" },
     { name = "scipy", specifier = ">=1.10" },
     { name = "sentry-sdk", specifier = ">=2.20,<4" },
     { name = "simple-lanelet2", specifier = ">=1.4" },
@@ -4586,12 +4586,12 @@ wheels = [
 
 [[package]]
 name = "roadgen"
-version = "0.47.1"
+version = "0.47.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b3/09/a9c0274c6c3bba544d4eb1c4127b7b9976504f560018eecfac810370ddcd/roadgen-0.47.1.tar.gz", hash = "sha256:4c93dd079af38bc031ef0ebe2dbccb9faed89422f6e2b8a7cc5583a1654eff5d", size = 1159353, upload-time = "2026-12-13T09:40:02.573Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/38/3287cba23d9273e5e953b1047b893a1d957c8e03968ab16ed1c2058c8da3/roadgen-0.47.2.tar.gz", hash = "sha256:4e56ace8d994e8cc393905251f74163a216fe42b4c228a46b23c4d363cd9ae91", size = 1160470, upload-time = "2026-12-13T18:57:51.129Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f4/5a/3b20b4bda4468f8ec219fcd030a6a8a0a92e824d520ac6784d046b02c54b/roadgen-0.47.1-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e8263be7476a4c04aa54029ad878466c3c78d3ed20abe23f508bd7043b076761", size = 5776772, upload-time = "2026-12-13T09:39:58.186Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/7b/d63ae57e502cadd01eba08399828ae14f613f66b2dd535b28b9e226f6492/roadgen-0.47.1-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:61be192881629fbd45e48dc07ce1e42e0b8f5483448e96f793baf8c56d875430", size = 6310683, upload-time = "2026-12-13T09:40:00.363Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/ff/65ad4273619d81c0d1f481e3cc3f75fbc9e970f8571f44b23e2af38b404b/roadgen-0.47.2-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0290868b366b39d1ae84b993bb562e0ee525ec6016c06953e82f17da255c761b", size = 5767703, upload-time = "2026-12-13T18:57:47.058Z" },
+    { url = "https://files.pythonhosted.org/packages/76/f3/47d6ba5f276ea51df418dbd782e7299107966ea74c2f0fcdc5f72f2eff82/roadgen-0.47.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:23334ce76b7370fcb00eae9e8279065491086fa659e38918283ca07a92ef8578", size = 6311267, upload-time = "2026-12-13T18:57:49.296Z" },
 ]
 
 [[package]]
