@@ -3216,7 +3216,13 @@ from its <code>local_x</code> / <code>local_y</code> tags (<code>local_xy</code>
 OpenDRIVE's own frame, so the two maps line up with no offset
 (<code>MapManager.mgrs_offset</code> is <code>(0, 0)</code>).</p>
 <p>The conversion needs roadgen, the <code>map</code> extra
-(<code>autoware-carla-scenario[map]</code>). Without it the run warns and goes on with no
+(<code>autoware-carla-scenario[map]</code>, roadgen 0.47.2 or later). Earlier versions
+leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
+converted map's -- without its <code>ref_line</code> (before 0.47.1), and write a straight
+lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
+then finds no vertex of a long straight lanelet near the ego and starts the
+path at the next one, past a stop line at its start. Either way Autoware does
+not stop for the sign. Without roadgen the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
 that is not still runs.</p>
 <p>Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
@@ -3406,7 +3412,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 09:31:00 UTC"><span class="timeago" datetime="2026-12-13T09:31:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 09:31:00 UTC">2026-12-13</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 14, 2026 00:34:22 UTC"><span class="timeago" datetime="2026-12-14T00:34:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 14, 2026 00:34:22 UTC">2026-12-14</span>
   </span>
 
     
