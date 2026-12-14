@@ -634,6 +634,13 @@ class DriverClientConfig:
         """Control mode always uses the CARLA decision RPC."""
         return self.carla_protocol or self.output_mode == "control"
 
+    def check_lateral_controller(self, mpc_enabled: bool) -> None:
+        """Ensure the policy and the ACS lateral controller cannot both steer."""
+        if self.output_mode == "control" and mpc_enabled:
+            raise ValueError(
+                "driver.output_mode=control cannot use driver.lateral.controller=mpc"
+            )
+
     def __post_init__(self) -> None:
         # First: the checks below compare the numbers.
         self._check_types()

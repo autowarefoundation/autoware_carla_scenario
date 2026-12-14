@@ -287,4 +287,4 @@ frame = scene.current_frame  # the row at current_index
 `proto/t4scene/t4_scene/protobuf/` holds the vendored exchange schemas.
 `scripts/compile_protos.py` generates `t4_scene/_proto/` with the official
 descriptor names so the bindings can load alongside the T4Scene SDK.
-See [Protobuf definitions](../proto/README.md) for source revisions.
+See [Protobuf definitions](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md) for source revisions.

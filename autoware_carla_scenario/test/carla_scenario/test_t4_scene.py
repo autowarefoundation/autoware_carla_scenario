@@ -2211,3 +2211,31 @@ def test_the_queue_hands_its_exporter_to_the_runner() -> None:
     ):
         queue.start()
     assert runner_cls.return_value.t4scene is exporter
+
+
+def test_export_uses_the_recorded_world_tick(tmp_path: Path) -> None:
+    from autoware_carla_scenario.examples import run
+    from .test_video_removed import _shipped
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        *[_tick(frame, _state(1, 0.0, 0.0)) for frame in range(100, 107)],
+    )
+    lines = log.read_text().splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "fixed_delta_seconds": 0.01})
+    log.write_text("\n".join(lines) + "\n")
+    cfg = _shipped(
+        [
+            "t4scene.enabled=true",
+            "server.fixed_delta_seconds=0.01",
+            "t4scene.step_s=0.03",
+        ]
+    )
+    exporter = run.build_t4scene_exporter(cfg)
+    assert exporter is not None
+    scene_path = exporter.export(log)
+    assert scene_path is not None
+    scene = pb.T4Scene.FromString(scene_path.read_bytes())
+    assert list(_numeric(scene.frame_indices)) == [100, 103, 106]
+    assert list(_numeric(scene.timestamps_ns)) == [0, 30_000_000, 60_000_000]

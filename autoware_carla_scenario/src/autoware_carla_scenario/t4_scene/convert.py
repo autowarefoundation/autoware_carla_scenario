@@ -317,7 +317,7 @@ class _Log:
         ).reshape(-1)
 
 
-def _read_log(path: Path, stride: int, *, step_s: Optional[float] = None) -> _Log:
+def _read_log(path: Path, *, step_s: float) -> _Log:
     """Read the log at *path* a record at a time.
 
     The last line of the file that holds anything is a killed run's tick cut
@@ -327,7 +327,7 @@ def _read_log(path: Path, stride: int, *, step_s: Optional[float] = None) -> _Lo
     line after it, and a record that cannot be used wherever it is, are
     refused with the file and line number.
     """
-    log = _Log(step_frames=stride)
+    log = _Log()
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
     with path.open("rb") as stream:
@@ -342,9 +342,11 @@ def _read_log(path: Path, stride: int, *, step_s: Optional[float] = None) -> _Lo
                 cut = (number, str(error))
                 continue
             try:
-                log.feed(record)
-                if step_s is not None and record.get("type") == "world":
+                # A world record sets the tick before the first sample. Legacy
+                # logs without this metadata keep the default world clock.
+                if log.first_frame < 0 and record.get("type") == "tick":
                     log.step_frames = step_frames(step_s, log.tick_ns / 1e9)
+                log.feed(record)
             except (
                 ValueError,
                 KeyError,
@@ -899,8 +901,7 @@ def trajectory_log_to_t4_scene(
     if rear_axle_offset_m is not None:
         rear_axle_offset_m = checked_rear_axle_offset(rear_axle_offset_m)
     path = Path(log_path)
-    step = step_frames(step_s)
-    log = _read_log(path, step, step_s=step_s)
+    log = _read_log(path, step_s=step_s)
     step = log.step_frames
     frames = list(range(log.first_frame, log.last_frame + 1, step))
     if not -len(frames) <= current_index < len(frames):

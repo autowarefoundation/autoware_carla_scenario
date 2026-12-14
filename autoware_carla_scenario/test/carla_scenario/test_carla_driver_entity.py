@@ -2391,3 +2391,38 @@ def test_hazard_switches_on_both_indicators() -> None:
     entity.on_scenario_start(world)
     entity.on_tick(world, 0.0)
     assert set_to == [_LOW_BEAM | _LEFT_BLINKER | _RIGHT_BLINKER]
+
+
+def test_trajectory_mode_rejects_a_single_future_pose(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from autoware_carla_scenario.t4_scene._proto import common_pb2, planning_output_pb2
+
+    entity, client = _entity(
+        carla_protocol=True,
+        t4_scene=True,
+        send_renderer_data=True,
+        map_dir=str(tmp_path),
+    )
+    world = _world_with_route()
+    monkeypatch.setattr(entity, "_write_map", lambda: None)
+    entity.on_scenario_start(world)
+    monkeypatch.setattr(
+        entity, "_renderer_data", lambda observation, step: (b"scene", 10)
+    )
+    payload = planning_output_pb2.PlanningOutput(
+        timestamp_ns=10,
+        interval_ns=100_000_000,
+        poses=common_pb2.NumericArray(
+            shape=[1, 1, 3],
+            dtype=common_pb2.NumericArray.FLOAT64,
+            data=np.array([1.0, 0.0, 0.0], dtype="<f8").tobytes(),
+        ),
+    ).SerializeToString()
+    monkeypatch.setattr(
+        client,
+        "drive",
+        lambda *_: DriveOutcome(Trajectory.empty(), planning_output=payload),
+    )
+    with pytest.raises(ValueError, match="at least two future poses"):
+        entity.on_tick(world, 0.0)

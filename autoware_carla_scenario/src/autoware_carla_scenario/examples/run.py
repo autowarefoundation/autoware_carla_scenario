@@ -2299,6 +2299,7 @@ def build_t4scene_exporter(*cfgs: DictConfig) -> T4SceneExporter | None:
         # would turn into a 1 s step or a 1 m distance (#1502, #1231).
         return T4SceneExporter(
             step_s=_given(t4scene_cfg, "step_s", 0.1),
+            tick_s=_fixed_delta_seconds(cfg),
             max_distance_m=t4scene_cfg.get("max_distance_m", 100.0),
         )
     return None
@@ -4232,10 +4233,7 @@ def _check_driver_settings(cfg: DictConfig) -> None:
     _control_config(driver_dict, "driver")
     lateral = _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
-    if driver.output_mode == "control" and lateral.enabled:
-        raise ValueError(
-            "driver.output_mode=control cannot use driver.lateral.controller=mpc"
-        )
+    driver.check_lateral_controller(lateral.enabled)
     # Built to be checked, and dropped: no bridge server is started (#2791).
     _driver_bridge_config(driver_dict)
     if (

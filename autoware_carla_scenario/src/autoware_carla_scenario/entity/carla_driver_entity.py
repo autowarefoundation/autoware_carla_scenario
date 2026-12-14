@@ -220,14 +220,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         check_backend(server_backend)
         self._ackermann_positive_left = server_backend == BACKEND_MINI_CARLA
         self._config = config or DriverClientConfig()
-        if (
-            self._config.output_mode == "control"
-            and lateral_config is not None
-            and lateral_config.enabled
-        ):
-            raise ValueError(
-                "driver.output_mode=control cannot use driver.lateral.controller=mpc"
-            )
+        self._config.check_lateral_controller(
+            lateral_config is not None and lateral_config.enabled
+        )
         self._client = (
             client if client is not None else EgoDriverGrpcClient(self._config)
         )
@@ -1160,6 +1155,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 time_now_us=self._sim_time_us,
                 anchor=observation.pose,
             )
+            # The follower drops the anchor to estimate a speed profile.
+            if self._config.output_mode == "trajectory" and len(plan) < 3:
+                raise ValueError(
+                    "ACS trajectory tracking needs at least two future poses"
+                )
         elif self._config.carla_protocol and self._config.output_mode == "trajectory":
             # A policy without enough history can withhold its plan. Match the
             # anchor-only trajectory the legacy wire returns in that case.
