@@ -151,9 +151,8 @@ BRIDGE_GROUP = ProtoGroup(
     contract_label="the ``AutowareBridge`` contract",
 )
 
-#: The Scene and planning output exchange contracts of T4Scene v1.0.0,
-#: together with the ControlOutput draft. Keep their qualified descriptor
-#: names so the T4Scene SDK can also be imported by an in-process policy.
+#: The T4Scene schemas listed in proto/README.md. Keep their qualified
+#: descriptor names so an in-process policy can import the matching SDK.
 T4_SCENE_GROUP = ProtoGroup(
     proto_files=tuple(
         f"t4_scene/protobuf/{name}.proto"

@@ -6,9 +6,9 @@ authored in this repository; its Python modules are generated into
 
 `t4scene/t4_scene/protobuf/` holds the official
 [T4Scene](https://github.com/tier4/T4Scene) schemas (Apache-2.0, license beside
-them). The Scene and `PlanningOutput` are from v1.0.0. `ControlOutput` comes
+them). The Scene is from v1.0.0. `PlanningOutput` and `ControlOutput` come
 from [T4Scene #61](https://github.com/tier4/T4Scene/pull/61), commit
-`c0ff2ad7432d7bd8409be59c1872ca3231895886`. The generator writes Python bindings
+`0011ae752bfc9096ba2c7f2abfbcf83f7130238b`. The generator writes Python bindings
 under `src/autoware_carla_scenario/t4_scene/_proto/` using their qualified
 descriptor names so that the official SDK can also load in the same process.
 The Scene is used for live policy observations and trajectory log export.

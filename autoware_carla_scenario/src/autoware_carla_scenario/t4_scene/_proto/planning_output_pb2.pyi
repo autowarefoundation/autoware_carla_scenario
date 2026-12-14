@@ -28,15 +28,21 @@ class PlanningOutputs(_message.Message):
     def __init__(self, meta: _Optional[_Union[PlanningOutputMetadata, _Mapping]] = ..., outputs: _Optional[_Iterable[_Union[PlanningOutput, _Mapping]]] = ...) -> None: ...
 
 class PlanningOutput(_message.Message):
-    __slots__ = ("interval_ns", "poses", "scores", "turn_indicator", "timestamp_ns")
+    __slots__ = ("interval_ns", "poses", "scores", "turn_indicator", "timestamp_ns", "longitudinal_velocity_mps", "acceleration_mps2", "front_wheel_angle_rad")
     INTERVAL_NS_FIELD_NUMBER: _ClassVar[int]
     POSES_FIELD_NUMBER: _ClassVar[int]
     SCORES_FIELD_NUMBER: _ClassVar[int]
     TURN_INDICATOR_FIELD_NUMBER: _ClassVar[int]
     TIMESTAMP_NS_FIELD_NUMBER: _ClassVar[int]
+    LONGITUDINAL_VELOCITY_MPS_FIELD_NUMBER: _ClassVar[int]
+    ACCELERATION_MPS2_FIELD_NUMBER: _ClassVar[int]
+    FRONT_WHEEL_ANGLE_RAD_FIELD_NUMBER: _ClassVar[int]
     interval_ns: int
     poses: _common_pb2.NumericArray
     scores: _common_pb2.NumericArray
     turn_indicator: int
     timestamp_ns: int
-    def __init__(self, interval_ns: _Optional[int] = ..., poses: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., scores: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., turn_indicator: _Optional[int] = ..., timestamp_ns: _Optional[int] = ...) -> None: ...
+    longitudinal_velocity_mps: _common_pb2.NumericArray
+    acceleration_mps2: _common_pb2.NumericArray
+    front_wheel_angle_rad: _common_pb2.NumericArray
+    def __init__(self, interval_ns: _Optional[int] = ..., poses: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., scores: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., turn_indicator: _Optional[int] = ..., timestamp_ns: _Optional[int] = ..., longitudinal_velocity_mps: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., acceleration_mps2: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ..., front_wheel_angle_rad: _Optional[_Union[_common_pb2.NumericArray, _Mapping]] = ...) -> None: ...

@@ -327,7 +327,10 @@ With `driver.output_mode=trajectory` and the CARLA protocol selected, enable
 `driver.t4_scene=true`. The policy serializes a T4Scene `PlanningOutput` into
 `DriveResult.planning_output`. ACS takes candidate zero and places the future
 poses relative to the observed ego pose at the Scene anchor. The existing
-trajectory follower then tracks them.
+trajectory follower then tracks them. It accepts plans with or without the
+optional velocity, acceleration and front wheel angle arrays and uses only
+the poses and their timing. In control mode the policy can use those arrays
+when computing its command.
 
 `driver.output_mode=control` selects the CARLA protocol automatically. The
 policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;

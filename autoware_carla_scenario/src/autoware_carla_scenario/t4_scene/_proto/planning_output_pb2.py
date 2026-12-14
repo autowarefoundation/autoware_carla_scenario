@@ -20,7 +20,7 @@ _sym_db = _symbol_database.Default()
 from . import common_pb2 as t4__scene_dot_protobuf_dot_common__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\'t4_scene/protobuf/planning_output.proto\x12\x10t4scene.protobuf\x1a\x1et4_scene/protobuf/common.proto\"^\n\x16PlanningOutputMetadata\x12\x10\n\x08scene_id\x18\x01 \x01(\t\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .t4scene.protobuf.OutputProducer\"|\n\x0fPlanningOutputs\x12\x36\n\x04meta\x18\x01 \x01(\x0b\x32(.t4scene.protobuf.PlanningOutputMetadata\x12\x31\n\x07outputs\x18\x02 \x03(\x0b\x32 .t4scene.protobuf.PlanningOutput\"\xe0\x01\n\x0ePlanningOutput\x12\x13\n\x0binterval_ns\x18\x01 \x01(\x03\x12-\n\x05poses\x18\x02 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12.\n\x06scores\x18\x03 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12\x1b\n\x0eturn_indicator\x18\x04 \x01(\x03H\x00\x88\x01\x01\x12\x19\n\x0ctimestamp_ns\x18\x05 \x01(\x03H\x01\x88\x01\x01\x42\x11\n\x0f_turn_indicatorB\x0f\n\r_timestamp_nsb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\'t4_scene/protobuf/planning_output.proto\x12\x10t4scene.protobuf\x1a\x1et4_scene/protobuf/common.proto\"^\n\x16PlanningOutputMetadata\x12\x10\n\x08scene_id\x18\x01 \x01(\t\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .t4scene.protobuf.OutputProducer\"|\n\x0fPlanningOutputs\x12\x36\n\x04meta\x18\x01 \x01(\x0b\x32(.t4scene.protobuf.PlanningOutputMetadata\x12\x31\n\x07outputs\x18\x02 \x03(\x0b\x32 .t4scene.protobuf.PlanningOutput\"\x9d\x03\n\x0ePlanningOutput\x12\x13\n\x0binterval_ns\x18\x01 \x01(\x03\x12-\n\x05poses\x18\x02 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12.\n\x06scores\x18\x03 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12\x1b\n\x0eturn_indicator\x18\x04 \x01(\x03H\x00\x88\x01\x01\x12\x19\n\x0ctimestamp_ns\x18\x05 \x01(\x03H\x01\x88\x01\x01\x12\x41\n\x19longitudinal_velocity_mps\x18\x06 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12\x39\n\x11\x61\x63\x63\x65leration_mps2\x18\x07 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArray\x12=\n\x15\x66ront_wheel_angle_rad\x18\x08 \x01(\x0b\x32\x1e.t4scene.protobuf.NumericArrayB\x11\n\x0f_turn_indicatorB\x0f\n\r_timestamp_nsb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,5 +32,5 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   _globals['_PLANNINGOUTPUTS']._serialized_start=189
   _globals['_PLANNINGOUTPUTS']._serialized_end=313
   _globals['_PLANNINGOUTPUT']._serialized_start=316
-  _globals['_PLANNINGOUTPUT']._serialized_end=540
+  _globals['_PLANNINGOUTPUT']._serialized_end=729
 # @@protoc_insertion_point(module_scope)

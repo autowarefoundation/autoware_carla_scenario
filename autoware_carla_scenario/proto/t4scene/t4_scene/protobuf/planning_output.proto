@@ -34,4 +34,9 @@ message PlanningOutput {
   optional int64 turn_indicator = 4;
   // Required trajectory origin on the recording clock. Zero is valid.
   optional int64 timestamp_ns = 5;
+  // Optional independent float64 [K,N] arrays, finite and unmasked, sampled
+  // at the same times as poses. Absence differs from an explicit zero.
+  NumericArray longitudinal_velocity_mps = 6; // Forward positive, reverse negative.
+  NumericArray acceleration_mps2 = 7; // Signed longitudinal acceleration, forward positive.
+  NumericArray front_wheel_angle_rad = 8; // Planned front tire angle, left positive.
 }

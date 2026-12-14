@@ -2,11 +2,12 @@
 
 ## The vendored T4Scene schemas use qualified descriptor names
 
-The Scene and planning bindings now follow T4Scene v1.0.0. In-process
-policies that import the T4Scene SDK should use v1.0.0 or the matching
-[ControlOutput draft](https://github.com/tier4/T4Scene/pull/61) to avoid
-registering duplicate descriptors. The qualified file names do not affect
-serialized Scene messages.
+The Scene schema follows T4Scene v1.0.0. The planning and control bindings
+include the optional motion fields from [T4Scene #61](https://github.com/tier4/T4Scene/pull/61).
+Policies loading both sets of bindings in one Python process must use the
+matching SDK revision in `proto/README.md`. Protobuf rejects different schemas
+registered with the same file name. A separate policy process can still send
+a v1.0.0 plan containing only poses.
 
 ## Earlier split of the vendored T4Scene schemas
 
