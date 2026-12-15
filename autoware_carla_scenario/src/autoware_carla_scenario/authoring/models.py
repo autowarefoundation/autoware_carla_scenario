@@ -1433,6 +1433,10 @@ class JunctionSegment(_Node):
     crossing_from_left: Tristate = "any"
     crossing_from_right: Tristate = "any"
     crossing_from_opposite: Tristate = "any"
+    approach_from_left: Tristate = "any"
+    approach_from_right: Tristate = "any"
+    approach_from_opposite: Tristate = "any"
+    form: Literal["any", "crossroad", "t_junction", "y_junction"] = "any"
     crosswalk_entry: Tristate = "any"
     crosswalk_exit: Tristate = "any"
     paths: list[JunctionPath] = Field(default_factory=list)
@@ -1443,6 +1447,9 @@ class JunctionSegment(_Node):
         "crossing_from_left",
         "crossing_from_right",
         "crossing_from_opposite",
+        "approach_from_left",
+        "approach_from_right",
+        "approach_from_opposite",
         "crosswalk_entry",
         "crosswalk_exit",
         mode="before",
@@ -1451,6 +1458,8 @@ class JunctionSegment(_Node):
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
         parts = [f"junction, turn {self.turn}"]
+        if self.form != "any":
+            parts.append(f"form {self.form}")
         if self.length.min is not None or self.length.max is not None:
             parts.append(f"length {_range_text(self.length, 'm')}")
         for name, label in (
@@ -1458,6 +1467,9 @@ class JunctionSegment(_Node):
             ("crossing_from_left", "crossing from left"),
             ("crossing_from_right", "crossing from right"),
             ("crossing_from_opposite", "crossing from opposite"),
+            ("approach_from_left", "way in from left"),
+            ("approach_from_right", "way in from right"),
+            ("approach_from_opposite", "way in from opposite"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
         ):

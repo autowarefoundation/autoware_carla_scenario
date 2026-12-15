@@ -34,6 +34,8 @@ import lanelet2.routing
 import lanelet2.traffic_rules
 from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
 
+from autoware_carla_scenario.kinematics.angle import normalize_angle_rad
+
 W_IN1, W_IN2 = 101, 102
 W_OUT_LANE1, W_OUT_LANE2 = 111, 112
 W_BACK2, W_BACK1 = 121, 122  # westbound: W_BACK2 first (x -10..-60)
@@ -311,6 +313,66 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
     # --- a one-way road elsewhere ---------------------------------------------
     b.lanelet(ONE_WAY1, _line((1000.0, 500.0), (1060.0, 500.0)))
     b.lanelet(ONE_WAY2, _line((1060.0, 500.0), (1120.0, 500.0)))
+    return b.map
+
+
+def arm_in(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* into the junction."""
+    return 800 + 10 * index
+
+
+def arm_out(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* out of the junction."""
+    return 801 + 10 * index
+
+
+def arm_path(src: int, dst: int) -> int:
+    """:func:`junction`'s junction lanelet from arm *src* into arm *dst*."""
+    return 1000 + 10 * src + dst
+
+
+def junction(arms_deg: list[float], one_way_out: tuple[int, ...] = ()) -> Any:
+    """A junction at the origin of the roads pointing *arms_deg* (deg,
+    anticlockwise from east, out of it), right-hand traffic.
+
+    Each arm is a 60 m road starting 12 m from the origin, one lane each way:
+    ``arm_in(i)`` into the junction and ``arm_out(i)`` out of it -- only the
+    latter for an arm in *one_way_out*.  A junction lanelet ``arm_path(i, j)``
+    joins each lane in to every other arm's lane out, tagged ``straight``
+    within 20 deg of no turn, else ``left`` or ``right``.
+    """
+    b = _Builder()
+    near, far = 12.0, 72.0
+    ends: dict[int, tuple[tuple[float, float], float]] = {}
+    starts: dict[int, tuple[tuple[float, float], float]] = {}
+    for i, deg in enumerate(arms_deg):
+        out = math.radians(deg)
+        axis = _line(
+            (near * math.cos(out), near * math.sin(out)),
+            (far * math.cos(out), far * math.sin(out)),
+        )
+        # Right-hand traffic: each lane on its own right of the arm's axis.
+        lane_out = _offset(axis, -_HALF)
+        b.lanelet(arm_out(i), lane_out)
+        starts[i] = (lane_out[0], out)
+        if i not in one_way_out:
+            lane_in = _offset(axis[::-1], -_HALF)
+            b.lanelet(arm_in(i), lane_in)
+            ends[i] = (lane_in[-1], out + math.pi)
+    for src, (a, ha) in ends.items():
+        for dst, (z, hz) in starts.items():
+            if dst == src:
+                continue
+            turn = math.degrees(normalize_angle_rad(hz - ha))
+            direction = (
+                "straight" if abs(turn) < 20.0 else ("left" if turn > 0 else "right")
+            )
+            b.lanelet(
+                arm_path(src, dst),
+                _bezier(a, ha, z, hz),
+                {"turn_direction": direction},
+                ends=(ha, hz),
+            )
     return b.map
 
 

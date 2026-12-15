@@ -51,6 +51,8 @@ route:
       crossing_from_left: any
       crossing_from_right: any
       crossing_from_opposite: "yes"
+      approach_from_opposite: any # any | yes | no: a way in from there at all
+      form: any                   # any | crossroad | t_junction | y_junction
       crosswalk_entry: any
       crosswalk_exit: "yes"
     - kind: lane
@@ -189,6 +191,8 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `turn` | `any` / `left` / `right` / `straight` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). |
 | `traffic_light` | `any` / `yes` / `no` | A traffic-light regulatory element on one of its lanelets or on the lanelet entering it. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
+| `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
+| `form` | `any` / `crossroad` / `t_junction` / `y_junction` | The junction's shape by its **arms**, the ego's own and those only leaving it included (see *Junction forms* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
 | `paths` | list of `{approach, turn, before, after, path, crosses}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). |
@@ -1356,7 +1360,8 @@ lanelet's heading where it enters:
 
 `crossing_from_X: yes` needs a member from approach X with a lanelet that
 **directly conflicts** with one of the ego's junction lanelets (`X` is never
-`same`). A `paths` entry `{approach: A, turn: T}` needs a member from approach
+`same`); `approach_from_X: yes` any member from approach X, conflicting or
+not, and `approach_from_X: no` none (#3508). A `paths` entry `{approach: A, turn: T}` needs a member from approach
 A whose path turns T, conflicting or not; with `path: K`, at least K of them,
 and its `before` / `after` then bound the K-th from the left. Its `before` and `after` bound the
 **reach** of the one a crossing pose takes (conflicting first, then the
@@ -1385,6 +1390,29 @@ uses them without it). A `crossing` *pose* takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the `path`-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.
+
+### Junction forms
+
+A junction's **arms** are the roads meeting it. Each path through it -- the
+ego's, and each member's -- enters from one, pointing opposite its heading
+where it starts, and leaves onto another, pointing along its heading where it
+ends. These directions, in order of angle, are grouped: one within **30 deg**
+of an arm's (the mean of the directions in it so far) is in that arm, else it
+starts a new one. So a one-way road that only leaves the junction is an arm,
+though no approach has a way in from it. `form` is then:
+
+| Arms | Form |
+|------|------|
+| four | `crossroad` |
+| three, exactly one pair of them **in line** (less than 30 deg from straight through each other) | `t_junction`: the bar, and the stem off it |
+| three, no pair in line, or two pairs (a fork whose two branches both run on within 30 deg of straight from the stem) | `y_junction` |
+| any other count | none: only `form: any` matches |
+
+`form` does not say which arm the ego comes from: add the approaches. For
+example a right turn from the stem of a T (right-hand traffic) is
+`turn: right`, `form: t_junction`, `approach_from_opposite: "no"`, and going
+straight along its bar with the stem on the ego's left `turn: straight`,
+`form: t_junction`, `approach_from_left: "yes"`.
 
 ### Crosswalks
 

@@ -89,6 +89,9 @@ TRISTATE: tuple[str, ...] = ("any", "yes", "no")
 SHAPES: tuple[str, ...] = ("any", "straight", "curved_left", "curved_right")
 #: Values of a junction segment's ``turn``.
 TURNS: tuple[str, ...] = ("any", "left", "right", "straight")
+#: Values of a junction segment's ``form``, by the arms the junction has
+#: (:func:`~.geometry.junction_form`).
+FORMS: tuple[str, ...] = ("any", "crossroad", "t_junction", "y_junction")
 #: The approaches traffic can enter a junction from, seen from the ego's own.
 APPROACHES: tuple[str, ...] = ("left", "right", "opposite")
 #: The approaches another path through a junction can enter it from: the
@@ -307,6 +310,11 @@ class JunctionSegmentSpec:
         crossing_from_left / crossing_from_right / crossing_from_opposite:
             Whether a lanelet entering the same junction from that approach
             conflicts with the ego's way through it.
+        approach_from_left / approach_from_right / approach_from_opposite:
+            Whether a path through the same junction enters it from that
+            approach at all, conflicting with the ego's way or not.
+        form: One of :data:`FORMS`: the junction's shape by its arms
+            (:func:`~.geometry.junction_form`).
         crosswalk_entry / crosswalk_exit: Whether a crosswalk crosses the
             ego's path on the way into (out of) the junction.
         paths: Other paths through the junction it must have
@@ -321,6 +329,10 @@ class JunctionSegmentSpec:
     crossing_from_left: str = "any"
     crossing_from_right: str = "any"
     crossing_from_opposite: str = "any"
+    approach_from_left: str = "any"
+    approach_from_right: str = "any"
+    approach_from_opposite: str = "any"
+    form: str = "any"
     crosswalk_entry: str = "any"
     crosswalk_exit: str = "any"
     paths: tuple[JunctionPathSpec, ...] = ()
@@ -337,6 +349,17 @@ class JunctionSegmentSpec:
         if approach == "opposite":
             return str(self.crossing_from_opposite)
         return str(getattr(self, f"crossing_from_{approach}"))
+
+    def approach(self, approach: str) -> str:
+        """The wanted :data:`TRISTATE` for a way in from *approach*."""
+        # As crossing(): any other approach reaches getattr(), and raises.
+        if approach == "left":
+            return str(self.approach_from_left)
+        if approach == "right":
+            return str(self.approach_from_right)
+        if approach == "opposite":
+            return str(self.approach_from_opposite)
+        return str(getattr(self, f"approach_from_{approach}"))
 
 
 _LANE_KEYS = {
@@ -356,6 +379,10 @@ _JUNCTION_KEYS = {
     "crossing_from_left",
     "crossing_from_right",
     "crossing_from_opposite",
+    "approach_from_left",
+    "approach_from_right",
+    "approach_from_opposite",
+    "form",
     "crosswalk_entry",
     "crosswalk_exit",
     "paths",
@@ -457,9 +484,10 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
         if unknown:
             raise ValueError(f"{where}: a junction segment does not take {unknown}")
         turn = _choice(f"{where}.turn", raw.get("turn"), TURNS, "any")
+        form = _choice(f"{where}.form", raw.get("form"), FORMS, "any")
         values = {
             key: _tristate(f"{where}.{key}", raw.get(key))
-            for key in _JUNCTION_KEYS - {"kind", "turn", "paths", "length"}
+            for key in _JUNCTION_KEYS - {"kind", "turn", "form", "paths", "length"}
         }
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
@@ -468,6 +496,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             raise ValueError(f"{where}.length.max must be positive")
         return JunctionSegmentSpec(
             turn=turn,
+            form=form,
             paths=_parse_paths(f"{where}.paths", raw.get("paths")),
             length=length,
             **values,

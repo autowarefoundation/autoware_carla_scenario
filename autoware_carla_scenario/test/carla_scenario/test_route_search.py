@@ -1896,3 +1896,118 @@ def test_a_lane_turning_past_half_a_turn_keeps_its_side(
         "curved_left": int(shape == "curved_left"),
         "curved_right": int(shape == "curved_right"),
     }
+
+
+class TestJunctionForms:
+    """#3508: a junction by its form, and by which approaches have a way in."""
+
+    CROSSROAD = [0.0, 90.0, 180.0, 270.0]
+    T_JUNCTION = [0.0, 90.0, 180.0]
+    #: A fork: both branches run on 25 deg off straight from the stem.
+    FORK = [180.0, 25.0, -25.0]
+    #: Three arms 120 deg apart.
+    Y_JUNCTION = [180.0, 60.0, -60.0]
+
+    @staticmethod
+    def _ways(
+        arms: list[float], one_way_out: tuple[int, ...] = (), **junction: Any
+    ) -> set[int]:
+        lanelet_map = rm.junction(arms, one_way_out)
+        matches = _find(
+            (lanelet_map, rm.routing_graph(lanelet_map)),
+            segments=[_junction(**junction)],
+        )
+        return {m.segments[0].lanelet_ids[0] for m in matches}
+
+    @pytest.mark.parametrize(
+        ("arms", "form"),
+        [
+            (CROSSROAD, "crossroad"),
+            (T_JUNCTION, "t_junction"),
+            (FORK, "y_junction"),
+            (Y_JUNCTION, "y_junction"),
+        ],
+    )
+    def test_every_way_through_a_junction_has_its_form(
+        self, arms: list[float], form: str
+    ) -> None:
+        every = self._ways(arms)
+        assert every and self._ways(arms, form=form) == every
+        for other in ("crossroad", "t_junction", "y_junction"):
+            if other != form:
+                assert self._ways(arms, form=other) == set()
+
+    def test_a_one_way_arm_is_still_an_arm(self) -> None:
+        # Arm 2 only leaves the junction: the ego from arm 0 has no way in
+        # from the opposite approach, nor anything crossing from it, yet the
+        # junction is a crossroad, not a T.
+        ways: dict[str, Any] = {"one_way_out": (2,), "turn": "right"}
+        assert self._ways(self.CROSSROAD, **ways, approach_from_opposite="no") == {
+            rm.arm_path(0, 1)
+        }
+        assert self._ways(self.CROSSROAD, **ways, crossing_from_opposite="no") >= {
+            rm.arm_path(0, 1)
+        }
+        assert self._ways(self.CROSSROAD, **ways, form="t_junction") == set()
+
+    def test_a_right_turn_from_the_stem_of_a_t(self) -> None:
+        # Arm 1 (north) is the stem; turning right from it heads west.
+        assert self._ways(
+            self.T_JUNCTION,
+            turn="right",
+            form="t_junction",
+            approach_from_opposite="no",
+        ) == {rm.arm_path(1, 2)}
+
+    def test_straight_along_the_bar_of_a_t(self) -> None:
+        # From the east (arm 0) the stem is on the ego's right; from the west
+        # (arm 2) on its left.
+        straight: dict[str, Any] = {"turn": "straight", "form": "t_junction"}
+        assert self._ways(self.T_JUNCTION, **straight) == {
+            rm.arm_path(0, 2),
+            rm.arm_path(2, 0),
+        }
+        assert self._ways(self.T_JUNCTION, **straight, approach_from_left="yes") == {
+            rm.arm_path(2, 0)
+        }
+        assert self._ways(self.T_JUNCTION, **straight, approach_from_right="yes") == {
+            rm.arm_path(0, 2)
+        }
+
+    def test_approaches_of_a_crossroad_all_have_a_way_in(self) -> None:
+        every = self._ways(self.CROSSROAD)
+        for side in ("left", "right", "opposite"):
+            for want, found in (("yes", every), ("no", set())):
+                wanted: dict[str, Any] = {f"approach_from_{side}": want}
+                assert self._ways(self.CROSSROAD, **wanted) == found
+
+    def test_form_and_approaches_are_read(self) -> None:
+        spec = parse_route_search(
+            {
+                "segments": [
+                    _junction(
+                        form="t_junction",
+                        approach_from_left=True,
+                        approach_from_opposite="no",
+                    )
+                ]
+            }
+        )
+        junction = spec.segments[0]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.form == "t_junction"
+        assert (
+            junction.approach_from_left,
+            junction.approach_from_right,
+            junction.approach_from_opposite,
+        ) == ("yes", "any", "no")
+        assert parse_route_search({"segments": [_junction()]}).segments[0] == (
+            JunctionSegmentSpec()
+        )
+
+    @pytest.mark.parametrize("value", ["roundabout", "T", False, ""])
+    def test_an_unknown_form_is_refused_showing_it(self, value: Any) -> None:
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_junction(form=value)]})
+        assert str(error.value).startswith("segments[0].form must be one of [")
+        assert str(error.value).endswith(f"], got {value!r}")
