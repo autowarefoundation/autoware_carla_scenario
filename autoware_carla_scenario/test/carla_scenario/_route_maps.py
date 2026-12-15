@@ -34,6 +34,8 @@ import lanelet2.routing
 import lanelet2.traffic_rules
 from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
 
+from autoware_carla_scenario.kinematics.angle import normalize_angle_rad
+
 W_IN1, W_IN2 = 101, 102
 W_OUT_LANE1, W_OUT_LANE2 = 111, 112
 W_BACK2, W_BACK1 = 121, 122  # westbound: W_BACK2 first (x -10..-60)
@@ -340,40 +342,28 @@ def junction(arms_deg: list[float], one_way_out: tuple[int, ...] = ()) -> Any:
     within 20 deg of no turn, else ``left`` or ``right``.
     """
     b = _Builder()
-    radius, length = 12.0, 60.0
+    near, far = 12.0, 72.0
     ends: dict[int, tuple[tuple[float, float], float]] = {}
     starts: dict[int, tuple[tuple[float, float], float]] = {}
     for i, deg in enumerate(arms_deg):
         out = math.radians(deg)
-        ux, uy = math.cos(out), math.sin(out)
-        # Right-hand traffic: the lane out of the junction is right of the
-        # arm's axis (pointing out), the lane in left of it.
-        rx, ry = uy * _HALF, -ux * _HALF
-        near_out, far_out = (
-            (ux * radius + rx, uy * radius + ry),
-            (
-                ux * (radius + length) + rx,
-                uy * (radius + length) + ry,
-            ),
+        axis = _line(
+            (near * math.cos(out), near * math.sin(out)),
+            (far * math.cos(out), far * math.sin(out)),
         )
-        b.lanelet(arm_out(i), _line(near_out, far_out))
-        starts[i] = (near_out, out)
-        if i in one_way_out:
-            continue
-        near_in, far_in = (
-            (ux * radius - rx, uy * radius - ry),
-            (
-                ux * (radius + length) - rx,
-                uy * (radius + length) - ry,
-            ),
-        )
-        b.lanelet(arm_in(i), _line(far_in, near_in))
-        ends[i] = (near_in, out + math.pi)
+        # Right-hand traffic: each lane on its own right of the arm's axis.
+        lane_out = _offset(axis, -_HALF)
+        b.lanelet(arm_out(i), lane_out)
+        starts[i] = (lane_out[0], out)
+        if i not in one_way_out:
+            lane_in = _offset(axis[::-1], -_HALF)
+            b.lanelet(arm_in(i), lane_in)
+            ends[i] = (lane_in[-1], out + math.pi)
     for src, (a, ha) in ends.items():
         for dst, (z, hz) in starts.items():
             if dst == src:
                 continue
-            turn = math.degrees((hz - ha + math.pi) % (2 * math.pi) - math.pi)
+            turn = math.degrees(normalize_angle_rad(hz - ha))
             direction = (
                 "straight" if abs(turn) < 20.0 else ("left" if turn > 0 else "right")
             )

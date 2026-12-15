@@ -352,6 +352,13 @@ class JunctionSegmentSpec:
 
     def approach(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for a way in from *approach*."""
+        # As crossing(): any other approach reaches getattr(), and raises.
+        if approach == "left":
+            return str(self.approach_from_left)
+        if approach == "right":
+            return str(self.approach_from_right)
+        if approach == "opposite":
+            return str(self.approach_from_opposite)
         return str(getattr(self, f"approach_from_{approach}"))
 
 

@@ -39,6 +39,7 @@ The definitions are the ones ``docs/logical_scenarios.md`` states:
 
 from __future__ import annotations
 
+import cmath
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Sequence
@@ -407,6 +408,7 @@ class MapFeatures:
         ]
     ]
     _conflicting: dict[int, list[ConstLanelet]]
+    _junction_paths: dict[tuple[int, ...], dict[int, list[ConstLanelet]]]
     _stops: dict[int, list[tuple[float, int]]]
     _merges: dict[tuple[int, str], bool]
     _routable: set[int]
@@ -422,6 +424,7 @@ class MapFeatures:
         self._opposite = {}
         self._crosswalks = None
         self._conflicting = {}
+        self._junction_paths = {}
         self._stops = {}
         self._merges = {}
         self._routable = set()
@@ -1170,14 +1173,12 @@ class MapFeatures:
         own = {int(ll.id) for ll in way}
         entry_heading = _start_heading(way[0])
         direct = {int(o.id) for ll in way for o in self.conflicting(ll)}
-        members = self._junction_lanelets(way)
         # A member part-way along another path through the junction is
         # placed by where that path enters (its first junction lanelet), and
         # classified by the whole path: the part of a turn split in two
         # lanelets before the turning one is not a path of its own (#2724).
         paths: dict[tuple[int, str], JunctionMember] = {}
-        for oid in sorted(members):
-            path = self._path_through(members[oid])
+        for path in self._member_paths(way).values():
             first = path[0]
             if int(first.id) in own:
                 continue  # a branch off the ego's own way
@@ -1193,13 +1194,16 @@ class MapFeatures:
             )
         return [paths[key] for key in sorted(paths)]
 
-    def _junction_lanelets(
+    def _member_paths(
         self, way: Sequence[ConstLanelet]
-    ) -> dict[int, ConstLanelet]:
-        """The junction lanelets, by id, reachable from *way* through the
-        ``conflicting`` relation (transitively), starting within
+    ) -> dict[int, list[ConstLanelet]]:
+        """The path through the junction (:meth:`_path_through`) of each
+        junction lanelet, by id in order, reachable from *way* through the
+        ``conflicting`` relation (transitively) and starting within
         :data:`JUNCTION_RADIUS_M` of the centroid of *way*; not *way*'s own."""
-        own = {int(ll.id) for ll in way}
+        own = tuple(int(ll.id) for ll in way)
+        if own in self._junction_paths:
+            return self._junction_paths[own]
         centre_points = [p for ll in way for p in _centreline(ll)]
         cx = sum(p[0] for p in centre_points) / len(centre_points)
         cy = sum(p[1] for p in centre_points) / len(centre_points)
@@ -1216,43 +1220,45 @@ class MapFeatures:
                     continue
                 members[oid] = other
                 frontier.append(other)
-        return members
+        paths = {oid: self._path_through(members[oid]) for oid in sorted(members)}
+        self._junction_paths[own] = paths
+        return paths
 
     def junction_arms(self, way: Sequence[ConstLanelet]) -> list[float]:
         """The directions (rad) of the roads meeting the junction *way* (the
         ego's) drives through, pointing out of it.
 
-        Each path through it -- the ego's, and the path of each of its
-        members (:meth:`junction_members`) -- enters from one road, opposite
+        Each path through it -- the ego's, and that of each lanelet of the
+        junction (:meth:`junction_members`) -- enters from one road, opposite
         its heading where it starts, and leaves onto another, along its
         heading where it ends.  A direction within
         :data:`JUNCTION_ARM_MERGE_DEG` of an arm's (the mean of those in it
         so far; in order of angle) is in that arm, so a road only leaving the
         junction (one way) is an arm too.
         """
-        paths = [list(way)]
-        paths.extend(
-            self._path_through(ll) for ll in self._junction_lanelets(way).values()
-        )
+        paths = {tuple(int(ll.id) for ll in way): list(way)}
+        for path in self._member_paths(way).values():
+            paths[tuple(int(ll.id) for ll in path)] = path
         directions = sorted(
             normalize_angle_rad(d)
-            for path in paths
+            for path in paths.values()
             for d in (_start_heading(path[0]) + math.pi, _end_heading(path[-1]))
         )
         # Each arm as the sum of its directions' unit vectors: its mean.
-        sums: list[list[float]] = []
+        arms: list[complex] = []
         for d in directions:
-            for arm in sums:
-                mean = math.atan2(arm[1], arm[0])
-                if abs(math.degrees(normalize_angle_rad(d - mean))) <= (
-                    JUNCTION_ARM_MERGE_DEG
-                ):
-                    arm[0] += math.cos(d)
-                    arm[1] += math.sin(d)
-                    break
+            unit = cmath.rect(1.0, d)
+            near = (
+                i
+                for i, arm in enumerate(arms)
+                if abs(math.degrees(cmath.phase(unit / arm))) <= JUNCTION_ARM_MERGE_DEG
+            )
+            i = next(near, None)
+            if i is None:
+                arms.append(unit)
             else:
-                sums.append([math.cos(d), math.sin(d)])
-        return [math.atan2(y, x) for x, y in sums]
+                arms[i] += unit
+        return [cmath.phase(arm) for arm in arms]
 
     def _path_into(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
         """*lanelet* and the junction lanelets before it, from where they

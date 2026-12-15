@@ -396,19 +396,16 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        crossing = {a: seg.crossing(a) for a in APPROACHES}
-        approach = {a: seg.approach(a) for a in APPROACHES}
-        if (
-            any(v != "any" for v in (*crossing.values(), *approach.values()))
-            or seg.paths
+        if seg.paths or any(
+            seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
         ):
             members = f.junction_members(way)
+            ways_in = {m.approach for m in members}
+            crossing = {m.approach for m in members if m.conflicts}
             for side in APPROACHES:
-                present = any(m.conflicts and m.approach == side for m in members)
-                if not tristate_holds(crossing[side], present):
+                if not tristate_holds(seg.crossing(side), side in crossing):
                     return False
-                way_in = any(m.approach == side for m in members)
-                if not tristate_holds(approach[side], way_in):
+                if not tristate_holds(seg.approach(side), side in ways_in):
                     return False
             for path in seg.paths:
                 options = [
