@@ -226,6 +226,26 @@ class TestTheDocument:
         assert isinstance(lane, LaneSegment) and lane.opposite_lane == "yes"
         assert isinstance(junction, JunctionSegment)
 
+    def test_a_junctions_form_and_ways_in_reach_the_search(self) -> None:
+        raw = _raw()
+        raw["route"]["segments"][1].update(
+            form="t_junction", approach_from_opposite=False
+        )
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        junction = parse_route_search(document.route.to_sweep_dict()).segments[1]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert (junction.form, junction.approach_from_opposite) == (
+            "t_junction",
+            "no",
+        )
+        summary = document.route.segments[1].summary()
+        assert "form t_junction" in summary
+        assert "way in from opposite: no" in summary
+        raw["route"]["segments"][1]["form"] = "roundabout"
+        with pytest.raises(ValueError, match="roundabout"):
+            ScenarioDocument.model_validate(raw)
+
     def test_a_junctions_paths_reach_the_search(self) -> None:
         raw = _raw()
         raw["route"]["segments"][1]["paths"] = [

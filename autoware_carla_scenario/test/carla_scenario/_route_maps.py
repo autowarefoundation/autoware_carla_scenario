@@ -314,6 +314,78 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
     return b.map
 
 
+def arm_in(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* into the junction."""
+    return 800 + 10 * index
+
+
+def arm_out(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* out of the junction."""
+    return 801 + 10 * index
+
+
+def arm_path(src: int, dst: int) -> int:
+    """:func:`junction`'s junction lanelet from arm *src* into arm *dst*."""
+    return 1000 + 10 * src + dst
+
+
+def junction(arms_deg: list[float], one_way_out: tuple[int, ...] = ()) -> Any:
+    """A junction at the origin of the roads pointing *arms_deg* (deg,
+    anticlockwise from east, out of it), right-hand traffic.
+
+    Each arm is a 60 m road starting 12 m from the origin, one lane each way:
+    ``arm_in(i)`` into the junction and ``arm_out(i)`` out of it -- only the
+    latter for an arm in *one_way_out*.  A junction lanelet ``arm_path(i, j)``
+    joins each lane in to every other arm's lane out, tagged ``straight``
+    within 20 deg of no turn, else ``left`` or ``right``.
+    """
+    b = _Builder()
+    radius, length = 12.0, 60.0
+    ends: dict[int, tuple[tuple[float, float], float]] = {}
+    starts: dict[int, tuple[tuple[float, float], float]] = {}
+    for i, deg in enumerate(arms_deg):
+        out = math.radians(deg)
+        ux, uy = math.cos(out), math.sin(out)
+        # Right-hand traffic: the lane out of the junction is right of the
+        # arm's axis (pointing out), the lane in left of it.
+        rx, ry = uy * _HALF, -ux * _HALF
+        near_out, far_out = (
+            (ux * radius + rx, uy * radius + ry),
+            (
+                ux * (radius + length) + rx,
+                uy * (radius + length) + ry,
+            ),
+        )
+        b.lanelet(arm_out(i), _line(near_out, far_out))
+        starts[i] = (near_out, out)
+        if i in one_way_out:
+            continue
+        near_in, far_in = (
+            (ux * radius - rx, uy * radius - ry),
+            (
+                ux * (radius + length) - rx,
+                uy * (radius + length) - ry,
+            ),
+        )
+        b.lanelet(arm_in(i), _line(far_in, near_in))
+        ends[i] = (near_in, out + math.pi)
+    for src, (a, ha) in ends.items():
+        for dst, (z, hz) in starts.items():
+            if dst == src:
+                continue
+            turn = math.degrees((hz - ha + math.pi) % (2 * math.pi) - math.pi)
+            direction = (
+                "straight" if abs(turn) < 20.0 else ("left" if turn > 0 else "right")
+            )
+            b.lanelet(
+                arm_path(src, dst),
+                _bezier(a, ha, z, hz),
+                {"turn_direction": direction},
+                ends=(ha, hz),
+            )
+    return b.map
+
+
 #: The two lanelets of :func:`stacked`: the street, and the deck over it.
 STREET, DECK = 701, 702
 #: The crosswalks of :func:`stacked` (``crosswalks=True``): across the street,

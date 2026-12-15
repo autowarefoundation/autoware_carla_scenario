@@ -50,11 +50,13 @@ from ..trajectory.relative_lane import (
 from .geometry import (
     MapFeatures,
     _joined_centreline,
+    junction_form,
     junction_turn,
     paths_from_left,
     polylines_cross,
 )
 from .model import (
+    APPROACHES,
     MAX_EXPANSIONS,
     MAX_JUNCTION_LANELETS,
     MAX_LANELETS_PER_SEGMENT,
@@ -392,12 +394,21 @@ class _Search:
             )
             if not tristate_holds(seg.traffic_light, lit):
                 return False
-        wanted = {a: seg.crossing(a) for a in ("left", "right", "opposite")}
-        if any(v != "any" for v in wanted.values()) or seg.paths:
+        if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
+            return False
+        crossing = {a: seg.crossing(a) for a in APPROACHES}
+        approach = {a: seg.approach(a) for a in APPROACHES}
+        if (
+            any(v != "any" for v in (*crossing.values(), *approach.values()))
+            or seg.paths
+        ):
             members = f.junction_members(way)
-            for approach, want in wanted.items():
-                present = any(m.conflicts and m.approach == approach for m in members)
-                if not tristate_holds(want, present):
+            for side in APPROACHES:
+                present = any(m.conflicts and m.approach == side for m in members)
+                if not tristate_holds(crossing[side], present):
+                    return False
+                way_in = any(m.approach == side for m in members)
+                if not tristate_holds(approach[side], way_in):
                     return False
             for path in seg.paths:
                 options = [
