@@ -178,10 +178,12 @@ def _demo(args: argparse.Namespace) -> int:
 def _explain(args: argparse.Namespace) -> int:
     """Print the specification: what this policy is promising to do."""
     from stl_driver.config import STLDriverConfig
-    from stl_driver.rules import build_rules
+    from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 
     config = STLDriverConfig()
     rules = build_rules(config)
+    signalling_rules = build_signalling_rules(config)
+    passing_rules = build_passing_rules(config)
 
     print(
         f"stl-driver {__version__} -- {len(rules)} rules over a "
@@ -190,6 +192,26 @@ def _explain(args: argparse.Namespace) -> int:
     for rule in rules:
         kind = "hard" if rule.hard else "soft"
         print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
+        print(f"      {rule.description}")
+        print(f"      {rule.formula}")
+        print()
+    signalling = config.signalling
+    print(
+        f"turn indicators -- {len(signalling_rules)} rules over the next "
+        f"{signalling.lookahead_m:g} m of route at {signalling.sample_m:g} m\n"
+    )
+    for rule in signalling_rules:
+        print(f"  {rule.name}")
+        print(f"      {rule.description}")
+        print(f"      {rule.formula}")
+        print()
+    passing = config.passing
+    print(
+        f"passing a stopped vehicle -- {len(passing_rules)} rules over the last "
+        f"{passing.wait_s:g} s at {passing.sample_s:g} s\n"
+    )
+    for rule in passing_rules:
+        print(f"  {rule.name}")
         print(f"      {rule.description}")
         print(f"      {rule.formula}")
         print()

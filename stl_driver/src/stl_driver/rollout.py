@@ -135,6 +135,10 @@ class RolloutInputs:
     speed_limit_mps: torch.Tensor
     #: Distance `makes_progress` asks the plan to cover.
     progress_target_m: torch.Tensor
+    #: ``(A,)`` 1 for a disc of the stopped vehicle the policy is going round,
+    #: 0 otherwise: it counts for `collision_free` but not as an obstruction
+    #: (`Col.OBSTRUCTION`). ``None`` for none.
+    actor_excused: torch.Tensor | None = None
 
     @property
     def n_actor_discs(self) -> int:
@@ -451,7 +455,7 @@ def rollout(
     denominator = (1.0 - curvature * state["offset"]).clamp_min(0.1)
     lateral_accel = speed**2 * (curvature / denominator + state["offset_ss"])
 
-    clearance = _clearance(positions, tangent, inputs, config)
+    clearance, obstruction = _clearance(positions, tangent, inputs, config)
     headway = _headway_slack(station, speed, inputs, config)
 
     stop_slack = _stop_slack(station, speed, inputs, config)
@@ -542,6 +546,7 @@ def rollout(
         Col.ROUTE_SLACK: route_slack,
         Col.PROGRESS_SLACK: progress_slack,
         Col.SPEED_HEADROOM: speed_headroom,
+        Col.OBSTRUCTION: obstruction,
     }
     if len(by_column) != N_COLUMNS:
         raise AssertionError(f"expected {N_COLUMNS} columns, built {len(by_column)}")
@@ -553,8 +558,9 @@ def _clearance(
     tangent: torch.Tensor,
     inputs: RolloutInputs,
     config: STLDriverConfig,
-) -> torch.Tensor:
-    """Distance from the ego footprint to the nearest predicted actor.
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Distance from the ego footprint to the nearest predicted actor, and to
+    the nearest that can obstruct us (`RolloutInputs.actor_excused`).
 
     The ego is a row of discs (`STLDriverConfig.ego_footprint`, five with
     the default body and inflation tolerance) placed along the heading from
@@ -588,7 +594,10 @@ def _clearance(
         # Exactly `cap`, the value `saturate` levels off at -- and in float32
         # reaches for an actor a long way off (`signals.saturate`), so this is
         # not a sentinel to tell "no actor" apart by; nothing needs it to be.
-        return torch.full(positions.shape[:-1], cap, dtype=positions.dtype, device=positions.device)
+        clear = torch.full(
+            positions.shape[:-1], cap, dtype=positions.dtype, device=positions.device
+        )
+        return clear, clear
 
     offsets = inputs.ego_disc_offsets.to(device=positions.device, dtype=positions.dtype)
     # (T, E, 2): one ego disc centre per offset, laid out along the heading.
@@ -604,7 +613,13 @@ def _clearance(
     gap = gap - limits.collision_margin_m
 
     flattened = gap.reshape(*gap.shape[:-2], -1)
-    return saturate(flattened.min(dim=-1).values, cap)
+    clearance = saturate(flattened.min(dim=-1).values, cap)
+    if inputs.actor_excused is None:
+        return clearance, clearance
+    excused = inputs.actor_excused.to(device=gap.device) > 0.5
+    obstructing = torch.where(excused, torch.full_like(gap, cap), gap)
+    obstruction = saturate(obstructing.reshape(*gap.shape[:-2], -1).min(dim=-1).values, cap)
+    return clearance, obstruction
 
 
 def _stop_slack(
