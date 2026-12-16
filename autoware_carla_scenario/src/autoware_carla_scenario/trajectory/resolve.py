@@ -344,11 +344,12 @@ def resolve_along_lane(
     the lane it is placed on.
 
     A :class:`~.model.RelativeLanePose`, :class:`~.model.RouteLanePose`,
-    :class:`~.model.RouteOppositePose` or :class:`~.model.RouteRoadsidePose`
-    with ``yaw`` ``None`` resolves to no yaw (a trajectory takes its
-    direction from the path); here it is resolved as the same pose with
-    ``yaw=0.0`` -- along its target lane, or the route for a roadside pose --
-    at the same place.  What a place written against an entity faces: no lane
+    :class:`~.model.RouteOppositePose`, :class:`~.model.RouteRoadsidePose` or
+    :class:`~.model.RouteCrosswalkPose` with ``yaw`` ``None`` resolves to no
+    yaw (a trajectory takes its direction from the path); here it is resolved
+    as the same pose with ``yaw=0.0`` -- along its target lane, the route for
+    a roadside pose, or across the crosswalk for a crosswalk pose -- at the
+    same place.  What a place written against an entity faces: no lane
     is looked up for it afterwards
     (:func:`~autoware_carla_scenario.route.active.lane_place` places neither
     a relative pose nor one counted from the ego).  Any other position is
@@ -403,6 +404,19 @@ def resolve_along_lane(
                     kerb_distance=roadside.kerb_distance,
                     yaw=0.0,
                     anchor=roadside.anchor,
+                ),
+                reference,
+            )
+    if isinstance(position, RouteCrosswalkPose):
+        crosswalk: RouteCrosswalkPose = position
+        if crosswalk.yaw is None:
+            return resolve_position(
+                RouteCrosswalkPose(
+                    junction=crosswalk.junction,
+                    leg=crosswalk.leg,
+                    side=crosswalk.side,
+                    along=crosswalk.along,
+                    yaw=0.0,
                 ),
                 reference,
             )
