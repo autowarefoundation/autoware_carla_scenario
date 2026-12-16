@@ -1302,11 +1302,11 @@ def test_the_route_is_the_lanelets_the_ego_drove_along(route_log: Path) -> None:
         _numeric(scene.routes.indices), [0] * len(_numeric(scene.timestamps_ns))
     )
     assert [list(seg.lane_ids) for seg in route.segments] == [[4], [98], [102]]
-    assert not any(seg.HasField("preferred_lane_id") for seg in route.segments)
+    assert [seg.preferred_lane_id for seg in route.segments] == [4, 98, 102]
     assert not route.HasField("timestamp_ns")
 
 
-def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
+def test_routes_change_on_the_recorded_frame_without_future_leakage(
     tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
 ) -> None:
     lanelet_map, (ox, oy) = fixture_map
@@ -1338,26 +1338,19 @@ def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
         map_record=record,
     )
 
-    def lanes(current_index: int) -> list[list[int]]:
-        scene = trajectory_log_to_t4_scene(log, current_index=current_index).scene
-        return [list(seg.lane_ids) for seg in scene.routes.rows[0].segments]
-
-    # What the policy was shown, not the lanes the ego drove (4, 98, 102):
-    # before the first route the first, then the one held at the anchor.
-    assert lanes(0) == [[4], [5]]
-    assert lanes(5) == [[4], [5]]
-    assert lanes(10) == [[4], [98], [102]]
-
-
-def test_a_route_with_no_lanelets_leaves_the_driven_one() -> None:
-    from autoware_carla_scenario.t4_scene.convert import _Log
-
-    log = _Log()
-    assert log.route_at(100) is None
-    log.feed({"type": "route", "frame": 100, "lanelet_ids": [1, 2]})
-    log.feed({"type": "route", "frame": 110, "lanelet_ids": []})
-    assert log.route_at(99) == [1, 2] and log.route_at(105) == [1, 2]
-    assert log.route_at(110) is None
+    scene = trajectory_log_to_t4_scene(log, current_index=5).scene
+    indices = _numeric(scene.routes.indices)
+    assert indices[0] == -1
+    assert indices[1] == indices[9] == 0
+    assert indices[10] == 1
+    assert [
+        [s.preferred_lane_id for s in row.segments] for row in scene.routes.rows
+    ] == [[4, 5], [4, 98, 102]]
+    assert [s.timestamp_ns for s in scene.routes.rows] == [100_000_000, 1_000_000_000]
+    with log.open("a") as stream:
+        stream.write(json.dumps(route(122, [])) + "\n")
+    cleared = trajectory_log_to_t4_scene(log).scene
+    assert _numeric(cleared.routes.indices)[-1] == -1
 
 
 def test_the_route_can_be_left_out(route_log: Path, tmp_path: Path) -> None:
@@ -2240,3 +2233,86 @@ def test_export_uses_the_recorded_world_tick(tmp_path: Path) -> None:
     scene = pb.T4Scene.FromString(scene_path.read_bytes())
     assert list(_numeric(scene.frame_indices)) == [100, 103, 106]
     assert list(_numeric(scene.timestamps_ns)) == [0, 30_000_000, 60_000_000]
+
+
+def test_export_joins_original_decisions_to_the_recording(tmp_path: Path) -> None:
+    from base64 import b64encode
+
+    from t4scene import ControlOutputs, PlanningOutput, PlanningOutputs
+    from t4scene.protobuf import control_outputs_pb2, planning_output_pb2
+
+    plan = PlanningOutput(
+        400_000_000,
+        100_000_000,
+        np.ones((2, 3, 3)),
+        longitudinal_velocity_mps=np.full((2, 3), 8.0),
+        acceleration_mps2=np.zeros((2, 3)),
+        front_wheel_angle_rad=np.full((2, 3), 0.13),
+    ).to_proto()
+    records = [
+        EGO,
+        _tick(100, _state(1, 0, 0, 0)),
+        {
+            "type": "driver_scene",
+            "frame": 100,
+            "timestamp_ns": 400_000_000,
+            "scene_id": "run-7",
+            "lanelet_ids": [],
+            "goal": np.eye(4).tolist(),
+            "steering": 0.17,
+            "acceleration": [1.0, 2.0, 0.0],
+            "planning_output": b64encode(plan.SerializeToString()).decode(),
+        },
+        {
+            "type": "control",
+            "frame": 100,
+            "timestamp_ns": 390_000_000,
+            "steering_tire_angle_rad": 0.2,
+            "velocity_mps": 8.0,
+        },
+        _tick(102, _state(1, 1, 0, 0)),
+    ]
+    log = _write_log(tmp_path / "Test.trajectory.jsonl", *records)
+    path, _ = write_t4_scene(log)
+    scene = pb.T4Scene.FromString(path.read_bytes())
+    assert path.name == "Test.t4scene.pb"
+    assert scene.scene_metadata.scene_id == "run-7"
+    np.testing.assert_array_equal(
+        _numeric(scene.timestamps_ns), [400_000_000, 500_000_000]
+    )
+    np.testing.assert_allclose(_numeric(scene.goal_poses_3d)[1], np.eye(4))
+    assert _numeric(scene.ego.tire_steering_angles)[0] == 0.17
+    assert np.ma.getmaskarray(_numeric(scene.ego.tire_steering_angles))[1]
+    np.testing.assert_allclose(_numeric(scene.ego.accelerations_3d)[0], [1, 2, 0])
+    p = tmp_path / "Test.t4scene.planning.pb"
+    c = tmp_path / "Test.t4scene.control.pb"
+    plans = planning_output_pb2.PlanningOutputs.FromString(p.read_bytes())
+    controls = control_outputs_pb2.ControlOutputs.FromString(c.read_bytes())
+    assert (
+        PlanningOutputs.from_proto(plans).meta.scene_id == scene.scene_metadata.scene_id
+    )
+    assert (
+        ControlOutputs.from_proto(controls).meta.scene_id
+        == scene.scene_metadata.scene_id
+    )
+    assert plans.outputs[0] == plan
+    assert controls.outputs[0].timestamp_ns == 390_000_000
+    write_t4_scene(_write_log(log, *records[:3]))
+    assert p.exists() and not c.exists()
+    write_t4_scene(_write_log(log, *records[:2]))
+    assert not p.exists() and not c.exists()
+
+
+@pytest.mark.parametrize("changed", [{"scene_id": "other"}, {"timestamp_ns": 42}])
+def test_export_rejects_mixed_sessions_or_clocks(tmp_path: Path, changed: dict) -> None:
+    sample = {"type": "driver_scene", "scene_id": "run", "lanelet_ids": []}
+    log = _write_log(
+        tmp_path / "Test.trajectory.jsonl",
+        EGO,
+        _tick(100, _state(1, 0, 0, 0)),
+        {**sample, "frame": 100, "timestamp_ns": 0},
+        _tick(102, _state(1, 1, 0, 0)),
+        {**sample, "frame": 102, "timestamp_ns": 100_000_000, **changed},
+    )
+    with pytest.raises(ValueError, match="identity or clock changed"):
+        write_t4_scene(log, with_map=False)

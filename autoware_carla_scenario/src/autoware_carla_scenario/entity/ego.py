@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
     from t4scene import ControlOutput
+    from ..t4_scene.decisions import DriverSample
 
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
@@ -287,6 +288,10 @@ class EgoVehicle(BackendDriven):
         docs/trajectory_log.md).  Nothing here; an entity that drives along a
         route of its own says which.
         """
+        return None
+
+    def driver_sample(self) -> Optional[DriverSample]:
+        """Latest input and plan when the policy uses live T4Scenes."""
         return None
 
     def debug_control_output(self) -> Optional[ControlOutput]:

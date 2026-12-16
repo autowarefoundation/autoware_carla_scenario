@@ -391,6 +391,7 @@ def test_the_current_sweep_route_and_goal_ride_along() -> None:
     assert [
         [list(seg.lane_ids) for seg in route.segments] for route in scene.routes.rows
     ] == [[[11], [12]]]
+    assert [s.preferred_lane_id for s in scene.routes.rows[0].segments] == [11, 12]
     np.testing.assert_array_equal(_numeric(scene.routes.indices), [0] * rows)
     # The goal (10, 20) at a yaw of pi/2, as a goal-to-scene transform.
     np.testing.assert_allclose(

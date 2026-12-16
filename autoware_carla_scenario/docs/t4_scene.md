@@ -147,24 +147,21 @@ always has the map it names beside it.
 
 | T4Scene | From the log |
 |---|---|
-| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
+| `scene_metadata` | `scene_id`: the live session ID when recorded, otherwise the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
 | `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row |
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
 | `ego` | The actor whose role is `ego` or `hero`, its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
 | `annotations` | Every other vehicle and walker within `--max-distance` (default 100 m) of the ego, as a box (the `boxes` group): its box's centre, size `(width, length, height)`, heading and quaternion, velocity, `labels` (`vehicle` 1, `bicycle` 6 for CARLA's bicycle blueprints, `pedestrian` 7) and `track_ids` (the CARLA actor id) |
 | `traffic_lights` | One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source |
 | `map` | The `MapResource`'s SHA-256, `scope` full, with elevation, `map_id` `lanelet2-sha256:{the .osm file's SHA-256}` |
-| `routes` | With the map, the route the ego was driving to its goal at the decision anchor, as the log recorded it (a `route` record: the lanelets a driver policy's road ahead ran along, [Trajectory Log](trajectory_log.md)); in a log with none, the lanelets the ego drove along, in order. One route (no `preferred_lane_ids`, no `timestamp_ns`) that every row's `indices` entry points at: its `base_link` on the rows it is on, a point a metre, walked along the map's lane graph as a live scene's road ahead is (`RouteGraph.match`: straight on, through a junction's branch, across a lane change). None when the ego hardly moved or drove on no lanelet, or with `--no-route` |
+| `routes` | With a map, use the latest live route at or before each row, including route changes and explicit clears. Each segment names its sole lane as preferred. Older logs use `route` events, falling back to the path driven only for logs without route information. Omitted with `--no-route`. |
 
 What the log does not hold is left out, never made up:
 
 - **A row the log has no tick for** -- a tick without road users is not
   logged -- has its ego, objects and lights unavailable; rows are never
   interpolated.
-- **The ego** has no accelerations or steering, and its
-  `shape` no `wheel_base`; nor angular velocity in a log without the ticks'
-  `angular_velocity` (one written before it was recorded); nor turn indicators in a log without
-  `turn_indicators` records (one written before they were recorded).
+- **The ego** has steering, acceleration, wheel base and goal only where supplied by the live driver observations. It has no angular velocity without `angular_velocity` and no turn indicators without `turn_indicators` records.
 - **Other road users' turn indicators** are in the log but not in the scene:
   the contract has them for the ego only.
 - **A vehicle's class** is `vehicle`: the log has its blueprint, not the
@@ -172,10 +169,6 @@ What the log does not hold is left out, never made up:
   exception: their blueprints are known (`constants.CARLA_BICYCLE_BLUEPRINTS`,
   as WOSAC tells a cyclist), so they are `bicycle` (6).
 - **A light's bulbs** beyond its one round lamp: CARLA's light has one state.
-- **The route the ego was given** -- the scenario's waypoints, or the one
-  Autoware planned -- is not in the log: the scene's route is the one it
-  drove, without the lanelets beside it that a planned route also holds.
-- **No goal.**
 - **An entity spawned hidden** is on the scene from its `spawn` record to its
   `despawn` record, both ticks included where they show it (a pre-tick spawn
   moved it before its tick, a post-tick despawn destroyed it after), not
@@ -290,4 +283,17 @@ encodes numeric arrays for live observations and log exports and decodes the
 individual `PlanningOutput` and `ControlOutput` messages received over
 `CarlaVehicleService.drive_carla`. The SDK checks field presence, shapes, masks
 and finite targets. ACS checks the Scene timestamp and applies the simulator's
-time units and steering convention. The export remains a Scene and its map.
+time units and steering convention.
+### Driver decisions
+
+With `t4scene.enabled=true`, a live T4Scene driver records each new decision
+once. The exporter writes `{stem}.t4scene.planning.pb` (PlanningOutputs) and,
+only for a driver returning control targets, `{stem}.t4scene.control.pb`
+(ControlOutputs). Each nonempty batch references the exported Scene through
+`meta.scene_id`. The control targets precede conversion to vehicle actuators.
+
+Join by simulation timestamp. The Scene grid can start after warm-up or be
+coarser than control. Keep original decision timestamps even between rows.
+The recording represents the executed episode and does not reproduce every
+overlapping sensor history passed to the driver. Old logs without driver
+observations cannot recover those decisions.

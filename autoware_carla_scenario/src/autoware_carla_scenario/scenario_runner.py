@@ -2441,6 +2441,8 @@ class ScenarioRunner:
                 trajectory.record_markers(_ego_markers(ego))
                 trajectory.record_control(_ego_control(ego))
                 trajectory.record_route(_ego_route(ego))
+                if self.t4scene is not None:
+                    trajectory.record_driver_scene(ego)
                 # What the run covers: the attributes of the run's ODD, sampled
                 # on every tick and judged against its modules, then the
                 # scenario's own items, declared in setup() with register_cover().
@@ -2507,6 +2509,8 @@ class ScenarioRunner:
                     trajectory.record_markers(_ego_markers(ego))
                     trajectory.record_control(_ego_control(ego))
                     trajectory.record_route(_ego_route(ego))
+                    if self.t4scene is not None:
+                        trajectory.record_driver_scene(ego)
 
                     # Then the traffic, which reacts to where the ego now is.
                     # See TrafficBackend.tick for what a backend does with this.

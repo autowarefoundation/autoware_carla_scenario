@@ -127,7 +127,7 @@ dependencies = [
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
-    "carla-driver-interface>=2.7.0,<3",
+    "carla-driver-interface>=2.8.0,<3",
     "grpcio>=1.60",
     # Use the official Scene and decision codecs from tier4/T4Scene#61.
     "t4scene>=1.1.0,<2",

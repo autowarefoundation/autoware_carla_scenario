@@ -106,6 +106,7 @@ if TYPE_CHECKING:
     from ..sensor.carla_camera import CarlaCameraSensor
     from ..sensor.carla_lidar import CarlaLidarSensor
     from ..t4_scene.live import LiveT4Scene
+    from ..t4_scene.decisions import DriverSample
     from ..traffic.base import LaneChangeDirection
 
 
@@ -322,6 +323,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The run so far as T4Scenes (``driver.t4_scene``), while one runs.
         self._t4: Optional["LiveT4Scene"] = None
         self._scene_id: str = ""
+        self._driver_sample: Optional[DriverSample] = None
         #: The highest speed the scenario lets the policy drive, m/s
         #: (:meth:`set_desired_speed`); ``None`` until it sets one.
         self._velocity_limit_mps: Optional[float] = None
@@ -517,6 +519,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         session_uuid = str(uuid.uuid4())
         #: What the run's T4Scenes are named: the session's.
         self._scene_id = session_uuid
+        self._driver_sample = None
         try:
             self._client.start_session(
                 session_uuid,
@@ -1162,7 +1165,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._client.submit_egomotion_observation(self._pending_egomotion)
         self._pending_egomotion = []
 
-        renderer_data, scene_anchor_ns = self._renderer_data(observation, step)
+        renderer_data, scene_anchor_ns, scene = self._renderer_data(observation, step)
         outcome = self._client.drive(self._sim_time_us, step.query_us, renderer_data)
         plan = outcome.trajectory
         indicator = outcome.turn_indicator
@@ -1224,6 +1227,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     "received ControlOutput outside a scheduled control step"
                 )
             self._control_output = snapshot_control_output(target)
+        if scene is not None and scene_anchor_ns is not None:
+            from ..t4_scene.decisions import DriverSample  # noqa: PLC0415
+
+            self._driver_sample = DriverSample(scene, outcome.planning_output)
         if self._lateral is not None and len(plan):
             self._lateral.submit(
                 plan,
@@ -1302,7 +1309,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
     def _renderer_data(
         self, observation: EgoObservation, step: PolicyStep
-    ) -> Tuple[bytes, Optional[int]]:
+    ) -> Tuple[bytes, Optional[int], Optional[t4_scene_pb2.T4Scene]]:
         """Return the CARLA ground-truth payload and the sent Scene's anchor.
 
         Empty when ``send_renderer_data`` is off.  Note that a policy cannot tell
@@ -1311,7 +1318,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         reasons about them.
         """
         if self._renderer is None:
-            return b"", None
+            return b"", None, None
         sweeps = self._lidar_sweeps(observation.pose)
         scene = self._t4_scene(sweeps)
         anchor_ns = None
@@ -1332,7 +1339,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             velocity_limit_mps=self._velocity_limit_mps,
             lateral_offset_m=self._lateral_offset_m,
         )
-        return payload, anchor_ns
+        return payload, anchor_ns, scene
 
     def _record_t4(
         self,
@@ -1560,6 +1567,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         """The policy's current plan, as a line along the road, carrying the
         plan itself (:class:`~autoware_carla_scenario.ego_plan.PlanMarkers`)."""
         return self._plan_markers
+
+    def driver_sample(self) -> Optional[DriverSample]:
+        """Original CDI evidence before reducing a plan to geometry for rendering."""
+        return self._driver_sample
 
     def debug_control_output(self) -> Optional["ControlOutput"]:
         """The most recent control target, independent of plan updates."""

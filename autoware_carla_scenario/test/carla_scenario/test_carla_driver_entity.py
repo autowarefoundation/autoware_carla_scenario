@@ -666,6 +666,7 @@ def test_control_and_planning_share_one_clock_at_independent_rates(
         lambda observation, step: (
             bytes([step.plan, step.control]),
             observation.timestamp_us * 1000,
+            None,
         ),
     )
     requests = []
@@ -734,7 +735,7 @@ def test_control_output_must_match_the_live_scene_anchor(
         output_mode="control", control_outputs=(ControlOutput(9, 0, 2),)
     )
     monkeypatch.setattr(
-        entity, "_renderer_data", lambda observation, step: (b"scene", 10)
+        entity, "_renderer_data", lambda observation, step: (b"scene", 10, None)
     )
     actor = entity.actor
     assert isinstance(actor, MagicMock)
@@ -2451,7 +2452,7 @@ def test_trajectory_mode_rejects_a_single_future_pose(
     monkeypatch.setattr(entity, "_write_map", lambda: None)
     entity.on_scenario_start(world)
     monkeypatch.setattr(
-        entity, "_renderer_data", lambda observation, step: (b"scene", 10)
+        entity, "_renderer_data", lambda observation, step: (b"scene", 10, None)
     )
     payload = _single_pose_plan(10)
     monkeypatch.setattr(
@@ -2485,7 +2486,7 @@ def test_plan_turn_indicator_and_carla_command(
     entity, client = _entity(output_mode="control")
     world = _world_with_route()
     entity.on_scenario_start(world)
-    monkeypatch.setattr(entity, "_renderer_data", lambda *_: (b"scene", 10))
+    monkeypatch.setattr(entity, "_renderer_data", lambda *_: (b"scene", 10, None))
     plan = planning_output_pb2.PlanningOutput.FromString(_single_pose_plan(10))
     plan.turn_indicator = 2
     monkeypatch.setattr(

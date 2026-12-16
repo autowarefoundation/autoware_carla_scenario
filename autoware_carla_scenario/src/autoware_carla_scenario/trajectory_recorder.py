@@ -41,6 +41,8 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   which the file leaves out.
 * ``{"type": "actor_gone", "id", "frame", "t"}`` -- before the first tick a
   recorded vehicle/walker is missing from.
+* ``driver_scene`` -- the current live observation and any new planning
+  decision on its original clock when T4Scene export is enabled.
 * ``{"type": "tick", "frame", "t", "actors": [[id, x, y, z, roll, pitch, yaw,
   vx, vy, vz], ...], "control": {id: [throttle, steer, brake, gear]},
   "lights": {id: "Red"|"Yellow"|"Green"|"Off"|"Unknown"}}`` -- ``t`` is the
@@ -131,7 +133,11 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import IO, Any, Optional, Union, cast
+from typing import IO, TYPE_CHECKING, Any, Optional, Union, cast
+
+if TYPE_CHECKING:
+    from .entity.ego import EgoVehicle
+    from .t4_scene.decisions import DriverSample
 
 import orjson
 import typesafe_carla.carla as carla
@@ -404,6 +410,7 @@ class TrajectoryRecorder:
         self._t = 0.0
         self._markers: Any = None
         self._driver_control: Optional[ControlOutput] = None
+        self._sample: Optional[DriverSample] = None
         self._route: Optional[EgoRoute] = None
         self._conditions: dict[tuple[str, int], bool] = {}
         self._actions: dict[tuple[str, int], str] = {}
@@ -560,6 +567,17 @@ class TrajectoryRecorder:
                     }
                 ),
             )
+
+    def record_driver_scene(self, ego: EgoVehicle) -> None:
+        """Save only new observations, including the plan used across control ticks."""
+
+        def write() -> None:
+            sample = ego.driver_sample()
+            if sample is not None and sample is not self._sample:
+                self._emit(sample.record())
+                self._sample = sample
+
+        self._guarded("stopped", write)
 
     def record_control(self, control: Optional[ControlOutput]) -> None:
         """Write a new driver target once, while the world holds it between updates."""

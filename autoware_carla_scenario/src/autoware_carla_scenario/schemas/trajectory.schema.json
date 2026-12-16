@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:autoware-carla-scenario:schemas:trajectory",
   "title": "TrajectoryRecord",
-  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-five records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
+  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-six records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
   "x-schema-version": 2,
   "oneOf": [
     {
@@ -46,6 +46,9 @@
     },
     {
       "$ref": "#/$defs/PlanRecord"
+    },
+    {
+      "$ref": "#/$defs/DriverSceneRecord"
     },
     {
       "$ref": "#/$defs/ControlRecord"
@@ -98,6 +101,7 @@
       "markers": "#/$defs/MarkersRecord",
       "route": "#/$defs/RouteRecord",
       "plan": "#/$defs/PlanRecord",
+      "driver_scene": "#/$defs/DriverSceneRecord",
       "control": "#/$defs/ControlRecord",
       "condition": "#/$defs/ConditionRecord",
       "action": "#/$defs/ActionRecord",
@@ -717,6 +721,74 @@
         "lanelet_ids",
         "points"
       ],
+      "additionalProperties": false
+    },
+    "DriverSceneRecord": {
+      "title": "DriverSceneRecord",
+      "description": "One live T4Scene observation and, on planning ticks, the original serialized PlanningOutput.",
+      "type": "object",
+      "required": [
+        "type",
+        "frame",
+        "timestamp_ns",
+        "scene_id",
+        "lanelet_ids"
+      ],
+      "properties": {
+        "type": {
+          "const": "driver_scene"
+        },
+        "frame": {
+          "type": "integer"
+        },
+        "timestamp_ns": {
+          "type": "integer"
+        },
+        "scene_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lanelet_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "planning_output": {
+          "type": "string",
+          "contentEncoding": "base64"
+        },
+        "map_sha256": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "acceleration": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "steering": {
+          "type": "number"
+        },
+        "wheel_base": {
+          "type": "number"
+        }
+      },
       "additionalProperties": false
     },
     "ControlRecord": {
