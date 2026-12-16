@@ -18,9 +18,9 @@ from stl_driver.signalling import (
     Signalling,
     choose_indicator,
     indicator_command,
-    signalling_column,
     swing_ahead_deg,
 )
+from stl_driver.signals import column
 from tests.test_policy import context
 
 CONFIG = STLDriverConfig()
@@ -121,7 +121,7 @@ def test_the_signalling_rules_can_be_replaced():
         (
             Rule(
                 "always_left",
-                signalling_column("indicate_left", SCol.INDICATE_LEFT) > 0.0,
+                column("indicate_left", SCol.INDICATE_LEFT) > 0.0,
                 weight=1.0,
                 margin=1.0,
             ),

@@ -228,21 +228,23 @@ def test_a_roadside_place_without_a_yaw_faces_along_the_route(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A roadside place is on no lane to take a heading from: it faces along
-    the route, as the pose says, not East (a vehicle parked at the kerb of a
-    road running North stood across it)."""
+    the route, as a place written against an entity does, not East (a
+    vehicle parked at the kerb of a road running North stood across it)."""
     world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
-    asked: list[Any] = []
-
-    def resolved(position: Any, reference: Any) -> tuple[float, float, None, Any]:
-        asked.append(position)
-        # The route runs North: CARLA yaw -90 deg along it, none without one.
-        return (10.0, 20.0, None, None if position.yaw is None else -90.0)
-
-    monkeypatch.setattr(spawn_module, "resolve_position", resolved)
+    # The route runs North: CARLA yaw -90 deg along it; no yaw of its own.
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_position",
+        lambda position, reference: (10.0, 20.0, None, None),
+    )
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_along_lane",
+        lambda position, reference: (10.0, 20.0, None, -90.0),
+    )
     place = _place(world, RouteRoadsidePose(ds=10.0, anchor="junction:0:entry"))
     assert place is not None
     assert place[3] == pytest.approx(-90.0)
-    assert [p.yaw for p in asked] == [None, 0.0]
 
 
 def test_a_roadside_place_with_a_yaw_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:

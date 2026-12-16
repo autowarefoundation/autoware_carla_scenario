@@ -53,8 +53,6 @@ import numpy as np
 import torch
 from carla_driver_interface.driver import TurnIndicator
 
-from stl_driver.stl_backend import Predicate
-
 __all__ = [
     "CANDIDATES",
     "N_SIGNALLING_COLUMNS",
@@ -62,7 +60,6 @@ __all__ = [
     "Signalling",
     "choose_indicator",
     "indicator_command",
-    "signalling_column",
     "signalling_signal",
     "swing_ahead_deg",
 ]
@@ -123,16 +120,6 @@ N_SIGNALLING_COLUMNS = len(SCol)
 
 #: What the policy may show, in the order a tie is broken after "keep what is lit".
 CANDIDATES = (TurnIndicator.DISABLE, TurnIndicator.ENABLE_LEFT, TurnIndicator.ENABLE_RIGHT)
-
-
-def signalling_column(name: str, index: SCol) -> Predicate:
-    """A predicate that reads one column out of the signalling signal."""
-    position = int(index)
-
-    def read(signal: torch.Tensor, position: int = position) -> torch.Tensor:
-        return signal[..., position]
-
-    return Predicate(name, read)
 
 
 def swing_ahead_deg(route_in_rig: np.ndarray, signalling: Signalling) -> np.ndarray:

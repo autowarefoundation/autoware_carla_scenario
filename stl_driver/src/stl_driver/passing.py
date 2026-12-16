@@ -57,7 +57,6 @@ import numpy as np
 import torch
 
 from stl_driver.frenet import RouteTable, project_to_frenet
-from stl_driver.stl_backend import Predicate
 
 __all__ = [
     "N_PASSING_COLUMNS",
@@ -71,7 +70,6 @@ __all__ = [
     "is_parked",
     "pass_offsets",
     "pass_shift",
-    "passing_column",
     "passing_signal",
 ]
 
@@ -146,16 +144,6 @@ class PCol(IntEnum):
 
 
 N_PASSING_COLUMNS = len(PCol)
-
-
-def passing_column(name: str, index: PCol) -> Predicate:
-    """A predicate that reads one column out of the passing signal."""
-    position = int(index)
-
-    def read(signal: torch.Tensor, position: int = position) -> torch.Tensor:
-        return signal[..., position]
-
-    return Predicate(name, read)
 
 
 @dataclass(frozen=True)

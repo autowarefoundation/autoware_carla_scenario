@@ -51,11 +51,11 @@ from stl_driver.passing import (
     pass_offsets,
 )
 from stl_driver.perception import (
-    _STOPPING_STATES,
     TrafficLight,
     _yaw_in_rig,
     forecast_actors,
     lateral_offset_m,
+    light_requires_stop,
     pad_actor_discs,
     read_traffic_light,
     velocity_limit_mps,
@@ -107,10 +107,9 @@ class _RolloutMemory:
     indicator: TurnIndicator = TurnIndicator.DISABLE
     #: What the passing rules read of the past (`stl_driver.passing`).
     passing_history: PassingHistory = field(default_factory=PassingHistory)
-    #: Whether last step went round a stopped vehicle, and where, in the
-    #: ``local`` frame, the ego was when it began: the shift is ramped on from
+    #: Where, in the ``local`` frame, the ego was when it began going round a
+    #: stopped vehicle, ``None`` when it is not: the shift is ramped on from
     #: there, so the ramp stays put while the ego drives along it.
-    passing: bool = False
     pass_start_xy: np.ndarray | None = None
     #: The box of the vehicle being gone round, in the ``local`` frame --
     #: ``(centre_xy, heading_xy, length_m, width_m)`` -- whose discs do not
@@ -312,6 +311,8 @@ class EgoPolicy(BaseDriver):
         offset = lateral_offset_m(ctx.renderer_data)
         offset_here = offset
         pass_scalars: dict[str, float] = {}
+        # The route located once while it is unshifted, the usual case.
+        unshifted: tuple[RouteTable, float, float] | None = None
         if offset != 0.0:
             offsets = self._offsets_on_road(route, anchor, offset, ctx, memory)
             offset_here = float(offsets[0])
@@ -319,13 +320,19 @@ class EgoPolicy(BaseDriver):
         else:
             # Only when the runtime asks for no offset of its own: a shift it
             # asks for is the runtime's to manage.
-            passed, pass_scalars = self._pass_offsets(route, anchor, ctx, memory, velocity_limit)
+            try:
+                unshifted = self._locate_ego(route, velocity_limit)
+            except ValueError:
+                passed = None
+            else:
+                passed, pass_scalars = self._pass_offsets(route, anchor, ctx, memory, unshifted)
             if passed is not None:
+                unshifted = None
                 offsets = self._offsets_on_road(route, anchor, passed, ctx, memory)
                 route = shift_route(route, offsets)
 
         try:
-            frame = self._locate_ego(route, velocity_limit)
+            frame = unshifted or self._locate_ego(route, velocity_limit)
             inputs = self._build_inputs(
                 route_in_rig=route,
                 anchor=anchor,
@@ -433,7 +440,7 @@ class EgoPolicy(BaseDriver):
         still = np.linalg.norm(centres[-1] - centres[0], axis=-1) < 0.5
         stations, offsets = project_to_frenet(table, centres[0])
         clear_of_path = np.abs(offsets) - radii > limits.ego_width_m / 2.0 + 0.3
-        behind = stations < station0 - (limits.ego_length_m - limits.ego_front_m())
+        behind = stations < station0 - limits.ego_rear_m()
         return (still & (clear_of_path | behind)).astype(np.float32)
 
     def _pass_offsets(
@@ -442,33 +449,26 @@ class EgoPolicy(BaseDriver):
         anchor: Pose,
         ctx: DriveContext,
         memory: _RolloutMemory,
-        velocity_limit: float | None,
+        frame: tuple[RouteTable, float, float],
     ) -> tuple[np.ndarray | None, dict[str, float]]:
         """The shift round a stopped vehicle, when the passing rules call for
         one (`stl_driver.passing`): offsets per route waypoint, or ``None``;
-        and what to report about it."""
+        and what to report about it. ``frame`` is `_locate_ego`'s answer for
+        ``route``."""
         config = self.config
         limits = config.limits
         passing = config.passing
-        try:
-            table, station0, _ = self._locate_ego(route, velocity_limit)
-        except ValueError:
-            return None, {}
+        table, station0, _ = frame
         obstacle = find_stopped_obstacle(
             _actors_in_rig(ctx, anchor),
             table,
             station0,
             ego_front_m=limits.ego_front_m(),
-            ego_rear_m=limits.ego_length_m - limits.ego_front_m(),
+            ego_rear_m=limits.ego_rear_m(),
             ego_half_width_m=limits.ego_width_m / 2.0,
             passing=passing,
         )
-        data = ctx.renderer_data
-        red = (
-            data is not None
-            and data.ego_traffic_light in _STOPPING_STATES
-            and float(data.ego_traffic_light_distance_m) >= 0.0
-        )
+        red = light_requires_stop(ctx.renderer_data)
         parked = obstacle is not None and is_parked(
             obstacle, ego_half_width_m=limits.ego_width_m / 2.0, passing=passing
         )
@@ -478,25 +478,25 @@ class EgoPolicy(BaseDriver):
                 now_s,
                 obstacle is not None,
                 parked,
-                bool(red),
+                red,
                 passing.wait_s,
             )
-            was_passing = memory.passing
+            was_passing = memory.pass_start_xy is not None
             history = memory.passing_history
             do_pass, scores = choose_pass(self.passing_rules, history, now_s, was_passing, passing)
-            if do_pass and obstacle is not None and memory.pass_start_xy is None:
-                memory.pass_start_xy = anchor.transform_points(np.zeros((1, 3)))[0, :2]
-            if not do_pass or obstacle is None:
+            going = obstacle if do_pass else None
+            if going is None:
                 memory.pass_start_xy = None
-            memory.passing = bool(do_pass and obstacle is not None)
+            elif memory.pass_start_xy is None:
+                memory.pass_start_xy = anchor.transform_points(np.zeros((1, 3)))[0, :2]
             start_xy = memory.pass_start_xy
             memory.passed_box = None
-            if memory.passing and obstacle is not None:
-                centre = anchor.transform_points(np.array([[*obstacle.centre_xy, 0.0]]))[0, :2]
-                heading = anchor.rotation_matrix[:2, :2] @ obstacle.heading_xy
-                memory.passed_box = (centre, heading, obstacle.length_m, obstacle.width_m)
+            if going is not None:
+                centre = anchor.transform_points(np.array([[*going.centre_xy, 0.0]]))[0, :2]
+                heading = anchor.rotation_matrix[:2, :2] @ going.heading_xy
+                memory.passed_box = (centre, heading, going.length_m, going.width_m)
         scalars = {
-            "passing": float(do_pass and obstacle is not None),
+            "passing": float(going is not None),
             "stl_pass_stay": scores[False],
             "stl_pass_go": scores[True],
         }
@@ -506,7 +506,7 @@ class EgoPolicy(BaseDriver):
             scalars["pass_obstacle_ahead_m"] = obstacle.rear_m - station0
             scalars["pass_obstacle_alignment"] = obstacle.alignment
             scalars["pass_obstacle_parked"] = float(parked)
-        if not do_pass or obstacle is None or start_xy is None:
+        if going is None or start_xy is None:
             return None, scalars
         start_rig = anchor.inverse().transform_points(np.array([[*start_xy, 0.0]]))[:, :2]
         ramp_from, _ = project_to_frenet(table, start_rig)
@@ -514,10 +514,10 @@ class EgoPolicy(BaseDriver):
         offsets = pass_offsets(
             stations,
             float(ramp_from[0]),
-            obstacle,
+            going,
             ego_half_width_m=limits.ego_width_m / 2.0,
             ego_front_m=limits.ego_front_m(),
-            ego_rear_m=limits.ego_length_m - limits.ego_front_m(),
+            ego_rear_m=limits.ego_rear_m(),
             passing=passing,
         )
         scalars["pass_shift_m"] = float(np.max(np.abs(offsets)) * np.sign(offsets.sum()))

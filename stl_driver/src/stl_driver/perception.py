@@ -145,6 +145,19 @@ class TrafficLight:
     line_xy: np.ndarray | None = None
 
 
+def light_requires_stop(renderer_data: CarlaRendererData | None) -> bool:
+    """Whether a red or amber light governs us, with its stop line still
+    ahead. The proto documents the distance as negative when no stop line
+    applies to us -- no light, or one whose line we have already crossed; a
+    stopping state alone is therefore not enough to act on: once past the
+    line, the thing to do is clear the intersection, not stop dead inside it."""
+    return (
+        renderer_data is not None
+        and renderer_data.ego_traffic_light in _STOPPING_STATES
+        and float(renderer_data.ego_traffic_light_distance_m) >= 0.0
+    )
+
+
 def read_traffic_light(
     renderer_data: CarlaRendererData | None,
     station0_m: float,
@@ -166,17 +179,10 @@ def read_traffic_light(
     (rig to local) and ``previous``, last step's answer, let a margin that had
     to give way stay given way for as long as the same line governs us.
     """
-    if renderer_data is None:
+    if renderer_data is None or not light_requires_stop(renderer_data):
         return TrafficLight(stop_station_m=math.inf, active=False)
 
-    state = renderer_data.ego_traffic_light
     distance = float(renderer_data.ego_traffic_light_distance_m)
-    # The proto documents the distance as negative when no stop line applies to
-    # us -- no light, or one whose line we have already crossed. A stopping
-    # state alone is therefore not enough to act on: once past the line, the
-    # thing to do is clear the intersection, not stop dead inside it.
-    if state not in _STOPPING_STATES or distance < 0.0:
-        return TrafficLight(stop_station_m=math.inf, active=False)
 
     # Both the distance and the stop station are measured at the rig origin,
     # the rear axle, so the margin is what keeps the front bumper

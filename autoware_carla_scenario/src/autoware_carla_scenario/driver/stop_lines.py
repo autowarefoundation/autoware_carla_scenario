@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from ..kinematics.angle import normalize_angle_rad
 from .base import DriverClientConfig
 from .geometry import Pose
 from .observation import to_local_pose
@@ -320,26 +321,24 @@ class StopLines:
         keeps out the junction's other approaches, whose mouths can be as
         close at a small junction.
         """
-        here = to_local_pose(mouth.transform).position
+        at_mouth = to_local_pose(mouth.transform).inverse()
         yaw = math.radians(mouth.transform.rotation.yaw)
-        # The mouth's heading in the local frame, which `to_local_pose`
-        # gives the stop lines in: CARLA's left-handed y flipped.
-        heading = to_local_pose(mouth.transform).rotation_matrix[:2, 0]
-        normal = np.array([-heading[1], heading[0]])
-        seen: Dict[int, "carla.TrafficLight"] = {}
-        for bucket in self.stop_lines_by_lane().values():
-            for light in bucket:
-                seen.setdefault(int(light.id), light)
+        lights = {
+            int(light.id): light
+            for bucket in self.stop_lines_by_lane().values()
+            for light in bucket
+        }
         found: List["carla.TrafficLight"] = []
-        for key, light in seen.items():
+        for key, light in lights.items():
             points = self.stop_line_points(light)
-            yaws = self._stop_line_yaws.get(key, [])
-            for point, stop_yaw in zip(points, yaws):
-                turn = math.degrees(
-                    abs(math.atan2(math.sin(stop_yaw - yaw), math.cos(stop_yaw - yaw)))
-                )
-                along = float(np.dot(point[:2] - here[:2], heading))
-                across = float(np.dot(point[:2] - here[:2], normal))
+            if not points:
+                continue
+            # Along and across the mouth's heading, in its own frame.
+            offsets = at_mouth.transform_points(np.stack(points))[:, :2]
+            for (along, across), stop_yaw in zip(
+                offsets, self._stop_line_yaws.get(key, [])
+            ):
+                turn = math.degrees(abs(normalize_angle_rad(stop_yaw - yaw)))
                 near = abs(along) <= _MOUTH_MATCH_M and abs(across) <= _MOUTH_LATERAL_M
                 if near and turn <= _MOUTH_MATCH_DEG:
                     found.append(light)

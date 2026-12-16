@@ -36,7 +36,6 @@ its place for the frame (:func:`~autoware_carla_scenario.utils.clearance.claim_s
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import math
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
@@ -897,13 +896,11 @@ class SpawnAction(BaseAction):
                 _lx, _ly, _lz, lane_yaw = resolve_position(along, reference.pose)
                 if lane_yaw is not None:
                     due_yaw = float(lane_yaw)
-            elif isinstance(position, RouteRoadsidePose):
-                # A roadside place is on no lane, and faces along the route,
-                # as the pose says: with no heading it stood facing East,
+            else:
+                # On no lane (a roadside place): along the route, as a
+                # place against an entity does, rather than facing East --
                 # across the road wherever the route does not run East.
-                _rx, _ry, _rz, route_yaw = resolve_position(
-                    dataclasses.replace(position, yaw=0.0), reference.pose
-                )
+                _rx, _ry, _rz, route_yaw = resolve_along_lane(position, reference.pose)
                 if route_yaw is not None:
                     due_yaw = float(route_yaw)
         due = (x0, y0, due_z, due_yaw)

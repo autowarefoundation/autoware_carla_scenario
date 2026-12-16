@@ -368,6 +368,11 @@ class Limits:
         """
         return self.ego_rear_axle_to_centre_m + self.ego_length_m / 2.0
 
+    def ego_rear_m(self) -> float:
+        """Distance from the rig origin back to the rear bumper: the length
+        not in front of it (`ego_front_m`)."""
+        return self.ego_length_m - self.ego_front_m()
+
     def plan_jerk_limit(self) -> float:
         """The largest rate of change of acceleration a plan may command."""
         return self.max_jerk_mps3 * self.plan_bound_inset

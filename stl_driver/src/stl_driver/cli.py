@@ -179,42 +179,42 @@ def _explain(args: argparse.Namespace) -> int:
     """Print the specification: what this policy is promising to do."""
     from stl_driver.config import STLDriverConfig
     from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
+    from stl_driver.ruleset import Rule  # noqa: F401  (the annotation below)
 
     config = STLDriverConfig()
     rules = build_rules(config)
     signalling_rules = build_signalling_rules(config)
     passing_rules = build_passing_rules(config)
 
-    print(
+    def show(header: str, ruleset: Sequence[Rule], *, weights: bool = False) -> None:
+        print(header + "\n")
+        for rule in ruleset:
+            if weights:
+                kind = "hard" if rule.hard else "soft"
+                print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
+            else:
+                print(f"  {rule.name}")
+            print(f"      {rule.description}")
+            print(f"      {rule.formula}")
+            print()
+
+    signalling, passing = config.signalling, config.passing
+    show(
         f"stl-driver {__version__} -- {len(rules)} rules over a "
-        f"{config.horizon.duration_s:.1f} s horizon at {config.horizon.step_s:.2f} s\n"
+        f"{config.horizon.duration_s:.1f} s horizon at {config.horizon.step_s:.2f} s",
+        rules,
+        weights=True,
     )
-    for rule in rules:
-        kind = "hard" if rule.hard else "soft"
-        print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
-        print(f"      {rule.description}")
-        print(f"      {rule.formula}")
-        print()
-    signalling = config.signalling
-    print(
+    show(
         f"turn indicators -- {len(signalling_rules)} rules over the next "
-        f"{signalling.lookahead_m:g} m of route at {signalling.sample_m:g} m\n"
+        f"{signalling.lookahead_m:g} m of route at {signalling.sample_m:g} m",
+        signalling_rules,
     )
-    for rule in signalling_rules:
-        print(f"  {rule.name}")
-        print(f"      {rule.description}")
-        print(f"      {rule.formula}")
-        print()
-    passing = config.passing
-    print(
+    show(
         f"passing a stopped vehicle -- {len(passing_rules)} rules over the last "
-        f"{passing.wait_s:g} s at {passing.sample_s:g} s\n"
+        f"{passing.wait_s:g} s at {passing.sample_s:g} s",
+        passing_rules,
     )
-    for rule in passing_rules:
-        print(f"  {rule.name}")
-        print(f"      {rule.description}")
-        print(f"      {rule.formula}")
-        print()
     return 0
 
 

@@ -54,9 +54,9 @@ at 10 Hz.
 from __future__ import annotations
 
 from stl_driver.config import STLDriverConfig
-from stl_driver.passing import PCol, passing_column
+from stl_driver.passing import PCol
 from stl_driver.ruleset import Rule, RuleSet, validate_rules
-from stl_driver.signalling import SCol, signalling_column
+from stl_driver.signalling import SCol
 from stl_driver.signals import Col, column
 from stl_driver.stl_backend import Always, And, Eventually, Implies
 
@@ -312,76 +312,52 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     signalling = config.signalling
     ahead = [0, signalling.last]
 
-    left = signalling_column("left_swing", SCol.LEFT_SWING)
-    right = signalling_column("right_swing", SCol.RIGHT_SWING)
-    indicate_left = signalling_column("indicate_left", SCol.INDICATE_LEFT)
-    indicate_right = signalling_column("indicate_right", SCol.INDICATE_RIGHT)
-    lit_left = signalling_column("lit_left", SCol.LIT_LEFT)
-    lit_right = signalling_column("lit_right", SCol.LIT_RIGHT)
+    sides = {
+        "left": (SCol.LEFT_SWING, SCol.INDICATE_LEFT, SCol.LIT_LEFT),
+        "right": (SCol.RIGHT_SWING, SCol.INDICATE_RIGHT, SCol.LIT_RIGHT),
+    }
+    swing = {side: column(f"{side}_swing", cols[0]) for side, cols in sides.items()}
+    indicate = {side: column(f"indicate_{side}", cols[1]) for side, cols in sides.items()}
+    lit = {side: column(f"lit_{side}", cols[2]) for side, cols in sides.items()}
 
-    def turn(swing, degrees):
-        return Eventually(swing > degrees, interval=ahead)
+    def turn(side: str, degrees: float):
+        return Eventually(swing[side] > degrees, interval=ahead)
+
+    def rule(name: str, formula, description: str) -> Rule:
+        return Rule(name, formula, weight=1.0, margin=1.0, description=description)
 
     rules = (
         # -- signal before turning ----------------------------------------
-        Rule(
-            "signal_left_turn",
-            Implies(turn(left, signalling.on_deg), indicate_left > 0.0),
-            weight=1.0,
-            margin=1.0,
-            description=(
-                f"If the route swings {signalling.on_deg:g} deg or more to the left"
-                f" within {signalling.lookahead_m:g} m, show the left indicator."
-            ),
-        ),
-        Rule(
-            "signal_right_turn",
-            Implies(turn(right, signalling.on_deg), indicate_right > 0.0),
-            weight=1.0,
-            margin=1.0,
-            description=(
-                f"If the route swings {signalling.on_deg:g} deg or more to the right"
-                f" within {signalling.lookahead_m:g} m, show the right indicator."
-            ),
+        *(
+            rule(
+                f"signal_{side}_turn",
+                Implies(turn(side, signalling.on_deg), indicate[side] > 0.0),
+                f"If the route swings {signalling.on_deg:g} deg or more to the {side}"
+                f" within {signalling.lookahead_m:g} m, show the {side} indicator.",
+            )
+            for side in sides
         ),
         # -- keep it on round the corner ----------------------------------
         # Without these the indicator would go out as soon as the swing left
         # ahead fell below the threshold that lit it -- about halfway round a
         # right-angle turn -- and flicker wherever the swing hovers there.
-        Rule(
-            "keep_left_lit",
-            Implies(And(lit_left > 0.0, turn(left, signalling.off_deg)), indicate_left > 0.0),
-            weight=1.0,
-            margin=1.0,
-            description=(
-                "Once the left indicator is lit, keep it lit while the route still"
-                f" swings {signalling.off_deg:g} deg or more to the left ahead."
-            ),
-        ),
-        Rule(
-            "keep_right_lit",
-            Implies(And(lit_right > 0.0, turn(right, signalling.off_deg)), indicate_right > 0.0),
-            weight=1.0,
-            margin=1.0,
-            description=(
-                "Once the right indicator is lit, keep it lit while the route still"
-                f" swings {signalling.off_deg:g} deg or more to the right ahead."
-            ),
+        *(
+            rule(
+                f"keep_{side}_lit",
+                Implies(And(lit[side] > 0.0, turn(side, signalling.off_deg)), indicate[side] > 0.0),
+                f"Once the {side} indicator is lit, keep it lit while the route still"
+                f" swings {signalling.off_deg:g} deg or more to the {side} ahead.",
+            )
+            for side in sides
         ),
         # -- and not otherwise ---------------------------------------------
-        Rule(
-            "no_needless_left",
-            Implies(indicate_left > 0.0, turn(left, signalling.off_deg)),
-            weight=1.0,
-            margin=1.0,
-            description="Show the left indicator only while a left turn is ahead.",
-        ),
-        Rule(
-            "no_needless_right",
-            Implies(indicate_right > 0.0, turn(right, signalling.off_deg)),
-            weight=1.0,
-            margin=1.0,
-            description="Show the right indicator only while a right turn is ahead.",
+        *(
+            rule(
+                f"no_needless_{side}",
+                Implies(indicate[side] > 0.0, turn(side, signalling.off_deg)),
+                f"Show the {side} indicator only while a {side} turn is ahead.",
+            )
+            for side in sides
         ),
     )
 
@@ -406,11 +382,11 @@ def build_passing_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     passing = config.passing
     waited = [0, passing.last]
 
-    blocked = passing_column("blocked", PCol.BLOCKED)
-    parked = passing_column("parked", PCol.PARKED)
-    red = passing_column("red", PCol.RED)
-    do_pass = passing_column("pass", PCol.PASS)
-    passing_now = passing_column("passing", PCol.PASSING)
+    blocked = column("blocked", PCol.BLOCKED)
+    parked = column("parked", PCol.PARKED)
+    red = column("red", PCol.RED)
+    do_pass = column("pass", PCol.PASS)
+    passing_now = column("passing", PCol.PASSING)
 
     rules = (
         Rule(

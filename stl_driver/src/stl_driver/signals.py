@@ -93,7 +93,7 @@ def saturate(values: torch.Tensor, cap: float) -> torch.Tensor:
     return cap * torch.tanh(values / cap)
 
 
-def column(name: str, index: Col) -> Predicate:
+def column(name: str, index: IntEnum) -> Predicate:
     """A predicate that reads one column out of the signal.
 
     Indexes with ``...`` rather than ``:`` so the same predicate works on a
