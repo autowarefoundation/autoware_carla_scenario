@@ -677,9 +677,9 @@ def resolve_document(
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
     entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
-    to ``True``, a route distance to 0, a route length's bound left open and
-    a model choice to its first choice: the validator reports the expression
-    itself.
+    to ``True``, a route distance to 0, a route length's bound left open, a
+    size to 1 m and a model choice to its first choice: the validator reports
+    the expression itself.
 
     Raises:
         ValueError: From :func:`parameter_values`.
@@ -733,7 +733,9 @@ def resolve_document(
         entity["enabled"] = flag(entity["enabled"])
         if entity.get("size") is not None:
             for key in ("length", "width"):
-                entity["size"][key] = number(entity["size"][key])
+                # Not evaluating: a length the field takes; the validator
+                # reports the expression.
+                entity["size"][key] = number(entity["size"][key], 1.0)
         if isinstance(entity["vehicle_type"], Mapping):
             choice = entity["vehicle_type"]
             try:

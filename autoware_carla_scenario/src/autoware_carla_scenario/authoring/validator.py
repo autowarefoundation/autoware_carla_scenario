@@ -2107,20 +2107,20 @@ def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
     that age, chosen when it is spawned: none takes a size.  No other kind
     takes ``auto:child`` or ``auto:adult``.
     """
-    if entity.kind == "pedestrian" and entity.vehicle_type in PEDESTRIAN_AUTO_MODELS:
+    if entity.kind == "pedestrian" and entity.blueprint in PEDESTRIAN_AUTO_MODELS:
         if entity.size is not None:
             out.error(
                 f"{path}.size",
-                f"A pedestrian of vehicle_type: {entity.vehicle_type} is a "
+                f"A pedestrian of vehicle_type: {entity.blueprint} is a "
                 "walker of the server chosen by its age, not by a size, so the "
                 "size would be ignored. Remove it.",
                 entity.id,
             )
         return True
-    if entity.vehicle_type in PEDESTRIAN_AUTO_MODELS[1:]:
+    if entity.blueprint in PEDESTRIAN_AUTO_MODELS[1:]:
         out.error(
             f"{path}.vehicle_type",
-            f"vehicle_type: {entity.vehicle_type} chooses a pedestrian's walker "
+            f"vehicle_type: {entity.blueprint} chooses a pedestrian's walker "
             f"by its age; a {entity.kind} takes a blueprint or {AUTO_MODEL}.",
             entity.id,
         )
@@ -2170,7 +2170,7 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     if _checked_walker_age(out, path, entity):
         return
     wanted = "walker." if entity.kind == "pedestrian" else "vehicle."
-    if entity.vehicle_type == AUTO_MODEL:
+    if entity.blueprint == AUTO_MODEL:
         if entity.kind in ("motorcycle", "bicycle"):
             if entity.size is not None:
                 out.error(
@@ -2208,7 +2208,7 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
         out.error(
             f"{path}.vehicle_type",
             f"A {entity.kind} spawns from a {wanted}* blueprint, "
-            f"but this one names {entity.vehicle_type!r}.",
+            f"but this one names {entity.blueprint!r}.",
             entity.id,
         )
 
@@ -3265,25 +3265,22 @@ def _check_expressions(
                 f"Parameter {parameter.name!r} is not read by any expression.",
             )
     grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
+    # A model choice's ``by`` is evaluated as the choice it makes: its value
+    # must also be an index of the choices.
+    choices = {
+        f"entities[{index}].vehicle_type.by": entity.vehicle_type.choices
+        for index, entity in enumerate(document.entities)
+        if not isinstance(entity.vehicle_type, str)
+    }
     for path, value in sound:
         for point in grids:
             try:
-                substitute(value, point.values)
+                if path in choices:
+                    choose_model(value, choices[path], point.values)
+                else:
+                    substitute(value, point.values)
             except ExpressionError as exc:
                 out.error(path, f"{point.label}: {exc}")
-                bad.add(path)
-                break
-    for index, entity in enumerate(document.entities):
-        path = f"entities[{index}].vehicle_type.by"
-        if isinstance(entity.vehicle_type, str) or path in bad:
-            continue
-        for point in grids:
-            try:
-                choose_model(
-                    entity.vehicle_type.by, entity.vehicle_type.choices, point.values
-                )
-            except ExpressionError as exc:
-                out.error(path, f"{point.label}: {exc}", entity.id)
                 bad.add(path)
                 break
     return bad

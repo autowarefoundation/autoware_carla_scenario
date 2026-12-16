@@ -583,21 +583,26 @@ class GoalSpec(LaneletChoice):
     _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
-def _positive(value: "float | str") -> "float | str":
-    """A number that must be above 0; an expression is checked once a case
-    gives it its value (:func:`~.parameters.resolve_document`), and ``nan``
-    -- what an expression that does not evaluate becomes there -- is left
-    for the validator's finite-number check to report."""
-    if isinstance(value, float) and value <= 0.0:
-        raise ValueError("Input should be greater than 0")
-    return value
+def _require_expression(value: str) -> str:
+    """Keep a text that is a ``${expr}``; refuse any other."""
+    if not is_expression(value):
+        raise ValueError("must be a number, or an expression written ${...}")
+    return value.strip()
 
 
-#: A length above 0, or an expression over the document's parameters.
+#: A text that is an expression over the document's parameters, ``${...}``.
+ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
+
+#: A distance or a length that may be an expression: the number keeps its
+#: bounds (checked as a float field checks them), an expression is checked
+#: once it is evaluated, at each point of the document's grid (the validator).
+NonNegativeNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
 PositiveNumberOrExpression = Annotated[
-    Union[float, str],
-    BeforeValidator(_number_or_expression),
-    AfterValidator(_positive),
+    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
 ]
 
 
@@ -644,18 +649,8 @@ class ModelChoice(_Node):
     ``ego.vehicle_type``, which a sweep sets as any config key.
     """
 
-    by: str
+    by: ExpressionText
     choices: list[str] = Field(min_length=1)
-
-    @field_validator("by", mode="before")
-    @classmethod
-    def _check_by(cls, value: Any) -> str:
-        if not is_expression(value):
-            raise ValueError(
-                "Input should be an expression written ${...}, whose value "
-                "is the index of the choice"
-            )
-        return str(value).strip()
 
     @field_validator("choices")
     @classmethod
@@ -1405,29 +1400,6 @@ def _tristate_from_yaml(value: Any) -> Any:
     return value
 
 
-def _require_expression(value: str) -> str:
-    """Keep a text that is a ``${expr}``; refuse any other."""
-    if not is_expression(value):
-        raise ValueError("must be a number, or an expression written ${...}")
-    return value.strip()
-
-
-#: A text that is an expression over the document's parameters, ``${...}``.
-ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
-
-#: A route distance that may be an expression: the number keeps its bounds
-#: (checked as a float field checks them), an expression is checked once it
-#: is evaluated, at each point of the document's grid (the validator).
-NonNegativeRouteNumber = Annotated[
-    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-PositiveRouteNumber = Annotated[
-    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-
-
 class LengthRange(_Node):
     """An inclusive range of metres; an unset bound is open.
 
@@ -1437,8 +1409,8 @@ class LengthRange(_Node):
     searches its map.
     """
 
-    min: Optional[NonNegativeRouteNumber] = None
-    max: Optional[PositiveRouteNumber] = None
+    min: Optional[NonNegativeNumberOrExpression] = None
+    max: Optional[PositiveNumberOrExpression] = None
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
@@ -1637,9 +1609,9 @@ class RouteSearch(_Node):
 
     segments: list[RouteSegment] = Field(default_factory=list)
     #: May be an expression over the document's parameters, as a length is.
-    ego_spawn_s: NonNegativeRouteNumber = 0.0
+    ego_spawn_s: NonNegativeNumberOrExpression = 0.0
     ego_goal: bool = True
-    ego_goal_margin: NonNegativeRouteNumber = 0.0
+    ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
