@@ -17,8 +17,16 @@
   </div>
   <div class="ed-field">
     <label class="ed-labelled"><span class="ed-label">CARLA blueprint</span>
+    {% if target.vehicle_type is string %}
     <input type="text" name="vehicle_type" class="ed-input mono" style="font-size:11.5px"
            value="{{ target.vehicle_type }}"></label>
+    {% else %}
+    {# Chosen for each case by a parameter: written in the document's YAML,
+       shown here as it is, and left alone by the form (a disabled input is
+       not submitted). #}
+    <input type="text" class="ed-input mono" style="font-size:11.5px" disabled
+           value="{{ target.vehicle_type.choices | join(' | ') }} by {{ target.vehicle_type.by }}"></label>
+    {% endif %}
   </div>
   {# Paint is a vehicle blueprint's attribute; a walker has none, so the
      field shows on a pedestrian only to clear a value the validator refuses. #}

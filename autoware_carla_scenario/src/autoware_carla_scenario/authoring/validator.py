@@ -66,6 +66,7 @@ from .parameters import (
     EXPRESSION_FUNCTIONS,
     PARAMETER_NAME_PATTERN,
     ExpressionError,
+    choose_model,
     document_expression_sites,
     expression_texts,
     has_expression,
@@ -2048,8 +2049,8 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     if entity.goal is not None:
         numbers.append(("goal.s", entity.goal.s))
     if entity.size is not None:
-        numbers.append(("size.length", entity.size.length))
-        numbers.append(("size.width", entity.size.width))
+        numbers.append(("size.length", _plain_number(entity.size.length)))
+        numbers.append(("size.width", _plain_number(entity.size.width)))
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
@@ -2106,20 +2107,20 @@ def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
     that age, chosen when it is spawned: none takes a size.  No other kind
     takes ``auto:child`` or ``auto:adult``.
     """
-    if entity.kind == "pedestrian" and entity.vehicle_type in PEDESTRIAN_AUTO_MODELS:
+    if entity.kind == "pedestrian" and entity.blueprint in PEDESTRIAN_AUTO_MODELS:
         if entity.size is not None:
             out.error(
                 f"{path}.size",
-                f"A pedestrian of vehicle_type: {entity.vehicle_type} is a "
+                f"A pedestrian of vehicle_type: {entity.blueprint} is a "
                 "walker of the server chosen by its age, not by a size, so the "
                 "size would be ignored. Remove it.",
                 entity.id,
             )
         return True
-    if entity.vehicle_type in PEDESTRIAN_AUTO_MODELS[1:]:
+    if entity.blueprint in PEDESTRIAN_AUTO_MODELS[1:]:
         out.error(
             f"{path}.vehicle_type",
-            f"vehicle_type: {entity.vehicle_type} chooses a pedestrian's walker "
+            f"vehicle_type: {entity.blueprint} chooses a pedestrian's walker "
             f"by its age; a {entity.kind} takes a blueprint or {AUTO_MODEL}.",
             entity.id,
         )
@@ -2169,7 +2170,7 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     if _checked_walker_age(out, path, entity):
         return
     wanted = "walker." if entity.kind == "pedestrian" else "vehicle."
-    if entity.vehicle_type == AUTO_MODEL:
+    if entity.blueprint == AUTO_MODEL:
         if entity.kind in ("motorcycle", "bicycle"):
             if entity.size is not None:
                 out.error(
@@ -2203,11 +2204,11 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
             f"Remove it, or set vehicle_type: {AUTO_MODEL}.",
             entity.id,
         )
-    if not entity.vehicle_type.startswith(wanted):
+    if not entity.blueprint.startswith(wanted):
         out.error(
             f"{path}.vehicle_type",
             f"A {entity.kind} spawns from a {wanted}* blueprint, "
-            f"but this one names {entity.vehicle_type!r}.",
+            f"but this one names {entity.blueprint!r}.",
             entity.id,
         )
 
@@ -2794,13 +2795,15 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
         report = _validate_parameterised(document)
     else:
         report = _validate_concrete(document)
-    # On the document as written: which ``enabled`` may be false is a
-    # statement about every case, which no one case's scenario holds.
-    switches = _Collector()
-    _check_enabled(switches, document)
-    if not switches.issues:
+    # On the document as written: which ``enabled`` may be false, and which
+    # entity's model a parameter chooses, are statements about every case,
+    # which no one case's scenario holds.
+    written = _Collector()
+    _check_enabled(written, document)
+    _check_model_choices(written, document)
+    if not written.issues:
         return report
-    return ValidationReport(issues=report.issues + tuple(switches.issues))
+    return ValidationReport(issues=report.issues + tuple(written.issues))
 
 
 def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
@@ -3262,10 +3265,20 @@ def _check_expressions(
                 f"Parameter {parameter.name!r} is not read by any expression.",
             )
     grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
+    # A model choice's ``by`` is evaluated as the choice it makes: its value
+    # must also be an index of the choices.
+    choices = {
+        f"entities[{index}].vehicle_type.by": entity.vehicle_type.choices
+        for index, entity in enumerate(document.entities)
+        if not isinstance(entity.vehicle_type, str)
+    }
     for path, value in sound:
         for point in grids:
             try:
-                substitute(value, point.values)
+                if path in choices:
+                    choose_model(value, choices[path], point.values)
+                else:
+                    substitute(value, point.values)
             except ExpressionError as exc:
                 out.error(path, f"{point.label}: {exc}")
                 bad.add(path)
@@ -3484,6 +3497,22 @@ def _switches(
     if entity is not None and can_be_disabled(entity.enabled):
         values.add(entity.enabled)
     return frozenset(values)
+
+
+def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a ``vehicle_type`` a parameter chooses (:class:`ModelChoice`)
+    on the ego: its model is the run's ``ego.vehicle_type``, which the export
+    reads off the document as written, and which a sweep sets as any config
+    key.  The choices themselves are checked in each case, as the
+    ``vehicle_type`` the case resolves to."""
+    for index, entity in enumerate(document.entities):
+        if entity.kind == "ego" and not isinstance(entity.vehicle_type, str):
+            out.error(
+                f"entities[{index}].vehicle_type",
+                "The ego's model is not chosen by a parameter: name its "
+                "blueprint, and set ego.vehicle_type to vary it.",
+                entity.id,
+            )
 
 
 def _check_enabled(out: _Collector, document: ScenarioDocument) -> None:

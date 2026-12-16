@@ -66,6 +66,7 @@ __all__ = [
     "PEDESTRIAN_AUTO_MODELS",
     "Entity",
     "EntitySize",
+    "ModelChoice",
     "DEFAULT_MODELS",
     "GATE_CRITERIA",
     "GateCoverageItem",
@@ -582,13 +583,82 @@ class GoalSpec(LaneletChoice):
     _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
-class EntitySize(_Node):
-    """The size of the box an entity is to fill, in metres."""
+def _require_expression(value: str) -> str:
+    """Keep a text that is a ``${expr}``; refuse any other."""
+    if not is_expression(value):
+        raise ValueError("must be a number, or an expression written ${...}")
+    return value.strip()
 
-    length: float = Field(gt=0.0)
-    width: float = Field(gt=0.0)
+
+#: A text that is an expression over the document's parameters, ``${...}``.
+ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
+
+#: A distance or a length that may be an expression: the number keeps its
+#: bounds (checked as a float field checks them), an expression is checked
+#: once it is evaluated, at each point of the document's grid (the validator).
+NonNegativeNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+PositiveNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+
+
+class EntitySize(_Node):
+    """The size of the box an entity is to fill, in metres.
+
+    Either may be an expression over the document's parameters
+    (``docs/logical_scenarios.md``, "A road user's model in each case"), so
+    the cases of a sweep can give a ``vehicle_type: auto`` vehicle the size
+    of a car in one case and of a bus in another.
+    """
+
+    length: PositiveNumberOrExpression
+    width: PositiveNumberOrExpression
 
     _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
+
+    @property
+    def metres(self) -> tuple[float, float]:
+        """``(length, width)`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has given its numbers).
+
+        Raises:
+            ValueError: When either is still an expression.
+        """
+        if isinstance(self.length, str) or isinstance(self.width, str):
+            raise ValueError(
+                f"size {self.length} x {self.width} holds an expression: "
+                "resolve the document for a case first"
+            )
+        return self.length, self.width
+
+
+class ModelChoice(_Node):
+    """A ``vehicle_type`` chosen for each case: ``choices[by]``.
+
+    :attr:`by` is an expression over the document's parameters whose value,
+    in every case, is a whole number from 0 to ``len(choices) - 1``; the
+    blueprint (or ``auto``, ``auto:child``, ``auto:adult``) at that index is
+    the entity's ``vehicle_type`` in that case.  It is resolved with the
+    other expressions when the document is compiled
+    (:func:`~.parameters.resolve_document`), so a run sees a plain
+    ``vehicle_type``.  An ego takes none: its model is the run's
+    ``ego.vehicle_type``, which a sweep sets as any config key.
+    """
+
+    by: ExpressionText
+    choices: list[str] = Field(min_length=1)
+
+    @field_validator("choices")
+    @classmethod
+    def _check_choices(cls, value: list[str]) -> list[str]:
+        stripped = [choice.strip() for choice in value]
+        if any(not choice for choice in stripped):
+            raise ValueError("A choice must name a blueprint, not be blank")
+        return stripped
 
 
 class Entity(_Node):
@@ -628,7 +698,9 @@ class Entity(_Node):
     id: str
     kind: EntityKind = "vehicle"
     title: str = ""
-    vehicle_type: str = "vehicle.mini.cooper"
+    #: The blueprint, or one chosen for each case by a parameter
+    #: (:class:`ModelChoice`).
+    vehicle_type: Union[str, ModelChoice] = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
     #: km/h; may be an expression over the document's parameters.
@@ -684,6 +756,22 @@ class Entity(_Node):
             # and would also mark the field as set.
             object.__setattr__(self, "vehicle_type", wanted)
         return self
+
+    @property
+    def blueprint(self) -> str:
+        """The ``vehicle_type`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for).
+
+        Raises:
+            ValueError: When a parameter still chooses it
+                (:class:`ModelChoice`).
+        """
+        if not isinstance(self.vehicle_type, str):
+            raise ValueError(
+                f"Entity {self.id!r}'s vehicle_type is chosen by "
+                f"{self.vehicle_type.by}: resolve the document for a case first"
+            )
+        return self.vehicle_type
 
     @property
     def display_name(self) -> str:
@@ -1312,29 +1400,6 @@ def _tristate_from_yaml(value: Any) -> Any:
     return value
 
 
-def _require_expression(value: str) -> str:
-    """Keep a text that is a ``${expr}``; refuse any other."""
-    if not is_expression(value):
-        raise ValueError("must be a number, or an expression written ${...}")
-    return value.strip()
-
-
-#: A text that is an expression over the document's parameters, ``${...}``.
-ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
-
-#: A route distance that may be an expression: the number keeps its bounds
-#: (checked as a float field checks them), an expression is checked once it
-#: is evaluated, at each point of the document's grid (the validator).
-NonNegativeRouteNumber = Annotated[
-    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-PositiveRouteNumber = Annotated[
-    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-
-
 class LengthRange(_Node):
     """An inclusive range of metres; an unset bound is open.
 
@@ -1344,8 +1409,8 @@ class LengthRange(_Node):
     searches its map.
     """
 
-    min: Optional[NonNegativeRouteNumber] = None
-    max: Optional[PositiveRouteNumber] = None
+    min: Optional[NonNegativeNumberOrExpression] = None
+    max: Optional[PositiveNumberOrExpression] = None
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
@@ -1544,9 +1609,9 @@ class RouteSearch(_Node):
 
     segments: list[RouteSegment] = Field(default_factory=list)
     #: May be an expression over the document's parameters, as a length is.
-    ego_spawn_s: NonNegativeRouteNumber = 0.0
+    ego_spawn_s: NonNegativeNumberOrExpression = 0.0
     ego_goal: bool = True
-    ego_goal_margin: NonNegativeRouteNumber = 0.0
+    ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None

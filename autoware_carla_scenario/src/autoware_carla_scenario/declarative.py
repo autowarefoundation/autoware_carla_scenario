@@ -977,7 +977,7 @@ class DeclarativeScenario(BaseScenario):
             PedestrianEntityConfig(
                 role_name=self._compiled.role_of(entity.id),
                 spawn_location=SpawnTransform(transform),
-                walker_type=entity.vehicle_type,
+                walker_type=entity.blueprint,
             )
         )
 
@@ -1050,8 +1050,8 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     is none)."""
     from .authoring.models import AUTO_MODEL, DEFAULT_MODELS  # noqa: PLC0415
 
-    if entity.vehicle_type != AUTO_MODEL:
-        return entity.vehicle_type
+    if entity.blueprint != AUTO_MODEL:
+        return entity.blueprint
     if entity.kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
@@ -1060,16 +1060,16 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415
 
-    size = entity.size
-    if size is not None:
-        chosen = fitted_vehicle(world, size.length, size.width)
+    if entity.size is not None:
+        length, width = entity.size.metres
+        chosen = fitted_vehicle(world, length, width)
         if chosen is not None:
             logger.info(
                 "%s: %s, the vehicle nearest %.2f x %.2f m",
                 entity.id,
                 chosen,
-                size.length,
-                size.width,
+                length,
+                width,
             )
             return chosen
     fallback = DEFAULT_MODELS[entity.kind]
