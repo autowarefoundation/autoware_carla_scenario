@@ -325,7 +325,7 @@ failing.
 
 ### `makes_progress` — soft, weight 2, margin 5.0
 ```
-□ ((headway_slack > standstill_gap_m) ∧ (clearance > liveness_clearance_m))
+□ ((headway_slack > standstill_gap_m) ∧ (obstruction > liveness_clearance_m))
     ⇒ ◇[0, 4.0s] (progress_slack > 0)
 ```
 Cover a reasonable distance over the horizon: half of what travelling at the
@@ -383,6 +383,64 @@ what made the vehicle stop 18.7 m short of a line it could see from 26 m and
 wait there -- a rule made vacuous contributes a constant, and a constant has
 no gradient towards the line.  `makes_progress` needs no such excuse, because
 what it demands is already capped by the room the stop line leaves.
+
+`obstruction` is `clearance` without two kinds of thing that are close but no
+reason to wait: a vehicle that stands still off our path, beside the lane or
+behind the ego's rear (one that stopped at the end of its route alongside us
+held the ego there for good), and the vehicle the ego is passing (see
+below), whose side it is meant to pass within a metre of.  `collision_free`
+still reads the full `clearance`, so neither is excused from being avoided.
+
+## Decisions taken by STL
+
+Two things the policy decides are not plans but choices among a few
+candidates: which turn indicator to show, and whether to go round a stopped
+vehicle.  They are written as rule sets of their own, over a signal of their
+own, and the candidate the rules are more robustly satisfied by is taken; a
+tie keeps what the policy was doing, so a choice does not flicker.  Each can
+be replaced the way `build_rules` can (`EgoPolicy(signalling_rules=...,
+passing_rules=...)`), and `stl-driver explain` prints them.
+
+### Turn indicator — `build_signalling_rules`
+
+The signal is the route ahead, one row per metre over `lookahead_m` (45 m):
+how far it swings left and right from the ego's heading, the candidate
+indicator, and the indicator lit now.  A turn is a swing of more than
+`on_deg` (40°); a gentle bend is not one.
+```
+signal_left_turn   ◇[0, last](left_swing > on_deg)  ⇒ indicate_left > 0
+keep_left_lit      lit_left ∧ ◇(left_swing > off_deg) ⇒ indicate_left > 0
+no_needless_left   indicate_left > 0 ⇒ ◇(left_swing > off_deg)
+```
+and the same for the right.  The two thresholds are hysteresis: an indicator
+goes on for a turn and stays on until the turn is all but done
+(`off_deg`, 12°), rather than going out half-way round the corner.  The
+command changes only when the choice does; the runtime holds the last one.
+
+### Passing a stopped vehicle — `build_passing_rules`
+
+The rules above keep the ego in a corridor round its route, so a vehicle
+stopped in that corridor is something it would queue behind for ever, and
+`makes_progress` would excuse it.  The passing rules decide when to go round
+instead; the route is then shifted sideways round the vehicle and the
+driving rules plan on the shifted route, so `collision_free` still keeps
+clear of traffic in the lane the shift moves into.
+
+The signal is the ego's recent past, one row per 0.1 s back to `wait_s`
+(3 s): whether a stopped vehicle blocks the corridor, whether it is parked,
+whether a red light governs us, the candidate, and whether a pass is under
+way.
+```
+pass_a_parked_vehicle   □[0, last](blocked ∧ parked ∧ ¬red) ⇒ pass
+finish_the_pass         passing ∧ blocked ⇒ pass
+pass_only_what_blocks   pass ⇒ blocked
+```
+"Parked" is three things.  The vehicle sits off the centre of the lane: one
+stopped in the middle is traffic, and the queue it heads is not the ego's to
+jump.  It lies along the lane, within `aligned_deg` (30°): one stopped across
+the path in a junction is waiting to go, not parked -- going round one
+oncoming vehicle that had stopped mid-turn put the ego into it.  And going
+round it takes no more than `max_shift_m` (3.5 m).
 
 ## Two evaluations, deliberately different
 

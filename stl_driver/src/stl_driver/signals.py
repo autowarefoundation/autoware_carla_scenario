@@ -64,6 +64,11 @@ class Col(IntEnum):
     #: speed and the posted limit, or of the cruise speed and the 13.9 m/s
     #: fallback when the runtime reports no limit.
     SPEED_HEADROOM = 11
+    #: `CLEARANCE`, to the actors that can obstruct us: all but a stopped
+    #: vehicle the policy is going round (`stl_driver.passing`), which it
+    #: passes close by on purpose and which must not excuse it from making
+    #: progress past it. What the liveness rules are gated on, m.
+    OBSTRUCTION = 12
 
 
 N_COLUMNS = len(Col)
@@ -88,7 +93,7 @@ def saturate(values: torch.Tensor, cap: float) -> torch.Tensor:
     return cap * torch.tanh(values / cap)
 
 
-def column(name: str, index: Col) -> Predicate:
+def column(name: str, index: IntEnum) -> Predicate:
     """A predicate that reads one column out of the signal.
 
     Indexes with ``...`` rather than ``:`` so the same predicate works on a
@@ -128,6 +133,7 @@ def signal_from_columns(**columns: torch.Tensor) -> torch.Tensor:
         Col.ROUTE_SLACK: 50.0,
         Col.PROGRESS_SLACK: 10.0,
         Col.SPEED_HEADROOM: 5.0,
+        Col.OBSTRUCTION: 50.0,
     }
 
     signal = torch.empty((n_steps, N_COLUMNS), dtype=torch.float32)
@@ -135,4 +141,7 @@ def signal_from_columns(**columns: torch.Tensor) -> torch.Tensor:
         signal[:, int(col)] = value
     for name, values in columns.items():
         signal[:, int(Col[name.upper()])] = values.to(torch.float32)
+    # Nothing is excused unless a test says so: obstruction is the clearance.
+    if "clearance" in columns and "obstruction" not in columns:
+        signal[:, int(Col.OBSTRUCTION)] = signal[:, int(Col.CLEARANCE)]
     return signal

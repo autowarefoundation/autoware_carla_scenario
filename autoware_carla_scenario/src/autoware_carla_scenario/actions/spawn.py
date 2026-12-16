@@ -896,6 +896,13 @@ class SpawnAction(BaseAction):
                 _lx, _ly, _lz, lane_yaw = resolve_position(along, reference.pose)
                 if lane_yaw is not None:
                     due_yaw = float(lane_yaw)
+            else:
+                # On no lane (a roadside place): along the route, as a
+                # place against an entity does, rather than facing East --
+                # across the road wherever the route does not run East.
+                _rx, _ry, _rz, route_yaw = resolve_along_lane(position, reference.pose)
+                if route_yaw is not None:
+                    due_yaw = float(route_yaw)
         due = (x0, y0, due_z, due_yaw)
         if self._shift_max <= 0.0 and not self._entity_name:
             return due  # a prop not asked to look for a clear place

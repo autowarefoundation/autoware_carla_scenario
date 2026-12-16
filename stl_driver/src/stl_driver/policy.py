@@ -18,12 +18,18 @@ from __future__ import annotations
 import logging
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 import torch
-from carla_driver_interface.driver import BaseDriver, DriveContext, DriveResult, SessionState
+from carla_driver_interface.driver import (
+    BaseDriver,
+    DriveContext,
+    DriveResult,
+    SessionState,
+    TurnIndicator,
+)
 from carla_driver_interface.geometry import Pose, Trajectory
 
 from stl_driver.config import STLDriverConfig
@@ -36,18 +42,29 @@ from stl_driver.frenet import (
     shift_route,
 )
 from stl_driver.optimizer import PlanSolution, RobustnessOptimizer
+from stl_driver.passing import (
+    PassingHistory,
+    choose_pass,
+    find_stopped_obstacle,
+    inside_box,
+    is_parked,
+    pass_offsets,
+)
 from stl_driver.perception import (
     TrafficLight,
+    _yaw_in_rig,
     forecast_actors,
     lateral_offset_m,
+    light_requires_stop,
     pad_actor_discs,
     read_traffic_light,
     velocity_limit_mps,
 )
 from stl_driver.road import offsets_on_road
 from stl_driver.rollout import RolloutInputs, plan_xy
-from stl_driver.rules import build_rules
+from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.ruleset import RuleSet, validate_rules
+from stl_driver.signalling import choose_indicator, indicator_command
 
 __all__ = ["EgoPolicy", "warmed_up_policy"]
 
@@ -85,6 +102,19 @@ class _RolloutMemory:
     #: is reported once and not asked again (`EgoPolicy._offsets_on_road`).
     #: Per session, not per policy: the next session's map may well say.
     road_unreadable: bool = False
+    #: The turn indicator this rollout last showed, so it is commanded only
+    #: when it changes and stays lit round the corner (`stl_driver.signalling`).
+    indicator: TurnIndicator = TurnIndicator.DISABLE
+    #: What the passing rules read of the past (`stl_driver.passing`).
+    passing_history: PassingHistory = field(default_factory=PassingHistory)
+    #: Where, in the ``local`` frame, the ego was when it began going round a
+    #: stopped vehicle, ``None`` when it is not: the shift is ramped on from
+    #: there, so the ramp stays put while the ego drives along it.
+    pass_start_xy: np.ndarray | None = None
+    #: The box of the vehicle being gone round, in the ``local`` frame --
+    #: ``(centre_xy, heading_xy, length_m, width_m)`` -- whose discs do not
+    #: count as an obstruction (`Col.OBSTRUCTION`); ``None`` when not passing.
+    passed_box: tuple[np.ndarray, np.ndarray, float, float] | None = None
 
 
 class EgoPolicy(BaseDriver):
@@ -114,6 +144,8 @@ class EgoPolicy(BaseDriver):
         cruise_speed_mps: float | None = None,
         config: STLDriverConfig | None = None,
         rules: RuleSet | None = None,
+        signalling_rules: RuleSet | None = None,
+        passing_rules: RuleSet | None = None,
     ) -> None:
         # Every argument has a default, so `load_policy` can build the policy
         # from its spec alone (`driver.policy=stl_driver.policy:warmed_up_policy`).
@@ -134,6 +166,16 @@ class EgoPolicy(BaseDriver):
         if rules is not None:
             validate_rules(rules.rules, self.config.horizon.n_steps)
         self.rules = rules or RuleSet(build_rules(self.config))
+        # When to signal a turn: STL too, over the route ahead rather than the
+        # plan (`stl_driver.signalling`). Replaceable the same way.
+        if signalling_rules is not None:
+            validate_rules(signalling_rules.rules, self.config.signalling.n_samples)
+        self.signalling_rules = signalling_rules or RuleSet(build_signalling_rules(self.config))
+        # When to go round a stopped vehicle: STL over the ego's recent past
+        # (`stl_driver.passing`).
+        if passing_rules is not None:
+            validate_rules(passing_rules.rules, self.config.passing.n_samples)
+        self.passing_rules = passing_rules or RuleSet(build_passing_rules(self.config))
         self.optimizer = RobustnessOptimizer(self.rules, self.config)
         self.device = self.optimizer.device
 
@@ -259,18 +301,38 @@ class EgoPolicy(BaseDriver):
                 },
             )
 
+        # Read off the route as published, not as shifted below: a side shift
+        # is not a turn.
+        indicator, indicator_scalars = self._indicator(route, memory)
+
         # What the runtime asks of the ego besides its route: a speed to keep
         # under, and a distance off the route to drive (the route shifted).
         velocity_limit = velocity_limit_mps(ctx.renderer_data)
         offset = lateral_offset_m(ctx.renderer_data)
         offset_here = offset
+        pass_scalars: dict[str, float] = {}
+        # The route located once while it is unshifted, the usual case.
+        unshifted: tuple[RouteTable, float, float] | None = None
         if offset != 0.0:
             offsets = self._offsets_on_road(route, anchor, offset, ctx, memory)
             offset_here = float(offsets[0])
             route = shift_route(route, offsets)
+        else:
+            # Only when the runtime asks for no offset of its own: a shift it
+            # asks for is the runtime's to manage.
+            try:
+                unshifted = self._locate_ego(route, velocity_limit)
+            except ValueError:
+                passed = None
+            else:
+                passed, pass_scalars = self._pass_offsets(route, anchor, ctx, memory, unshifted)
+            if passed is not None:
+                unshifted = None
+                offsets = self._offsets_on_road(route, anchor, passed, ctx, memory)
+                route = shift_route(route, offsets)
 
         try:
-            frame = self._locate_ego(route, velocity_limit)
+            frame = unshifted or self._locate_ego(route, velocity_limit)
             inputs = self._build_inputs(
                 route_in_rig=route,
                 anchor=anchor,
@@ -285,7 +347,12 @@ class EgoPolicy(BaseDriver):
             # the right answer, and it is not worth failing the rollout over.
             return DriveResult(
                 trajectory_in_rig=hold_plan(ctx.time_now_us, speed_mps, self.config),
-                debug_scalars={"stl_bad_route": 1.0, "current_speed_mps": speed_mps},
+                debug_scalars={
+                    "stl_bad_route": 1.0,
+                    "current_speed_mps": speed_mps,
+                    **indicator_scalars,
+                },
+                turn_indicator=indicator,
             )
 
         with self._rollouts_lock:
@@ -293,6 +360,8 @@ class EgoPolicy(BaseDriver):
         solution = self.optimizer.solve(inputs, warm_start=warm_start)
 
         scalars = self._debug_scalars(solution, inputs, speed_mps)
+        scalars.update(indicator_scalars)
+        scalars.update(pass_scalars)
         if offset != 0.0:
             scalars["lateral_offset_asked_m"] = offset
             scalars["lateral_offset_on_road_m"] = offset_here
@@ -316,6 +385,7 @@ class EgoPolicy(BaseDriver):
                     offset0_m=offset0,
                 ),
                 debug_scalars=scalars,
+                turn_indicator=indicator,
             )
 
         with self._rollouts_lock:
@@ -328,15 +398,136 @@ class EgoPolicy(BaseDriver):
                 self._to_trajectory(params, inputs, ctx.time_now_us)
                 for params in solution.alternatives
             ],
+            turn_indicator=indicator,
         )
 
     # -- plumbing ----------------------------------------------------------
+
+    def _indicator(
+        self, route_in_rig: np.ndarray, memory: _RolloutMemory
+    ) -> tuple[TurnIndicator, dict[str, float]]:
+        """The turn-indicator command for this step -- a change of what this
+        rollout shows, or ``NO_COMMAND`` -- chosen by the signalling rules
+        (`stl_driver.signalling`), and what to report about it."""
+        with self._rollouts_lock:
+            lit = memory.indicator
+        wanted, scores = choose_indicator(
+            self.signalling_rules, route_in_rig, lit, self.config.signalling
+        )
+        with self._rollouts_lock:
+            memory.indicator = wanted
+        scalars = {"turn_indicator": float(int(wanted))}
+        scalars.update(
+            {f"stl_signal_{candidate.name.lower()}": score for candidate, score in scores.items()}
+        )
+        return indicator_command(wanted, lit), scalars
+
+    def _standing_aside(
+        self, centres: np.ndarray, radii: np.ndarray, table: RouteTable, station0: float
+    ) -> np.ndarray:
+        """``(A,)`` 1 for a disc of something standing still off our path: it
+        is `collision_free`'s business, but no reason to wait (`Col.OBSTRUCTION`).
+
+        Standing still is moving less than half a metre over the horizon as
+        forecast; off our path is clear of the ego's width round the route,
+        or behind the ego. A vehicle parked beside the road, or one stopped
+        in the next lane, never moves out of the way -- counted as an
+        obstruction it would excuse waiting beside it for ever.
+        """
+        if len(radii) == 0:
+            return np.zeros(0, dtype=np.float32)
+        limits = self.config.limits
+        still = np.linalg.norm(centres[-1] - centres[0], axis=-1) < 0.5
+        stations, offsets = project_to_frenet(table, centres[0])
+        clear_of_path = np.abs(offsets) - radii > limits.ego_width_m / 2.0 + 0.3
+        behind = stations < station0 - limits.ego_rear_m()
+        return (still & (clear_of_path | behind)).astype(np.float32)
+
+    def _pass_offsets(
+        self,
+        route: np.ndarray,
+        anchor: Pose,
+        ctx: DriveContext,
+        memory: _RolloutMemory,
+        frame: tuple[RouteTable, float, float],
+    ) -> tuple[np.ndarray | None, dict[str, float]]:
+        """The shift round a stopped vehicle, when the passing rules call for
+        one (`stl_driver.passing`): offsets per route waypoint, or ``None``;
+        and what to report about it. ``frame`` is `_locate_ego`'s answer for
+        ``route``."""
+        config = self.config
+        limits = config.limits
+        passing = config.passing
+        table, station0, _ = frame
+        obstacle = find_stopped_obstacle(
+            _actors_in_rig(ctx, anchor),
+            table,
+            station0,
+            ego_front_m=limits.ego_front_m(),
+            ego_rear_m=limits.ego_rear_m(),
+            ego_half_width_m=limits.ego_width_m / 2.0,
+            passing=passing,
+        )
+        red = light_requires_stop(ctx.renderer_data)
+        parked = obstacle is not None and is_parked(
+            obstacle, ego_half_width_m=limits.ego_width_m / 2.0, passing=passing
+        )
+        now_s = ctx.time_now_us * 1e-6
+        with self._rollouts_lock:
+            memory.passing_history.record(
+                now_s,
+                obstacle is not None,
+                parked,
+                red,
+                passing.wait_s,
+            )
+            was_passing = memory.pass_start_xy is not None
+            history = memory.passing_history
+            do_pass, scores = choose_pass(self.passing_rules, history, now_s, was_passing, passing)
+            going = obstacle if do_pass else None
+            if going is None:
+                memory.pass_start_xy = None
+            elif memory.pass_start_xy is None:
+                memory.pass_start_xy = anchor.transform_points(np.zeros((1, 3)))[0, :2]
+            start_xy = memory.pass_start_xy
+            memory.passed_box = None
+            if going is not None:
+                centre = anchor.transform_points(np.array([[*going.centre_xy, 0.0]]))[0, :2]
+                heading = anchor.rotation_matrix[:2, :2] @ going.heading_xy
+                memory.passed_box = (centre, heading, going.length_m, going.width_m)
+        scalars = {
+            "passing": float(going is not None),
+            "stl_pass_stay": scores[False],
+            "stl_pass_go": scores[True],
+        }
+        if obstacle is not None:
+            scalars["pass_obstacle_offset_m"] = obstacle.offset_m
+            scalars["pass_obstacle_half_width_m"] = obstacle.half_width_m
+            scalars["pass_obstacle_ahead_m"] = obstacle.rear_m - station0
+            scalars["pass_obstacle_alignment"] = obstacle.alignment
+            scalars["pass_obstacle_parked"] = float(parked)
+        if going is None or start_xy is None:
+            return None, scalars
+        start_rig = anchor.inverse().transform_points(np.array([[*start_xy, 0.0]]))[:, :2]
+        ramp_from, _ = project_to_frenet(table, start_rig)
+        stations, _ = project_to_frenet(table, np.asarray(route)[:, :2])
+        offsets = pass_offsets(
+            stations,
+            float(ramp_from[0]),
+            going,
+            ego_half_width_m=limits.ego_width_m / 2.0,
+            ego_front_m=limits.ego_front_m(),
+            ego_rear_m=limits.ego_rear_m(),
+            passing=passing,
+        )
+        scalars["pass_shift_m"] = float(np.max(np.abs(offsets)) * np.sign(offsets.sum()))
+        return offsets, scalars
 
     def _offsets_on_road(
         self,
         route: np.ndarray,
         anchor: Pose,
-        offset: float,
+        offset: float | np.ndarray,
         ctx: DriveContext,
         memory: _RolloutMemory,
     ) -> np.ndarray:
@@ -348,7 +539,7 @@ class EgoPolicy(BaseDriver):
         (`_RolloutMemory.road_unreadable`). A later session asks its own map
         afresh.
         """
-        asked = np.full(len(route), offset)
+        asked = np.broadcast_to(np.asarray(offset, dtype=np.float64), (len(route),)).copy()
         if ctx.map is None:
             return asked
         with self._rollouts_lock:
@@ -538,6 +729,20 @@ class EgoPolicy(BaseDriver):
         padded_centres, padded_radii = pad_actor_discs(
             forecast.centres, forecast.radii, config.limits.max_actor_discs
         )
+        excused = self._standing_aside(padded_centres, padded_radii, table, station0)
+        with self._rollouts_lock:
+            box = memory.passed_box
+        if box is not None and len(padded_radii):
+            centre, heading, length, width = box
+            to_rig = anchor.inverse()
+            centre_rig = to_rig.transform_points(np.array([[*centre, 0.0]]))[0, :2]
+            heading_rig = to_rig.rotation_matrix[:2, :2] @ heading
+            excused = np.maximum(
+                excused,
+                inside_box(
+                    padded_centres[0], centre_rig, heading_rig, length, width, margin_m=0.5
+                ).astype(np.float32),
+            )
 
         def scalar(value: float) -> torch.Tensor:
             """A 0-d tensor, so `torch.compile` traces it instead of baking it in."""
@@ -561,6 +766,7 @@ class EgoPolicy(BaseDriver):
             ego_disc_radius=ego_radius,
             lead_station_m=tensor(forecast.lead_station_m),
             lead_speed_mps=tensor(forecast.lead_speed_mps),
+            actor_excused=tensor(excused),
             stop_station_m=scalar(light.stop_station_m),
             light_gate=scalar(
                 config.limits.gate_magnitude_m if light.active else -config.limits.gate_magnitude_m
@@ -644,6 +850,34 @@ class EgoPolicy(BaseDriver):
             scalars["min_clearance_m"] = float(solution.signal[:, Col.CLEARANCE].min())
             scalars["min_headway_slack_m"] = float(solution.signal[:, Col.HEADWAY_SLACK].min())
         return scalars
+
+
+def _actors_in_rig(
+    ctx: DriveContext, anchor: Pose
+) -> list[tuple[np.ndarray, np.ndarray, float, float, float]]:
+    """Every actor the runtime reports, as `find_stopped_obstacle` takes them:
+    ``(centre_xy, heading_xy, speed_mps, length_m, width_m)`` in the rig frame."""
+    data = ctx.renderer_data
+    if data is None or not data.actors:
+        return []
+    to_rig = anchor.inverse()
+    actors = []
+    for actor in data.actors:
+        pose = actor.pose_local_to_aabb
+        centre = to_rig.transform_points(np.array([[pose.vec.x, pose.vec.y, pose.vec.z]]))[0, :2]
+        yaw = _yaw_in_rig(to_rig, np.array([pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w]))
+        velocity = actor.dynamic_state.linear_velocity
+        speed = float(np.hypot(velocity.x, velocity.y))
+        actors.append(
+            (
+                centre,
+                np.array([np.cos(yaw), np.sin(yaw)]),
+                speed,
+                float(actor.aabb.size_x),
+                float(actor.aabb.size_y),
+            )
+        )
+    return actors
 
 
 def warmed_up_policy(**kwargs: Any) -> EgoPolicy:

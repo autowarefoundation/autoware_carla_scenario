@@ -42,7 +42,7 @@ def _headings(route_xy: np.ndarray) -> np.ndarray:
 def offsets_on_road(
     route_in_rig: np.ndarray,
     anchor: Pose,
-    offset_m: float,
+    offset_m: float | np.ndarray,
     road: RoadMap,
     *,
     half_width_m: float,
@@ -56,7 +56,8 @@ def offsets_on_road(
             (not yet shifted).
         anchor: The rig's pose in the ``local`` frame, the map's
             (``session.latest_pose()``).
-        offset_m: The offset asked for, positive to the left.
+        offset_m: The offset asked for, positive to the left: one for every
+            waypoint, or ``(N,)``, one each.
         road: The map (``ctx.map``).
         half_width_m: Half the vehicle's width.
         margin_m: How far inside the road edge its side keeps.
@@ -68,8 +69,8 @@ def offsets_on_road(
         is on no road the map knows, the offset is as asked.
     """
     route = np.asarray(route_in_rig, dtype=np.float64)
-    asked = np.full(len(route), float(offset_m))
-    if offset_m == 0.0 or len(route) < 2:
+    asked = np.broadcast_to(np.asarray(offset_m, dtype=np.float64), (len(route),)).copy()
+    if not np.any(asked != 0.0) or len(route) < 2:
         return asked
     xy = route[:, :2]
     points_local = anchor.transform_points(route)[:, :2]

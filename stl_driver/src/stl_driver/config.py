@@ -12,6 +12,9 @@ import math
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+from stl_driver.passing import Passing
+from stl_driver.signalling import Signalling
+
 __all__ = [
     "Horizon",
     "Limits",
@@ -365,6 +368,11 @@ class Limits:
         """
         return self.ego_rear_axle_to_centre_m + self.ego_length_m / 2.0
 
+    def ego_rear_m(self) -> float:
+        """Distance from the rig origin back to the rear bumper: the length
+        not in front of it (`ego_front_m`)."""
+        return self.ego_length_m - self.ego_front_m()
+
     def plan_jerk_limit(self) -> float:
         """The largest rate of change of acceleration a plan may command."""
         return self.max_jerk_mps3 * self.plan_bound_inset
@@ -623,6 +631,10 @@ class STLDriverConfig:
     horizon: Horizon = field(default_factory=Horizon)
     limits: Limits = field(default_factory=Limits)
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+    #: When the turn indicators are switched on and off (`stl_driver.signalling`).
+    signalling: Signalling = field(default_factory=Signalling)
+    #: When and how a stopped vehicle is passed (`stl_driver.passing`).
+    passing: Passing = field(default_factory=Passing)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.
