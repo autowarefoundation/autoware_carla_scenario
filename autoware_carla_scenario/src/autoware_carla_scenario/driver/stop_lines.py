@@ -336,7 +336,7 @@ class StopLines:
             # Along and across the mouth's heading, in its own frame.
             offsets = at_mouth.transform_points(np.stack(points))[:, :2]
             for (along, across), stop_yaw in zip(
-                offsets, self._stop_line_yaws.get(key, [])
+                offsets.tolist(), self._stop_line_yaws.get(key, [])
             ):
                 turn = math.degrees(abs(normalize_angle_rad(stop_yaw - yaw)))
                 near = abs(along) <= _MOUTH_MATCH_M and abs(across) <= _MOUTH_LATERAL_M

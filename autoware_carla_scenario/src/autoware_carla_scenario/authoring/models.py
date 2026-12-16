@@ -66,6 +66,7 @@ __all__ = [
     "PEDESTRIAN_AUTO_MODELS",
     "Entity",
     "EntitySize",
+    "ModelChoice",
     "DEFAULT_MODELS",
     "GATE_CRITERIA",
     "GateCoverageItem",
@@ -582,13 +583,87 @@ class GoalSpec(LaneletChoice):
     _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
-class EntitySize(_Node):
-    """The size of the box an entity is to fill, in metres."""
+def _positive(value: "float | str") -> "float | str":
+    """A number that must be above 0; an expression is checked once a case
+    gives it its value (:func:`~.parameters.resolve_document`), and ``nan``
+    -- what an expression that does not evaluate becomes there -- is left
+    for the validator's finite-number check to report."""
+    if isinstance(value, float) and value <= 0.0:
+        raise ValueError("Input should be greater than 0")
+    return value
 
-    length: float = Field(gt=0.0)
-    width: float = Field(gt=0.0)
+
+#: A length above 0, or an expression over the document's parameters.
+PositiveNumberOrExpression = Annotated[
+    Union[float, str],
+    BeforeValidator(_number_or_expression),
+    AfterValidator(_positive),
+]
+
+
+class EntitySize(_Node):
+    """The size of the box an entity is to fill, in metres.
+
+    Either may be an expression over the document's parameters
+    (``docs/logical_scenarios.md``, "A road user's model in each case"), so
+    the cases of a sweep can give a ``vehicle_type: auto`` vehicle the size
+    of a car in one case and of a bus in another.
+    """
+
+    length: PositiveNumberOrExpression
+    width: PositiveNumberOrExpression
 
     _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
+
+    @property
+    def metres(self) -> tuple[float, float]:
+        """``(length, width)`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has given its numbers).
+
+        Raises:
+            ValueError: When either is still an expression.
+        """
+        if isinstance(self.length, str) or isinstance(self.width, str):
+            raise ValueError(
+                f"size {self.length} x {self.width} holds an expression: "
+                "resolve the document for a case first"
+            )
+        return self.length, self.width
+
+
+class ModelChoice(_Node):
+    """A ``vehicle_type`` chosen for each case: ``choices[by]``.
+
+    :attr:`by` is an expression over the document's parameters whose value,
+    in every case, is a whole number from 0 to ``len(choices) - 1``; the
+    blueprint (or ``auto``, ``auto:child``, ``auto:adult``) at that index is
+    the entity's ``vehicle_type`` in that case.  It is resolved with the
+    other expressions when the document is compiled
+    (:func:`~.parameters.resolve_document`), so a run sees a plain
+    ``vehicle_type``.  An ego takes none: its model is the run's
+    ``ego.vehicle_type``, which a sweep sets as any config key.
+    """
+
+    by: str
+    choices: list[str] = Field(min_length=1)
+
+    @field_validator("by", mode="before")
+    @classmethod
+    def _check_by(cls, value: Any) -> str:
+        if not is_expression(value):
+            raise ValueError(
+                "Input should be an expression written ${...}, whose value "
+                "is the index of the choice"
+            )
+        return str(value).strip()
+
+    @field_validator("choices")
+    @classmethod
+    def _check_choices(cls, value: list[str]) -> list[str]:
+        stripped = [choice.strip() for choice in value]
+        if any(not choice for choice in stripped):
+            raise ValueError("A choice must name a blueprint, not be blank")
+        return stripped
 
 
 class Entity(_Node):
@@ -628,7 +703,9 @@ class Entity(_Node):
     id: str
     kind: EntityKind = "vehicle"
     title: str = ""
-    vehicle_type: str = "vehicle.mini.cooper"
+    #: The blueprint, or one chosen for each case by a parameter
+    #: (:class:`ModelChoice`).
+    vehicle_type: Union[str, ModelChoice] = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
     #: km/h; may be an expression over the document's parameters.
@@ -684,6 +761,22 @@ class Entity(_Node):
             # and would also mark the field as set.
             object.__setattr__(self, "vehicle_type", wanted)
         return self
+
+    @property
+    def blueprint(self) -> str:
+        """The ``vehicle_type`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for).
+
+        Raises:
+            ValueError: When a parameter still chooses it
+                (:class:`ModelChoice`).
+        """
+        if not isinstance(self.vehicle_type, str):
+            raise ValueError(
+                f"Entity {self.id!r}'s vehicle_type is chosen by "
+                f"{self.vehicle_type.by}: resolve the document for a case first"
+            )
+        return self.vehicle_type
 
     @property
     def display_name(self) -> str:

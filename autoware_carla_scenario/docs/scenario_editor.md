@@ -41,6 +41,10 @@ drives it as a `bicycle`, and a Collision card's *With any* can name a
 
 A pedestrian's blueprint (*vehicle type*) may be `auto:child`, `auto:adult`
 or `auto`: the first walker, by id, of that `age` on the running CARLA.
+A blueprint a parameter chooses for each case (`vehicle_type: {by, choices}`,
+[Logical Scenarios](logical_scenarios.md#a-road-users-model-in-each-case))
+is shown on the card as written, and kept as it is: it is edited in the
+document's YAML.
 
 ## Which map: the Map library
 

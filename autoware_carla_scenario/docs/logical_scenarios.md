@@ -1095,6 +1095,8 @@ They may be written in
 * an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
 * an entity's or an action's `enabled`, which is true where the expression
   is not 0 ([Actions and entities only some cases have](#actions-and-entities-only-some-cases-have));
+* an entity's `size.length` and `size.width`, and the `by` of a
+  `vehicle_type` a parameter chooses ([A road user's model in each case](#a-road-users-model-in-each-case));
 * the route search's `ego_spawn_s`, `ego_goal_margin` and every length
   bound: a segment's `length.min` / `length.max` and a junction path's
   `before` / `after` bounds ([Route search expressions](#route-search-expressions)).
@@ -1262,6 +1264,56 @@ actions:
   but the ego's, with *Enabled when* for an expression once the document has
   parameters; a card the parameters' defaults leave out is drawn greyed, its
   expression beside its title.
+
+### A road user's model in each case
+
+One logical scenario often runs with road users of several categories -- an
+adult and a child crossing, a car and a bus oncoming -- that are the same
+scenario in every other respect. Rather than one document per category, a
+swept parameter chooses the model in each case:
+
+```yaml
+parameters:
+  - {name: walker_category, default: 0, min: 0, max: 1, description: "0 adult, 1 child"}
+  - {name: vehicle_category, default: 0, min: 0, max: 1, description: "0 car, 1 bus"}
+sweep:
+  constraints:
+    walker_category: [{type: values, values: [0, 1]}]
+    vehicle_category: [{type: values, values: [0, 1]}]
+
+entities:
+  - id: walker
+    kind: pedestrian
+    vehicle_type:
+      by: "${walker_category}"          # the index of the choice, in every case
+      choices: ["auto:adult", "auto:child"]
+  - id: oncoming
+    kind: vehicle
+    vehicle_type: auto                   # the vehicle nearest the size
+    size:
+      length: "${10.5 if vehicle_category == 1 else 4.5}"
+      width: "${2.5 if vehicle_category == 1 else 1.8}"
+```
+
+* `vehicle_type` is a blueprint (or `auto`, `auto:child`, `auto:adult`), or
+  `{by, choices}`: `by` is an expression whose value is a whole number from 0
+  to the number of choices less one, and the choice at that index is the
+  entity's `vehicle_type` in the case. It is resolved when the document is
+  compiled, as every expression is, so a run sees a plain `vehicle_type`.
+* `size.length` and `size.width` may be expressions, as a number field may:
+  an expression never chooses a text, so a `vehicle_type: auto` vehicle's
+  category is its size.
+* Each case is validated as the concrete scenario it is
+  ([What the validator checks](#what-the-validator-checks)): the choice it
+  makes must suit the entity's kind (a pedestrian's a `walker.*` blueprint
+  or an age), and its size must be above 0. A `by` whose value is no index
+  of the choices at the defaults or at a point of the grid is an error at
+  `vehicle_type.by`, naming the point.
+* The ego's model is not chosen this way (a validation error): it is the
+  run's `ego.vehicle_type`, which the export reads off the document, and a
+  sweep sets it as any config key.
+* The editor shows a choice on the entity's card as written, and leaves it
+  as it is; it is edited in the document's YAML.
 
 ### What the validator checks
 
