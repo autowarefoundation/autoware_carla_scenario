@@ -259,3 +259,26 @@ def test_a_roadside_place_with_a_yaw_keeps_it(monkeypatch: pytest.MonkeyPatch) -
     )
     assert place is not None
     assert place[3] == pytest.approx(45.0)
+
+
+def test_a_crosswalk_place_without_a_yaw_faces_across_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A crosswalk place is on no lane either: it faces across the crosswalk,
+    as the pose says, not East (#3512)."""
+    world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_position",
+        lambda position, reference: (10.0, 20.0, None, None),
+    )
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_along_lane",
+        lambda position, reference: (10.0, 20.0, None, -90.0),
+    )
+    place = _place(
+        world, RouteCrosswalkPose(junction=0, leg="entry", side="right", along=2.0)
+    )
+    assert place is not None
+    assert place[3] == pytest.approx(-90.0)
