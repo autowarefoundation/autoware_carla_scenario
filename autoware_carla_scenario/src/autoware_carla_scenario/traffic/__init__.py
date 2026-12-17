@@ -66,7 +66,7 @@ from .base import (
     TurningAtJunctions,
     WalkedEntity,
 )
-from .config import TrafficConfig, TrafficManagerBackendConfig
+from .config import TrafficConfig, TrafficManagerBackendConfig, TrafficParameters
 from .parameters import (
     BICYCLE_PARAMETER_BACKENDS,
     PEDESTRIAN_PARAMETER_BACKENDS,
@@ -107,6 +107,7 @@ __all__ = [
     "TrafficManagerBackend",
     "TrafficManagerBackendConfig",
     "TrafficParameterError",
+    "TrafficParameters",
     "VehicleParameters",
     "PedestrianParameters",
     "BicycleParameters",

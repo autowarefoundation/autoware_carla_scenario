@@ -104,8 +104,12 @@ Each task, on its node:
    (`backend_<name>-<array job id>_<task>.log`), so tasks never append to
    one file (#2247). What a local batch decides once
    for all its cases, every task decides the same, however the cases are
-   split into tasks (`cases_per_task`): the queue's settings (server, traffic,
-   `t4`, `t4scene`, world reset, backends) are the batch's first case's,
+   split into tasks (`cases_per_task`): the queue's settings (server, the
+   traffic backend, `t4`, `t4scene`, world reset, backends) are the batch's
+   first case's -- the cases must share the traffic backend's
+   `traffic.backend`, `traffic_manager.port` and `traffic.options`, or the
+   batch is refused before it is submitted, while each case runs with its own
+   `traffic.vehicles`, `traffic.pedestrians` and `traffic.bicycles` (#3568) --
    Rerun recordings are made when any case sets `rerun.enabled` (strict when
    any sets `rerun.strict`), and the canvas and the heavy metrics are the
    batch's. The manifest records which cases decide them

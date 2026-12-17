@@ -900,10 +900,11 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         # The queue is on the batch's first case's map: a case of this task on
         # another would run on it (#1241).  The submitting process refused
         # such a batch; refused again for a manifest it did not check.
-        run.check_batch_map(
-            [first_cfg, *configs],
-            ["the batch's first case", *(str(case["label"]) for case in cases)],
-        )
+        labels = ["the batch's first case", *(str(case["label"]) for case in cases)]
+        run.check_batch_map([first_cfg, *configs], labels)
+        # Likewise its traffic backend, built from the first case's config:
+        # each case brings only its own road users' parameters (#3568).
+        run.check_batch_traffic([first_cfg, *configs], labels)
         map_paths = run.resolve_map_paths(first_cfg.map)
         # The commit a branch resolved to, for the task's crash reports (#2460).
         crash_report.note_run(map_paths=map_paths)
@@ -943,6 +944,8 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
                     timeout_seconds=timeout,
                     case=run._odd_case(cfg),
                     file_stem=stem,
+                    # Its own, on the first case's backend (#3568).
+                    traffic=run.traffic_parameters(cfg),
                 )
                 # The monotonic clock: a wall clock stepped mid-case (NTP)
                 # would skew, or make negative, how long it took (#2323).
