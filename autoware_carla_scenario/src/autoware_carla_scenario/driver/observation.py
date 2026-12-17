@@ -262,8 +262,8 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         wheels = []
 
     # CARLA 0.9.x names a wheel's position ``position`` and reports it in world
-    # coordinates and centimetres (as mini_carla's ``location`` is); CARLA 1.0
-    # names it ``location`` and reports it in world coordinates and metres.
+    # coordinates and centimetres; CARLA 1.0 and mini_carla name it ``location``
+    # and report it in world coordinates and metres.
     # CARLA 0.10 names it ``location`` and leaves it at zero, which says nothing
     # about where the axle is: the bounding box below is all there is then.
     rear_points = []
@@ -280,7 +280,7 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         world = np.array(
             [[point.x, point.y, point.z] for point in rear_points], dtype=np.float64
         )
-        # Metres first (CARLA 1.0), then centimetres (CARLA 0.9.x, mini_carla):
+        # Metres first (CARLA 1.0, mini_carla), then centimetres (CARLA 0.9.x):
         # the first unit every rear wheel's whole position is plausible in. Read
         # in the other unit, a wheel lands tens of metres (or kilometres) off the
         # car on some axis, though its forward offset alone can look right
@@ -399,8 +399,9 @@ def _axle_offset(
 def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location]":
     """A wheel's ``position`` (CARLA 0.9.x) or else its ``location`` (CARLA 1.0,
     0.10 and mini_carla), in world coordinates and whatever unit the server
-    reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0), then
-    centimetres (CARLA 0.9.x, mini_carla), and CARLA 0.10's zeros say nothing.
+    reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0,
+    mini_carla), then centimetres (CARLA 0.9.x), and CARLA 0.10's zeros say
+    nothing.
 
     A false position gives way to the location, or to None without one.
     """

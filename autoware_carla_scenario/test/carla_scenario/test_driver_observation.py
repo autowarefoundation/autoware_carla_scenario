@@ -270,7 +270,7 @@ def test_carla_1_0_wheel_locations_in_metres_give_the_offset() -> None:
 @pytest.mark.parametrize("y", [0.0, 300.0])
 @pytest.mark.parametrize("x", [1.47, 1.53])
 def test_centimetres_in_the_band_are_not_read_as_metres(x: float, y: float) -> None:
-    """A centimetre server (mini_carla, CARLA 0.9.x) with the car about 1.5 m
+    """A centimetre server (CARLA 0.9.x) with the car about 1.5 m
     from the world origin along its heading: read as metres, the rear wheels'
     mean forward offset (x - 1.5 m, in centimetres, less x) still lands within
     5 m of the car (-4.47 m and +1.47 m), but each wheel lands tens of metres

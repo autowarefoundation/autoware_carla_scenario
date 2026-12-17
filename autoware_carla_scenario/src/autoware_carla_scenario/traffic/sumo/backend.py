@@ -4018,9 +4018,10 @@ class SumoTrafficBackend(TrafficBackend):
             tf = actor.get_transform()
             fwd = tf.get_forward_vector()
 
-            # `location` on CARLA 1.0 and 0.10, `position` before; world
-            # coordinates, in metres (CARLA 1.0) or centimetres (CARLA 0.9.x,
-            # mini_carla), whichever puts every wheel where a wheel can be.
+            # `location` on CARLA 1.0, 0.10 and mini_carla, `position` before;
+            # world coordinates, in metres (CARLA 1.0, mini_carla) or
+            # centimetres (CARLA 0.9.x), whichever puts every wheel where a
+            # wheel can be.
             points = [
                 getattr(w, "location", None) or getattr(w, "position")
                 for w in (wheels[0], wheels[1], wheels[2], wheels[3])
