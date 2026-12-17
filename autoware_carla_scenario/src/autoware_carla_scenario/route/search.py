@@ -396,11 +396,15 @@ class _Search:
                 return False
         if not all(tristate_holds(seg.private, f.is_private(ll)) for ll in way):
             return False
-        if seg.traffic_light != "any":
+        if seg.traffic_light != "any" or seg.traffic_light_arrow != "any":
             lit = any(f.has_traffic_light(ll) for ll in way) or (
                 entry is not None and f.has_traffic_light(entry)
             )
             if not tristate_holds(seg.traffic_light, lit):
+                return False
+            # Either answer about an arrow is about a signalised turn: an
+            # unsignalised junction has no arrow, but no "no arrow" either.
+            if seg.traffic_light_arrow != "any" and not lit:
                 return False
         if seg.traffic_light_arrow != "any":
             arrows: set[str] = set()
