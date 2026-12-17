@@ -297,3 +297,17 @@ def test_a_sweep_plan_that_is_a_fifo_is_not_read(
     _stat_says_regular(monkeypatch, tmp_path, sweep / SWEEP_PLAN)
     with pytest.raises(NotARegularFile):
         promptly(read_sweep_plan, sweep / SWEEP_PLAN)
+
+
+def test_the_refusal_pickles_and_copies_with_its_path(tmp_path: Path) -> None:
+    import copy
+    import pickle
+
+    from autoware_carla_scenario.regular_file import NotARegularFile
+
+    error = NotARegularFile(tmp_path / "f")
+    for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+        assert isinstance(clone, NotARegularFile)
+        assert clone.filename == str(tmp_path / "f")
+        assert clone.errno == error.errno
+        assert str(clone) == str(error)

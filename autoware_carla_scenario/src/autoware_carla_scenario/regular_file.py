@@ -35,11 +35,16 @@ class NotARegularFile(OSError):
     ``[Errno 22] ...: 'path'``: each reader's message names the path
     already (``{path}: ... cannot be read (not a regular file)``)."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path | str) -> None:
         super().__init__(errno.EINVAL, NOT_A_REGULAR_FILE, os.fspath(path))
 
     def __str__(self) -> str:
         return NOT_A_REGULAR_FILE
+
+    def __reduce__(self) -> tuple[type[NotARegularFile], tuple[str]]:
+        # OSError rebuilds itself from (errno, strerror, filename), which
+        # this __init__ does not take: pickle and copy it by its path.
+        return (type(self), (str(self.filename),))
 
 
 def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
