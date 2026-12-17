@@ -917,6 +917,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
                 f"-carla-secondary-port={slot.secondary}",
             ],
             rerun=rerun,
+            case_configs=configs,
         )
 
         task.update(state="running")
