@@ -47,8 +47,8 @@ PyO3 binding in [`python/`](python), `stl_driver._core`). The DSL only builds
 formulas: each becomes a small JSON tree the core evaluates, so a custom rule
 costs nothing extra at run time, and `formula.robustness(signal)` evaluates one
 on a signal of your own. The Rust core also carries the same ten rules as
-built-ins (`core/src/rules.rs`), for callers without Python such as the web
-editor's preview. `rules.py` stays the specification the Python policy drives
+built-ins (`core/src/rules.rs`), for callers without Python such as its Rust
+tests. `rules.py` stays the specification the Python policy drives
 by, and `tests/test_binding.py` checks it builds exactly the core's built-ins
 for several configs, so a change to one that is not mirrored in the other
 fails there.

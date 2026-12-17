@@ -85,7 +85,7 @@ an interval past the horizon pads with `-1e9` as upstream does (and
 
 ## Public API
 
-For the PyO3 binding and the wasm preview, everything goes through
+For the PyO3 binding, everything goes through
 `StlDriver` and two serde types.
 
 ```rust
