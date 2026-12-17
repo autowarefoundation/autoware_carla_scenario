@@ -44,12 +44,7 @@ from ..constants import FIXED_DELTA_SECONDS
 from ..debug_markers import DebugMarkers
 from ..coordinate.map_manager import run_carla_map
 from ..driver.base import BaseEgoDriverClient, DriverClientConfig, EgoObservation
-from ..driver.control import (
-    ControlConfig,
-    TrajectoryFollower,
-    steer_angle,
-    steer_command,
-)
+from ..driver.control import ControlConfig, TrajectoryFollower
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
@@ -549,7 +544,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._record_t4(world, elapsed, actor, observation)
 
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
-        steer = self._measured_steer(actor) if self._lateral is not None else 0.0
+        steer = (
+            self._measured_steer(actor, observation.speed_mps)
+            if self._lateral is not None
+            else 0.0
+        )
 
         if self._is_policy_step():
             self._run_policy_step(actor, observation, steer)
@@ -1300,9 +1299,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         except Exception:  # noqa: BLE001 - a lost frame must not stop the run
             logger.exception("recording camera %s's frame failed", logical_id)
 
-    def _measured_steer(self, actor: "carla.Actor") -> float:
+    def _measured_steer(self, actor: "carla.Actor", speed_mps: float) -> float:
         """The ego's tire angle, rad, positive left: CARLA's front wheels', else
-        the angle the last command asked for."""
+        the angle the last command asked for at *speed_mps*."""
         try:
             angle = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - a carried or fake actor has no wheels
@@ -1311,7 +1310,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return angle
         steer = float(actor.get_control().steer)
         # CARLA steers positive right; the rig frame is positive left.
-        return -steer_angle(steer, self._follower.config)
+        return -self._follower.steer_angle(steer, speed_mps)
 
     def _apply_control(
         self, actor: "carla.Actor", observation: EgoObservation, steer: float
@@ -1343,6 +1342,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 velocities = published.velocities
                 accelerations = published.accelerations
         self._follower.follow_wheel_grip(actor)
+        self._follower.follow_steering(actor)
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1359,7 +1359,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if angle is not None and math.isfinite(angle):
                 # Rig frame positive left; CARLA steers positive right.
                 command = dataclasses.replace(
-                    command, steer=-steer_command(angle, self._follower.config)
+                    command,
+                    steer=-self._follower.steer_command(angle, observation.speed_mps),
                 )
             elif angle is not None and not self._warned_steer:
                 self._warned_steer = True

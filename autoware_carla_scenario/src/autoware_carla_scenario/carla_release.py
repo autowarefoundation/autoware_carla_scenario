@@ -42,13 +42,16 @@ __all__ = [
     "CARLA_RELEASE",
     "DEFAULT_CARLA_REF",
     "MINI_CARLA_CLIENT_REF",
+    "MINI_CARLA_VERSION_TAG",
     "backend_client_problem",
     "client_ref_for_backend",
     "client_server_mismatch",
     "default_max_steer_angle_deg",
     "default_steer_exponent",
+    "note_server_version",
     "select_default_client",
     "server_family",
+    "server_is_mini_carla",
     "version_family",
     "walker_max_speed_mps",
     "walker_speed_scale",
@@ -154,6 +157,32 @@ def server_family() -> str:
     if ref == "ue5-dev" or ref.startswith("0."):
         return "0.10"
     return "1"
+
+
+MINI_CARLA_VERSION_TAG = "mini-carla"
+"""What mini-carla's ``Client.get_server_version()`` carries
+(``1.0.0-mini-carla``): it speaks a CARLA branch's RPC, so its family
+(:func:`server_family`) cannot tell it from that CARLA."""
+
+#: The ``carla::version()`` of the server last reached (:func:`note_server_version`).
+_server_version: Optional[str] = None
+
+
+def note_server_version(version: Optional[str]) -> None:
+    """Record the ``Client.get_server_version()`` of the server the runs speak
+    to (the server manager's version check), for :func:`server_is_mini_carla`;
+    ``None`` forgets it."""
+    global _server_version  # noqa: PLW0603 - one server per process at a time
+    _server_version = version
+
+
+def server_is_mini_carla() -> bool:
+    """Whether the server last reached (:func:`note_server_version`) is
+    mini-carla, whose vehicles steer by their own wheels' ``max_steer_angle``
+    and ``steering_curve`` rather than by :func:`default_max_steer_angle_deg`
+    (``TrajectoryFollower.follow_steering``).  ``False`` while none was."""
+    version = _server_version
+    return version is not None and MINI_CARLA_VERSION_TAG in version
 
 
 # What the vehicles and walkers of each family do with the controls they are

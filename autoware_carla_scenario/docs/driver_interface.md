@@ -164,7 +164,7 @@ driver:
   control:
     lookahead_gain_s: 0.6
     wheelbase_m: 2.8
-    max_steer_angle_deg: null   # null: the server's, 53 deg on CARLA 1.0, 56 on 0.10
+    max_steer_angle_deg: null   # null: the server's, 53 deg on CARLA 1.0, 56 on 0.10; the vehicle's own on mini-carla
     max_steer_angle_rad: null   # ... or the same in radians; set one of the two
     steer_exponent: null        # null: the server's, 1 (53 deg * steer) on CARLA 1.0, 2 (56 deg * steer**2) on 0.10
     yaw_rate_ki: 3.0            # integral trim on the measured yaw rate
@@ -226,6 +226,18 @@ keys (`driver.control.max_steer_angle_deg and max_steer_angle_rad set the same
 angle, ...; set one of them to null`), since neither may silently win. `conf/driver/default.yaml` leaves both
 of the full lock's null, so `driver.control.max_steer_angle_rad=0.6` and
 `driver.control.max_steer_angle_deg=35` each work as an override.
+On mini-carla (`server.backend=mini_carla`, [mini_carla.md](mini_carla.md)),
+whose vehicles do not steer as CARLA 1.0's MKZ the default map is measured on,
+the follower leaves both of the steering map's keys at their defaults
+(`max_steer_angle_deg` and `steer_exponent` null) for the vehicle's own
+response: linear in the steer, full lock the front wheel's `max_steer_angle`
+times its `steering_curve` at the current speed (70 degrees times 0.92 at
+4 m/s, 0.86 at 10 m/s on mini-carla 0.15.1), read off the ego's physics
+control once (#3522). The 53 degree map would turn mini-carla's wheels 14-22%
+more than it asks. A map set in the config is steered by as set, and on CARLA
+the defaults are the server's, as above. mini-carla is told by the server
+version the server manager reads as it starts or reuses the server
+(`1.0.0-mini-carla`), not by the client, which is ue58-dev's for both.
 What the controller divides by -- `wheelbase_m`,
 `max_steer_angle_deg` (or `_rad`), `steer_exponent`, `min_lookahead_m` and
 `velocity_lookahead_time` -- must be positive, and `max_lookahead_m` at least
@@ -451,7 +463,8 @@ Autoware's does. Where the chain differs from the replay:
 - The steering actuator and the yaw response are CARLA's vehicle physics, not the
   replay's identified X2 plant (`PLANT_SCHED`, `PLANT_CENTRE`, `PLANT_FRICTION`,
   `PLANT_YAW`); the MPC's command reaches CARLA through `control`'s steering map
-  (`max_steer_angle_deg`, `steer_exponent`).
+  (`max_steer_angle_deg`, `steer_exponent`; on mini-carla, by default, the
+  vehicle's own, at the ego's speed).
 - The MPC ticks on its own 0.03 s clock, but CARLA steps every 0.05 s: a step runs
   the ticks that fell due within it, all on the pose at the step.
 - The localization lag delays only what the controller reads; the policy is told

@@ -76,6 +76,25 @@ def test_a_server_of_another_branch_names_the_client_to_select(
     assert not manager.reused
 
 
+@pytest.mark.version_check
+def test_the_version_check_notes_a_mini_carla(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The follower steers mini-carla's vehicles by their own response
+    (#3522), told by the server version the check reads."""
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    class _Mini(_VersionedClient):
+        server_version = "1.0.0-mini-carla"
+
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    monkeypatch.setattr(server_module.carla, "Client", _Mini)
+    manager = CarlaServerManager(host="127.0.0.1", port=2000, reuse_if_running=True)
+    monkeypatch.setattr(manager, "_ping", lambda: True)
+    manager.start()
+    assert carla_release.server_is_mini_carla()
+
+
 def test_the_installed_carla_is_the_fallback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

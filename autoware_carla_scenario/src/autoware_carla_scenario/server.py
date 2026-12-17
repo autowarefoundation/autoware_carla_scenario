@@ -30,6 +30,7 @@ from .carla_release import (
     MINI_CARLA_CLIENT_REF,
     backend_client_problem,
     client_server_mismatch,
+    note_server_version,
 )
 from .dotenv_file import load_run_dotenv
 
@@ -1152,6 +1153,9 @@ class CarlaServerManager:
         except Exception as exc:  # typesafe_carla raises RuntimeError and others
             logger.debug("CARLA version check skipped: %s", exc)
             return
+        # Whether it is mini-carla, which steers by its vehicles' own wheels
+        # (carla_release.server_is_mini_carla).
+        note_server_version(str(versions[1]))
         problem = client_server_mismatch(*versions)
         if problem is not None:
             raise RuntimeError(problem)

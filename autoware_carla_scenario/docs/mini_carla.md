@@ -141,6 +141,12 @@ for the details.
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
   vehicle dynamics or perception.
 
+- Its vehicles steer by their wheels' `max_steer_angle` (70 degrees) times
+  the `steering_curve` at the speed, linear in the steer, not as CARLA 1.0's
+  MKZ (53 degrees, linear). The trajectory follower steers them by that
+  response when `driver.control` (or `ros2.control`) leaves the steering map
+  at its default ([driver_interface.md](driver_interface.md), #3522).
+
 The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
 default) works as on CARLA.
 
