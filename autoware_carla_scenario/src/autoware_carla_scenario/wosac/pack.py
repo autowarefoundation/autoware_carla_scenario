@@ -39,6 +39,7 @@ from google.protobuf.message import DecodeError
 from ..nesting import loads_json
 from ..atomic_file import write_chunks_atomically
 from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
+from ..regular_file import NotARegularFile, read_regular_bytes, read_regular_text
 from ..seed import check_whole_number
 from ..t4_scene.grid import files_under
 from ._proto import sim_agents_submission_pb2 as pb
@@ -98,10 +99,13 @@ def read_rollouts(path: Path | str) -> pb.ScenarioRollouts:
 
     Raises:
         ValueError: If the file does not hold one (a truncated export, a
-            stray file), naming the file.
+            stray file), or is no regular file (a FIFO, which would block
+            its reader, #3604), naming the file.
     """
     try:
-        return pb.ScenarioRollouts.FromString(Path(path).read_bytes())
+        return pb.ScenarioRollouts.FromString(read_regular_bytes(Path(path)))
+    except NotARegularFile as error:
+        raise ValueError(f"{path}: cannot be read ({error})") from None
     except DecodeError as error:
         raise ValueError(f"{path}: not a ScenarioRollouts ({error})") from None
 
@@ -122,7 +126,10 @@ def read_run(path: Path | str) -> Optional[dict[str, Any]]:
     if not sidecar.is_file():
         return None
     try:
-        run = loads_json(sidecar.read_text(encoding="utf-8"))
+        run = loads_json(read_regular_text(sidecar))
+    except NotARegularFile as error:
+        # Replaced by one since is_file() (#3604).
+        raise ValueError(f"{sidecar}: cannot be read ({error})") from None
     # RecursionError: nested too deep for json.loads() (#2965).
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{sidecar}: not JSON ({error})") from None
@@ -370,7 +377,11 @@ def read_submission(paths: Iterable[Path | str]) -> pb.SimAgentsChallengeSubmiss
     rollouts: list[pb.ScenarioRollouts] = []
     for path in paths:
         try:
-            shard = pb.SimAgentsChallengeSubmission.FromString(Path(path).read_bytes())
+            shard = pb.SimAgentsChallengeSubmission.FromString(
+                read_regular_bytes(Path(path))
+            )
+        except NotARegularFile as error:
+            raise ValueError(f"{path}: cannot be read ({error})") from None
         except DecodeError as error:
             raise ValueError(
                 f"{path}: not a SimAgentsChallengeSubmission ({error})"

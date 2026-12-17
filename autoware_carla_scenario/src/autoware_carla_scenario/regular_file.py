@@ -3,11 +3,12 @@
 A reader that globs a directory of runs (``*_gate.json``, a SLURM batch's
 ``slurm/submissions/*.json``) and opens what it finds with
 ``Path.read_text()`` hangs on a FIFO there: ``open()`` of a FIFO with no
-writer blocks until one comes, which may be never (#3591, #3593, #3603).
-:func:`read_regular_text` looks at the path before it opens it, opens it
-without waiting for a writer, and looks at what it opened again, so neither
-a FIFO there nor one put there in between is read; a device or a socket is
-not read either.
+writer blocks until one comes, which may be never (#3591, #3593, #3603,
+#3604).  :func:`read_regular_text` -- and, for a file read as bytes,
+:func:`read_regular_bytes` and :func:`open_regular` -- looks at the path
+before it opens it, opens it without waiting for a writer, and looks at what
+it opened again, so neither a FIFO there nor one put there in between is
+read; a device or a socket is not read either.
 
 Free of imports of the package, so that any module can use it.
 """
@@ -15,11 +16,19 @@ Free of imports of the package, so that any module can use it.
 from __future__ import annotations
 
 import errno
+import io
 import os
 import stat
 from pathlib import Path
+from typing import BinaryIO
 
-__all__ = ["NOT_A_REGULAR_FILE", "NotARegularFile", "read_regular_text"]
+__all__ = [
+    "NOT_A_REGULAR_FILE",
+    "NotARegularFile",
+    "open_regular",
+    "read_regular_bytes",
+    "read_regular_text",
+]
 
 #: What the ``OSError`` :func:`read_regular_text` raises for a path that is
 #: neither a regular file nor a directory says.
@@ -47,23 +56,22 @@ class NotARegularFile(OSError):
         return (type(self), (str(self.filename),))
 
 
-def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
-    """The text (UTF-8) of the file at *path*, read only when it is a regular
-    file, as ``path.read_text(encoding="utf-8")`` reads it otherwise.
+def open_regular(path: Path, *, follow_symlinks: bool = True) -> BinaryIO:
+    """The file at *path* opened to read bytes, only when it is a regular
+    file, as ``path.open("rb")`` opens it otherwise.
 
-    A symbolic link to a regular file is followed, as ``read_text()``
-    follows it, unless *follow_symlinks* is false: then a link at *path*
-    (its last component) is not a regular file, and is never opened.
+    A symbolic link to a regular file is followed, as ``open()`` follows it,
+    unless *follow_symlinks* is false: then a link at *path* (its last
+    component) is not a regular file, and is never opened.
 
     Raises:
         FileNotFoundError: Nothing is at *path* (or a link there dangles).
-        IsADirectoryError: *path* is a directory, as ``read_text()`` raises.
+        IsADirectoryError: *path* is a directory, as ``open()`` raises.
         NotARegularFile: *path* is anything else that is no regular file -- a
             FIFO, a socket, a device, or a link when *follow_symlinks* is
             false (an ``OSError``).
-        OSError: *path* cannot be read.
-        ValueError: The text is not UTF-8 (``UnicodeDecodeError``), or *path*
-            holds a NUL.
+        OSError: *path* cannot be opened.
+        ValueError: *path* holds a NUL.
     """
     mode = os.stat(path, follow_symlinks=follow_symlinks).st_mode
     if stat.S_ISDIR(mode):
@@ -85,7 +93,38 @@ def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
             raise NotARegularFile(path)
         # O_NONBLOCK changes nothing for a regular file; cleared anyway.
         os.set_blocking(fd, True)
-        with open(fd, encoding="utf-8", closefd=False) as file:
-            return file.read()
-    finally:
+        return open(fd, "rb")
+    except BaseException:
         os.close(fd)
+        raise
+
+
+def read_regular_bytes(path: Path, *, follow_symlinks: bool = True) -> bytes:
+    """The bytes of the file at *path*, read only when it is a regular file,
+    as ``path.read_bytes()`` reads them otherwise (:func:`open_regular`, which
+    says what it raises)."""
+    with open_regular(path, follow_symlinks=follow_symlinks) as file:
+        return file.read()
+
+
+def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
+    """The text (UTF-8) of the file at *path*, read only when it is a regular
+    file, as ``path.read_text(encoding="utf-8")`` reads it otherwise.
+
+    A symbolic link to a regular file is followed, as ``read_text()``
+    follows it, unless *follow_symlinks* is false: then a link at *path*
+    (its last component) is not a regular file, and is never opened.
+
+    Raises:
+        FileNotFoundError: Nothing is at *path* (or a link there dangles).
+        IsADirectoryError: *path* is a directory, as ``read_text()`` raises.
+        NotARegularFile: *path* is anything else that is no regular file -- a
+            FIFO, a socket, a device, or a link when *follow_symlinks* is
+            false (an ``OSError``).
+        OSError: *path* cannot be read.
+        ValueError: The text is not UTF-8 (``UnicodeDecodeError``), or *path*
+            holds a NUL.
+    """
+    with open_regular(path, follow_symlinks=follow_symlinks) as file:
+        with io.TextIOWrapper(file, encoding="utf-8") as text:
+            return text.read()

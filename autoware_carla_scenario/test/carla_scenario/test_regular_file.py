@@ -1,6 +1,7 @@
 """regular_file: a file an output tree holds is read only when it is a regular
 file, so that a FIFO there (no writer, ever) is refused rather than blocking
-its reader -- ``scenario-gate``, ``scenario-slurm``, the viewer (#3603).
+its reader -- ``scenario-gate``, ``scenario-slurm``, the viewer (#3603),
+``scenario-t4scene`` and ``scenario-wosac`` (#3604).
 
 Each call that could block on a FIFO goes through the ``promptly`` fixture,
 so a regression fails the test rather than hanging it."""
@@ -35,6 +36,8 @@ from autoware_carla_scenario.gate.sweep_plan import (
 from autoware_carla_scenario.regular_file import (
     NOT_A_REGULAR_FILE,
     NotARegularFile,
+    open_regular,
+    read_regular_bytes,
     read_regular_text,
 )
 from autoware_carla_scenario.run_results.cases import batch_entries
@@ -46,8 +49,18 @@ from autoware_carla_scenario.slurm.manifest import (
     write_json,
 )
 from autoware_carla_scenario.slurm.status import active_jobs
+from autoware_carla_scenario.t4_scene import __main__ as t4scene_cli
+from autoware_carla_scenario.t4_scene.grid import files_under, trajectory_logs
+from autoware_carla_scenario.wosac import __main__ as wosac_cli
+from autoware_carla_scenario.wosac.pack import (
+    read_rollouts,
+    read_run,
+    read_submission,
+    rollout_files,
+)
 
 from .test_gate import _record, _write
+from .test_wosac import _write_log
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
 
@@ -105,6 +118,31 @@ def test_what_read_text_raises_is_raised(tmp_path: Path) -> None:
     bad.write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError):
         read_regular_text(bad)
+
+
+def test_bytes_are_read_only_from_a_regular_file(
+    tmp_path: Path, promptly: Callable[..., Any]
+) -> None:
+    path = tmp_path / "a.pb"
+    path.write_bytes(b"\x00\xff\r\n")
+    assert read_regular_bytes(path) == path.read_bytes()
+    with open_regular(path) as file:
+        assert list(file) == [b"\x00\xff\r\n"]
+    link = tmp_path / "link.pb"
+    link.symlink_to(path)
+    assert read_regular_bytes(link) == path.read_bytes()
+    with pytest.raises(NotARegularFile):
+        read_regular_bytes(link, follow_symlinks=False)
+    fifo = tmp_path / "fifo.pb"
+    os.mkfifo(fifo)
+    with pytest.raises(NotARegularFile):
+        promptly(read_regular_bytes, fifo)
+    with pytest.raises(NotARegularFile):
+        promptly(open_regular, fifo)
+    with pytest.raises(FileNotFoundError):
+        read_regular_bytes(tmp_path / "missing.pb")
+    with pytest.raises(IsADirectoryError):
+        open_regular(tmp_path)
 
 
 def _stat_says_regular(
@@ -311,3 +349,111 @@ def test_the_refusal_pickles_and_copies_with_its_path(tmp_path: Path) -> None:
         assert clone.filename == str(tmp_path / "f")
         assert clone.errno == error.errno
         assert str(clone) == str(error)
+
+
+def test_a_fifo_opened_as_bytes_after_it_was_looked_at_is_not_read(
+    tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fifo = tmp_path / "a.pb"
+    _stat_says_regular(monkeypatch, tmp_path, fifo)
+    with pytest.raises(NotARegularFile):
+        promptly(read_regular_bytes, fifo)
+
+
+# ---------------------------------------------------------------------------
+# Trajectory logs and rollouts (scenario-t4scene, scenario-wosac, #3604)
+# ---------------------------------------------------------------------------
+
+LOG = ".trajectory.jsonl"
+
+
+def test_files_under_a_directory_are_its_regular_files_only(
+    tmp_path: Path, promptly: Callable[..., Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    runs = tmp_path / "runs"
+    (runs / "a").mkdir(parents=True)
+    log = runs / "a" / f"Run{LOG}"
+    log.write_text("", encoding="utf-8")
+    # A link to a regular log is followed, as before.
+    linked = runs / f"Linked{LOG}"
+    linked.symlink_to(tmp_path / f"Target{LOG}")
+    (tmp_path / f"Target{LOG}").write_text("", encoding="utf-8")
+    fifo = runs / f"Fifo{LOG}"
+    os.mkfifo(fifo)
+    dangling = runs / f"Dangling{LOG}"
+    dangling.symlink_to(tmp_path / "missing")
+    to_fifo = runs / f"ToFifo{LOG}"
+    to_fifo.symlink_to(fifo)
+    (runs / f"Dir{LOG}").mkdir()
+    with caplog.at_level(logging.WARNING):
+        assert promptly(trajectory_logs, [runs]) == [linked, log]
+    for skipped in (fifo, dangling, to_fifo, runs / f"Dir{LOG}"):
+        assert f"{skipped}: skipped, not a regular file" in caplog.text
+    # A path named itself is kept, for its reader to refuse naming it.
+    assert files_under([fifo], LOG) == [fifo]
+
+
+def test_read_rollouts_refuses_a_fifo_naming_it(
+    tmp_path: Path, promptly: Callable[..., Any]
+) -> None:
+    fifo = tmp_path / "Run.wosac.pb"
+    os.mkfifo(fifo)
+    assert promptly(rollout_files, [tmp_path]) == []
+    with pytest.raises(ValueError, match=f"{fifo}: cannot be read \\(not a regular"):
+        promptly(read_rollouts, fifo)
+    with pytest.raises(ValueError, match=f"{fifo}: cannot be read"):
+        promptly(read_submission, [fifo])
+
+
+def test_a_rollouts_sidecar_put_there_as_a_fifo_is_not_read(
+    tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sidecar = tmp_path / "Run.wosac.json"
+    _stat_says_regular(monkeypatch, tmp_path, sidecar)
+    with pytest.raises(ValueError, match=f"{sidecar}: cannot be read"):
+        promptly(read_run, tmp_path / "Run.wosac.pb")
+
+
+def test_scenario_t4scene_skips_a_fifo_among_the_logs(
+    tmp_path: Path, promptly: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    _write_log(runs / f"Good{LOG}")
+    fifo = runs / f"Fifo{LOG}"
+    os.mkfifo(fifo)
+    assert promptly(t4scene_cli.main, [str(runs), "--no-map"]) == 0
+    assert "Good" in capsys.readouterr().out
+    # Named itself, it is refused, naming it, and the command fails.
+    assert promptly(t4scene_cli.main, [str(fifo), "--no-map"]) == 1
+    assert f"{fifo}: not a regular file" in capsys.readouterr().err
+    # A directory holding nothing else holds no log.
+    (runs / f"Good{LOG}").unlink()
+    with pytest.raises(SystemExit) as raised:
+        promptly(t4scene_cli.main, [str(runs), "--no-map"])
+    assert raised.value.code == 2
+    assert "no trajectory log found" in capsys.readouterr().err
+
+
+def test_scenario_wosac_skips_a_fifo_among_the_logs_and_rollouts(
+    tmp_path: Path, promptly: Callable[..., Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    _write_log(runs / f"Run{LOG}")
+    fifo_log = runs / f"Fifo{LOG}"
+    os.mkfifo(fifo_log)
+    assert promptly(wosac_cli.main, ["export", str(runs)]) == 0
+    assert "Run.wosac.pb" in capsys.readouterr().out
+    assert promptly(wosac_cli.main, ["export", str(fifo_log)]) == 1
+    assert f"{fifo_log}: not a regular file" in capsys.readouterr().err
+
+    fifo_rollouts = runs / "Fifo.wosac.pb"
+    os.mkfifo(fifo_rollouts)
+    out = tmp_path / "submission"
+    assert promptly(wosac_cli.main, ["pack", str(runs), "-o", str(out)]) == 0
+    capsys.readouterr()
+    assert promptly(wosac_cli.main, ["pack", str(fifo_rollouts), "-o", str(out)]) == 1
+    assert f"{fifo_rollouts}: cannot be read (not a regular file)" in (
+        capsys.readouterr().err
+    )

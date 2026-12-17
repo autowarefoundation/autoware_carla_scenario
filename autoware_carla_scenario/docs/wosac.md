@@ -67,6 +67,11 @@ directory with no log under it is (exit 2). So is an `--object-ids` file with an
 with two keys of one role (`ego` and `hero`). Ctrl-C prints
 `scenario-wosac: interrupted` and exits 130.
 
+As for a [T4 Scene](t4_scene.md), only regular files under a directory are
+logs (and, for `pack`, rollouts): a FIFO or anything else of the name that
+is no regular file is left out with a warning, and one named on the command
+line fails, naming it, without being opened (#3604).
+
 ### `pack`
 
 | Option | Default | Description |
