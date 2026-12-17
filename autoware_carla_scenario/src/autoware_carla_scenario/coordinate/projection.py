@@ -455,10 +455,15 @@ def map_origin(
 
     The one map anchored without either is the Lanelet2 map roadgen converts
     an OpenDRIVE-only map to (:mod:`..maps.derived_lanelet2`) whose OpenDRIVE
-    has no usable ``geoReference`` -- common in hand-written maps and
-    RoadRunner exports: roadgen places such a map at (0, 0), and it is read
-    from its local tags in the OpenDRIVE's own frame, where the origin moves
-    nothing (#3533).
+    has no usable ``geoReference``: it is anchored at (0, 0) (#3533).  It is
+    read with ``local_xy``, from its local tags in the OpenDRIVE's own frame,
+    so the origin places nothing; it only feeds the check of the nodes'
+    lat/lon against those tags.  For a missing or empty ``geoReference`` --
+    common in hand-written maps and RoadRunner exports -- roadgen wrote the
+    lat/lon about (0, 0) too, and the two agree.  For one that is present but
+    not readable here (no ``+lat_0``, say), roadgen wrote them where its PROJ
+    string puts them: the check then warns that they disagree, and the map is
+    still read, in the right place, from its local tags.
 
     Raises:
         ValueError: If a given OpenDRIVE file lacks a valid ``geoReference``
@@ -476,11 +481,11 @@ def map_origin(
         except ValueError as error:
             if not _converted_by_roadgen(lanelet2_path):
                 raise
-            # roadgen placed the map at (0, 0) itself, and it is read from its
-            # local tags, in the OpenDRIVE's own frame: no origin moves it.
+            # Read with local_xy from its local tags, in the OpenDRIVE's own
+            # frame: the origin only feeds the lat/lon check against them.
             logger.info(
-                "%s; %s was converted from it by roadgen, which placed it at "
-                "latitude 0, longitude 0: anchoring it there",
+                "%s; %s was converted from it by roadgen and is read from its "
+                "local tags: anchoring it at latitude 0, longitude 0",
                 error,
                 Path(lanelet2_path).name,
             )
@@ -491,8 +496,9 @@ def map_origin(
 
 def _converted_by_roadgen(lanelet2_path: Path) -> bool:
     """Whether *lanelet2_path* is a Lanelet2 map roadgen converted from an
-    OpenDRIVE-only map (:mod:`..maps.derived_lanelet2`): kept under its
-    directory of the map cache, and read with its ``local_xy`` projection."""
+    OpenDRIVE-only map (:mod:`..maps.derived_lanelet2`), by where it is kept:
+    under that module's directory of the map cache.  The projection it is read
+    with is not checked."""
     from ..maps.derived_lanelet2 import derived_lanelet2_dir  # noqa: PLC0415
 
     return derived_lanelet2_dir() in Path(lanelet2_path).resolve().parents

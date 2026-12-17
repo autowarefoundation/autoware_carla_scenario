@@ -498,12 +498,17 @@ that is not still runs.
 Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
 same roads: a scenario written for one does not run on the other by its ids.
 
-The OpenDRIVE needs no `<geoReference>`, as hand-written maps and RoadRunner
-exports often have none (or an empty one): roadgen then places the converted
-map at latitude 0, longitude 0, and it is anchored there
-(`MapManager.geo_origin` is `(0, 0, 0)`). Read from its local tags, it lines up
-with the OpenDRIVE all the same. A Lanelet2 map given with `map.lanelet2_path`
-still needs the geoReference: without one, the run is refused.
+The OpenDRIVE needs no usable `<geoReference>`: hand-written maps and
+RoadRunner exports often have none, or an empty one. The converted map is then
+anchored at latitude 0, longitude 0 (`MapManager.geo_origin` is `(0, 0, 0)`).
+It is read from its local tags, so it lines up with the OpenDRIVE whatever the
+origin: the origin only feeds the check of its nodes' lat/lon against those
+tags. With no geoReference, or an empty one, roadgen writes the lat/lon about
+(0, 0) too, and the two agree. With one that is present but not readable (a
+PROJ string without `+lat_0`, say), roadgen writes them where that string puts
+them, and the run warns that they disagree -- the map is still read in the
+right place. A Lanelet2 map given with `map.lanelet2_path` still needs a
+readable geoReference: without one, the run is refused.
 
 ## In the library
 

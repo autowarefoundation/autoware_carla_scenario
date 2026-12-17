@@ -129,3 +129,39 @@ def test_the_queue_starts_on_an_opendrive_only_map(
     started = MapManager.get_instance()
     assert started.geo_origin == NULL_ISLAND
     assert len(list(started.lanelet_map.laneletLayer)) == 2
+
+
+def test_an_unreadable_geo_reference_still_reads_the_converted_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A geoReference present but without +lat_0: roadgen writes the lat/lon
+    where its PROJ string puts them, so anchored at (0, 0) they disagree with
+    the local tags -- warned about -- but the map is read from the tags, in
+    the OpenDRIVE's frame."""
+    monkeypatch.setenv(CACHE_ROOT_ENV, str(tmp_path / "maps"))
+    m = roadgen.Map()
+    m.add_road(
+        start=(100.0, 50.0, 0.0),
+        end=(200.0, 50.0, 0.0),
+        lanes=[roadgen.Lane(width=3.5, direction="forward")],
+    )
+    xodr = tmp_path / "road.xodr"
+    m.export_opendrive(str(xodr))
+    text, count = re.subn(
+        r"<geoReference>.*?</geoReference>",
+        "<geoReference><![CDATA[+proj=tmerc +lon_0=139 +k=1 +x_0=0 +y_0=0 "
+        "+datum=WGS84 +units=m +no_defs]]></geoReference>",
+        xodr.read_text(encoding="utf-8"),
+        flags=re.DOTALL,
+    )
+    assert count == 1
+    xodr.write_text(text, encoding="utf-8")
+    converted = lanelet2_from_opendrive(xodr)
+
+    assert map_origin(converted, xodr)[0] == NULL_ISLAND
+    lanelet_map = load_lanelet2_map(converted, xodr, DERIVED_LANELET2_PROJECTION)
+    assert "disagree" in caplog.text
+    (ll,) = list(lanelet_map.laneletLayer)
+    xs = [p.x for p in ll.centerline]
+    assert min(xs) == pytest.approx(100.0, abs=0.1)
+    assert max(xs) == pytest.approx(200.0, abs=0.1)
