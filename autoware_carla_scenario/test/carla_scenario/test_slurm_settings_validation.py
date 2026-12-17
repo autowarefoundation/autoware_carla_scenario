@@ -1,5 +1,5 @@
-"""What ``launcher.*`` (slurm.settings) and the run panel's SLURM fields
-(ui.slurm_launch) refuse, and the values they read as before (#2133).
+"""What ``launcher.*`` (slurm.settings) refuses, and the values it reads as
+before (#2133).
 
 A falsy value is not an unset one: JSON's 0 is a count of 0, ``type: false``
 is no launcher, ``env: []`` no mapping; a null or blank list item no
@@ -15,81 +15,6 @@ import pytest
 
 from autoware_carla_scenario.slurm.port_slots import SlotPorts, slot_order
 from autoware_carla_scenario.slurm.settings import SlurmSettings, launcher_type
-from autoware_carla_scenario.ui.slurm_launch import SlurmOptions
-
-# ── The run panel's numbers ────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("key", ["array_parallelism", "cases_per_task"])
-@pytest.mark.parametrize("value", [0, "0", " 0 ", -1, "-1", 0.0, "0.0"])
-def test_the_run_panel_refuses_a_count_below_one(key: str, value: Any) -> None:
-    # JSON's 0 read as an unset field (`data.get(key) or ""`); 0.0 is the
-    # whole number 0, as a resubmit reads it (#2601).
-    with pytest.raises(ValueError) as caught:
-        SlurmOptions.from_request({key: value})
-    assert str(caught.value) == f"{key} must be at least 1"
-
-
-@pytest.mark.parametrize(
-    ("value", "shown"),
-    [
-        (2.5, "2.5"),
-        ("2.5", "2.5"),
-        ("1e3", "1e3"),
-        ("two", "two"),
-        (True, "True"),
-        (False, "False"),
-        ([2], "[2]"),
-    ],
-)
-def test_the_run_panel_asks_for_a_whole_number(value: Any, shown: str) -> None:
-    with pytest.raises(ValueError) as caught:
-        SlurmOptions.from_request({"array_parallelism": value})
-    assert str(caught.value) == (
-        f"array_parallelism must be a whole number, not {shown!r}"
-    )
-
-
-def test_the_run_panel_asks_seconds_for_a_number() -> None:
-    with pytest.raises(ValueError) as caught:
-        SlurmOptions.from_request({"start_stagger_seconds": "soon"})
-    assert str(caught.value) == "start_stagger_seconds must be a number, not 'soon'"
-
-
-@pytest.mark.parametrize("unset", [None, "", "  "])
-@pytest.mark.parametrize(
-    "key", ["array_parallelism", "cases_per_task", "start_stagger_seconds"]
-)
-def test_the_run_panel_leaves_a_missing_null_or_blank_number_unset(
-    key: str, unset: Any
-) -> None:
-    assert getattr(SlurmOptions.from_request({key: unset}), key) is None
-    assert getattr(SlurmOptions.from_request({}), key) is None
-
-
-def test_the_run_panel_reads_numbers_as_before() -> None:
-    options = SlurmOptions.from_request(
-        {
-            "array_parallelism": 3,
-            "cases_per_task": " 2 ",
-            "start_stagger_seconds": "1.5e1",
-        }
-    )
-    assert (
-        options.array_parallelism,
-        options.cases_per_task,
-        options.start_stagger_seconds,
-    ) == (3, 2, 15.0)
-    # JSON's 0 seconds is 0 seconds, as "0" is.
-    assert (
-        SlurmOptions.from_request({"start_stagger_seconds": 0}).start_stagger_seconds
-        == 0.0
-    )
-    assert (
-        SlurmOptions.from_request({"start_stagger_seconds": "0"}).start_stagger_seconds
-        == 0.0
-    )
-
 
 # ── launcher.type ──────────────────────────────────────────────────────────
 
@@ -307,13 +232,9 @@ def test_extra_sbatch_args_that_only_look_like_a_cluster_are_kept() -> None:
 )
 def test_launcher_time_must_be_an_sbatch_time(time: str) -> None:
     """#2601: refused before the manifest and the job script are written,
-    not by sbatch after; the run panel's check is this one."""
-    from autoware_carla_scenario.ui.slurm_options import check_time
-
+    not by sbatch after."""
     with pytest.raises(ValueError, match=re.escape("launcher.time is sbatch's --time")):
         SlurmSettings.from_mapping({"time": time})
-    with pytest.raises(ValueError, match=re.escape("time is sbatch's --time")):
-        check_time(time)
 
 
 @pytest.mark.parametrize(
@@ -325,20 +246,9 @@ def test_launcher_time_takes_every_sbatch_time(time: str) -> None:
     assert SlurmSettings.from_mapping({"time": time}).time == (time or None)
 
 
-def test_the_run_panel_checks_what_the_launcher_checks() -> None:
-    """#2601: one variable-name pattern, one sbatch --time pattern, one
-    trailing-backslash rule, not a copy of each in the run panel."""
-    from autoware_carla_scenario.slurm import settings
-    from autoware_carla_scenario.ui import slurm_launch, slurm_options
-
-    assert slurm_options._ENV_NAME is settings._ENV_NAME_PATTERN
-    assert slurm_options._TIME is settings._TIME_PATTERN
-    assert slurm_launch._ENV_NAME is settings._ENV_NAME_PATTERN
-    assert slurm_launch._TIME is settings._TIME_PATTERN
+def test_a_setup_line_ending_in_a_backslash_is_refused() -> None:
+    """#2601: a trailing backslash would join the next line of the script."""
     for line in ("a \\", "a \\\\\\"):
         with pytest.raises(ValueError, match="ends in a backslash"):
-            slurm_options.check_setup_line(line)
-        with pytest.raises(ValueError, match="ends in a backslash"):
             SlurmSettings.from_mapping({"setup": [line]})
-    slurm_options.check_setup_line("a \\\\")
     assert SlurmSettings.from_mapping({"setup": ["a \\\\"]}).setup == ("a \\\\",)

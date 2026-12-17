@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A requested lateral offset kept on the road (`stl_driver.road`)."""
+"""A requested lateral offset kept on the road the map shows, through the policy."""
 
 from __future__ import annotations
 
@@ -11,10 +11,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 from carla_driver_interface.driver import DriveContext, SessionState
-from carla_driver_interface.geometry import Pose
+from carla_driver_interface.geometry import Pose, Trajectory
+from carla_driver_interface.protocol import (
+    CarlaRendererData,
+    DynamicState,
+    TrafficLightState,
+    Vec3,
+)
 
-from stl_driver.frenet import shift_route
-from stl_driver.road import offsets_on_road
 from tests.fake_world import FakeWorld
 from tests.test_closed_loop import shared_policy
 
@@ -33,51 +37,78 @@ class _Road:
         return np.full(n, self.left), np.full(n, self.right)
 
 
-def _straight_rig(n: int = 10) -> np.ndarray:
+def _straight_rig(n: int = 60) -> np.ndarray:
     xs = np.arange(n, dtype=np.float64) * 2.0
     return np.stack([xs, np.zeros(n), np.zeros(n)], axis=1)
 
 
-def _kept(offset: float, road: _Road, anchor: Pose | None = None) -> np.ndarray:
-    return offsets_on_road(
-        _straight_rig(),
-        anchor or Pose.identity(),
-        offset,
-        road,
-        half_width_m=1.0,
-        margin_m=0.15,
+def _context(
+    uuid: str, offset: float, road, anchor: Pose | None = None, time_now_us: int = 0
+) -> DriveContext:
+    anchor = anchor or Pose.identity()
+    session = SessionState(uuid=uuid, seed=0, scene_id="t", cameras={})
+    session.route_waypoints_in_rig = _straight_rig()
+    session.ego_trajectory = Trajectory([time_now_us], [anchor])
+    session.dynamic_states = [DynamicState(linear_velocity=Vec3(x=5.0, y=0.0, z=0.0))]
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=13.9,
+        lateral_offset_m=offset,
+    )
+    return DriveContext(
+        session=session,
+        time_now_us=time_now_us,
+        time_query_us=time_now_us + 100_000,
+        renderer_data=data,
+        map=road,
     )
 
 
-def test_an_offset_towards_the_edge_stops_short_of_it():
+def _kept(policy, offset: float, road, anchor: Pose | None = None, uuid: str = "road") -> float:
+    """The offset the policy drives where the ego is, asked ``offset`` on ``road``."""
+    result = policy.drive(_context(uuid, offset, road, anchor))
+    policy.on_session_close(SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}))
+    if offset == 0.0:
+        assert "lateral_offset_on_road_m" not in result.debug_scalars
+        return 0.0
+    assert result.debug_scalars["lateral_offset_asked_m"] == offset
+    return result.debug_scalars["lateral_offset_on_road_m"]
+
+
+@pytest.fixture(scope="module")
+def policy():
+    return shared_policy()
+
+
+def test_an_offset_towards_the_edge_stops_short_of_it(policy):
     # The lane's centre 1.75 m from the right edge: the side keeps 0.15 m in.
+    assert _kept(policy, -3.5, _Road(left=5.25, right=1.75)) == pytest.approx(-0.6)
+
+
+def test_an_offset_with_room_is_driven_as_asked(policy):
+    assert _kept(policy, 3.5, _Road(left=5.25, right=1.75)) == pytest.approx(3.5)
+
+
+def test_no_offset_asks_nothing_of_the_map(policy):
     road = _Road(left=5.25, right=1.75)
-    np.testing.assert_allclose(_kept(-3.5, road), -0.6)
-
-
-def test_an_offset_with_room_is_driven_as_asked():
-    np.testing.assert_allclose(_kept(3.5, _Road(left=5.25, right=1.75)), 3.5)
-
-
-def test_no_offset_asks_nothing_of_the_map():
-    road = _Road(left=5.25, right=1.75)
-    np.testing.assert_allclose(_kept(0.0, road), 0.0)
+    _kept(policy, 0.0, road)
     assert road.points is None
 
 
-def test_a_lane_narrower_than_the_car_keeps_the_route():
-    np.testing.assert_allclose(_kept(-1.0, _Road(left=0.9, right=0.9)), 0.0)
-    np.testing.assert_allclose(_kept(1.0, _Road(left=0.9, right=0.9)), 0.0)
+def test_a_lane_narrower_than_the_car_keeps_the_route(policy):
+    assert _kept(policy, -1.0, _Road(left=0.9, right=0.9)) == pytest.approx(0.0)
+    assert _kept(policy, 1.0, _Road(left=0.9, right=0.9)) == pytest.approx(0.0)
 
 
-def test_a_route_on_no_road_the_map_knows_drives_the_offset_as_asked():
-    np.testing.assert_allclose(_kept(-3.5, _Road(left=0.0, right=0.0)), -3.5)
+def test_a_route_on_no_road_the_map_knows_drives_the_offset_as_asked(policy):
+    assert _kept(policy, -3.5, _Road(left=0.0, right=0.0)) == pytest.approx(-3.5)
 
 
-def test_the_road_is_asked_in_the_maps_frame():
+def test_the_road_is_asked_in_the_maps_frame(policy):
     road = _Road(left=5.25, right=1.75)
     anchor = Pose.from_xyz_yaw(100.0, 50.0, 0.0, math.pi / 2)
-    _kept(-1.0, road, anchor)
+    _kept(policy, -1.0, road, anchor)
     assert road.points is not None and road.headings is not None
     # The rig's +x is the local +y here.
     np.testing.assert_allclose(road.points[:, 0], 100.0, atol=1e-9)
@@ -96,47 +127,43 @@ class _Unreadable:
         raise ValueError("no Lanelet2 map")
 
 
-def _offsets(policy, uuid: str, offset: float, road) -> np.ndarray:
-    """What the policy drives for ``offset`` this step of session ``uuid``, on ``road``."""
-    ctx = DriveContext(
-        session=SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}),
-        time_now_us=0,
-        time_query_us=0,
-        renderer_data=None,
-        map=road,
-    )
-    return policy._offsets_on_road(
-        _straight_rig(), Pose.identity(), offset, ctx, policy._memory(uuid)
-    )
+class _Broken:
+    """A map that fails for a reason of its own, not for want of a road."""
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        raise RuntimeError("the map server went away")
 
 
-def test_an_unreadable_map_is_forgotten_with_its_session(caplog):
+def test_an_unreadable_map_is_forgotten_with_its_session(policy, caplog):
     # One policy serves every session of a run: a map that could not say where
     # the road is must not switch clamping off for the sessions after it.
-    policy = shared_policy()
     limits = policy.config.limits
     edge = 1.75 - limits.ego_width_m / 2.0 - limits.road_edge_margin_m
     unreadable = _Unreadable()
+    session = SessionState(uuid="unreadable", seed=0, scene_id="t", cameras={})
     try:
         with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
-            for _ in range(3):
-                np.testing.assert_allclose(_offsets(policy, "unreadable", 3.5, unreadable), 3.5)
+            for step in range(3):
+                result = policy.drive(
+                    _context("unreadable", 3.5, unreadable, time_now_us=step * 100_000)
+                )
+                assert result.debug_scalars["lateral_offset_on_road_m"] == pytest.approx(3.5)
         # Reported once, and not asked again, for the rest of that session.
         assert unreadable.asked == 1
-        assert len([r for r in caplog.records if "cannot say" in r.getMessage()]) == 1
-        # The next session's map can say: the offset is clamped again.
-        road = _Road(left=1.75, right=1.75)
-        np.testing.assert_allclose(_offsets(policy, "readable", 3.5, road), edge)
+        warnings = [r for r in caplog.records if "cannot say" in r.getMessage()]
+        assert len(warnings) == 1
+        assert "no Lanelet2 map" in caplog.text
     finally:
-        for uuid in ("unreadable", "readable"):
-            policy.on_session_close(SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}))
+        policy.on_session_close(session)
+    # The next session's map can say: the offset is clamped again.
+    assert _kept(policy, 3.5, _Road(left=1.75, right=1.75), uuid="readable") == pytest.approx(edge)
 
 
-def test_a_route_shifts_by_an_offset_per_waypoint():
-    route = _straight_rig(3)
-    shifted = shift_route(route, np.array([0.0, -0.5, -1.0]))
-    np.testing.assert_allclose(shifted[:, 1], [0.0, -0.5, -1.0])
-    np.testing.assert_allclose(shifted[:, 0], route[:, 0])
+def test_a_map_that_fails_otherwise_fails_the_step(policy):
+    """Only a `ValueError` is the map saying it cannot tell; anything else is
+    a fault, raised from `drive` as it was before the core moved to Rust."""
+    with pytest.raises(RuntimeError, match="map server went away"):
+        _kept(policy, 3.5, _Broken(), uuid="broken")
 
 
 # -- closed loop, with a map ---------------------------------------------------

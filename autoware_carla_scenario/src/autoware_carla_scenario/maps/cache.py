@@ -47,6 +47,7 @@ can take a directory away (``git sparse-checkout set``) is never run.
 from __future__ import annotations
 
 import hashlib
+import errno
 import json
 import logging
 import os
@@ -1682,9 +1683,11 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
     returned: the copy is hard-linked into place, which fails, atomically,
     when *path* is there -- so of two processes saving the same file once
     (:func:`~autoware_carla_scenario.maps.opendrive.install_xodr` keeping the
-    CARLA installation's original), the first one's copy stays.  On a file
-    system without hard links it is renamed into place when *path* is not
-    there yet.
+    CARLA installation's original), the first one's copy stays.  Where there
+    are no hard links -- a file system without them, or a platform without
+    ``os.link`` (Pyodide's, whose ``link()`` fails with ``EMLINK``) -- *path*
+    is claimed with ``O_CREAT | O_EXCL``, which fails the same way when it is
+    there, and the copy then renamed over the empty claim.
     """
     fd, name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
@@ -1694,15 +1697,15 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
     try:
         shutil.copy2(str(source), name)
         if keep_existing:
+            link = getattr(os, "link", None)
             try:
-                os.link(name, str(path))
+                if link is None:
+                    raise OSError(errno.ENOSYS, "no os.link on this platform")
+                link(name, str(path))
             except FileExistsError:
                 written = False
-            except OSError:  # a file system without hard links
-                if path.exists():
-                    written = False
-                else:
-                    os.replace(name, str(path))
+            except OSError:  # no hard links: claim *path*, then rename over it
+                written = _claim_and_replace(name, path)
             Path(name).unlink(missing_ok=True)
         else:
             os.replace(name, str(path))
@@ -1710,6 +1713,21 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
         Path(name).unlink(missing_ok=True)
         raise
     return written
+
+
+def _claim_and_replace(name: str, path: Path) -> bool:
+    """Rename the file *name* over *path* unless *path* exists; whether it was.
+
+    *path* is created with ``O_CREAT | O_EXCL`` first, so of two writers only
+    one gets it, as with a hard link; a reader can see it empty until the
+    rename.
+    """
+    try:
+        os.close(os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        return False
+    os.replace(name, str(path))
+    return True
 
 
 def _json_object(fields: list[tuple[str, str]]) -> str:

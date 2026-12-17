@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import math
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +19,6 @@ from typing import Any
 import pytest
 import typesafe_carla.carla as carla
 import yaml
-from fastapi.testclient import TestClient
 
 from autoware_carla_scenario import (
     EgoConfig,
@@ -45,22 +43,17 @@ from autoware_carla_scenario.authoring.hydra_config import (
     build_scenario_config,
 )
 from autoware_carla_scenario.authoring.models import (
-    EgoStop,
-    JunctionPath,
     JunctionSegment,
     LaneSegment,
-    RouteSearch,
     ScenarioDocument,
 )
-from autoware_carla_scenario.authoring.persistence import DraftStore, dump_yaml
+from autoware_carla_scenario.authoring.persistence import dump_yaml
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.declarative import (
     DeclarativeScenario,
     DeclarativeScenarioConfig,
 )
-from autoware_carla_scenario.editor.app import create_app
-from autoware_carla_scenario.editor.service import EditorError, parse_route_yaml
 from autoware_carla_scenario.route import (
     RouteMatch,
     clear_scenario_route,
@@ -1341,84 +1334,6 @@ class TestRouteTurnsAheadOfTheSpawn:
 # ---------------------------------------------------------------------------
 # The editor
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(draft_dir=tmp_path / "drafts", export_dir=tmp_path / "packages"),
-        base_url="http://127.0.0.1",
-    )
-
-
-@pytest.fixture
-def draft_id(client: TestClient) -> str:
-    response = client.post(
-        "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
-    )
-    return response.headers["location"].rsplit("/", 1)[-1]
-
-
-class TestTheEditor:
-    def test_the_route_search_is_edited_as_yaml_and_shown_as_a_list(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        route = dump_yaml(_document().route.to_sweep_dict())  # type: ignore[union-attr]
-        client.post(f"/draft/{draft_id}/scenario", data={"route_yaml": route})
-        stored = DraftStore(tmp_path / "drafts").get(draft_id)
-        assert stored is not None and stored.document.route is not None
-        junction = stored.document.route.segments[1]
-        assert isinstance(junction, JunctionSegment) and junction.turn == "left"
-        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
-        assert "lane 30-60 m, lanes left &lt;= 0, straight, opposite lane: yes" in body
-        assert "junction, turn left, traffic light: yes" in body
-        assert 'name="route_yaml"' in body
-
-    def test_the_help_names_every_key_the_box_accepts(
-        self, client: TestClient, draft_id: str
-    ) -> None:
-        """Each field of the route models is named in the box's help (#3542).
-
-        The help abbreviates a family of keys (``crosswalk_entry / exit``);
-        each is spelled out before the names are compared.
-        """
-        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
-        start = body.index("Segments in driving order")
-        text = " ".join(body[start : body.index("</p>", start)].split())
-        text = re.sub(
-            r"\b(\w+_)(\w+)((?: / \w+)+)",
-            lambda m: ", ".join(
-                m.group(1) + word for word in [m.group(2), *m.group(3).split(" / ")[1:]]
-            ),
-            text,
-        )
-        named = set(re.findall(r"\w+", text.lower()))  # "Segments in ..."
-        models = (LaneSegment, JunctionSegment, JunctionPath, RouteSearch, EgoStop)
-        fields = {name for model in models for name in model.model_fields}
-        assert fields - {"kind"} - named == set()
-
-    def test_an_empty_box_removes_it(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        client.post(
-            f"/draft/{draft_id}/scenario",
-            data={"route_yaml": "segments: [{kind: junction}]"},
-        )
-        client.post(f"/draft/{draft_id}/scenario", data={"route_yaml": "  "})
-        stored = DraftStore(tmp_path / "drafts").get(draft_id)
-        assert stored is not None and stored.document.route is None
-
-    def test_a_bad_search_is_refused_with_the_reason(self) -> None:
-        with pytest.raises(EditorError, match="Route search"):
-            parse_route_yaml("segments: [{kind: roundabout}]")
-        with pytest.raises(EditorError, match="not YAML"):
-            parse_route_yaml("segments: [")
-
-    def test_route_vertices_and_route_progress_are_offered(
-        self, client: TestClient, draft_id: str
-    ) -> None:
-        body = client.get(f"/draft/{draft_id}").text
-        assert "Route progress" in body or "route_progress" in body
 
 
 def test_the_documented_example_is_a_valid_document() -> None:

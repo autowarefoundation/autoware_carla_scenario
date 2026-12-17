@@ -7,6 +7,8 @@ CARLA- and ROS 2-free: exercises the abstract contract via
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -123,3 +125,23 @@ def test_a_huge_whole_ready_timeout_is_ticks_not_an_overflow() -> None:
 
     config = AutowareBridgeConfig(ready_timeout_ticks=10**400)
     assert config.ready_timeout_ticks == 10**400
+
+
+def test_importing_the_package_does_not_import_grpc() -> None:
+    # Pyodide has no grpcio: the contract and the fake must import without it,
+    # and the gRPC server is imported on first use.
+    code = (
+        "import sys\n"
+        "import autoware_carla_scenario.autoware_bridge as bridge\n"
+        "assert 'grpc' not in sys.modules, 'grpc imported'\n"
+        "assert bridge.GrpcAutowareBridgeServer.__name__ == 'GrpcAutowareBridgeServer'\n"
+        "assert 'grpc' in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_an_unknown_attribute_is_an_attribute_error() -> None:
+    import autoware_carla_scenario.autoware_bridge as bridge  # noqa: PLC0415
+
+    with pytest.raises(AttributeError, match="no_such_name"):
+        bridge.no_such_name  # noqa: B018

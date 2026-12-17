@@ -17,11 +17,9 @@ scenarios named one by one.  A batch whose scenarios a glob picked
 (``scenario='*/*'``, ``'adversity/*'``) skips them instead, with a warning
 naming each and why, and runs the rest (:func:`skip_off_map_scenarios`): a
 glob over every scenario cannot fit every map.  The ``scenario`` CLI's batch
-(and so a SLURM batch), ``scenario-expand`` and the viewer's launcher all
-select through it.
+(and so a SLURM batch) and ``scenario-expand`` both select through it.
 
-Light: nothing here imports CARLA, Lanelet2 or the runner, so the viewer can
-use it.
+Light: nothing here imports CARLA, Lanelet2 or the runner.
 """
 
 from __future__ import annotations

@@ -6,9 +6,8 @@ for no job at all (:func:`asks_for_no_job`) or names a directory itself
 (:func:`sets_hydra_key`), and the Hydra-style timestamped directory reserved
 for a run, a run's alone (:func:`reserve_timestamped_dir`, #1223, #1359).
 
-Shared by ``examples.run``, which reserves the directory of a ``scenario``
-run, sweep or batch before Hydra starts, and ``ui.runner``, which reserves
-the ``multirun/...`` directory of the viewer's grouped runs.  Split out of
+Used by ``examples.run``, which reserves the directory of a ``scenario``
+run, sweep or batch before Hydra starts.  Split out of
 ``examples.run``, which needs Hydra and omegaconf.  The
 callers read the clock (``datetime.now()``) and pass it in.  So are why a
 directory a batch is told to write to cannot be its own
@@ -222,8 +221,7 @@ def reserve_timestamped_dir(
 
     A name is taken when ``mkdir`` fails and the path exists; with
     *dangling_links_taken* (the default), a symbolic link that resolves to
-    nothing takes it too, as a ``FileExistsError`` says.  ``ui.runner``
-    passes ``False``: its copy raised there.  A ``{root}/{date}`` that another
+    nothing takes it too, as a ``FileExistsError`` says; with ``False``, it raises there.  A ``{root}/{date}`` that another
     run's clean-up (:func:`_remove_if_empty`) removed between the two
     ``mkdir`` calls is made again (#2778).  Any other failure (permissions, a
     full disk) is raised.

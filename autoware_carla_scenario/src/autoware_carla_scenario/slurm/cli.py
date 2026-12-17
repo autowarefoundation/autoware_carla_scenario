@@ -128,8 +128,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read none of the batch's records through a symbolic link (the "
         "record, or a directory between it and the batch directory): one that "
-        "is reached through one is taken as missing; the results viewer runs "
-        "its actions with it",
+        "is reached through one is taken as missing",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     batch_help = "the batch's output directory (outputs/<date>/<time>)"

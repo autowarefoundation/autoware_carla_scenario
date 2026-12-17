@@ -38,12 +38,9 @@ pytestmark = pytest.mark.slow
 
 @functools.cache
 def shared_policy() -> EgoPolicy:
-    """One policy for the module, warmed up as a runtime should load it.
-
-    On a cold torch cache the compile takes longer than the loop's deadline
-    for ``start_session``, and it is paid per instance; every session resets
-    the per-rollout state, as it would for a runtime's scenarios.
-    """
+    """One policy for the module, loaded as a runtime should load it; every
+    session resets the per-rollout state, as it would for a runtime's
+    scenarios."""
     return warmed_up_policy()
 
 

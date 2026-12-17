@@ -45,6 +45,7 @@ from typing import Any, Callable, Optional
 
 import pytest
 
+from autoware_carla_scenario.nesting import loads_json
 from autoware_carla_scenario.gate import evaluate, unrecorded
 from autoware_carla_scenario.gate.errored import (
     CASE_ERRORED,
@@ -100,7 +101,8 @@ def _old_recorded_at_stem(directory: Path, entry: dict[str, Any]) -> bool:
 def _old_summary_unrecorded(directory: Path) -> tuple[list[str], int] | str:
     path = directory / BATCH_RESULTS
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        # Read with the explicit nesting limit (#3570), as the gate reads it.
+        entries = loads_json(path.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
         return f"{path}: the batch summary cannot be read ({exc})"
     # #2231: a summary with an entry that is no object cannot be read, as

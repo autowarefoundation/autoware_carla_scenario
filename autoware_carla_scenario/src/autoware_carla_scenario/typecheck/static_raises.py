@@ -23,10 +23,7 @@ in CPython.  Three kinds are decidable without running the scenario:
   ``*args``) leaves the call to the run.
 
   Nothing of the framework is imported unless a module calls one of those
-  classes by name.  The conditions import ``typesafe_carla.carla``, whose
-  first import builds its CPython package where no prebuilt one applies
-  (15-50 min): where that would happen, the check imports them with
-  ``TYPESAFE_CARLA_PYCARLA_BUILD=0``, so they are left to the run instead.
+  classes by name.
 * ``sum(xs, "")`` (a ``str`` start: a string literal, an f-string or a
   ``str(...)`` call, by position or as ``start=``; a ``bytes`` / ``bytearray``
   one too): CPython refuses it before it adds anything ("sum() can't sum
@@ -40,8 +37,6 @@ import ast
 import builtins
 import importlib
 import inspect
-import os
-import sys
 import types
 import typing
 from functools import lru_cache
@@ -294,6 +289,7 @@ def subscripted_isinstances(tree: ast.Module) -> list[StaticRaise]:
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=None)
 def _resolve(dotted: str) -> Any:
     """The object *dotted* names, importing its module, or ``None``."""
     parts = dotted.split(".")
@@ -314,51 +310,14 @@ def _resolve(dotted: str) -> Any:
 #: The names of :data:`LITERAL_CHECKED`: a call by any other name imports
 #: nothing.
 _CHECKED_NAMES = frozenset(dotted.rsplit(".", 1)[1] for dotted in LITERAL_CHECKED)
-_CARLA = "typesafe_carla.carla"
-_PYCARLA_BUILD = "TYPESAFE_CARLA_PYCARLA_BUILD"
-
-
-def _carla_loads_without_building() -> bool:
-    """Whether importing ``typesafe_carla.carla`` loads a built package
-    rather than building one (15-50 min, ~14 GB of memory)."""
-    if _CARLA in sys.modules:
-        return True
-    try:
-        from typesafe_carla import carla_build  # noqa: PLC0415
-
-        if (
-            not os.environ.get(carla_build.ENV_DIR)
-            and carla_build.prebuilt_is_current()
-        ):
-            return True
-        return bool(carla_build.is_current(carla_build.build_dir()))
-    except Exception:  # noqa: BLE001 -- unknown layout: assume it would build
-        return False
-
-
-@lru_cache(maxsize=None)
-def _resolve_unbuilt(dotted: str) -> Any:
-    """:func:`_resolve`, where importing ``typesafe_carla.carla`` would not
-    build it; else ``None`` for what imports it."""
-    saved = os.environ.get(_PYCARLA_BUILD)
-    if not _carla_loads_without_building():
-        os.environ[_PYCARLA_BUILD] = "0"  # an ImportError instead of a build
-    try:
-        return _resolve(dotted)
-    finally:
-        if saved is None:
-            os.environ.pop(_PYCARLA_BUILD, None)
-        else:
-            os.environ[_PYCARLA_BUILD] = saved
 
 
 @lru_cache(maxsize=1)
 def _checked_classes() -> dict[Any, str]:
-    """Each class of :data:`LITERAL_CHECKED` that imports without building
-    ``typesafe_carla.carla``, to its name."""
+    """Each class of :data:`LITERAL_CHECKED` that imports, to its name."""
     out: dict[Any, str] = {}
     for dotted in LITERAL_CHECKED:
-        cls = _resolve_unbuilt(dotted)
+        cls = _resolve(dotted)
         if cls is not None:
             out[cls] = dotted.rsplit(".", 1)[1]
     return out
@@ -439,7 +398,7 @@ def literal_argument_refusals(tree: ast.Module) -> list[StaticRaise]:
         ):
             continue
         checked = _checked_classes()
-        cls = _resolve_unbuilt(dotted)
+        cls = _resolve(dotted)
         if not isinstance(cls, type) or cls not in checked:
             continue
         if any(isinstance(a, ast.Starred) for a in node.args) or any(

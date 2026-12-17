@@ -55,8 +55,7 @@ def _arena_max_set_by_user(environ: Mapping[str, str]) -> bool:
 def _is_glob_pattern(value: str) -> bool:
     """Return ``True`` if *value* contains glob metacharacters.
 
-    :func:`~autoware_carla_scenario.scenario_glob.is_scenario_glob`, the test
-    the viewer's launcher applies too.
+    :func:`~autoware_carla_scenario.scenario_glob.is_scenario_glob`.
     """
     return is_scenario_glob(value)
 

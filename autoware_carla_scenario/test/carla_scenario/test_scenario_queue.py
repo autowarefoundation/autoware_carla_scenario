@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import sys
 import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -310,6 +311,8 @@ class TestScenarioQueueUnit:
         from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 
         longest = 9.223372036854775e17  # the largest float * 10 below 2**63 - 1
+        if sys.maxsize < 2**63 - 1:  # a 32-bit host (Pyodide's wasm32)
+            longest = 214748364.69999996
         check_cooldown_seconds("cooldown_seconds", longest)
         steps = max(1, int(longest * 10))
         assert len(range(steps)) == steps
@@ -317,6 +320,19 @@ class TestScenarioQueueUnit:
             check_cooldown_seconds(
                 "cooldown_seconds", math.nextafter(longest, math.inf)
             )
+
+    def test_the_cooldown_bound_is_the_hosts_ssize_t(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # #3570: on wasm32 sys.maxsize is 2**31 - 1, and len(range()) of more
+        # steps than that overflows.
+        from autoware_carla_scenario import scenario_queue
+
+        assert scenario_queue._MAX_COOLDOWN_STEPS == sys.maxsize
+        monkeypatch.setattr(scenario_queue, "_MAX_COOLDOWN_STEPS", 2**31 - 1)
+        scenario_queue.check_cooldown_seconds("cooldown_seconds", 214748364.6)
+        with pytest.raises(ValueError, match="fewer than 2147483647"):
+            scenario_queue.check_cooldown_seconds("cooldown_seconds", 214748364.8)
 
     def test_empty_queue_len_is_zero(self) -> None:
         queue = ScenarioQueue()

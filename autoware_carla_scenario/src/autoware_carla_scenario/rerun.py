@@ -31,8 +31,9 @@ import logging
 import math
 import os
 import shutil
+import sys
 import tempfile
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -186,7 +187,7 @@ class RerunConverter:
 
     _module: Any
     _strict: bool
-    _executor: Optional[ThreadPoolExecutor]
+    _executor: Optional[Executor]
     _pending: list[_Pending]
     _done: list[RerunConversion]
     _lidar_max_points: Optional[int]
@@ -246,9 +247,12 @@ class RerunConverter:
             self._lidar_sdk = lidar_sdk if lidar_sdk is not None else require_sdk()
         self._lidar = None
         # One worker: a log converts in milliseconds, and a single thread
-        # keeps the conversions in the order the runs ended.
-        self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="rerun-convert"
+        # keeps the conversions in the order the runs ended. Where no thread
+        # can start (Pyodide, #3570), each log converts as it is submitted.
+        self._executor = (
+            _InlineExecutor()
+            if sys.platform == "emscripten"
+            else ThreadPoolExecutor(max_workers=1, thread_name_prefix="rerun-convert")
         )
         self._pending = []
         self._done = []
@@ -395,6 +399,19 @@ class RerunConverter:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+
+class _InlineExecutor(Executor):
+    """An executor running each call as it is submitted, in the caller's
+    thread: :class:`RerunConverter`'s where threads cannot start."""
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> "Future[Any]":
+        future: Future[Any] = Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except Exception as exc:  # noqa: BLE001 - delivered through the future
+            future.set_exception(exc)
+        return future
 
 
 def _install(

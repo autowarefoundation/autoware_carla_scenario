@@ -453,22 +453,6 @@ class TestSelectFieldDefaults:
             + ", ".join(offenders)
         )
 
-    def test_only_lanelet_owned_layers_count_as_a_lanelet_pick(self) -> None:
-        """A Lanelet2 map draws more than lanelets, and the layers overlap.
-
-        A click a hair off the lane lands on a ``bound``, which reports the id
-        of a linestring.  Saving that as a lanelet id would compile and then
-        fail at scenario setup, so the accepted layers are pinned here --
-        ``bound`` deliberately absent.
-        """
-        from autoware_carla_scenario.editor.app import LANELET_PICK_LAYERS
-
-        assert set(LANELET_PICK_LAYERS) == {
-            "lanelet_fill",
-            "centerline",
-            "direction",
-        }
-
     def test_default_params_covers_every_field(self) -> None:
         for spec in registry.condition_specs():
             params = registry.default_params(spec.fields)
@@ -729,8 +713,6 @@ class TestNothingIsHandWrittenAnyMore:
 def test_a_reference_with_a_trailing_newline_is_no_reference() -> None:
     """Matched with ``fullmatch``: ``$`` also matches before a final newline,
     so ``match`` took one (#2414)."""
-    from autoware_carla_scenario.editor.forms import parse_int_list
 
     assert registry.REFERENCE_PATTERN.fullmatch("${map.ids}")
     assert registry.REFERENCE_PATTERN.fullmatch("${map.ids}\n") is None
-    assert parse_int_list("${map.ids}", reference="${map.ids}") == "${map.ids}"

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
 from ..seed import check_whole_number
 
@@ -449,7 +450,7 @@ def read_gate_record(path: Path) -> GateRecord:
             record -- malformed in any way, never another exception.
     """
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = loads_json(path.read_text(encoding="utf-8"))
         # A string with a lone surrogate ("\ud800") parses, but cannot be
         # written out again (stdout, the reports): refuse it here.
         json.dumps(raw, ensure_ascii=False).encode("utf-8")

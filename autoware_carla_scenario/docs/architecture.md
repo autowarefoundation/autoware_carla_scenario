@@ -1,6 +1,6 @@
 # Software Architecture
 
-This document describes the software architecture of the `autoware-carla-scenario` package, with a focus on the **scenario execution system** and the **result viewer**.
+This document describes the software architecture of the `autoware-carla-scenario` package, with a focus on the **scenario execution system**.
 
 ## System Overview
 
@@ -10,7 +10,7 @@ The package consists of four major subsystems:
 graph TB
     subgraph CLI["CLI Entry Points"]
         scenario["scenario command<br/>(Hydra)"]
-        viewer_cmd["viewer command<br/>(FastAPI + Uvicorn)"]
+        document["scenario-document<br/>(argparse)"]
         detect["detect-no-3d-model<br/>(argparse)"]
     end
 
@@ -26,11 +26,10 @@ graph TB
         actions["Actions"]
     end
 
-    subgraph Viewer["Result Viewer"]
-        app["FastAPI App"]
-        scan["Scanner"]
-        ui_runner["Runner (subprocess)"]
-        sweep_res["Sweep Resolver"]
+    subgraph Authoring["Scenario Authoring"]
+        validator["Validator"]
+        compiler["Hydra Config Compiler"]
+        export["Package Export"]
     end
 
     subgraph Support["Support Modules"]
@@ -42,7 +41,9 @@ graph TB
     end
 
     scenario --> queue
-    viewer_cmd --> app
+    document --> validator
+    document --> compiler
+    document --> export
     queue --> runner
     queue --> server
     runner --> base
@@ -51,10 +52,6 @@ graph TB
     runner --> recorder
     base --> entity
     base --> coord
-    app --> scan
-    app --> ui_runner
-    app --> sweep_res
-    ui_runner -->|"uv run scenario<br/>(subprocess)"| scenario
 ```
 
 ---
@@ -1054,142 +1051,9 @@ running controller is found by.
 
 ---
 
-## Result Viewer
+## Result Directory Structure
 
-The result viewer is a web application for browsing, inspecting, and triggering scenario test results.
-
-### Architecture Diagram
-
-```mermaid
-graph TB
-    subgraph Browser["Browser"]
-        HTML["HTML Pages<br/>(Jinja2 templates)"]
-        SSE["SSE Client<br/>(EventSource)"]
-        JS["JavaScript<br/>(htmx + vanilla)"]
-    end
-
-    subgraph FastAPI["FastAPI Application (app.py)"]
-        direction TB
-        pages["Page Routes<br/>GET /, /session/..., /scenario/..."]
-        api["API Routes<br/>POST /api/run, /api/refresh<br/>GET /api/scenarios, /api/run/progress"]
-        static["Static Files<br/>CSS, JavaScript"]
-    end
-
-    subgraph Services["Service Layer"]
-        scanner_svc["Scanner<br/>(scanner.py)"]
-        runner_svc["Runner<br/>(runner.py)"]
-        sweep_svc["Sweep Resolver<br/>(sweep_resolver.py)"]
-    end
-
-    subgraph Storage["File System"]
-        outputs["outputs/<br/>YYYY-MM-DD/HH-MM-SS/"]
-        multirun["multirun/<br/>YYYY-MM-DD/HH-MM-SS/{0,1,2...}/"]
-        conf["conf/scenario/<br/>*.yaml"]
-    end
-
-    subgraph External["External Process (uv run scenario)"]
-        subprocess["subprocess.Popen()"]
-        ext_main["main()<br/>(examples/run.py)"]
-        ext_queue["ScenarioQueue"]
-        ext_runner["ScenarioRunner"]
-        ext_carla["CARLA Simulator"]
-    end
-
-    HTML --> pages
-    JS --> api
-    SSE --> api
-    pages --> scanner_svc
-    api --> scanner_svc
-    api --> runner_svc
-    api --> sweep_svc
-    scanner_svc --> outputs
-    scanner_svc --> multirun
-    scanner_svc --> conf
-    runner_svc --> subprocess
-    subprocess --> ext_main
-    ext_main --> ext_queue
-    ext_queue --> ext_runner
-    ext_runner --> ext_carla
-    sweep_svc --> conf
-    ext_runner -->|"*_result.json<br/>*.trajectory.jsonl"| outputs
-    ext_runner -->|"*_result.json<br/>*.trajectory.jsonl"| multirun
-```
-
-### Component Responsibilities
-
-| Component | File | Responsibility |
-|-----------|------|----------------|
-| **`app.py`** | `ui/app.py` | FastAPI routes, template rendering, SSE streaming |
-| **`scanner.py`** | `ui/scanner.py` | Scan `outputs/` and `multirun/` directories for result JSON files. Build session lists and condition trees. |
-| **`runner.py`** | `ui/runner.py` | Execute `uv run scenario` as subprocesses in a background thread (`subprocess.Popen`, each job in a session of its own, its output written to a file). Track progress with thread-safe global state. |
-| **`sweep_resolver.py`** | `ui/sweep_resolver.py` | Expand a scenario's sweep into concrete per-job override lists without launching CARLA, through the CLI's `sweeper.expand.expand_config` (constraints, route searches, ODD draws); a failure, or a scenario whose sweep expands to no case, is reported to the Run panel and nothing runs. The jobs run with the Run panel's extra overrides. |
-| **`models.py`** | `ui/models.py` | Pydantic data models for the viewer UI. |
-| **`cases.py`** | `ui/cases.py` | Which files are each case's: the stem its result, trajectory log, coverage and ODD archive share (a SLURM batch's manifest; for a local batch, the stem each `batch_results.json` entry names, or, for an entry that names none it can take (a summary written before #1957), the stem whose result and recorded case are the entry's). Its `session_dir` is the containment check every route and scanner function builds a session's directory with (resolved, it must stay under `multirun/` or `outputs/`; else 404), and its `session_type_matches` keeps a `single` and a `batch` URL, which share `outputs/`, to their own directories (a batch is a directory `batch_entries` finds one in; else 404). Metadata (`.hydra/overrides.yaml`, `multirun.yaml`, `batch_results.json`, the SLURM manifest and case outcomes) is read only when neither it nor a directory between is a symbolic link, as a case's own files are; a batch whose manifest is one, or is under a `slurm/` that is one, is no SLURM batch to the SLURM panel's API either (404), and its session page shows no SLURM panel (nor for a manifest the API cannot read), which would poll that 404 for ever. |
-| **`results.py`** | `ui/results.py` | A session's cases with their ODD case, coverage and metrics off the trajectory log; the cases in a cell of openodd's coverage view; sessions compared, cases matched by what they ran. |
-| **`slurm_launch.py`** | `ui/slurm_launch.py` | Submit a batch through SLURM (`launcher=slurm --no-wait`, in a session of its own, its output written to a temporary file rather than a pipe, so a viewer stopped meanwhile does not break the submission) and follow it from its directory and `squeue`; resubmit, collect, cancel with `scenario-slurm --own-files`. Neither the panel nor those actions read a batch record (a case's outcome, a task's status, a submission record) through a symbolic link, the session page's rule (`BatchLayout(..., own_files=True)`): such a case is pending, such a submission unreadable. A `launcher=flyte` batch (its manifest's or first submission record's `scheduler`, as `flyte.prepare.is_flyte_batch` reads it; a later record may name its own) is followed from its tasks' records alone (as `flyte.prepare.unfinished_tasks` reads them, but of the tasks `task_chunks()` gives, so a malformed record breaks nothing), with none of the rules for a submission without a job id, and its page renders the panel without *Resubmit* and *Cancel* (`app._panel_scheduler`; the status's `scheduler` field does the same once it answers). |
-| **`slurm_options.py`** | `ui/slurm_options.py` | The `launcher.*` keys the run panel sets: what each may hold, the Hydra overrides they become (quoted as Hydra reads them back) and the `scenario ... --no-wait` command line. Checked by the library check (`docs/typecheck.md`). |
-| **`recordings.py`** | `ui/recordings.py` | A case's Rerun recording, made from its trajectory log on demand in a worker thread (the optional `autoware_carla_scenario_rerun`), and where the page loads Rerun's web viewer from (a copy it serves, or the CDN). |
-
-### Data Models
-
-```mermaid
-classDiagram
-    class SessionSummary {
-        +date: str
-        +time: str
-        +session_type: str
-        +scenario_name: str
-        +passed_count: int
-        +total_count: int
-        +pending_count: int
-    }
-
-    class SessionItem {
-        +index: int
-        +scenario_name: str
-        +passed: bool | None
-        +elapsed_seconds: float | None
-        +overrides: list[str]
-        +message: str
-        +pending: bool
-    }
-
-    class ScenarioResultView {
-        +passed: bool | None
-        +message: str
-        +elapsed_seconds: float | None
-        +condition_statuses: list[ConditionNode]
-        +overrides: list[str]
-        +raw_log: str
-        +trajectory_path: str | None
-    }
-
-    class ConditionNode {
-        +label: str
-        +satisfied: bool
-        +message: str
-        +condition_type: str
-        +role: str
-        +details: dict
-        +children: list[ConditionNode]
-    }
-
-    class RunProgress {
-        +current: int
-        +total: int
-        +scenario_name: str
-        +status: Status
-    }
-
-    SessionSummary "1" --> "*" SessionItem : contains
-    SessionItem "1" --> "1" ScenarioResultView : details
-    ScenarioResultView "1" --> "*" ConditionNode : condition tree
-    ConditionNode "1" --> "*" ConditionNode : children (recursive)
-```
-
-### Result Directory Structure
-
-The scanner discovers results from two directory layouts:
+Runs write their results in two directory layouts:
 
 ```
 base_path/
@@ -1210,7 +1074,6 @@ base_path/
             ├── 0/                    # Job index 0
             │   ├── ScenarioName_result.json
             │   ├── ScenarioName.trajectory.jsonl
-            │   ├── raw_output.log    # Subprocess stdout/stderr (a viewer run's)
             │   └── .hydra/
             │       └── overrides.yaml
             ├── 1/                    # Job index 1
@@ -1225,109 +1088,6 @@ base_path/
 | `multirun` | `multirun/` directory | Numbered subdirectories (0, 1, 2, ...) |
 | `batch` | `outputs/` directory | Contains `batch_results.json` |
 | `single` | `outputs/` directory | Contains `*_result.json` (no batch file) |
-
-### Scenario Execution from Viewer
-
-The viewer runs scenarios via subprocess to isolate the CARLA Python API (which can cause SIGSEGV) from the web server process:
-
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant A as FastAPI
-    participant R as Runner (thread)
-    participant S as Subprocess (uv run scenario)
-    participant SQ as ScenarioQueue
-    participant SR as ScenarioRunner
-    participant C as CARLA Simulator
-
-    B->>A: POST /api/run {scenario, extra_overrides, sweeper, launcher, slurm}
-    opt The body is not JSON, not a JSON object, names no scenario, or a field has the wrong type
-        A-->>B: 400 {"status": "error", "message": ...}
-    end
-
-    alt With sweeper
-        A->>A: sweep_resolver.resolve_sweep()
-        Note over A: expand_config, as the CLI: constraints,<br/>route searches, ODD draws
-        opt A scenario fails to expand
-            A-->>B: 400 {"status": "error", "message": ...}
-        end
-    else Without sweeper
-        A->>A: Expand glob to scenario names
-    end
-    opt The pattern is refused or matches no scenario
-        A-->>B: 400 {"status": "error", "message": ...}
-    end
-
-    A->>R: start_run(overrides_list, extra_overrides)
-    Note over R: Marks the run as running and resets<br/>its progress under one lock
-    alt Another run in progress
-        A-->>B: 409 {"status": "busy"}
-    else Started
-        A-->>B: {"status": "started"}
-    end
-
-    B->>A: GET /api/run/progress (SSE)
-
-    loop For each job
-        R->>R: _set_progress(running)
-        R->>S: Popen(["uv", "run", "scenario", ...overrides]), output to a file
-
-        rect rgb(240, 248, 255)
-            Note over S,C: Isolated process — same execution<br/>pipeline as the scenario CLI command
-            S->>SQ: main() → build_scenario() → queue.add()
-            SQ->>SR: run_scenario(scenario)
-            SR->>C: Setup, tick loop, recording, cleanup
-            C-->>SR: ScenarioResult
-            SR->>SR: Write *_result.json + *.trajectory.jsonl
-        end
-
-        S-->>R: exit code (stdout/stderr written to raw_output.log as it ran)
-        R->>R: _set_progress(passed/failed)
-        A-->>B: SSE event {current, total, status}
-    end
-
-    R->>R: _set_progress(done, failed=k)
-    A-->>B: SSE event {status: "done", failed, message: "k of N failed"}
-```
-
-**Key design decisions:**
-
-- **Process isolation**: Each scenario runs in a separate `uv run scenario` subprocess. This prevents CARLA's C++ extension from crashing the web server.
-- **Thread-safe progress**: A global `RunProgress` object protected by `threading.Lock` provides progress state. `start_run()` checks for a run in progress and claims the run under that lock, so two runs never start at once and the stream never replays the previous run's `done`.
-- **Job output on disk**: a job's stdout and stderr go to a file as it runs, never held in memory: `raw_output.log` in its job directory when the run is grouped as a multirun (the scenario page shows its last 256 KB), a temporary file otherwise -- an ungrouped job's directory is Hydra's, not known to the runner -- removed once the job is over. A job directory left empty (a job stopped or not launched before Hydra wrote to it) is removed too, so it is not listed as a case. A failed job's warning logs the last 4 KB.
-- **Checked run bodies**: `/api/run` and `/api/run/preview` read their body through one parser (`app.parse_run_body`): it must be JSON (a body that does not parse, cut off or garbled, is refused rather than read as no body), a JSON object, `scenario` a string that is not blank (the run panel sends a whitespace-only field as `""`, which would run `scenario=`), `extra_overrides` a list of strings (null or absent: none), none of them starting with `-` (a flag of `scenario`, such as `--cfg=job`, which would make the job "pass" without running, #2440; the SLURM command builder refuses one too, through the same `ui.request_values.check_extra_overrides`), `sweeper` a string or null, `launcher` `local`, `slurm` or null, and `slurm` an object of text or number options. `/api/run` also needs `scenario`: an empty body, or one without it, would otherwise run `*/*`. Anything else is answered with 400 before a run starts or a batch is submitted, so a string of overrides is never run one character per argument (#1500). So is a request the body is read from but that cannot run: a scenario pattern that is refused or matches nothing, a sweep that fails to expand, or a SLURM option value that is not valid (`/api/run/preview` too), each with the same JSON body as before; a SLURM submission is refused with 503 where SLURM is not available and 409 while another is still being made (#1964). The SLURM `resubmit` action refuses a body that is not JSON or not an object, or a `failed` that is not a boolean, the same way (an empty one resubmits with no flags).
-- **SSE streaming**: The `/api/run/progress` endpoint uses Server-Sent Events for real-time progress updates (polled at 0.5 s intervals).
-- **Multirun grouping**: When running multiple scenarios, jobs share a timestamped `multirun/` directory with numbered subdirectories. The directory is the run's alone: one started in the same second as another run or a CLI sweep gets `HH-MM-SS-1`, then `HH-MM-SS-2`, ...
-
-### Condition Tree Display
-
-The viewer reconstructs the condition hierarchy from the JSON result for display:
-
-```
-pass[0](all_roads_visited)         ← AndCondition (top-level)
-├── StickyCondition(road_5)        ← Wrapper
-│   └── EntityLanePositionCondition  ← Leaf
-├── StickyCondition(road_12)
-│   └── EntityLanePositionCondition
-└── StickyCondition(road_8)
-    └── EntityLanePositionCondition
-
-fail[0](ego_existence)             ← EntityExistenceCondition
-fail[1](default_timeout)           ← TimeoutCondition
-```
-
-The scenario's own fail conditions come first, then the runner's
-`ego_existence`, then `default_timeout` — which is absent when the scenario
-registered a timeout of its own, as a pass or a fail condition.
-
-The `_build_condition_tree()` function in `scanner.py` recursively parses:
-
-- `children` key for composite conditions (`AndCondition`, `OrCondition`)
-- `child` key for wrapper conditions (`StickyCondition`, `PersistentCondition`, `NotCondition`)
-
-### Caching Strategy
-
-The scanner uses a module-level dictionary cache (`_cache`) keyed by path and session identifiers. The cache is cleared explicitly via the `/api/refresh` endpoint (triggered by the "Update" button in the UI). A batch's session and case pages are also kept only while the batch's files stay the same (`cases.batch_stamp`: the times of `batch_results.json`, the SLURM manifest, `collected.json`, and the `slurm/submissions/` and `slurm/results/` directories), so a SLURM batch resubmitted and collected again shows its new results on a reload; until it is collected again, its summary is older than its last submission or case outcome, and its cases are read from `slurm/results/` instead. A multirun or single session is stamped too, since a run still in progress writes its files after its pages were first read (#1964): a multirun session's page by the modification times of its directory and of each job directory (one `scandir` and a `stat` per job, not per file: a job added, or a result, log or other file created, removed or renamed in a job changes one), and it is kept only once every job has a result that could be read (a result written in place changes no directory's time); a case page of a multirun job, and a single run's session and case pages, by the name, time and size of every entry of the run's directory (a handful of `stat` calls). This avoids repeated filesystem scans while keeping results fresh on demand.
 
 ---
 
@@ -1576,7 +1336,7 @@ graph TB
     Resolve --> Jobs
 ```
 
-The sweeper is registered as a Hydra plugin (`hydra_plugins/autoware_scenario_sweeper/`) and can also be invoked directly from the viewer via `sweep_resolver.py` (without CARLA, using only the Lanelet2 map).
+The sweeper is registered as a Hydra plugin (`hydra_plugins/autoware_scenario_sweeper/`) and `scenario-expand` resolves a sweep the same way without CARLA, using only the Lanelet2 map.
 
 ---
 
@@ -1584,14 +1344,10 @@ The sweeper is registered as a Hydra plugin (`hydra_plugins/autoware_scenario_sw
 
 ### Network Ports
 
-The system uses three TCP ports for inter-process communication with the CARLA simulator and the viewer web server:
+The system uses two TCP ports for inter-process communication with the CARLA simulator:
 
 ```mermaid
 graph LR
-    subgraph Viewer["Viewer Process"]
-        FastAPI["FastAPI<br/>(Uvicorn)"]
-    end
-
     subgraph Scenario["Scenario Process"]
         Client["carla.Client"]
         TM_Client["TrafficManager<br/>Client"]
@@ -1602,11 +1358,6 @@ graph LR
         TM_Server["TrafficManager<br/>Server"]
     end
 
-    subgraph Browser["Browser"]
-        B["User"]
-    end
-
-    B -->|"TCP 9000<br/>(VIEWER_PORT)"| FastAPI
     Client -->|"TCP 2000<br/>(server.port)"| RPC
     TM_Client -->|"TCP 8100<br/>(traffic_manager.port)"| TM_Server
 ```
@@ -1615,10 +1366,6 @@ graph LR
 |------|---------|-----------|----------|----------------|-------------|
 | **2000** | 2000 | CARLA RPC Server | TCP | `server.port` (Hydra override, e.g. `scenario server.port=2001`; `scenario` takes no `--port`) | Main communication channel between `carla.Client` and the CARLA simulator. Used for world control, actor spawning, recording, etc. |
 | **8100** | 8100 | CARLA TrafficManager | TCP | `traffic_manager.port` (Hydra), `tm_port` constructor arg | RPC port for the TrafficManager, which controls NPC vehicle autopilot behavior. The CARLA default is 8000, but this project uses 8100 to avoid conflicts with other services (e.g., VS Code). |
-| **9000** | 9000 | Viewer Web Server | HTTP | `viewer --port`, `VIEWER_PORT` env var | FastAPI/Uvicorn server for the result viewer web UI. Serves HTML pages, REST API, and SSE progress stream. |
-
-!!! note
-    The CARLA RPC port and TrafficManager port are used within the **scenario subprocess**, not the viewer process. The viewer communicates with CARLA only indirectly, through the `uv run scenario` jobs its runner starts (`subprocess.Popen(["uv", "run", "scenario", ...])`, each in a session of its own, its output written to a file).
 
 ### Environment Variables
 
@@ -1629,9 +1376,6 @@ graph LR
 | **`NISHISHINJUKU_MAP_PATH`** | Yes (if `map.overwrite_xodr` is on) | — | `ScenarioRunner.load_map_by_overwriting_xodr()` | Path to the internal `.xodr` file inside the CARLA installation for the NishishinjukuMap. Used to overwrite the built-in OpenDRIVE file with a custom version while retaining full CARLA map assets (meshes, textures). The variable name is derived from the map name via CamelCase → `UPPER_SNAKE_CASE_PATH` conversion. |
 | **`NISHISHINJUKU_XODR_PATH`** | No | `data/nishishinjuku_carla.xodr` | Map config YAML (`${oc.env:...}`) | Path to the custom OpenDRIVE file for the Nishishinjuku map. Resolved by OmegaConf's `oc.env` interpolation in `conf/map/nishishinjuku.yaml`. |
 | **`NISHISHINJUKU_LANELET2_PATH`** | No | `data/nishishinjuku.osm` | Map config YAML (`${oc.env:...}`) | Path to the Lanelet2 `.osm` file for the Nishishinjuku map. Resolved by OmegaConf's `oc.env` interpolation. |
-| **`VIEWER_BASE_PATH`** | No | Current working directory | Viewer (`ui/__init__.py`) | Base directory that the viewer scans for `outputs/` and `multirun/` result directories. `viewer --base-path` wins over it. |
-| **`VIEWER_HOST`** | No | `127.0.0.1` | Viewer (`ui/__init__.py`) | Bind address for the Uvicorn HTTP server. `viewer --host` wins over it; `0.0.0.0` serves every interface, with no authentication. |
-| **`VIEWER_PORT`** | No | `9000` | Viewer (`ui/__init__.py`) | Listen port for the Uvicorn HTTP server. `viewer --port` wins over it. |
 | **`SWEEP_RESUME_FROM`** | No | `0` | Sweeper (`lanelet_constraint_sweeper.py` reads it; `sweeper/job_status.py`'s `resume_from_env()` checks its value) | Internal variable set by the `--resume-from N` CLI flag. Passed via environment because Hydra's CLI parser rejects unknown overrides. Tells the sweeper to start at job N (1-indexed); set (to a whole number, `0` or empty for none), it wins over `sweep.resume_from`, and any other value is refused (exit 2). A batch (a glob, or `launcher=slurm`) reads the flag directly instead; a single run or Hydra's basic sweeper, which nothing would resume, refuses the flag (exit 2). |
 
 #### Dynamic Map Path Variables
@@ -1654,10 +1398,6 @@ The conversion rule is: insert `_` before each uppercase letter that follows a l
 ---
 
 ## Key Design Decisions
-
-### Process Isolation for Viewer
-
-The viewer deliberately avoids importing CARLA in its own process. All scenario execution happens via `subprocess.run(["uv", "run", "scenario", ...])`. This prevents CARLA's C++ extension from causing segmentation faults in the web server.
 
 ### Synchronous Simulation Mode
 

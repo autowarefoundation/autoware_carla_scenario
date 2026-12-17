@@ -2,10 +2,9 @@
 
 A child started with ``start_new_session`` leads a process group of its own,
 which holds what it went on to start; killing the group ends all of it.  The
-SUMO network build (:mod:`..traffic.sumo.network`, ``randomTrips.py``) and the
-viewer's SLURM submission (:mod:`..ui.slurm_launch`) end a child timed out so;
-the Autoware launcher (:mod:`..autoware_stack.launcher`) and the viewer's runner
-(:mod:`..ui.runner`) signal a group with :func:`signal_group`.
+SUMO network build (:mod:`..traffic.sumo.network`, ``randomTrips.py``) ends a
+child timed out so; the Autoware launcher (:mod:`..autoware_stack.launcher`)
+signals a group with :func:`signal_group`.
 """
 
 from __future__ import annotations

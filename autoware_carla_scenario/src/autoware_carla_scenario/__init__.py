@@ -72,7 +72,7 @@ Public API re-exported for convenience::
     )
 
 Imports are deferred (PEP 562) so that lightweight subpackages such as
-``autoware_carla_scenario.ui`` can be imported without pulling in heavy
+``autoware_carla_scenario.authoring`` can be imported without pulling in heavy
 native dependencies (CARLA, lanelet2).
 """
 

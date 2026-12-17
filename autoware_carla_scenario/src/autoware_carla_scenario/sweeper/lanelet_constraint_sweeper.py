@@ -82,7 +82,7 @@ from ..gate.errored import written_since
 from ..gate.sweep_plan import write_sweep_plan
 from ..rerun import RerunUnavailableError
 from ..run_outputs import run_output_stems as _run_output_stems
-from ..ui.case_paths import last_result_path
+from ..run_results.case_paths import last_result_path
 from ..value_text import shown
 from .expand import (
     EMPTY_SWEEP_MESSAGE,
@@ -233,7 +233,7 @@ def _resume_from(config_value: Any, env_value: str | None) -> int:
 def _read_verdict(output_dir: Path, since: float | None = None) -> bool | None:
     """The verdict of the scenario result JSON the case just launched wrote in
     its job's output directory: the last run's
-    (:func:`..ui.case_paths.last_result_path`), and, given *since* (when the
+    (:func:`..run_results.case_paths.last_result_path`), and, given *since* (when the
     attempt's unfinished marker was written), only one written no earlier
     (:func:`..gate.errored.written_since`): an earlier attempt's or run's is
     no verdict of this one (#2416).  A retry

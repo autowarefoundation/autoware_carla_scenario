@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from pathlib import Path
 from typing import (
@@ -35,7 +36,7 @@ from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
 from .server import (
     BACKEND_CARLA,
-    BACKEND_MINI_CARLA,
+    SERVED_MAP_BACKENDS,
     CarlaServerManager,
     _host_port,
     _unbracketed_host,
@@ -57,15 +58,17 @@ logger = logging.getLogger(__name__)
 #: How many steps a second of cooldown is waited in (:func:`_wait_with_progress`).
 _COOLDOWN_STEPS_PER_SECOND = 10
 #: The most steps a cooldown can be waited in: tqdm takes the ``len()`` of
-#: their range, a C ``ssize_t`` (``sys.maxsize`` on a 64-bit host).
-_MAX_COOLDOWN_STEPS = 9223372036854775807
+#: their range, a C ``ssize_t``: ``sys.maxsize``, ``2**63 - 1`` on a 64-bit
+#: host and ``2**31 - 1`` on a 32-bit one (Pyodide's wasm32, #3570).
+_MAX_COOLDOWN_STEPS = sys.maxsize
 
 
 def check_cooldown_seconds(key: str, seconds: float) -> None:
     """Refuse a cooldown of *seconds*, finite and not negative, that is too
     long to wait out in :func:`_wait_with_progress`'s 0.1 s steps.
 
-    Above about 9.2e17 s, the steps do not fit in a ``ssize_t``, and from
+    Above about 9.2e17 s (2.1e8 s, about 6.8 years, on a 32-bit host), the
+    steps do not fit in a ``ssize_t``, and from
     about 1.8e307 s their count is not even finite: the wait raised a bare
     ``OverflowError`` before every case but the first, after CARLA started,
     rather than this ``ValueError`` before it.
@@ -101,7 +104,7 @@ def _mini_carla_xodr(
             mini-carla would otherwise list a dangling link as the map and
             then fail to load it with a "not found" that names neither.
     """
-    if backend != BACKEND_MINI_CARLA or map_pack is not None:
+    if backend not in SERVED_MAP_BACKENDS or map_pack is not None:
         return None
     if map_name is None or xodr_path is None:
         return None
@@ -389,8 +392,9 @@ class ScenarioQueue:
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
             server_backend: The simulator the queue's own server launches
-                (``server.backend``): ``"carla"`` (the default) or
-                ``"mini_carla"`` (docs/mini_carla.md).  With *server*, the
+                (``server.backend``): ``"carla"`` (the default),
+                ``"mini_carla"`` or ``"in_process"`` (docs/mini_carla.md;
+                served maps as mini-carla's).  With *server*, the
                 server's own :attr:`~CarlaServerManager.backend` is the one
                 used, so this may be left out (#3555).  mini-carla loads a
                 CARLA town, its ``GridTown`` or a *map_pack*'s map (deployed
@@ -504,7 +508,7 @@ class ScenarioQueue:
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:
             self._server.serve_map(map_name, str(mini_carla_xodr))
-        if backend == BACKEND_MINI_CARLA:
+        if backend in SERVED_MAP_BACKENDS:
             # Served as the map rather than installed into a CARLA (above).
             overwrite_xodr = False
 

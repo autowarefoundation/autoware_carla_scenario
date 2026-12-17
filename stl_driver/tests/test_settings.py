@@ -45,7 +45,8 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"optimizer": {"compile_search": 1}}, r"compile_search must be bool"),
         ({"limits": {"max_accel_mps2": -1.0}}, r"max_accel_mps2"),
         # A field that defaults to None is typed by its annotation, and a
-        # string field by its default.
+        # string field by its default -- `device` too, which is still read
+        # from a settings file but ignored.
         ({"optimizer": {"time_budget_s": "0.05"}}, r"config.optimizer.time_budget_s must be"),
         ({"optimizer": {"time_budget_s": True}}, r"config.optimizer.time_budget_s must be"),
         ({"optimizer": {"device": 7}}, r"config.optimizer.device must be str"),
@@ -79,7 +80,6 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"optimizer": {"continuity_margin": -0.3}}, r"continuity_margin must be"),
         ({"optimizer": {"temperature_start": 0.0}}, r"temperature_start must be positive"),
         ({"optimizer": {"temperature_end": float("nan")}}, r"temperature_end must be positive"),
-        ({"optimizer": {"device": "gpu"}}, r"config.optimizer.device must be"),
         # Range errors name the dotted key, whichever dataclass raises them.
         ({"limits": {"max_accel_mps2": -1.0}}, r"config.limits.max_accel_mps2 must be positive"),
         ({"horizon": {"n_steps": 0}}, r"config.horizon.n_steps must be positive"),
@@ -107,15 +107,17 @@ def test_the_optimizer_takes_what_it_supports():
         }
     ).optimizer
     assert optimizer.time_budget_s == 0.06
-    assert optimizer.device == "auto"
     assert optimizer.seed == 7
     assert isinstance(optimizer.seed, int)
     assert (optimizer.n_refine_steps, optimizer.n_reported_candidates) == (0, 0)
     assert optimizer.learning_rate == 0.0
-    # The whole range torch's seeding takes, with no detour through float.
-    for seed in (2**64 - 1, -(2**63)):
-        assert config_from_mapping({"optimizer": {"seed": seed}}).optimizer.seed == seed
-    assert config_from_mapping({"optimizer": {"device": "cuda:1"}}).optimizer.device == "cuda:1"
+    # The whole range torch's seeding took, with no detour through float; a
+    # negative seed is the unsigned number with its bits, as torch read it.
+    assert config_from_mapping({"optimizer": {"seed": 2**64 - 1}}).optimizer.seed == 2**64 - 1
+    assert config_from_mapping({"optimizer": {"seed": -(2**63)}}).optimizer.seed == 2**63
+    assert config_from_mapping({"optimizer": {"seed": -1}}).optimizer.seed == 2**64 - 1
+    # `device` (like `torch_threads` and `compile_search`) is still accepted.
+    config_from_mapping({"optimizer": {"device": "cuda:1", "torch_threads": 2}})
     # An integer budget is a number like any other, and null clears one.
     budgeted = config_from_mapping({"optimizer": {"time_budget_s": 1}})
     assert budgeted.optimizer.time_budget_s == 1.0

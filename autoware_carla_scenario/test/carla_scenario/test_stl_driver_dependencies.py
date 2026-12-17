@@ -1,10 +1,13 @@
 """stl_driver must not require an older carla-driver-interface than the framework.
 
-``stl_driver`` is a project of its own with its own ``uv.lock``, but its policy
-also loads in the scenario's own process (``driver.transport=direct``), and its
+``stl_driver`` is a member of the workspace, and its policy also loads in the scenario's own process (``driver.transport=direct``), and its
 out-of-process server talks to the framework over the same contract.  Its
 ``carla-driver-interface`` range is meant to be the framework's; this test keeps
 the lower bound from falling behind when the framework's is raised.
+
+It also keeps torch out of it.  The policy runs on a Rust core through a PyO3
+binding built by maturin, in the workspace's environment, and a torch
+dependency coming back would bring gigabytes with it.
 """
 
 from __future__ import annotations
@@ -57,7 +60,7 @@ def test_stl_driver_lower_bound_is_at_least_the_frameworks() -> None:
     stl_driver = _requirement(_STL_DRIVER_ROOT)
     assert _lower_bound(stl_driver) >= _lower_bound(framework), (
         f"stl_driver requires {stl_driver}, older than the framework's {framework}; "
-        "raise it in stl_driver/pyproject.toml and re-lock with `cd stl_driver && uv lock`"
+        "raise it in stl_driver/pyproject.toml and re-lock with `uv lock`"
     )
 
 
@@ -69,3 +72,26 @@ def test_stl_driver_lower_bound_is_inside_the_frameworks_range() -> None:
     assert framework.specifier.contains(
         _lower_bound(stl_driver)
     ), f"stl_driver's {stl_driver} lower bound is outside the framework's {framework}"
+
+
+#: Distributions the policy ran on before its Rust core, and must not again.
+_RETIRED = ("torch", "stlcgpp")
+
+
+def test_stl_driver_does_not_depend_on_torch() -> None:
+    manifest = tomllib.loads((_STL_DRIVER_ROOT / "pyproject.toml").read_text())
+    names = {
+        Requirement(text).name.lower().replace("_", "-")
+        for text in manifest["project"]["dependencies"]
+    }
+    assert not names & set(_RETIRED), names & set(_RETIRED)
+
+
+def test_stl_driver_is_a_workspace_member_built_by_maturin() -> None:
+    manifest = tomllib.loads((_STL_DRIVER_ROOT / "pyproject.toml").read_text())
+    assert manifest["build-system"]["build-backend"] == "maturin"
+    root = tomllib.loads((_WORKSPACE_ROOT / "pyproject.toml").read_text())
+    assert "stl_driver" in root["tool"]["uv"]["workspace"]["members"]
+    assert not (
+        _STL_DRIVER_ROOT / "uv.lock"
+    ).exists(), "the workspace's uv.lock is the one lock"

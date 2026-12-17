@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from autoware_carla_scenario.commonroad.map import default_cache_dir
-from autoware_carla_scenario.ui import web_viewer_paths
 from autoware_carla_scenario.utils.cache_dir import user_cache_dir
 
 
@@ -17,7 +16,6 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-    monkeypatch.delenv("VIEWER_CACHE_DIR", raising=False)
     (tmp_path / "cwd").mkdir()
     monkeypatch.chdir(tmp_path / "cwd")
     return home
@@ -60,17 +58,15 @@ def test_the_caches_ignore_an_empty_or_relative_xdg_cache_home(
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", xdg)
     cache = home / ".cache" / "autoware_carla_scenario"
-    assert web_viewer_paths._cache_root() == cache / "viewer"
     assert default_cache_dir() == cache / "commonroad"
 
 
 def test_a_leading_tilde_in_xdg_cache_home_is_the_home(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # As the viewer's and the CommonRoad maps' caches always took it: an
+    # As the CommonRoad maps' cache always took it: an
     # existing cache under a quoted `~/x` stays where it is.
     monkeypatch.setenv("XDG_CACHE_HOME", "~/x")
     assert user_cache_dir() == home / "x"
     cache = home / "x" / "autoware_carla_scenario"
-    assert web_viewer_paths._cache_root() == cache / "viewer"
     assert default_cache_dir() == cache / "commonroad"

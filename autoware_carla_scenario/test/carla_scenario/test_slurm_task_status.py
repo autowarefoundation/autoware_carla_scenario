@@ -12,8 +12,7 @@ named twice, and files that hold no status.  Each is compared with what the
 readers of a batch made of the status when it was read as a ``dict`` (the
 oracles below): what ``read_task`` reads, the task's line of ``status``, the
 message ``collect`` gives a case with no outcome (and what it prints and
-writes), and the viewer's batch status (its tasks, and the state of a case
-with no outcome).
+writes).
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from autoware_carla_scenario.nesting import NestedTooDeep, loads_json
 from autoware_carla_scenario.slurm import cli, collect as collect_mod
 from autoware_carla_scenario.slurm import status as slurm_status
 from autoware_carla_scenario.slurm.collect import (
@@ -41,7 +41,6 @@ from autoware_carla_scenario.slurm.manifest import (
     sbatch_timed_out,
     write_json,
 )
-from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
 
 
 # -- The corpus -------------------------------------------------------------------
@@ -594,120 +593,6 @@ def test_what_collect_prints_and_writes(
     assert actual == run()
 
 
-# -- The viewer's batch status ------------------------------------------------------
-
-
-def _old_task_entry(old: dict[str, Any] | None) -> dict[str, Any]:
-    status = old or {}
-    return {
-        "task": 0,
-        "cases": [0, 1, 2],
-        "squeue": None,
-        "state": status.get("state", "not started"),
-        "host": status.get("host"),
-        # Only a list counts (#2767).
-        "done": len(done) if isinstance(done := status.get("done"), list) else 0,
-        "current": status.get("current"),
-        "error": status.get("error"),
-        "peak_rss_mb": status.get("peak_rss_mb"),
-    }
-
-
-def _old_case(
-    old: dict[str, Any] | None, states: dict[int, str] | None
-) -> tuple[str, str]:
-    """The state and message of case 1, which has no outcome, as the viewer
-    read its task's status as a dict."""
-    from autoware_carla_scenario.ui.slurm_case_state import case_state
-    from autoware_carla_scenario.ui.slurm_launch import _ACTIVE_STATES
-
-    status = old or {}
-    squeue_known = states is not None
-    queued = None if states is None else states.get(0)
-    at_case = False
-    task_state, task_error = "", None
-    if queued in ACTIVE_STATES:
-        at_case = queued == "RUNNING" and bool(status.get("current") == 1)
-    elif squeue_known:
-        task_state = f"{status.get('state', 'never started')}"
-        if status.get("error"):
-            task_error = f"{status['error']}"
-    return case_state(
-        False,
-        False,
-        False,
-        True,
-        queued,
-        squeue_known,
-        at_case,
-        0,
-        "70",
-        task_state,
-        task_error,
-        _ACTIVE_STATES,
-    )
-
-
-@pytest.mark.parametrize(
-    "states",
-    [{}, {0: "RUNNING"}, {0: "PENDING"}, None],
-    ids=["ended", "running", "pending", "unknown"],
-)
-@pytest.mark.parametrize(("name", "content"), _CONTENTS, ids=_IDS)
-def test_the_viewer_s_batch_status(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    content: bytes,
-    states: dict[int, str] | None,
-) -> None:
-    from autoware_carla_scenario.ui import slurm_launch
-
-    layout = _batch(tmp_path, content)
-    monkeypatch.setattr(slurm_launch, "squeue_states", lambda job: states)
-    old = _old_status(content)
-    expected_entry = _outcome(lambda: _old_task_entry(old))
-    expected_case = _outcome(lambda: _old_case(old, states))
-    actual = _outcome(lambda: slurm_launch.batch_status(layout.batch_dir))
-    # The tasks are read first, then the cases.
-    for expected in (expected_entry, expected_case):
-        if expected[0] == "raises":
-            assert actual == expected
-            return
-    assert actual[0] == "returns"
-    batch = actual[1]
-    entry = expected_entry[1]
-    entry["squeue"] = None if states is None else states.get(0)
-    _same(batch["submissions"][0]["tasks"], [entry])
-    # The very values json.loads() read: of their type, NaN as NaN.
-    for key in ("state", "host", "current", "error", "peak_rss_mb"):
-        value = batch["submissions"][0]["tasks"][0][key]
-        assert type(value) is type(entry[key])
-        if isinstance(value, float) and math.isnan(value):
-            assert math.isnan(entry[key])
-        else:
-            assert value == entry[key]
-    case = batch["cases"][1]
-    assert (case["state"], case["message"]) == expected_case[1]
-
-
-def test_the_viewer_reads_no_status_as_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from autoware_carla_scenario.ui import slurm_launch
-
-    layout = _batch(tmp_path, None)
-    monkeypatch.setattr(slurm_launch, "squeue_states", lambda job: {})
-    batch = slurm_launch.batch_status(layout.batch_dir)
-    assert batch is not None
-    assert batch["submissions"][0]["tasks"] == [
-        _old_task_entry(None) | {"squeue": None}
-    ]
-    assert (batch["cases"][1]["state"], batch["cases"][1]["message"]) == _old_case(
-        None, {}
-    )
-
-
 def test_nan_and_negative_zero_are_compared_as_json_writes_them() -> None:
     _same([math.nan, -0.0], [math.nan, -0.0])
     with pytest.raises(AssertionError):
@@ -734,20 +619,17 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
     out is read wherever ``json.loads()`` reads it, and is a status that
     cannot be read (``None``) where it does not, as one that is not JSON is
     (#2958)."""
-    from autoware_carla_scenario.ui import slurm_launch
 
     content = _status(**{key: _nested(depth)}).encode()
     layout = _batch(tmp_path, content)
     monkeypatch.setattr(slurm_status, "squeue_states", lambda job: {})
-    monkeypatch.setattr(slurm_launch, "squeue_states", lambda job: {})
     try:
-        old = json.loads(content.decode("utf-8"))
-    except RecursionError:
+        old = loads_json(content.decode("utf-8"))
+    except (RecursionError, NestedTooDeep):  # past the limit (#3570)
         # Too deep for json.loads() to read: a status that cannot be read
         # (#2958).
         assert layout.read_task(0, 0) is None
         cli._status(layout)
-        slurm_launch.batch_status(layout.batch_dir)
         collect_mod._missing_message(layout, 1, "t")
         return
     status = layout.read_task(0, 0)
@@ -759,9 +641,6 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
         assert capsys.readouterr().out.splitlines()[-1] == _old_task_line(
             old, [0, 1, 2]
         )
-        batch = slurm_launch.batch_status(layout.batch_dir)
-        assert batch is not None
-        assert batch["cases"][1]["state"] == "missing"
         assert collect_mod._missing_message(layout, 1, "t") == _old_missing_message(
             layout, 1, "t"
         )

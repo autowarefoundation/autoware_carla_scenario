@@ -25,10 +25,8 @@ as the job's run (#2922).
 Each job's directory is written relative to the plan's when it lies under
 it, so a sweep directory moved or copied whole keeps its plan.  The name
 ends in neither a run output's suffix nor ``_result.json``, and the plan sits
-beside the job directories, not in one: neither the coverage merge nor the
-viewer's listing of a sweep's numbered job directories takes it for a case's
-file.  The viewer reads it on purpose, to list a planned job that never
-started as pending (``ui.case_paths.planned_jobs``, #3147).
+beside the job directories, not in one: neither the coverage merge nor a
+listing of a sweep's numbered job directories takes it for a case's file.
 
 Hydra's basic sweeper creates its job directories one at a time and has no
 plan: there, only the job running when the sweep died leaves a trace (its
@@ -44,6 +42,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
 
 # A member laid out as in the object json.dumps() writes, as gate.errored
@@ -93,7 +92,7 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
             read as this one's are (#2265).
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except RecursionError as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(data, dict):
