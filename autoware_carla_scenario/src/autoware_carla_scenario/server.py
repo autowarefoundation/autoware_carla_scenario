@@ -1224,7 +1224,7 @@ class CarlaServerManager:
         match the client's (#3499).
 
         mini-carla's snapshot layout follows its ``--carla-ref`` (default
-        ``$TYPESAFE_CARLA_CARLA_REF``, else 1.0), which its version string
+        ``$TYPESAFE_CARLA_CARLA_REF``, else ue58-dev), which its version string
         does not tell. The ue58-dev client reads a 1.0 snapshot without an
         error but without its actors: none at all, and every actor at the
         origin. Every world has a spectator, which the RPC names

@@ -55,17 +55,17 @@ checked.
 
 mini-carla speaks LibCarla **ue58-dev**'s RPC, and lays out its world
 snapshot as the CARLA release its `--carla-ref` names (default
-`$TYPESAFE_CARLA_CARLA_REF`, else 1.0) -- the client has to be of the same
-one: a CARLA 1.0 client times out waiting for a ue58-dev snapshot, and a
-ue58-dev client on a 1.0 one (a mini-carla started by hand without the
-variable) fails silently -- it connects and ticks with no error but misreads
+`$TYPESAFE_CARLA_CARLA_REF`, else ue58-dev since mini-carla 1.3.0) -- the
+client has to be of the same one: a CARLA 1.0 client times out waiting for a
+ue58-dev snapshot, and a ue58-dev client on a 1.0 one (a mini-carla started
+with `--carla-ref 1.0` or `TYPESAFE_CARLA_CARLA_REF=1.0`) fails silently -- it connects and ticks with no error but misreads
 the world (no actors, or actors at the origin), which a reused mini-carla is
 checked for (below). `scenario`
 reads `server.backend` before it starts anything and, for mini-carla, starts
 itself again with `TYPESAFE_CARLA_CARLA_REF=ue58-dev` (the client is loaded
 when typesafe_carla is first imported), which the mini-carla it starts
-inherits; one already running at `server.host`:`server.port` has to have been
-started with `--carla-ref ue58-dev` too. With a sweep on the command line
+inherits; one already running at `server.host`:`server.port` has to follow
+ue58-dev too (its default). With a sweep on the command line
 (`seed=1,2`, `'seed=range(0,32)'`) it reads the setting from the config
 composed without the sweep, so a backend a scenario's YAML or a server group
 of its own selects is still found; a sweep over what selects the backend
@@ -83,10 +83,10 @@ TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
 and the server manager refuses another client with that advice.
 
 The snapshot mini-carla sends follows its own `--carla-ref` (default
-`$TYPESAFE_CARLA_CARLA_REF`, else 1.0), which its version string does not
-tell. A mini-carla the run starts inherits the variable; one started by hand
-must be given it, `mini-carla --carla-ref ue58-dev`, or the ue58-dev client
-reads its 1.0 snapshot without an error but without its actors (none, or
+`$TYPESAFE_CARLA_CARLA_REF`, else ue58-dev), which its version string does
+not tell. A mini-carla the run starts inherits the variable; one started by
+hand follows ue58-dev unless told another ref, and a ue58-dev client reads
+a 1.0 snapshot without an error but without its actors (none, or
 all at the origin). A reused mini-carla is checked for it: one whose snapshot
 lacks the world's spectator has a snapshot layout that does not match the
 ue58-dev client, and is refused with a `RuntimeError` saying to start the
