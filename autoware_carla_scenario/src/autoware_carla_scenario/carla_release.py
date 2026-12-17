@@ -104,7 +104,12 @@ def select_default_client() -> None:
 
 def client_ref_for_backend(backend: str) -> Optional[str]:
     """The client (:data:`CARLA_REF_ENV`) the simulator *backend* needs, or
-    ``None`` for the one the environment selects (CARLA's)."""
+    ``None`` for the one the environment selects (CARLA's).
+
+    ``in_process`` needs none: its simulator is part of the typesafe_carla
+    build loaded in this interpreter, which speaks to it whatever its ref,
+    and a process there (Pyodide) cannot be started again with another.
+    """
     if backend == "mini_carla":
         return MINI_CARLA_CLIENT_REF
     return None

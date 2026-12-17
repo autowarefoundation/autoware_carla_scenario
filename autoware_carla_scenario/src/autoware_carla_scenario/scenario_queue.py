@@ -27,7 +27,7 @@ from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
 from .server import (
     BACKEND_CARLA,
-    BACKEND_MINI_CARLA,
+    SERVED_MAP_BACKENDS,
     CarlaServerManager,
     _host_port,
     _unbracketed_host,
@@ -94,7 +94,7 @@ def _mini_carla_xodr(
             mini-carla would otherwise list a dangling link as the map and
             then fail to load it with a "not found" that names neither.
     """
-    if backend != BACKEND_MINI_CARLA or map_pack is not None:
+    if backend not in SERVED_MAP_BACKENDS or map_pack is not None:
         return None
     if map_name is None or xodr_path is None:
         return None
@@ -362,8 +362,9 @@ class ScenarioQueue:
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
             server_backend: The simulator the queue's own server launches
-                (``server.backend``): ``"carla"`` (the default) or
-                ``"mini_carla"`` (docs/mini_carla.md).  With *server*, the
+                (``server.backend``): ``"carla"`` (the default),
+                ``"mini_carla"`` or ``"in_process"`` (docs/mini_carla.md;
+                served maps as mini-carla's).  With *server*, the
                 server's own :attr:`~CarlaServerManager.backend` is the one
                 used, so this may be left out (#3555).  mini-carla loads a
                 CARLA town, its ``GridTown`` or a *map_pack*'s map (deployed
@@ -477,7 +478,7 @@ class ScenarioQueue:
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:
             self._server.serve_map(map_name, str(mini_carla_xodr))
-        if backend == BACKEND_MINI_CARLA:
+        if backend in SERVED_MAP_BACKENDS:
             # Served as the map rather than installed into a CARLA (above).
             overwrite_xodr = False
 
