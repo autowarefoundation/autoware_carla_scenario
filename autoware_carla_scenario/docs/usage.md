@@ -1304,6 +1304,24 @@ is refused before anything starts. `server.port` has no default to fall back
 on, so `server.port=null` is refused too; `traffic_manager.port=null` (and
 `traffic.options.port=null`) is the TrafficManager's default port, `8100`.
 
+A key that a block does not take is refused before anything starts, naming
+it, the closest key it takes and the keys it does take
+(`Error: server.cooldown_second is no server setting, got 0 (did you mean
+server.cooldown_seconds?): the settings are ...`). This applies to `server`,
+`map`, `ego`, `entity`, `background_traffic` (and its `source` and `sink`),
+`rerun`, `t4`, `t4scene`, `metrics` and `canvas`, as it already did to
+`environment`, `sweep`, `driver`, `ros2`, `hils`, `traffic`, `autoware` and
+`launcher` (#3579). Hydra already refuses a plain override of a key the
+config does not declare (`ego.spawn_lanelt_id=10`), but it accepts one added
+with `++`, and any key that a scenario's YAML or a scenario package merges
+in. Such a key used to be ignored and its default used: a misspelled
+`rerun.enable: true` wrote no recording, and
+`background_traffic.source.vehicles_per_minut: 0` kept the default rate. The
+key is refused whether or not its block is enabled, on every path (a single
+run; a batch, local, SLURM or Flyte, before it is submitted; a lanelet
+sweep) and before any scenario is built. `examples.run.CONFIG_BLOCK_KEYS`
+lists the keys each block takes.
+
 ### One Seed for the Whole Run
 
 `seed` (top level, `0` by default) is the one number every random draw of a run
