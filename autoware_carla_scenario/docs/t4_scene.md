@@ -95,6 +95,15 @@ their own: if it fails (logged), the history stops there, and the policy is
 sent no scene from then on -- as before the first tick -- rather than the
 frozen history as now; that is logged once, and the run goes on.
 
+A scene's boxes are the road users the policy is told of, row by row: one a
+[perception fault](driver_interface.md#perception-faults) makes invisible, or
+that `driver.actor_sensors` do not see
+([Reporting only what the sensors see](driver_interface.md#reporting-only-what-the-sensors-see)),
+is left out of the rows of the ticks it was not reported on, as it is left out
+of `renderer_data.actors` -- each row keeps what was reported on it. The ego is
+never left out. The log a finished run converts (below), and the T4 dataset,
+keep every road user: they are ground truth.
+
 ## After a run
 
 ```bash

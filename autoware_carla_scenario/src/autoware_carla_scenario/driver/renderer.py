@@ -30,6 +30,7 @@ import math
 from typing import (
     TYPE_CHECKING,
     Dict,
+    FrozenSet,
     List,
     NamedTuple,
     Optional,
@@ -74,6 +75,12 @@ _US_PER_S: float = 1e6
 #: :meth:`RendererDataBuilder._actor_states` still keeps an actor: rounding
 #: only, as the bound it checks is exact (#2336).
 _HORIZON_MARGIN_M: float = 1.0
+
+#: How much further than the live T4Scene's reach (its ``max_distance_m``)
+#: :meth:`RendererDataBuilder.unseen_actor_ids` looks, m: the scene measures
+#: in the plane from the ego's origin to the road user's, this from the ego's
+#: rig pose to the box's centre, in 3D -- a few metres apart at most.
+_SCENE_REACH_MARGIN_M: float = 10.0
 
 
 class _Candidate(NamedTuple):
@@ -161,6 +168,8 @@ class RendererDataBuilder:
         # walking on its controller, so its velocity is measured (#1252).
         self._walkers = WalkerVelocities()
         self._walker_ids: set[int] = set()
+        # Whether unseen_actor_ids has warned that CARLA failed it.
+        self._warned_unseen = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -411,8 +420,122 @@ class RendererDataBuilder:
         resolved in the local frame.
         """
         states: List[carla_driver_pb2.CarlaActorState] = []
-        candidates: List[_Candidate] = []
+        candidates = self._candidates(ego_pose, timestamp_us / _US_PER_S)
+        for actor, pose, size, walker_velocity in self._seen(candidates):
+            # What a PerceptionFaultInjectionAction has the policy told of it.
+            fault = perception_fault(int(actor.id))
+            if fault is not None and not fault.visible:
+                continue
+
+            velocity = (
+                walker_velocity if walker_velocity is not None else actor.get_velocity()
+            )
+            type_id = str(actor.type_id)
+            if fault is not None:
+                size = fault.size(*size)
+                if fault.category is not PerceivedCategory.ACTUAL:
+                    type_id = renderer_type_id(fault.category)
+            states.append(
+                carla_driver_pb2.CarlaActorState(
+                    track_id=str(actor.id),
+                    type_id=type_id,
+                    pose_local_to_aabb=pose.to_proto(),
+                    aabb=common_pb2.AABB(
+                        size_x=size[0],
+                        size_y=size[1],
+                        size_z=size[2],
+                    ),
+                    dynamic_state=common_pb2.DynamicState(
+                        # Resolved in the local frame, not the actor's own: a
+                        # policy rotates these into its rig frame and would
+                        # double-count an actor-frame velocity.
+                        linear_velocity=_vec3(
+                            to_local_vector(velocity.x, velocity.y, velocity.z)
+                        ),
+                    ),
+                )
+            )
+        return states
+
+    def unseen_actor_ids(
+        self, ego_pose: Pose, reach_m: Optional[float] = None
+    ) -> FrozenSet[int]:
+        """The ids of the road users ``driver.actor_sensors`` (and
+        ``driver.actor_occlusion``) see none of now; empty without sensors.
+
+        The live T4Scene leaves them out of the tick's row (#3534), so a
+        policy is told of a road user in neither ``renderer_data.actors`` nor
+        the scene, or in both.  Within ``actor_horizon_m`` they are exactly
+        the ones :meth:`build` leaves out.  The scene reaches further than
+        that when *reach_m* -- its ``max_distance_m``; ``None`` for no limit
+        -- is larger: a road user out there is judged by the same sensors,
+        with every road user out to that reach able to hide it.  The reach is
+        widened by :data:`_SCENE_REACH_MARGIN_M`, as the scene measures it
+        from another point of the ego to another of the road user; one ruled
+        unseen beyond the scene's reach is not in the scene anyway.
+
+        Walkers' velocities are not measured: :meth:`build` measures them,
+        between its own calls.  If CARLA fails to answer, every road user
+        counts as seen -- the scene leaves none out -- and that is logged
+        once.
+        """
+        if not self._config.actor_sensors:
+            return frozenset()
         horizon = self._config.actor_horizon_m
+        scene_reach = math.inf if reach_m is None else reach_m + _SCENE_REACH_MARGIN_M
+        try:
+            # _seen reads the ego's transform from CARLA too.
+            candidates = self._candidates(
+                ego_pose, None, horizon=max(horizon, scene_reach)
+            )
+            # Those within the horizon exactly as build() judges them: among
+            # themselves; the ones beyond among every candidate.
+            within = [
+                candidate
+                for candidate in candidates
+                # As _candidates bounds them (NaN is within).
+                if not float(
+                    np.linalg.norm(candidate.pose.position - ego_pose.position)
+                )
+                > horizon
+            ]
+            seen = {int(candidate.actor.id) for candidate in self._seen(within)}
+            if len(within) < len(candidates):
+                inner = {int(candidate.actor.id) for candidate in within}
+                seen |= {
+                    int(candidate.actor.id)
+                    for candidate in self._seen(candidates)
+                    if int(candidate.actor.id) not in inner
+                }
+        except RuntimeError:
+            if not self._warned_unseen:
+                self._warned_unseen = True
+                logger.warning(
+                    "Failed to work out what driver.actor_sensors see: the live "
+                    "T4Scene leaves no road user out on such a tick, so the policy "
+                    "may be told of road users the sensors miss (logged once)",
+                    exc_info=True,
+                )
+            return frozenset()
+        return frozenset(
+            int(candidate.actor.id)
+            for candidate in candidates
+            if int(candidate.actor.id) not in seen
+        )
+
+    def _candidates(
+        self,
+        ego_pose: Pose,
+        elapsed: Optional[float],
+        horizon: Optional[float] = None,
+    ) -> List[_Candidate]:
+        """Every other road user and prop within *horizon* (by default
+        ``actor_horizon_m``), before the sensors (:meth:`_seen`); walkers'
+        velocities measured at *elapsed* seconds, or not at all with
+        ``None``."""
+        candidates: List[_Candidate] = []
+        if horizon is None:
+            horizon = self._config.actor_horizon_m
         ego_position = ego_pose.position
         # One fetch from the server; CARLA's filter matches type_ids locally.
         world_actors = self._world.get_actors()
@@ -421,14 +544,13 @@ class RendererDataBuilder:
             for pattern in _ACTOR_PATTERNS
             for actor in world_actors.filter(pattern)
         ]
-        elapsed = timestamp_us / _US_PER_S
         walker_ids: set[int] = set()
         for actor in actors:
             if actor.id == self._ego.id:
                 continue
             transform = actor.get_transform()
             walker_velocity = None
-            if is_walker(actor):
+            if elapsed is not None and is_walker(actor):
                 # Measured before any skip -- hidden, beyond the horizon -- so
                 # that where it stood is always the last build's: a walker
                 # brought in from under the map is then a teleport, no walk.
@@ -468,45 +590,12 @@ class RendererDataBuilder:
             extent = box.extent
             size = (2.0 * float(extent.x), 2.0 * float(extent.y), 2.0 * float(extent.z))
             candidates.append(_Candidate(actor, pose, size, walker_velocity))
-        # Walkers gone from the world: nothing more to measure.
-        for gone in self._walker_ids - walker_ids:
-            self._walkers.forget(gone)
-        self._walker_ids = walker_ids
-        for actor, pose, size, walker_velocity in self._seen(candidates):
-            # What a PerceptionFaultInjectionAction has the policy told of it.
-            fault = perception_fault(int(actor.id))
-            if fault is not None and not fault.visible:
-                continue
-
-            velocity = (
-                walker_velocity if walker_velocity is not None else actor.get_velocity()
-            )
-            type_id = str(actor.type_id)
-            if fault is not None:
-                size = fault.size(*size)
-                if fault.category is not PerceivedCategory.ACTUAL:
-                    type_id = renderer_type_id(fault.category)
-            states.append(
-                carla_driver_pb2.CarlaActorState(
-                    track_id=str(actor.id),
-                    type_id=type_id,
-                    pose_local_to_aabb=pose.to_proto(),
-                    aabb=common_pb2.AABB(
-                        size_x=size[0],
-                        size_y=size[1],
-                        size_z=size[2],
-                    ),
-                    dynamic_state=common_pb2.DynamicState(
-                        # Resolved in the local frame, not the actor's own: a
-                        # policy rotates these into its rig frame and would
-                        # double-count an actor-frame velocity.
-                        linear_velocity=_vec3(
-                            to_local_vector(velocity.x, velocity.y, velocity.z)
-                        ),
-                    ),
-                )
-            )
-        return states
+        if elapsed is not None:
+            # Walkers gone from the world: nothing more to measure.
+            for gone in self._walker_ids - walker_ids:
+                self._walkers.forget(gone)
+            self._walker_ids = walker_ids
+        return candidates
 
     def _seen(self, candidates: List[_Candidate]) -> List[_Candidate]:
         """The *candidates* one of ``driver.actor_sensors`` sees; every one

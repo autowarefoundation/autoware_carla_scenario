@@ -1894,13 +1894,16 @@ class _FakeLiveScene:
         self.started = 0
         self.ticks: list = []
         self.asked: list = []
+        self.unseen: list = []
         self.map_resource = None
+        self.max_distance_m = 100.0
 
     def start(self, world) -> None:
         self.started += 1
 
-    def record(self, world, elapsed, extras) -> None:
+    def record(self, world, elapsed, extras, *, unseen=()) -> None:
         self.ticks.append((elapsed, extras))
+        self.unseen.append(unseen)
 
     def scene(self, stem, **kwargs):
         from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
@@ -1911,7 +1914,7 @@ class _FakeLiveScene:
 
 class _FakeRenderer:
     def __init__(self, *args, **kwargs) -> None:
-        pass
+        self.asked_unseen: list = []
 
     def build(
         self,
@@ -1929,6 +1932,10 @@ class _FakeRenderer:
     def reset(self) -> None:
         pass
 
+    def unseen_actor_ids(self, pose, reach_m=None) -> frozenset:
+        self.asked_unseen.append((pose, reach_m))
+        return frozenset({7})
+
 
 def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch: pytest.MonkeyPatch,
@@ -1941,6 +1948,14 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch.setattr(module, "RendererDataBuilder", _FakeRenderer)
     monkeypatch.setattr(CarlaDriverEntity, "_write_map", lambda self: "town-1")
     monkeypatch.setattr(module, "_tire_steering_angle", lambda actor: 0.02)
+    observed: list = []
+    observe = CarlaDriverEntity._ego_observation
+
+    def ego_observation(self: CarlaDriverEntity, actor: Any) -> Any:
+        observed.append(observe(self, actor))
+        return observed[-1]
+
+    monkeypatch.setattr(CarlaDriverEntity, "_ego_observation", ego_observation)
     sent: list = []
 
     def road_ahead_in_map(self: CarlaDriverEntity) -> Any:
@@ -1964,6 +1979,13 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     # Every tick, with what the policy is told of the ego.
     assert len(live.ticks) == 3
     assert live.ticks[-1][1].tire_steering_angle == 0.02
+    # Without the road users the actor sensors miss then (#3534).
+    assert live.unseen == [frozenset({7})] * 3
+    # Of the tick's observed pose, out to the scene's reach.
+    renderer: Any = entity._renderer  # noqa: SLF001
+    assert [reach for _, reach in renderer.asked_unseen] == [100.0] * 3
+    poses = [pose for pose, _ in renderer.asked_unseen]
+    assert all(any(pose is o.pose for o in observed) for pose in poses)
     # Every drive (ticks 1 and 3 at 0.1 s), with the route and goal.
     assert len(client.renderer_payloads) == 2
     for payload, ticks in zip(client.renderer_payloads, (1, 3)):
