@@ -462,14 +462,36 @@ spawned, no lane closed and no background vehicle removed. A warning names the
 action and the times, and the action completes, so an `action_state`
 condition waiting for it sees it end (#2719).
 
+With `route_pose` (a `RouteLanePose`: `ds`, `d_lane`, `anchor`, no `offset`
+or `yaw`), the lane is found on the scenario's route instead of from
+`lanelet_id`, which is then ignored: when the zone is placed, the pose is
+resolved on the route (an `anchor` of the route search, or, without one, the
+ego's place on the route then), and `start_s` and `end_s` count from where it
+lands, along that lane. A logical scenario places its zone this way on any
+map its route search matches. A pose the route cannot place is said once with
+a warning, and the zone is not placed. Any other pose kind, or a lane pose
+with an `offset` or a `yaw`, is refused when the action is built.
+See [Logical Scenarios](logical_scenarios.md#a-work-zone-on-the-route-the-construction_zone-card).
+
 ```python
-from autoware_carla_scenario import ConstructionSettings, ConstructionZoneAction
+from autoware_carla_scenario import (
+    ConstructionSettings,
+    ConstructionZoneAction,
+    RouteLanePose,
+)
 
 self.register_pre_tick(
     ConstructionZoneAction(
         1043, start_s=120.0, end_s=260.0,
         settings=ConstructionSettings(construction_type="mixed", side="right"),
         start_time=0.0,
+    )
+)
+# 80 m before the route's first junction, 40 m long, on any map.
+self.register_pre_tick(
+    ConstructionZoneAction(
+        0, start_s=0.0, end_s=40.0,
+        route_pose=RouteLanePose(ds=-80.0, anchor="junction:0:entry"),
     )
 )
 ```

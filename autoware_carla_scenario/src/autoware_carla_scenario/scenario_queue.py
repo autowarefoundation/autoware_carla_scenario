@@ -36,6 +36,7 @@ from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
 from .server import (
     BACKEND_CARLA,
+    BACKEND_IN_PROCESS,
     SERVED_MAP_BACKENDS,
     CarlaServerManager,
     _host_port,
@@ -402,8 +403,11 @@ class ScenarioQueue:
                 served as *map_name* rather than installed into CARLA, so
                 *overwrite_xodr* changes nothing.  A *server* already started
                 is given it at once (:meth:`CarlaServerManager.serve_map`).
-            mini_carla_maps_dir: With mini-carla, a directory of more
-                ``<Name>.xodr`` maps it offers.
+            mini_carla_maps_dir: With mini-carla (``"mini_carla"`` or
+                ``"in_process"``), a directory of more ``<Name>.xodr`` maps it
+                offers; the in-process simulator is given only *map_name*'s,
+                when it is one of them
+                (:meth:`CarlaServerManager.serve_from_maps_dir`).
             server_engine_settings: ``[SystemSettings]`` console variables
                 the queue's own CARLA starts with (:class:`CarlaServerManager`'s
                 *engine_settings*).
@@ -508,6 +512,12 @@ class ScenarioQueue:
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:
             self._server.serve_map(map_name, str(mini_carla_xodr))
+        elif (
+            backend == BACKEND_IN_PROCESS and map_name is not None and map_pack is None
+        ):
+            # The in-process simulator is given a map of its maps directory
+            # only when it is to load it (#3598).
+            self._server.serve_from_maps_dir(map_name)
         if backend in SERVED_MAP_BACKENDS:
             # Served as the map rather than installed into a CARLA (above).
             overwrite_xodr = False

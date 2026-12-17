@@ -655,6 +655,38 @@ from the ego to the same `route_pose`, e.g. `distance < 60`; a `despawn`
 card on `entity_distance` from the ego takes it out again once the ego is
 far enough away.
 
+### A work zone on the route: the `construction_zone` card
+
+A **Construction Zone** card (`construction_zone`, or
+`urban_construction_zone`) takes a `route_pose` in place of its lanelet: one
+`lane` route vertex, as a Spawn card's `route_pose` takes it (`ds`, `d_lane`,
+`anchor`; no `offset` or `yaw`: the zone's `side` and `work_zone_offset` say
+where across the lane it stands). When the zone appears, the pose is placed on
+the scenario's route, and `start_s` and `end_s` count from where it lands,
+along that lane: `start_s: 0, end_s: 40` is a 40 m zone starting at the pose
+(the warning signs stand before it). `lanelet_id` is then ignored, and may be
+0, so a work zone placed relative to the route -- one a logical scenario
+generated from a requirement asks for -- needs no lanelet of one map:
+
+```yaml
+- id: work_zone
+  type: construction_zone
+  params:
+    lanelet_id: 0
+    route_pose: "lane anchor=junction:0:entry ds=-80"
+    start_s: 0
+    end_s: 40
+    side: right
+```
+
+A pose with no `anchor` counts from the ego as the zone appears. A pose
+the run cannot place (no route, a lane that is not there) is said with a
+warning and the zone is not placed; the run goes on. The validator refuses a
+`route_pose` that is not one `lane` vertex, or has an `offset` or a `yaw`,
+checks its anchor against the route search as `route_vertices` are, and
+refuses a card with neither a lanelet nor a route pose (lanelet 0). Without `route_pose`
+the card is placed on its lanelet as before.
+
 ### Braking and accelerating targets
 
 A road user a *Set Goal* card drives in `follow` (or `position`) mode along
