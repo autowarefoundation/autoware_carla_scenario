@@ -3794,6 +3794,18 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             )
     segments = len(route.segments) if route is not None else 0
     junctions = route.junction_count if route is not None else 0
+    if route is not None:
+        # An ego stop's anchor is measured on the route as a route_progress
+        # anchor is (#3543); a null one is the route's start.
+        for number, stop in enumerate(route.ego_stops):
+            where = f"route.ego_stops[{number}].anchor"
+            problem = anchor_problem(stop.anchor, segments, junctions)
+            if problem is not None:
+                out.error(where, f"Ego stop: {problem}.")
+                continue
+            unasked = _anchor_crossing_unasked(route, stop.anchor)
+            if unasked is not None:
+                out.warn(where, f"Ego stop: {unasked}.")
 
     def route_rows(where: str, owner: str, value: Any, what: str) -> None:
         """Check route vertices *value* against the route search: there is

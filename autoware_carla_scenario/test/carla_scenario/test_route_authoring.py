@@ -365,6 +365,56 @@ class TestValidation:
             for m in errors
         ), errors
 
+    def test_an_ego_stop_anchor_the_pattern_lacks(self) -> None:
+        # #3543: checked against the pattern as a route_progress anchor is,
+        # not left to fail when the case runs.
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"ds": 5},
+            {"anchor": "junction:0:entry", "ds": -10},
+            {"anchor": "junction:5:entry", "ds": -10},
+            {"anchor": "segment:9:end"},
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        issues = {
+            i.path: i
+            for i in validate_document(document).issues
+            if i.message.startswith("Ego stop")
+        }
+        assert set(issues) == {
+            "route.ego_stops[2].anchor",
+            "route.ego_stops[3].anchor",
+        }, issues
+        junction = issues["route.ego_stops[2].anchor"]
+        assert junction.severity == "error"
+        assert junction.message == (
+            "Ego stop: anchor 'junction:5:entry': the route has 1 junction(s)."
+        )
+        segment = issues["route.ego_stops[3].anchor"]
+        assert segment.severity == "error"
+        assert "the route has 3 segment(s)" in segment.message
+
+    def test_an_ego_stop_at_a_crossing_wants_crosses_yes(self) -> None:
+        raw = _raw()
+        raw["route"]["ego_stops"] = [{"anchor": "cross:0:opposite:straight"}]
+        warnings = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+            if i.severity == "warning" and "does not ask for one" in i.message
+        ]
+        assert any(
+            i.path == "route.ego_stops[0].anchor" and i.message.startswith("Ego stop:")
+            for i in warnings
+        ), warnings
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        assert not [
+            m
+            for m in _messages(ScenarioDocument.model_validate(raw), "warning")
+            if m.startswith("Ego stop")
+        ]
+
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
         from autoware_carla_scenario.conditions import EntityPositionDistanceCondition
