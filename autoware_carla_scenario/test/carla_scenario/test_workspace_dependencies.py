@@ -11,13 +11,14 @@ and the scenario runner started from the resulting venv dies on a
 The converter, ``autoware_lanelet2_to_opendrive``, was such a dependency once.
 It is not any more: Lanelet2 and OpenDRIVE are loaded as two independent
 coordinate systems, and nothing the package ships may import it again.  With it
-gone this package is the workspace's only member, so there is no sibling left
-to import.  ``stl_driver`` and ``commonroad_metrics`` are projects of their own,
-excluded from the workspace and never dependencies of this package (one is
-built by maturin from Rust and added with ``uv run --with-editable``, the other
-runs as a process).  The member
-list is pinned below: adding a member is a deliberate change that has to bring
-back the checks that its imports are declared and resolve from the workspace.
+gone, the workspace's members are this package and ``stl_driver``, the STL
+policy (built by maturin from Rust).  This package never depends on it, so
+installing the framework needs no Rust toolchain, and every module
+``stl_driver`` ships imports only the standard library, itself, or a
+distribution it declares.  ``commonroad_metrics`` is a project of its own,
+excluded from the workspace (it runs as a process).  The member list is pinned
+below: adding a member is a deliberate change that has to bring the same
+checks for its imports.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ else:  # pragma: no cover - only taken on 3.10
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 _WORKSPACE_ROOT = _PACKAGE_ROOT.parent
 _SRC = _PACKAGE_ROOT / "src"
+_STL_DRIVER_ROOT = _WORKSPACE_ROOT / "stl_driver"
+_STL_DRIVER_SRC = _STL_DRIVER_ROOT / "src"
 
 
 def _canonical(name: str) -> str:
@@ -63,9 +66,9 @@ def _sources() -> dict:
     return {**table(_WORKSPACE_ROOT), **table(_PACKAGE_ROOT)}
 
 
-def _declared() -> set[str]:
-    """Every distribution the package requires, canonicalised."""
-    project = _manifest(_PACKAGE_ROOT)["project"]
+def _declared(directory: Path = _PACKAGE_ROOT) -> set[str]:
+    """Every distribution the project in *directory* requires, canonicalised."""
+    project = _manifest(directory)["project"]
     requirements = list(project.get("dependencies", []))
     for extra in project.get("optional-dependencies", {}).values():
         requirements.extend(extra)
@@ -77,14 +80,14 @@ def _declared() -> set[str]:
     }
 
 
-def _imported_top_level_modules() -> dict[str, set[Path]]:
-    """Map each top-level module the shipped sources import to where from."""
+def _imported_top_level_modules(src: Path = _SRC) -> dict[str, set[Path]]:
+    """Map each top-level module the shipped sources under *src* import to where from."""
     found: dict[str, set[Path]] = {}
 
     def record(name: str, path: Path) -> None:
-        found.setdefault(name.split(".")[0], set()).add(path.relative_to(_SRC))
+        found.setdefault(name.split(".")[0], set()).add(path.relative_to(src))
 
-    for path in sorted(_SRC.rglob("*.py")):
+    for path in sorted(src.rglob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -95,14 +98,38 @@ def _imported_top_level_modules() -> dict[str, set[Path]]:
     return found
 
 
-def test_this_package_is_the_only_workspace_member() -> None:
-    """A new member needs its imports declared and its source set to the workspace.
-
-    Checks of both lived here while the converter was a member; bring them back
-    with the member rather than widening this list.
-    """
+def test_the_workspace_members_are_pinned() -> None:
+    """A new member needs its imports declared, as ``stl_driver``'s are below."""
     members = _manifest(_WORKSPACE_ROOT)["tool"]["uv"]["workspace"]["members"]
-    assert members == [_PACKAGE_ROOT.name]
+    assert members == [_PACKAGE_ROOT.name, _STL_DRIVER_ROOT.name]
+
+
+def test_the_framework_does_not_depend_on_stl_driver() -> None:
+    """Installing the framework must not need the Rust toolchain stl_driver's
+    build does."""
+    assert "stl-driver" not in _declared()
+
+
+#: Top-level modules of stl_driver's declared distributions, by distribution.
+_STL_DRIVER_MODULES = {
+    "carla-driver-interface": "carla_driver_interface",
+    "numpy": "numpy",
+}
+
+
+def test_stl_driver_imports_only_what_it_declares() -> None:
+    declared = _declared(_STL_DRIVER_ROOT)
+    assert declared == set(
+        _STL_DRIVER_MODULES
+    ), "map each new stl_driver dependency to its top-level module here"
+    allowed = set(sys.stdlib_module_names) | {"stl_driver", "__future__"}
+    allowed |= set(_STL_DRIVER_MODULES.values())
+    stray = {
+        name: sorted(map(str, paths))
+        for name, paths in _imported_top_level_modules(_STL_DRIVER_SRC).items()
+        if name not in allowed
+    }
+    assert not stray, f"stl_driver imports undeclared modules: {stray}"
 
 
 def test_the_converter_is_not_imported() -> None:

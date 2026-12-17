@@ -13,11 +13,11 @@ seven digits; the policy sequences go through ``EgoPolicy`` as it runs, in
 float32, and are compared more loosely. Tolerances are stated in
 ``golden.rs``.
 
-The optimizer is the one place the two cannot agree on their own: torch's
-scrambled Sobol sequence is not reproduced bit for bit (``core/src/sobol.rs``).
-So this script carries a transcription of the Rust sequence, gives the Python
-optimizer the Rust seeds, and records them, and ``golden.rs`` checks the Rust
-generator still produces exactly those.
+The optimizer's seeds are torch's scrambled Sobol points, which the Rust core
+reproduces bit for bit (``core/src/sobol.rs``). torch's policy draws them in
+float32; this script draws them in float64 (``torch_sobol``), gives the
+Python optimizer those, and records them, and ``golden.rs`` checks the Rust
+generator produces exactly those.
 
 Infinities are written as the strings ``"inf"`` and ``"-inf"``, which is how
 the Rust side reads them (``core/src/jsonf.rs``).
@@ -595,76 +595,24 @@ def gen_rollout() -> None:
 
 # -- optimizer -----------------------------------------------------------------
 
-_MASK = (1 << 64) - 1
 _BITS = 30
-_DIRECTIONS = [
-    (1, 0, [1]),
-    (2, 1, [1, 3]),
-    (3, 1, [1, 3, 1]),
-    (3, 2, [1, 1, 1]),
-    (4, 1, [1, 1, 3, 3]),
-]
 
 
-def _splitmix(state: list[int]) -> int:
-    state[0] = (state[0] + 0x9E3779B97F4A7C15) & _MASK
-    z = state[0]
-    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK
-    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK
-    return z ^ (z >> 31)
+def torch_sobol(n: int, seed: int) -> np.ndarray:
+    """``SobolEngine(6, scramble=True, seed=seed).draw(n)`` in float64.
 
-
-def _direction_numbers(dim: int) -> list[int]:
-    if dim == 0:
-        return [1 << (_BITS - 1 - k) for k in range(_BITS)]
-    s, a, m = _DIRECTIONS[dim - 1]
-    v = [0] * _BITS
-    for k in range(_BITS):
-        if k < s:
-            v[k] = m[k] << (_BITS - 1 - k)
-        else:
-            x = v[k - s] ^ (v[k - s] >> s)
-            for i in range(1, s):
-                if (a >> (s - 1 - i)) & 1:
-                    x ^= v[k - i]
-            v[k] = x
-    return v
-
-
-def rust_sobol(n: int, seed: int) -> np.ndarray:
-    """A transcription of `core/src/sobol.rs`'s `draw`."""
-    state = [(seed ^ 0x5DEECE66D1CE5EED) & _MASK]
-    directions = []
-    for d in range(6):
-        plain = _direction_numbers(d)
-        rows = []
-        for r in range(_BITS):
-            below = 0 if r == 0 else (_splitmix(state) & 0xFFFFFFFF) & ((1 << r) - 1)
-            rows.append(below | (1 << r))
-        scrambled = []
-        for v in plain:
-            out = 0
-            for r, row in enumerate(rows):
-                bit = 0
-                for q in range(r + 1):
-                    if (row >> q) & 1:
-                        bit ^= (v >> (_BITS - 1 - q)) & 1
-                out |= bit << (_BITS - 1 - r)
-            scrambled.append(out)
-        directions.append(scrambled)
-    x = [(_splitmix(state) >> 34) for _ in range(6)]
-    points = []
-    for i in range(n):
-        points.append([value / float(1 << _BITS) for value in x])
-        c = min(((~i) & (i + 1)).bit_length() - 1, _BITS - 1)
-        for d in range(6):
-            x[d] ^= directions[d][c]
-    return np.asarray(points)
+    ``draw`` divides the first point (the shift) in the default dtype,
+    float32; it is taken from ``engine.shift`` so that every point is exact.
+    """
+    engine = torch.quasirandom.SobolEngine(dimension=6, scramble=True, seed=seed)
+    points = engine.draw(n, dtype=F64).numpy().copy()
+    points[0] = engine.shift.numpy() / float(1 << _BITS)
+    return points
 
 
 def rust_seeds(config: STLDriverConfig) -> np.ndarray:
-    """`optimizer.rs`'s `build_seeds`, from the transcribed sequence."""
-    unit = rust_sobol(config.optimizer.n_samples, config.optimizer.seed)
+    """`optimizer.rs`'s `build_seeds`, in float64."""
+    unit = torch_sobol(config.optimizer.n_samples, config.optimizer.seed)
     logits = (unit * 2.0 - 1.0) * 3.0
     signed = unit[:, 5] * 2.0 - 1.0
     target = signed * np.abs(signed)
@@ -722,7 +670,7 @@ def gen_optimizer() -> None:
     ]
     write(
         "optimizer",
-        {"seeds": seeds, "sobol": rust_sobol(16, 0), "accel_params": accel, "cases": out},
+        {"seeds": seeds, "sobol": torch_sobol(16, 0), "accel_params": accel, "cases": out},
     )
 
 

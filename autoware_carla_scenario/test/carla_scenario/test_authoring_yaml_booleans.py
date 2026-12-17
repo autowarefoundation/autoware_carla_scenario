@@ -33,6 +33,8 @@ from autoware_carla_scenario.authoring.persistence import (
     load_yaml,
 )
 from autoware_carla_scenario.authoring.starter import new_document
+
+from ._searched_starter import searched_cut_in
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.sweeper.bindings import (
     RouteThroughBinding,
@@ -240,7 +242,7 @@ class TestSweepFlags:
 
     @staticmethod
     def _swept() -> ScenarioDocument:
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         adjacent = next(

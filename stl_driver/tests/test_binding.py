@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import threading
 import time
 from dataclasses import asdict, fields, is_dataclass, replace
@@ -305,7 +306,11 @@ def test_bad_step_input_is_a_value_error():
 def test_a_step_releases_the_gil():
     """While one thread steps, another runs Python: with the GIL held for the
     step, the counter could not move until the step was over."""
-    driver = _core.Driver()
+    # A search a few times the default's (tens of milliseconds a step), so
+    # that the counter thread is scheduled during a step even on a busy
+    # machine.
+    heavy = config_from_mapping({"optimizer": {"n_samples": 1024, "n_refine_steps": 16}})
+    driver = _core.Driver(config_to_json(heavy))
     driver.step(_input())
     stop = threading.Event()
     ticks = [0]
@@ -314,6 +319,12 @@ def test_a_step_releases_the_gil():
         while not stop.is_set():
             ticks[0] += 1
 
+    # With the default 5 ms switch interval, longer than a step, Python 3.12
+    # and older hand the GIL back and forth on alternate steps whether or not
+    # a step releases it. At 50 ms nothing forces a switch inside a step, so
+    # the counter runs during one only because the step let go of the GIL.
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(0.05)
     counter = threading.Thread(target=count)
     counter.start()
     try:
@@ -326,6 +337,7 @@ def test_a_step_releases_the_gil():
     finally:
         stop.set()
         counter.join()
+        sys.setswitchinterval(interval)
     # Most steps let the counter run; a few may land on a switch interval.
     assert sum(1 for m in moved if m > 0) >= 15, moved
 

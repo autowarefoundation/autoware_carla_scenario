@@ -17,6 +17,8 @@ const map = parseLaneletMap(
   },
 );
 const starter = loadDocumentYaml(readFileSync(join(here, "fixtures", "starter.yaml"), "utf8"));
+/** The starter's cut-in: NPC1's lane change, with its trigger. */
+const cutInOf = (doc: typeof starter) => doc.actions.find((a) => a.type === "lane_change")!;
 
 describe("browser validation", () => {
   it("finds no error in the framework's starter and blank documents", () => {
@@ -29,10 +31,10 @@ describe("browser validation", () => {
   it("names unknown keys, missing references, bad choices and bounds", () => {
     const doc = structuredClone(starter);
     (doc as any).typo_key = 1;
-    doc.actions[0].actor = "nobody";
-    doc.actions[0].params.direction = "sideways";
-    const trigger = doc.actions[0].trigger!;
-    trigger.children[0].params.target = "ghost";
+    const cutIn = cutInOf(doc);
+    cutIn.actor = "nobody";
+    cutIn.params.direction = "sideways";
+    cutIn.trigger!.params.target = "ghost";
     const messages = validateDocument(doc, map).map((i) => i.message);
     expect(messages.some((m) => m.includes("typo_key"))).toBe(true);
     expect(messages.some((m) => m.includes("no entity 'nobody'"))).toBe(true);
@@ -64,11 +66,12 @@ describe("browser validation", () => {
   it("renames an entity everywhere and removes it with its actions", () => {
     const doc = structuredClone(starter);
     renameEntity(doc, "npc1", "cutter");
-    expect(doc.actions[0].actor).toBe("cutter");
-    expect(doc.actions[0].trigger!.children[0].params.source).toBe("cutter");
+    expect(cutInOf(doc).actor).toBe("cutter");
+    expect(cutInOf(doc).trigger!.params.source).toBe("cutter");
     expect(doc.assertions.pass[0].children[0].params.entity).toBe("cutter");
     expect(validateDocument(doc, map).filter((i) => i.level === "error")).toEqual([]);
     removeEntity(doc, "cutter");
-    expect(doc.actions).toEqual([]);
+    // The ego's own speed hold is all that is left.
+    expect(doc.actions.map((a) => a.actor)).toEqual(["ego"]);
   });
 });

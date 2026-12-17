@@ -2,8 +2,8 @@
 
 The point of the declarative path is that it adds no runtime of its own, so
 these tests assert the *types* that come out of the builders: an authored
-trigger must be the same ``AndCondition`` over the same leaf conditions a
-hand-written scenario would have registered.
+trigger must be the same condition a hand-written scenario would have
+registered.
 
 Spawning and ticking need a live CARLA server and are covered by the
 integration suite; everything here runs against constructors only.
@@ -18,7 +18,6 @@ import typesafe_carla.carla as carla
 import pytest
 
 from autoware_carla_scenario import (
-    AndCondition,
     CollisionCondition,
     EgoConfig,
     EntityDistanceCondition,
@@ -26,7 +25,6 @@ from autoware_carla_scenario import (
     SpawnTransform,
     StickyCondition,
     TimeoutCondition,
-    TimeToCollisionCondition,
 )
 from autoware_carla_scenario.actions import LaneChangeAction, TickTiming
 from autoware_carla_scenario.authoring.builders import (
@@ -148,7 +146,8 @@ class TestConstruction:
         """An invalid document should not cost a CARLA session to discover."""
         scenario = _scenario()
         assert scenario.compiled.roles == {"ego": "Ego", "npc1": "npc1"}
-        assert len(scenario.compiled.actions) == 1
+        # The cut-in and the two speed holds.
+        assert len(scenario.compiled.actions) == 3
 
     def test_an_invalid_document_raises_at_construction(self) -> None:
         from autoware_carla_scenario.authoring.compiler import CompilationError
@@ -433,12 +432,12 @@ class TestBuildersProduceFrameworkObjects:
         assert trigger is not None
 
         condition = instantiate_condition(trigger, ctx)
-        assert isinstance(condition, AndCondition)
-        children = condition.get_details()["children"]
-        assert [c["condition_type"] for c in children] == [
-            EntityDistanceCondition.__name__,
-            TimeToCollisionCondition.__name__,
-        ]
+        assert isinstance(condition, EntityDistanceCondition)
+        details = condition.get_details()
+        assert (details["source"], details["target"]) == ("npc1", "Ego")
+        assert details["value"] == -8.0
+        assert details["coordinate_system"] == "LANE"
+        assert details["signed"] is True
 
     def test_an_action_becomes_the_framework_action(self) -> None:
         compiled = compile_document(new_document())

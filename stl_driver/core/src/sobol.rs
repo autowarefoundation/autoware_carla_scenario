@@ -1,18 +1,23 @@
-//! A seeded, scrambled six-dimensional Sobol sequence.
+//! A seeded, scrambled six-dimensional Sobol sequence: torch's.
 //!
-//! The Python optimizer draws its seeds with
-//! `torch.quasirandom.SobolEngine(dimension=6, scramble=True, seed=seed)`.
-//! This follows the same recipe -- Joe & Kuo's direction numbers
-//! (`new-joe-kuo-6.21201`), the first dimension van der Corput's, 30 bits,
-//! a random lower-triangular linear matrix scramble of each dimension's
-//! direction numbers, and a random digital shift, the sequence starting at
-//! the shift and walking in Gray-code order -- but draws its random bits from
-//! SplitMix64 rather than torch's generator. The points are therefore *not*
-//! torch's: the same seed gives a different, equally well stratified set.
-//! What the optimizer relies on holds for both and is tested here: the draw
-//! is deterministic in the seed, every point lies inside the unit box, and
-//! each dimension of the first `2^k` points falls one to each of `2^k`
-//! equal cells (the linear scramble and the shift both preserve that).
+//! The Python optimizer drew its seeds with
+//! `torch.quasirandom.SobolEngine(dimension=6, scramble=True, seed=seed)`,
+//! and this draws the same points, bit for bit (`torch_points`, below):
+//! Joe & Kuo's direction numbers (`new-joe-kuo-6.21201`), the first
+//! dimension van der Corput's, 30 bits, scrambled as `SobolEngine._scramble`
+//! scrambles them -- a random digital shift, then a random lower-triangular
+//! linear matrix per dimension with a unit diagonal -- and walked from the
+//! shift in Gray-code order. The random bits are torch's CPU generator's: an
+//! MT19937 seeded with the low 32 bits of the seed, one 32-bit draw per bit,
+//! `% 2` (`torch.randint(2, ...)`), the shift's `dim x 30` bits first and then
+//! the matrices' `dim x 30 x 30`, row-major.
+//!
+//! The exact points matter more than they look. Any well stratified set
+//! satisfies the optimizer's needs on paper, but which 64 plans the sampling
+//! stage proposes decides whether one of them beats the carried plan by the
+//! continuity margin: with points of its own (SplitMix64-drawn) the policy
+//! cruised an empty 8 m/s road at 5.47 m/s where torch's cruised at 6.48
+//! (#3569).
 
 /// Bits of resolution, as torch's `SobolEngine.MAXBIT`.
 const BITS: usize = 30;
@@ -56,13 +61,51 @@ fn direction_numbers(dim: usize) -> [u32; BITS] {
     v
 }
 
-/// SplitMix64, the generator's only source of randomness.
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+/// MT19937, as torch's CPU generator (`at::mt19937`) runs it.
+struct Mt19937 {
+    state: [u32; 624],
+    index: usize,
+}
+
+impl Mt19937 {
+    /// Seeded as `torch.Generator().manual_seed(seed)` seeds it: with the
+    /// seed's low 32 bits (`init_genrand`).
+    fn new(seed: u64) -> Mt19937 {
+        let mut state = [0u32; 624];
+        state[0] = seed as u32;
+        for j in 1..624 {
+            let previous = state[j - 1];
+            state[j] = 1_812_433_253u32
+                .wrapping_mul(previous ^ (previous >> 30))
+                .wrapping_add(j as u32);
+        }
+        Mt19937 { state, index: 624 }
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        if self.index >= 624 {
+            for k in 0..624 {
+                let y = (self.state[k] & 0x8000_0000) | (self.state[(k + 1) % 624] & 0x7fff_ffff);
+                let mut next = self.state[(k + 397) % 624] ^ (y >> 1);
+                if y & 1 == 1 {
+                    next ^= 0x9908_b0df;
+                }
+                self.state[k] = next;
+            }
+            self.index = 0;
+        }
+        let mut y = self.state[self.index];
+        self.index += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^ (y >> 18)
+    }
+
+    /// One `torch.randint(2, ...)` element.
+    fn bit(&mut self) -> u32 {
+        self.next_u32() % 2
+    }
 }
 
 /// Digit `r` (0 = the first binary digit) of a `BITS`-bit fraction.
@@ -71,25 +114,33 @@ fn digit(x: u32, r: usize) -> u32 {
     (x >> (BITS - 1 - r)) & 1
 }
 
-/// The first `n` points of the scrambled sequence for `seed`, in `[0, 1)^6`.
+/// The first `n` points of the scrambled sequence for `seed`, in `[0, 1)^6`:
+/// `SobolEngine(6, scramble=True, seed=seed).draw(n)`.
 pub fn draw(n: usize, seed: u64) -> Vec<[f64; DIMENSION]> {
-    let mut state = seed ^ 0x5DEE_CE66_D1CE_5EED;
+    let mut rng = Mt19937::new(seed);
+    // The digital shift: bit j of dimension d's shift is the draw (d, j).
+    let mut x = [0u32; DIMENSION];
+    for value in x.iter_mut() {
+        for j in 0..BITS {
+            *value |= rng.bit() << j;
+        }
+    }
     let mut directions = [[0u32; BITS]; DIMENSION];
     for (d, scrambled) in directions.iter_mut().enumerate() {
-        let plain = direction_numbers(d);
-        // A random lower-triangular binary matrix with a unit diagonal: digit
-        // r of a scrambled number is digit r of the plain one plus a random
-        // combination of its earlier digits, which keeps the stratification.
+        // Row r, column c of a random binary matrix, drawn whole and then
+        // made lower triangular with a unit diagonal: digit r of a scrambled
+        // number is digit r of the plain one plus a random combination of its
+        // earlier digits, which keeps the stratification.
         let mut rows = [0u32; BITS];
         for (r, row) in rows.iter_mut().enumerate() {
-            let below = if r == 0 {
-                0
-            } else {
-                (splitmix64(&mut state) as u32) & ((1u32 << r) - 1)
-            };
-            *row = below | (1u32 << r);
+            for c in 0..BITS {
+                if rng.bit() == 1 && c < r {
+                    *row |= 1 << c;
+                }
+            }
+            *row |= 1 << r;
         }
-        for (k, v) in plain.iter().enumerate() {
+        for (k, v) in direction_numbers(d).iter().enumerate() {
             let mut out = 0u32;
             for (r, row) in rows.iter().enumerate() {
                 let mut bit = 0;
@@ -102,10 +153,6 @@ pub fn draw(n: usize, seed: u64) -> Vec<[f64; DIMENSION]> {
             }
             scrambled[k] = out;
         }
-    }
-    let mut x = [0u32; DIMENSION];
-    for value in x.iter_mut() {
-        *value = (splitmix64(&mut state) >> 34) as u32;
     }
     let scale = (1u64 << BITS) as f64;
     let mut out = Vec::with_capacity(n);
@@ -171,6 +218,38 @@ mod tests {
             cells[(p[0] * 8.0) as usize * 8 + (p[1] * 8.0) as usize] += 1;
         }
         assert!(cells.iter().all(|c| *c == 1));
+    }
+
+    /// torch's own points (`tests/data/torch_sobol.json`), bit for bit.
+    #[test]
+    fn torch_points() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/torch_sobol.json")).unwrap();
+        for (seed, expected) in fixture["points"].as_object().unwrap() {
+            let seed: u64 = seed.parse().unwrap();
+            let expected = expected.as_array().unwrap();
+            let points = draw(expected.len(), seed);
+            for (i, (point, want)) in points.iter().zip(expected).enumerate() {
+                for d in 0..DIMENSION {
+                    assert_eq!(
+                        point[d] * (1u64 << BITS) as f64,
+                        want[d].as_u64().unwrap() as f64,
+                        "seed {seed}, point {i}, dimension {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// torch's `randint(2, (20,))` after `manual_seed(0)`.
+    #[test]
+    fn torch_random_bits() {
+        let mut rng = Mt19937::new(0);
+        let bits: Vec<u32> = (0..20).map(|_| rng.bit()).collect();
+        assert_eq!(
+            bits,
+            [0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+        );
     }
 
     #[test]

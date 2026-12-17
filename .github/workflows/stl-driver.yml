@@ -1,18 +1,19 @@
 name: stl_driver
 
-# stl_driver/ is a project of its own (its own lock, not a workspace member:
-# it is built by maturin from Rust, so syncing it needs a Rust toolchain), so
-# it is tested on its own, and only when it, or the workflow, changes.
+# stl_driver/ is a workspace member with a suite of its own (and a Rust core),
+# tested when it, the workspace's lock, or the workflow changes.
 on:
   push:
     branches: [ master, main, develop ]
     paths:
       - "stl_driver/**"
+      - "uv.lock"
       - ".github/workflows/stl-driver.yml"
   pull_request:
     branches: [ master, main, develop ]
     paths:
       - "stl_driver/**"
+      - "uv.lock"
       - ".github/workflows/stl-driver.yml"
 
 # The default token reads the repository and nothing else: the jobs install
@@ -101,11 +102,12 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
-        cache-dependency-glob: "stl_driver/uv.lock"
+        cache-dependency-glob: "uv.lock"
         cache-suffix: stl-driver-${{ matrix.python-version }}
 
+    # From stl_driver/, the workspace's lock, this member and its dependencies.
     - name: Install dependencies
-      run: uv sync --locked
+      run: uv sync --locked --package stl-driver
 
     - name: Run the fast tests
       run: uv run pytest -v --tb=short -m "not slow"

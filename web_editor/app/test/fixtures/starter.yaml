@@ -1,7 +1,7 @@
 version: 1
 id: my_cut_in
 title: Cut in
-description: NPC1 cuts into the ego lane once it is close and closing.
+description: NPC1 overtakes the ego and cuts into its lane 8 m ahead of it.
 timeout_seconds: 30.0
 map:
   group: nishishinjuku
@@ -27,7 +27,7 @@ entities:
     lanelet_id: 183
     s:
       mode: fixed
-      value: 0.0
+      value: 20.0
       binding: null
     t: 0.0
     heading: 0.0
@@ -44,58 +44,23 @@ entities:
   title: NPC1
   vehicle_type: vehicle.mini.cooper
   size: null
-  initial_speed_kmh: 25.0
+  initial_speed_kmh: 30.0
   spawn:
-    mode: constraint_search
-    constraints:
-    - id: c_04f9bdf0
-      type: and
-      params: {}
-      constraints:
-      - id: c_bfe75fb2
-        type: has_adjacent
-        params:
-          value: left
-        constraints: []
-      - id: c_e83b13fa
-        type: lanelet_length
-        params:
-          rule: greater_than_or_equal
-          value: 10.0
-        constraints: []
-      - id: c_c194282e
-        type: not
-        params: {}
-        constraints:
-        - id: c_d6d94f3d
-          type: is_junction
-          params: {}
-          constraints: []
-      - id: c_680c6577
-        type: not
-        params: {}
-        constraints:
-        - id: c_edb82847
-          type: in_set
-          params:
-            values: ${map.no_3d_model_lanelet_ids}
-          constraints: []
+    mode: fixed
+    constraints: []
     binding: null
     lanelet_id: 184
     s:
-      mode: derived
-      value: 10.0
-      binding:
-        type: stop_line_offset
-        params:
-          offset: 15.0
+      mode: fixed
+      value: 0.0
+      binding: null
     t: 0.0
     heading: 0.0
     hidden: false
   driven_by: autopilot
   goal: null
 actions:
-- id: a_fcfa183b
+- id: a_e8a48d4c
   type: lane_change
   title: Cut in
   actor: npc1
@@ -104,37 +69,46 @@ actions:
     start_after_m: 0.0
     lane_change_length_m: 0.0
   trigger:
-    id: p_dae887cc
-    type: all
-    params: {}
-    children:
-    - id: p_021a6efe
-      type: entity_distance
-      params:
-        source: npc1
-        target: ego
-        rule: less_than
-        distance: 20.0
-        measure: entity
-        distance_type: EUCLIDEAN
-        edge_to_edge: false
-        signed: false
-        tolerance: 1.0e-06
-      children: []
-      searches: {}
-    - id: p_9d86e84e
-      type: ttc
-      params:
-        source: npc1
-        target: ego
-        rule: less_than
-        seconds: 4.0
-        measure: entity
-        edge_to_edge: false
-        tolerance: 1.0e-06
-      children: []
-      searches: {}
+    id: p_654e264a
+    type: entity_distance
+    params:
+      source: npc1
+      target: ego
+      rule: less_than
+      distance: -8.0
+      measure: lane
+      distance_type: EUCLIDEAN
+      edge_to_edge: false
+      signed: true
+      tolerance: 1.0e-06
+    children: []
     searches: {}
+  phase: pre_tick
+  once: true
+  overrides: false
+  searches: {}
+  advance_conditions: []
+- id: a_af6cebf9
+  type: set_speed
+  title: Hold 30 km/h
+  actor: npc1
+  params:
+    target_speed_kmh: 30.0
+    rate_kmh_s: null
+  trigger: null
+  phase: pre_tick
+  once: true
+  overrides: false
+  searches: {}
+  advance_conditions: []
+- id: a_86cd62d4
+  type: set_speed
+  title: Hold 10 km/h
+  actor: ego
+  params:
+    target_speed_kmh: 10.0
+    rate_kmh_s: null
+  trigger: null
   phase: pre_tick
   once: true
   overrides: false
@@ -142,11 +116,11 @@ actions:
   advance_conditions: []
 assertions:
   pass:
-  - id: p_0aaba35a
+  - id: p_bca1a6f1
     type: sticky
     params: {}
     children:
-    - id: p_f5cb0d57
+    - id: p_5a3d65c5
       type: entity_lane_position
       params:
         entity: npc1
@@ -159,7 +133,7 @@ assertions:
       searches: {}
     searches: {}
   fail:
-  - id: p_bd04e6f8
+  - id: p_076516c1
     type: collision
     params:
       min_impulse: 0.0
@@ -168,7 +142,7 @@ assertions:
       min_relative_speed_kmh: 0.0
     children: []
     searches: {}
-  - id: p_1093ac0e
+  - id: p_f715732e
     type: timeout
     params:
       timeout_seconds: 30.0
@@ -179,5 +153,9 @@ ui:
   - ego
   - npc1
   nodes:
-    a_fcfa183b:
+    a_af6cebf9:
+      column_hint: 0
+    a_86cd62d4:
+      column_hint: 0
+    a_e8a48d4c:
       column_hint: 0
