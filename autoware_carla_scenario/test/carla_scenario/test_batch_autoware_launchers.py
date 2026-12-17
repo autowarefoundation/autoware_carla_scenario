@@ -11,6 +11,7 @@ starts -- and closed with the queue.
 
 from __future__ import annotations
 
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -177,3 +178,84 @@ def test_a_local_batch_hands_its_queue_every_case_s_launcher(
     assert launcher is run.build_autoware_launcher(
         composed("lane_change_fail/right", [])
     )
+
+
+def test_a_slurm_task_hands_its_queue_every_case_s_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker builds its queue with its cases' configs (case_configs), so
+    the queue prepares each Autoware case's launcher, not only the first's."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import worker
+    from autoware_carla_scenario.slurm.manifest import (
+        MANIFEST_VERSION,
+        BatchLayout,
+        write_json,
+    )
+
+    layout = BatchLayout(tmp_path / "batch")
+    overrides = [["ego.entity=autopilot"], _COMMAND]
+    write_json(
+        layout.manifest,
+        {
+            "version": MANIFEST_VERSION,
+            "cases": [
+                {
+                    "index": i,
+                    "label": f"s#{i + 1}",
+                    "scenario": _SCENARIO,
+                    "overrides": overrides[i],
+                    "stem": f"S{i}",
+                    "scenario_class": "object",
+                }
+                for i in range(2)
+            ],
+            "launcher": {},
+        },
+    )
+    write_json(layout.submission(0), {"index": 0, "job_id": "77", "chunks": [[0, 1]]})
+    slot = SimpleNamespace(
+        rpc=31500,
+        streaming=31501,
+        secondary=31502,
+        to_dict=dict,
+        release=lambda keep_lock=False: None,
+    )
+
+    def no_watchdog(*_args: object) -> None:
+        raise OSError("no watchdog here")
+
+    class _Built(Exception):
+        pass
+
+    seen: list[Any] = []
+
+    def batch_queue(*_args: object, case_configs: Any = (), **_kw: object) -> None:
+        seen.append(list(case_configs))
+        raise _Built
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    monkeypatch.setattr(worker, "acquire_slot", lambda *_a, **_k: slot)
+    monkeypatch.setattr(worker, "CarlaWatchdog", no_watchdog)
+    monkeypatch.setattr(
+        worker, "worker_overrides", lambda _cfg, _slot, _domains=None: {}
+    )
+    monkeypatch.setattr(worker, "kill_carla_on_port", lambda _port: [])
+    monkeypatch.setattr(run, "load_scenario_plugins", lambda: None)
+    monkeypatch.setattr(run, "_cap_malloc_arenas", lambda: None)
+    monkeypatch.setattr(run, "build_scenario", lambda *_a, **_k: (None, object()))
+    monkeypatch.setattr(run, "resolve_map_paths", lambda _m: _map_paths())
+    monkeypatch.setattr(run, "_batch_queue", batch_queue)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGUSR1)}
+    try:
+        worker.run_task(layout.manifest, 0, 0)
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+    (configs,) = seen
+    assert [cfg.ego.entity for cfg in configs] == ["autopilot", "autoware"]
+    assert run.build_autoware_launcher(configs[0]) is None
+    assert run.build_autoware_launcher(configs[1]) is not None
