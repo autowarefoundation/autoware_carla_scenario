@@ -216,6 +216,24 @@ It is not published to PyPI yet, but nothing stops it any more: the git-commit
 dependency on STLCG++ that kept it off is gone, and `maturin build --release`
 gives an ordinary abi3 wheel.
 
+### In Pyodide
+
+The binding also builds for Pyodide (314.0.8, CPython 3.14), as an abi3 wheel
+of about 450 KB:
+
+```bash
+stl_driver/pyodide/build.sh            # -> stl_driver/pyodide/dist/*.whl
+cd stl_driver/pyodide && npm ci && node smoke.mjs
+```
+
+`build.sh` fetches what it lacks (pyodide-build, the cross-build environment
+and its Emscripten, the Rust toolchain Pyodide names). `smoke.mjs` loads the
+wheel under Node and steps `stl_driver._core` through the golden fixtures,
+checking every step against them: a step takes a median 5.2 ms there, against
+3.8 ms natively. `stl_driver._core`, the config and the rules DSL load as they
+are. `stl_driver.policy` does not yet: carla_driver_interface's `driver` and
+`protocol` modules import `grpc`, and grpcio has no Pyodide build.
+
 ## Running it in a scenario
 
 What the scenario asks of the ego reaches the policy as requests, not

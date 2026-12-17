@@ -1,0 +1,12 @@
+{
+  "name": "stl-driver-pyodide-smoke",
+  "private": true,
+  "description": "Loads the stl_driver Pyodide wheel under Node and steps the core once",
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "pyodide": "314.0.8"
+  }
+}
