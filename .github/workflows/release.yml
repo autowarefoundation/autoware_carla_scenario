@@ -296,11 +296,38 @@ jobs:
         with:
           install-dev-deps: "true"
 
+      # The Scenario Editor's preview runs the framework in Pyodide from
+      # this bundle, served with the release's docs at
+      # <site>/<version>/editor/wheels/ (as the Docs workflow does for dev).
+      # A release commit from before the editor has no such action. A
+      # failure fails the latest release's docs, so its editor is never
+      # published without a preview unnoticed; an older release's docs,
+      # whose framework may ask for a version PyPI has no Pyodide wheel of,
+      # are published without one.
+      - name: Check for the preview bundle's action
+        id: has-bundle
+        if: steps.version.outputs.release == 'true'
+        run: |
+          if [ -f .github/actions/build-preview-bundle/action.yml ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the Scenario Editor's preview bundle
+        id: bundle
+        if: steps.has-bundle.outputs.build == 'true'
+        continue-on-error: ${{ steps.version.outputs.latest != 'true' }}
+        uses: ./.github/actions/build-preview-bundle
+        with:
+          output: ${{ runner.temp }}/preview-bundle
+
       - name: Build carla-scenario documentation with PDF
         if: steps.version.outputs.release == 'true'
         uses: ./.github/actions/build-docs
         with:
           package-dir: autoware_carla_scenario
+          preview-wheels: ${{ steps.bundle.outcome == 'success' && steps.bundle.outputs.bundle || '' }}
           enable-pdf: "true"
           pdf-output-path: carla-scenario-documentation-v${{ steps.version.outputs.version }}.pdf
 

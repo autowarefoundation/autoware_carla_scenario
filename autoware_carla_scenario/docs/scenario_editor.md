@@ -25,7 +25,9 @@ registry (`authoring/registry.py`).
 
 <a href="../editor/" target="_blank" rel="noopener">Open the editor full-screen</a>
 (recommended: it is laid out for a wide window). Every version of this site
-carries the editor of that version, at `<site>/<version>/editor/`.
+carries the editor of that version, at `<site>/<version>/editor/`, with
+the preview's bundle at `<site>/<version>/editor/wheels/`. The first 32.0
+releases were published without the bundle: their Run button says so.
 
 To run it from a checkout instead:
 
