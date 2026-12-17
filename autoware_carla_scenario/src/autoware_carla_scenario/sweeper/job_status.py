@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..gate.errored import (
+    marker_mtime,
     remove_case_errored,
     write_case_errored,
     write_case_unfinished,
@@ -394,7 +395,8 @@ def _write_unfinished_marker(
         marker = write_case_unfinished(
             job_dir[0], overrides=list(batch), attempt=attempt
         )
-        return marker.stat().st_mtime
+        # As the gate and difftest read the marker's time (#3591).
+        return marker_mtime(marker)
     except OSError as exc:
         logger.warning(
             "Cannot write the unfinished-job marker in %s (%s).", job_dir[0], exc

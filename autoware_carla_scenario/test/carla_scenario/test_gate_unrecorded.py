@@ -839,6 +839,37 @@ def test_a_marker_that_is_no_regular_file_counts_promptly(
     assert len(lines) == 1 and "(0, 1)" in lines[0]
 
 
+def test_a_symlinked_marker_is_replaced_by_the_attempts_own(
+    tmp_path: Path,
+) -> None:
+    """A symbolic link at a job's marker name, older than a gate record an
+    earlier run left, is replaced by the marker the sweep writes, not written
+    through: the attempt is dated by the new marker, so the earlier record
+    does not let the job given up pass the gate (#3591)."""
+    job = tmp_path / "sweep" / "0"
+    job.mkdir(parents=True)
+    marker = job / CASE_ERRORED
+    target = tmp_path / "t.json"
+    target.write_text("{}", encoding="utf-8")
+    marker.symlink_to(Path("..") / ".." / "t.json")
+    os.utime(marker, (1000.0, 1000.0), follow_symlinks=False)
+    record = job / f"x{GATE_RECORD_SUFFIX}"
+    record.write_text("{}", encoding="utf-8")
+    os.utime(record, (1500.0, 1500.0))
+    write_case_unfinished(job, overrides=[], attempt=1)
+    assert not marker.is_symlink()
+    write_case_errored(job, overrides=[], exit_code=1, attempts=1, reason="timed out")
+    assert not marker.is_symlink()
+    assert target.read_text(encoding="utf-8") == "{}"
+    data = read_case_errored(marker)
+    assert data is not None and data["since"] > 1500.0
+    assert evaluate._errored_jobs(tmp_path) == [
+        f"{job.parent}: 1 job(s) of the sweep raised, timed out, crashed or did "
+        "not finish, and left no gate record (0 (timed out)); the gate would be "
+        "judged over the runs that survived"
+    ]
+
+
 def test_a_plan_with_many_jobs_is_read_as_before(tmp_path: Path) -> None:
     sweep = tmp_path / "sweep"
     jobs = [sweep / str(j) for j in range(9)] + [tmp_path / "outside"]

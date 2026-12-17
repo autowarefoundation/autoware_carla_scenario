@@ -125,8 +125,15 @@ def write_case_errored(
             _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
         )
     # An override that is not UTF-8 (a file name) as its JSON escape (#3482).
+    # Whatever is at the marker's own name is replaced, a symbolic link or a
+    # FIFO too, not written through: the readers do not follow a link
+    # (marker_mtime()), and would date the attempt by the link's own time,
+    # older than a gate record an earlier run left (#3591).
     write_text_atomically(
-        path, "{\n" + ",\n".join(members) + "\n}", errors="backslashreplace"
+        path,
+        "{\n" + ",\n".join(members) + "\n}",
+        errors="backslashreplace",
+        follow_symlinks=False,
     )
     return path
 

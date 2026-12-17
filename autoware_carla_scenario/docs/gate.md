@@ -368,7 +368,10 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   directory -- is never opened (a FIFO would block the gate until something
   wrote to it, #3591): it is a marker that cannot be read, and counts. A
   symbolic link is not followed even to a marker the sweep wrote, so a job's
-  marker cannot be made to read as one beside a newer result.
+  marker cannot be made to read as one beside a newer result; a sweep writes
+  its marker over whatever is at the name, a link too, rather than through
+  it. So a copy of a sweep made of symbolic links (`cp -rs`) counts each of
+  its markers as one that cannot be read: copy the files themselves.
 
   ```text
   scenario-gate: multirun/2026-11-06/12-00-00: 7 job(s) of the sweep raised, timed out, crashed or did not finish, and left no gate record (3 (timed out after 900s), 4 (crashed (SIGSEGV)), 5 (exit code 1), 6 (exit code 1), 7 (did not finish (its process died, or the sweep was stopped)), and 2 more); the gate would be judged over the runs that survived. Run them again, or pass --allow-unrecorded to judge the records there are
