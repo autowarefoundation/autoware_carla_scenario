@@ -278,8 +278,10 @@ route:
   it is re-routed to the next stop, or its goal -- a Routing card on the ego
   named `ego_stop_<i>_depart`, which an `action_state` condition can wait on
   (a road user overtaking the bus as it pulls out, say).
-* The stops must lie in order along the route ahead of the goal; a run whose
-  stops do not is refused, naming their route s. With no goal
+* The stops must lie in order along the route, ahead of the ego's spawn
+  (`ego_spawn_s`, or the spawn an expansion wrote) and before its goal; a
+  stop at the spawn or behind it, like one out of order, is refused, naming
+  the stops', the spawn's and the goal's route s (#3544). With no goal
   (`ego_goal: false` and none of its own) there is nothing to route on to:
   the ego is not stopped, with a warning.
 * The ego stops because it is routed there, so its driver must stop at its
