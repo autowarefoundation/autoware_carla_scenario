@@ -46,7 +46,15 @@ bar) lists them and makes new ones:
 
 - **New from the cut-in starter**: the worked example, an NPC cutting into the
   ego's lane (the same document `scenario-document schema` embeds as its
-  `starter` template).
+  `starter` template). The ego starts 20 m into lanelet 183 at 10 km/h; NPC1
+  starts at the beginning of lanelet 184, the lane to its right, at 30 km/h.
+  Both speeds are held by a Set Speed card, so NPC1 overtakes the ego. Once
+  NPC1 is more than 8 m ahead (an along-the-road Distance, signed, below
+  -8 m), it changes lanes to the left, and the scenario passes when NPC1 is
+  on lanelet 183. Both spawns are fixed, so every run is the same; it passes
+  on `server=mini_carla` in about 6 simulated seconds. An ego driven by
+  Autoware keeps its own speed: drop the ego's Set Speed card and move the
+  trigger to suit it.
 - **New blank**: an ego, a 10 s PASS and a collision FAIL.
 - **Import YAML**: open a document file. Dropping a `.yaml` anywhere on the
   window does the same.
@@ -207,7 +215,8 @@ uses (see [Architecture](architecture.md)); installed from its wheelhouse, the
 ```bash
 .venv/bin/scenario scenario=my_cut_in map=nishishinjuku
 
-# Sweep every lanelet the spawn constraints match:
+# For a document whose entity is spawned by a constraint search, sweep
+# every lanelet its constraints match (the starter's spawns are fixed):
 .venv/bin/scenario --multirun scenario=my_cut_in map=nishishinjuku \
     hydra/sweeper=lanelet_constraint
 ```

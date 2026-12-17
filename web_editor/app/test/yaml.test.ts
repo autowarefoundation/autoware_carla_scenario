@@ -57,7 +57,7 @@ describe("document YAML", () => {
   it("writes whole numbers in float fields as floats", () => {
     const doc = loadDocumentYaml(starterYaml);
     doc.timeout_seconds = 45;
-    doc.actions[0].params.start_after_m = 3;
+    doc.actions.find((a) => a.type === "lane_change")!.params.start_after_m = 3;
     const text = dumpDocumentYaml(doc);
     expect(text).toContain("timeout_seconds: 45.0");
     expect(text).toContain("start_after_m: 3.0");

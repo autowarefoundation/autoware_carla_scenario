@@ -49,6 +49,17 @@ from autoware_carla_scenario.authoring.starter import blank_document, new_docume
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 
+from ._searched_starter import searched_cut_in
+
+
+def _cut_in_only() -> ScenarioDocument:
+    """The starter with the cut-in as its only action: NPC1's lane then holds
+    one card, which the layout tests move about."""
+    document = new_document()
+    document.actions = document.actions[:1]
+    document.sync_layout()
+    return document
+
 
 class TestStarterDocuments:
     def test_cut_in_example_is_valid(self) -> None:
@@ -59,16 +70,33 @@ class TestStarterDocuments:
         report = validate_document(blank_document())
         assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
 
-    def test_cut_in_example_exercises_every_spawn_feature(self) -> None:
-        """The starter is the tutorial; if it stops showing a feature, say so."""
+    def test_cut_in_example_is_the_same_run_every_time(self) -> None:
+        """The starter is the tutorial, and its cut-in has to happen: both
+        vehicles spawn at fixed places, NPC1 in the lane to the ego's right
+        (184 beside 183), and the cut-in waits for NPC1 to be ahead."""
         document = new_document()
-        npc = document.entity("npc1")
-        assert npc is not None
-        assert npc.spawn.mode == "constraint_search"
-        assert npc.spawn.constraints
-        assert npc.spawn.s.mode == "derived"
-        assert npc.spawn.s.binding is not None
-        assert any(a.trigger is not None for a in document.actions)
+        npc, ego = document.entity("npc1"), document.ego
+        assert npc is not None and ego is not None
+        assert (ego.spawn.mode, ego.spawn.lanelet_id, ego.spawn.s.value) == (
+            "fixed",
+            183,
+            20.0,
+        )
+        assert (npc.spawn.mode, npc.spawn.lanelet_id, npc.spawn.s.value) == (
+            "fixed",
+            184,
+            0.0,
+        )
+        cut_in = document.actions[0]
+        assert (cut_in.type, cut_in.actor) == ("lane_change", "npc1")
+        assert cut_in.params["direction"] == "left"
+        assert cut_in.trigger is not None
+        assert cut_in.trigger.type == "entity_distance"
+        assert cut_in.trigger.params["distance"] == -8.0
+        assert cut_in.trigger.params["signed"] is True
+        holds = {a.actor: a.params["target_speed_kmh"] for a in document.actions[1:]}
+        assert holds == {"npc1": 30.0, "ego": 10.0}
+        assert validate_document(document).ok
 
     @pytest.mark.parametrize("make", [new_document, blank_document])
     def test_map_paths_ignore_the_map_config_variables(
@@ -165,7 +193,7 @@ class TestNodeIds:
         )
         assert self._id_errors(document) == [
             (
-                "actions[1]",
+                f"actions[{len(document.actions) - 1}]",
                 f"Duplicate action id {document.actions[0].id!r}: the action at "
                 "actions[0] has it too.",
             )
@@ -239,7 +267,7 @@ class TestRoundTrip:
     @staticmethod
     def _non_finite_document() -> ScenarioDocument:
         """The cut-in example with a non-finite number in every kind of params."""
-        document = new_document()
+        document = searched_cut_in()
         action = document.actions[0]
         action.params["start_after_m"] = float("nan")
         action.params["lane_change_length_m"] = float("inf")
@@ -461,7 +489,7 @@ class TestLayoutIsPresentationOnly:
         assert with_layout.roles == without_layout.roles
 
     def test_column_hints_only_reorder_the_lane(self) -> None:
-        document = new_document()
+        document = _cut_in_only()
         action = document.actions[0]
         document.ui.set_column(action.id, 7)
         assert document.actions_for("npc1")[0].id == action.id
@@ -473,7 +501,7 @@ class TestLayoutIsPresentationOnly:
         The ego's own track is empty in between, so the gap has to survive into
         the rendered lane rather than being packed away.
         """
-        document = new_document()
+        document = _cut_in_only()
         action = document.actions[0]
         document.ui.set_column(action.id, 2)
         slots = document.action_slots("npc1")
@@ -519,7 +547,7 @@ class TestLayoutIsPresentationOnly:
         they really do run alongside each other; spreading them across two
         columns would draw an order the runtime does not have.
         """
-        document = new_document()
+        document = _cut_in_only()
         first = document.actions[0]
         second = ActionNode(id="a_second", type="lane_change", actor="npc1")
         document.actions.append(second)
@@ -781,7 +809,7 @@ class TestValidation:
         document = new_document()
         action = document.actions[0]
         assert action.trigger is not None
-        action.trigger.children[0].params["target"] = "ghost"
+        action.trigger.params["target"] = "ghost"
         assert any(
             "unknown entity" in i.message for i in validate_document(document).errors
         )
@@ -801,7 +829,7 @@ class TestValidation:
         )
 
     def test_a_childless_composition_is_an_error(self) -> None:
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [ConstraintNode(type="not")]
@@ -812,7 +840,7 @@ class TestValidation:
 
     def test_an_overfull_wrapper_is_an_error(self) -> None:
         """``not`` takes one child, so a second one is rejected rather than dropped."""
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [
@@ -830,7 +858,7 @@ class TestValidation:
         )
 
     def test_a_leaf_constraint_takes_no_children(self) -> None:
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [
@@ -856,7 +884,7 @@ class TestValidation:
 
     def test_a_second_constraint_search_warns_about_the_sweeper_limit(self) -> None:
         """The sweeper enumerates one target key; the rest keep their defaults."""
-        document = new_document()
+        document = searched_cut_in()
         ego = document.ego
         assert ego is not None
         ego.spawn = SpawnSpec(
@@ -1093,7 +1121,7 @@ class TestCompilation:
         compiled = compile_document(new_document())
         trigger = compiled.actions[0].trigger
         assert trigger is not None
-        distance = trigger.children[0]
+        distance = trigger
         assert distance.params["source"] == "npc1"
         assert distance.params["target"] == EGO_ROLE
 
