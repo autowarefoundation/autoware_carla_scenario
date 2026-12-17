@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from autoware_carla_scenario.nesting import NestedTooDeep, loads_json
 from autoware_carla_scenario.batch_report import print_summary
 from autoware_carla_scenario.failure import Failure, FailureCategory
 from autoware_carla_scenario.json_finite import finite_json
@@ -860,9 +861,9 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     layout = _batch(tmp_path, content)
     old: Any = None
     try:
-        old = json.loads(content.decode("utf-8"))
+        old = loads_json(content.decode("utf-8"))
         readable = True
-    except RecursionError:
+    except (RecursionError, NestedTooDeep):  # past the limit (#3570)
         readable = False
     if not readable:
         # Too deep for json.loads() to read: an outcome that cannot be
