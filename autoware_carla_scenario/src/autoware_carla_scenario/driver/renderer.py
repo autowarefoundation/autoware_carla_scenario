@@ -76,6 +76,12 @@ _US_PER_S: float = 1e6
 #: only, as the bound it checks is exact (#2336).
 _HORIZON_MARGIN_M: float = 1.0
 
+#: How much further than the live T4Scene's reach (its ``max_distance_m``)
+#: :meth:`RendererDataBuilder.unseen_actor_ids` looks, m: the scene measures
+#: in the plane from the ego's origin to the road user's, this from the ego's
+#: rig pose to the box's centre, in 3D -- a few metres apart at most.
+_SCENE_REACH_MARGIN_M: float = 10.0
+
 
 class _Candidate(NamedTuple):
     """An actor within the horizon, before the sensors' view is checked."""
@@ -162,6 +168,8 @@ class RendererDataBuilder:
         # walking on its controller, so its velocity is measured (#1252).
         self._walkers = WalkerVelocities()
         self._walker_ids: set[int] = set()
+        # Whether unseen_actor_ids has warned that CARLA failed it.
+        self._warned_unseen = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -449,39 +457,82 @@ class RendererDataBuilder:
             )
         return states
 
-    def unseen_actor_ids(self, ego_pose: Pose) -> FrozenSet[int]:
-        """The ids of the road users ``renderer_data.actors`` would leave out
-        now for ``driver.actor_sensors`` (and ``driver.actor_occlusion``):
-        within the horizon, but seen by no sensor.  Empty without sensors.
+    def unseen_actor_ids(
+        self, ego_pose: Pose, reach_m: Optional[float] = None
+    ) -> FrozenSet[int]:
+        """The ids of the road users ``driver.actor_sensors`` (and
+        ``driver.actor_occlusion``) see none of now; empty without sensors.
 
-        The live T4Scene leaves the same ones out of the tick's row (#3534),
-        so a policy is told of a road user in neither or both.  Walkers'
-        velocities are not measured: :meth:`build` measures them, between
-        its own calls.  If reading the world fails, every road user counts
-        as seen, and the warning is logged.
+        The live T4Scene leaves them out of the tick's row (#3534), so a
+        policy is told of a road user in neither ``renderer_data.actors`` nor
+        the scene, or in both.  Within ``actor_horizon_m`` they are exactly
+        the ones :meth:`build` leaves out.  The scene reaches further than
+        that when *reach_m* -- its ``max_distance_m``; ``None`` for no limit
+        -- is larger: a road user out there is judged by the same sensors,
+        with every road user out to that reach able to hide it.  The reach is
+        widened by :data:`_SCENE_REACH_MARGIN_M`, as the scene measures it
+        from another point of the ego to another of the road user; one ruled
+        unseen beyond the scene's reach is not in the scene anyway.
+
+        Walkers' velocities are not measured: :meth:`build` measures them,
+        between its own calls.  If CARLA fails to answer, every road user
+        counts as seen -- the scene leaves none out -- and that is logged
+        once.
         """
         if not self._config.actor_sensors:
             return frozenset()
+        horizon = self._config.actor_horizon_m
+        scene_reach = math.inf if reach_m is None else reach_m + _SCENE_REACH_MARGIN_M
         try:
-            candidates = self._candidates(ego_pose, None)
-            seen = {int(candidate.actor.id) for candidate in self._seen(candidates)}
-        except (RuntimeError, AttributeError, TypeError, ValueError):
-            logger.warning(
-                "Failed to work out what the actor sensors see", exc_info=True
+            candidates = self._candidates(
+                ego_pose, None, horizon=max(horizon, scene_reach)
             )
+        except RuntimeError:
+            if not self._warned_unseen:
+                self._warned_unseen = True
+                logger.warning(
+                    "Failed to work out what driver.actor_sensors see: the live "
+                    "T4Scene leaves no road user out on such a tick, so the policy "
+                    "may be told of road users the sensors miss (logged once)",
+                    exc_info=True,
+                )
             return frozenset()
+        # Those within the horizon exactly as build() judges them: among
+        # themselves; the ones beyond among every candidate.
+        within = [
+            candidate
+            for candidate in candidates
+            # As _candidates bounds them (NaN is within).
+            if not float(np.linalg.norm(candidate.pose.position - ego_pose.position))
+            > horizon
+        ]
+        seen = {int(candidate.actor.id) for candidate in self._seen(within)}
+        if len(within) < len(candidates):
+            inner = {int(candidate.actor.id) for candidate in within}
+            seen |= {
+                int(candidate.actor.id)
+                for candidate in self._seen(candidates)
+                if int(candidate.actor.id) not in inner
+            }
         return frozenset(
             int(candidate.actor.id)
             for candidate in candidates
             if int(candidate.actor.id) not in seen
         )
 
-    def _candidates(self, ego_pose: Pose, elapsed: Optional[float]) -> List[_Candidate]:
-        """Every other road user and prop within the horizon, before the
-        sensors (:meth:`_seen`); walkers' velocities measured at *elapsed*
-        seconds, or not at all with ``None``."""
+    def _candidates(
+        self,
+        ego_pose: Pose,
+        elapsed: Optional[float],
+        horizon: Optional[float] = None,
+    ) -> List[_Candidate]:
+        """Every other road user and prop within *horizon* (by default
+        ``actor_horizon_m``), before the sensors (:meth:`_seen`); walkers'
+        velocities measured at *elapsed* seconds, or not at all with
+        ``None``."""
         candidates: List[_Candidate] = []
-        horizon = self._config.actor_horizon_m
+        if horizon is None:
+            horizon = self._config.actor_horizon_m
         ego_position = ego_pose.position
         # One fetch from the server; CARLA's filter matches type_ids locally.
         world_actors = self._world.get_actors()

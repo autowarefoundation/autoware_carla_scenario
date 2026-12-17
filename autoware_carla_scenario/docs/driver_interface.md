@@ -714,9 +714,12 @@ keeps the circle.
 
 The live T4Scene (`driver.t4_scene`) leaves out the same road users, tick by
 tick: a row has no box for one the sensors did not see on that row's tick, as a
-perception stack's history would, while the rows before still show it. Only
-the sensors are shared: the T4Scene keeps its own reach (100 m), not
-`actor_horizon_m`, and the ego is never left out. What is recorded is not
+perception stack's history would, while the rows before still show it. The
+T4Scene keeps its own reach (100 m), not `actor_horizon_m`, and the same sensors
+judge every road user in it: within `actor_horizon_m` it leaves out exactly the
+ones `renderer_data.actors` does, and beyond it, out to the scene's reach, the
+ones no sensor sees (any road user out there can hide another). The ego is
+never left out. What is recorded is not
 filtered: the trajectory log, the T4 dataset, a T4Scene converted after the run,
 the metrics and the conditions keep every road user, as CARLA has them.
 

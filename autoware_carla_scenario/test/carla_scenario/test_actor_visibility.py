@@ -8,7 +8,7 @@ only when one of them sees it.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -21,9 +21,23 @@ from autoware_carla_scenario.driver.actor_visibility import (
 from autoware_carla_scenario.driver.base import DriverClientConfig
 from autoware_carla_scenario.driver.geometry import Pose
 from autoware_carla_scenario.driver.renderer import RendererDataBuilder
+from autoware_carla_scenario.perception_fault import (
+    PerceivedCategory,
+    PerceptionFault,
+    reset_perception_faults,
+    set_perception_fault,
+)
 from autoware_carla_scenario.t4_scene.convert import log_to_scene
 
-from .test_driver_renderer import _build, _ego, _vehicle, _walker, _world
+from .test_driver_renderer import (
+    _build,
+    _ego,
+    _place,
+    _velocity,
+    _vehicle,
+    _walker,
+    _world,
+)
 from .test_t4_live import _ActorSnapshot, _numeric, _with_a_car
 
 
@@ -244,10 +258,12 @@ def test_the_horizon_still_applies_with_sensors() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _unseen(actors: list, **overrides: Any) -> frozenset[int]:
+def _unseen(
+    actors: list, reach_m: Optional[float] = 100.0, **overrides: Any
+) -> frozenset[int]:
     config = DriverClientConfig(**overrides)
     builder = RendererDataBuilder(_world(actors=actors), _ego(), config)
-    return builder.unseen_actor_ids(Pose.identity())
+    return builder.unseen_actor_ids(Pose.identity(), reach_m)
 
 
 def test_the_unseen_road_users_are_the_ones_the_payload_leaves_out() -> None:
@@ -264,15 +280,74 @@ def test_the_unseen_road_users_are_the_ones_the_payload_leaves_out() -> None:
     assert _unseen(actors, **overrides) == {3, 4}
 
 
+def test_road_users_beyond_the_horizon_are_judged_out_to_the_scenes_reach() -> None:
+    """The scene reaches further than ``actor_horizon_m``: a road user out
+    there no sensor sees is unseen too (#3534)."""
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=90.0)
+    actors = [
+        _vehicle(2, x=-60.0),  # behind the ego, beyond the horizon
+        _vehicle(3, x=50.0),  # ahead, beyond the horizon: seen
+        _vehicle(4, x=70.0),  # ... and behind that one
+        _vehicle(5, x=-10.0),  # behind the ego, within the horizon
+    ]
+    overrides: dict[str, Any] = {
+        "actor_sensors": (sensor,),
+        "actor_occlusion": True,
+        "actor_horizon_m": 30.0,
+    }
+    message = _build(_world(actors=actors), _ego(), **overrides)
+    assert [a.track_id for a in message.actors] == []
+    assert _unseen(actors, reach_m=100.0, **overrides) == {2, 4, 5}
+    assert _unseen(actors, reach_m=None, **overrides) == {2, 4, 5}
+    # A scene that reaches no further than the horizon: the payload's.
+    assert _unseen(actors, reach_m=20.0, **overrides) == {5}
+
+
+def test_working_out_the_unseen_leaves_walkers_velocities_alone() -> None:
+    sensor = ActorSensorConfig()
+    walker = _walker(2, x=10.0, y=1.0, yaw=-90.0)
+    config = DriverClientConfig(actor_sensors=(sensor,))
+    builder = RendererDataBuilder(_world(actors=[walker]), _ego(), config)
+    builder.build(1_000_000, Pose.identity())
+    _place(walker, x=10.03, y=0.93)
+    assert builder.unseen_actor_ids(Pose.identity()) == frozenset()
+    _place(walker, x=10.07, y=0.86)
+    # Measured from where it stood at the last build, not at the check.
+    velocity = _velocity(builder.build(1_100_000, Pose.identity()))
+    assert velocity == pytest.approx((0.7, 1.4, 0.0))
+
+
+def test_a_carla_failure_leaves_no_road_user_out_and_warns_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    world = _world(actors=[_vehicle(2, x=-20.0)])
+    world.get_actors.side_effect = RuntimeError("time-out")
+    config = DriverClientConfig(
+        actor_sensors=(ActorSensorConfig(horizontal_fov_deg=90.0),)
+    )
+    builder = RendererDataBuilder(world, _ego(), config)
+    with caplog.at_level("WARNING"):
+        assert builder.unseen_actor_ids(Pose.identity()) == frozenset()
+        assert builder.unseen_actor_ids(Pose.identity()) == frozenset()
+    warnings = [r for r in caplog.records if "actor_sensors" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "may be told" in warnings[0].getMessage()
+
+
 def test_without_sensors_no_road_user_is_unseen() -> None:
     assert _unseen([_vehicle(2, x=10.0), _vehicle(3, x=-20.0)]) == frozenset()
 
 
-def _scene_boxes(unseen_from: int, unseen: frozenset[int]):
+def _scene_boxes(
+    unseen_from: int, unseen: frozenset[int], fault_from: Optional[int] = None
+):
     """A run with a second car (id 2) that the sensors stop seeing on tick
     *unseen_from*: the live scene's boxes, and the offline converter's."""
     world, live, grid = _with_a_car(history_rows=3)
     for tick in range(11):  # rows on the 0.1 s grid: 106, 108, 110
+        if tick == fault_from:
+            fault = PerceptionFault(category=PerceivedCategory.PEDESTRIAN)
+            set_perception_fault(2, fault)
         world.frame = 100 + tick
         world.snapshot = [
             _ActorSnapshot(1, 0.5 * tick, 10.0),
@@ -304,3 +379,14 @@ def test_the_recorded_log_keeps_the_road_users_the_sensors_miss() -> None:
     _, converted = _scene_boxes(unseen_from=0, unseen=frozenset({2}))
     boxes = converted.annotations.values.boxes
     assert [v.value for v in boxes.track_ids.values] == ["2", "2", "2"]
+
+
+def test_a_fault_and_the_sensors_each_take_their_rows() -> None:
+    try:
+        scene, _ = _scene_boxes(unseen_from=9, unseen=frozenset({2}), fault_from=7)
+    finally:
+        reset_perception_faults()
+    annotations = scene.annotations
+    # 106 as it is, 108 with the fault, 110 missed by the sensors.
+    assert list(_numeric(annotations.box_offsets)) == [0, 1, 2, 2]
+    assert list(_numeric(annotations.values.boxes.labels)) == [1, 7]

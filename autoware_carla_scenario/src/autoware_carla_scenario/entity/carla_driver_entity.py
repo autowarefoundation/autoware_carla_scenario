@@ -1170,7 +1170,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         unseen = (
             frozenset()
             if self._renderer is None
-            else self._renderer.unseen_actor_ids(observation.pose)
+            else self._renderer.unseen_actor_ids(
+                observation.pose, reach_m=self._t4.max_distance_m
+            )
         )
         self._t4.record(
             world,

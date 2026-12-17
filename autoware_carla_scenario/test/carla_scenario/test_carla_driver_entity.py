@@ -1896,6 +1896,7 @@ class _FakeLiveScene:
         self.asked: list = []
         self.unseen: list = []
         self.map_resource = None
+        self.max_distance_m = 100.0
 
     def start(self, world) -> None:
         self.started += 1
@@ -1931,7 +1932,10 @@ class _FakeRenderer:
     def reset(self) -> None:
         pass
 
-    def unseen_actor_ids(self, pose) -> frozenset:
+    asked_unseen: list = []
+
+    def unseen_actor_ids(self, pose, reach_m=None) -> frozenset:
+        self.asked_unseen.append((pose, reach_m))
         return frozenset({7})
 
 
@@ -1946,6 +1950,15 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch.setattr(module, "RendererDataBuilder", _FakeRenderer)
     monkeypatch.setattr(CarlaDriverEntity, "_write_map", lambda self: "town-1")
     monkeypatch.setattr(module, "_tire_steering_angle", lambda actor: 0.02)
+    monkeypatch.setattr(_FakeRenderer, "asked_unseen", [])
+    observed: list = []
+    observe = CarlaDriverEntity._ego_observation
+
+    def ego_observation(self: CarlaDriverEntity, actor: Any) -> Any:
+        observed.append(observe(self, actor))
+        return observed[-1]
+
+    monkeypatch.setattr(CarlaDriverEntity, "_ego_observation", ego_observation)
     sent: list = []
 
     def road_ahead_in_map(self: CarlaDriverEntity) -> Any:
@@ -1971,6 +1984,10 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     assert live.ticks[-1][1].tire_steering_angle == 0.02
     # Without the road users the actor sensors miss then (#3534).
     assert live.unseen == [frozenset({7})] * 3
+    # Of the tick's observed pose, out to the scene's reach.
+    assert [reach for _, reach in _FakeRenderer.asked_unseen] == [100.0] * 3
+    poses = [pose for pose, _ in _FakeRenderer.asked_unseen]
+    assert all(any(pose is o.pose for o in observed) for pose in poses)
     # Every drive (ticks 1 and 3 at 0.1 s), with the route and goal.
     assert len(client.renderer_payloads) == 2
     for payload, ticks in zip(client.renderer_payloads, (1, 3)):
