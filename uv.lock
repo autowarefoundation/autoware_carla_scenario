@@ -384,7 +384,7 @@ requires-dist = [
     { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.3,<0.4" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
-    { name = "carla-driver-interface", specifier = ">=2.7.0,<3" },
+    { name = "carla-driver-interface", specifier = ">=2.9.0,<3" },
     { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.5,<0.6" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -624,10 +624,10 @@ wheels = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.8.0"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "grpcio" },
+    { name = "grpcio", marker = "sys_platform != 'emscripten'" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -637,9 +637,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7b/5f/f9b11b7040f73b8259d0ecc1934751bcdf25b6e2ab1ac83218c92828ed02/carla_driver_interface-2.8.0.tar.gz", hash = "sha256:d1330de26ae05b8fc09e4bab65b05bf35c3e851a3e03834612d5abaaa16d2e8a", size = 90729, upload-time = "2026-12-12T02:24:09.446Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0e/21/b0220150aca4020dc71dc9afa75c15d94f77e2c1bbcf541892b911b41b56/carla_driver_interface-2.9.0.tar.gz", hash = "sha256:9c7b20f93b81bbb15964b1293258711a52be7f9abae9389033b04e32d92a0c78", size = 91429, upload-time = "2026-12-17T17:12:20.068Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2f/ca/8a8328bdec460a8b892b259b53db8fb966cf63df252c8708215ea706edc4/carla_driver_interface-2.8.0-py3-none-any.whl", hash = "sha256:7a82480ee2fc426afe4f421ac231bcccd96cca7aada25886cdc96cdcc8d5692d", size = 99143, upload-time = "2026-12-12T02:24:08.063Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/dc/b088afe1d074d3dd1230245248626d8af4fbcde6c8baaa1811465e8ce074/carla_driver_interface-2.9.0-py3-none-any.whl", hash = "sha256:c7e263a5fe604494ea75810d44ed0b6e7bda9c5a9b63347e772234bfbfdd4936", size = 99837, upload-time = "2026-12-17T17:12:18.659Z" },
 ]
 
 [[package]]
@@ -5077,7 +5077,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carla-driver-interface", specifier = ">=2.8.0,<3" },
+    { name = "carla-driver-interface", specifier = ">=2.9.0,<3" },
     { name = "numpy", specifier = ">=1.24" },
 ]
 

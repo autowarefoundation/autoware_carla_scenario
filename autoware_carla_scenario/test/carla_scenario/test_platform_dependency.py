@@ -23,9 +23,9 @@ from autoware_carla_scenario.platform_dependency import (
     missing_dependency,
 )
 
-#: Blocks the marked-out modules where the framework's own code imports them.
-#: carla-driver-interface < 2.9 imports grpc itself (its protocol module);
-#: that is its own fix, so only the framework's imports are blocked here.
+#: Makes the marked-out modules missing, as on Pyodide, whoever imports them
+#: (the framework or a dependency: carla-driver-interface >= 2.9 imports grpc
+#: only for its gRPC services), and records who tried.
 _BLOCKER = textwrap.dedent(
     """
     import importlib.abc
@@ -45,10 +45,8 @@ _BLOCKER = textwrap.dedent(
                 if "<frozen" not in f.filename and "importlib" not in f.filename
             ]
             caller = frames[-2].filename
-            if caller.startswith(PACKAGE_DIR):
-                SEEN.append(f"{name} from {caller}:{frames[-2].lineno}")
-                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
-            return None
+            SEEN.append(f"{name} from {caller}:{frames[-2].lineno}")
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
     sys.meta_path.insert(0, Blocker())
     """

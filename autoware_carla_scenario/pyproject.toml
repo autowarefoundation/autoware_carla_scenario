@@ -132,7 +132,7 @@ dependencies = [
     # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
     # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
     # releases read the devkit's older contract, which misreads them.
-    "carla-driver-interface>=2.7.0,<3",
+    "carla-driver-interface>=2.9.0,<3",
     # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
     # it (the egodriver client, the Autoware bridge server, the pedestrian
     # motion client), and each imports it when it is used.
