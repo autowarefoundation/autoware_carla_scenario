@@ -9,6 +9,41 @@ live in the browser, the scenario is exported as the Scenario IR YAML
 It replaces the server-rendered editor (`scenario-editor`, removed) and the
 Scenario Result Viewer (`viewer`, removed; it was the UI that launched runs).
 
+## Preview: the framework itself, on Pyodide (replacing `acs-preview`)
+
+The preview's code must be the code that runs a scenario for real. The Rust
+`acs-preview` below re-implements the framework (its interpreter, the STL
+driver's rules), so it is being replaced (#3570). The preview runs the
+framework itself:
+
+- **A Web Worker runs Pyodide** and, in it, `autoware_carla_scenario` as
+  published, with its own dependencies built for Pyodide:
+  `typesafe-carla` (the LibCarla client and its C ABI compiled to wasm, and
+  mini-carla in the same module, served in-process), `stl-driver` (the
+  Rust core through PyO3), `simple-lanelet2`, `openodd-py` and
+  `autoware-carla-scenario-rerun`.
+- **The simulator is in-process:** `server.backend=in_process` finds an
+  implementation of `InProcessSimulator` (`serve_map(name, xodr_path)`,
+  `close()`) in the entry point group
+  `autoware_carla_scenario.in_process_simulator`; typesafe_carla registers
+  `mini_carla`. The client connects to it as to any server.
+- **Results are a Rerun recording.** The run writes its `.rrd` as
+  `rerun.enabled=true` does natively, with the same converter, and the
+  editor shows it in Rerun's web viewer (`@rerun-io/web-viewer`, the same
+  minor version as the recording, which an `.rrd` requires).
+- **The wheels ship with the site.** The docs build puts every wheel the
+  worker installs under `<site>/editor/wheels/` with a lock of their
+  versions, and the worker installs only from there: no request leaves the
+  site at run time, and a published editor keeps working whatever PyPI
+  serves later. The same Pyodide wheels are also published to PyPI with
+  each package's release.
+- **The same, not bit for bit.** Emscripten's libm rounds differently from
+  glibc's, so a run in the browser and a native run agree to a tolerance,
+  not to the bit. CI runs a set of scenarios both ways (Pyodide and native
+  mini-carla) and compares them within that tolerance.
+
+Until that lands, the sections below describe `acs-preview` as it is.
+
 ## Layout of this directory
 
 ```
