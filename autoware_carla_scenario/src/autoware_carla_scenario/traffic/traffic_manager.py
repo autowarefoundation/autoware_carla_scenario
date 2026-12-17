@@ -1627,12 +1627,16 @@ class TrafficManagerBackend(TrafficBackend):
             return
 
         current = run_carla_map(world).get_waypoint(actor.get_location())
-        path = compute_turn_route(
-            current,
-            direction,
-            search_distance=search_distance,
-            waypoint_step=waypoint_step,
-            post_junction_distance=post_junction_distance,
+        path = (
+            []
+            if current is None  # a map without a driving lane
+            else compute_turn_route(
+                current,
+                direction,
+                search_distance=search_distance,
+                waypoint_step=waypoint_step,
+                post_junction_distance=post_junction_distance,
+            )
         )
         if not path:
             logger.warning(

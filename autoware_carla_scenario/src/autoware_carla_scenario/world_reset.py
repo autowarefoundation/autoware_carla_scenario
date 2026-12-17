@@ -289,9 +289,8 @@ def ready_to_destroy(actors: List[carla.Actor]) -> List[carla.Actor]:
     walkers, then vehicles (:func:`_destroy_order`).  The soft reset and the
     runner's leftover sweep both destroy in this order.
 
-    ``world.get_actors()`` hands out plain ``carla.Actor`` handles, and
-    typesafe_carla's CPython ``Actor`` has no ``stop()`` (its Python-API
-    shortcuts exist only in its Codon library): the
+    ``world.get_actors()`` hands out plain ``carla.Actor`` handles, whose
+    ``stop()`` is only typesafe_carla's deprecated Python-API shortcut: the
     ``as_walker_ai_controller()`` conversion comes first.
     """
     for actor in actors:
