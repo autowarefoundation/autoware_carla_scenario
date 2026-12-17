@@ -281,6 +281,10 @@ def _replaced_side(workdir: Path, sides: tuple[Side, ...]) -> str | None:
 def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     parser = _parser(PROG)
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    for name in ("workdir", "cwd", "json", "markdown"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     _check_numbers(parser, args)
     if (
         args.json is not None

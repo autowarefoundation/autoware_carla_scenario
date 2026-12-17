@@ -1383,6 +1383,35 @@ class TestCli:
         save_document(document, path)
         assert main([str(tmp_path), "--document", str(path)]) == EXIT_PASSED
 
+    def test_tilde_paths_are_the_home_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Bash leaves ~ in --flag=~/x as it is (#3553).
+        monkeypatch.setenv("HOME", str(tmp_path))
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        _write(runs, "a", _record(passed=False))
+        document = new_document()
+        document.id = "left_turn"
+        document.route = _route()
+        document.gate = GateSpec(min_success_rate=0.0)
+        save_document(document, tmp_path / "document.yaml")
+        code = main(
+            [
+                "~/runs",
+                "--document=~/document.yaml",
+                "--json=~/v.json",
+                "--markdown=~/gate.md",
+            ]
+        )
+        assert code == EXIT_PASSED
+        assert json.loads((tmp_path / "v.json").read_text())["verdicts"]
+        assert "PASS" in (tmp_path / "gate.md").read_text()
+        assert not any(elsewhere.iterdir())  # no directory named ~
+
     def test_a_document_without_a_gate_exits_2(self, tmp_path: Path) -> None:
         _write(tmp_path, "a", _record())
         path = tmp_path / "document.yaml"
