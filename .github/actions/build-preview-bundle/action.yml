@@ -1,0 +1,69 @@
+name: Build the Scenario Editor's preview bundle
+description: >
+  Builds what the Scenario Editor's preview loads in Pyodide
+  (web_editor/pyodide/bundle.py): the framework's wheel, stl_driver's
+  Pyodide wheel, Pyodide's core and packages and the rest of the run's
+  wheels, into one directory the site serves at <site>/editor/wheels/.
+  Needs uv on the runner.
+
+inputs:
+  output:
+    description: The directory to write the bundle into.
+    required: false
+    default: web_editor/pyodide/out
+  wheels:
+    description: >
+      A directory of more Pyodide wheels, for the packages whose Pyodide
+      wheels are not on PyPI (typesafe-carla, openodd-py,
+      autoware-carla-scenario-rerun until they are). Optional.
+    required: false
+    default: ""
+  require:
+    description: >
+      Space-separated requirements the bundle's packages must meet (bundle.py
+      --require), e.g. "typesafe-carla==1.0.0" to match a native run's.
+    required: false
+    default: ""
+
+outputs:
+  bundle:
+    description: The bundle's directory.
+    value: ${{ inputs.output }}
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Pyodide (its release and the cross-build environment)
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/acs-pyodide-bundle/pyodide-*.tar.bz2
+          stl_driver/pyodide/.work/xbuildenv
+        key: pyodide-bundle-${{ hashFiles('web_editor/pyodide/bundle.py', 'stl_driver/pyodide/build.sh') }}
+
+    - name: Build stl_driver's Pyodide wheel and the framework's wheel
+      shell: bash
+      run: |
+        set -euo pipefail
+        local="${RUNNER_TEMP}/preview-wheels"
+        mkdir -p "${local}"
+        stl_driver/pyodide/build.sh "${local}"
+        uv build --wheel --package autoware-carla-scenario -o "${local}"
+        echo "PREVIEW_LOCAL_WHEELS=${local}" >> "$GITHUB_ENV"
+
+    - name: Assemble the bundle
+      shell: bash
+      env:
+        OUT: ${{ inputs.output }}
+        MORE: ${{ inputs.wheels }}
+        REQUIRE: ${{ inputs.require }}
+      run: |
+        set -euo pipefail
+        args=(--wheels "${PREVIEW_LOCAL_WHEELS}")
+        if [ -n "${MORE}" ]; then
+          args+=(--wheels "${MORE}")
+        fi
+        for spec in ${REQUIRE}; do
+          args+=(--require "${spec}")
+        done
+        uv run web_editor/pyodide/bundle.py "${args[@]}" -o "${OUT}"

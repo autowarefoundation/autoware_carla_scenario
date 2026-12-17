@@ -1,6 +1,7 @@
-# Checks the Scenario Editor (web_editor/): the Rust preview engine that runs
-# in the browser as WebAssembly, and the TypeScript app around it. The Docs
-# workflow builds the same site into the documentation (<site>/editor/).
+# Checks the Scenario Editor (web_editor/): the TypeScript app, and its
+# preview, which runs the framework itself in Pyodide (web_editor/DESIGN.md).
+# The Docs workflow builds the same site into the documentation
+# (<site>/editor/).
 
 name: Web Editor
 
@@ -10,7 +11,11 @@ on:
       - "web_editor/**"
       - "data/nishishinjuku.osm"
       - "data/nishishinjuku_carla.xodr"
+      - "autoware_carla_scenario/src/autoware_carla_scenario/authoring/**"
+      - "stl_driver/**"
+      - "uv.lock"
       - ".github/actions/setup-web-editor/**"
+      - ".github/actions/build-preview-bundle/**"
       - ".github/workflows/web-editor.yml"
   workflow_dispatch:
 
@@ -23,7 +28,7 @@ concurrency:
 
 jobs:
   check:
-    name: preview engine and app
+    name: app
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -32,22 +37,6 @@ jobs:
 
       - name: Set up the web editor toolchain
         uses: ./.github/actions/setup-web-editor
-
-      - name: cargo fmt
-        working-directory: web_editor/preview
-        run: cargo fmt --check
-
-      - name: cargo clippy
-        working-directory: web_editor/preview
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: cargo test
-        working-directory: web_editor/preview
-        run: cargo test --locked
-
-      - name: Build the wasm preview
-        working-directory: web_editor/preview
-        run: bash build.sh
 
       - name: Typecheck
         working-directory: web_editor/app
@@ -61,11 +50,10 @@ jobs:
         working-directory: web_editor/app
         run: npm test
 
-      # The whole site as Pages gets it, without building the wasm again.
+      # The site as Pages gets it, without the preview's wheel bundle (the
+      # preview job builds that).
       - name: Build the site
         working-directory: web_editor/app
-        env:
-          SKIP_WASM: "1"
         run: npm run build:site
 
       - name: Upload the site
@@ -73,4 +61,82 @@ jobs:
         with:
           name: scenario-editor
           path: web_editor/app/dist/
+          retention-days: 7
+
+  preview:
+    # The preview's wheel bundle, one document run with it in Pyodide under
+    # Node, and the same document run natively on mini-carla: the two must
+    # agree (web_editor/pyodide/compare.py says where they may differ).
+    name: preview (Pyodide vs native)
+    runs-on: ubuntu-24.04
+    # TEMPORARY: the bundle takes the Pyodide wheels of typesafe-carla,
+    # openodd-py and autoware-carla-scenario-rerun from PyPI, where they are
+    # not all published yet (#3570). Make the job required once they are.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "latest"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up the native environment
+        run: uv sync --dev
+
+      - name: The document, and the versions the native run uses
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/preview"
+          uv run python -c "
+          from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+          from autoware_carla_scenario.authoring.starter import new_document
+          print(dump_document_yaml(new_document()), end='')
+          " > "${RUNNER_TEMP}/preview/doc.yaml"
+          held=()
+          for name in typesafe-carla openodd-py simple-lanelet2 carla-driver-interface autoware-carla-scenario-rerun; do
+            version=$(uv run python -c "import importlib.metadata as m; print(m.version('${name}'))")
+            held+=("${name}==${version}")
+          done
+          echo "HELD=${held[*]}" >> "$GITHUB_ENV"
+
+      - name: Run it natively on mini-carla
+        run: |
+          uv run python -m autoware_carla_scenario.authoring.preview \
+            "${RUNNER_TEMP}/preview/doc.yaml" -o "${RUNNER_TEMP}/preview/native" \
+            --xodr data/nishishinjuku_carla.xodr --osm data/nishishinjuku.osm
+
+      - name: Build the preview bundle
+        uses: ./.github/actions/build-preview-bundle
+        with:
+          output: ${{ runner.temp }}/preview/bundle
+          # The native run's versions of the packages both runs load.
+          require: ${{ env.HELD }}
+
+      - name: Run it in Pyodide under Node
+        run: |
+          node web_editor/pyodide/run.mjs \
+            "${RUNNER_TEMP}/preview/bundle" "${RUNNER_TEMP}/preview/doc.yaml" \
+            data/nishishinjuku_carla.xodr data/nishishinjuku.osm \
+            "${RUNNER_TEMP}/preview/pyodide"
+
+      - name: Compare the runs
+        run: |
+          python3 web_editor/pyodide/compare.py \
+            "${RUNNER_TEMP}/preview/native/run" "${RUNNER_TEMP}/preview/pyodide"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-runs
+          path: |
+            ${{ runner.temp }}/preview/native/run/
+            ${{ runner.temp }}/preview/pyodide/
           retention-days: 7

@@ -25,11 +25,18 @@ inputs:
     default: ""
   build-editor:
     description: >
-      Build the Scenario Editor (web_editor/, with its WebAssembly preview)
-      into docs/editor/ first, so the site serves it at <site>/editor/.
-      Skipped when web_editor/ is not in the checkout (an older release).
+      Build the Scenario Editor (web_editor/) into docs/editor/ first, so
+      the site serves it at <site>/editor/. Skipped when web_editor/ is not
+      in the checkout (an older release).
     required: false
     default: "true"
+  preview-wheels:
+    description: >
+      The preview's wheel bundle (./.github/actions/build-preview-bundle),
+      copied into the editor as <site>/editor/wheels/. Without it the
+      editor is built without a preview: its Run button says so.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -54,6 +61,8 @@ runs:
       if: steps.editor.outputs.build == 'true'
       shell: bash
       working-directory: web_editor/app
+      env:
+        PREVIEW_WHEELS: ${{ inputs.preview-wheels }}
       run: npm run build:site
 
     - name: Build documentation for ${{ inputs.package-dir }}

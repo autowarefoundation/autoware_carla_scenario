@@ -1,8 +1,7 @@
 name: Set up the web editor toolchain
 description: >
-  Node.js for web_editor/app (npm ci) and Rust with the wasm32 target and the
-  wasm-bindgen CLI matching web_editor/preview/Cargo.lock, for the in-browser
-  preview engine.
+  Node.js for web_editor/app, and its dependencies (npm ci). The preview's
+  wheel bundle is built by ./.github/actions/build-preview-bundle.
 
 runs:
   using: composite
@@ -13,44 +12,6 @@ runs:
         node-version: "22"
         cache: npm
         cache-dependency-path: web_editor/app/package-lock.json
-
-    - name: Set up Rust (wasm32)
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: wasm32-unknown-unknown
-        components: rustfmt, clippy
-
-    - name: Cache the preview's cargo build
-      uses: Swatinem/rust-cache@v2
-      with:
-        workspaces: web_editor/preview
-
-    # wasm-bindgen's CLI must be the version of the wasm-bindgen crate the
-    # lock file pins, or the generated bindings refuse the module.
-    - name: Resolve the wasm-bindgen version
-      id: wb
-      shell: bash
-      run: |
-        set -euo pipefail
-        version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' \
-          web_editor/preview/Cargo.lock)
-        if [ -z "${version}" ]; then
-          echo "::error::no wasm-bindgen in web_editor/preview/Cargo.lock"
-          exit 1
-        fi
-        echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-    - name: Cache wasm-bindgen-cli
-      id: wb-cache
-      uses: actions/cache@v4
-      with:
-        path: ~/.cargo/bin/wasm-bindgen
-        key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wb.outputs.version }}
-
-    - name: Install wasm-bindgen-cli
-      if: steps.wb-cache.outputs.cache-hit != 'true'
-      shell: bash
-      run: cargo install --locked wasm-bindgen-cli --version "${{ steps.wb.outputs.version }}"
 
     - name: Install the app's dependencies
       shell: bash
