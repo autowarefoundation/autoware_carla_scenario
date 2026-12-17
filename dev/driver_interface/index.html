@@ -3752,7 +3752,9 @@ between. <code>driver.actor_sensors</code> narrows that to what the ego's sensor
 origin (<code>position_x</code> forward, <code>position_y</code> right, <code>yaw</code> in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of <code>horizontal_fov_deg</code>
 (more than 0, at most 360, the default: all round) out to <code>range_m</code> (positive, or
-<code>.inf</code>). It renders nothing: it only decides what the policy is told. An actor within
+<code>.inf</code>). It renders nothing: it only decides what the policy is told -- in
+<code>renderer_data.actors</code> and, with <code>driver.t4_scene</code>, in the live T4Scene's boxes (below).
+An actor within
 <code>actor_horizon_m</code> is reported when at least one sensor sees part of it: one of nine
 points of its bounding box seen from above -- the centre, the four corners, the middles
 of the four sides -- within that sensor's range and field of view.</p>
@@ -3766,6 +3768,16 @@ CARLA's actor list nor mini-carla gives their geometry. An actor hides another b
 true box, whatever a <a href="#perception-faults">perception fault</a> has the policy told of it;
 a fault then applies to what is seen as before. <code>actor_sensors: []</code>, the default,
 keeps the circle.</p>
+<p>The live T4Scene (<code>driver.t4_scene</code>) leaves out the same road users, tick by
+tick: a row has no box for one the sensors did not see on that row's tick, as a
+perception stack's history would, while the rows before still show it. The
+T4Scene keeps its own reach (100 m), not <code>actor_horizon_m</code>, and the same sensors
+judge every road user in it: within <code>actor_horizon_m</code> it leaves out exactly the
+ones <code>renderer_data.actors</code> does, and beyond it, out to the scene's reach, the
+ones no sensor sees (any road user out there can hide another). The ego is
+never left out. What is recorded is not
+filtered: the trajectory log, the T4 dataset, a T4Scene converted after the run,
+the metrics and the conditions keep every road user, as CARLA has them.</p>
 <h3 id="lidar">LiDAR<a class="headerlink" href="#lidar" title="Permanent link">&para;</a></h3>
 <p>The contract has no LiDAR submission RPC, so sweeps ride in <code>renderer_data</code> too. Each
 <code>driver.lidars</code> entry mounts a <code>sensor.lidar.ray_cast</code> (mount in CARLA's convention, like
@@ -4202,7 +4214,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 06:51:22 UTC"><span class="timeago" datetime="2026-12-17T06:51:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 06:51:22 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 08:18:16 UTC"><span class="timeago" datetime="2026-12-17T08:18:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 08:18:16 UTC">2026-12-17</span>
   </span>
 
     
