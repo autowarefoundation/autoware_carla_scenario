@@ -822,6 +822,11 @@ def main(
 def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     parser = _parser(prog)
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    args.runs = [path.expanduser() for path in args.runs]
+    for name in ("document", "json", "markdown"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     if len(args.runs) > 2:
         parser.error(
             "takes one set of runs, or two to compare (BASELINE CANDIDATE); "

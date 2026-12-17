@@ -632,6 +632,31 @@ def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
     assert not (workdir / "base").exists()  # refused before the install
 
 
+def test_tilde_paths_are_the_home_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    base = _multirun(tmp_path / "a", {1: _XS})
+    same = _multirun(tmp_path / "b", {1: _XS})
+    assert cli.main([str(base), str(same), "--json=~/r.json", "--markdown=~/r.md"]) == 0
+    assert json.loads((tmp_path / "r.json").read_text())["exit_code"] == 0
+    assert (tmp_path / "r.md").is_file()
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    command = [str(package), str(base), "scenario=x"]
+    # The workdir is created before --cwd is checked, so both are seen here.
+    assert cli.main([*command, "--workdir=~/wd", "--cwd=~/missing"]) == 2
+    assert f"--cwd {tmp_path / 'missing'}: not a directory" in capsys.readouterr().err
+    assert (tmp_path / "wd").is_dir()
+    assert not any(elsewhere.iterdir())  # no directory named ~
+
+
 @pytest.mark.parametrize("inside", ["candidate/runs", "candidate"])
 def test_a_side_the_workdir_would_replace_is_refused_not_deleted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], inside: str

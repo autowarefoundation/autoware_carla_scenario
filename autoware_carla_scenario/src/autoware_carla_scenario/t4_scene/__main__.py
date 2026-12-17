@@ -89,6 +89,11 @@ def _main(argv: Optional[list[str]]) -> int:
         "--xodr", type=Path, help="the OpenDRIVE file, when it has moved since the run"
     )
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    args.paths = [path.expanduser() for path in args.paths]
+    for name in ("output_dir", "lanelet2", "xodr"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
