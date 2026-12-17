@@ -137,7 +137,7 @@ check `server.host` and `server.port` when the message appears.
 
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
-dependency of the package (`typesafe-carla==1.1.0`, from PyPI, Linux
+dependency of the package (`typesafe-carla==1.2.0`, from PyPI, Linux
 x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. It
 is a fully annotated Python package (`py.typed`) over a native library (a C
 ABI over LibCarla) that the wheel carries, one wheel for every Python 3.10+:
@@ -250,10 +250,10 @@ requires a CARLA server: a live one, or one to launch (`scenario-setup`, or
 
 The package's runtime dependencies (declared in `pyproject.toml`):
 
-- `typesafe-carla==1.1.0` (Linux x86_64 and aarch64) — the CARLA client, a
+- `typesafe-carla==1.2.0` (Linux x86_64 and aarch64) — the CARLA client, a
   typed Python package over its native library. Pinned to one release, the
   version of `mini-carla`, below
-- `mini-carla==1.1.0` (Linux x86_64 and aarch64) — the rendering-free
+- `mini-carla==1.2.0` (Linux x86_64 and aarch64) — the rendering-free
   simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
   released with typesafe-carla under the same version. A dependency rather
   than an extra, so an installation that requests no extras (rosdep's
@@ -267,14 +267,14 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 - `pytest>=9.0.1`
 - `mypy>=1.19.0` — the static check's None check (`scenario-check`)
 - `python-dotenv>=1.2.2`
-- `simple-lanelet2>=1.2.3` — the Lanelet2 binding, plus the Autoware
+- `simple-lanelet2>=1.5` — the Lanelet2 binding, plus the Autoware
   regulatory-element extensions, as a single wheel
 - `tqdm>=4.67.1`
 - `hydra-core>=1.3.2`, `omegaconf>=2.3.0`
 - `jinja2>=3.1.0` — renders the scaffold's and an exported Scenario
   Package's templates
 - `pyyaml>=6.0`, `pydantic>=2.0.0`
-- `openodd-py>=0.47.1` — ASAM OpenODD: the ODD model, the sampler and
+- `openodd-py>=0.49` — ASAM OpenODD: the ODD model, the sampler and
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse

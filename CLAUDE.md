@@ -241,9 +241,9 @@ If pre-commit hooks fail:
 
 ## Dependencies
 
-- **simple-lanelet2** (>=1.2.3) - Provides `lanelet2` and
+- **simple-lanelet2** (>=1.5) - Provides `lanelet2` and
   `autoware_lanelet2_extension_python` as a single prebuilt wheel
-- **typesafe-carla** (==1.1.0, pinned with the `mini-carla` extra's
+- **typesafe-carla** (==1.2.0, pinned with the `mini-carla` extra's
   **mini-carla**, released with it under the same version: bump the two
   together; `server.backend=mini_carla` runs on it, docs/mini_carla.md) - The CARLA client (CARLA 1.0 by default; Linux
   x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`.
@@ -251,7 +251,7 @@ If pre-commit hooks fail:
   library its wheel carries, so installing it compiles nothing; its
   compatibility shortcuts are `@deprecated` (ty's `deprecated` rule).
   The official `carla` package is not a dependency and must not be imported.
-- **openodd-py** (>=0.47.1) - Everything OpenODD: the ODD model, the
+- **openodd-py** (>=0.49) - Everything OpenODD: the ODD model, the
   OpenODD reader, versions, the bundled default ODD, the sampler, and
   coverage (cover items, the collector, the coverage file, the merged report,
   the COD export) -- `import openodd`, an abi3 wheel on a Rust core. This
