@@ -128,7 +128,12 @@ the server's backend (a `server_backend` naming another one is refused with a
 server:` -- is given the map at once, since mini-carla reads its maps
 directory each time it lists or loads a map; `serve_map` links it there.
 
-`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. See
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. It is
+checked on the machine that runs mini-carla: one that is not an existing
+directory there is refused before mini-carla starts, with a `ValueError`
+naming the key and the resolved path -- up front for a run or a local batch,
+on the node for a SLURM or Flyte batch's tasks (a mini-carla already running
+at another `server.host` is not checked). See
 mini-carla's own
 [Maps](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#maps)
 for the details.
