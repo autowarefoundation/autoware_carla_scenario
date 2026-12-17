@@ -11,6 +11,7 @@ import errno
 import json
 import logging
 import os
+import pathlib
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -129,6 +130,11 @@ def _stat_says_regular(
         return real_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "stat", stat_)
+    # Python 3.10's pathlib calls the os.stat it bound at import
+    # (_NormalAccessor.stat), not os.stat: tell Path.is_file() too.
+    accessor = getattr(pathlib, "_NormalAccessor", None)
+    if accessor is not None and "stat" in vars(accessor):
+        monkeypatch.setattr(accessor, "stat", staticmethod(stat_))
 
 
 def test_a_fifo_put_there_after_it_was_looked_at_is_not_read(
