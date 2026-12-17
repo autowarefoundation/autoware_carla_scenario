@@ -76,6 +76,36 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _refuse_string_numbers(values: Any, defaults: Any, place: str) -> None:
+    """Refuse a string in ``values`` where ``defaults`` holds a number.
+
+    The core reads ``"nan"``, ``"inf"``, ``"-inf"`` and ``"int:<digits>"`` as
+    numbers (how :func:`_jsonable` writes the ones JSON cannot carry), so a
+    string a user wrote there -- YAML 1.1 reads an unquoted ``nan`` or ``inf``
+    as one -- would reach it as a number. A number setting takes a number, as
+    it did before the core: refuse it here, by its dotted key. Everything else
+    (a key that is no setting, a mapping where a value goes) is left to the
+    core, which words it.
+
+    Raises:
+        ValueError: ``<place>.<key> must be a number, got '<text>'``.
+    """
+    if not isinstance(values, Mapping) or not isinstance(defaults, Mapping):
+        return
+    for key, value in values.items():
+        if key not in defaults:
+            continue
+        default = defaults[key]
+        where = f"{place}.{key}" if place else str(key)
+        if isinstance(default, Mapping):
+            _refuse_string_numbers(value, default, where)
+        elif isinstance(value, str) and (
+            default is None or (isinstance(default, int | float) and not isinstance(default, bool))
+        ):
+            # `None` is `optimizer.time_budget_s`, a float or None.
+            raise ValueError(f"{where} must be a number, got {value!r}")
+
+
 def _dumps(value: Any) -> str:
     # `default=repr`: an object JSON cannot hold reaches the core as text, which
     # it refuses by name ("must be a number, got ...") as Python used to.
@@ -90,6 +120,7 @@ def _validate(settings: Any) -> None:
     """
     section = _SECTIONS[type(settings).__name__]
     values = asdict(settings)
+    _refuse_string_numbers(values, _DEFAULTS if section is None else _DEFAULTS[section], "")
     _core.validate_config(_dumps(values if section is None else {section: values}))
 
 
@@ -846,6 +877,7 @@ def config_from_mapping(
         ValueError: A key that is no setting, a mapping where a value goes (or
             the reverse), a value of the wrong type, or one the checks refuse.
     """
+    _refuse_string_numbers(mapping, _DEFAULTS, "config")
     merged = _core.config_from_mapping(
         _dumps(mapping), None if base is None else config_to_json(base)
     )

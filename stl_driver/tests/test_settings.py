@@ -8,9 +8,19 @@ is refused by name rather than ignored.
 
 from __future__ import annotations
 
+import json
+import math
+
 import pytest
 
-from stl_driver.config import OptimizerConfig, STLDriverConfig, config_from_mapping
+from stl_driver.config import (
+    Horizon,
+    Limits,
+    OptimizerConfig,
+    STLDriverConfig,
+    config_from_mapping,
+    config_to_json,
+)
 from stl_driver.policy import EgoPolicy
 
 
@@ -89,6 +99,73 @@ def test_a_base_is_changed_rather_than_the_defaults():
 def test_a_mistake_is_refused_by_name(mapping, match):
     with pytest.raises(ValueError, match=match):
         config_from_mapping(mapping)
+
+
+# The texts the core reads as numbers (how config.py writes the ones JSON
+# cannot carry); YAML 1.1 reads an unquoted nan or inf as one of them.
+NUMBER_TEXTS = ["nan", "inf", "-inf", "int:40", "5"]
+
+
+@pytest.mark.parametrize("text", NUMBER_TEXTS)
+@pytest.mark.parametrize(
+    "place",
+    [
+        "cruise_speed_mps",
+        "limits.collision_margin_m",
+        "limits.max_accel_mps2",
+        "horizon.n_steps",
+        "horizon.step_s",
+        "optimizer.seed",
+        "optimizer.time_budget_s",
+        "optimizer.torch_threads",
+        "passing.wait_s",
+        "signalling.off_deg",
+    ],
+)
+def test_a_string_is_no_number(place, text):
+    """A string in a number's place is refused by its dotted key (#3597)."""
+    *sections, name = place.split(".")
+    mapping: dict = {name: text}
+    for section in reversed(sections):
+        mapping = {section: mapping}
+    with pytest.raises(ValueError, match=rf"^config\.{place} must be a number, got '{text}'$"):
+        config_from_mapping(mapping)
+
+
+def test_every_number_setting_refuses_a_string():
+    defaults = json.loads(config_to_json(STLDriverConfig()))
+    checked = 0
+    for section, values in defaults.items():
+        for name, value in values.items() if isinstance(values, dict) else [(None, values)]:
+            if isinstance(value, bool) or isinstance(value, str):
+                continue
+            place = section if name is None else f"{section}.{name}"
+            mapping = {section: "nan"} if name is None else {section: {name: "nan"}}
+            with pytest.raises(ValueError, match=rf"^config\.{place} must be a number"):
+                config_from_mapping(mapping)
+            checked += 1
+    assert checked > 28
+
+
+def test_a_dataclass_refuses_a_string_for_a_number():
+    with pytest.raises(ValueError, match=r"^collision_margin_m must be a number, got 'inf'$"):
+        Limits(collision_margin_m="inf")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"^n_steps must be a number, got 'int:40'$"):
+        Horizon(n_steps="int:40")  # type: ignore[arg-type]
+
+
+def test_a_real_infinity_still_travels():
+    """A non-finite float the checks allow is still a number, both ways."""
+    config = config_from_mapping({"limits": {"collision_margin_m": math.inf}})
+    assert config.limits.collision_margin_m == math.inf
+    again = config_from_mapping({"cruise_speed_mps": 6.0}, config)
+    assert again.limits.collision_margin_m == math.inf
+    assert Limits(collision_margin_m=math.inf).collision_margin_m == math.inf
+
+
+def test_a_string_setting_still_takes_a_string():
+    for text in NUMBER_TEXTS:
+        config_from_mapping({"optimizer": {"device": text}})
 
 
 def test_the_optimizer_takes_what_it_supports():
