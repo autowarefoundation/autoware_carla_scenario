@@ -44,32 +44,34 @@ from typing import IO, Any, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
+from t4scene.protobuf.arrays import array_from_proto
 
+from ..constants import FIXED_DELTA_SECONDS
 from ..coordinate.projection import LOCAL_XY
 from ..perception_fault import perception_faults
 from ..trajectory_recorder import TrajectoryRecorder
-from ._proto import t4_scene_pb2 as pb
-from .convert import (
-    _TICK_NS,
-    _array,
-    _route_data,
-    _route_on_every_row,
-    _element_lights,
-    _Log,
-    _load_map,
-    _Map,
-    _MapFrame,
-    _read_map,
-    checked_rear_axle_offset,
-    ego_poses,
-    log_to_scene,
-    map_of,
-)
 
 # The level rig's rotations and the LiDAR sweep in T4's layout are
 # t4_scene._live_geometry's, re-exported here under their old names.
 from ._live_geometry import _t4_points as _t4_points
 from ._live_geometry import _yaw_rotations as _yaw_rotations
+from .convert import (
+    _array,
+    _element_lights,
+    _load_map,
+    _Log,
+    _Map,
+    _MapFrame,
+    _read_map,
+    _route_data,
+    _route_on_every_row,
+    checked_rear_axle_offset,
+    ego_poses,
+    log_to_scene,
+    map_of,
+)
 from .grid import checked_max_distance, step_frames
 from .route import RouteGraph
 
@@ -83,6 +85,14 @@ logger = logging.getLogger(__name__)
 _ROUTE_KEPT_BEHIND = 4
 #: How far the ego may be from a route lanelet's centreline and be on it.
 _ON_ROUTE_M = 3.0
+
+
+def _writable_motion(
+    field: common.NumericArray,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """Copy the SDK's read-only arrays before overlaying live measurements."""
+    values = array_from_proto(field)
+    return np.array(values, copy=True), np.ma.getmaskarray(values).copy()
 
 
 @dataclass(frozen=True)
@@ -167,6 +177,7 @@ class LiveT4Scene:
         history_rows: int,
         *,
         step_s: float = 0.1,
+        tick_s: float = FIXED_DELTA_SECONDS,
         max_distance_m: Optional[float] = 100.0,
         rear_axle_offset_m: Optional[float] = None,
         wheel_base_m: Optional[float] = None,
@@ -177,7 +188,7 @@ class LiveT4Scene:
     ) -> None:
         if history_rows < 1:
             raise ValueError(f"history_rows must be at least 1, not {history_rows}")
-        self._step_frames = step_frames(step_s)
+        self._step_frames = step_frames(step_s, tick_s)
         self.history_rows = history_rows
         self.max_distance_m = checked_max_distance(max_distance_m)
         self.rear_axle_offset_m = (
@@ -188,13 +199,14 @@ class LiveT4Scene:
         self.wheel_base_m = wheel_base_m
         # Every tick is a row the log keeps: the scene's rows are counted back
         # from whichever tick it is asked for on, not from the run's first.
-        self._log = _Log(step_frames=1)
+        self._log = _Log(step_frames=1, tick_ns=round(tick_s * 1e9))
         self._recorder = _LiveRecorder(
             self._log,
             map_source=map_source,
             lanelet2_path=lanelet2_path,
             opendrive_path=opendrive_path,
             projector_type=projector_type,
+            fixed_delta_seconds=tick_s,
         )
         self._extras: dict[int, EgoExtras] = {}
         self._route: list[int] = []
@@ -364,7 +376,7 @@ class LiveT4Scene:
         rows = len(frames)
         if lidar_points is not None:
             scene.lidar.rows.extend(pb.LidarRow() for _ in range(rows - 1))
-            now_ns = (frames[-1] - self._log.first_frame) * _TICK_NS
+            now_ns = (frames[-1] - self._log.first_frame) * self._log.tick_ns
             sweep = pb.Lidar(
                 lidar_pc=_array(_t4_points(lidar_points), "f4"),
                 timestamp_ns=now_ns - int(lidar_age_ns),
@@ -429,38 +441,18 @@ class LiveT4Scene:
         (``driver.observation``'s ``to_local_pose`` keeps only the yaw), so
         the row's ``poses_3d`` rotation would turn in a pitch and a roll they
         never had (#2864).  The rig's acceleration is planar: its vertical
-        stays 0.  The odometry
-        times are the rows' ticks, masked where the ego is unavailable: the
-        contract's masks mark unknown values, and a row without the ego has
-        no odometry (#2352)."""
+        stays 0. The odometry, acceleration and tyre-angle timestamps are the
+        rows' ticks, masked wherever their observation is absent. The SDK can
+        then project acceleration against poses measured on the same clock.
+        """
         ego = scene.ego
         rows = len(frames)
-        rotations = _yaw_rotations(
-            np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
-        )
-        velocities = (
-            np.frombuffer(ego.velocities_3d.data, dtype="<f8").reshape(rows, 3).copy()
-        )
-        velocity_mask = (
-            np.frombuffer(ego.velocities_3d.mask, dtype=bool).reshape(rows, 3).copy()
-            if ego.velocities_3d.HasField("mask")
-            else np.zeros((rows, 3), dtype=bool)
-        )
+        rotations = _yaw_rotations(np.asarray(array_from_proto(ego.poses_3d)))
+        velocities, velocity_mask = _writable_motion(ego.velocities_3d)
         accelerations = np.zeros((rows, 3))
         # The log's angular velocity where it has one; the policy's over it.
         if ego.HasField("angular_velocities_3d"):
-            angular = (
-                np.frombuffer(ego.angular_velocities_3d.data, dtype="<f8")
-                .reshape(rows, 3)
-                .copy()
-            )
-            angular_mask = (
-                np.frombuffer(ego.angular_velocities_3d.mask, dtype=bool)
-                .reshape(rows, 3)
-                .copy()
-                if ego.angular_velocities_3d.HasField("mask")
-                else np.zeros((rows, 3), dtype=bool)
-            )
+            angular, angular_mask = _writable_motion(ego.angular_velocities_3d)
         else:
             angular = np.zeros((rows, 3))
             angular_mask = np.ones((rows, 3), dtype=bool)
@@ -490,16 +482,19 @@ class LiveT4Scene:
         ego.angular_velocities_3d.CopyFrom(_array(angular, "f8", angular_mask))
         ego.tire_steering_angles.CopyFrom(_array(steering, "f8", ~steered))
         available = (
-            np.frombuffer(ego.available.data, dtype=np.bool_).reshape(rows)
+            array_from_proto(ego.available)
             if ego.HasField("available")
             else np.ones(rows, dtype=bool)
         )
-        ego.odometry_timestamps_ns.CopyFrom(
-            _array(
-                [(f - self._log.first_frame) * _TICK_NS for f in frames],
-                "i8",
-                ~available,
-            )
+        timestamps_ns = [
+            (f - self._log.first_frame) * self._log.tick_ns for f in frames
+        ]
+        ego.odometry_timestamps_ns.CopyFrom(_array(timestamps_ns, "i8", ~available))
+        ego.acceleration_timestamps_ns.CopyFrom(
+            _array(timestamps_ns, "i8", ~(told & available))
+        )
+        ego.tire_steering_timestamps_ns.CopyFrom(
+            _array(timestamps_ns, "i8", ~(steered & available))
         )
         if self.wheel_base_m is not None:
             ego.shape.wheel_base = float(self.wheel_base_m)
@@ -511,9 +506,9 @@ def _ego_z(ego: pb.EgoSequence) -> float:
     rows = int(ego.poses_3d.shape[0]) if ego.HasField("poses_3d") else 0
     if not rows:
         return 0.0
-    z = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)[:, 2, 3]
+    z = array_from_proto(ego.poses_3d)[:, 2, 3]
     on = (
-        np.frombuffer(ego.available.data, dtype="?")
+        array_from_proto(ego.available)
         if ego.HasField("available")
         else np.ones(rows, dtype=bool)
     )

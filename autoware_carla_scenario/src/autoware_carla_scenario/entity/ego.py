@@ -6,18 +6,20 @@ from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+    from t4scene import ControlOutput
+    from ..t4_scene.decisions import DriverSample
 
 from ..constants import EGO_ROLE_NAME
 from ..coordinate import Lanelet2Pose
 from ..debug_markers import DebugMarkers
 from ..ego_route import EgoRoute
+from ..traffic.driven import BackendDriven
 from ._spawn import SpawnLocation, spawn_vehicle_actor
 from .vehicle_entity import (
     VehicleEntityConfig,
     _same_vehicle_config,
     _vehicle_config_repr_fields,
 )
-from ..traffic.driven import BackendDriven
 
 
 class EgoConfig(VehicleEntityConfig):
@@ -251,6 +253,13 @@ class EgoVehicle(BackendDriven):
             world: The CARLA world instance.
         """
 
+    def on_brake_release_tick(self, world: "carla.World") -> None:
+        """Observe a transition tick after readiness, before the run begins.
+
+        An ego may keep its observation history or policy clock current here,
+        but must not drive the actor while the runner is releasing its brakes.
+        """
+
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Called on every simulation tick, right after ``world.tick()``.
 
@@ -279,6 +288,14 @@ class EgoVehicle(BackendDriven):
         docs/trajectory_log.md).  Nothing here; an entity that drives along a
         route of its own says which.
         """
+        return None
+
+    def driver_sample(self) -> Optional[DriverSample]:
+        """Latest input and plan when the policy uses live T4Scenes."""
+        return None
+
+    def debug_control_output(self) -> Optional[ControlOutput]:
+        """The last target when the driver updates controls independently of plans."""
         return None
 
     def on_scenario_end(self, world: "carla.World") -> None:

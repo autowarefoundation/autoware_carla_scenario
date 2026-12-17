@@ -32,10 +32,12 @@ from autoware_carla_scenario.wosac import (
     scenario_id_of,
     scenario_pb2,
     shard_name,
-    sim_agents_submission_pb2 as pb,
     trajectory_log_to_rollout,
     write_rollout,
     write_submission,
+)
+from autoware_carla_scenario.wosac import (
+    sim_agents_submission_pb2 as pb,
 )
 from autoware_carla_scenario.wosac.__main__ import main
 
@@ -1690,3 +1692,17 @@ def test_the_public_api_names_the_key_of_a_count_too_large(
         ValueError, match=r"^heading_tolerance_rad must be a finite number >= 0"
     ):
         check_runs([], heading_tolerance_rad=huge)
+
+
+def test_10ms_world_preserves_the_100ms_wosac_grid(tmp_path: Path) -> None:
+    path = _write_log(tmp_path / "Fast-1.trajectory.jsonl")
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["fixed_delta_seconds"] = 0.01
+    for row in rows:
+        if row["type"] == "tick":
+            row["frame"] = FIRST + round(row["t"] * 100)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    rollout = trajectory_log_to_rollout(path)
+    assert rollout.current_frame == FIRST + 100
+    assert rollout.current_t == pytest.approx(1.0)
+    assert rollout.steps == 80

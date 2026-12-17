@@ -82,4 +82,5 @@ def test_a_null_driver_control_uses_the_default_gains() -> None:
         _composed(["ego.entity=carla_driver", "driver.control=null"])
     )
     assert isinstance(entity, CarlaDriverEntity)
-    assert entity._follower._config == ControlConfig()
+    assert entity._follower is not None
+    assert entity._follower.config == ControlConfig()

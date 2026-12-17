@@ -40,6 +40,7 @@ from typing import (
 
 import numpy as np
 import numpy.typing as npt
+from carla_driver_interface.protocol import carla_driver_pb2, common_pb2
 
 from ..coordinate.map_manager import run_carla_map
 from ..kinematics.vector import Vector3
@@ -47,10 +48,8 @@ from ..kinematics.walker_motion import WalkerVelocities, is_walker
 from ..perception_fault import PerceivedCategory, perception_fault, renderer_type_id
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
-from carla_driver_interface.protocol import carla_driver_pb2, common_pb2
-
 from .actor_visibility import ActorFootprint, visible_actors
-from .base import DriverClientConfig
+from .base import DriverClientConfig, PolicyStep
 from .geometry import Pose
 from .observation import to_local_pose, to_local_vector
 from .stop_lines import StopLines, stop_waypoints
@@ -180,6 +179,7 @@ class RendererDataBuilder:
         t4_scene: bytes = b"",
         velocity_limit_mps: Optional[float] = None,
         lateral_offset_m: float = 0.0,
+        decisions: Optional[PolicyStep] = None,
     ) -> bytes:
         """Return the serialized payload for this instant.
 
@@ -192,6 +192,7 @@ class RendererDataBuilder:
                 (``driver.t4_scene``), or empty.
             velocity_limit_mps: The highest speed the scenario lets the ego
                 drive (``velocity_limit_mps``), or ``None`` for none.
+            decisions: Planning and control due on this tick, when scheduled separately.
             lateral_offset_m: How far the scenario asks the ego to drive off
                 its route, positive to the left (``lateral_offset_m``).
 
@@ -212,7 +213,8 @@ class RendererDataBuilder:
             logger.warning("Failed to collect CARLA ground truth", exc_info=True)
             # Anything to send?  Keep in step with the requests added below.
             if (
-                not lidar
+                decisions is None
+                and not lidar
                 and not t4_scene
                 and velocity_limit_mps is None
                 and lateral_offset_m == 0.0
@@ -221,6 +223,9 @@ class RendererDataBuilder:
             data = carla_driver_pb2.CarlaRendererData(
                 snapshot_timestamp_us=timestamp_us
             )
+        if decisions is not None:
+            data.decisions.plan = decisions.plan
+            data.decisions.control = decisions.control
         data.lidar.extend(lidar)
         if t4_scene:
             data.t4_scene = t4_scene

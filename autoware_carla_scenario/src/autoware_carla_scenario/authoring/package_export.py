@@ -40,7 +40,12 @@ from typing import Any, Optional
 
 from ..templating import code_environment
 from ..text_escape import toml_string
-from .framework_pin import Pin, PinResolutionError, resolve_framework_pin
+from .framework_pin import (
+    Pin,
+    PinResolutionError,
+    framework_source_root,
+    resolve_framework_pin,
+)
 from .framework_pin import _installed_version
 from .hydra_config import (
     dump_map_group_config,
@@ -240,6 +245,32 @@ def _render_source_entry(pin: Pin) -> str:
     return ", ".join(parts)
 
 
+def _checkout_pins() -> list[Pin]:
+    """Carry unreleased SDK and driver sources into a standalone scenario lock.
+
+    uv reads sources from the project being locked. A wheel intentionally
+    contains only named requirements so pip can install it from a wheelhouse.
+    """
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib
+
+    project = framework_source_root() / "pyproject.toml"
+    manifest = tomllib.loads(project.read_text(encoding="utf-8"))
+    sources = manifest.get("tool", {}).get("uv", {}).get("sources", {})
+    return [
+        Pin(
+            distribution=name,
+            kind="git",
+            repository=source["git"],
+            commit=source["rev"],
+        )
+        for name, source in sources.items()
+        if name in ("t4scene", "carla-driver-interface") and "rev" in source
+    ]
+
+
 def _template_context(
     document: ScenarioDocument,
     names: dict[str, str],
@@ -249,8 +280,9 @@ def _template_context(
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
     generated_at = utc_timestamp()
-    # The template takes a list; the framework is the only pinned distribution.
     pins = [pin]
+    if pin.kind != "version":
+        pins.extend(_checkout_pins())
     sources = [(p.distribution, _render_source_entry(p)) for p in pins]
 
     context: dict[str, Any] = {

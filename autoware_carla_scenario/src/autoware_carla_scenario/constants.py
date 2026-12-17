@@ -49,7 +49,7 @@ CARLA_BICYCLE_BLUEPRINTS = (
 FIXED_DELTA_SECONDS: float = 0.05
 
 
-def tick_multiple(seconds: float, key: str) -> int:
+def tick_multiple(seconds: float, key: str, tick_s: float = FIXED_DELTA_SECONDS) -> int:
     """The ticks in *seconds*, which must be a positive multiple of the tick.
 
     Every setting the run can only honour on a tick boundary -- the driver
@@ -67,19 +67,22 @@ def tick_multiple(seconds: float, key: str) -> int:
     Raises:
         ValueError: If *seconds* is not a positive multiple of the tick.
     """
+    if not math.isfinite(tick_s) or tick_s <= 0.0:
+        raise ValueError(
+            f"the simulation tick must be positive and finite, got {tick_s}"
+        )
     error = ValueError(
-        f"{key}={seconds} is not a positive multiple of the "
-        f"{FIXED_DELTA_SECONDS} s tick"
+        f"{key}={seconds} is not a positive multiple of the " f"{tick_s} s tick"
     )
     # Before round(): it raises OverflowError for infinity and ValueError
     # without the key for NaN.  The quotient, not *seconds*: a finite value
     # above about 9e306 (the float maximum times the tick) overflows to infinity
     # when divided by the tick.
-    quotient = seconds / FIXED_DELTA_SECONDS
+    quotient = seconds / tick_s
     if not math.isfinite(quotient):
         raise error
     ticks = int(round(quotient))
-    if ticks < 1 or abs(ticks * FIXED_DELTA_SECONDS - seconds) > 1e-9:
+    if ticks < 1 or abs(ticks * tick_s - seconds) > 1e-9:
         raise error
     return ticks
 

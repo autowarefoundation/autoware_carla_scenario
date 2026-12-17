@@ -127,14 +127,11 @@ dependencies = [
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
-    # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
-    # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
-    # releases read the devkit's older contract, which misreads them.
     "carla-driver-interface>=2.7.0,<3",
     "grpcio>=1.60",
-    # The vendored modules are protobuf 4.25 gencode, which every runtime from
-    # 4.25 through 7.x loads. The 4.x runtime itself cannot load on Python 3.14,
-    # so the range has to reach past it; the ceiling is the newest major tested.
+    # Use the official Scene and decision codecs from tier4/T4Scene#61.
+    "t4scene>=1.1.0,<2",
+    # The standalone bridge uses this floor. T4Scene requires >=6.31.1 in ACS.
     "protobuf>=4.25.0,<8",
     # Serialises the trajectory log (trajectory_recorder.py) on every tick: a
     # Rust JSON encoder, several times faster than the stdlib's, writing the
@@ -328,3 +325,9 @@ scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 # Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and
 # pack them by scenario as a submission (docs/wosac.md).
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
+
+[tool.uv.sources]
+# Drop these checkout pins when the corresponding releases are available.
+t4scene = { git = "https://github.com/tier4/T4Scene.git", rev = "d6d3683ebd1a20df833265c9f2bad312a02458c2" }
+# Use the same drive_carla API as the policy while carla_driver_interface#30 is in draft.
+carla-driver-interface = { git = "https://github.com/xtk8532704/carla_driver_interface.git", rev = "b10bc943feccf5f1745b4284b958489ef5c5f47b" }

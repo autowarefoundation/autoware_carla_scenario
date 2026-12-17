@@ -17,13 +17,12 @@ from unittest.mock import MagicMock
 
 import pytest
 import typesafe_carla.carla as carla
-
 from carla_driver_interface.protocol import carla_driver_pb2
+
+from autoware_carla_scenario.driver import renderer
 from autoware_carla_scenario.driver.base import DriverClientConfig
 from autoware_carla_scenario.driver.geometry import Pose
-from autoware_carla_scenario.driver import renderer
 from autoware_carla_scenario.driver.renderer import RendererDataBuilder
-
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -825,3 +824,19 @@ def test_no_pose_is_built_for_an_actor_beyond_the_horizon(
     message = _build(_world(actors=near + far), _ego(), actor_horizon_m=150.0)
     assert [a.track_id for a in message.actors] == ["2", "3"]
     assert len(built) == 2
+
+
+@pytest.mark.skipif(
+    "decisions" not in carla_driver_pb2.CarlaRendererData.DESCRIPTOR.fields_by_name,
+    reason="requires CDI decision scheduling",
+)
+def test_decisions_survive_missing_ground_truth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.driver.base import PolicyStep
+
+    builder = _failing_builder(monkeypatch)
+    step = PolicyStep(plan=False, control=True, query_us=150_000)
+    blob = builder.build(120_000, Pose.identity(), decisions=step)
+    request = carla_driver_pb2.CarlaRendererData.FromString(blob)
+    assert request.decisions.control and not request.decisions.plan

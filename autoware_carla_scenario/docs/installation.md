@@ -304,7 +304,9 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
 - `carla-driver-interface>=2.7.0,<3`, `grpcio>=1.60`,
-  `protobuf>=4.25.0,<8` — the gRPC contract to an external driver policy
+  `protobuf>=6.31.1,<8` — the gRPC contract to an external driver policy
+- [T4Scene SDK](https://github.com/tier4/T4Scene/pull/61) — live observations,
+  policy decisions, replay and Scene exports. This draft installs it from Git.
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set

@@ -139,6 +139,7 @@ driver:
   address: localhost:50051
   policy: null               # e.g. route_follower: served by the run itself
   transport: tcp             # tcp | unix | direct; see "How the run reaches the policy"
+  output_mode: trajectory    # trajectory | control
   timeout_s: 60.0
   policy_timestep_s: 0.1     # a positive multiple of the 0.05 s tick; others are refused
   image_quality: 90          # JPEG quality, a whole number in 1-100
@@ -313,6 +314,70 @@ driver:
 The policy is sent the lens as alpasim's `FthetaCameraParam`, in place of the
 pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `fov`: what the renderer reads to know which of its cameras it is.
+
+### Driving with T4Scene outputs
+
+`driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
+RPC that returns planning and control outputs, turn indicators and the
+termination flag in one reply. Both sides need a version of
+`carla-driver-interface` with this RPC. The published 2.7.0 and 2.8.0 packages
+do not include it. Use the same [CDI build](https://github.com/hakuturu583/carla_driver_interface/pull/30)
+on both sides until a release includes the method. The default trajectory mode uses
+alpasim's legacy trajectory API unless the CARLA protocol is selected.
+
+With `driver.output_mode=trajectory` and the CARLA protocol selected, enable
+`driver.t4_scene=true`. The policy serializes a T4Scene `PlanningOutput` into
+`DriveResult.planning_output`. ACS takes candidate zero and places the future
+poses relative to the observed ego pose at the Scene anchor. The existing
+trajectory follower then tracks them. It accepts plans with or without the
+optional velocity, acceleration and front wheel angle arrays and uses only
+the poses and their timing. In control mode the policy can use those arrays
+when computing its command.
+
+`driver.output_mode=control` selects the CARLA protocol automatically. The
+policy serializes its T4Scene `ControlOutput` into `DriveResult.control_output`;
+it can also include the reference plan for logging. The command contains its
+Scene timestamp, target tyre angle in radians (positive left) and signed
+longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
+the output must match the Scene anchor. Without a Scene, use the request's
+`time_now_us * 1000` in nanoseconds. Stale commands fail the active tick. ACS converts the positive-left target to the server's
+Ackermann convention. UE CARLA takes positive-right steering. The pinned
+mini-carla 0.15.1 takes positive-left steering. ACS holds the target
+between policy steps. CARLA's Ackermann controller applies
+the targets directly.
+
+Both backends track speed internally. UE CARLA takes the absolute steering
+rate and acceleration as limits. Mini-carla 0.15.1 uses the acceleration
+magnitude to cap positive acceleration and applies its own steering dynamics.
+Neither backend tracks signed acceleration or jerk directly. The trajectory
+log retains the original fields in a separate `control` record for every
+new target, including when control and planning use the same period.
+
+The planner can express its intent in `PlanningOutput.turn_indicator`.
+An explicit `CarlaDriveResponse.turn_indicator` command takes priority on
+that tick, including DISABLE. With NO_COMMAND, ACS uses the new plan's
+indication if present. Otherwise the previous lights stay unchanged. ACS
+does not reapply a cached plan's signal on control-only ticks.
+
+For independent rates, set `driver.planning_timestep_s` for the plan and
+`driver.policy_timestep_s` for control. Both run from the first live observation.
+ACS calls the same RPC when either is due and sets
+`CarlaRendererData.decisions.plan` and `.control` to request the corresponding
+outputs. A policy should run only those decisions. It holds the latest validated command and
+plan between their updates. The trajectory log writes one `control` record
+per new target and one `plan` record per published plan. For 100 ms plans
+and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
+be whole multiples of the physics tick. A custom tick is currently supported
+in control mode without cameras, LiDARs, or T4 dataset sensors.
+
+During `driver.warmup_s`, ACS carries the ego while the policy receives its
+observations. Set a warm-up long enough for the policy's required history if it
+cannot return a command from the first row. A controller receiving live T4Scenes
+continues to receive requests while ACS releases the brakes, without applying
+its commands. The single-rate loop asks for a fresh command on the first
+active tick. Independent rates keep their scheduled ticks through warm-up
+and brake release. A missing, stale, or invalid command on an active control
+decision ends the case.
 
 ### How the plan is tracked
 
@@ -879,20 +944,16 @@ deliberately unstructured, and a policy is free to use its own encoding.
 
 ## Turn indicators
 
-A policy commands the ego's turn indicators as well as its plan
-(`DriveResult.turn_indicator` on the policy side, carla-driver-interface 2.1+). The
-egodriver contract carries only the plan, so the command does not ride in the response:
-after each `drive` the client asks for it with `carla_driver.v0.CarlaVehicleService`'s
-`get_vehicle_command`, which the policy's server serves on the same port. A server that
-predates it answers UNIMPLEMENTED, and the policy is then taken to command nothing.
+A policy sets `DriveResult.turn_indicator`. The CARLA protocol returns the
+indicator in `drive_carla` alongside any plan and control target. Legacy
+egodriver clients fetch it with `get_vehicle_command` after each `drive`.
+Servers without that endpoint leave the indicators unchanged.
 
-The entity lights the ego's `LeftBlinker` / `RightBlinker` with the command, leaving its
-other lights as they are, and holds them until the policy asks for others: `DISABLE`
-turns both off, and `NO_COMMAND` -- the default, and what a policy that never sets it
-sends -- changes nothing. The numbers are Autoware's `TurnIndicatorsCommand` ones, so a
-planner that classifies Autoware's recorded signal (DISABLE / LEFT / RIGHT) passes its
-class plus one. `CarlaDriverEntity.turn_indicator` is what is lit now; a value the
-runtime does not know is logged and ignored.
+The entity preserves all other lights. `NO_COMMAND` keeps the current
+indicators, `DISABLE` turns both off, and `ENABLE_LEFT` or `ENABLE_RIGHT`
+selects one side. These values match Autoware's `TurnIndicatorsCommand`.
+T4Scene's `HAZARD` (4) lights both sides. The entity logs and ignores
+unknown values.
 
 Because the indicators are the CARLA vehicle's own lights, a scenario checks them with
 `TurnIndicatorCondition` -- the policy signals left before it turns, say -- and sets
@@ -1081,8 +1142,9 @@ the Python modules and checks them, and the framework imports them from
 `carla_driver_interface.protocol`. Its own documentation gives their provenance.
 
 `autoware_carla_scenario/scripts/compile_protos.py` compiles only the contracts this
-repository owns or vendors itself -- `AutowareBridge`, tier4/T4Scene's T4Scene contract and
-`PedestrianMotion` -- and `test_proto_generated.py` fails if their committed modules
+repository owns or vendors, including `AutowareBridge`, `PedestrianMotion` and WOSAC.
+The T4Scene SDK supplies the [Scene and decision codecs](t4_scene.md#the-contract).
+For the locally generated protocols, `test_proto_generated.py` fails if the modules
 drift from the `.proto` files (`compile_protos.py --check` runs the same check). See
 `autoware_carla_scenario/proto/README.md`.
 
