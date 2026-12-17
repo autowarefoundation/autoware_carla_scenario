@@ -69,10 +69,9 @@ jobs:
     # agree (web_editor/pyodide/compare.py says where they may differ).
     name: preview (Pyodide vs native)
     runs-on: ubuntu-24.04
-    # TEMPORARY (#3570): PyPI has no Pyodide wheel of the
-    # autoware-carla-scenario-rerun the framework asks for (0.3; they start
-    # at 0.4.0), nor of the typesafe-carla it pins (0.15.1; they start at
-    # 1.1.0). Make the job required once the framework moves to both.
+    # TEMPORARY (#3570): PyPI has no Pyodide wheel of the typesafe-carla
+    # the framework pins (0.15.1; they start at 1.1.0). Make the job
+    # required once the framework moves to it.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

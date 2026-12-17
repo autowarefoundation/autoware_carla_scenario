@@ -133,7 +133,7 @@ jobs:
 
       # The Scenario Editor's preview runs the framework in Pyodide from
       # this bundle. TEMPORARY: until PyPI has a Pyodide wheel of every
-      # version the framework asks for (#3570; the rerun converter's 0.3 has
+      # version the framework asks for (#3570; typesafe-carla 0.15.1 has
       # none), a failure here publishes the editor without a preview rather
       # than no docs.
       - name: Build the Scenario Editor's preview bundle

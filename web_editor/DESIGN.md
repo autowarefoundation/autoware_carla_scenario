@@ -107,9 +107,7 @@ OUT/
 Sources, first match wins: the local wheels (`--wheels`: the framework's
 `uv build` wheel, `stl_driver`'s Pyodide wheel from
 `stl_driver/pyodide/build.sh`, and any Pyodide wheel PyPI lacks for the
-version the framework asks for: today `autoware-carla-scenario-rerun` 0.3,
-whose Pyodide wheels start at 0.4.0, while the `rerun` extra asks for
-`>=0.3,<0.4`); Pyodide's own packages (numpy, scipy, pydantic, lxml, shapely, ...);
+version the framework asks for); Pyodide's own packages (numpy, scipy, pydantic, lxml, shapely, ...);
 PyPI, pinned by `pyodide/pins.json` (`--update` resolves again). A
 pure-Python project published only as an sdist is built with `uv build`.
 `--require SPEC` holds a package to a version (CI holds the native run's).
