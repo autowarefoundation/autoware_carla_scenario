@@ -2947,6 +2947,9 @@ def _batch_queue(
     (``queue.add(..., traffic=traffic_parameters(cfg))``); what a backend is
     built with -- ``traffic.backend``, ``traffic.options``,
     ``traffic_manager.port`` -- the cases share (:func:`check_batch_traffic`).
+    So do its server (``server.host`` and ``.port`` among its settings), its
+    backends and its ODD (:func:`check_batch_shared`): each case's ``odd_case`` is its
+    own.
 
     *map_paths* is what :func:`resolve_map_paths` gave for the batch's map;
     *extra_server_args* are added to the server's own (a SLURM task's ports);
@@ -3332,6 +3335,232 @@ def check_batch_traffic(
             )
 
 
+def _flat_settings(prefix: str, value: Any) -> dict[str, Any]:
+    """*value* (a config block, as plain containers) by dotted key under
+    *prefix*: a mapping's entries each under its own key, anything else (a
+    list among them) as one value.  An empty mapping is one value, ``{}``."""
+    if isinstance(value, Mapping) and value:
+        flat: dict[str, Any] = {}
+        for key, item in value.items():
+            flat.update(_flat_settings(f"{prefix}.{key}", item))
+        return flat
+    return {prefix: value}
+
+
+def _setting_text(value: Any) -> str:
+    """*value* as compared between a batch's cases: ``2`` and ``2.0`` alike
+    (the same number, as a run reads it), ``true`` and ``1`` not."""
+
+    def plain(item: Any) -> Any:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            if isinstance(item, Mapping):
+                return {str(k): plain(v) for k, v in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [plain(v) for v in item]
+            return item
+        return float(item)
+
+    return json.dumps(plain(value), sort_keys=True, default=str)
+
+
+def _refuse_differing_settings(
+    per_case: list[dict[str, Any]],
+    labels: list[str] | None,
+    what: str,
+) -> None:
+    """Refuse the first key of *per_case* (each case's settings, by dotted
+    key; an absent one null) whose value differs between the cases.
+
+    Raises:
+        RunConfigError: ``batch scenarios must share <what>, but <key>
+            differs: <value> in <cases>; ...``.
+    """
+    names = labels if labels is not None else []
+    keys: list[str] = []
+    for settings in per_case:
+        keys.extend(key for key in settings if key not in keys)
+    for key in keys:
+        cases: dict[str, tuple[Any, list[str]]] = {}
+        for i, settings in enumerate(per_case):
+            label = names[i] if i < len(names) else f"case {i + 1}"
+            value = settings.get(key)
+            cases.setdefault(_setting_text(value), (value, []))[1].append(label)
+        if len(cases) > 1:
+            found = "; ".join(
+                f"{value!r} in {', '.join(labels_)}"
+                for value, labels_ in cases.values()
+            )
+            raise RunConfigError(
+                f"batch scenarios must share {what}, but {key} differs: "
+                f"{found}.  The batch runs every case with its first case's; "
+                "set it on the command line rather than in a scenario's config, "
+                "or run the cases as separate batches"
+            )
+
+
+def _batch_server_settings(cfg: DictConfig) -> dict[str, Any]:
+    """What a batch's one CARLA server is started and run with, of *cfg*, by
+    ``server.<key>``, ``server.host`` and ``server.port`` among them: the
+    queue dials the first case's server, and a SLURM or Flyte task points
+    every case of it at the task's own port alike
+    (:func:`~autoware_carla_scenario.slurm.worker.worker_overrides`).  An
+    absent or empty ``server`` sets nothing."""
+    server = cfg.get("server")
+    if not server:
+        return {}
+    return _flat_settings("server", _to_dict(server))
+
+
+def check_batch_server(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would need different CARLA servers.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- starts, paces,
+    resets and cools down its server as its first case's ``server`` says
+    (:func:`_batch_queue`): ``server.backend``, ``.cooldown_seconds``,
+    ``.cooldown_max_retries``, ``.world_reset``, ``.reload_every``,
+    ``.max_tick_rate_hz``, ``.fog_density_scale``, ``.quality_level``,
+    ``.ray_tracing``, ``.mini_carla_maps_dir``, ``.packs_dir``, ...  and it
+    dials its first case's ``server.host`` and ``server.port``.  A case
+    setting another would silently run with the first case's (#3572): a
+    case's driver LiDARs would model its own fog scale while the server
+    renders the first case's.  A SLURM or Flyte task moves every case of it
+    to its own port alike, so they are compared there too, after that
+    rewrite.  The settings are compared as
+    configured, ``2`` and ``2.0`` alike: nothing is started.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    _refuse_differing_settings(
+        [_batch_server_settings(cfg) for cfg in configs], labels, "one CARLA server"
+    )
+
+
+def check_batch_backends(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would start their backends differently.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- starts every
+    backend its scenarios need (ARDY, ...) from its first case's
+    ``backends.<name>`` (:func:`build_backend_pool`, :func:`_batch_queue`),
+    so a case setting another image, timeout or any other ``backends`` key
+    would silently run on the first case's (#3575).  The settings are
+    compared as configured: nothing is started.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    per_case = []
+    for cfg in configs:
+        backends = cfg.get("backends")
+        per_case.append(
+            _flat_settings("backends", _to_dict(backends)) if backends else {}
+        )
+    _refuse_differing_settings(per_case, labels, "the same backends settings")
+
+
+def _resolved_odd(spec: str | None) -> Any:
+    """The ODD *spec* names, resolved as the queue resolves it
+    (:func:`~autoware_carla_scenario.odd.registry.resolve_odd`).
+
+    Raises:
+        ValueError: headed ``odd:`` (:func:`_check_odd_spec`).
+    """
+    from autoware_carla_scenario.odd.registry import resolve_odd  # noqa: PLC0415
+
+    try:
+        return resolve_odd(spec)
+    except (ImportError, ValueError) as exc:
+        raise ValueError(f"odd: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
+        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
+        # is refused as a YAML file is, its exception named (#2791).
+        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
+
+
+def check_batch_odd(configs: list[DictConfig], labels: list[str] | None = None) -> None:
+    """Refuse a batch whose cases are measured against different ODDs.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- resolves one
+    ODD, its first case's ``odd`` (:func:`_batch_queue`), and judges every
+    case's ticks, in- and out-of-ODD verdicts and coverage against it: a case
+    naming another would silently be measured against the first case's, and
+    its drawn ``odd_case`` recorded into that ODD's coverage (#3573).  Cases
+    naming their ODD alike are accepted without resolving it; ones naming it
+    differently (``odd=default`` and ``odd=null``, a name and the YAML file
+    it is read from) are resolved, each distinct name once, and accepted when
+    they define the same ODD (as a coverage file records it).  Each case's
+    ``odd_case`` and ``sweep.odd_sample.odd``, the ODD its case is drawn
+    from, are its own.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the ODDs and the cases naming each, or an ODD
+            that cannot be resolved (headed by its first case's name).
+    """
+    names = labels if labels is not None else []
+    specs: dict[str | None, list[str]] = {}
+    for i, cfg in enumerate(configs):
+        label = names[i] if i < len(names) else f"case {i + 1}"
+        specs.setdefault(_odd_spec(cfg), []).append(label)
+    if len(specs) < 2:
+        return
+    # By definition: the specs naming one ODD alike go together.
+    odds: dict[str, list[tuple[str | None, list[str]]]] = {}
+    for spec, labels_ in specs.items():
+        try:
+            odd = _resolved_odd(spec)
+        except ValueError as exc:
+            raise RunConfigError(f"{labels_[0]}: {exc}") from exc
+        text = json.dumps(odd.describe(), sort_keys=True, default=str)
+        odds.setdefault(text, []).append((spec, labels_))
+    if len(odds) < 2:
+        return
+    found = "; ".join(
+        f"{'default' if spec is None else spec!r} in {', '.join(labels_)}"
+        for group in odds.values()
+        for spec, labels_ in group
+    )
+    raise RunConfigError(
+        f"batch scenarios must be measured against one ODD, but odd differs: "
+        f"{found}.  The batch measures every case against its first case's; "
+        "set it on the command line rather than in a scenario's config, or run "
+        "the cases as separate batches"
+    )
+
+
+def check_batch_shared(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases differ in what its one queue is built with
+    from its first case, besides its map and traffic backend: its CARLA
+    server (:func:`check_batch_server`), its backends
+    (:func:`check_batch_backends`) and its ODD (:func:`check_batch_odd`).
+
+    Raises:
+        RunConfigError: naming the first setting that differs.
+    """
+    check_batch_server(configs, labels)
+    check_batch_backends(configs, labels)
+    check_batch_odd(configs, labels)
+
+
 def check_scenario_maps(
     configs: list[DictConfig],
     labels: list[str] | None = None,
@@ -3426,16 +3655,7 @@ def _check_odd_spec(spec: str | None) -> None:
     Raises:
         ValueError: headed ``odd:``.
     """
-    from autoware_carla_scenario.odd.registry import resolve_odd  # noqa: PLC0415
-
-    try:
-        resolve_odd(spec)
-    except (ImportError, ValueError) as exc:
-        raise ValueError(f"odd: {exc}") from None
-    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
-        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
-        # is refused as a YAML file is, its exception named (#2791).
-        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
+    _resolved_odd(spec)
 
 
 def check_batch_configs(
@@ -3459,6 +3679,10 @@ def check_batch_configs(
     ``traffic.backend``, ``traffic.options`` and ``traffic_manager.port``,
     once each case's own were accepted; each case's ``traffic.vehicles``,
     ``.pedestrians`` and ``.bicycles`` are its own (#3568).
+    And that they share what else the queue builds from the first case
+    (:func:`check_batch_shared`): its ``server`` settings, ``server.host``
+    and ``server.port`` among them (#3572), its ``backends`` (#3575) and its
+    ``odd`` (#3573).
 
     The ``rerun``, ``t4``, ``driver`` and ``t4scene`` settings, as the batch
     reads them (:func:`_check_batch_writer_settings`); each case's timeout,
@@ -3581,6 +3805,9 @@ def check_batch_configs(
             raise RunConfigError(f"{prefix}{exc}") from exc
     # That they share one traffic backend, once each case's settings passed.
     check_batch_traffic(configs, labels)
+    # And one server, its backends and one ODD, which the queue builds from
+    # the first case too (#3572, #3573, #3575).
+    check_batch_shared(configs, labels)
     try:
         # That the cases name one file: a process loads one (#2612).
         canvas_config(*configs)
