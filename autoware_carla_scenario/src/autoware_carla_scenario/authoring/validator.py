@@ -11,6 +11,7 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 import keyword
 import math
 import re
@@ -2784,8 +2785,8 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     A document with parameters, a sweep or expressions (``${...}``,
     :mod:`.parameters`) is checked as written -- its parameters, its sweep,
     each expression -- and then as the concrete scenario it is at the
-    parameters' defaults and at each point of its grid
-    (:func:`_validate_parameterised`).
+    parameters' defaults, at each point of its grid and at the draw points
+    of each drawn parameter (:func:`_validate_parameterised`).
     """
     if (
         document.parameters
@@ -3002,6 +3003,54 @@ class _GridPoint:
 
     label: str
     values: dict[str, float]
+    #: Whether this is a draw point of a ``uniform`` or ``normal``
+    #: (:func:`_draw_points`) rather than a combination of the grid.
+    drawn: bool = False
+
+
+def _draw_points(
+    distribution: Any, parameter: Any, keeps: Callable[[float], bool]
+) -> list[float]:
+    """The values the validator checks a drawn parameter at (#3549): the
+    ends of the range its ``uniform`` or ``normal`` draws from -- a normal's
+    bound, or on a side it leaves unbounded the parameter's ``min``/``max``,
+    or else three standard deviations past the mean or the other bound --
+    and a point between them that is no whole number (the midpoint where it
+    is not), so an expression that needs a whole number (a model choice's
+    ``by``) is caught unrounded.  Only values *keeps* keeps (the relations
+    hold at) are returned, an interior point tried in turn until one is
+    kept; values outside the parameter's range, already an error at the
+    constraint, are left out."""
+    low, high = distribution.low, distribution.high
+    mean = getattr(distribution, "mean", None)
+    if mean is not None:
+        spread = 3.0 * distribution.std
+        if not math.isfinite(low):
+            low = (
+                parameter.min if parameter.min is not None else min(high, mean) - spread
+            )
+        if not math.isfinite(high):
+            high = (
+                parameter.max if parameter.max is not None else max(low, mean) + spread
+            )
+
+    def kept(value: float) -> bool:
+        return math.isfinite(value) and _in_range(parameter, value) and keeps(value)
+
+    values = [v for v in dict.fromkeys((low, high)) if kept(v)]
+    if low < high and math.isfinite(high - low):
+        inside = [
+            low + (high - low) * f
+            for f in (0.5, 0.25, 0.75, 0.381966, 0.618034, 0.1, 0.9)
+        ]
+        inside = [v for v in inside if kept(v)]
+        whole = [v for v in inside if v == math.floor(v)]
+        interior = next((v for v in inside if v not in whole), None)
+        if interior is None and inside:
+            interior = inside[0]
+        if interior is not None:
+            values.insert(min(1, len(values)), interior)
+    return values
 
 
 def _check_document_sweep(
@@ -3009,7 +3058,8 @@ def _check_document_sweep(
 ) -> tuple[list[_GridPoint], set[str]]:
     """Check the document's sweep, and return the grid points it lays out
     (every enumerated combination the relations keep, its derived values
-    worked out, the defaults standing in for the rest) with the parameters
+    worked out, the defaults standing in for the rest) and the draw points
+    of each drawn parameter (:func:`_draw_points`), with the parameters
     the sweep reads: those a derived key reads, and the unswept ones a
     relation or a tag reads (#3157).  A relation or a tag reads an unswept
     parameter at its default, so that parameter decides which cases expand
@@ -3216,6 +3266,27 @@ def _check_document_sweep(
             "The relations hold for none of the grid's combinations: the sweep "
             "expands to no case.",
         )
+    # A drawn parameter takes no grid value: each case draws it.  It is
+    # checked at its draw points, the others at their defaults, where the
+    # relations hold there (the sweeper draws only values they keep).
+    for name, distribution in distributions.items():
+        if name not in drawn:
+            continue
+        parameter = document.parameter(name)
+        assert parameter is not None  # noqa: S101 -- declared, checked above
+
+        def keeps(value: float, name: str = name) -> bool:
+            point = {**defaults, name: value}
+            return all(relation.holds(point) for relation in relations)
+
+        for value in _draw_points(distribution, parameter, keeps):
+            points.append(
+                _GridPoint(
+                    f"At {name}={value:g} (drawn)",
+                    {**defaults, name: value},
+                    drawn=True,
+                )
+            )
     return points, sweep_reads
 
 
@@ -3226,7 +3297,7 @@ def _check_expressions(
     sweep_reads: set[str],
 ) -> set[str]:
     """Check every expression: its syntax, its names, and its value at the
-    defaults and at each grid point.  Returns the paths an expression error
+    defaults and at each grid and draw point.  Returns the paths an expression error
     was reported at, whose follow-on problems the concrete checks then leave
     unsaid."""
     declared = {p.name for p in document.parameters}
@@ -3389,8 +3460,9 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     Its parameters, its sweep and its expressions are checked as written;
     then the concrete scenario it is at the parameters' defaults is checked
     as any document is (:func:`_validate_concrete`), and so is the one each
-    point of its grid makes (the first :data:`_CONCRETE_POINTS`), an error
-    that one has and the defaults' has not said with the point's values.
+    point of its grid makes (the first :data:`_CONCRETE_POINTS`) and each
+    draw point (:func:`_draw_points`), an error that one has and the
+    defaults' has not said with the point's values.
     An issue at a path an expression error was reported at is left out: it
     is that error's consequence.
     """
@@ -3411,14 +3483,33 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     out.issues.extend(issue for issue in base if not follows(issue))
     seen = {(issue.path, issue.message) for issue in base}
     if not bad:
-        for point in points[:_CONCRETE_POINTS]:
-            concrete = _resolved(out, document, point.values, point.label)
+        # Every draw point is checked, beside the first grid points; a draw
+        # point adds no error at a path one is already reported at, as its
+        # value differs at each (#3549).
+        checked = [p for p in points if not p.drawn][:_CONCRETE_POINTS]
+        checked += [p for p in points if p.drawn]
+        # Only errors: a warning at a path hides no error there.
+        errored = {i.path for i in out.issues if i.severity == "error"}
+        for point in checked:
+            if point.drawn:
+                sink = _Collector()
+                concrete = _resolved(sink, document, point.values, point.label)
+                for issue in sink.issues:
+                    if issue.path not in errored:
+                        errored.add(issue.path)
+                        out.issues.append(issue)
+            else:
+                concrete = _resolved(out, document, point.values, point.label)
+                errored.update(i.path for i in out.issues if i.severity == "error")
             if concrete is None:
                 continue
             for issue in _validate_concrete(concrete).errors:
                 if (issue.path, issue.message) in seen:
                     continue
+                if point.drawn and issue.path in errored:
+                    continue
                 seen.add((issue.path, issue.message))
+                errored.add(issue.path)
                 out.error(
                     issue.path, f"{point.label}: {issue.message}", issue.object_id
                 )
