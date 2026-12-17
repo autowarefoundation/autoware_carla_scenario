@@ -17,7 +17,7 @@ from autoware_carla_scenario.authoring.models import (
     ScenarioDocument,
     SpawnSpec,
 )
-from autoware_carla_scenario.authoring.starter import new_document
+from ._searched_starter import searched_cut_in
 from autoware_carla_scenario.authoring.validator import validate_document
 
 
@@ -41,14 +41,14 @@ def _messages(document: ScenarioDocument) -> list[str]:
 class TestValidation:
     def test_a_lanelet_derived_from_the_search_is_valid(self) -> None:
         document = _with_ego_goal(
-            new_document(),
+            searched_cut_in(),
             GoalSpec(lanelet_id=141, **_derived("route_through", depth=1)),
         )
         assert _messages(document) == []
 
     def test_nothing_searched_leaves_nothing_to_derive_from(self) -> None:
         document = _with_ego_goal(
-            new_document(), GoalSpec(lanelet_id=141, **_derived("matched"))
+            searched_cut_in(), GoalSpec(lanelet_id=141, **_derived("matched"))
         )
         npc = document.entity("npc1")
         assert npc is not None
@@ -57,7 +57,7 @@ class TestValidation:
 
     def test_an_offset_is_not_a_lanelet(self) -> None:
         document = _with_ego_goal(
-            new_document(),
+            searched_cut_in(),
             GoalSpec(lanelet_id=141, **_derived("stop_line_offset", offset=10.0)),
         )
         assert any("not a lanelet" in m for m in _messages(document))
@@ -77,7 +77,7 @@ class TestValidation:
 class TestHydraConfig:
     def test_every_derived_lanelet_is_a_binding_on_its_own_key(self) -> None:
         document = _with_ego_goal(
-            new_document(), GoalSpec(lanelet_id=141, **_derived("matched"))
+            searched_cut_in(), GoalSpec(lanelet_id=141, **_derived("matched"))
         )
         ego = document.ego
         assert ego is not None
@@ -87,7 +87,7 @@ class TestHydraConfig:
         assert bindings["ego.spawn_lanelet_id"] == {"type": "adjacent", "side": "right"}
 
     def test_a_derived_parameter_has_its_key_declared(self) -> None:
-        document = new_document()
+        document = searched_cut_in()
         node = document.assertions.pass_conditions[0].children[0]
         node.searches["lanelet_id"] = LaneletChoice(**_derived("matched"))
         config = build_scenario_config(document)
@@ -236,7 +236,7 @@ class TestLaneOf:
 def test_a_derived_goal_needs_no_pinned_default_to_export() -> None:
     """Like every other derived slot: a missing default is a warning, not an error."""
     document = _with_ego_goal(
-        new_document(), GoalSpec(lanelet_id=0, **_derived("matched"))
+        searched_cut_in(), GoalSpec(lanelet_id=0, **_derived("matched"))
     )
     assert _messages(document) == []
 

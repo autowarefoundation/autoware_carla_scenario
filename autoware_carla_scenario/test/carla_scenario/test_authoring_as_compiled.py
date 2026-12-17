@@ -25,6 +25,8 @@ from autoware_carla_scenario.authoring.models import (
     ScenarioDocument,
 )
 from autoware_carla_scenario.authoring.starter import new_document
+
+from ._searched_starter import searched_cut_in
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.sweeper.bindings import parse_binding
 from autoware_carla_scenario.sweeper.constraints import parse_constraint
@@ -35,7 +37,7 @@ from autoware_carla_scenario.sweeper.constraints import parse_constraint
 
 
 def _with_stray_keys() -> ScenarioDocument:
-    document = new_document()
+    document = searched_cut_in()
     npc = document.entity("npc1")
     assert npc is not None
     root = npc.spawn.constraints[0]

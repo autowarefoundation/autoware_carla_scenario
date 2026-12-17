@@ -68,6 +68,7 @@ from autoware_carla_scenario.authoring.wheelhouse import (
 )
 
 from ._exported_config import resolved_config
+from ._searched_starter import searched_cut_in
 
 
 #: Options that keep an export offline: no lock, so no sync, no tests and no
@@ -133,7 +134,7 @@ class TestHydraConfig:
         }
 
     def test_sweep_section_matches_the_sweepers_yaml_shape(self) -> None:
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         constraints = config["sweep"]["constraints"]
         assert list(constraints) == ["scenario.spawn_overrides.npc1.lanelet_id"]
         assert (
@@ -150,7 +151,7 @@ class TestHydraConfig:
         """The whole point of reusing the sweeper's syntax."""
         from autoware_carla_scenario.sweeper.constraints import parse_constraint
 
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         for target in config["sweep"]["constraints"].values():
             for entry in target:
                 assert parse_constraint(entry) is not None
@@ -241,13 +242,13 @@ class TestHydraConfig:
 
     def test_an_empty_exclusion_list_keeps_the_reference(self) -> None:
         """Left empty, the list is the group's: Hydra resolves the reference."""
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         assert _in_set_values(config["sweep"]) == ["${map.no_3d_model_lanelet_ids}"]
 
     def test_a_listed_exclusion_list_replaces_the_reference(self) -> None:
         """On a built-in group the ``map`` keys lose to the group, so a list the
         author typed is written into the constraints that name it (#1523)."""
-        document = new_document()
+        document = searched_cut_in()
         document.map.no_3d_model_lanelet_ids = [1, 2]
         config = build_scenario_config(document)
         assert _in_set_values(config["sweep"]) == [[1, 2]]
@@ -1290,11 +1291,11 @@ class TestExcludedLaneletIds:
     def test_an_empty_list_inherits_the_groups(self, tmp_path: Path) -> None:
         group = _group_exclusions("nishishinjuku")
         assert len(group) > 2
-        package = export_package(new_document(), tmp_path, **OFFLINE).root
+        package = export_package(searched_cut_in(), tmp_path, **OFFLINE).root
         assert self._effective(package) == [group]
 
     def test_a_listed_one_replaces_the_groups(self, tmp_path: Path) -> None:
-        document = new_document()
+        document = searched_cut_in()
         document.map.no_3d_model_lanelet_ids = [1, 2]
         package = export_package(document, tmp_path, **OFFLINE).root
         assert self._effective(package) == [[1, 2]]
@@ -1872,12 +1873,13 @@ class TestDisabledActions:
         document = _document_with_disabled_actions()
         compiled = compile_document(document)
         assert compiled.disabled_actions == ("a_off", "a_npc2")
-        assert len(compiled.actions) == 1
+        # The starter's three: the cut-in and the two speed holds.
+        assert len(compiled.actions) == 3
 
         package = export_package(document, tmp_path, **OFFLINE).root
         test = (package / "tests" / "test_package.py").read_text()
         assert (
-            "assert len(compiled.actions) + len(compiled.disabled_actions) == 3" in test
+            "assert len(compiled.actions) + len(compiled.disabled_actions) == 5" in test
         )
 
     def test_the_exported_packages_own_tests_pass(self, tmp_path: Path) -> None:
