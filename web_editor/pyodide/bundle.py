@@ -15,10 +15,11 @@ script writes everything that worker loads into one directory, served as
   match wins:
 
   1. the local wheels (``--wheels DIR``, repeatable): the framework's own
-     wheel, ``stl_driver``'s Pyodide wheel, and the Pyodide wheels of
-     ``typesafe_carla``, ``openodd_py`` and ``autoware_carla_scenario_rerun``
-     while they are not on PyPI (local builds or CI artifacts;
-     ``simple_lanelet2``'s, 1.5.0 on, comes from PyPI);
+     wheel, ``stl_driver``'s Pyodide wheel, and any Pyodide wheel PyPI
+     does not have for the version the framework asks for (today
+     ``autoware_carla_scenario_rerun`` 0.3: its Pyodide wheels start at
+     0.4.0); ``typesafe_carla`` (1.1.0 on), ``openodd_py`` (0.49.0 on) and
+     ``simple_lanelet2`` (1.5.0 on) come from PyPI;
   2. Pyodide's own packages (numpy, pydantic, lxml, scipy, ...), from the
      same release, checked against its ``pyodide-lock.json``;
   3. PyPI: a pure-Python wheel, a wheel built for this Pyodide ABI, or --
@@ -611,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="SPEC",
         help="hold a package of the closure to SPEC (repeatable), e.g. "
-        "typesafe-carla==1.0.0 to match a native run's",
+        "typesafe-carla==1.1.0 to match a native run's",
     )
     parser.add_argument(
         "--update",

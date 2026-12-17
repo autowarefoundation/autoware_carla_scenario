@@ -44,6 +44,11 @@
   "sha256": "ce40974d38e3b7a0db05c492673842135acbfcf390a489f18dc0909c505da4ae",
   "version": "1.5.0"
  },
+ "typesafe-carla": {
+  "file": "typesafe_carla-1.1.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "c6198fff3060cfed02fc0436b3c600a2d819674bbad5268e6e082e4181dbb6ca",
+  "version": "1.1.0"
+ },
  "z3-solver": {
   "file": "z3_solver-5.3.3.0-py3-none-pyemscripten_2026_0_wasm32.whl",
   "sha256": "9381d9516345f53b21a8f4df243c5d608e9625aac658c3fb3975457bad260f60",

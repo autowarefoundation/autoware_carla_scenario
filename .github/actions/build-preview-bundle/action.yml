@@ -13,15 +13,14 @@ inputs:
     default: web_editor/pyodide/out
   wheels:
     description: >
-      A directory of more Pyodide wheels, for the packages whose Pyodide
-      wheels are not on PyPI (typesafe-carla, openodd-py,
-      autoware-carla-scenario-rerun until they are). Optional.
+      A directory of more Pyodide wheels, for a package whose Pyodide wheel
+      PyPI does not have in the version the framework asks for. Optional.
     required: false
     default: ""
   require:
     description: >
       Space-separated requirements the bundle's packages must meet (bundle.py
-      --require), e.g. "typesafe-carla==1.0.0" to match a native run's.
+      --require), e.g. "typesafe-carla==1.1.0" to match a native run's.
     required: false
     default: ""
 
