@@ -37,6 +37,19 @@ module-name = "stl_driver._core"
 manifest-path = "python/Cargo.toml"
 features = ["pyo3/extension-module"]
 
+[tool.uv]
+# Rebuild the compiled core on `uv sync` / `uv run` when its Rust changes:
+# by default uv only watches pyproject.toml.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "Cargo.lock" },
+  { file = "core/Cargo.toml" },
+  { file = "core/src/**/*.rs" },
+  { file = "python/Cargo.toml" },
+  { file = "python/src/**/*.rs" },
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # So test modules can import the scenario builders from `tests.conftest`.
