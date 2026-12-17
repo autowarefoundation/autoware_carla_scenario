@@ -12,10 +12,12 @@ specification nobody can read is not much better than no specification.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import sys
 from collections.abc import Sequence
+from typing import Any
 
 from stl_driver import __version__
 
@@ -84,6 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="speed to aim for when nothing else binds, m/s (above zero)",
     )
     serve.add_argument(
+        "--settings",
+        default=None,
+        help=(
+            "a JSON file of the policy's keyword arguments, as autoware_carla_scenario's "
+            'driver.policy_settings: {"config": {"limits": {"max_accel_mps2": 1.0}}}'
+        ),
+    )
+    serve.add_argument(
         "--map-dir",
         default=None,
         help=(
@@ -112,12 +122,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _settings(path: str | None) -> dict[str, Any]:
+    """The keyword arguments the JSON file at *path* holds; none for ``None``."""
+    if path is None:
+        return {}
+    with open(path, encoding="utf-8") as stream:
+        settings = json.load(stream)
+    if not isinstance(settings, dict):
+        raise SystemExit(
+            f"--settings {path} must hold a JSON object, got {type(settings).__name__}"
+        )
+    return settings
+
+
 def _serve(args: argparse.Namespace) -> int:
     from carla_driver_interface.server import run_server
 
     from stl_driver.policy import EgoPolicy
 
-    policy = EgoPolicy(cruise_speed_mps=args.cruise_speed)
+    settings = _settings(args.settings)
+    if args.cruise_speed is not None:
+        settings["cruise_speed_mps"] = args.cruise_speed
+    policy = EgoPolicy(**settings)
     if args.map_dir is not None:
         policy.map_dir = args.map_dir
     logging.info("compiling the search before serving")

@@ -193,7 +193,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 |-----|--------|---------|
 | `turn` | `any` / `left` / `right` / `straight` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). |
 | `traffic_light` | `any` / `yes` / `no` | A traffic-light regulatory element on one of its lanelets or on the lanelet entering it. |
-| `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. |
+| `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. `yes` and `no` both require a signalised junction; only `any` matches an unsignalised one; with `traffic_light: "no"` they match nothing. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
 | `form` | `any` / `crossroad` / `t_junction` / `y_junction` | The junction's shape by its **arms**, the ego's own and those only leaving it included (see *Junction forms* below). |
@@ -270,6 +270,11 @@ route:
 | `ds` | float | `0.0` | Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default `ego_spawn_s` of 0, a stop left at the defaults (`anchor: null`, `ds: 0`) is at the spawn and is refused. |
 | `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
 | `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
+
+The validator checks each stop's anchor as it does a route vertex's: the
+segment or junction index it names must exist in the pattern, and a `cross:`
+anchor on a path the search does not ask to cross (`crosses: "yes"`) is
+warned about.
 
 * The ego is first routed to the first stop, as it is to its goal: the
   route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or

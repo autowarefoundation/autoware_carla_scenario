@@ -82,6 +82,17 @@ loaded once. Over the wire nothing changes: by default the scenario still dials 
 over gRPC, exactly as it dials a policy in another process, and with
 `driver.transport=direct` it exchanges the same messages without a socket (below).
 
+`driver.policy_settings` names a YAML (or JSON) file of the keyword arguments the
+policy is built with -- a mapping, passed to `load_policy` as is. What it may hold
+is the policy's own: stl_driver takes `config`, its `STLDriverConfig` by field
+(stl_driver/README.md, "Settings"). It needs `driver.policy`; a policy served in a
+process of its own is given its settings where it is started.
+
+```bash
+uv run scenario ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
+  driver.policy_settings=/path/to/settings.yaml
+```
+
 To run the policy as a process of its own (another environment, a GPU host, an
 alpasim driver), leave `driver.policy` unset and start the policy first. It is a
 server, and the scenario is the client:
@@ -206,7 +217,7 @@ null) is refused as the config is read, naming the key
 `driver.address` must be a non-empty string (`host:port`, or
 `unix:///path/policy.sock`): `null` is refused too, naming the key, rather
 than dialled as `None`; leave it out for the default `localhost:50051`.
-`driver.policy` and `driver.map_dir` are each a non-empty string or `null`
+`driver.policy`, `driver.policy_settings` and `driver.map_dir` are each a non-empty string or `null`
 (no policy served, no map written): an empty or blank string, `false` or a
 number is refused as the config is read, naming the key
 (`driver.policy must be a non-empty string, or null, got ''`).
