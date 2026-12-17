@@ -2144,3 +2144,48 @@ def test_the_road_ahead_is_put_on_the_map_as_the_policy_was_told_it(
         rtol=0,
         atol=1e-6,
     )
+
+
+def _straight_lanelet(
+    lanelet_id: int, x0: float, x1: float, y: float
+) -> SimpleNamespace:
+    points = [SimpleNamespace(x=x0 + (x1 - x0) * k / 8, y=y, z=0.0) for k in range(9)]
+    return SimpleNamespace(id=lanelet_id, centerline=points)
+
+
+def _lane_change_map() -> Tuple[SimpleNamespace, SimpleNamespace]:
+    """Lanelets 1 and 2 side by side (0 to 40 m, y 0 and 3.5); 3 follows 2."""
+    layer = {
+        1: _straight_lanelet(1, 0.0, 40.0, 0.0),
+        2: _straight_lanelet(2, 0.0, 40.0, 3.5),
+        3: _straight_lanelet(3, 40.0, 80.0, 3.5),
+    }
+    follows = {1: [], 2: [layer[3]], 3: []}
+    graph = SimpleNamespace(following=lambda lanelet: follows[lanelet.id])
+    return SimpleNamespace(laneletLayer=layer), graph
+
+
+def test_a_route_with_a_lane_change_is_grouped_by_the_lanes_side_by_side() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _abreast_groups
+
+    lanelet_map, graph = _lane_change_map()
+    assert _abreast_groups([1, 2, 3], graph, lanelet_map) == [[1, 2], [3]]
+    assert _abreast_groups([2, 3], graph, lanelet_map) == [[2], [3]]
+
+
+def test_the_route_line_moves_across_a_lane_change_rather_than_jumping_back() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _across
+
+    lanelet_map, _graph = _lane_change_map()
+    line = _across([1, 2], lanelet_map)
+    xs = [p[0] for p in line]
+    ys = [p[1] for p in line]
+    # Forward all the way: no jump back to where lanelet 2 starts.
+    assert all(b >= a for a, b in zip(xs, xs[1:]))
+    assert xs[0] == pytest.approx(0.0) and xs[-1] == pytest.approx(40.0)
+    # On lanelet 1 at the start, on lanelet 2 at the end, moving over in between.
+    assert ys[0] == pytest.approx(0.0) and ys[-1] == pytest.approx(3.5)
+    assert all(b >= a - 1e-9 for a, b in zip(ys, ys[1:]))
+    assert 0.0 < ys[len(ys) // 2] < 3.5
+    # A lanelet on its own is its centreline.
+    assert _across([3], lanelet_map) == [(40.0 + 5.0 * k, 3.5, 0.0) for k in range(9)]

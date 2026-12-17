@@ -183,6 +183,37 @@ class TestTheFrame:
         with pytest.raises(ValueError, match="no lane to its left"):
             ego_placement(frame, 5.0, True, 10.0, d_lane=1)
 
+    def test_an_ego_spawned_beside_the_route_has_no_waypoint_behind_it(
+        self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#3520: the route lanelet abreast of the spawn starts behind it."""
+        from types import SimpleNamespace
+
+        from autoware_carla_scenario.coordinate import Lanelet2Pose
+        from autoware_carla_scenario.declarative import DeclarativeScenario
+        from autoware_carla_scenario.route import active
+
+        monkeypatch.setattr(active, "scenario_route_frame", lambda: frame)
+        (spawn_id, spawn_s), goal = ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        assert goal is not None
+        stub: Any = SimpleNamespace(
+            ego_requires_goal=True,
+            goal_pose=Lanelet2Pose(lanelet_id=goal[0], s=goal[1]),
+            waypoint_poses=[],
+            _spawn_pose=Lanelet2Pose(lanelet_id=spawn_id, s=spawn_s),
+        )
+        stub._spawn_route_s = lambda: DeclarativeScenario._spawn_route_s(stub)
+        stub._abreast_of_spawn = lambda ids: DeclarativeScenario._abreast_of_spawn(
+            stub, ids
+        )
+        DeclarativeScenario._send_ego_along(stub, frame.match)
+        ids = list(frame.match.lanelet_ids)
+        abreast = frame.locate(5.0)[0]
+        assert abreast == ids[0]
+        assert [p.lanelet_id for p in stub.waypoint_poses] == ids[
+            1 : ids.index(goal[0])
+        ]
+
     def test_ego_placement_needs_a_route_to_the_goal(
         self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
     ) -> None:

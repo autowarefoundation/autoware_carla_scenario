@@ -636,6 +636,26 @@ class DeclarativeScenario(BaseScenario):
             )
             return 0.0
 
+    def _abreast_of_spawn(self, ids: list[int]) -> int:
+        """Where *ids* (the route's lanelets) are waypoints from, for an ego
+        spawned off them: after the route lanelet its spawn is abreast of.
+
+        An ego spawned lanes across from the route (``ego_spawn_d_lane``) is
+        on none of its lanelets; a waypoint at the start of the one beside it
+        would be behind it, and the route to it would go round a loop (#3520).
+        0 -- every lanelet -- with no spawn pose, or one the route has no
+        lanelet abreast of.
+        """
+        if self._spawn_pose is None:
+            return 0
+        from .route.active import scenario_route_frame  # noqa: PLC0415
+
+        try:
+            abreast, _s = scenario_route_frame().locate(self._spawn_route_s())
+        except ValueError:
+            return 0
+        return ids.index(abreast) + 1 if abreast in ids else 0
+
     def _send_ego_along(
         self, match: "RouteMatch", spawn_s: Optional[float] = None
     ) -> None:
@@ -663,7 +683,9 @@ class DeclarativeScenario(BaseScenario):
             ids = list(match.lanelet_ids)
             spawn = self._spawn_pose.lanelet_id if self._spawn_pose else None
             goal = self.goal_pose.lanelet_id if self.goal_pose else None
-            first = ids.index(spawn) + 1 if spawn in ids else 0
+            first = (
+                ids.index(spawn) + 1 if spawn in ids else self._abreast_of_spawn(ids)
+            )
             last = ids.index(goal) if goal in ids else len(ids)
             self.waypoint_poses = [
                 Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)

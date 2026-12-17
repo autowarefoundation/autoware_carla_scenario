@@ -235,6 +235,12 @@ route:
   fails naming it.
 * Route s, anchors and `route_progress` are measured on the route as ever:
   the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
+  To require that the ego has changed lanes, also ask that it came close to
+  a place on the route's own lane, held once it has (`sticky`): a `distance`
+  to `lane anchor=end ds=-6` at most `1.5` m.
+* A `carla_driver` ego is shown the road ahead along its lane route to the
+  goal, and where that route changes lanes the road ahead moves across onto
+  the next lane over the middle of the lanelets side by side.
 * Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
   search finds only roads that have it.
 
