@@ -100,7 +100,9 @@ def test_the_command_selects_mini_carlas_client_and_fails_without_a_result(
 ) -> None:
     doc_path = tmp_path / "doc.yaml"
     doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
-    monkeypatch.delenv(CARLA_REF_ENV, raising=False)
+    # What importing the package selects (carla_release.select_default_client).
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.delitem(sys.modules, "typesafe_carla.carla", raising=False)
     seen: dict[str, Optional[str]] = {}
 
     def fake_run(*args: object, **kwargs: object) -> preview.PreviewResult:

@@ -256,11 +256,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--osm", default=None, help="the Lanelet2 map to run on")
     parser.add_argument("overrides", nargs="*", help="more key=value overrides")
     args = parser.parse_args(argv)
-    # The client mini-carla speaks, unless one is chosen: it is selected
-    # before anything imports typesafe_carla (carla_release).
+    # The client the backend speaks, selected before anything imports
+    # typesafe_carla (carla_release): importing this package selected CARLA
+    # 1.0's, which mini-carla does not speak. Once typesafe_carla is loaded
+    # the client is the one it loaded, and the run's check says if it is not.
     ref = client_ref_for_backend(args.backend)
-    if ref is not None:
-        os.environ.setdefault(CARLA_REF_ENV, ref)
+    if ref is not None and "typesafe_carla.carla" not in sys.modules:
+        os.environ[CARLA_REF_ENV] = ref
     result = run_preview(
         load_document(args.document),
         Path(args.output),
