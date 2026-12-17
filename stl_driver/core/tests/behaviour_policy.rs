@@ -1,0 +1,800 @@
+//! `tests/test_signalling.py`, `test_passing.py`, `test_fallback.py` and
+//! `test_road.py`, ported: the turn indicators, passing a stopped vehicle,
+//! the emergency plan and keeping an offset on the road -- through the
+//! module functions and through whole policy steps.
+
+mod common;
+
+use common::scenario::{curved_route, straight_route};
+use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
+use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
+use stl_driver_core::geometry::Pose;
+use stl_driver_core::passing::{
+    find_stopped_obstacle, is_parked, pass_offsets, Obstacle, Passing, VehicleBox,
+};
+use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
+use stl_driver_core::road::{offsets_on_road, RoadMap};
+use stl_driver_core::rules::build_signalling_rules;
+use stl_driver_core::ruleset::{Rule, RuleSet};
+use stl_driver_core::signalling::{
+    choose_indicator, indicator_command, scol, swing_ahead_deg, Signalling, TurnIndicator,
+    SIGNALLING_COLUMNS,
+};
+use stl_driver_core::stl::gt;
+use stl_driver_core::{Error, StepInput, StepOutput, StlDriver, StlDriverConfig};
+
+type P2 = [f64; 2];
+
+const TIME_NOW_US: i64 = 1_700_000_000_000_000;
+
+fn config() -> StlDriverConfig {
+    StlDriverConfig::default()
+}
+
+fn close(a: f64, b: f64, tol: f64) {
+    assert!((a - b).abs() <= tol, "{a} vs {b}");
+}
+
+fn with_z(route: &[P2]) -> Vec<[f64; 3]> {
+    route.iter().map(|p| [p[0], p[1], 0.0]).collect()
+}
+
+/// A policy step as `test_policy.context` builds one: the ego at the local
+/// origin, at `speed_mps`.
+fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
+    StepInput {
+        time_now_us,
+        route: route.to_vec(),
+        anchor: Some(Pose::identity()),
+        speed_mps,
+        accel_mps2: Some(0.0),
+        actors: Vec::new(),
+        traffic_light: None,
+        speed_limit_mps: 0.0,
+        velocity_limit_mps: None,
+        lateral_offset_m: 0.0,
+        road_extents: None,
+    }
+}
+
+fn scalar(output: &StepOutput, name: &str) -> f64 {
+    output.scalar(name).unwrap_or_else(|| panic!("no {name}"))
+}
+
+// -- signalling -------------------------------------------------------------------
+
+/// A route along x that turns `angle_deg` (left positive) after
+/// `straight_m` on an arc of `radius_m`, then runs on 60 m.
+fn turn_route(straight_m: f64, angle_deg: f64, radius_m: f64, behind_m: f64) -> Vec<P2> {
+    let mut points: Vec<P2> = Vec::new();
+    let mut x = -behind_m;
+    while x < straight_m {
+        points.push([x, 0.0]);
+        x += 1.0;
+    }
+    let sign = if angle_deg >= 0.0 { 1.0 } else { -1.0 };
+    let sweep = angle_deg.abs().to_radians();
+    let centre = [straight_m, sign * radius_m];
+    for i in 0..30 {
+        let a = sweep * i as f64 / 29.0;
+        points.push([
+            centre[0] + radius_m * a.sin(),
+            centre[1] - sign * radius_m * a.cos(),
+        ]);
+    }
+    let end = *points.last().unwrap();
+    let heading = sign * sweep;
+    for d in 1..60 {
+        points.push([
+            end[0] + d as f64 * heading.cos(),
+            end[1] + d as f64 * heading.sin(),
+        ]);
+    }
+    points
+}
+
+fn turn(straight_m: f64, angle_deg: f64) -> Vec<P2> {
+    turn_route(straight_m, angle_deg, 10.0, 5.0)
+}
+
+fn choose(route: &[P2], lit: TurnIndicator) -> TurnIndicator {
+    let config = config();
+    let rules = RuleSet::new(
+        build_signalling_rules(&config).unwrap(),
+        &SIGNALLING_COLUMNS,
+    )
+    .unwrap();
+    choose_indicator(&rules, route, lit, &config.signalling).0
+}
+
+#[test]
+fn a_straight_route_is_not_signalled() {
+    assert_eq!(
+        choose(&turn(200.0, 0.0), TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+}
+
+#[test]
+fn a_turn_30_m_ahead_is_signalled_towards_its_side() {
+    assert_eq!(
+        choose(&turn(30.0, 90.0), TurnIndicator::Disable),
+        TurnIndicator::EnableLeft
+    );
+    assert_eq!(
+        choose(&turn(30.0, -90.0), TurnIndicator::Disable),
+        TurnIndicator::EnableRight
+    );
+}
+
+#[test]
+fn a_turn_far_ahead_is_not_signalled_yet() {
+    assert_eq!(
+        choose(&turn(80.0, -90.0), TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+}
+
+#[test]
+fn a_gentle_bend_is_not_signalled() {
+    assert_eq!(
+        choose(&turn_route(10.0, -25.0, 60.0, 5.0), TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+}
+
+#[test]
+fn a_lit_indicator_stays_lit_round_the_corner_and_goes_out_after() {
+    let partway = turn_route(0.0, -25.0, 10.0, 0.0);
+    assert_eq!(
+        choose(&partway, TurnIndicator::EnableRight),
+        TurnIndicator::EnableRight
+    );
+    assert_eq!(
+        choose(&partway, TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+    assert_eq!(
+        choose(&turn(200.0, 0.0), TurnIndicator::EnableRight),
+        TurnIndicator::Disable
+    );
+}
+
+#[test]
+fn the_swing_is_measured_from_the_ego_and_held_past_the_route_end() {
+    let signalling = config().signalling;
+    let swing = swing_ahead_deg(&turn(5.0, 90.0)[..40], &signalling);
+    assert_eq!(swing.len(), signalling.n_samples());
+    close(swing[0], 0.0, 1e-6);
+    let peak = swing.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    close(*swing.last().unwrap(), peak, 1e-9);
+    assert!(peak > 45.0);
+}
+
+#[test]
+fn only_a_change_is_commanded() {
+    let on = TurnIndicator::EnableLeft;
+    assert_eq!(indicator_command(on, TurnIndicator::Disable), on);
+    assert_eq!(indicator_command(on, on), TurnIndicator::NoCommand);
+    assert_eq!(
+        indicator_command(TurnIndicator::Disable, on),
+        TurnIndicator::Disable
+    );
+}
+
+#[test]
+fn the_policy_signals_a_turn_once_and_reports_why() {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let input = context(&with_z(&turn(25.0, -90.0)), 6.0, TIME_NOW_US);
+    let first = driver.step(&input);
+    assert_eq!(first.turn_indicator, TurnIndicator::EnableRight);
+    assert_eq!(
+        scalar(&first, "turn_indicator"),
+        TurnIndicator::EnableRight as i32 as f64
+    );
+    assert!(scalar(&first, "stl_signal_enable_right") > 0.0);
+    assert!(scalar(&first, "stl_signal_disable") < 0.0);
+    assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
+}
+
+#[test]
+fn the_policy_says_nothing_on_a_straight_road() {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&context(&with_z(&turn(200.0, 0.0)), 6.0, TIME_NOW_US));
+    assert_eq!(output.turn_indicator, TurnIndicator::NoCommand);
+}
+
+#[test]
+fn the_signalling_rules_can_be_replaced() {
+    let always_left = vec![Rule::new(
+        "always_left",
+        gt(scol::INDICATE_LEFT, 0.0),
+        1.0,
+        1.0,
+        false,
+        String::new(),
+    )];
+    let mut driver = StlDriver::with_rules(config(), None, Some(always_left), None).unwrap();
+    let output = driver.step(&context(&with_z(&turn(200.0, 0.0)), 6.0, TIME_NOW_US));
+    assert_eq!(output.turn_indicator, TurnIndicator::EnableLeft);
+}
+
+#[test]
+fn inconsistent_signalling_constants_are_refused() {
+    let base = Signalling::default();
+    for bad in [
+        Signalling {
+            lookahead_m: 0.0,
+            ..base.clone()
+        },
+        Signalling {
+            sample_m: -1.0,
+            ..base.clone()
+        },
+        Signalling {
+            on_deg: 10.0,
+            off_deg: 20.0,
+            ..base.clone()
+        },
+    ] {
+        assert!(bad.validate().is_err());
+    }
+}
+
+// -- passing ----------------------------------------------------------------------
+
+/// One car stopped at `(x, y)` in the rig (= local) frame.
+fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
+    Actor {
+        pose: Pose::from_xyz_yaw(x, y, 0.0, yaw_deg.to_radians()),
+        velocity_mps: [0.0, 0.0, 0.0],
+        size_m: [3.9, 1.8],
+    }
+}
+
+fn drive_for(car: Actor, red: bool, seconds: f64) -> StepOutput {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let route = with_z(&straight_route(300.0, 2.0));
+    let mut output = None;
+    for step in 0..=((seconds / 0.1).round() as i64) {
+        let mut input = context(&route, 0.0, TIME_NOW_US + step * 100_000);
+        input.actors = vec![car];
+        input.speed_limit_mps = 13.9;
+        input.traffic_light = Some(if red {
+            LightObservation {
+                state: LightState::Red,
+                distance_m: 30.0,
+            }
+        } else {
+            LightObservation {
+                state: LightState::None,
+                distance_m: -1.0,
+            }
+        });
+        output = Some(driver.step(&input));
+    }
+    output.unwrap()
+}
+
+fn ahead_of_bumper() -> f64 {
+    config().limits.ego_front_m() + 4.0 + 1.95
+}
+
+#[test]
+fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
+    let wait = config().passing.wait_s;
+    let before = drive_for(stopped_car(ahead_of_bumper(), 0.9, 0.0), false, wait - 0.5);
+    assert_eq!(scalar(&before, "passing"), 0.0);
+    let after = drive_for(stopped_car(ahead_of_bumper(), 0.9, 0.0), false, wait + 0.3);
+    assert_eq!(scalar(&after, "passing"), 1.0);
+    assert!(scalar(&after, "pass_shift_m") < 0.0); // to the right
+    assert!(scalar(&after, "stl_pass_go") > scalar(&after, "stl_pass_stay"));
+}
+
+#[test]
+fn a_car_queued_in_the_middle_of_the_lane_is_not_passed() {
+    let output = drive_for(
+        stopped_car(ahead_of_bumper(), 0.0, 0.0),
+        false,
+        config().passing.wait_s + 1.0,
+    );
+    assert_eq!(scalar(&output, "passing"), 0.0);
+}
+
+#[test]
+fn a_car_waiting_at_a_red_light_is_not_passed() {
+    let output = drive_for(
+        stopped_car(ahead_of_bumper(), 0.9, 0.0),
+        true,
+        config().passing.wait_s + 1.0,
+    );
+    assert_eq!(scalar(&output, "passing"), 0.0);
+}
+
+#[test]
+fn a_car_stopped_across_our_path_is_not_passed() {
+    let output = drive_for(
+        stopped_car(ahead_of_bumper(), 0.9, 70.0),
+        false,
+        config().passing.wait_s + 1.0,
+    );
+    assert_eq!(scalar(&output, "passing"), 0.0);
+}
+
+#[test]
+fn the_ego_pulls_away_from_beside_a_vehicle_stopped_in_the_next_lane() {
+    let output = drive_for(
+        stopped_car(config().limits.ego_front_m() - 1.0, 2.6, 0.0),
+        false,
+        0.5,
+    );
+    assert!(scalar(&output, "plan_mean_speed_mps") > 0.5);
+}
+
+fn obstacle(
+    rear_m: f64,
+    front_m: f64,
+    offset_m: f64,
+    half_width_m: f64,
+    alignment: f64,
+) -> Obstacle {
+    Obstacle {
+        rear_m,
+        front_m,
+        offset_m,
+        half_width_m,
+        centre_xy: [0.0, 0.0],
+        heading_xy: [1.0, 0.0],
+        length_m: 0.0,
+        width_m: 0.0,
+        alignment,
+    }
+}
+
+#[test]
+fn parked_means_off_centre_along_the_lane_and_passable() {
+    let passing = config().passing;
+    let parked = |offset: f64, half_width: f64, alignment: f64| {
+        is_parked(
+            &obstacle(10.0, 14.0, offset, half_width, alignment),
+            1.0,
+            &passing,
+        )
+    };
+    assert!(parked(0.9, 0.9, 1.0));
+    assert!(parked(0.9, 0.9, -1.0)); // facing us, still along the lane
+    assert!(!parked(0.1, 0.9, 1.0)); // queued in the middle
+    assert!(!parked(0.9, 0.9, 60f64.to_radians().cos())); // across the lane
+    assert!(!parked(0.5, 2.5, 1.0)); // too wide to go round
+}
+
+fn find(actor: VehicleBox) -> Option<Obstacle> {
+    let config = config();
+    let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
+    find_stopped_obstacle(
+        &[actor],
+        &table,
+        0.0,
+        config.limits.ego_front_m(),
+        1.0,
+        1.0,
+        &config.passing,
+    )
+}
+
+fn vehicle(centre: P2, speed_mps: f64) -> VehicleBox {
+    VehicleBox {
+        centre,
+        heading: [1.0, 0.0],
+        speed_mps,
+        length_m: 3.9,
+        width_m: 1.8,
+    }
+}
+
+#[test]
+fn a_moving_car_is_not_an_obstacle() {
+    assert!(find(vehicle([12.0, 0.9], 3.0)).is_none());
+    close(find(vehicle([12.0, 0.9], 0.0)).unwrap().offset_m, 0.9, 1e-9);
+}
+
+#[test]
+fn a_car_beside_the_lane_is_not_an_obstacle() {
+    assert!(find(vehicle([12.0, 3.2], 0.0)).is_none());
+}
+
+#[test]
+fn the_shift_ramps_on_holds_alongside_and_ramps_off() {
+    let passing = config().passing;
+    let stations: Vec<f64> = (0..80).map(f64::from).collect();
+    let offsets = pass_offsets(
+        &stations,
+        0.0,
+        &obstacle(30.0, 34.0, 0.9, 0.9, 1.0),
+        1.0,
+        3.75,
+        1.0,
+        &passing,
+    );
+    let shift = 0.9 - 0.9 - (1.0 + passing.side_margin_m);
+    close(offsets[0], 0.0, 1e-12);
+    close(offsets[30], shift, 1e-12);
+    close(offsets[34], shift, 1e-12);
+    close(*offsets.last().unwrap(), 0.0, 1e-12);
+    assert!(offsets[..27].windows(2).all(|w| w[1] - w[0] <= 1e-9));
+}
+
+#[test]
+fn inconsistent_passing_constants_are_refused() {
+    let base = Passing::default();
+    for bad in [
+        Passing {
+            wait_s: 0.0,
+            ..base.clone()
+        },
+        Passing {
+            aside_m: -0.1,
+            ..base.clone()
+        },
+        Passing {
+            taper_m: f64::NAN,
+            ..base.clone()
+        },
+        Passing {
+            aligned_deg: 120.0,
+            ..base.clone()
+        },
+    ] {
+        assert!(bad.validate().is_err());
+    }
+}
+
+#[test]
+fn something_standing_off_our_path_is_no_reason_to_wait() {
+    let config = config();
+    let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
+    let centres: Vec<Vec<P2>> = (0..config.horizon.n_steps)
+        .map(|k| vec![[6.0, 3.4], [12.0, 0.0], [6.0 + 0.5 * k as f64, 3.4]])
+        .collect();
+    let excused = standing_aside(&centres, &[1.0, 1.0, 1.0], &table, 0.0, &config.limits);
+    assert_eq!(excused, vec![1.0, 0.0, 0.0]);
+}
+
+// -- the emergency plan -------------------------------------------------------------
+
+fn braking_distance(speed_mps: f64) -> f64 {
+    let config = config();
+    let decel = config.limits.emergency_decel_mps2;
+    let moving_s = config.horizon.duration_s().min(speed_mps / decel);
+    speed_mps * moving_s - 0.5 * decel * moving_s * moving_s
+}
+
+fn shifted(route: Vec<P2>, lead_m: f64, lateral_m: f64) -> Vec<P2> {
+    route
+        .into_iter()
+        .map(|p| [p[0] + lead_m, p[1] + lateral_m])
+        .collect()
+}
+
+fn routes() -> Vec<(&'static str, Vec<P2>)> {
+    vec![
+        (
+            "straight, 1 cm ahead",
+            shifted(straight_route(300.0, 2.0), 0.01, 0.0),
+        ),
+        (
+            "straight, 1.4 m ahead",
+            shifted(straight_route(300.0, 2.0), 1.4, 0.0),
+        ),
+        (
+            "bend, 1 mm ahead",
+            shifted(curved_route(60.0, 1.2), 0.001, 0.0),
+        ),
+        (
+            "bend, 1.4 m ahead and 0.4 m left",
+            shifted(curved_route(60.0, 1.2), 1.4, 0.4),
+        ),
+    ]
+}
+
+fn locate(route: &[P2]) -> (RouteTable, f64, f64) {
+    let config = config();
+    let table = RouteTable::build(
+        route,
+        config.route_table_ds_m,
+        config.route_table_length_m(None),
+        distance_behind_start(route, [0.0, 0.0]),
+    )
+    .unwrap();
+    let (s, d) = table.project([0.0, 0.0]);
+    (table, s, d)
+}
+
+fn brake(speed: f64, located: &(RouteTable, f64, f64)) -> Vec<PlanPoint> {
+    emergency_brake_plan(
+        TIME_NOW_US,
+        speed,
+        &config(),
+        Some(&located.0),
+        located.1,
+        located.2,
+    )
+}
+
+#[test]
+fn the_emergency_plan_starts_at_the_ego_and_only_moves_forward() {
+    let config = config();
+    let dt = config.horizon.step_s;
+    for (name, route) in routes() {
+        let located = locate(&route);
+        assert!(located.1 > 0.5, "{name}");
+        for speed in [2.0, 10.0] {
+            let plan = brake(speed, &located);
+            let first_step = speed * dt - 0.5 * config.limits.emergency_decel_mps2 * dt * dt;
+            close(plan[0].x.hypot(plan[0].y), first_step, 0.02);
+            assert!(plan[0].x > 0.0);
+            let positions: Vec<P2> = std::iter::once([0.0, 0.0])
+                .chain(plan.iter().map(|p| [p.x, p.y]))
+                .collect();
+            let stations: Vec<f64> = positions.iter().map(|p| located.0.project(*p).0).collect();
+            assert!(stations.windows(2).all(|w| w[1] - w[0] >= -1e-6), "{name}");
+            assert!(stations[1] > stations[0]);
+            for (k, p) in plan.iter().enumerate() {
+                let step = [
+                    positions[k + 1][0] - positions[k][0],
+                    positions[k + 1][1] - positions[k][1],
+                ];
+                assert!(step[0] * p.yaw.cos() + step[1] * p.yaw.sin() >= -1e-6);
+            }
+            // And stops at the braking distance, the offset held.
+            let (last_s, _) = located
+                .0
+                .project([plan.last().unwrap().x, plan.last().unwrap().y]);
+            close(last_s - located.1, braking_distance(speed), 5e-3);
+            for p in &plan {
+                close(located.0.project([p.x, p.y]).1, located.2, 5e-3);
+            }
+        }
+    }
+}
+
+#[test]
+fn on_a_straight_route_the_stop_is_that_far_ahead_of_the_rig() {
+    let located = locate(&shifted(straight_route(300.0, 2.0), 0.01, 0.0));
+    for speed in [2.0, 10.0] {
+        let plan = brake(speed, &located);
+        close(plan.last().unwrap().x, braking_distance(speed), 1e-6);
+        assert!(plan
+            .iter()
+            .all(|p| p.y.abs() <= 1e-9 && p.yaw.abs() <= 1e-9));
+    }
+}
+
+#[test]
+fn the_emergency_plan_faces_along_the_bend_and_keeps_that_at_rest() {
+    let located = locate(&shifted(curved_route(60.0, 1.2), 0.001, 0.0));
+    let plan = brake(10.0, &located);
+    let stations: Vec<f64> = plan
+        .iter()
+        .map(|p| located.0.project([p.x, p.y]).0)
+        .collect();
+    for (p, s) in plan.iter().zip(&stations) {
+        let (_, t) = located.0.frenet_to_xy(*s, 0.0);
+        close(p.yaw, t[1].atan2(t[0]), 1e-3);
+    }
+    assert!(plan.last().unwrap().yaw > 0.05);
+    let at_rest: Vec<usize> = (0..stations.len() - 1)
+        .filter(|k| stations[k + 1] - stations[*k] < 1e-9)
+        .collect();
+    assert!(at_rest.len() > 10);
+    for p in &plan[at_rest[0]..] {
+        close(p.yaw, plan.last().unwrap().yaw, 1e-9);
+    }
+}
+
+#[test]
+fn without_a_route_the_emergency_plan_brakes_straight_ahead() {
+    let config = config();
+    let plan = emergency_brake_plan(TIME_NOW_US, 10.0, &config, None, 0.0, 0.0);
+    close(plan.last().unwrap().x, braking_distance(10.0), 1e-6);
+    close(
+        plan.last().unwrap().x,
+        100.0 / (2.0 * config.limits.emergency_decel_mps2),
+        1e-9,
+    );
+    assert!(plan.iter().all(|p| p.y == 0.0));
+}
+
+#[test]
+fn the_hold_plan_starts_at_the_rig() {
+    let config = config();
+    let plan = hold_plan(TIME_NOW_US, 5.0, &config);
+    assert!(0.0 < plan[0].x && plan[0].x < 5.0 * config.horizon.step_s + 1e-9);
+    assert!(plan.windows(2).all(|w| w[1].x >= w[0].x));
+    assert!(plan
+        .iter()
+        .all(|p| p.y == 0.0 && p.timestamp_us > TIME_NOW_US));
+}
+
+// -- keeping an offset on the road -----------------------------------------------------
+
+struct Road {
+    left: f64,
+    right: f64,
+    asked: Option<(Vec<P2>, Vec<f64>)>,
+}
+
+impl Road {
+    fn new(left: f64, right: f64) -> Road {
+        Road {
+            left,
+            right,
+            asked: None,
+        }
+    }
+}
+
+impl RoadMap for Road {
+    fn drivable_extent(
+        &mut self,
+        points: &[P2],
+        headings: &[f64],
+        _reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.asked = Some((points.to_vec(), headings.to_vec()));
+        Ok((
+            vec![self.left; points.len()],
+            vec![self.right; points.len()],
+        ))
+    }
+}
+
+fn straight_rig(n: usize) -> Vec<[f64; 3]> {
+    (0..n).map(|i| [2.0 * i as f64, 0.0, 0.0]).collect()
+}
+
+fn kept(offset: f64, road: &mut Road, anchor: Pose) -> Vec<f64> {
+    offsets_on_road(
+        &straight_rig(10),
+        &anchor,
+        &[offset; 10],
+        road,
+        1.0,
+        0.15,
+        20.0,
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_offset_towards_the_edge_stops_short_of_it() {
+    assert!(kept(-3.5, &mut Road::new(5.25, 1.75), Pose::identity())
+        .iter()
+        .all(|o| (o + 0.6).abs() < 1e-9));
+}
+
+#[test]
+fn an_offset_with_room_is_driven_as_asked() {
+    assert!(kept(3.5, &mut Road::new(5.25, 1.75), Pose::identity())
+        .iter()
+        .all(|o| *o == 3.5));
+}
+
+#[test]
+fn no_offset_asks_nothing_of_the_map() {
+    let mut road = Road::new(5.25, 1.75);
+    assert!(kept(0.0, &mut road, Pose::identity())
+        .iter()
+        .all(|o| *o == 0.0));
+    assert!(road.asked.is_none());
+}
+
+#[test]
+fn a_lane_narrower_than_the_car_keeps_the_route() {
+    assert!(kept(-1.0, &mut Road::new(0.9, 0.9), Pose::identity())
+        .iter()
+        .all(|o| *o == 0.0));
+    assert!(kept(1.0, &mut Road::new(0.9, 0.9), Pose::identity())
+        .iter()
+        .all(|o| *o == 0.0));
+}
+
+#[test]
+fn a_route_on_no_road_the_map_knows_drives_the_offset_as_asked() {
+    assert!(kept(-3.5, &mut Road::new(0.0, 0.0), Pose::identity())
+        .iter()
+        .all(|o| *o == -3.5));
+}
+
+#[test]
+fn the_road_is_asked_in_the_maps_frame() {
+    let mut road = Road::new(5.25, 1.75);
+    kept(
+        -1.0,
+        &mut road,
+        Pose::from_xyz_yaw(100.0, 50.0, 0.0, std::f64::consts::FRAC_PI_2),
+    );
+    let (points, headings) = road.asked.unwrap();
+    for (p, rig) in points.iter().zip(straight_rig(10)) {
+        close(p[0], 100.0, 1e-9);
+        close(p[1], 50.0 + rig[0], 1e-9);
+    }
+    assert!(headings
+        .iter()
+        .all(|h| (h - std::f64::consts::FRAC_PI_2).abs() < 1e-12));
+}
+
+struct Unreadable {
+    asked: usize,
+}
+
+impl RoadMap for Unreadable {
+    fn drivable_extent(
+        &mut self,
+        _: &[P2],
+        _: &[f64],
+        _: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.asked += 1;
+        Err(Error::new("no Lanelet2 map"))
+    }
+}
+
+#[test]
+fn an_unreadable_map_is_forgotten_with_its_session() {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let mut input = context(&with_z(&straight_route(300.0, 2.0)), 6.0, TIME_NOW_US);
+    input.lateral_offset_m = 3.5;
+    let mut unreadable = Unreadable { asked: 0 };
+    for k in 0..3 {
+        input.time_now_us = TIME_NOW_US + k * 100_000;
+        driver.step_with_road(&input, Some(&mut unreadable));
+    }
+    assert_eq!(unreadable.asked, 1);
+    assert!(driver.memory().road_unreadable);
+    // A new session (`on_session_close` in Python) asks again.
+    driver.reset();
+    let mut road = Road::new(1.75, 1.75);
+    driver.step_with_road(&input, Some(&mut road));
+    assert!(road.asked.is_some());
+}
+
+#[test]
+fn a_route_shifts_by_an_offset_per_waypoint() {
+    let route = straight_rig(3);
+    let shifted = shift_route(&route, &[0.0, -0.5, -1.0]);
+    for (k, expected) in [0.0, -0.5, -1.0].iter().enumerate() {
+        close(shifted[k][1], *expected, 1e-12);
+        close(shifted[k][0], route[k][0], 1e-12);
+    }
+}
+
+#[test]
+fn it_keeps_an_offset_on_the_road_through_precomputed_extents() {
+    // The JSON path: `road_extents` in the step's input instead of a map.
+    let config = config();
+    let mut driver = StlDriver::new(config.clone()).unwrap();
+    let route = with_z(&straight_route(300.0, 2.0));
+    let mut input = context(&route, 6.0, TIME_NOW_US);
+    input.lateral_offset_m = -3.5;
+    input.road_extents = Some(stl_driver_core::policy::RoadExtents {
+        left_m: vec![5.25; route.len()],
+        right_m: vec![1.75; route.len()],
+    });
+    let trace = driver.step_traced(&input);
+    let inputs = trace.inputs.expect("a solved step");
+    // The route the plan follows is shifted right, but only to the edge.
+    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.road_edge_margin_m;
+    let (_, offset0) = {
+        let table = RouteTable {
+            ds: inputs.route_ds,
+            xy: inputs.route_xy.clone(),
+            tangent: inputs.route_tangent.clone(),
+            curvature: inputs.route_curvature.clone(),
+            published_length_m: inputs.published_length_m,
+            route_start_m: 0.0,
+        };
+        table.project([0.0, 0.0])
+    };
+    close(offset0, edge, 0.05);
+}
