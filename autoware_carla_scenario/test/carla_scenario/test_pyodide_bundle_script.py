@@ -5,6 +5,10 @@ Pyodide's core and packages out of ``--pyodide-dist``, so an output that is,
 holds or lies inside one of its inputs deleted that input (#3589 for a
 ``--wheels`` directory, #3595 for the others).  These tests run the check,
 and ``main`` up to it, against fake inputs: nothing is downloaded.
+
+The framework's suite runs on Python 3.10 and imports the script, so
+``bundle.py`` must stay importable on 3.10 even though its inline metadata
+asks for ``requires-python = ">=3.12"`` (what ``uv run`` gives it).
 """
 
 from __future__ import annotations
@@ -167,3 +171,52 @@ def test_check_output_accepts_an_output_apart_from_the_inputs(
     bundle: ModuleType, inputs: dict[str, Path], out
 ) -> None:
     _check(bundle, inputs, out(inputs))
+
+
+def test_check_output_refuses_an_output_that_is_not_a_directory(
+    bundle: ModuleType, inputs: dict[str, Path]
+) -> None:
+    out = inputs["work"] / "bundle"
+    out.write_text("not a directory\n")
+    with pytest.raises(SystemExit, match="is not a directory"):
+        _check(bundle, inputs, out)
+    assert out.read_text() == "not a directory\n"
+
+
+def test_check_output_follows_xdg_cache_home(
+    bundle: ModuleType,
+    inputs: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cache the check protects is the one the script uses."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(bundle, "CACHE", bundle._cache_dir())
+    assert bundle.CACHE == tmp_path / "xdg" / "acs-pyodide-bundle"
+    with pytest.raises(SystemExit, match="inside the download cache"):
+        _check(bundle, inputs, bundle.CACHE / "pypi")
+    with pytest.raises(SystemExit, match="holds the download cache"):
+        _check(bundle, inputs, tmp_path / "xdg")
+    # ~/.cache is no longer the cache.
+    _check(bundle, inputs, inputs["cache"])
+
+
+def test_main_accepts_an_output_apart_from_the_default_pins(
+    bundle: ModuleType,
+    inputs: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without --pins, pins.json beside the script; the run reaches the dist."""
+
+    class Reached(Exception):
+        pass
+
+    def reached(given: Path | None) -> Path:
+        raise Reached
+
+    monkeypatch.setattr(bundle, "_pyodide_dist", reached)
+    out = tmp_path / "out"
+    with pytest.raises(Reached):
+        bundle.main(["--wheels", str(inputs["wheels"]), "-o", str(out)])
+    assert not out.exists()

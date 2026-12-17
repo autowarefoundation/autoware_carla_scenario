@@ -124,9 +124,15 @@ EXCLUDED: dict[str, str] = {}
 PURE_SDISTS = {"antlr4-python3-runtime"}
 
 PYPI_SIMPLE = "https://pypi.org/simple"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / (
-    "acs-pyodide-bundle"
-)
+
+
+def _cache_dir() -> Path:
+    """Where downloads are kept: ``$XDG_CACHE_HOME`` or ``~/.cache``."""
+    base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return base / "acs-pyodide-bundle"
+
+
+CACHE = _cache_dir()
 
 
 # -- the target --------------------------------------------------------------
@@ -598,23 +604,31 @@ def _check_output(
     or the home directory.  Nor may it lie inside ``--pyodide-dist`` or the
     cache, whose whole tree the bundle reads (a ``--wheels`` directory is
     only read at its top, and the default output is beside this script).
-    A symbolic link is refused too: ``rmtree`` would not empty it.
+    A symbolic link, or anything else that is not a directory, is refused
+    too: ``rmtree`` would fail on it, but only after the download.
     """
     if out.is_symlink():
         raise SystemExit(
             f"the output {out} is a symbolic link: name the directory it points "
             "to (the bundle empties its output first)"
         )
+    if out.exists() and not out.is_dir():
+        raise SystemExit(
+            f"the output {out} is not a directory (the bundle empties its "
+            "output first, and writes a directory)"
+        )
     root = out.resolve()
     held: list[tuple[str, Path]] = [("--wheels directory", d) for d in wheels]
-    held += [
-        ("--pins file", pins),
-        ("directory of bundle.py", HERE),
-        ("home directory", Path.home()),
-    ]
+    held += [("--pins file", pins), ("directory of bundle.py", HERE)]
     inside: list[tuple[str, Path]] = [("download cache", CACHE)]
     if pyodide_dist is not None:
         inside.append(("--pyodide-dist directory", pyodide_dist))
+    home = Path.home().resolve()
+    if home == root or root in home.parents:
+        raise SystemExit(
+            f"the output {out} holds the home directory {Path.home()}: "
+            "the bundle empties its output first, which would delete it"
+        )
     for what, path in held + inside:
         resolved = path.resolve()
         if resolved == root or root in resolved.parents:
