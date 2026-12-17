@@ -1,67 +1,145 @@
-// Runs the preview engine off the main thread, so a slow tick or a large
-// map never stalls the editor.
+// The preview's worker: Pyodide, the framework and its dependencies from the
+// site's own wheels (<site>/editor/wheels/, web_editor/pyodide/bundle.py),
+// and a run of the document on the in-process mini-carla with the STL driver
+// as the ego (autoware_carla_scenario.authoring.preview). Off the main thread:
+// a run takes seconds to minutes, and loading Python more.
 
 /// <reference lib="webworker" />
 
-import type { PreviewEngine, PreviewLanelet } from "./types";
-import { loadPreviewModule } from "./wasm";
+import { inflate } from "../map/bytes";
+import bootPy from "./python/boot.py?raw";
+import grpcStubPy from "./python/grpc_stub.py?raw";
+import type { PreviewResult } from "./types";
 
-export type WorkerRequest =
-  | { type: "init"; id: number; xodr: string; lanelets: Record<string, PreviewLanelet> }
-  | { type: "load"; id: number; document: unknown; dt: number; seed: number }
-  | { type: "step"; id: number; n: number }
-  | { type: "seek"; id: number; tick: number }
-  | { type: "geometry"; id: number };
+export type WorkerRequest = {
+  type: "run";
+  id: number;
+  /** The bundle's URL (`<site>/editor/wheels/`), ending in a slash. */
+  wheels: string;
+  /** The document as the Scenario IR's YAML. */
+  document: string;
+  /** The map, as the editor read it (the .osm possibly gzipped). */
+  osm: ArrayBuffer;
+  xodr: string;
+};
 
 export type WorkerResponse =
-  | { type: "ok"; id: number; result: string | null }
+  | { type: "progress"; id: number; message: string }
+  | {
+      type: "ok";
+      id: number;
+      result: PreviewResult;
+      recording: Uint8Array | null;
+      log: string;
+    }
   | { type: "error"; id: number; message: string };
 
-let engine: PreviewEngine | null = null;
-let lanelets: Record<string, PreviewLanelet> = {};
+/** What `bundle.py` writes beside the wheels. */
+interface BundleManifest {
+  pyodide: string;
+  roots: string[];
+}
+
+/** The part of Pyodide's API the worker uses (`pyodide.mjs` is loaded at run
+ *  time from the bundle, so its types are not imported). */
+interface PyodideFS {
+  mkdirTree(path: string): void;
+  writeFile(path: string, data: string | Uint8Array): void;
+  readFile(path: string): Uint8Array;
+  unlink(path: string): void;
+}
+interface PyProxyModule {
+  setup(): string;
+  run(document: string, xodr: string, osm: string): string;
+}
+interface Pyodide {
+  FS: PyodideFS;
+  loadPackage(names: string[], options?: { messageCallback?: (m: string) => void }): Promise<void>;
+  pyimport(name: string): unknown;
+  runPython(code: string): unknown;
+}
+type LoadPyodide = (options: {
+  indexURL: string;
+  stdout?: (s: string) => void;
+  stderr?: (s: string) => void;
+}) => Promise<Pyodide>;
+
+const LOG_LINES = 400;
+let log: string[] = [];
+function record(line: string) {
+  log.push(line);
+  if (log.length > 2 * LOG_LINES) log = log.slice(-LOG_LINES);
+}
+
+let ready: Promise<{ py: Pyodide; boot: PyProxyModule }> | null = null;
+
+async function start(base: string, progress: (m: string) => void) {
+  progress("Loading Python (Pyodide)…");
+  const manifestRes = await fetch(`${base}bundle.json`);
+  if (!manifestRes.ok)
+    throw new Error(
+      `The preview's Python bundle is not on this site (${base}bundle.json: HTTP ${manifestRes.status}). ` +
+        "Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).",
+    );
+  const manifest = (await manifestRes.json()) as BundleManifest;
+  const { loadPyodide } = (await import(/* @vite-ignore */ `${base}pyodide.mjs`)) as {
+    loadPyodide: LoadPyodide;
+  };
+  const py = await loadPyodide({ indexURL: base, stdout: record, stderr: record });
+  progress("Installing the framework and its dependencies…");
+  await py.loadPackage(manifest.roots, {
+    messageCallback: (m) => {
+      record(m);
+      if (m.startsWith("Loading ")) progress(m);
+    },
+  });
+  py.FS.mkdirTree("/preview/maps");
+  py.FS.writeFile("/preview/boot.py", bootPy);
+  py.FS.writeFile("/preview/grpc_stub.py", grpcStubPy);
+  py.runPython("import sys; sys.path.insert(0, '/preview')");
+  const boot = py.pyimport("boot") as PyProxyModule;
+  record(`setup: ${boot.setup()}`);
+  return { py, boot };
+}
+
+async function run(req: WorkerRequest, progress: (m: string) => void) {
+  ready ??= start(req.wheels, progress);
+  let env: Awaited<typeof ready>;
+  try {
+    env = await ready;
+  } catch (e) {
+    ready = null; // try again on the next run
+    throw e;
+  }
+  const { py, boot } = env;
+  log = [];
+  py.FS.writeFile("/preview/document.yaml", req.document);
+  py.FS.writeFile("/preview/maps/map.xodr", req.xodr);
+  py.FS.writeFile("/preview/maps/map.osm", await inflate(req.osm));
+  progress("Running the scenario…");
+  const result = JSON.parse(
+    boot.run("/preview/document.yaml", "/preview/maps/map.xodr", "/preview/maps/map.osm"),
+  ) as PreviewResult;
+  const recording = result.recording ? py.FS.readFile(result.recording).slice() : null;
+  return { result, recording, log: log.slice(-LOG_LINES).join("\n") };
+}
 
 function message(e: unknown): string {
   if (e instanceof Error) return e.message;
   return typeof e === "string" ? e : JSON.stringify(e);
 }
 
-async function handle(req: WorkerRequest): Promise<string | null> {
-  if (req.type === "init") {
-    const mod = await loadPreviewModule();
-    engine?.free?.();
-    engine = new mod.Preview(req.xodr);
-    lanelets = req.lanelets;
-    return null;
-  }
-  if (!engine) throw new Error("The preview has no map yet");
-  switch (req.type) {
-    case "geometry":
-      return engine.map_geometry();
-    case "load":
-      engine.load(JSON.stringify({ document: req.document, lanelets, dt: req.dt, seed: req.seed }));
-      return engine.step(0);
-    case "step":
-      return engine.step(req.n);
-    case "seek":
-      engine.reset();
-      return engine.step(req.tick);
-  }
-}
-
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const req = ev.data;
+  const post = (m: WorkerResponse, transfer: Transferable[] = []) =>
+    (self as unknown as Worker).postMessage(m, transfer);
   try {
-    const result = await handle(req);
-    (self as unknown as Worker).postMessage({
-      type: "ok",
-      id: req.id,
-      result,
-    } satisfies WorkerResponse);
+    const out = await run(req, (m) => post({ type: "progress", id: req.id, message: m }));
+    post(
+      { type: "ok", id: req.id, ...out },
+      out.recording ? [out.recording.buffer as ArrayBuffer] : [],
+    );
   } catch (e) {
-    (self as unknown as Worker).postMessage({
-      type: "error",
-      id: req.id,
-      message: message(e),
-    } satisfies WorkerResponse);
+    post({ type: "error", id: req.id, message: `${message(e)}\n${log.slice(-40).join("\n")}` });
   }
 };

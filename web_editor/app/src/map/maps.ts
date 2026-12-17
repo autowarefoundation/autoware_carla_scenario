@@ -37,6 +37,9 @@ export interface LoadedMap {
   source: MapSource;
   name: string;
   lanelets: LaneletMap;
+  /** The .osm file's bytes as read (gzipped for the sample map): the preview
+   *  writes them for the framework, which reads the map itself. */
+  osm: ArrayBuffer;
   xodr: string | null;
   geoReference: string | null;
 }
@@ -184,6 +187,7 @@ export async function loadMap(
   const xodrText = xodr ? await bytesToText(xodr) : null;
   const geoReference = xodrText ? xodrGeoReference(xodrText) : null;
   progress("Building lanelets…");
-  const lanelets = await parseInWorker(osm, mgrsOffset(geoReference));
-  return { source, name, lanelets, xodr: xodrText, geoReference };
+  // A copy goes to the worker, which takes the buffer it is given.
+  const lanelets = await parseInWorker(osm.slice(0), mgrsOffset(geoReference));
+  return { source, name, lanelets, osm, xodr: xodrText, geoReference };
 }

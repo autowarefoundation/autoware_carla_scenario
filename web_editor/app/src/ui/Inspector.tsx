@@ -761,7 +761,7 @@ const PHASES = [
 
 function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: ActionNode }) {
   const spec = actionSpec(action.type);
-  const frame = useSelector(previewStore, (s) => s.frame);
+  const outcome = useSelector(previewStore, (s) => s.outcome);
   const set = (fn: (a: ActionNode) => void, key?: string) =>
     edit(
       (d) => {
@@ -771,8 +771,6 @@ function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: Actio
       key ? `${action.id}.${key}` : undefined,
     );
   const column = columnOf(doc, action.id);
-  const state = frame?.actions?.[action.id];
-  const unsupported = frame?.unsupported ?? [];
   return (
     <>
       <Section
@@ -807,12 +805,6 @@ function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: Actio
         }
       >
         {spec?.description ? <p class="muted small">{spec.description}</p> : null}
-        {state ? <p class={`state-line state-${state}`}>Preview: {state}</p> : null}
-        {unsupported.includes(action.type) ? (
-          <p class="note warn">
-            The browser preview does not simulate {spec?.title ?? action.type}: it is skipped there.
-          </p>
-        ) : null}
         <div class="fields">
           <Row label="Title">
             <TextInput
@@ -991,8 +983,7 @@ function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: Actio
           <ConditionEditor
             node={action.trigger}
             doc={doc}
-            live={frame?.conditions}
-            unsupported={unsupported}
+            live={outcome?.conditions}
             onChange={(node) =>
               set((a) => {
                 a.trigger = node;
@@ -1036,7 +1027,7 @@ function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: Actio
 // --- Condition (an assertion, or a node of a trigger) ---------------------------------
 
 function ConditionInspector({ doc, id }: { doc: ScenarioDocument; id: string }) {
-  const frame = useSelector(previewStore, (s) => s.frame);
+  const outcome = useSelector(previewStore, (s) => s.outcome);
   const found = findCondition(doc, id);
   if (!found) return null;
   const owner = found.rootOwner;
@@ -1072,9 +1063,8 @@ function ConditionInspector({ doc, id }: { doc: ScenarioDocument; id: string }) 
       <ConditionEditor
         node={root}
         doc={doc}
-        live={frame?.conditions}
+        live={outcome?.conditions}
         highlight={id}
-        unsupported={frame?.unsupported}
         onChange={(node) => {
           edit((d) => replaceCondition(d, root.id, node), `cond.${root.id}`);
           if (!node) select({ kind: "scenario" });

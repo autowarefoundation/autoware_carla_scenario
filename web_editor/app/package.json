@@ -3,11 +3,10 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Scenario Editor for autoware_carla_scenario: a static web app with an in-browser WebAssembly preview",
+  "description": "Scenario Editor for autoware_carla_scenario: a static web app whose preview runs the framework in the browser (Pyodide)",
   "scripts": {
     "dev": "node scripts/copy-maps.mjs && vite",
     "build": "node scripts/copy-maps.mjs && vite build",
-    "build:wasm": "bash ../preview/build.sh",
     "build:site": "node scripts/build-site.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
@@ -17,6 +16,7 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
+    "@rerun-io/web-viewer": "0.38.1",
     "preact": "^11.3.0",
     "yaml": "^2.9.1"
   },

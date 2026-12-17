@@ -401,7 +401,8 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // The preview follows the document and the map while it is open.
+  // The preview runs when it opens, and says when its run is of an older
+  // document or another map.
   useEffect(() => {
     if (previewOpen) void preview.open();
     else preview.close();
@@ -432,9 +433,8 @@ export function App() {
         if (out) download(out.name, out.text);
       } else if (!typing && !mod && e.key === "p") {
         app.set({ previewOpen: !app.get().previewOpen });
-      } else if (!typing && e.key === " " && app.get().previewOpen) {
-        e.preventDefault();
-        preview.toggle();
+      } else if (!typing && !mod && e.key === "r" && app.get().previewOpen) {
+        void preview.run();
       } else if (e.key === "Escape") {
         if (app.get().picking) app.set({ picking: null });
         else app.set({ draftsOpen: false, mapDialogOpen: false });

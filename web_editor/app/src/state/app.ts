@@ -1,12 +1,12 @@
 // The editor's state and the operations on it. One store for the document
-// and the UI around it; the preview's frames have their own store so 60
-// frames a second re-render only what draws them.
+// and the UI around it; the preview's run has its own store, so its progress
+// re-renders only what shows it.
 
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
 import { type Issue, validateDocument } from "../model/validate";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
-import type { Frame } from "../preview/types";
+import type { PreviewOutcome } from "../preview/types";
 import { createStore } from "./createStore";
 import {
   type DraftMeta,
@@ -85,23 +85,19 @@ export const app = createStore<AppState>({
 });
 
 export interface PreviewState {
-  frame: Frame | null;
-  status: "idle" | "loading" | "ready" | "error";
+  /** The last run's outcome. */
+  outcome: PreviewOutcome | null;
+  status: "idle" | "running" | "ready" | "error";
+  /** What a run is doing, or why it failed. */
   message: string | null;
-  playing: boolean;
-  speed: number;
-  follow: boolean;
-  /** The document the frames are of is older than the one edited. */
+  /** The document or the map changed since the outcome's run. */
   stale: boolean;
 }
 
 export const previewStore = createStore<PreviewState>({
-  frame: null,
+  outcome: null,
   status: "idle",
   message: null,
-  playing: false,
-  speed: 1,
-  follow: true,
   stale: false,
 });
 
@@ -204,7 +200,7 @@ export function openDraft(id: string): void {
     draftsOpen: false,
     picking: null,
   });
-  previewStore.set({ frame: null });
+  previewStore.set({ outcome: null, stale: false });
   try {
     localStorage.setItem("acs-editor.last", id);
   } catch {

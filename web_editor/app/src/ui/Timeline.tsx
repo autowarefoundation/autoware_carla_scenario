@@ -26,7 +26,7 @@ import { AddActionMenu, AddEntityMenu } from "./Inspector";
 export function Timeline() {
   const doc = useSelector(app, (s) => s.doc);
   const selection = useSelector(app, (s) => s.selection);
-  const frame = useSelector(previewStore, (s) => s.frame);
+  const outcome = useSelector(previewStore, (s) => s.outcome);
   if (!doc) return null;
   const tracks = [...actorOrder(doc), "@environment"];
   const byTrack = new Map<string, ActionNode[]>();
@@ -40,9 +40,8 @@ export function Timeline() {
     selection.kind === "action" || selection.kind === "entity" || selection.kind === "condition"
       ? selection.id
       : null;
-  const conditions = frame?.conditions ?? {};
-  const states = frame?.actions ?? {};
-  const unsupported = new Set(frame?.unsupported ?? []);
+  // How each condition ended in the preview's last run.
+  const conditions = outcome?.conditions ?? {};
   const gridStyle = {
     gridTemplateColumns: `var(--head-w) repeat(${columns.length}, minmax(190px, 1fr))`,
   };
@@ -82,7 +81,6 @@ export function Timeline() {
           const entity = doc.entities.find((e) => e.id === track);
           const color = entity ? entityColor(doc, entity.id) : "var(--muted)";
           const actions = byTrack.get(track) ?? [];
-          const actor = frame?.actors.find((a) => a.id === track);
           return [
             <div
               class={`tl-head${selectedId === track ? " selected" : ""}`}
@@ -100,7 +98,6 @@ export function Timeline() {
                   {entity.spawn?.mode === "constraint_search" ? "searched · " : ""}lanelet{" "}
                   {entity.spawn?.lanelet_id} · s {spawnS(entity.spawn)}
                   {entity.goal ? ` → ${entity.goal.lanelet_id}` : ""}
-                  {actor ? ` · ${(actor.speed * 3.6).toFixed(0)} km/h` : ""}
                 </div>
               ) : (
                 <div class="muted small">signals, traffic, weather, props</div>
@@ -136,9 +133,7 @@ export function Timeline() {
                       action={a}
                       track={track}
                       selected={selectedId === a.id}
-                      state={states[a.id]}
                       conditions={conditions}
-                      unsupported={unsupported}
                     />
                   ))}
               </div>
@@ -169,7 +164,7 @@ export function Timeline() {
           >
             {doc.assertions[side].map((c) => {
               const live = conditions[c.id];
-              const isReason = frame?.verdict?.reason === c.id;
+              const isReason = side === "fail" && outcome?.passed === false && live === true;
               return (
                 <button
                   type="button"
@@ -180,9 +175,6 @@ export function Timeline() {
                 >
                   {live !== undefined ? <span class={`truth ${live ? "true" : "false"}`} /> : null}
                   {describeCondition(doc, c)}
-                  {walkConditions(c).some((n) => unsupported.has(n.type)) ? (
-                    <span class="badge warn">not previewed</span>
-                  ) : null}
                 </button>
               );
             })}
@@ -199,9 +191,7 @@ function ActionCard(props: {
   action: ActionNode;
   track: string;
   selected: boolean;
-  state?: string;
   conditions: Record<string, boolean>;
-  unsupported: Set<string>;
 }) {
   const { doc, action } = props;
   const spec = actionSpec(action.type);
@@ -210,7 +200,7 @@ function ActionCard(props: {
   const deps = dependenciesOf(action);
   return (
     <div
-      class={`card ${spec?.visual_kind ?? "instant"}${props.selected ? " selected" : ""}${props.state ? ` state-${props.state}` : ""}${action.enabled === false ? " disabled" : ""}`}
+      class={`card ${spec?.visual_kind ?? "instant"}${props.selected ? " selected" : ""}${action.enabled === false ? " disabled" : ""}`}
       draggable
       onDragStart={(e) => {
         e.dataTransfer?.setData("text/plain", action.id);
@@ -222,7 +212,6 @@ function ActionCard(props: {
       <div class="card-title">
         <span class="glyph">{spec?.visual_kind === "continuous" ? "▬" : "◆"}</span>
         {describeAction(action)}
-        {props.state ? <span class={`state-badge state-${props.state}`}>{props.state}</span> : null}
       </div>
       <div class="card-sub muted small">
         {[
@@ -233,7 +222,6 @@ function ActionCard(props: {
         ]
           .filter(Boolean)
           .join(" · ")}
-        {props.unsupported.has(action.type) ? <span class="badge warn">not previewed</span> : null}
       </div>
       {trigger ? (
         <div class="card-trigger">
