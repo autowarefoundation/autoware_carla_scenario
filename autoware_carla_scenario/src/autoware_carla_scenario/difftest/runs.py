@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..gate.errored import CASE_ERRORED, read_case_errored
+from ..gate.errored import CASE_ERRORED, marker_mtime, read_case_errored
 from ..run_results.case_paths import _only_case, job_index, own_file
 from ..run_results.cases import (
     CaseFiles,
@@ -177,9 +177,10 @@ def _given_up(job: Path, files: CaseFiles | None) -> tuple[bool, str]:
     :mod:`~autoware_carla_scenario.gate.errored` writes, and no result
     written since it -- and the marker's reason (#3200)."""
     marker = job / CASE_ERRORED
-    try:
-        since = marker.stat().st_mtime
-    except OSError:
+    # Anything at the marker's name, a FIFO or a symbolic link too: one that
+    # is not a regular file is never opened, and counts (#3591).
+    since = marker_mtime(marker)
+    if since is None:
         return False, ""
     # A result read as this case's: its own file, not one through a link
     # (_read_json), and written no earlier than the marker.

@@ -131,6 +131,35 @@ def test_a_dangling_symlink_creates_its_target(tmp_path: Path) -> None:
     assert (tmp_path / "target.yaml").read_text(encoding="utf-8") == "new"
 
 
+@pytest.mark.usefixtures("umask_022")
+def test_without_following_links_what_is_at_the_name_is_replaced(
+    tmp_path: Path,
+) -> None:
+    """Without *follow_symlinks* (gate.errored's marker, #3591), a link or a
+    FIFO at the name becomes a regular file, with write_text's mode, and
+    what a link named is left as it was; a regular file keeps its mode."""
+    real = tmp_path / "real.json"
+    real.write_text("old", encoding="utf-8")
+    os.chmod(real, 0o600)
+    link = tmp_path / "link.json"
+    link.symlink_to(real.name)
+    fifo = tmp_path / "fifo.json"
+    os.mkfifo(fifo, 0o600)
+    for path in (link, fifo):
+        write_text_atomically(path, "new", follow_symlinks=False)
+        assert stat.S_ISREG(os.lstat(path).st_mode)
+        assert path.read_text(encoding="utf-8") == "new"
+        assert os.lstat(path).st_mode & 0o777 == 0o644
+    assert real.read_text(encoding="utf-8") == "old"
+    write_text_atomically(real, "new", follow_symlinks=False)
+    assert real.stat().st_mode & 0o777 == 0o600
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "fifo.json",
+        "link.json",
+        "real.json",
+    ]
+
+
 @pytest.mark.parametrize("mode", [0o600, 0o640, 0o755])
 def test_an_existing_file_keeps_its_mode(tmp_path: Path, mode: int) -> None:
     """A file the user made 0o600 does not become 0o644 (#2507)."""

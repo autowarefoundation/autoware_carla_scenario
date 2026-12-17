@@ -231,6 +231,37 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
     assert cases[3].trajectory is None
 
 
+def test_a_multirun_job_whose_marker_is_no_regular_file_is_an_error(
+    tmp_path: Path, promptly: Any
+) -> None:
+    """A FIFO at a job's marker name is never opened (#3591), nor a marker
+    through a symbolic link: each is a marker that cannot be read, and its
+    job an error without a reason, even beside a newer result than the
+    link's own target; a job with a regular marker reads as before."""
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
+
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS})
+    os.mkfifo(runs / "0" / CASE_ERRORED)
+    target = write_case_errored(
+        tmp_path / "other", overrides=[], exit_code=1, attempts=1, reason="far"
+    )
+    os.utime(target, (1000.0, 1000.0))
+    (runs / "1" / CASE_ERRORED).symlink_to(target)
+    for job in ("0", "1"):
+        os.utime(runs / job / CASE_ERRORED, (1000.0, 1000.0), follow_symlinks=False)
+    write_case_errored(
+        runs / "2", overrides=[], exit_code=1, attempts=1, reason="RuntimeError"
+    )
+    for job in ("0", "1", "2"):
+        (runs / job / "Demo_result.json").unlink()
+    cases = promptly(load_runs, runs)
+    assert [(c.outcome, c.message) for c in cases] == [
+        ("error", ""),
+        ("error", ""),
+        ("error", "RuntimeError"),
+    ]
+
+
 def test_a_batch_is_read_from_its_summary(tmp_path: Path) -> None:
     batch = tmp_path / "batch"
     batch.mkdir()
