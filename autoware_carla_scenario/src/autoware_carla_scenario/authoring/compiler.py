@@ -355,8 +355,9 @@ def compile_document(
         raise CompilationError(report.errors)
     if document.parameters or document.sweep is not None or params:
         document = resolve_document(document, params)
-        # Validated at the defaults and at each grid point; an override's
-        # value may still make another scenario, which is checked as one.
+        # Validated at the defaults, at each grid point and at each drawn
+        # parameter's draw points; an override's value may still make
+        # another scenario, which is checked as one.
         concrete = validate_document(document)
         if not concrete.ok:
             raise CompilationError(concrete.errors)

@@ -20,6 +20,8 @@ from pydantic import ValidationError
 
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.models import (
+    ConditionNode,
+    DocumentParameter,
     Entity,
     EntitySize,
     ModelChoice,
@@ -31,7 +33,11 @@ from autoware_carla_scenario.authoring.parameters import (
     resolve_document,
 )
 from autoware_carla_scenario.authoring.persistence import DraftStore
-from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.authoring.validator import (
+    _draw_points,
+    validate_document,
+)
+from autoware_carla_scenario.sweeper.distributions import NormalDistribution
 from autoware_carla_scenario.editor.app import create_app
 
 #: A pedestrian crossing and a vehicle oncoming, each of a category the
@@ -241,6 +247,151 @@ def test_a_size_an_expression_makes_zero_is_an_error_at_its_point() -> None:
         e.path == "entities[2].size.length" and "greater than 0" in e.message
         for e in validate_document(document).errors
     )
+
+
+def _drawn(document: ScenarioDocument, name: str, *draws: dict[str, Any]) -> None:
+    """Draw *name* with *draws* instead of enumerating it."""
+    assert document.sweep is not None
+    document.sweep.constraints[name] = list(draws)
+
+
+def test_an_unrounded_choice_of_a_drawn_parameter_is_an_error() -> None:
+    # #3549: a drawn value is no whole number, which no grid point showed.
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    with pytest.raises(ExpressionError):
+        resolve_document(document, {"walker_category": 0.37}, strict=True)
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=" in errors[0].message
+    assert "(drawn)" in errors[0].message
+    assert "no index" in errors[0].message
+
+
+@pytest.mark.parametrize(
+    "by", ["${round(walker_category)}", "${floor(walker_category)}"]
+)
+def test_a_rounded_choice_of_a_drawn_parameter_is_valid(by: str) -> None:
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    walker = _entity(document, "walker")
+    assert isinstance(walker.vehicle_type, ModelChoice)
+    walker.vehicle_type.by = by
+    assert not validate_document(document).errors
+
+
+def test_a_size_a_drawn_parameter_makes_negative_is_an_error() -> None:
+    # #3549: valid at the default, refused at every draw.
+    document = _document()
+    document.parameters[1].default = 2
+    document.parameters[1].max = 3
+    _drawn(document, "vehicle_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    oncoming = _entity(document, "oncoming")
+    assert oncoming.size is not None
+    oncoming.size.length = "${vehicle_category - 1}"
+    with pytest.raises(ValidationError):
+        resolve_document(document, {"vehicle_category": 0.5}, strict=True)
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[2].size.length"
+    ]
+    assert len(errors) == 1
+    assert "vehicle_category=0.2 (drawn)" in errors[0].message
+    assert "greater than 0" in errors[0].message
+
+
+def test_a_truncated_normal_is_checked_at_its_bounds() -> None:
+    document = _document()
+    document.parameters[1].max = 3
+    _drawn(
+        document,
+        "vehicle_category",
+        {"type": "normal", "mean": 0.5, "std": 1.0, "low": 0.0, "high": 3.0},
+    )
+    oncoming = _entity(document, "oncoming")
+    assert oncoming.size is not None
+    oncoming.size.length = "${3 - vehicle_category}"
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[2].size.length"
+    ]
+    assert len(errors) == 1
+    assert "vehicle_category=3 (drawn)" in errors[0].message
+
+
+def test_a_relation_keeps_a_draw_point_that_is_no_whole_number() -> None:
+    # The midpoint 0.5 fails the relation and the ends are whole numbers: the
+    # next interior point the relation keeps is checked.
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0, "high": 1})
+    assert document.sweep is not None
+    document.sweep.relations.append("walker_category < 0.5")
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=0.25 (drawn)" in errors[0].message
+
+
+def test_an_unbounded_normal_is_checked_around_its_mean() -> None:
+    document = _document()
+    document.parameters[0].min = None
+    document.parameters[0].max = None
+    _drawn(document, "walker_category", {"type": "normal", "mean": 0, "std": 1})
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=-3 (drawn)" in errors[0].message
+
+
+def test_a_normal_bounded_on_one_side_is_checked_inside_its_draws() -> None:
+    distribution = NormalDistribution(mean=0.0, std=1.0, low=5.0)
+    parameter = DocumentParameter(name="p", default=5.0)
+    points = _draw_points(distribution, parameter, lambda value: True)
+    assert points[0] == 5.0
+    assert points[-1] == 8.0
+    assert all(5.0 <= v <= 8.0 for v in points)
+    assert any(v != int(v) for v in points)
+
+
+def test_a_warning_at_a_path_hides_no_draw_points_error_there() -> None:
+    # At the default the tolerance is only too small (a warning); a draw
+    # makes it negative (an error), at the same path.
+    document = _document()
+    document.parameters.append(
+        DocumentParameter(name="tolerance", default=0, min=-1, max=1)
+    )
+    _drawn(document, "tolerance", {"type": "uniform", "low": -1, "high": 0})
+    document.assertions.pass_conditions.append(
+        ConditionNode(
+            id="at_ten",
+            type="route_progress",
+            params={
+                "value": 10.0,
+                "anchor": "start",
+                "rule": "equal_to",
+                "tolerance": "${tolerance}",
+            },
+        )
+    )
+    issues = [
+        i
+        for i in validate_document(document).issues
+        if i.path == "assertions.pass[1].tolerance"
+    ]
+    assert [i.severity for i in issues] == ["warning", "error"]
+    assert "tolerance=-1 (drawn)" in issues[1].message
 
 
 def test_the_egos_model_is_not_chosen_by_a_parameter() -> None:
