@@ -585,6 +585,19 @@ def _lock_entry(cand: Candidate, path: Path, depends: Iterable[str]) -> dict:
     }
 
 
+def _check_output(out: Path, wheels: list[Path]) -> None:
+    """Refuse an output directory that is, or holds, a ``--wheels`` one: the
+    bundle empties its output first, which would delete its own inputs."""
+    root = out.resolve()
+    for directory in wheels:
+        held = directory.resolve()
+        if held == root or root in held.parents:
+            raise SystemExit(
+                f"the output {out} holds the --wheels directory {directory}: "
+                "writing the bundle there would delete its inputs first"
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -621,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
         help="resolve the newest PyPI versions again and rewrite the pins",
     )
     args = parser.parse_args(argv)
+    _check_output(args.output, args.wheels)
 
     dist = _pyodide_dist(args.pyodide_dist)
     target, pyodide, pyodide_lock = _pyodide_packages(dist)
