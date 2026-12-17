@@ -307,6 +307,9 @@ class JunctionSegmentSpec:
         traffic_light: Whether the junction is signalised for the ego: a
             traffic light on one of its junction lanelets or on the lanelet
             entering it.
+        traffic_light_arrow: Whether such a traffic light has an arrow bulb
+            for the ego's turn (``left``, ``right``, or ``up`` going
+            straight).
         crossing_from_left / crossing_from_right / crossing_from_opposite:
             Whether a lanelet entering the same junction from that approach
             conflicts with the ego's way through it.
@@ -326,6 +329,7 @@ class JunctionSegmentSpec:
 
     turn: str = "any"
     traffic_light: str = "any"
+    traffic_light_arrow: str = "any"
     crossing_from_left: str = "any"
     crossing_from_right: str = "any"
     crossing_from_opposite: str = "any"
@@ -376,6 +380,7 @@ _JUNCTION_KEYS = {
     "kind",
     "turn",
     "traffic_light",
+    "traffic_light_arrow",
     "crossing_from_left",
     "crossing_from_right",
     "crossing_from_opposite",

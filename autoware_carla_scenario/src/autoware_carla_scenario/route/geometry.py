@@ -1053,6 +1053,24 @@ class MapFeatures:
                 return True
         return False
 
+    @staticmethod
+    def traffic_light_arrows(lanelet: ConstLanelet) -> set[str]:
+        """The ``arrow`` attributes of the light bulbs of the traffic lights
+        regulating it (an Autoware map's ``light_bulbs``: ``left``, ``right``,
+        ``up``, or several joined by ``_``)."""
+        arrows: set[str] = set()
+        for element in lanelet.regulatoryElements:
+            if not MapFeatures.is_traffic_light(element):
+                continue
+            parameters = element.parameters
+            if "light_bulbs" not in parameters:
+                continue
+            for bulbs in parameters["light_bulbs"]:
+                for point in bulbs:
+                    if "arrow" in point.attributes:
+                        arrows.add(str(point.attributes["arrow"]))
+        return arrows
+
     def stop_line_by(
         self, lanelet: ConstLanelet, end_s: float, traffic_light: bool
     ) -> bool:
