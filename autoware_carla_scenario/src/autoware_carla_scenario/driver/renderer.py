@@ -484,9 +484,29 @@ class RendererDataBuilder:
         horizon = self._config.actor_horizon_m
         scene_reach = math.inf if reach_m is None else reach_m + _SCENE_REACH_MARGIN_M
         try:
+            # _seen reads the ego's transform from CARLA too.
             candidates = self._candidates(
                 ego_pose, None, horizon=max(horizon, scene_reach)
             )
+            # Those within the horizon exactly as build() judges them: among
+            # themselves; the ones beyond among every candidate.
+            within = [
+                candidate
+                for candidate in candidates
+                # As _candidates bounds them (NaN is within).
+                if not float(
+                    np.linalg.norm(candidate.pose.position - ego_pose.position)
+                )
+                > horizon
+            ]
+            seen = {int(candidate.actor.id) for candidate in self._seen(within)}
+            if len(within) < len(candidates):
+                inner = {int(candidate.actor.id) for candidate in within}
+                seen |= {
+                    int(candidate.actor.id)
+                    for candidate in self._seen(candidates)
+                    if int(candidate.actor.id) not in inner
+                }
         except RuntimeError:
             if not self._warned_unseen:
                 self._warned_unseen = True
@@ -497,23 +517,6 @@ class RendererDataBuilder:
                     exc_info=True,
                 )
             return frozenset()
-        # Those within the horizon exactly as build() judges them: among
-        # themselves; the ones beyond among every candidate.
-        within = [
-            candidate
-            for candidate in candidates
-            # As _candidates bounds them (NaN is within).
-            if not float(np.linalg.norm(candidate.pose.position - ego_pose.position))
-            > horizon
-        ]
-        seen = {int(candidate.actor.id) for candidate in self._seen(within)}
-        if len(within) < len(candidates):
-            inner = {int(candidate.actor.id) for candidate in within}
-            seen |= {
-                int(candidate.actor.id)
-                for candidate in self._seen(candidates)
-                if int(candidate.actor.id) not in inner
-            }
         return frozenset(
             int(candidate.actor.id)
             for candidate in candidates

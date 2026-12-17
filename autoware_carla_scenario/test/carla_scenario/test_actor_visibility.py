@@ -334,6 +334,17 @@ def test_a_carla_failure_leaves_no_road_user_out_and_warns_once(
     assert "may be told" in warnings[0].getMessage()
 
 
+def test_a_carla_failure_reading_the_egos_transform_is_caught_too() -> None:
+    ego = _ego()
+    world = _world(actors=[_vehicle(2, x=-20.0)])
+    config = DriverClientConfig(
+        actor_sensors=(ActorSensorConfig(horizontal_fov_deg=90.0),)
+    )
+    builder = RendererDataBuilder(world, ego, config)
+    ego.get_transform.side_effect = RuntimeError("time-out")
+    assert builder.unseen_actor_ids(Pose.identity()) == frozenset()
+
+
 def test_without_sensors_no_road_user_is_unseen() -> None:
     assert _unseen([_vehicle(2, x=10.0), _vehicle(3, x=-20.0)]) == frozenset()
 
