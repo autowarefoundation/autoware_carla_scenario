@@ -87,12 +87,29 @@ class SCol(IntEnum):
     """Column index of each quantity in the signalling signal (one row per
     `Signalling.sample_m` of route ahead)."""
 
+    #: The route's heading less the ego's, degrees, positive to the left.
     LEFT_SWING = 0
+    #: The same, positive to the right.
     RIGHT_SWING = 1
+    #: ``+gate_deg`` when the candidate shows the left indicator, ``-gate_deg`` else.
     INDICATE_LEFT = 2
     INDICATE_RIGHT = 3
+    #: ``+gate_deg`` when the left indicator is lit now, ``-gate_deg`` else.
     LIT_LEFT = 4
     LIT_RIGHT = 5
+    #: `Signalling.turn_lead_m` less how far ahead the next left turn starts,
+    #: m; ``-gate_deg`` when none starts within it.
+    LEFT_TURN_LEAD = 6
+    RIGHT_TURN_LEAD = 7
+    #: ``+gate_deg`` while the ego has to move `Signalling.lane_change_min_m`
+    #: or more to the left to where it is asked to drive, ``-gate_deg`` else.
+    LEFT_LANE_CHANGE = 8
+    RIGHT_LANE_CHANGE = 9
+    #: ``+gate_deg`` while it is still more than
+    #: `Signalling.lane_change_settled_m` to the right of where it is asked to
+    #: drive (so has to move left), ``-gate_deg`` else.
+    LEFT_ACROSS = 10
+    RIGHT_ACROSS = 11
 
 
 class PCol(IntEnum):

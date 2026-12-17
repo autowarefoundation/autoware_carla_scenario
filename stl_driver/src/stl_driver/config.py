@@ -671,6 +671,23 @@ class Signalling:
     #: Magnitude of the indicator columns, degrees: large enough that a gate
     #: decides an implication outright rather than trading against a swing.
     gate_deg: float = _default("signalling", "gate_deg")
+    #: How far before the start of a turn its indicator is lit, m: the usual
+    #: traffic-law 30 m.
+    turn_lead_m: float = _default("signalling", "turn_lead_m")
+    #: A turn starts where the route has swung this much towards it from its
+    #: heading at the ego, degrees: at a junction, about its entry. The route
+    #: carries no junctions, so this is where the turn's lane starts to bend.
+    turn_start_deg: float = _default("signalling", "turn_start_deg")
+    #: How long the indicator of a lane change is lit before the ego starts
+    #: to move across, s: the usual traffic-law 3 s.
+    lane_change_lead_s: float = _default("signalling", "lane_change_lead_s")
+    #: A move across of at least this much, to where the ego is asked to
+    #: drive (its route, or the offset off it the runtime asks for), is a lane
+    #: change to signal, m.
+    lane_change_min_m: float = _default("signalling", "lane_change_min_m")
+    #: A lane change is done once the ego is within this of where it is asked
+    #: to drive, m; its indicator stays lit until then.
+    lane_change_settled_m: float = _default("signalling", "lane_change_settled_m")
 
     def __post_init__(self) -> None:
         _validate(self)
