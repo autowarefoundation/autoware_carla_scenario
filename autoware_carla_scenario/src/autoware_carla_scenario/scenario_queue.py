@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, Union
@@ -47,15 +48,17 @@ logger = logging.getLogger(__name__)
 #: How many steps a second of cooldown is waited in (:func:`_wait_with_progress`).
 _COOLDOWN_STEPS_PER_SECOND = 10
 #: The most steps a cooldown can be waited in: tqdm takes the ``len()`` of
-#: their range, a C ``ssize_t`` (``sys.maxsize`` on a 64-bit host).
-_MAX_COOLDOWN_STEPS = 9223372036854775807
+#: their range, a C ``ssize_t``: ``sys.maxsize``, ``2**63 - 1`` on a 64-bit
+#: host and ``2**31 - 1`` on a 32-bit one (Pyodide's wasm32, #3570).
+_MAX_COOLDOWN_STEPS = sys.maxsize
 
 
 def check_cooldown_seconds(key: str, seconds: float) -> None:
     """Refuse a cooldown of *seconds*, finite and not negative, that is too
     long to wait out in :func:`_wait_with_progress`'s 0.1 s steps.
 
-    Above about 9.2e17 s, the steps do not fit in a ``ssize_t``, and from
+    Above about 9.2e17 s (2.1e8 s, about 6.8 years, on a 32-bit host), the
+    steps do not fit in a ``ssize_t``, and from
     about 1.8e307 s their count is not even finite: the wait raised a bare
     ``OverflowError`` before every case but the first, after CARLA started,
     rather than this ``ValueError`` before it.
