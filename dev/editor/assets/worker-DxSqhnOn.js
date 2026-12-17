@@ -45,6 +45,20 @@ def setup() -> str:
     return json.dumps({"grpc_stub": _install_grpc_stub()})
 
 
+def relabel(trajectory_path: str, light_labels: bool) -> str:
+    """Convert the last run's trajectory log at *trajectory_path* again, with
+    the traffic lights' labels shown in the 3D view as the recording opens,
+    or hidden (\`\`traffic_light_labels\`\`); the new recording's path.
+
+    The log names the map the run drew (\`\`/preview/maps/map.osm\`\`), which is
+    still there."""
+    import autoware_carla_scenario_rerun as converter
+
+    out = RUN_DIR / ("labels.rrd" if light_labels else "no-labels.rrd")
+    converter.convert(trajectory_path, str(out), traffic_light_labels=light_labels)
+    return str(out)
+
+
 def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
     """Run the document at *document_path* on the map files given; the
     :class:\`~autoware_carla_scenario.authoring.preview.PreviewResult\` as JSON."""
@@ -251,7 +265,7 @@ class _Experimental:
 
 
 experimental = _Experimental()
-`),o.runPython(`import sys; sys.path.insert(0, '/preview')`);let s=o.pyimport(`boot`);return n(`setup: ${s.setup()}`),{py:o,boot:s}}async function a(n,a){r??=i(n.wheels,a);let o;try{o=await r}catch(e){throw r=null,e}let{py:s,boot:c}=o;t=[],s.FS.writeFile(`/preview/document.yaml`,n.document),s.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),s.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),a(`Running the scenario…`);let l=JSON.parse(c.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`));return{result:l,recording:l.recording?s.FS.readFile(l.recording).slice():null,log:t.slice(-400).join(`
-`)}}function o(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let n=e.data,r=(e,t=[])=>self.postMessage(e,t);try{let e=await a(n,e=>r({type:`progress`,id:n.id,message:e}));r({type:`ok`,id:n.id,...e},e.recording?[e.recording.buffer]:[])}catch(e){r({type:`error`,id:n.id,message:`${o(e)}
+`),o.runPython(`import sys; sys.path.insert(0, '/preview')`);let s=o.pyimport(`boot`);return n(`setup: ${s.setup()}`),{py:o,boot:s}}async function a(e){if(!r)throw Error(`no run to convert again`);let{py:t,boot:n}=await r;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function o(n,a){r??=i(n.wheels,a);let o;try{o=await r}catch(e){throw r=null,e}let{py:s,boot:c}=o;t=[],s.FS.writeFile(`/preview/document.yaml`,n.document),s.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),s.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),a(`Running the scenario…`);let l=JSON.parse(c.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`));return{result:l,recording:l.recording?s.FS.readFile(l.recording).slice():null,log:t.slice(-400).join(`
+`)}}function s(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let n=e.data,r=(e,t=[])=>self.postMessage(e,t);try{if(n.type===`relabel`){let e=await a(n);r({type:`recording`,id:n.id,recording:e},[e.buffer]);return}let e=await o(n,e=>r({type:`progress`,id:n.id,message:e}));r({type:`ok`,id:n.id,...e},e.recording?[e.recording.buffer]:[])}catch(e){r({type:`error`,id:n.id,message:`${s(e)}
 ${t.slice(-40).join(`
 `)}`})}};

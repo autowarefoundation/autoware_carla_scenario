@@ -18,11 +18,11 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "32.1.1"
+   "version": "32.1.4"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
-   "version": "0.4.0"
+   "version": "0.5.0"
   },
   "carla-driver-interface": {
    "source": "pypi",
