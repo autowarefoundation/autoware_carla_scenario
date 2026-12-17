@@ -654,6 +654,39 @@ def _judge_metrics(
     )
 
 
+def _metrics_not_judged(
+    scenario: BaseScenario,
+    world: "carla.World",
+    result: ScenarioResult,
+    error: BaseException,
+) -> ScenarioResult:
+    """*result*, a run its live conditions already failed, once judging its
+    MetricConditions raised *error* (:func:`_judge_metrics`): the failure
+    stands -- a metric can only fail a run, never pass a failed one
+    (:func:`_merge_metric_verdicts`) -- and each MetricCondition is marked
+    not judged, with the error, unless it was already for a reason of its
+    own (the heavy metrics off), its status in *result* replaced in place.
+
+    Reads nothing off *world*: a MetricCondition's status does not, and the
+    error may be a server that is gone (#3585)."""
+    reason = f"{type(error).__name__}: {error}"
+    statuses: dict[str, ConditionStatus] = {}
+    for i, c in enumerate(scenario._fail_conditions):
+        if not is_post_run(c):
+            continue
+        condition = cast(MetricCondition, c)
+        if condition.get_details().get("judged") is not False:
+            condition.mark_not_judged(reason)
+        status = _build_condition_status(
+            condition, i, "fail", world, result.elapsed_seconds
+        )
+        statuses[status.label] = status
+    result.condition_statuses = [
+        statuses.pop(s.label, s) for s in result.condition_statuses
+    ] + list(statuses.values())
+    return result
+
+
 def _merge_metric_verdicts(
     scenario: BaseScenario,
     result: ScenarioResult,
@@ -2682,18 +2715,49 @@ class ScenarioRunner:
 
                 # The MetricConditions, on the metrics of the recorded frames,
                 # while the run's map is still loaded.
-                result = _judge_metrics(
-                    scenario,
-                    metric_recorder,
-                    world,
-                    result,
-                    scenario_name,
-                    trajectory,
-                    ended_by_condition=ended_by_condition,
-                )
+                loop_result: ScenarioResult = result
+                try:
+                    result = _judge_metrics(
+                        scenario,
+                        metric_recorder,
+                        world,
+                        loop_result,
+                        scenario_name,
+                        trajectory,
+                        ended_by_condition=ended_by_condition,
+                    )
+                except Exception as error:
+                    # A pass the metrics could not judge cannot be trusted:
+                    # the run errors (a dead CommonRoad worker, a metric that
+                    # read nothing, a route that cannot be placed).  A
+                    # failure stands -- a metric can only fail a run -- and
+                    # is written: raised, it would be lost, the case retried
+                    # and a retry that passes reported (#3585).
+                    if loop_result.passed:
+                        raise
+                    logger.error(
+                        "[%s] Judging the metric conditions failed; the run's "
+                        "failure stands (%s), its metric conditions not judged",
+                        scenario_name,
+                        loop_result.message,
+                        exc_info=True,
+                    )
+                    result = _metrics_not_judged(scenario, world, loop_result, error)
 
-                # Sampled before teardown, while the ego still exists.
-                coverage.end(world, clock.simulated)
+                # Sampled before teardown, while the ego still exists.  Best
+                # effort, as the coverage file (#2747): it does not judge the
+                # run, whose verdict is decided by now.  A collector whose end
+                # failed writes no file rather than one without its end.
+                try:
+                    coverage.end(world, clock.simulated)
+                except Exception:  # noqa: BLE001 - the verdict matters more
+                    logger.warning(
+                        "[%s] Sampling the coverage at the run's end failed; "
+                        "no coverage file is written",
+                        scenario_name,
+                        exc_info=True,
+                    )
+                    coverage = None
                 verdict_final = True
 
         finally:

@@ -1012,9 +1012,11 @@ closest to the threshold under `=`; `null`
 when it is not finite, a CriMe BTN of infinity say: the result files are
 strict JSON, which has no `NaN` or `Infinity`, and any value of a result that
 is not finite is written as `null`). A metric condition the run was not
-judged on -- its metric is heavy and the heavy metrics are off, or the run
-recorded no frame -- neither fails nor passes it, and its status says so: the
-message `not judged: heavy metrics off` (or `not judged: no frame recorded`),
+judged on -- its metric is heavy and the heavy metrics are off, the run
+recorded no frame, or judging the metrics of a run that had already failed
+raised (below) -- neither fails nor passes it, and its status says so: the
+message `not judged: heavy metrics off` (or `not judged: no frame recorded`,
+or `not judged: ` and the error, `not judged: CommonRoadWorkerError: ...`),
 and `"judged": false` and the `reason` in its details. In the
 [Scenario Editor](scenario_editor.md) it is the **Metric** card, under World,
 with its **Max NG seconds**.
@@ -1046,8 +1048,14 @@ one that raises in every frame evaluated (a map whose `get_waypoint` raises,
 say) fails the run with `MetricEvaluationError`
 (`autoware_carla_scenario.metric_batch`), as a CommonRoad metric failing in
 every frame does with `CommonRoadWorkerError` (below): a fail condition on it
-would otherwise pass without having judged anything. Then each metric
-condition judges its metric's series; a run that recorded no frame judges
+would otherwise pass without having judged anything. That is the run's error
+only when it had passed so far, as a pass nothing judged cannot be trusted
+(a queue retries it, `server.cooldown_max_retries`). A run that had already
+failed -- a fail condition such as a collision, a timeout, an ego that gave
+up -- stays failed, as a metric can only fail a run: the error is logged
+with its traceback, each metric condition is `not judged: ` and the error,
+and the failure is written, not retried, nor turned into an error a gate
+refuses its set for (#3585). Then each metric condition judges its metric's series; a run that recorded no frame judges
 none of them (each is `not judged: no frame recorded`). The metrics, and each metric condition's NG frames,
 go into the run's trajectory log (`metric` and `condition` records) and so
 into its Rerun recording ([Metrics in the recording](usage.md#metrics-in-the-recording)).
