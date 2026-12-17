@@ -76,6 +76,43 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _refuse_non_numbers(values: Any, defaults: Any, place: str) -> None:
+    """Refuse what is not a number in ``values`` where ``defaults`` holds one.
+
+    The core reads ``"nan"``, ``"inf"``, ``"-inf"`` and ``"int:<digits>"`` as
+    numbers (how :func:`_jsonable` writes the ones JSON cannot carry), so a
+    string a user wrote there -- YAML 1.1 reads an unquoted ``nan`` or ``inf``
+    as one -- would reach it as a number, and so would an object whose
+    ``repr`` (what :func:`_dumps` sends for one JSON cannot hold) is such a
+    text. A number setting takes an ``int`` or a ``float``, as it did before
+    the core: refuse anything else here, by its dotted key. A bool, ``None``,
+    a mapping or a list, a key that is no setting are left to the core, which
+    words them.
+
+    Raises:
+        ValueError: ``<place>.<key> must be a number, got <repr>``.
+    """
+    if not isinstance(values, Mapping) or not isinstance(defaults, Mapping):
+        return
+    for key, value in values.items():
+        if key not in defaults:
+            continue
+        default = defaults[key]
+        where = f"{place}.{key}" if place else str(key)
+        if isinstance(default, Mapping):
+            _refuse_non_numbers(value, default, where)
+        elif (
+            # `None` is `optimizer.time_budget_s`, a float or None.
+            (
+                default is None
+                or (isinstance(default, int | float) and not isinstance(default, bool))
+            )
+            and not isinstance(value, int | float | Mapping | list | tuple)
+            and value is not None
+        ):
+            raise ValueError(f"{where} must be a number, got {value!r}")
+
+
 def _dumps(value: Any) -> str:
     # `default=repr`: an object JSON cannot hold reaches the core as text, which
     # it refuses by name ("must be a number, got ...") as Python used to.
@@ -90,6 +127,7 @@ def _validate(settings: Any) -> None:
     """
     section = _SECTIONS[type(settings).__name__]
     values = asdict(settings)
+    _refuse_non_numbers(values, _DEFAULTS if section is None else _DEFAULTS[section], "")
     _core.validate_config(_dumps(values if section is None else {section: values}))
 
 
@@ -846,6 +884,7 @@ def config_from_mapping(
         ValueError: A key that is no setting, a mapping where a value goes (or
             the reverse), a value of the wrong type, or one the checks refuse.
     """
+    _refuse_non_numbers(mapping, _DEFAULTS, "config")
     merged = _core.config_from_mapping(
         _dumps(mapping), None if base is None else config_to_json(base)
     )
