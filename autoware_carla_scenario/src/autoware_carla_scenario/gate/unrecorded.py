@@ -35,6 +35,7 @@ from ..run_outputs import RESULT_SUFFIX as _RESULT_SUFFIX
 from .errored import (
     CASE_ERRORED,
     find_case_errored,
+    marker_mtime,
     marker_since,
     read_case_errored,
     written_since,
@@ -358,10 +359,13 @@ def _ran_since(job: Path, since: Optional[float]) -> bool:
     let that record, newer than the marker's attempt, be judged as this
     sweep's (#2922)."""
     marker = job / CASE_ERRORED
+    # Anything at the marker's name, a FIFO or a symbolic link too, as
+    # find_case_errored() counts it (#3591).
+    written = marker_mtime(marker)
     if since is None:
-        return marker.is_file() or _has_gate_record(job) or _has_result(job)
+        return written is not None or _has_gate_record(job) or _has_result(job)
     return (
-        written_since(marker, since)
+        (written is not None and written >= since)
         or _has_file_since(job, GATE_RECORD_SUFFIX, since)
         or _has_file_since(job, _RESULT_SUFFIX, since)
     )
