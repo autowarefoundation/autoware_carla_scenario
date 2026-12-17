@@ -846,6 +846,57 @@ class TestTheRunPicksItsRoute:
         found = [a for a in scenario._pre_tick_actions if isinstance(a, TurnAction)]
         assert [t.label for t in found] == turns
 
+    def test_an_ego_that_stops_on_the_way(self, loaded: None) -> None:
+        """#3528: routed to its stop first, and on to its goal once it has
+        stood there its dwell."""
+        from autoware_carla_scenario.actions import RoutingAction
+        from autoware_carla_scenario.conditions import AndCondition
+
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -10, "offset": -1.0, "dwell_s": 8}
+        ]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        # The stop is the goal it is first handed, 1 m towards the kerb, and
+        # the route's lanelets up to it its waypoints.
+        stop = scenario.goal_pose
+        assert stop is not None and stop.lanelet_id == rm.W_IN2
+        assert stop.t == pytest.approx(-1.0)
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == []
+        (depart,) = [
+            a for a in scenario._pre_tick_actions if isinstance(a, RoutingAction)
+        ]
+        assert depart.label == "ego_stop_0_depart"
+        assert depart._goal == _approx_pose(rm.N_OUT, 38.0)
+        assert [p.lanelet_id for p in depart._waypoints] == [rm.J[("W", "N")]]
+        assert isinstance(depart._condition, AndCondition)
+        assert [c.label for c in depart._condition._conditions] == [
+            "ego_stop_0_reached",
+            "ego_stop_0_not_passed",
+            "ego_stop_0_dwell",
+        ]
+
+    def test_stops_out_of_order_are_refused(self, loaded: None) -> None:
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -5},
+            {"anchor": "junction:0:entry", "ds": -15},
+        ]
+        with pytest.raises(ValueError, match="in order along the route"):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_without_a_goal_the_ego_does_not_stop(
+        self, loaded: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_goal"] = False
+        raw["route"]["ego_stops"] = [{"anchor": "junction:0:entry", "ds": -10}]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        assert scenario.goal_pose is None
+        assert "ego_stops needs a goal" in caplog.text
+
     def test_expanded_it_takes_the_match_it_was_given(
         self, loaded: None, road: tuple[Any, Any]
     ) -> None:

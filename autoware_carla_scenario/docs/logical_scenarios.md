@@ -163,6 +163,7 @@ assertions:
 | `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
+| `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before `max_matches` cuts it -- a deterministic sample spread over the map. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
@@ -244,6 +245,49 @@ route:
   the next lane over the middle of the lanelets side by side.
 * Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
   search finds only roads that have it.
+
+### An ego that stops on the way: bus stops
+
+A route bus stops at a bus stop, stands while its passengers board, and pulls
+out again. `ego_stops` lists such places along the route, in the order the
+ego comes to them (#3528):
+
+```yaml
+route:
+  segments:
+    - {kind: lane, length: {min: 80, max: 150}}
+    - {kind: junction}
+    - {kind: lane, length: {max: 40}}
+  ego_stops:
+    - {anchor: "junction:0:entry", ds: -40, offset: 1.0, dwell_s: 15}
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `anchor` | anchor or null | `null` (the route's start) | The named point `ds` counts from ([Anchors](#anchors)). |
+| `ds` | float | `0.0` | Metres along the route from the anchor. |
+| `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
+| `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
+
+* The ego is first routed to the first stop, as it is to its goal: the
+  route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or
+  its own) becomes the last leg's.
+* Once it has stood still for `dwell_s` within 5 m of a stop along the route,
+  it is re-routed to the next stop, or its goal -- a Routing card on the ego
+  named `ego_stop_<i>_depart`, which an `action_state` condition can wait on
+  (a road user overtaking the bus as it pulls out, say).
+* The stops must lie in order along the route ahead of the goal; a run whose
+  stops do not is refused, naming their route s. With no goal
+  (`ego_goal: false` and none of its own) there is nothing to route on to:
+  the ego is not stopped, with a warning.
+* The ego stops because it is routed there, so its driver must stop at its
+  goal: an Autoware ego does (pulling over towards the kerb when the stop is
+  off the centreline, as its goal planner does); a driver policy that drives
+  through its goal does not stop there.
+* Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
+  like every other route pose, and the scenario runs on any map. Ask for a
+  lane segment long enough to hold it, with the kerb on the side `offset`
+  points to (`lanes_left: {max: 0}` on a left-hand-traffic map).
 
 ### Route vertices (`path_source: route`)
 

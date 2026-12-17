@@ -19,7 +19,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from .conditions import ScenarioResult
     from .coordinate import OpenDrivePose
     from .gate.record import GateRecord
-    from .route.model import RouteMatch
+    from .route.model import EgoStopSpec, RouteMatch
 
 logger = logging.getLogger(__name__)
 
@@ -610,7 +610,120 @@ class DeclarativeScenario(BaseScenario):
             match.length,
             len(match.segments),
         )
+        self._plan_ego_stops(spec.ego_stops, match)
         self._send_ego_along(match, placed_at)
+
+    def _plan_ego_stops(
+        self, stops: "Sequence[EgoStopSpec]", match: "RouteMatch"
+    ) -> None:
+        """Send the ego to its first stop, and on from each once it has stood
+        there its dwell (``route.ego_stops``, docs/logical_scenarios.md).
+
+        The goal the route gave the ego becomes its last leg's: the ego is
+        routed to the first stop -- the route's lanelets up to it its
+        waypoints, as for a goal (:meth:`_send_ego_along`) -- and a
+        :class:`~autoware_carla_scenario.actions.RoutingAction` per stop
+        re-routes it to the next stop, or the goal, once it has stood still
+        for the stop's ``dwell_s`` within
+        :data:`~autoware_carla_scenario.route.model.EGO_STOP_REACH_M` of it
+        along the route.
+
+        Raises:
+            ValueError: A stop the route cannot place, or stops not in order
+                along the route ahead of the goal.
+        """
+        if not stops:
+            return
+        goal = self.goal_pose
+        if goal is None:
+            logger.warning(
+                "DeclarativeScenario '%s': route.ego_stops needs a goal for the "
+                "ego (route.ego_goal, or its own); the ego is not stopped",
+                self._document.id,
+            )
+            return
+        from .actions import RoutingAction  # noqa: PLC0415
+        from .conditions import (  # noqa: PLC0415
+            AndCondition,
+            RouteProgressCondition,
+            StandstillCondition,
+        )
+        from .conditions.comparison import ComparisonRule  # noqa: PLC0415
+        from .constants import EGO_ROLE_NAME  # noqa: PLC0415
+        from .route.active import scenario_route_frame  # noqa: PLC0415
+        from .route.model import EGO_STOP_REACH_M  # noqa: PLC0415
+        from .route.positions import resolve_route_pose  # noqa: PLC0415
+        from .trajectory.model import RouteLanePose  # noqa: PLC0415
+
+        frame = scenario_route_frame()
+        places: list[tuple[Lanelet2Pose, float]] = []
+        for index, stop in enumerate(stops):
+            pose = resolve_route_pose(
+                RouteLanePose(
+                    ds=stop.ds, offset=stop.offset, anchor=stop.anchor or "start"
+                ),
+                frame,
+            )
+            if not isinstance(pose, Lanelet2Pose):  # A lane pose always is.
+                raise ValueError(f"route.ego_stops[{index}] is not on a lane")
+            places.append((pose, frame.route_s_of(pose.lanelet_id, pose.s)))
+        goal_s = frame.route_s_of(goal.lanelet_id, goal.s)
+        along = [s for _, s in places] + [goal_s]
+        if any(b <= a for a, b in zip(along, along[1:])):
+            raise ValueError(
+                "route.ego_stops must lie in order along the route, before the "
+                f"ego's goal: route s {[round(s, 1) for s in along[:-1]]} m, "
+                f"goal {goal_s:.1f} m"
+            )
+        ids = list(match.lanelet_ids)
+        targets = [pose for pose, _ in places[1:]] + [goal]
+        for index, ((pose, s), target) in enumerate(zip(places, targets)):
+            first = ids.index(pose.lanelet_id) + 1 if pose.lanelet_id in ids else 0
+            last = (
+                ids.index(target.lanelet_id) if target.lanelet_id in ids else len(ids)
+            )
+            dwell = stops[index].dwell_s
+            self.register_pre_tick(
+                RoutingAction(
+                    EGO_ROLE_NAME,
+                    target,
+                    condition=AndCondition(
+                        [
+                            RouteProgressCondition(
+                                EGO_ROLE_NAME,
+                                s - EGO_STOP_REACH_M,
+                                label=f"ego_stop_{index}_reached",
+                            ),
+                            RouteProgressCondition(
+                                EGO_ROLE_NAME,
+                                s + EGO_STOP_REACH_M,
+                                ComparisonRule.LESS_THAN_OR_EQUAL,
+                                label=f"ego_stop_{index}_not_passed",
+                            ),
+                            StandstillCondition(
+                                EGO_ROLE_NAME,
+                                dwell,
+                                label=f"ego_stop_{index}_dwell",
+                            ),
+                        ],
+                        label=f"ego_stop_{index}_done",
+                    ),
+                    ground_projection=self._ground_projection,
+                    waypoints=[
+                        Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)
+                        for lanelet_id in ids[first:last]
+                    ],
+                    label=f"ego_stop_{index}_depart",
+                )
+            )
+        logger.info(
+            "DeclarativeScenario '%s': the ego stops %d time(s) on its way, at "
+            "route s %s m",
+            self._document.id,
+            len(places),
+            [round(s, 1) for _, s in places],
+        )
+        self.goal_pose = places[0][0]
 
     def _spawn_route_s(self) -> float:
         """Route s of the ego's spawn pose on the scenario's route.

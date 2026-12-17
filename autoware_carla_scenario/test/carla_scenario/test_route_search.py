@@ -135,6 +135,20 @@ class TestParsing:
                 r"segments\[0\]\.length: a range bound must be finite",
             ),
             ({"segments": [_lane()], "max_matches": 0}, "max_matches"),
+            ({"segments": [_lane()], "ego_stops": {"ds": 1}}, "ego_stops must be"),
+            ({"segments": [_lane()], "ego_stops": [{"at": 1}]}, "does not take"),
+            (
+                {"segments": [_lane()], "ego_stops": [{"dwell_s": 0}]},
+                r"ego_stops\[0\]\.dwell_s must be positive",
+            ),
+            (
+                {"segments": [_lane()], "ego_stops": [{"ds": float("nan")}]},
+                r"ego_stops\[0\]\.ds must be finite",
+            ),
+            (
+                {"segments": [_lane()], "ego_stops": [{"anchor": "kerb"}]},
+                "not a route anchor",
+            ),
             ({"segments": [_lane()], "colour": 1}, "does not take"),
         ],
     )
@@ -257,6 +271,37 @@ class TestParsing:
         # The authoring model refuses what the run would.
         with pytest.raises(ValueError, match=field):
             RouteSearch.model_validate(search)
+
+    def test_the_ego_may_stop_on_the_way(self) -> None:
+        """#3528: a bus stop, as a place along the route and a dwell."""
+        search = {
+            "segments": [_lane()],
+            "ego_stops": [{"anchor": "end", "ds": -30, "offset": -1, "dwell_s": 15}],
+        }
+        (stop,) = parse_route_search(search).ego_stops
+        assert (stop.anchor, stop.ds, stop.offset, stop.dwell_s) == (
+            "end",
+            -30.0,
+            -1.0,
+            15.0,
+        )
+        (default,) = parse_route_search(
+            {"segments": [_lane()], "ego_stops": [{}]}
+        ).ego_stops
+        assert (default.anchor, default.ds, default.dwell_s) == (None, 0.0, 10.0)
+        # The document keeps them, and hands them to the search.
+        sweep = RouteSearch.model_validate(search).to_sweep_dict()
+        assert sweep["ego_stops"] == [
+            {"anchor": "end", "ds": -30.0, "offset": -1.0, "dwell_s": 15.0}
+        ]
+        # None: the search is written as it was.
+        assert (
+            "ego_stops"
+            not in RouteSearch.model_validate({"segments": [_lane()]}).to_sweep_dict()
+        )
+        for bad in ({"dwell_s": 0}, {"ds": True}, {"anchor": "kerb"}):
+            with pytest.raises(ValueError):
+                RouteSearch.model_validate({"segments": [_lane()], "ego_stops": [bad]})
 
     def test_the_ego_may_spawn_lanes_across_from_the_route(self) -> None:
         """#3515: an ego that must change lanes to follow the route."""
