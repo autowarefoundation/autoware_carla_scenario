@@ -196,17 +196,16 @@ almost nothing.
 
 ## Setup
 
-stl_driver is a project of its own in this repository, with its own lock, not
-a member of the uv workspace. It no longer pulls torch, but it is built by
-maturin from Rust: from source, `uv sync` compiles the core and needs a Rust
-toolchain (stable, via [rustup](https://rustup.rs)), and a workspace member
-would make every `uv sync` and `uv run` of the framework do that. Python 3.10
-to 3.14, as the framework; the binding is one abi3 wheel per platform for all
-of them.
+stl_driver is a member of the repository's uv workspace: one lock (the root
+`uv.lock`) and one environment with the framework. It is built by maturin
+from Rust, so `uv sync` compiles the core and needs a Rust toolchain (stable,
+via [rustup](https://rustup.rs)). The framework does not depend on it, so
+installing `autoware-carla-scenario` needs none. Python 3.10 to 3.14, as the
+framework; the binding is one abi3 wheel per platform for all of them.
 
 ```bash
-cd stl_driver
-uv sync                      # builds the Rust core, installs the policy and its tests
+uv sync                      # from anywhere in the repository: builds the Rust core too
+cd stl_driver && uv run pytest
 ```
 
 A change to the Rust sources is rebuilt by the next `uv sync` or `uv run`
@@ -258,11 +257,11 @@ gives one served elsewhere its copy.
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
-so add it to the framework's environment and name it as the driver policy.
-From the repository root:
+and the workspace's environment has it, so name it as the driver policy. From
+the repository root:
 
 ```bash
-uv run --with-editable ./stl_driver scenario scenario=cut_in/left map=town10hd_opt \
+uv run scenario scenario=cut_in/left map=town10hd_opt \
   ego.spawn_lanelet_id=324 scenario.npc_lanelet_id=446 \
   ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
   driver.transport=direct driver.control.longitudinal_controller=time_indexed

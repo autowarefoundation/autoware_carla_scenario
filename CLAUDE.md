@@ -70,7 +70,8 @@ When the user asks to "run the tests", "verify locally", or otherwise validate a
 change end-to-end:
 
 1. Run `uv sync --dev` once, then `uv run pytest -n auto`. No apt packages, no
-   Docker, no compiler.
+   Docker; a Rust toolchain (cargo, stable) for the workspace's `stl_driver`
+   member, which maturin builds.
 2. `uv run pytest` selects every test, as CI does (`-n auto`, no testmon).
    Before opening a PR, run what CI runs: `uv run pytest -n auto -o addopts= -m "not slow"`.
 3. Prefer a targeted `uv run pytest <file>` while iterating — the `slow`
@@ -222,13 +223,13 @@ If pre-commit hooks fail:
 
 ## Project Structure
 
-- `autoware_carla_scenario/` - The framework package (the only uv workspace member)
+- `autoware_carla_scenario/` - The framework package (a uv workspace member, with `stl_driver`)
   - `src/autoware_carla_scenario/` - Package sources
   - `test/` - pytest suite
   - `docs/`, `mkdocs.yml` - Documentation
 - `data/` - The nishishinjuku fixture map (Lanelet2 `.osm` and its committed OpenDRIVE `.xodr`) shared by the tests and the example configs
 - `examples/scenario_package_template/` - A standalone scenario package to copy
-- `stl_driver/` - The STL policy, a simulated ego for tuning scenarios. A project of its own with its own `uv.lock`, excluded from the workspace because it is built by maturin from Rust (a PyO3 binding, `stl_driver/python/`, of the core in `stl_driver/core/`), so syncing it from source needs a Rust toolchain; test it from that directory (`uv sync && uv run pytest`), and add it to the framework's environment with `uv run --with-editable ./stl_driver ...` (`stl_driver/README.md`)
+- `stl_driver/` - The STL policy, a simulated ego for tuning scenarios. A workspace member built by maturin from Rust (a PyO3 binding, `stl_driver/python/`, of the core in `stl_driver/core/`), so `uv sync` needs a Rust toolchain; the framework never depends on it (`test_workspace_dependencies.py`), so installing the framework does not. It is in the workspace's environment, so `uv run scenario ... driver.policy=stl_driver.policy:...` finds it; its own suite runs from that directory (`cd stl_driver && uv run pytest`, and `cargo test` for the core) (`stl_driver/README.md`)
 - `commonroad_metrics/` - The CommonRoad worker: CriMe's criticality measures and CommonRoad-Reach's drivable area, behind the framework's CommonRoad metrics (`crime_ttc_s`, `reach_drivable_area_m2`, ...; docs/metrics.md). A project of its own with its own `uv.lock`, excluded from the workspace because commonroad-io pins protobuf 3 and CommonRoad-Reach builds for CPython 3.10-3.11 only; the framework runs it as a process (`autoware_carla_scenario/commonroad/`) and speaks JSON lines to it. Test it from that directory (`uv sync && uv run pytest`)
 - The scenario-writing agent skills (`write-scenario`, `review-scenario`, `debug-concrete-scenario` and the `scenario-*` knowledge they build on) ship in the package, `autoware_carla_scenario/src/autoware_carla_scenario/agent/skills/`, one directory per skill, agent-neutral (no Claude Code-only tool names; the framework's source as `<framework>/`, so they work in a scenario package's repository too). `scenario-agent` (the `agent` extra) installs them -- each a bundled skill of agent-skill-installer (`SkillProject` with `bundled_skill_path`), copied from the installed package -- into Claude Code or Codex in the Git repository holding the working directory and starts the agent (`uv run scenario-agent claude "..."`; docs/coding_agents.md). The installer writes a discoverability block per skill at the end of this file and of `AGENTS.md`: those blocks are generated -- edit the skill's `description` and re-run `scenario-agent <agent> --install-only` for both agents (`test_agent_skills.py` checks they match)
 - `web_editor/` - The Scenario Editor, a static web app published with the docs at `<site>/editor/` (no server; design: `web_editor/DESIGN.md`)
