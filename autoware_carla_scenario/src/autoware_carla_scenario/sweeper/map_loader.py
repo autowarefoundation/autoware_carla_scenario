@@ -111,9 +111,11 @@ def load_map(paths: "MapPaths") -> lanelet2.core.LaneletMap:
     """Load the Lanelet2 map a resolved ``map`` config names.
 
     The one way this framework turns a resolved map config into a parsed map.
-    The sweeper, the sweep resolver and the editor's preview all load the same
-    map for the same purpose -- deciding which lanelet a scenario means -- so
-    they ask the same way, with the same three inputs.
+    The sweeper, the sweep resolver and the editor's preview all load a map for
+    the same purpose -- deciding which lanelet a scenario means -- so they ask
+    the same way, with the same three inputs.  (The editor's preview asks only
+    for a map that names a Lanelet2 file: it does not preview an OpenDRIVE-only
+    one.)
 
     A map with only an OpenDRIVE file (``map.xodr_path`` set,
     ``map.lanelet2_path`` null) is read as a run reads it: as the Lanelet2 map
@@ -137,6 +139,9 @@ def load_map(paths: "MapPaths") -> lanelet2.core.LaneletMap:
             paths.lanelet2_path, paths.xodr_path, paths.projector_type
         )
     except ImportError as error:  # only an OpenDRIVE file, and no roadgen
+        # As a FileNotFoundError, the error a map naming no Lanelet2 file has
+        # always raised: every caller already reports it (load_sweep_map as an
+        # invalid sweep), so it still refuses the map, now saying why.
         raise FileNotFoundError(f"{no_map} ({error})") from error
     if lanelet2_path is None:
         raise FileNotFoundError(no_map)

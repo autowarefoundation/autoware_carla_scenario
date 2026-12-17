@@ -2085,7 +2085,10 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
             MapResolutionError, MapCacheError), an ``OSError`` resolving it
             (the map cache's root not a directory, say), a Lanelet2 file that
             is missing (``FileNotFoundError``) or that Lanelet2 cannot read
-            (any ``OSError``, or its parser's ``RuntimeError``), or a
+            (any ``OSError``, or its parser's ``RuntimeError``), an
+            OpenDRIVE-only map that roadgen cannot convert to a Lanelet2 map
+            (naming the OpenDRIVE file, or saying roadgen is not installed,
+            #3531), or a
             content pack (``map.pack``) that cannot be fetched or does not
             carry the map (MapPackError, PackAccessError: no GitHub token,
             say, #2198); naming the map's ``map_projector_info.yaml`` and
@@ -2126,6 +2129,11 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
     except ValueError as exc:  # a bad map_origin (#3311) or geoReference
         raise ValueError(f"{prefix}{exc}") from exc
     except (OSError, RuntimeError) as exc:  # RuntimeError: Lanelet2's parser
+        if paths.lanelet2_path is None:  # converting the OpenDRIVE (#3531)
+            raise ValueError(
+                f"{prefix}Could not read the Lanelet2 map converted from the "
+                f"OpenDRIVE {paths.xodr_path}: {exc}"
+            ) from exc
         raise ValueError(
             f"{prefix}Could not read the Lanelet2 map {paths.lanelet2_path}: {exc}"
         ) from exc

@@ -17,7 +17,10 @@ roadgen = pytest.importorskip("roadgen")
 
 import lanelet2  # noqa: E402
 
-from autoware_carla_scenario.coordinate.projection import load_lanelet2  # noqa: E402
+from autoware_carla_scenario.coordinate.projection import (  # noqa: E402
+    load_lanelet2,
+    map_origin,
+)
 from autoware_carla_scenario.maps.derived_lanelet2 import (  # noqa: E402
     DERIVED_LANELET2_PROJECTION,
     derived_lanelet2_dir,
@@ -100,6 +103,16 @@ def test_lanelet2_side_converts_an_opendrive_only_map(xodr: Path) -> None:
     )
 
 
+def _run_map(xodr: Path) -> "lanelet2.core.LaneletMap":
+    """The converted map as a run's MapManager reads it: anchored where
+    map_origin says, with the derived map's projection."""
+    path = lanelet2_from_opendrive(xodr)
+    (lat, lon, alt), _ = map_origin(path, xodr)
+    return load_lanelet2(
+        path, lanelet2.io.Origin(lat, lon, alt), DERIVED_LANELET2_PROJECTION
+    )[0]
+
+
 def _sweep_map(xodr: Path) -> object:
     from omegaconf import OmegaConf
 
@@ -117,14 +130,15 @@ def test_a_sweep_loads_the_converted_map_of_an_opendrive_only_map(
     lanelets = list(lanelet_map.laneletLayer)  # type: ignore[attr-defined]
     assert len(lanelets) == 2
     # The ids and the frame a run reads: the same cached conversion.
-    run_map, _, _ = load_lanelet2(
-        lanelet2_from_opendrive(xodr),
-        lanelet2.io.Origin(0.0, 0.0),
-        DERIVED_LANELET2_PROJECTION,
-    )
+    run_map = _run_map(xodr)
     assert sorted(ll.id for ll in lanelets) == sorted(
         ll.id for ll in run_map.laneletLayer
     )
+    for ll in lanelets:
+        run_ll = run_map.laneletLayer[ll.id]
+        assert [(p.x, p.y) for p in ll.centerline] == pytest.approx(
+            [(p.x, p.y) for p in run_ll.centerline]
+        )
     for ll in lanelets:
         xs = [p.x for p in ll.centerline]
         assert min(xs) == pytest.approx(100.0, abs=0.1)
@@ -169,14 +183,7 @@ def test_scenario_expand_sweeps_the_lanelets_of_an_opendrive_only_map(
 ) -> None:
     from autoware_carla_scenario.sweeper.expand import expand_config
 
-    ids = {
-        ll.id
-        for ll in load_lanelet2(
-            lanelet2_from_opendrive(xodr),
-            lanelet2.io.Origin(0.0, 0.0),
-            DERIVED_LANELET2_PROJECTION,
-        )[0].laneletLayer
-    }
+    ids = {ll.id for ll in _run_map(xodr).laneletLayer}
     cases = expand_config(_sweep_config(xodr))
     assert sorted(cases) == sorted([f"ego.spawn_lanelet_id={i}"] for i in ids)
 
@@ -205,3 +212,16 @@ def test_lanelet_constraint_sweeper_reads_an_opendrive_only_map(
         sweeper.sweep([])
     assert len(seen) == 1
     assert len(list(seen[0].laneletLayer)) == 2  # type: ignore[attr-defined]
+
+
+def test_a_failed_conversion_names_the_opendrive(
+    xodr: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _fail(_xodr: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(
+        "autoware_carla_scenario.maps.derived_lanelet2.lanelet2_from_opendrive", _fail
+    )
+    with pytest.raises(ValueError, match=r"converted from the OpenDRIVE .*road\.xodr"):
+        _sweep_map(xodr)

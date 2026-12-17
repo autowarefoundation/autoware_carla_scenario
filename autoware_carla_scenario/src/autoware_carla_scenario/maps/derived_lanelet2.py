@@ -82,9 +82,10 @@ def lanelet2_side(
     the lanelets a sweep picks are the ones the run places vehicles on.
 
     Returns:
-        ``(lanelet2_path, projector_type)``: as given when the map names a
-        Lanelet2 file or has no OpenDRIVE file to convert, ``lanelet2_path``
-        then ``None`` in the latter case.
+        ``(lanelet2_path, projector_type)``.  The converted map and
+        :data:`DERIVED_LANELET2_PROJECTION` for a map with only an OpenDRIVE
+        file; otherwise the two arguments unchanged, so ``lanelet2_path`` is
+        ``None`` for a map with neither file.
 
     Raises:
         ImportError: The map has only an OpenDRIVE file and roadgen is not
