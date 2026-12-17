@@ -114,7 +114,10 @@ def preview_overrides(
         "driver.transport=direct",
         # mini-carla renders nothing, and the STL driver reads no camera.
         "driver.cameras=[]",
-        "driver.send_renderer_data=false",
+        # The renderer data stays on: it is not rendering but the ground truth
+        # the STL driver drives on (the other road users, the lights, the
+        # speed limit, a set_speed's velocity limit); without it the ego
+        # drives blind into the traffic.
         # The plan is tracked on its own clock (stl_driver/README.md).
         "driver.control.longitudinal_controller=time_indexed",
         "rerun.enabled=true",
