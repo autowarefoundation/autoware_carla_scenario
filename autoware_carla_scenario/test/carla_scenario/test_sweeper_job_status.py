@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import stat
+from pathlib import Path
+from typing import Any, Callable
+
 import pytest
 
 from autoware_carla_scenario.sweeper import job_status
@@ -63,3 +68,22 @@ def test_whole_job_seconds_refuses_the_rest(seconds: float) -> None:
 @pytest.mark.parametrize(("verdict", "expected"), [(True, 0), (False, 3), (None, 1)])
 def test_verdict_exit_code(verdict: bool | None, expected: int) -> None:
     assert verdict_exit_code(verdict) == expected
+
+
+def test_a_fifo_marker_is_replaced_not_read(
+    tmp_path: Path, promptly: Callable[..., Any]
+) -> None:
+    """The sweeper writes each attempt's marker over the one there, reading
+    it for when the attempt started: a FIFO there is never opened (#3591)."""
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, read_case_errored
+
+    marker = tmp_path / CASE_ERRORED
+    os.mkfifo(marker)
+    since = promptly(job_status._write_unfinished_marker, (tmp_path, None), ("a=1",), 1)
+    assert since == marker.stat().st_mtime
+    os.unlink(marker)
+    os.mkfifo(marker)
+    promptly(job_status._write_marker, (tmp_path, None), ("a=1",), 1, 1)
+    assert stat.S_ISREG(os.lstat(marker).st_mode)
+    data = read_case_errored(marker)
+    assert data is not None and data["overrides"] == ["a=1"]

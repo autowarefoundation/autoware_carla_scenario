@@ -363,7 +363,12 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   before the marker was removed. A result older than the marker is an
   earlier run's in the same directory, and the marker counts. A marker of a
   job given up still counts beside a result, which may be an earlier
-  attempt's, and so does a marker that cannot be read.
+  attempt's, and so does a marker that cannot be read. Anything at the
+  marker's name that is not a regular file -- a FIFO, a symbolic link, a
+  directory -- is never opened (a FIFO would block the gate until something
+  wrote to it, #3591): it is a marker that cannot be read, and counts. A
+  symbolic link is not followed even to a marker the sweep wrote, so a job's
+  marker cannot be made to read as one beside a newer result.
 
   ```text
   scenario-gate: multirun/2026-11-06/12-00-00: 7 job(s) of the sweep raised, timed out, crashed or did not finish, and left no gate record (3 (timed out after 900s), 4 (crashed (SIGSEGV)), 5 (exit code 1), 6 (exit code 1), 7 (did not finish (its process died, or the sweep was stopped)), and 2 more); the gate would be judged over the runs that survived. Run them again, or pass --allow-unrecorded to judge the records there are
