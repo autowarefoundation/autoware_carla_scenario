@@ -3123,15 +3123,36 @@ condition held only at or after <code>end_time</code> -- is never placed: no pro
 spawned, no lane closed and no background vehicle removed. A warning names the
 action and the times, and the action completes, so an <code>action_state</code>
 condition waiting for it sees it end (#2719).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConstructionSettings</span><span class="p">,</span> <span class="n">ConstructionZoneAction</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">ConstructionZoneAction</span><span class="p">(</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>        <span class="mi">1043</span><span class="p">,</span> <span class="n">start_s</span><span class="o">=</span><span class="mf">120.0</span><span class="p">,</span> <span class="n">end_s</span><span class="o">=</span><span class="mf">260.0</span><span class="p">,</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>        <span class="n">settings</span><span class="o">=</span><span class="n">ConstructionSettings</span><span class="p">(</span><span class="n">construction_type</span><span class="o">=</span><span class="s2">"mixed"</span><span class="p">,</span> <span class="n">side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">),</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>        <span class="n">start_time</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">)</span>
+<p>With <code>route_pose</code> (a <code>RouteLanePose</code>: <code>ds</code>, <code>d_lane</code>, <code>anchor</code>, no <code>offset</code>
+or <code>yaw</code>), the lane is found on the scenario's route instead of from
+<code>lanelet_id</code>, which is then ignored: when the zone is placed, the pose is
+resolved on the route (an <code>anchor</code> of the route search, or, without one, the
+ego's place on the route then), and <code>start_s</code> and <code>end_s</code> count from where it
+lands, along that lane. A logical scenario places its zone this way on any
+map its route search matches. A pose the route cannot place is said once with
+a warning, and the zone is not placed. Any other pose kind, or a lane pose
+with an <code>offset</code> or a <code>yaw</code>, is refused when the action is built.
+See <a href="../logical_scenarios/#a-work-zone-on-the-route-the-construction_zone-card">Logical Scenarios</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">ConstructionSettings</span><span class="p">,</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">ConstructionZoneAction</span><span class="p">,</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">RouteLanePose</span><span class="p">,</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">)</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">ConstructionZoneAction</span><span class="p">(</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>        <span class="mi">1043</span><span class="p">,</span> <span class="n">start_s</span><span class="o">=</span><span class="mf">120.0</span><span class="p">,</span> <span class="n">end_s</span><span class="o">=</span><span class="mf">260.0</span><span class="p">,</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>        <span class="n">settings</span><span class="o">=</span><span class="n">ConstructionSettings</span><span class="p">(</span><span class="n">construction_type</span><span class="o">=</span><span class="s2">"mixed"</span><span class="p">,</span> <span class="n">side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">),</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>        <span class="n">start_time</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="p">)</span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="p">)</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="c1"># 80 m before the route's first junction, 40 m long, on any map.</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">ConstructionZoneAction</span><span class="p">(</span>
+<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>        <span class="mi">0</span><span class="p">,</span> <span class="n">start_s</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">end_s</span><span class="o">=</span><span class="mf">40.0</span><span class="p">,</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>        <span class="n">route_pose</span><span class="o">=</span><span class="n">RouteLanePose</span><span class="p">(</span><span class="n">ds</span><span class="o">=-</span><span class="mf">80.0</span><span class="p">,</span> <span class="n">anchor</span><span class="o">=</span><span class="s2">"junction:0:entry"</span><span class="p">),</span>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>    <span class="p">)</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="p">)</span>
 </code></pre></div>
 <h3 id="urban-construction-zones">Urban construction zones<a class="headerlink" href="#urban-construction-zones" title="Permanent link">&para;</a></h3>
 <p><code>layout="urban"</code> lays out TeraSim's <code>UrbanConstructionAdversity</code>
@@ -3319,7 +3340,7 @@ action starts from these values.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 10:35:15 UTC"><span class="timeago" datetime="2026-12-12T10:35:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 10:35:15 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 22:27:10 UTC"><span class="timeago" datetime="2026-12-17T22:27:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 22:27:10 UTC">2026-12-17</span>
   </span>
 
     
