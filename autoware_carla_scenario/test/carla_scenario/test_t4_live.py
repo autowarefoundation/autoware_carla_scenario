@@ -666,8 +666,8 @@ def test_a_run_ups_rows_are_before_the_runs_first_tick() -> None:
         )
 
     seen: dict[int, int] = {}
-    for frame in range(90, 95):  # the run-up
-        times = tick(frame, 0.0)
+    for frame in range(90, 95):  # the run-up; float noise is not the clock
+        times = tick(frame, 1e-9 if frame == 92 else 0.0)
         assert times == {f: (f - 90) * 50_000_000 for f in times}
         # The same frame, the same time, in every run-up scene.
         assert all(seen.get(f, t) == t for f, t in times.items())

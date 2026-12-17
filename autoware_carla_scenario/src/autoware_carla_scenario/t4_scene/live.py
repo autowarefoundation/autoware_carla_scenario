@@ -34,9 +34,10 @@ Once the run's clock has started, every row's time is that clock's on its
 frame -- the ``t`` of the run's trajectory log, and the time the exported
 scene gives it -- not the time since this log's first row: the runner records
 the clock's first frame before it ticks, and the ego is first told of a tick
-one after it (and, with a run-up, of ticks before it).  The first tick told a
-non-zero ``elapsed`` says on which frame the clock read 0 (#3537).  Before
-that -- a run-up's ticks, all told 0 -- the times count from the first tick
+one after it (and, with a run-up, of ticks before it).  The first tick told
+an ``elapsed`` of at least half a tick -- the clock has started -- says on
+which frame the clock read 0 (#3537).  Before that -- a run-up's ticks, all
+told 0 -- the times count from the first tick
 taken, so the scenes' clock moves once, when the run's starts, and the
 run-up's rows are before 0 from then on.  On a tick on the offline
 converter's grid (a whole ``step_s`` since the clock's first frame) the rows
@@ -274,8 +275,11 @@ class LiveT4Scene:
         # frame, the one the runner records before it ticks (#3537).  Before
         # then (a run-up's ticks, all told 0) they count from the first tick
         # taken, so the scenes' clock moves once, not on every tick.
-        if self._clock_start is None and math.isfinite(elapsed) and elapsed > 0.0:
-            self._clock_start = log.last_frame - round(elapsed * 1e9 / _TICK_NS)
+        # At least half a tick: a reading of float noise above 0 is still a
+        # run-up's, and must not fix the clock's start a tick late.
+        ticks = elapsed * 1e9 / _TICK_NS if math.isfinite(elapsed) else 0.0
+        if self._clock_start is None and ticks >= 0.5:
+            self._clock_start = log.last_frame - round(ticks)
         log.first_frame = (
             self._first_tick if self._clock_start is None else self._clock_start
         )

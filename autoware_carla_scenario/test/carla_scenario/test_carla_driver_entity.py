@@ -2070,20 +2070,25 @@ def test_the_scenes_times_are_the_runs_clock_through_on_tick(
     for frame[0] in range(90, 96):  # a run-up: the ego is told 0
         entity.on_tick(world, 0.0)
     run_up = scenes()
-    assert len(run_up) >= 2
-    for times in run_up:
-        assert times
-        assert times == {f: (f - 90) * 50_000_000 for f in times}
+    # Drives on 90, 92 and 94, a row every 0.1 s back to the first tick.
+    assert run_up == [
+        {f: (f - 90) * 50_000_000 for f in range(first, last + 1, 2)}
+        for first, last in ((90, 90), (90, 92), (90, 94))
+    ]
     # The runner's own ticks (96..99), then the clock's first frame (100),
     # which the ego is not told of.
     for frame[0] in range(101, 108):
         entity.on_tick(world, (frame[0] - 100) * _TICK_S)
     run = scenes()[len(run_up) :]
-    assert run
-    for times in run:
-        assert times
-        assert times == {f: (f - 100) * 50_000_000 for f in times}
-    assert min(run[-1]) <= 95  # the run-up's rows, before 0
+    # Drives on 101, 103, 105 and 107, back to the run-up's rows (before 0;
+    # the runner's ticks between are rows the ego is not on).
+    assert run == [
+        {
+            f: (f - 100) * 50_000_000
+            for f in range(last - 2 * ((last - 90) // 2), last + 1, 2)
+        }
+        for last in (101, 103, 105, 107)
+    ]
     entity.on_scenario_end(world)
 
 
