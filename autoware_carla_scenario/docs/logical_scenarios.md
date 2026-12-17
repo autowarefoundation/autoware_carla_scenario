@@ -267,7 +267,7 @@ route:
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
 | `anchor` | anchor or null | `null` (the route's start) | The named point `ds` counts from ([Anchors](#anchors)). |
-| `ds` | float | `0.0` | Metres along the route from the anchor. |
+| `ds` | float | `0.0` | Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default `ego_spawn_s` of 0, a stop left at the defaults (`anchor: null`, `ds: 0`) is at the spawn and is refused. |
 | `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
 | `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
 
@@ -281,7 +281,10 @@ route:
 * The stops must lie in order along the route, ahead of the ego's spawn
   (`ego_spawn_s`, or the spawn an expansion wrote) and before its goal; a
   stop at the spawn or behind it, like one out of order, is refused, naming
-  the stops', the spawn's and the goal's route s (#3544). With no goal
+  each stop's anchor and `ds` with its route s, and the spawn's and the
+  goal's route s (#3544). With the default `ego_spawn_s` of 0, the ego
+  spawns at the route's start, so a stop left at `anchor: null`, `ds: 0` is
+  at the spawn and refused: give it a `ds` that puts it ahead. With no goal
   (`ego_goal: false` and none of its own) there is nothing to route on to:
   the ego is not stopped, with a warning.
 * The ego stops because it is routed there, so its driver must stop at its

@@ -689,11 +689,20 @@ class DeclarativeScenario(BaseScenario):
         stops_s = [s for _, s in places]
         along = ([] if spawn_s is None else [spawn_s]) + stops_s + [goal_s]
         if any(b <= a for a, b in zip(along, along[1:])):
-            spawn = "" if spawn_s is None else f"spawn {spawn_s:.1f} m, "
+            # The authored place too: a ds before the route's start is
+            # clamped to route s 0, which alone would mislead.
+            authored = ", ".join(
+                f"{stop.anchor or 'start'} {stop.ds:+g} m (route s {s:.1f} m)"
+                for stop, s in zip(stops, stops_s)
+            )
+            if spawn_s is None:
+                where, spawn = "before the ego's goal", ""
+            else:
+                where = "ahead of the ego's spawn and before its goal"
+                spawn = f"spawn route s {spawn_s:.1f} m, "
             raise ValueError(
-                "route.ego_stops must lie in order along the route, ahead of "
-                f"the ego's spawn and before its goal: route s "
-                f"{[round(s, 1) for s in stops_s]} m, {spawn}goal {goal_s:.1f} m"
+                f"route.ego_stops must lie in order along the route, {where}: "
+                f"{authored}; {spawn}goal route s {goal_s:.1f} m"
             )
         ids = list(match.lanelet_ids)
         targets = [pose for pose, _ in places[1:]] + [goal]
