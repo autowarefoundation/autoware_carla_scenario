@@ -224,8 +224,17 @@ From the repository root:
 uv run --with-editable ./stl_driver scenario scenario=cut_in/left map=town10hd_opt \
   ego.spawn_lanelet_id=324 scenario.npc_lanelet_id=446 \
   ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
-  driver.transport=direct
+  driver.transport=direct driver.control.longitudinal_controller=time_indexed
 ```
+
+Track the plan with the `time_indexed` longitudinal controller, which reads
+the plan on its own clock. The default `pid` is Autoware's: its target speed
+is a forward moving average over the next eight plan points, plus a 0.17 s
+delay compensation, so it aims about half a second ahead of the plan. Against a
+planner that re-plans from the measured speed every step, as this one does,
+that lead is added on every step: pulling out of a turn with plans inside
+0.78 m/s^2, `pid` drove the vehicle to 1.05 m/s^2, where `time_indexed` kept it
+within 0.86 m/s^2. Stops at a stop line or at a route's end held either way.
 
 `warmed_up_policy` compiles the search while the policy loads. Named as
 `stl_driver.policy:EgoPolicy` instead, the compile happens inside the first
