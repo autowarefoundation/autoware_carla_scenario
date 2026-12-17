@@ -133,11 +133,14 @@
               placeholder="segments:&#10;  - {kind: lane, length: {min: 30, max: 60}}&#10;  - {kind: junction, turn: left}&#10;  - {kind: lane, length: {max: 40}}">{{ route_yaml(document) }}</textarea></label>
     <p class="ed-help">
       Segments in driving order: <code>lane</code> (length, lanes_left,
-      lanes_right, opposite_lane, shape, stop_line, traffic_light_stop_line) and
-      <code>junction</code> (turn, traffic_light, crossing_from_left / right /
-      opposite, crosswalk_entry / exit, length, paths: approach, turn, before,
-      after, path, crosses), plus ego_spawn_s, ego_spawn_d_lane, ego_goal,
-      ego_goal_margin, match_index, max_matches, seed. Empty removes it.
+      lanes_right, opposite_lane, shape, stop_line, traffic_light_stop_line,
+      private) and <code>junction</code> (turn, form, traffic_light,
+      traffic_light_arrow, crossing_from_left / right / opposite,
+      approach_from_left / right / opposite, crosswalk_entry / exit, length,
+      private, paths: approach, turn, before, after, path, crosses, private),
+      plus ego_spawn_s, ego_spawn_d_lane, ego_goal, ego_goal_margin,
+      match_index, max_matches, seed, ego_stops (anchor, ds, offset, dwell_s).
+      Empty removes it.
     </p>
   </div>
 </form>

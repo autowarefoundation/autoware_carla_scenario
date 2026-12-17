@@ -9,6 +9,10 @@ driver:
   # own BaseDriver. null dials a policy serving at `address` in a process of its own:
   #   carla-driver-interface serve --policy route_follower --port 50051
   policy: null
+  # A YAML file of the keyword arguments `policy` is built with (a mapping), or null
+  # for none. stl_driver takes `config:` (its STLDriverConfig, by field), e.g.
+  #   config: {cruise_speed_mps: 11.1, limits: {max_accel_mps2: 1.0}}
+  policy_settings: null
   # How the run reaches the policy. tcp: dial `address`, or serve `policy` on a free
   # local port. unix: a Unix socket instead -- `policy` on one of the run's own, or
   # `address` naming one (unix:///run/policy.sock). direct: call the servicer of the

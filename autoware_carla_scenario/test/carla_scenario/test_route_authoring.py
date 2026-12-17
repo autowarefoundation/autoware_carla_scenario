@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,8 +45,11 @@ from autoware_carla_scenario.authoring.hydra_config import (
     build_scenario_config,
 )
 from autoware_carla_scenario.authoring.models import (
+    EgoStop,
+    JunctionPath,
     JunctionSegment,
     LaneSegment,
+    RouteSearch,
     ScenarioDocument,
 )
 from autoware_carla_scenario.authoring.persistence import DraftStore, dump_yaml
@@ -269,6 +273,13 @@ class TestTheDocument:
         summary = document.route.segments[1].summary()
         assert "path from same turning right" in summary
         assert "path from left turning straight (before >= 30 m)" in summary
+        # A path's private area is shown as its other keys are (#3542).
+        raw["route"]["segments"][1]["paths"][0]["private"] = "yes"
+        private = ScenarioDocument.model_validate(raw).route
+        assert private is not None
+        assert "path from same turning right (private area: yes)" in (
+            private.segments[1].summary()
+        )
         # A junction's length reaches the search, and says nothing unset.
         raw["route"]["segments"][1]["length"] = {"min": 15.0, "max": 25.0}
         bounded = ScenarioDocument.model_validate(raw)
@@ -364,6 +375,56 @@ class TestValidation:
             m.startswith("Route progress:") and "counted within a turn" in m
             for m in errors
         ), errors
+
+    def test_an_ego_stop_anchor_the_pattern_lacks(self) -> None:
+        # #3543: checked against the pattern as a route_progress anchor is,
+        # not left to fail when the case runs.
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"ds": 5},
+            {"anchor": "junction:0:entry", "ds": -10},
+            {"anchor": "junction:5:entry", "ds": -10},
+            {"anchor": "segment:9:end"},
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        issues = {
+            i.path: i
+            for i in validate_document(document).issues
+            if i.message.startswith("Ego stop")
+        }
+        assert set(issues) == {
+            "route.ego_stops[2].anchor",
+            "route.ego_stops[3].anchor",
+        }, issues
+        junction = issues["route.ego_stops[2].anchor"]
+        assert junction.severity == "error"
+        assert junction.message == (
+            "Ego stop: anchor 'junction:5:entry': the route has 1 junction(s)."
+        )
+        segment = issues["route.ego_stops[3].anchor"]
+        assert segment.severity == "error"
+        assert "the route has 3 segment(s)" in segment.message
+
+    def test_an_ego_stop_at_a_crossing_wants_crosses_yes(self) -> None:
+        raw = _raw()
+        raw["route"]["ego_stops"] = [{"anchor": "cross:0:opposite:straight"}]
+        warnings = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+            if i.severity == "warning" and "does not ask for one" in i.message
+        ]
+        assert any(
+            i.path == "route.ego_stops[0].anchor" and i.message.startswith("Ego stop:")
+            for i in warnings
+        ), warnings
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        assert not [
+            m
+            for m in _messages(ScenarioDocument.model_validate(raw), "warning")
+            if m.startswith("Ego stop")
+        ]
 
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
@@ -1312,6 +1373,29 @@ class TestTheEditor:
         assert "lane 30-60 m, lanes left &lt;= 0, straight, opposite lane: yes" in body
         assert "junction, turn left, traffic light: yes" in body
         assert 'name="route_yaml"' in body
+
+    def test_the_help_names_every_key_the_box_accepts(
+        self, client: TestClient, draft_id: str
+    ) -> None:
+        """Each field of the route models is named in the box's help (#3542).
+
+        The help abbreviates a family of keys (``crosswalk_entry / exit``);
+        each is spelled out before the names are compared.
+        """
+        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        start = body.index("Segments in driving order")
+        text = " ".join(body[start : body.index("</p>", start)].split())
+        text = re.sub(
+            r"\b(\w+_)(\w+)((?: / \w+)+)",
+            lambda m: ", ".join(
+                m.group(1) + word for word in [m.group(2), *m.group(3).split(" / ")[1:]]
+            ),
+            text,
+        )
+        named = set(re.findall(r"\w+", text.lower()))  # "Segments in ..."
+        models = (LaneSegment, JunctionSegment, JunctionPath, RouteSearch, EgoStop)
+        fields = {name for model in models for name in model.model_fields}
+        assert fields - {"kind"} - named == set()
 
     def test_an_empty_box_removes_it(
         self, client: TestClient, draft_id: str, tmp_path: Path

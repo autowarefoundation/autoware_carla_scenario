@@ -19,6 +19,7 @@ import logging
 import math
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -33,7 +34,7 @@ from carla_driver_interface.driver import (
 )
 from carla_driver_interface.geometry import Pose, Trajectory
 
-from stl_driver.config import STLDriverConfig
+from stl_driver.config import STLDriverConfig, config_from_mapping
 from stl_driver.fallback import emergency_brake_plan, hold_plan
 from stl_driver.frenet import (
     RouteTable,
@@ -143,7 +144,7 @@ class EgoPolicy(BaseDriver):
     def __init__(
         self,
         cruise_speed_mps: float | None = None,
-        config: STLDriverConfig | None = None,
+        config: STLDriverConfig | Mapping[str, Any] | None = None,
         rules: RuleSet | None = None,
         signalling_rules: RuleSet | None = None,
         passing_rules: RuleSet | None = None,
@@ -153,7 +154,12 @@ class EgoPolicy(BaseDriver):
         # `cruise_speed_mps` defaults to None rather than a speed because a
         # loader passes it only when asked to, and its absence has to mean
         # "whatever the config says" rather than "8 m/s".
-        base = config or STLDriverConfig()
+        # A mapping is a settings file's (`config_from_mapping`): the fields it
+        # names changed from the defaults, so a runtime can pass it as is.
+        if isinstance(config, Mapping):
+            base = config_from_mapping(config)
+        else:
+            base = config or STLDriverConfig()
         if cruise_speed_mps is None:
             self.config = base
         else:
