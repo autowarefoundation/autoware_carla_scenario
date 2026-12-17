@@ -2094,32 +2094,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#ego-vehicle-falls-through-the-ground" class="md-nav__link">
+  <a href="#batch-scenarios-must-share-one-carla-server-or-the-same-backends-settings-or-be-measured-against-one-odd" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Ego vehicle falls through the ground
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#scenario-times-out-unexpectedly" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario times out unexpectedly
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#unknown-scenario-name-error" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        "Unknown scenario name" error
+        "batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")
       
     </span>
   </a>
@@ -2128,17 +2106,6 @@
         
       </ul>
     </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#next-steps" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Next Steps
-      
-    </span>
-  </a>
   
 </li>
       
@@ -4188,32 +4155,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#ego-vehicle-falls-through-the-ground" class="md-nav__link">
+  <a href="#batch-scenarios-must-share-one-carla-server-or-the-same-backends-settings-or-be-measured-against-one-odd" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Ego vehicle falls through the ground
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#scenario-times-out-unexpectedly" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario times out unexpectedly
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#unknown-scenario-name-error" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        "Unknown scenario name" error
+        "batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")
       
     </span>
   </a>
@@ -4222,17 +4167,6 @@
         
       </ul>
     </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#next-steps" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Next Steps
-      
-    </span>
-  </a>
   
 </li>
       
@@ -4477,6 +4411,21 @@ same way, as its scenario list does.</p>
   before it runs, and its coverage records what it drove with, so an ODD
   sweep drawing <code>traffic.vehicles.speed_factor</code> runs every case with its own
   draw (#3568). The same holds under <code>launcher=slurm</code> and <code>launcher=flyte</code></li>
+<li>All scenarios in a batch <strong>share one CARLA server, its backends and one
+  ODD</strong>, set up from the first case's config: the same <code>server</code> settings
+  (<code>server.backend</code>, <code>cooldown_seconds</code>, <code>cooldown_max_retries</code>,
+  <code>world_reset</code>, <code>reload_every</code>, <code>max_tick_rate_hz</code>, <code>fog_density_scale</code>,
+  <code>quality_level</code>, <code>ray_tracing</code>, <code>mini_carla_maps_dir</code>, <code>packs_dir</code>, ...,
+  and <code>server.host</code> and <code>server.port</code>, the server the batch dials; a SLURM or
+  Flyte task moves every case of it to its own port alike) (#3572), the same <code>backends</code> settings (#3575), and the same
+  <code>odd</code>, the ODD every case is measured against (#3573; names that define the
+  same ODD, such as <code>odd=default</code> and <code>odd=null</code>, are one). A batch whose
+  cases differ in any of them is refused before anything runs, naming the key
+  and the cases (<code>Error: batch scenarios must share one CARLA server, but
+  server.max_tick_rate_hz differs: None in A; 20 in B. ...</code>): set it on the
+  command line, or run the cases as separate batches. Each case's <code>odd_case</code>
+  and the ODD its sweep draws from (<code>sweep.odd_sample.odd</code>) are its own. The
+  same holds under <code>launcher=slurm</code> and <code>launcher=flyte</code></li>
 <li>A scenario the glob picked that does not fit the map -- its
   <code>scenario.required_map</code> names another <code>map.name</code> (the <code>adversity</code> cases,
   written for Town10HD_Opt), or a lanelet id it names (<code>ego.spawn_lanelet_id</code>,
@@ -8525,6 +8474,18 @@ setting each value.</p>
 - Use <code>map=&lt;name&gt;</code> override to force all scenarios to use the same map, or set
   the differing key on the command line (e.g. <code>map.lanelet2_path=...</code>)
 - Or narrow the glob pattern to match scenarios for one map only</p>
+<h3 id="batch-scenarios-must-share-one-carla-server-or-the-same-backends-settings-or-be-measured-against-one-odd">"batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")<a class="headerlink" href="#batch-scenarios-must-share-one-carla-server-or-the-same-backends-settings-or-be-measured-against-one-odd" title="Permanent link">&para;</a></h3>
+<p><strong>Cause</strong>: The batch's cases set a <code>server</code> key (<code>server.host</code> and
+<code>server.port</code> included), a <code>backends</code> key or <code>odd</code> differently -- a scenario's config,
+or a <code>ros2=</code> or <code>server=</code> group one case composes, sets it. The batch starts
+one server and its backends, and measures every case against one ODD, from
+its first case's config, so a later case's would be ignored (#3572, #3573,</p>
+<h1 id="3575-the-message-names-the-key-that-differs-and-the-cases-setting-each">3575). The message names the key that differs and the cases setting each<a class="headerlink" href="#3575-the-message-names-the-key-that-differs-and-the-cases-setting-each" title="Permanent link">&para;</a></h1>
+<p>value.</p>
+<p><strong>Solution</strong>:
+- Set the key on the command line, for every case (e.g.
+  <code>server.max_tick_rate_hz=20</code>, <code>odd=my_package.odds:urban_odd</code>)
+- Or run the cases that need other settings as a batch of their own</p>
 <h3 id="ego-vehicle-falls-through-the-ground">Ego vehicle falls through the ground<a class="headerlink" href="#ego-vehicle-falls-through-the-ground" title="Permanent link">&para;</a></h3>
 <p><strong>Cause</strong>: The spawn lanelet has no corresponding 3D ground geometry in CARLA.</p>
 <p><strong>Solution</strong>:
@@ -8572,7 +8533,7 @@ setting each value.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 15:20:08 UTC"><span class="timeago" datetime="2026-12-17T15:20:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 15:20:08 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 17:22:37 UTC"><span class="timeago" datetime="2026-12-17T17:22:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 17:22:37 UTC">2026-12-17</span>
   </span>
 
     
