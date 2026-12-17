@@ -13,12 +13,22 @@ asks for ``requires-python = ">=3.12"`` (what ``uv run`` gives it).
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
+from packaging.specifiers import SpecifierSet
+from packaging.utils import (
+    canonicalize_name,
+    parse_sdist_filename,
+    parse_wheel_filename,
+)
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "web_editor" / "pyodide" / "bundle.py"
 
@@ -220,3 +230,162 @@ def test_main_accepts_an_output_apart_from_the_default_pins(
     with pytest.raises(Reached):
         bundle.main(["--wheels", str(inputs["wheels"]), "-o", str(out)])
     assert not out.exists()
+
+
+# -- pins.json: a pinned project is the pinned file (#3616) --------------------
+
+_PURE = "foo-1.0-py3-none-any.whl"
+_ABI3 = "foo-1.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl"
+_NEWER = "foo-1.1-py3-none-any.whl"
+
+
+def _index(
+    bundle: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    hashes: dict[str, str | None],
+    content: dict[str, bytes] | None = None,
+) -> None:
+    """A fake Simple API listing *hashes*' files, serving *content*'s bytes."""
+    files = [
+        {
+            "filename": fn,
+            "url": f"https://files.invalid/{fn}",
+            "hashes": {} if sha is None else {"sha256": sha},
+        }
+        for fn, sha in hashes.items()
+    ]
+
+    def get(url: str, accept: str | None = None) -> bytes:
+        if url.startswith(bundle.PYPI_SIMPLE):
+            return json.dumps({"files": files}).encode()
+        name = url.rsplit("/", 1)[1]
+        if content is None or name not in content:
+            pytest.fail(f"unexpected download of {url}")
+        return content[name]
+
+    monkeypatch.setattr(bundle, "_get", get)
+
+
+def _resolver(
+    bundle: ModuleType, tmp_path: Path, pins: dict[str, dict[str, str]], update: bool
+) -> Any:
+    target = bundle.Target("3.14.2", "2026_0", "5.0.3")
+    return bundle.Resolver(
+        target, {}, {}, bundle.PyPI(target), pins, update, tmp_path / "work"
+    )
+
+
+def _pin(file: str, data: bytes) -> dict[str, dict[str, str]]:
+    return {
+        "foo": {
+            "version": "1.0",
+            "file": file,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    }
+
+
+@pytest.fixture
+def cache(bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(bundle, "CACHE", cache)
+    return cache
+
+
+def test_a_pin_selects_its_file_not_the_first_of_its_version(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The issue's reproduction: the pin names the second wheel of 1.0."""
+    data = b"the abi3 wheel"
+    _index(
+        bundle,
+        monkeypatch,
+        {_PURE: "aa" * 32, _ABI3: hashlib.sha256(data).hexdigest()},
+        {_ABI3: data},
+    )
+    r = _resolver(bundle, tmp_path, _pin(_ABI3, data), update=False)
+    cand = r._pick("foo", SpecifierSet())
+    assert cand.filename == _ABI3
+    assert r.fetch(cand).read_bytes() == data
+
+
+def test_a_pin_the_index_hashes_differently_is_refused(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _index(bundle, monkeypatch, {_PURE: "aa" * 32, _ABI3: "bb" * 32})
+    r = _resolver(bundle, tmp_path, _pin(_ABI3, b"pinned"), update=False)
+    with pytest.raises(SystemExit, match=rf"pins\.json pins foo 1\.0 as {_ABI3}"):
+        r._pick("foo", SpecifierSet())
+
+
+def test_a_pin_the_index_does_not_list_is_refused(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not replaced by another file of the pinned version."""
+    _index(bundle, monkeypatch, {_PURE: "aa" * 32})
+    r = _resolver(bundle, tmp_path, _pin(_ABI3, b"pinned"), update=False)
+    with pytest.raises(SystemExit, match=r"pins foo 1\.0 as .*does not list"):
+        r._pick("foo", SpecifierSet())
+
+
+def test_a_pin_is_checked_against_its_own_sha256_without_an_index_hash(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _index(bundle, monkeypatch, {_ABI3: None}, {_ABI3: b"not the pinned bytes"})
+    r = _resolver(bundle, tmp_path, _pin(_ABI3, b"pinned"), update=False)
+    cand = r._pick("foo", SpecifierSet())
+    with pytest.raises(SystemExit, match="SHA-256 mismatch"):
+        r.fetch(cand)
+    assert not (cache / "pypi" / _ABI3).exists()
+
+
+def test_a_pin_without_file_or_sha256_is_refused(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _index(bundle, monkeypatch, {_ABI3: "bb" * 32})
+    r = _resolver(bundle, tmp_path, {"foo": {"version": "1.0"}}, update=False)
+    with pytest.raises(SystemExit, match="lacks a version, file or SHA-256"):
+        r._pick("foo", SpecifierSet())
+
+
+def test_an_exact_require_other_than_the_pin_names_the_pin(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not "no wheel of foo==1.1": 1.1 exists, the pin holds 1.0."""
+    data = b"pinned"
+    _index(bundle, monkeypatch, {_PURE: hashlib.sha256(data).hexdigest(), _NEWER: None})
+    r = _resolver(bundle, tmp_path, _pin(_PURE, data), update=False)
+    with pytest.raises(
+        SystemExit, match=r"pins\.json pins foo 1\.0, .*foo==1\.1.*--update"
+    ):
+        r._pick("foo", SpecifierSet("==1.1"))
+
+
+def test_update_pins_the_chosen_file_and_its_sha256(
+    bundle: ModuleType, tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--update ignores the pins; a file the index lists no hash of gets its
+    own, so the rewritten pin is checked next time."""
+    data = b"foo 1.1"
+    _index(bundle, monkeypatch, {_PURE: "aa" * 32, _NEWER: None}, {_NEWER: data})
+    r = _resolver(bundle, tmp_path, _pin(_PURE, b"old"), update=True)
+    cand = r._pick("foo", SpecifierSet("==1.1"))
+    r.fetch(cand)
+    assert bundle._url_file(cand.url) == _NEWER
+    assert cand.sha256 == hashlib.sha256(data).hexdigest()
+
+
+def test_the_committed_pins_name_a_file_and_its_sha256(bundle: ModuleType) -> None:
+    """Every pin carries what the check needs, the file of its version."""
+    pins = json.loads((_SCRIPT.parent / "pins.json").read_text())
+    assert pins
+    for name, pin in pins.items():
+        assert set(pin) == {"version", "file", "sha256"}, name
+        assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]), name
+        file = pin["file"]
+        if file.endswith(".whl"):
+            project, version, _, _ = parse_wheel_filename(file)
+        else:
+            project, version = parse_sdist_filename(file)
+        assert canonicalize_name(project) == name
+        assert str(version) == pin["version"], name

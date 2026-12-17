@@ -108,9 +108,12 @@ Sources, first match wins: the local wheels (`--wheels`: the framework's
 `uv build` wheel, `stl_driver`'s Pyodide wheel from
 `stl_driver/pyodide/build.sh`, and any Pyodide wheel PyPI lacks for the
 version the framework asks for); Pyodide's own packages (numpy, scipy, pydantic, lxml, shapely, ...);
-PyPI, pinned by `pyodide/pins.json` (`--update` resolves again). A
+PyPI, pinned by `pyodide/pins.json` (`--update` resolves again): a pinned
+project is the file its pin names, checked against the pin's SHA-256. A
 pure-Python project published only as an sdist is built with `uv build`.
-`--require SPEC` holds a package to a version (CI holds the native run's).
+`--require SPEC` holds a package to a version (CI holds the native run's);
+it does not override a pin, so a pinned version it rules out stops the run
+until `--update` pins the version it allows.
 The starter's closure is about 53 packages, 63 MiB; the Rerun web viewer
 adds about 51 MB of wasm (16 MB gzipped) to the app.
 
