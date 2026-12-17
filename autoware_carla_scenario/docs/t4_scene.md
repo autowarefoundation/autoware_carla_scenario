@@ -64,10 +64,18 @@ drive's own tick -- and the rows before it 0.1 s apart, counted back from it,
 its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a `driver.policy_timestep_s` that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
-with the current sweep on it at its true time; with one that is (the default),
-the rows are the ones the log converts to. Every row's time is still
-nanoseconds since the run's first tick, so two scenes' rows need not fall on
-the same times. A run younger than `t4_scene_history_s` sends the rows it has.
+with the current sweep on it at its true time. Every row's time is the run's
+clock on its frame: nanoseconds since the run's first tick, the frame the clock
+starts on, as the trajectory log's `t` and the exported scene (below) give the
+same frame. Before that tick -- a run-up's rows (`driver.warmup_s`) -- times
+are negative, and while the run-up lasts, before the clock starts, the current
+row is 0. A drive a whole number of 0.1 s after the run's first tick has the
+rows the log converts to. The runner records that first tick before it steps
+the world, and the policy is first asked on the next one, so with a step that
+is a multiple of 0.1 s (the default) the drives usually fall a tick off the
+exported scene's grid: their rows are the log's ticks between the export's,
+0.1 s apart, at the log's times, and two scenes' rows need not fall on the
+same times. A run younger than `t4_scene_history_s` sends the rows it has.
 On top of what the log holds, a scene carries what the policy is told and
 a log does not: the ego's velocity and acceleration as the egodriver
 observations carry them (of `base_link`, the acceleration an estimate), the

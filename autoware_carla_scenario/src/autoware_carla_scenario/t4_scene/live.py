@@ -27,10 +27,17 @@ History only: the current row is the last, and it is the tick the scene is
 asked for on -- a drive's -- whichever it is: the rows are ``step_s`` apart
 counted back from it, so a policy stepping at any multiple of the tick (0.05,
 0.15 s, ...) is shown its own tick, and the current sweep is placed on it at
-its true time.  On a tick on the offline converter's grid (a whole ``step_s``
-since the first) the rows are the converter's.  Before the run has
-``history_rows`` rows, the scene has fewer -- the driver decides what a short
-history means, nothing is made up here.
+its true time.  Before the run has ``history_rows`` rows, the scene has fewer
+-- the driver decides what a short history means, nothing is made up here.
+
+Every row's time is the run's clock on its frame -- the ``t`` of the run's
+trajectory log, and the time the exported scene gives it -- not the time since
+this log's first row: the runner records the clock's first frame before it
+ticks, and the ego is first told of a tick one after it (and, with a run-up,
+of ticks before it).  Each tick's frame and the clock's reading on it (the
+``elapsed`` it is recorded at) say on which frame the clock read 0 (#3537).
+On a tick on the offline converter's grid (a whole ``step_s`` since that
+frame) the rows are the converter's.
 """
 
 from __future__ import annotations
@@ -205,6 +212,10 @@ class LiveT4Scene:
         #: Whether the recorder stopped (an error closed it): the history is
         #: frozen at its last row, and no scene is made from it any more.
         self._stopped = False
+        #: The first tick taken: no row is older.  The log's ``first_frame``
+        #: is instead the frame the run's clock read 0 on, which the rows'
+        #: times count from (:meth:`record`).
+        self._first_tick = -1
 
     # -- recording ------------------------------------------------------------
 
@@ -222,6 +233,10 @@ class LiveT4Scene:
     ) -> None:
         """Take the tick the world was just stepped to, and what the policy is
         told of the ego then; keep only the rows a scene can still read.
+
+        *elapsed* is the run's clock on the tick, as the runner tells the ego
+        (``0`` before it starts): the rows' times count from the frame it
+        read 0 on, as the run's trajectory log's do.
 
         *unseen* are the ids of the road users ``driver.actor_sensors`` have
         the policy not see on this tick
@@ -244,6 +259,16 @@ class LiveT4Scene:
         log = self._log
         if log.last_frame < 0:
             return
+        if self._first_tick < 0:
+            self._first_tick = log.last_frame
+        # The rows' times are the run's clock's, as in its trajectory log and
+        # the scene exported from it: counted from the frame the clock read 0
+        # on -- this tick's, *elapsed* earlier.  Not from the first tick
+        # taken, which is one after the clock's first frame, the one the
+        # runner records before it ticks (#3537).  Before the clock starts
+        # (a run-up's ticks, told 0) that is the tick itself.
+        if math.isfinite(elapsed):
+            log.first_frame = log.last_frame - round(elapsed * 1e9 / _TICK_NS)
         # How the policy is told of the road users on this row, where a
         # PerceptionFaultInjectionAction has it differ: a row keeps what was
         # reported on it, as a perception stack's history would.
@@ -312,13 +337,14 @@ class LiveT4Scene:
 
     def frames(self) -> list[int]:
         """The CARLA frames of the rows a scene now holds, oldest first: the
-        last tick taken, and the ones a step, two, ... before it."""
+        last tick taken, and the ones a step, two, ... before it, back to the
+        first tick taken."""
         log = self._log
         if log.last_frame < 0:
             return []
         current = log.last_frame
         step = self._step_frames
-        back = min(self.history_rows - 1, (current - log.first_frame) // step)
+        back = min(self.history_rows - 1, (current - self._first_tick) // step)
         return list(range(current - back * step, current + 1, step))
 
     def scene(

@@ -563,6 +563,118 @@ def test_a_drive_on_the_grid_is_what_the_log_converts_to() -> None:
         assert scene.ego.available == converted.ego.available
 
 
+def _runners_order(
+    tmp_path: Path, ticks: int, first_drive: int, history_rows: int = 4
+) -> tuple[dict[int, pb.T4Scene], pb.T4Scene]:
+    """A run in the runner's order: its trajectory log records the clock's
+    start frame (100) before the loop, and the ego -- the live scene -- is
+    first told of the tick after it, each at the clock's reading.  A policy
+    on the default 0.1 s step drives every 2 ticks from *first_drive*.
+    Each drive's scene by frame, and the scene exported from the log."""
+    from autoware_carla_scenario.t4_scene.convert import trajectory_log_to_t4_scene
+    from autoware_carla_scenario.trajectory_recorder import TrajectoryRecorder
+
+    world = _World()
+    world.actors[2] = _Actor(2, "vehicle.audi.tt")
+    path = tmp_path / "run.trajectory.jsonl"
+    trajectory = TrajectoryRecorder(path)
+    trajectory.start(world)
+    live = LiveT4Scene(history_rows)
+    live.start(world)
+    drives: dict[int, pb.T4Scene] = {}
+    for tick in range(ticks):
+        world.frame = 100 + tick
+        world.snapshot = [
+            _ActorSnapshot(1, 0.5 * tick, 10.0),
+            _ActorSnapshot(2, 20.0 + 0.25 * tick, 5.0),
+        ]
+        elapsed = 0.05 * tick
+        trajectory.record(world, elapsed)
+        if tick == 0:
+            continue  # recorded before the loop: no ego tick on it
+        live.record(world, elapsed)
+        if world.frame >= first_drive and (world.frame - first_drive) % 2 == 0:
+            scene = live.scene("run", lidar_points=np.zeros((1, 4), dtype=np.float32))
+            assert scene is not None
+            drives[world.frame] = scene
+    trajectory.close()
+    exported = trajectory_log_to_t4_scene(path, with_map=False).scene
+    return drives, exported
+
+
+def test_a_frame_has_the_runs_time_in_the_runners_order(tmp_path: Path) -> None:
+    """The live scene starts a tick after the run's log, as the runner feeds
+    it: a frame still has the time the log and its export give it, not one
+    a tick earlier (#3537)."""
+    drives, exported = _runners_order(tmp_path, ticks=11, first_drive=101)
+    export_times = dict(
+        zip(_numeric(exported.frame_indices), _numeric(exported.timestamps_ns))
+    )
+    assert export_times[100] == 0 and export_times[108] == 400_000_000
+    assert sorted(drives) == [101, 103, 105, 107, 109]
+    for frame, scene in drives.items():
+        frames = list(_numeric(scene.frame_indices))
+        stamps = list(_numeric(scene.timestamps_ns))
+        assert frames[-1] == frame
+        assert stamps == [(f - 100) * 50_000_000 for f in frames]
+        assert list(_numeric(scene.ego.odometry_timestamps_ns)) == stamps
+        assert scene.lidar.rows[-1].value.timestamp_ns == stamps[-1]
+    # The rows go back to the first tick the ego was told of, not before.
+    assert list(_numeric(drives[103].frame_indices)) == [101, 103]
+
+
+def test_a_drive_on_the_runs_grid_has_the_exported_rows(tmp_path: Path) -> None:
+    """With the drives a whole 0.1 s into the run, the live rows are the
+    exported scene's, at its times, though the live scene has no row on the
+    run's first frame."""
+    drives, exported = _runners_order(tmp_path, ticks=11, first_drive=102)
+    export_frames = list(_numeric(exported.frame_indices))
+    export_times = list(_numeric(exported.timestamps_ns))
+    for frame, scene in drives.items():
+        frames = list(_numeric(scene.frame_indices))
+        assert frames[-1] == frame
+        assert set(frames) <= set(export_frames)
+        start = export_frames.index(frames[0])
+        assert (
+            list(_numeric(scene.timestamps_ns))
+            == export_times[start : start + len(frames)]
+        )
+    assert list(_numeric(drives[108].frame_indices)) == [102, 104, 106, 108]
+
+
+def test_a_run_ups_rows_are_before_the_runs_first_tick() -> None:
+    """A run-up's ticks, before the clock starts, are told time 0: their
+    scenes' current row is 0.  Once it starts, a frame's time is the run's
+    clock's, the run-up's rows before 0, the ticks between (the runner's
+    own, the ego not told of them) without a row."""
+    world = _World()
+    live = LiveT4Scene(history_rows=31)
+    live.start(world)
+
+    def tick(frame: int, elapsed: float) -> pb.T4Scene:
+        world.frame = frame
+        world.snapshot = [_ActorSnapshot(1, 0.5 * (frame - 90), 10.0)]
+        live.record(world, elapsed)
+        scene = live.scene("run")
+        assert scene is not None
+        return scene
+
+    for frame in range(90, 95):  # the run-up
+        scene = tick(frame, 0.0)
+        stamps = list(_numeric(scene.timestamps_ns))
+        assert stamps[-1] == 0
+        frames = list(_numeric(scene.frame_indices))
+        assert stamps == [(f - frame) * 50_000_000 for f in frames]
+    for frame in range(101, 106):  # the clock started on frame 100
+        scene = tick(frame, 0.05 * (frame - 100))
+    frames = list(_numeric(scene.frame_indices))
+    assert frames == list(range(91, 106, 2))
+    assert list(_numeric(scene.timestamps_ns)) == [
+        (f - 100) * 50_000_000 for f in frames
+    ]
+    assert list(_numeric(scene.ego.available)) == [f <= 94 or f >= 101 for f in frames]
+
+
 def test_a_long_run_keeps_a_bounded_window() -> None:
     live = _run(ticks=500, history_rows=31)
     # A full history back from the last tick, every tick of it.
