@@ -162,7 +162,7 @@ def _refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("the run must not start")
 
     monkeypatch.setattr(preview, "_run_scenario", no_run)
-    with pytest.raises(FileExistsError, match="not a previous preview"):
+    with pytest.raises(preview.RunDirectoryRefused, match="not a previous preview"):
         preview.run_preview(new_document(), tmp_path / "out")
     assert not (tmp_path / "out" / "conf").exists()
 
@@ -217,6 +217,44 @@ def test_the_command_reports_a_refused_run_directory(
     out, err = capsys.readouterr()
     assert out == ""
     assert "not a previous preview" in err
+
+
+def test_the_command_does_not_blame_the_run_directory_for_other_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+
+    def clashing_run(argv: list[str]) -> int:
+        raise FileExistsError("the scenario's own clash")
+
+    monkeypatch.setattr(preview, "_run_scenario", clashing_run)
+    with pytest.raises(FileExistsError, match="the scenario's own clash"):
+        preview.main([str(doc_path), "-o", str(tmp_path / "out")])
+
+
+def test_a_marked_run_directory_is_removed_without_following_its_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("keep")
+    run = tmp_path / "out" / "run"
+    (run / "nested").mkdir(parents=True)
+    (run / preview.RUN_MARKER).write_text("")
+    (run / "nested" / "old.txt").write_text("old")
+    (run / "link").symlink_to(elsewhere, target_is_directory=True)
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 1)
+    doc = new_document()
+    try:
+        result = preview.run_preview(doc, tmp_path / "out")
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
+    assert result.result is None
+    assert not (run / "nested").exists()
+    assert not (run / "link").is_symlink()
+    assert (elsewhere / "keep.txt").read_text() == "keep"
 
 
 def test_the_command_prints_only_the_json_line_on_stdout(

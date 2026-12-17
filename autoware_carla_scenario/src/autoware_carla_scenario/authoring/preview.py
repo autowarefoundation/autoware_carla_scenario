@@ -60,6 +60,10 @@ RUN_MARKER = ".autoware_carla_scenario_preview"
 PREVIEW_POLICY = "stl_driver.policy:EgoPolicy"
 
 
+class RunDirectoryRefused(FileExistsError):
+    """The output directory's ``run/`` is not a previous preview's."""
+
+
 @dataclass
 class PreviewResult:
     """What a preview run left, and what it decided."""
@@ -201,7 +205,7 @@ def _clear(path: Path) -> None:
     symbolic link, which is never followed -- is refused, untouched.
 
     Raises:
-        FileExistsError: *path* is there and is not a preview's ``run/``.
+        RunDirectoryRefused: *path* is there and is not a preview's ``run/``.
     """
     marker = path / RUN_MARKER
     if path.is_symlink() or path.exists():
@@ -211,7 +215,7 @@ def _clear(path: Path) -> None:
             or marker.is_symlink()
             or not marker.is_file()
         ):
-            raise FileExistsError(
+            raise RunDirectoryRefused(
                 f"{path} is not a previous preview's run directory (no "
                 f"{RUN_MARKER}): refusing to replace it; choose another output "
                 "directory or remove it"
@@ -262,7 +266,7 @@ def run_preview(
             config written for the document, its ``run/`` the run's outputs.
             The ``run/`` a previous preview left is removed first, so the
             result reports only what this run wrote; a ``run/`` no preview
-            made is refused (:class:`FileExistsError`), never removed. Two
+            made is refused (:class:`RunDirectoryRefused`), never removed. Two
             previews running at once into the same *run_dir* are not
             supported.
         backend: ``server.backend``: ``in_process`` (Pyodide) or
@@ -327,7 +331,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 lanelet2_path=args.osm,
                 extra=args.overrides,
             )
-    except FileExistsError as exc:
+    except RunDirectoryRefused as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
         return 1
     print(result.to_json())  # noqa: T201
