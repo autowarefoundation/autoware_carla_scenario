@@ -127,6 +127,18 @@ class TestParsing:
             ({"segments": [_lane(length={"min": 9, "max": 3})]}, "above its max"),
             ({"segments": [_lane(shape="wiggly")]}, "shape must be one of"),
             ({"segments": [_junction(traffic_light="maybe")]}, "traffic_light"),
+            ({"segments": [_lane(private="maybe")]}, "private"),
+            ({"segments": [_junction(private="maybe")]}, "private"),
+            (
+                {
+                    "segments": [
+                        _junction(
+                            paths=[{"approach": "left", "turn": "left", "private": 1}]
+                        )
+                    ]
+                },
+                "private",
+            ),
             ({"segments": [_lane(lanes_left={"min": 1.5})]}, "a count"),
             ({"segments": [_lane(lanes_left=1.5)]}, "lanes_left is a count"),
             ({"segments": [_lane(lanes_right=2.5)]}, "lanes_right is a count"),
@@ -1217,6 +1229,71 @@ class TestNishishinjuku:
         }
         # Japan drives on the left: the opposite road is mostly on the right.
         assert "right" in sides
+
+
+class TestAPrivateArea:
+    """#3517: ``private`` keeps or drops lanelets tagged ``location=private``
+    (a car park, a filling station) -- on the route, and on a junction path."""
+
+    def test_a_route_leaving_a_private_area_for_the_road(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        features = MapFeatures(*nishishinjuku)
+        layer = nishishinjuku[0].laneletLayer
+        matches = _find(
+            nishishinjuku,
+            segments=[
+                _lane(private="yes"),
+                _junction(private="yes"),
+                _lane(private="no", length={"min": 10, "max": 40}),
+            ],
+            max_matches=1000,
+        )
+        assert matches
+        for match in matches:
+            inside, way, out = match.segments
+            assert all(features.is_private(layer[i]) for i in inside.lanelet_ids)
+            assert all(features.is_private(layer[i]) for i in way.lanelet_ids)
+            assert not any(features.is_private(layer[i]) for i in out.lanelet_ids)
+
+    def _passing(
+        self, road: tuple[Any, Any], private: str
+    ) -> dict[tuple[int, ...], RouteMatch]:
+        segments = [
+            _lane(length={"min": 20, "max": 60}),
+            _junction(
+                private="no",
+                turn="straight",
+                paths=[{"approach": "right", "turn": "left", "private": private}],
+            ),
+            _lane(length={"min": 10, "max": 40}),
+        ]
+        return {
+            m.lanelet_ids: m for m in _find(road, segments=segments, max_matches=1000)
+        }
+
+    def test_a_path_out_of_a_private_area_across_the_egos_way(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        from autoware_carla_scenario.route.frame import RouteFrame
+        from autoware_carla_scenario.route.geometry import MapFeatures
+        from autoware_carla_scenario.route.positions import crossing_path
+        from autoware_carla_scenario.trajectory.model import RouteCrossingPose
+
+        out_of_private = self._passing(nishishinjuku, "yes")
+        assert out_of_private
+        assert set(out_of_private) <= set(self._passing(nishishinjuku, "any"))
+        features = MapFeatures(*nishishinjuku)
+        layer = nishishinjuku[0].laneletLayer
+        frame = RouteFrame(next(iter(out_of_private.values())), *nishishinjuku)
+        first, _, _ = crossing_path(frame, 0, "right", "left", None, private="yes")
+        assert features.is_private(layer[first])
+        with pytest.raises(ValueError, match="from the road"):
+            crossing_path(frame, 0, "right", "left", None, private="no")
+        with pytest.raises(ValueError, match="private"):
+            RouteCrossingPose(approach="right", private="maybe")
 
 
 # ---------------------------------------------------------------------------

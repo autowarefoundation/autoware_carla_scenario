@@ -38,6 +38,7 @@ from ..trajectory.relative_lane import (
     walk_abreast,
 )
 from .frame import RouteFrame
+from .model import tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     JunctionMember,
@@ -149,9 +150,10 @@ def _chosen_member(
     approach: str,
     turn: Optional[str],
     path: Optional[int],
+    private: str = "any",
 ) -> JunctionMember:
     """The path through junction *junction* a crossing pose with *approach*,
-    *turn* and *path* picks (see :class:`RouteCrossingPose`).
+    *turn*, *path* and *private* picks (see :class:`RouteCrossingPose`).
 
     Raises:
         ValueError: If the junction has no such path.
@@ -160,10 +162,16 @@ def _chosen_member(
     members = [
         m
         for m in frame.features.junction_members(way)
-        if m.approach == approach and (turn is None or m.turn == turn)
+        if m.approach == approach
+        and (turn is None or m.turn == turn)
+        and tristate_holds(private, frame.features.is_private(m.lanelet))
     ]
     if not members:
         turning = "" if turn is None else f" turning {turn}"
+        if private != "any":
+            turning += (
+                " out of a private area" if private == "yes" else " from the road"
+            )
         raise ValueError(
             f"junction {junction} of the route has no lanelet entering it "
             f"from the {approach}{turning}"
@@ -209,6 +217,7 @@ def crossing_path(
     approach: str,
     turn: Optional[str],
     path: Optional[int],
+    private: str = "any",
 ) -> tuple[int, list[tuple[float, float]], float]:
     """The path through junction *junction* a crossing pose with *approach*,
     *turn* and *path* picks: ``(its first junction lanelet's id, its
@@ -221,7 +230,7 @@ def crossing_path(
     Raises:
         ValueError: If the junction has no such path.
     """
-    chosen = _chosen_member(frame, junction, approach, turn, path)
+    chosen = _chosen_member(frame, junction, approach, turn, path, private)
     lanelets, before = frame.features.path_lanelets(
         chosen.lanelet, _ego_lanelets(frame, junction)
     )
@@ -465,7 +474,7 @@ def _shift(
 
 def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
     lanelet_id, points, entry = crossing_path(
-        frame, pose.junction, pose.approach, pose.turn, pose.path
+        frame, pose.junction, pose.approach, pose.turn, pose.path, pose.private
     )
     base = 0.0
     if pose.origin == "cross":

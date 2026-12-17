@@ -1046,6 +1046,13 @@ class MapFeatures:
         return "TrafficLight" in type(element).__name__
 
     @staticmethod
+    def is_private(lanelet: ConstLanelet) -> bool:
+        """Whether it lies in a private area (a car park, a site): Lanelet2's
+        ``location`` attribute ``private``."""
+        attributes = lanelet.attributes
+        return "location" in attributes and str(attributes["location"]) == "private"
+
+    @staticmethod
     def has_traffic_light(lanelet: ConstLanelet) -> bool:
         """Whether a traffic light regulates it."""
         for element in lanelet.regulatoryElements:

@@ -1074,6 +1074,11 @@ class TestMapAnchors:
         assert "origin" not in format_route_vertices([plain])
         with pytest.raises(ValueError, match="origin"):
             parse_route_vertices("crossing junction=0 approach=left origin=middle")
+        (out,) = parse_route_vertices("crossing junction=0 approach=left private=yes")
+        assert out["private"] == "yes"
+        assert format_route_vertices([out]).endswith("private=yes")
+        with pytest.raises(ValueError, match="private"):
+            parse_route_vertices("crossing junction=0 approach=left private=maybe")
 
     def test_a_route_back_through_the_same_junction(self) -> None:
         # A loop road from the end of S_OUT (southbound) back to the start of
