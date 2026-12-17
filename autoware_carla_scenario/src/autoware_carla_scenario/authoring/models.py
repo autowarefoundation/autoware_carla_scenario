@@ -1586,6 +1586,37 @@ RouteSegment = Annotated[
 ]
 
 
+class EgoStop(_Node):
+    """A place along the route where the ego stops on its way, and for how
+    long: a route bus at a bus stop (``route.model.EgoStopSpec``).
+
+    Attributes:
+        anchor: The named point ``ds`` counts from; ``None`` the route's start.
+        ds: Metres along the route from the anchor.
+        offset: Metres off the lane's centreline, positive to the left.
+        dwell_s: Seconds the ego stands there before it drives on.
+    """
+
+    anchor: Optional[str] = None
+    ds: float = Field(default=0.0, allow_inf_nan=False)
+    offset: float = Field(default=0.0, allow_inf_nan=False)
+    dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+
+    _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
+        _refuse_bool
+    )
+
+    @field_validator("anchor")
+    @classmethod
+    def _check_anchor(cls, value: Optional[str]) -> Optional[str]:
+        from ..route.model import parse_anchor  # noqa: PLC0415
+
+        if value is None or not value.strip():
+            return None
+        parse_anchor(value)
+        return value.strip()
+
+
 class RouteSearch(_Node):
     """A logical scenario's route: the ego's drive as a pattern of road.
 
@@ -1611,6 +1642,8 @@ class RouteSearch(_Node):
         max_matches: How many matches the search returns at most.
         seed: Shuffle the matches with this seed before ``max_matches`` cuts
             the list; ``None`` keeps them sorted by lanelet ids.
+        ego_stops: Where along the route the ego stops on its way to its
+            goal, in order.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1622,6 +1655,7 @@ class RouteSearch(_Node):
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
+    ego_stops: list[EgoStop] = Field(default_factory=list)
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -1654,6 +1688,8 @@ class RouteSearch(_Node):
         out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
         if not out.get("ego_spawn_d_lane"):
             out.pop("ego_spawn_d_lane", None)
+        if not out.get("ego_stops"):
+            out.pop("ego_stops", None)
         for segment in out.get("segments", []):
             if segment.get("paths") == []:
                 del segment["paths"]

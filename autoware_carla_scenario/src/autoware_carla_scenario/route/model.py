@@ -40,6 +40,8 @@ __all__ = [
     "CROSSWALK_LEGS",
     "DEFAULT_MAX_MATCHES",
     "DEFAULT_SEGMENT_MAX_M",
+    "EGO_STOP_REACH_M",
+    "EgoStopSpec",
     "JunctionPathSpec",
     "JunctionSegmentSpec",
     "LaneSegmentSpec",
@@ -509,6 +511,86 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
     raise ValueError(f"{where}.kind must be 'lane' or 'junction', got {kind_value!r}")
 
 
+#: How far (m) from a stop the ego may stand and still be at it.
+EGO_STOP_REACH_M = 5.0
+
+
+@dataclass(frozen=True)
+class EgoStopSpec:
+    """A place along the route where the ego stops, and for how long.
+
+    The ego is routed to it first; once it has stood still within
+    :data:`EGO_STOP_REACH_M` of it (along the route) for ``dwell_s``, it is
+    routed on, to the next stop or its goal: a route bus at a bus stop.
+
+    Attributes:
+        anchor: The named point ``ds`` counts from (see
+            :func:`parse_anchor`); ``None`` the route's start.
+        ds: Metres along the route from the anchor.
+        offset: Metres off the lane's centreline, positive to the left: a
+            stop towards the kerb.
+        dwell_s: Seconds the ego stands there.
+    """
+
+    anchor: Optional[str] = None
+    ds: float = 0.0
+    offset: float = 0.0
+    dwell_s: float = 10.0
+
+
+_STOP_KEYS = {"anchor", "ds", "offset", "dwell_s"}
+
+
+def _finite(name: str, value: Any, default: float) -> float:
+    """A finite number under *name*; null is *default*."""
+    if value is None:
+        return default
+    if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number, got {value!r}") from exc
+    except OverflowError:
+        raise ValueError(f"{name} must be finite, got {shown(value)}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {shown(value)}")
+    return number
+
+
+def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:
+    """The ``ego_stops`` of a route search, in the order the ego makes them."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise ValueError(f"ego_stops must be a list, got {raw!r}")
+    stops = []
+    for index, item in enumerate(raw):
+        where = f"ego_stops[{index}]"
+        if not isinstance(item, Mapping):
+            raise ValueError(f"{where} must be a mapping, got {item!r}")
+        unknown = sorted(set(item) - _STOP_KEYS)
+        if unknown:
+            raise ValueError(f"{where} does not take {unknown}")
+        anchor = item.get("anchor")
+        if anchor is not None:
+            anchor = str(anchor).strip() or None
+        if anchor is not None:
+            parse_anchor(anchor)
+        dwell = _finite(f"{where}.dwell_s", item.get("dwell_s"), 10.0)
+        if dwell <= 0.0:
+            raise ValueError(f"{where}.dwell_s must be positive, got {shown(dwell)}")
+        stops.append(
+            EgoStopSpec(
+                anchor=anchor,
+                ds=_finite(f"{where}.ds", item.get("ds"), 0.0),
+                offset=_finite(f"{where}.offset", item.get("offset"), 0.0),
+                dwell_s=dwell,
+            )
+        )
+    return tuple(stops)
+
+
 @dataclass(frozen=True)
 class RouteSearchSpec:
     """A route search: the segment pattern, and how the ego is put on a match.
@@ -528,6 +610,8 @@ class RouteSearchSpec:
         seed: ``None`` keeps the matches in their sorted order; a number
             shuffles them with it (deterministically) before ``max_matches``
             cuts the list, for a sample spread over the map.
+        ego_stops: Where along the route the ego stops on its way to its
+            goal, in order (:class:`EgoStopSpec`).
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -538,6 +622,7 @@ class RouteSearchSpec:
     match_index: int = 0
     max_matches: int = DEFAULT_MAX_MATCHES
     seed: Optional[int] = None
+    ego_stops: tuple[EgoStopSpec, ...] = ()
 
     @property
     def junction_count(self) -> int:
@@ -554,6 +639,7 @@ _SEARCH_KEYS = {
     "match_index",
     "max_matches",
     "seed",
+    "ego_stops",
 }
 
 
@@ -602,6 +688,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         match_index=match_index,
         max_matches=max_matches,
         seed=_search_number("seed", raw.get("seed")),
+        ego_stops=_parse_ego_stops(raw.get("ego_stops")),
     )
 
 
