@@ -45,6 +45,8 @@ def test_the_run_drives_the_ego_with_the_stl_driver_and_records_it(
     assert f"driver.policy={preview.PREVIEW_POLICY}" in overrides
     assert "driver.transport=direct" in overrides
     assert "driver.cameras=[]" in overrides
+    # The STL driver sees the other road users through the renderer data.
+    assert not any(o.startswith("driver.send_renderer_data") for o in overrides)
     assert "rerun.enabled=true" in overrides
     assert f"hydra.run.dir={tmp_path}" in overrides
     assert overrides[-3:] == [
@@ -343,3 +345,11 @@ def test_the_starter_runs_on_mini_carla_and_leaves_a_recording(
     assert result["result"] is not None, done.stderr[-4000:]
     assert result["recording"] and Path(result["recording"]).stat().st_size > 0
     assert result["result"]["condition_statuses"]
+    # The STL driver saw NPC1 and let it cut in: the starter passes.
+    assert result["result"]["passed"] is True, result["result"]["message"]
+    plans = [
+        json.loads(line)
+        for line in Path(result["trajectory"]).read_text().splitlines()
+        if '"type": "plan"' in line or '"type":"plan"' in line
+    ]
+    assert plans and all(p["debug_scalars"]["n_actors"] >= 1 for p in plans)
