@@ -2522,10 +2522,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#result-viewer-autoware_carla_scenarioui" class="md-nav__link">
+  <a href="#run-results-autoware_carla_scenariorun_results" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Result viewer (autoware_carla_scenario.ui)
+        Run results (autoware_carla_scenario.run_results)
       
     </span>
   </a>
@@ -2548,17 +2548,6 @@
     <span class="md-ellipsis">
       
         Declarative runtime (autoware_carla_scenario.declarative)
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#scenario-editor-autoware_carla_scenarioeditor" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario editor (autoware_carla_scenario.editor)
       
     </span>
   </a>
@@ -2875,10 +2864,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#result-viewer-autoware_carla_scenarioui" class="md-nav__link">
+  <a href="#run-results-autoware_carla_scenariorun_results" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Result viewer (autoware_carla_scenario.ui)
+        Run results (autoware_carla_scenario.run_results)
       
     </span>
   </a>
@@ -2901,17 +2890,6 @@
     <span class="md-ellipsis">
       
         Declarative runtime (autoware_carla_scenario.declarative)
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#scenario-editor-autoware_carla_scenarioeditor" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario editor (autoware_carla_scenario.editor)
       
     </span>
   </a>
@@ -3994,9 +3972,9 @@ match); see <a href="../logical_scenarios/">Logical Scenarios from Routes</a>.</
 <p>The plugin is registered with Hydra under
 <code>hydra/sweeper=lanelet_constraint</code>; see
 <code>src/hydra_plugins/autoware_scenario_sweeper/</code>.</p>
-<h2 id="result-viewer-autoware_carla_scenarioui">Result viewer (<code>autoware_carla_scenario.ui</code>)<a class="headerlink" href="#result-viewer-autoware_carla_scenarioui" title="Permanent link">&para;</a></h2>
-<p>Used internally by the <code>viewer</code> CLI. The web app is the supported
-surface, but the helper modules are importable for tooling:</p>
+<h2 id="run-results-autoware_carla_scenariorun_results">Run results (<code>autoware_carla_scenario.run_results</code>)<a class="headerlink" href="#run-results-autoware_carla_scenariorun_results" title="Permanent link">&para;</a></h2>
+<p>How a session's run outputs are named and matched, shared by <code>scenario-difftest</code>
+and the sweeper. None of it imports CARLA.</p>
 <table>
 <thead>
 <tr>
@@ -4006,77 +3984,26 @@ surface, but the helper modules are importable for tooling:</p>
 </thead>
 <tbody>
 <tr>
-<td><code>ui.app</code></td>
-<td>FastAPI application object and route handlers.</td>
+<td><code>run_results.case_paths</code></td>
+<td><code>CaseFiles</code>, the stems of a directory's cases (<code>stem_order</code>, <code>own_file</code>, <code>last_result_path</code>), a job index (<code>job_index</code>, <code>is_index</code>) and a batch's stamp (<code>batch_stamp</code>).</td>
 </tr>
 <tr>
-<td><code>ui.scanner</code></td>
-<td>Discover sessions / scenarios under <code>outputs/</code> and <code>multirun/</code>, build condition trees.</td>
+<td><code>run_results.cases</code></td>
+<td>Which files are a session's cases: the stem each case's files share (a SLURM batch's manifest, or the <code>stem</code> each <code>batch_results.json</code> entry records), <code>batch_case_files</code>, <code>batch_entries</code>, <code>session_overrides</code>.</td>
 </tr>
 <tr>
-<td><code>ui.runner</code></td>
-<td>Background <code>subprocess.Popen(["uv", "run", "scenario", ...], start_new_session=True)</code> orchestration with thread-safe progress.</td>
+<td><code>run_results.comparison</code></td>
+<td>A case's outcome, scenario and key by overrides (<code>outcome_of</code>, <code>scenario_of</code>, <code>override_key</code>, <code>POSITIONAL_OVERRIDES</code>, <code>HYDRA_PREFIXES</code>).</td>
 </tr>
 <tr>
-<td><code>ui.sweep_resolver.resolve_sweep</code></td>
-<td>Resolve a sweep without launching CARLA.</td>
-</tr>
-<tr>
-<td><code>ui.cases</code></td>
-<td>Which files are a session's cases: the stem each case's files share (a SLURM batch's manifest, or the <code>stem</code> each <code>batch_results.json</code> entry records, matched by result only for a summary written before #1957). <code>session_dir</code> / <code>job_dir</code> / <code>contained</code> are the one check every path the viewer builds from a URL goes through: resolved, it must stay under <code>multirun/</code> or <code>outputs/</code>, else the route answers 404.</td>
-</tr>
-<tr>
-<td><code>ui.results</code></td>
-<td>A session's cases with their case, coverage and metrics (<code>load_results</code>, <code>case_metrics</code>), the cases in an ODD cell, and sessions compared case by case and cell by cell (<code>compare</code>).</td>
-</tr>
-<tr>
-<td><code>ui.case_paths</code></td>
-<td>The path guard (<code>contained</code>, <code>session_dir</code>, <code>job_dir</code>), <code>CaseFiles</code>, the stems of a directory's cases and a batch's stamp (<code>batch_stamp</code>), which <code>ui.cases</code> re-exports, and a session's job indices and a case's <code>scenario=</code> override, which <code>ui.results</code> uses.</td>
-</tr>
-<tr>
-<td><code>ui.comparison</code></td>
-<td>Sessions compared case by case and ODD cell by cell (<code>compare</code>, <code>default_axes</code>, <code>varying_attributes</code>, <code>METRICS</code>) on typed <code>ComparedCase</code> records, which <code>ui.results</code> builds from a case's coverage document (<code>CaseResult.compared</code>) and re-exports, and a case's outcome, scenario and key by overrides (<code>outcome_of</code>, <code>scenario_of</code>, <code>override_key</code>, <code>POSITIONAL_OVERRIDES</code>, <code>HYDRA_PREFIXES</code>).</td>
-</tr>
-<tr>
-<td><code>ui.drive_metrics</code></td>
-<td>The box gaps and the running metrics of the ego's ticks (<code>DriveMetrics</code>) that <code>ui.results.case_metrics</code> reads a trajectory log with.</td>
-</tr>
-<tr>
-<td><code>ui.slurm_launch</code></td>
-<td>Submitting a batch with <code>launcher=slurm</code> from the viewer (<code>build_command</code>, <code>start_submit</code>), a SLURM batch's progress (<code>batch_status</code>), and <code>scenario-slurm</code> run on it.</td>
-</tr>
-<tr>
-<td><code>ui.slurm_case_state</code></td>
-<td>The state of one case of a SLURM batch and the message the viewer shows for it (<code>case_state</code>, <code>no_job_case_state</code>), which <code>ui.slurm_launch</code> reads off the batch's records.</td>
-</tr>
-<tr>
-<td><code>ui.slurm_options</code></td>
-<td>The <code>launcher.*</code> keys the viewer sets (<code>SlurmOptions</code>), the checks of each field (<code>check_*</code>), the Hydra overrides they become (<code>SlurmOptions.overrides</code>) and the <code>scenario</code> command line that submits the batch (<code>build_command</code>, given how <code>scenario</code> is started); <code>ui.slurm_launch</code> reads them off the run panel (<code>SlurmOptions.from_request</code>) and re-exports them.</td>
-</tr>
-<tr>
-<td><code>ui.recordings</code></td>
-<td>A case's Rerun recording, made on demand with <code>autoware_carla_scenario_rerun</code> when installed, and where the Rerun web viewer is loaded from.</td>
-</tr>
-<tr>
-<td><code>ui.recording_files</code></td>
-<td>How recordings and the copy of Rerun's web viewer are kept on disk: a cached recording's name (<code>cached_recording_name</code>), whether a recording is fresh, and putting a recording or a copy of the web viewer in place; <code>ui.recordings</code> re-exports it.</td>
-</tr>
-<tr>
-<td><code>ui.web_viewer_paths</code></td>
-<td>Where recordings and the copy of Rerun's web viewer are kept (<code>recording_path</code>, <code>web_viewer_cache_dir</code>) and which web viewer is used (<code>configured_viewer</code>, <code>local_package</code>, <code>cdn_url</code>) and why a setting naming a path is not a complete viewer (<code>setting_problem</code>, <code>missing_files</code>, <code>is_mirror_path</code>); <code>ui.recordings</code> re-exports it.</td>
-</tr>
-<tr>
-<td><code>ui.request_values</code></td>
-<td>What the viewer reads off a request and links a session with (<code>_is_json_type</code>, <code>_session_ref</code>, <code>_attribute</code>, <code>wants_page</code>) and the check that a run's extra overrides are no flags (<code>check_extra_overrides</code>), which the local and SLURM launch paths share; <code>ui.app</code> re-exports it.</td>
-</tr>
-<tr>
-<td><code>ui.models</code></td>
-<td>Pydantic models (<code>SessionSummary</code>, <code>SessionItem</code>, <code>ConditionNode</code>, <code>ScenarioResultView</code>, <code>RunProgress</code>).</td>
+<td><code>hydra_override.quote_value</code></td>
+<td>A string as a Hydra override value Hydra reads back unchanged (<code>quote_value_always</code> quotes it whatever it is).</td>
 </tr>
 </tbody>
 </table>
 <h2 id="scenario-authoring-autoware_carla_scenarioauthoring">Scenario authoring (<code>autoware_carla_scenario.authoring</code>)<a class="headerlink" href="#scenario-authoring-autoware_carla_scenarioauthoring" title="Permanent link">&para;</a></h2>
-<p>The declarative authoring layer behind the <a href="../scenario_editor/">Scenario Editor</a>.
+<p>The declarative authoring layer behind the <a href="../scenario_editor/">Scenario Editor</a>
+and <code>scenario-document</code>.
 None of it imports CARLA or lanelet2, so a document can be loaded, validated,
 compiled and exported anywhere.</p>
 <table>
@@ -4141,11 +4068,15 @@ compiled and exported anywhere.</p>
 </tr>
 <tr>
 <td><code>DraftStore</code>, <code>Draft</code>, <code>load_document</code>, <code>save_document</code></td>
-<td>YAML persistence for editor drafts and exported documents.</td>
+<td>YAML persistence for drafts and exported documents.</td>
 </tr>
 <tr>
 <td><code>new_document</code>, <code>blank_document</code></td>
 <td>Starter documents.</td>
+</tr>
+<tr>
+<td><code>authoring.editor_schema.editor_schema</code></td>
+<td>The schema the web Scenario Editor generates its forms from: the document's JSON Schema and every registered action, condition, constraint and binding with all of its <code>FieldSpec</code> metadata (<code>scenario-document schema</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -4165,47 +4096,6 @@ compiled and exported anywhere.</p>
 <tr>
 <td><code>DeclarativeScenarioConfig</code></td>
 <td>Hydra config group: <code>document_path</code>, <code>timeout_seconds</code>, <code>spawn_overrides</code> (the addressable per-entity spawn keys a sweep drives), <code>param_overrides</code>, and <code>route</code> (a logical scenario's route match, as <code>scenario-expand</code> writes it).</td>
-</tr>
-</tbody>
-</table>
-<h2 id="scenario-editor-autoware_carla_scenarioeditor">Scenario editor (<code>autoware_carla_scenario.editor</code>)<a class="headerlink" href="#scenario-editor-autoware_carla_scenarioeditor" title="Permanent link">&para;</a></h2>
-<p>Used by the <code>scenario-editor</code> CLI. A separate application from <code>ui</code>; neither
-imports the other.</p>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>editor.app.create_app</code></td>
-<td>Build the FastAPI application (draft and export directories are arguments).</td>
-</tr>
-<tr>
-<td><code>editor.routes</code></td>
-<td>HTML-partial routes driven by htmx.</td>
-</tr>
-<tr>
-<td><code>editor.service.EditorService</code></td>
-<td>Every document mutation the editor performs, testable without a web client.</td>
-</tr>
-<tr>
-<td><code>editor.map_preview.evaluate_slot</code></td>
-<td>Evaluate one lanelet field's constraints with the framework's own sweeper, and decide which lanelets the viewer outlines.</td>
-</tr>
-<tr>
-<td><code>editor.map_preview.lanelet2_source</code></td>
-<td>The <code>.osm</code> the editor serves to <code>simple_lanelet2</code>'s wasm map viewer.</td>
-</tr>
-<tr>
-<td><code>editor.app.map_viewer_url</code></td>
-<td>Where that viewer is loaded from (<code>SCENARIO_EDITOR_MAP_VIEWER</code>).</td>
-</tr>
-<tr>
-<td><code>editor.forms.parse_params</code></td>
-<td>Turn a form submission into typed IR parameters, driven by <code>FieldSpec</code> metadata.</td>
 </tr>
 </tbody>
 </table>
@@ -4304,14 +4194,9 @@ loaded maps from <code>MapManager</code> instead.</p>
 <td>Detect lanelets without a matching 3D ground model in CARLA. See <a href="../usage/#detect-no-3d-model-3d-model-detection">Usage</a>.</td>
 </tr>
 <tr>
-<td><code>viewer</code></td>
-<td><code>autoware_carla_scenario.ui:main</code></td>
-<td>Scenario Result Viewer: a web UI for browsing scenario results and starting runs. See <a href="../usage/#viewer-scenario-result-viewer">Usage</a>.</td>
-</tr>
-<tr>
-<td><code>scenario-editor</code></td>
-<td><code>autoware_carla_scenario.editor:main</code></td>
-<td>Scenario Editor: a web UI for authoring scenarios and exporting them as packages; a separate application from <code>viewer</code>. See <a href="../scenario_editor/">Scenario Editor</a>.</td>
+<td><code>scenario-document</code></td>
+<td><code>autoware_carla_scenario.authoring.document_cli:main</code></td>
+<td>Validate, compile or export a Scenario IR document (the web Scenario Editor's YAML), or write the editor's schema. See <a href="../usage/#scenario-document-scenario-documents">Usage</a>.</td>
 </tr>
 <tr>
 <td><code>scenario-agent</code></td>
@@ -4397,7 +4282,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 15:20:08 UTC"><span class="timeago" datetime="2026-12-17T15:20:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 15:20:08 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

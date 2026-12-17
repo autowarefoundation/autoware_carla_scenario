@@ -2766,9 +2766,9 @@
 <p>A scenario package created with <code>scenario-new</code> is a normal Python
 distribution, so it can be shipped as a container image that carries the
 framework, the scenario, its configs, and its CARLA client --
-<a href="https://github.com/hakuturu583/typesafe_carla">typesafe_carla</a>, whose released
-wheel carries its CPython package <strong>prebuilt</strong>, so nothing is compiled at build
-time or in a container.</p>
+<a href="https://github.com/hakuturu583/typesafe_carla">typesafe_carla</a>, a Python
+package over a native library its released wheel carries, so nothing is
+compiled at build time or in a container.</p>
 <p>The image is built by the <code>pack-scenario-image</code> composite action. Everything it
 needs lives in the action's own directory, so it is meant to be referenced from
 other repositories:</p>
@@ -2802,7 +2802,7 @@ tag of the version the package pins (<code>@vX.Y.Z</code>).</p>
 </thead>
 <tbody>
 <tr>
-<td><code>/opt/venv</code> — the framework, the scenario package, their dependencies (typesafe-carla, with its prebuilt CPython package, and its Codon toolchain among them)</td>
+<td><code>/opt/venv</code> — the framework, the scenario package, their dependencies (typesafe-carla, with its native library, among them)</td>
 <td>Source trees, <code>pyproject.toml</code>, tests, docs, git history</td>
 </tr>
 <tr>
@@ -2834,23 +2834,17 @@ Both builds run on the stage's own interpreter (<code>uv build --python</code>),
 <code>.python-version</code> pins: the stage has that one Python and does not download
 others, and a package exported from the Scenario Editor pins the exact patch
 release it was exported with.</p>
-<p>The runtime is <strong>not</strong> Alpine, and cannot be. <code>typesafe-carla</code> and its Codon
-toolchain, <code>opencv-python-headless</code> and <code>simple-lanelet2</code> publish manylinux
+<p>The runtime is <strong>not</strong> Alpine, and cannot be. <code>typesafe-carla</code> (its native
+library), <code>opencv-python-headless</code> and <code>simple-lanelet2</code> publish manylinux
 wheels only. There is no musllinux wheel to fall back to, so a musl runtime
 cannot install them at all. Debian slim is the smallest base that runs the
 code.</p>
 <p>Neither the <code>venv</code> stage nor the runtime compiles anything, and neither
-installs a C compiler: the typesafe-carla wheel on PyPI carries typesafe_carla's
-CPython package prebuilt (<code>typesafe_carla/carla/_prebuilt</code>, one build for every
-Python 3.10+), so installing the wheel is all the client needs. typesafe_carla
-falls back to compiling that package on its first import (15-50 minutes, ~14 GB
-of memory, <code>cc</code>) only where no matching prebuilt one exists -- a typesafe-carla
-installed from source, or a typesafe-carla-toolchain other than the one the
-wheel was built with -- and the image rules that out: the build imports the
-client from the finished virtualenv with <code>TYPESAFE_CARLA_PYCARLA_BUILD=0</code>, and
-the runtime sets the same variable, so a prebuilt package that does not apply
-is an <code>ImportError</code>, at build time or on the first run, rather than a
-half-hour compile inside a container.</p>
+installs a C compiler: typesafe_carla is a Python package over a native
+library (a C ABI over LibCarla) that its wheel on PyPI carries, one wheel for
+every Python 3.10+, so installing the wheel is all the client needs. The build
+imports the client from the finished virtualenv, so a native library that
+does not load fails the build rather than the first run.</p>
 <h2 id="layer-layout">Layer layout<a class="headerlink" href="#layer-layout" title="Permanent link">&para;</a></h2>
 <p>An image is pulled as a stack of layers, and a client downloads only the ones
 it does not already have. A virtualenv shipped as a single <code>COPY</code> is a single
@@ -2871,8 +2865,8 @@ the one that changes on every commit:</p>
 <tr>
 <td>1</td>
 <td><code>client</code></td>
-<td>The virtualenv, typesafe-carla with its prebuilt CPython package (<code>import typesafe_carla.carla as carla</code>) and its Codon toolchain (typesafe-carla-toolchain), at the versions <code>uv.lock</code> pins</td>
-<td><code>uv.lock</code> moves typesafe-carla or its toolchain, or <code>python-version</code> or the base image changes</td>
+<td>The virtualenv, typesafe-carla with its native library (<code>import typesafe_carla.carla as carla</code>) and its one dependency, typing-extensions, at the versions <code>uv.lock</code> pins</td>
+<td><code>uv.lock</code> moves typesafe-carla or typing-extensions, or <code>python-version</code> or the base image changes</td>
 </tr>
 <tr>
 <td>2</td>
@@ -2895,18 +2889,18 @@ the one that changes on every commit:</p>
 </tbody>
 </table>
 <p>(Before the move to typesafe_carla the dependency layer was ~400 MB and the
-two framework and scenario layers ~2 MB and ~80 kB; the client layer, with
-the Codon toolchain in it, has not been measured in an image yet.)</p>
+two framework and scenario layers ~2 MB and ~80 kB; the client layer has not
+been measured in an image yet.)</p>
 <p>The client comes first because it depends on nothing else: layer 1 installs
 typesafe-carla alone, constrained to the lock's versions, so its content is a
-function of the typesafe-carla and typesafe-carla-toolchain versions and the
+function of the typesafe-carla and typing-extensions versions and the
 base image and nothing more. Two images built for the same client share that
 layer whatever else they contain, and a lock change that leaves the client
 alone moves only the dependency layer behind it.</p>
 <p>So editing a scenario and rebuilding transfers the fourth layer. Bumping the
 framework transfers the third and fourth. A lock change moves the dependency
-layer, and the client layer only when it moves typesafe-carla or its
-toolchain. The push is incremental for the same reason: a registry that
+layer, and the client layer only when it moves typesafe-carla or
+typing-extensions. The push is incremental for the same reason: a registry that
 already holds a blob is sent the new layer and nothing else.</p>
 <h3 id="what-makes-it-hold">What makes it hold<a class="headerlink" href="#what-makes-it-hold" title="Permanent link">&para;</a></h3>
 <p>Layer reuse is by digest, and a digest covers file metadata as well as content,
@@ -2959,8 +2953,7 @@ it used, so a second build in the same workflow can just name the first's:</p>
 </code></pre></div>
 <h2 id="keeping-the-image-small">Keeping the image small<a class="headerlink" href="#keeping-the-image-small" title="Permanent link">&para;</a></h2>
 <p>Two things do the work, measured on a scaffolded package with the official
-CARLA 0.10.0 client (before the move to typesafe_carla, whose Codon toolchain
-adds to these totals):</p>
+CARLA 0.10.0 client (before the move to typesafe_carla):</p>
 <table>
 <thead>
 <tr>
@@ -3032,8 +3025,8 @@ rebuild transfers only the layers that changed.</p>
 scipy, numpy, and the matplotlib stack that <code>pyxodr</code> requires.</p>
 <h2 id="pinning-the-carla-client-and-everything-else">Pinning the CARLA client — and everything else<a class="headerlink" href="#pinning-the-carla-client-and-everything-else" title="Permanent link">&para;</a></h2>
 <p>The client is the <code>typesafe-carla</code> that <code>uv.lock</code> pins (CARLA UE5: the wheel's
-LibCarla is built from a CARLA ref, which the build prints), with the CPython
-package that wheel carries prebuilt, loaded before the image is finished. Nothing in the image
+LibCarla is built from a CARLA ref, which the build prints), loaded before
+the image is finished. Nothing in the image
 can change it afterwards. The default tags are <code>:latest</code> and the commit's short
 SHA (<code>:&lt;short sha&gt;</code>, its first 7 characters); to see which client an image
 carries:</p>
@@ -3097,7 +3090,7 @@ explaining further:</p>
 </tr>
 <tr>
 <td><code>framework-path</code></td>
-<td>uv workspace root supplying the framework. Defaults to the action's own checkout, which is what makes the pinned ref the framework version. Its members are read from <code>[tool.uv.workspace] members</code>, globs included.</td>
+<td>uv workspace root supplying the framework. Defaults to the action's own checkout, which is what makes the pinned ref the framework version. Its members are read from <code>[tool.uv.workspace] members</code>, globs included, less those built from Rust by maturin (<code>stl_driver</code>: the wheelhouse stage has no native toolchain, and the framework does not depend on it).</td>
 </tr>
 <tr>
 <td><code>slim</code></td>
@@ -3115,7 +3108,7 @@ explaining further:</p>
 </table>
 <p>Outputs: <code>image-ref</code>, <code>tags</code>, <code>digest</code> (pushed images only), <code>cache-scope</code>.</p>
 <h3 id="architectures">Architectures<a class="headerlink" href="#architectures" title="Permanent link">&para;</a></h3>
-<p>typesafe-carla and its Codon toolchain ship wheels for Linux x86_64 and
+<p>typesafe-carla ships wheels for Linux x86_64 and
 aarch64, and so does every other native dependency of the image, so the action
 packs for either. Run it on an arm64 runner to get an arm64 image:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">jobs</span><span class="p">:</span>
@@ -3151,8 +3144,7 @@ and builds (and pushes) every listed platform only once that passed; see
 <p>With <code>smoke-test: "true"</code> the action runs its <code>smoke-test.py</code> inside the
 freshly built image and checks that</p>
 <ol>
-<li>typesafe_carla's prebuilt CPython package loads without compiling
-   anything (<code>TYPESAFE_CARLA_PYCARLA_BUILD=0</code>), and the official <code>carla</code>
+<li>typesafe_carla and its native library load, and the official <code>carla</code>
    package is not installed,</li>
 <li>the scenario package's <code>autoware_carla_scenario.scenarios</code> entry point loads
    and registers at least one scenario,</li>
@@ -3201,8 +3193,8 @@ there is nothing to wait for, and the action builds and pushes in one run.</p>
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span>--scenario<span class="w"> </span>../my_scenario_package<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span>--out<span class="w"> </span>/tmp/scenario-ctx
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="c1"># 2. Build. Nothing is compiled: the CARLA client's CPython package comes</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="c1">#    prebuilt in the typesafe-carla wheel.</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="c1"># 2. Build. Nothing is compiled: the CARLA client's native library comes</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="c1">#    in the typesafe-carla wheel.</span>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>docker<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">  </span>--file<span class="w"> </span><span class="s2">"</span><span class="nv">$ACTION</span><span class="s2">/Dockerfile"</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="w">  </span>--tag<span class="w"> </span>my-scenario:latest<span class="w"> </span><span class="se">\</span>
@@ -3273,7 +3265,7 @@ the image runs as UID 1000, which must be able to write to it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 06:06:00 UTC"><span class="timeago" datetime="2026-12-12T06:06:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 06:06:00 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

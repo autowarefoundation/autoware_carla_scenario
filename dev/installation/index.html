@@ -2978,30 +2978,14 @@ check <code>server.host</code> and <code>server.port</code> when the message app
 <h3 id="carla-client">CARLA client<a class="headerlink" href="#carla-client" title="Permanent link">&para;</a></h3>
 <p>The Python client is
 <a href="https://github.com/hakuturu583/typesafe_carla">typesafe_carla</a>, a plain
-dependency of the package (<code>typesafe-carla==0.15.1</code>, from PyPI, Linux
-x86_64 and aarch64), imported as <code>import typesafe_carla.carla as carla</code>. The
-static check writes ty stubs of its API (<a href="../typecheck/">Static Check</a>). It
-pulls in <code>typesafe-carla-toolchain</code>, the Codon compiler typesafe_carla is
-built with. The official
-<code>carla</code> wheels are not used, and no extra has to be requested.</p>
-<p>The released wheel on PyPI carries its CPython package prebuilt
-(<code>typesafe_carla/carla/_prebuilt</code>), one build that serves every Python 3.10+,
-so <code>uv sync</code> (or <code>pip install</code>) is the whole installation: nothing is
-compiled, no C compiler is needed, and nothing is fetched beyond the install
-itself.</p>
-<p>Only where no matching prebuilt package exists -- typesafe_carla installed
-from a source checkout or an sdist, edited Codon sources, or a
-<code>typesafe-carla-toolchain</code> release other than the one the wheel was built
-with -- does the first <code>import typesafe_carla.carla</code> build it instead. That
-build takes 15 to 50 minutes and about 14 GB of RAM, needs a C compiler
-(<code>cc</code>), and lands in <code>~/.cache/typesafe_carla/pycarla</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>typesafe-codon<span class="w"> </span>pycarla
-</code></pre></div>
-<p>runs it ahead of time, and reports that there is nothing to build when the
-prebuilt package applies. Set <code>TYPESAFE_CARLA_PYCARLA_DIR</code> to put the build
-elsewhere (a directory set this way is used in preference to the prebuilt
-package), and <code>TYPESAFE_CARLA_PYCARLA_BUILD=0</code> to make a missing build an
-<code>ImportError</code> instead of starting one.</p>
+dependency of the package (<code>typesafe-carla==1.3.0</code>, from PyPI, Linux
+x86_64 and aarch64), imported as <code>import typesafe_carla.carla as carla</code>. It
+is a fully annotated Python package (<code>py.typed</code>) over a native library (a C
+ABI over LibCarla) that the wheel carries, one wheel for every Python 3.10+:
+<code>uv sync</code> (or <code>pip install</code>) is the whole installation, nothing is compiled
+and no C compiler is needed. The static check reads its annotations
+(<a href="../typecheck/">Static Check</a>). The official <code>carla</code> wheels are not used, and
+no extra has to be requested.</p>
 <h3 id="package-manager">Package Manager<a class="headerlink" href="#package-manager" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>uv</strong> (version 0.9.7+) — modern Python package manager, used as both
@@ -3009,7 +2993,7 @@ package), and <code>TYPESAFE_CARLA_PYCARLA_BUILD=0</code> to make a missing buil
 </ul>
 <h2 id="installing-uv">Installing uv<a class="headerlink" href="#installing-uv" title="Permanent link">&para;</a></h2>
 <p>If you don't have <code>uv</code> installed yet:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
 </code></pre></div>
 <p>For more options, see the <a href="https://docs.astral.sh/uv/">official uv documentation</a>.</p>
 <h2 id="installing-the-package">Installing the Package<a class="headerlink" href="#installing-the-package" title="Permanent link">&para;</a></h2>
@@ -3022,16 +3006,16 @@ converter separately when you need to generate a map.</p>
 <ol>
 <li>
 <p>Clone the repository:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/autowarefoundation/autoware_carla_scenario.git
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">cd</span><span class="w"> </span>autoware_carla_scenario
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/autowarefoundation/autoware_carla_scenario.git
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">cd</span><span class="w"> </span>autoware_carla_scenario
 </code></pre></div>
 </li>
 <li>
 <p>Sync dependencies from the lock file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>uv<span class="w"> </span>sync
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>sync
 </code></pre></div>
-<p>The CARLA client arrives with its CPython package prebuilt; nothing more
-to build (see <a href="#carla-client">CARLA client</a>).</p>
+<p>The CARLA client arrives with its native library; nothing more to
+build (see <a href="#carla-client">CARLA client</a>).</p>
 </li>
 </ol>
 <div class="admonition note">
@@ -3039,8 +3023,8 @@ to build (see <a href="#carla-client">CARLA client</a>).</p>
 <p>The Lanelet2 binding comes from
 <a href="https://github.com/hakuturu583/simple_lanelet2"><code>simple-lanelet2</code></a>
 as a prebuilt wheel, so <code>uv sync</code> needs no apt packages and no C++
-toolchain on any host, and the CARLA client's prebuilt CPython package
-means no <code>cc</code> either.</p>
+toolchain on any host, and the CARLA client's wheel carries its native
+library, so no <code>cc</code> either.</p>
 </div>
 <h3 id="from-a-wheel">From a Wheel<a class="headerlink" href="#from-a-wheel" title="Permanent link">&para;</a></h3>
 <p>A wheel installed outside a checkout (<code>pip install</code>, <code>uv pip install</code>) does
@@ -3061,9 +3045,7 @@ package, or by loading a <code>.env</code> file (the package depends on
 is loaded, wherever the package is installed, and an exported variable wins
 over the file. These commands load it: <code>scenario</code> (the runner) and
 <code>scenario-setup</code>, before they parse their options, so <code>--help</code> shows the
-defaults it sets; <code>viewer</code> takes only the file's <code>VIEWER_*</code> variables, so the
-scenario and SLURM runs it starts in its base path load that directory's own
-<code>.env</code> for the rest. Python code loads it when it imports
+defaults it sets. Python code loads it when it imports
 <code>autoware_carla_scenario.server</code>. In a
 checkout of this repository that is a <code>.env</code> at its root (copy
 <code>autoware_carla_scenario/.env.example</code> there), found from anywhere inside it.
@@ -3104,17 +3086,12 @@ trust. The most common variables:</p>
 <td>outside a checkout</td>
 <td>Override the default Lanelet2 <code>.osm</code> path (<code>data/nishishinjuku.osm</code>, relative to the current directory).</td>
 </tr>
-<tr>
-<td><code>VIEWER_BASE_PATH</code>, <code>VIEWER_HOST</code>, <code>VIEWER_PORT</code>, <code>VIEWER_CACHE_DIR</code>, <code>VIEWER_RERUN_WEB_VIEWER</code>, <code>VIEWER_RERUN_MAP_DIR</code></td>
-<td>optional</td>
-<td><code>viewer</code> web-app overrides (<code>viewer --help</code> for the flags that win over them).</td>
-</tr>
 </tbody>
 </table>
 <p>See the <a href="../usage/">Usage Guide</a> and <a href="../architecture/">Architecture</a> for
 the full list.</p>
 <h2 id="verifying-installation">Verifying Installation<a class="headerlink" href="#verifying-installation" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import autoware_carla_scenario; print('Installation successful!')"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import autoware_carla_scenario; print('Installation successful!')"</span>
 </code></pre></div>
 <p>This works without CARLA — running an actual scenario additionally
 requires a CARLA server: a live one, or one to launch (<code>scenario-setup</code>, or
@@ -3122,10 +3099,10 @@ requires a CARLA server: a live one, or one to launch (<code>scenario-setup</cod
 <h2 id="dependencies">Dependencies<a class="headerlink" href="#dependencies" title="Permanent link">&para;</a></h2>
 <p>The package's runtime dependencies (declared in <code>pyproject.toml</code>):</p>
 <ul>
-<li><code>typesafe-carla==0.15.1</code> (Linux x86_64 and aarch64) — the CARLA client and its Codon
-  library; pulls in <code>typesafe-carla-toolchain</code>. Pinned to one release, the
+<li><code>typesafe-carla==1.3.0</code> (Linux x86_64 and aarch64) — the CARLA client, a
+  typed Python package over its native library. Pinned to one release, the
   version of <code>mini-carla</code>, below</li>
-<li><code>mini-carla==0.15.1</code> (Linux x86_64 and aarch64) — the rendering-free
+<li><code>mini-carla==1.3.0</code> (Linux x86_64 and aarch64) — the rendering-free
   simulator <code>server.backend=mini_carla</code> starts (<a href="../mini_carla/">mini_carla.md</a>),
   released with typesafe-carla under the same version. A dependency rather
   than an extra, so an installation that requests no extras (rosdep's
@@ -3139,19 +3116,18 @@ requires a CARLA server: a live one, or one to launch (<code>scenario-setup</cod
 <li><code>pytest&gt;=9.0.1</code></li>
 <li><code>mypy&gt;=1.19.0</code> — the static check's None check (<code>scenario-check</code>)</li>
 <li><code>python-dotenv&gt;=1.2.2</code></li>
-<li><code>simple-lanelet2&gt;=1.2.3</code> — the Lanelet2 binding, plus the Autoware
+<li><code>simple-lanelet2&gt;=1.5</code> — the Lanelet2 binding, plus the Autoware
   regulatory-element extensions, as a single wheel</li>
 <li><code>tqdm&gt;=4.67.1</code></li>
 <li><code>hydra-core&gt;=1.3.2</code>, <code>omegaconf&gt;=2.3.0</code></li>
-<li><code>fastapi&gt;=0.115.0</code>, <code>starlette&gt;=0.37.2</code>, <code>uvicorn[standard]&gt;=0.34.0</code>,
-  <code>jinja2&gt;=3.1.0</code> — result viewer and Scenario Editor</li>
-<li><code>python-multipart&gt;=0.0.9</code> — reads the Scenario Editor's form posts</li>
+<li><code>jinja2&gt;=3.1.0</code> — renders the scaffold's and an exported Scenario
+  Package's templates</li>
 <li><code>pyyaml&gt;=6.0</code>, <code>pydantic&gt;=2.0.0</code></li>
-<li><code>openodd-py&gt;=0.47.1</code> — ASAM OpenODD: the ODD model, the sampler and
+<li><code>openodd-py&gt;=0.49</code> — ASAM OpenODD: the ODD model, the sampler and
   coverage; this package is its CARLA backend</li>
 <li><code>packaging&gt;=23.0</code>, <code>tomli&gt;=1.1.0</code> (Python &lt; 3.11) — read a scenario
   package's <code>requires-python</code> for its wheelhouse</li>
-<li><code>carla-driver-interface&gt;=2.7.0,&lt;3</code>, <code>grpcio&gt;=1.60</code>,
+<li><code>carla-driver-interface&gt;=2.9.0,&lt;3</code>, <code>grpcio&gt;=1.60</code>,
   <code>protobuf&gt;=4.25.0,&lt;8</code> — the gRPC contract to an external driver policy</li>
 <li><code>orjson&gt;=3.13.0</code> — serialises the trajectory log</li>
 <li><code>sentry-sdk&gt;=2.20,&lt;4</code> (2.x and 3.x) — builds the <a href="../crash_reports/">crash reports</a>, written
@@ -3200,7 +3176,7 @@ requires a CARLA server: a live one, or one to launch (<code>scenario-setup</cod
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 08:17:51 UTC"><span class="timeago" datetime="2026-12-12T08:17:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 08:17:51 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

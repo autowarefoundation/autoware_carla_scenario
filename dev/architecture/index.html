@@ -2479,51 +2479,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#result-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Result Viewer
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Result Viewer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#architecture-diagram_1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Architecture Diagram
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#component-responsibilities_1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Component Responsibilities
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#data-models" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Data Models
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#result-directory-structure" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2531,44 +2486,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#scenario-execution-from-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario Execution from Viewer
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#condition-tree-display" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Condition Tree Display
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#caching-strategy" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Caching Strategy
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -2672,17 +2589,6 @@
   
     <nav class="md-nav" aria-label="Key Design Decisions">
       <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#process-isolation-for-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Process Isolation for Viewer
-      
-    </span>
-  </a>
-  
-</li>
         
           <li class="md-nav__item">
   <a href="#synchronous-simulation-mode" class="md-nav__link">
@@ -3032,51 +2938,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#result-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Result Viewer
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Result Viewer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#architecture-diagram_1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Architecture Diagram
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#component-responsibilities_1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Component Responsibilities
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#data-models" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Data Models
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#result-directory-structure" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3084,44 +2945,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#scenario-execution-from-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Scenario Execution from Viewer
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#condition-tree-display" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Condition Tree Display
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#caching-strategy" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Caching Strategy
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -3227,17 +3050,6 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#process-isolation-for-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Process Isolation for Viewer
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#synchronous-simulation-mode" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3307,13 +3119,13 @@
 
 
 <h1 id="software-architecture">Software Architecture<a class="headerlink" href="#software-architecture" title="Permanent link">&para;</a></h1>
-<p>This document describes the software architecture of the <code>autoware-carla-scenario</code> package, with a focus on the <strong>scenario execution system</strong> and the <strong>result viewer</strong>.</p>
+<p>This document describes the software architecture of the <code>autoware-carla-scenario</code> package, with a focus on the <strong>scenario execution system</strong>.</p>
 <h2 id="system-overview">System Overview<a class="headerlink" href="#system-overview" title="Permanent link">&para;</a></h2>
 <p>The package consists of four major subsystems:</p>
 <pre class="mermaid"><code>graph TB
     subgraph CLI["CLI Entry Points"]
         scenario["scenario command&lt;br/&gt;(Hydra)"]
-        viewer_cmd["viewer command&lt;br/&gt;(FastAPI + Uvicorn)"]
+        document["scenario-document&lt;br/&gt;(argparse)"]
         detect["detect-no-3d-model&lt;br/&gt;(argparse)"]
     end
 
@@ -3329,11 +3141,10 @@
         actions["Actions"]
     end
 
-    subgraph Viewer["Result Viewer"]
-        app["FastAPI App"]
-        scan["Scanner"]
-        ui_runner["Runner (subprocess)"]
-        sweep_res["Sweep Resolver"]
+    subgraph Authoring["Scenario Authoring"]
+        validator["Validator"]
+        compiler["Hydra Config Compiler"]
+        export["Package Export"]
     end
 
     subgraph Support["Support Modules"]
@@ -3345,7 +3156,9 @@
     end
 
     scenario --&gt; queue
-    viewer_cmd --&gt; app
+    document --&gt; validator
+    document --&gt; compiler
+    document --&gt; export
     queue --&gt; runner
     queue --&gt; server
     runner --&gt; base
@@ -3353,11 +3166,7 @@
     runner --&gt; actions
     runner --&gt; recorder
     base --&gt; entity
-    base --&gt; coord
-    app --&gt; scan
-    app --&gt; ui_runner
-    app --&gt; sweep_res
-    ui_runner --&gt;|"uv run scenario&lt;br/&gt;(subprocess)"| scenario</code></pre>
+    base --&gt; coord</code></pre>
 <hr />
 <h2 id="scenario-execution-system">Scenario Execution System<a class="headerlink" href="#scenario-execution-system" title="Permanent link">&para;</a></h2>
 <p>The scenario execution system is responsible for the full lifecycle of a CARLA scenario test: server management, map loading, actor spawning, tick-loop execution, condition evaluation, recording, and cleanup.</p>
@@ -4457,178 +4266,8 @@ and an action's or condition's <code>controller</code> and <code>signal_phase</c
 <code>"ns "</code> is the group <code>ns</code>, so a name the validator accepts is the name the
 running controller is found by.</p>
 <hr />
-<h2 id="result-viewer">Result Viewer<a class="headerlink" href="#result-viewer" title="Permanent link">&para;</a></h2>
-<p>The result viewer is a web application for browsing, inspecting, and triggering scenario test results.</p>
-<h3 id="architecture-diagram_1">Architecture Diagram<a class="headerlink" href="#architecture-diagram_1" title="Permanent link">&para;</a></h3>
-<pre class="mermaid"><code>graph TB
-    subgraph Browser["Browser"]
-        HTML["HTML Pages&lt;br/&gt;(Jinja2 templates)"]
-        SSE["SSE Client&lt;br/&gt;(EventSource)"]
-        JS["JavaScript&lt;br/&gt;(htmx + vanilla)"]
-    end
-
-    subgraph FastAPI["FastAPI Application (app.py)"]
-        direction TB
-        pages["Page Routes&lt;br/&gt;GET /, /session/..., /scenario/..."]
-        api["API Routes&lt;br/&gt;POST /api/run, /api/refresh&lt;br/&gt;GET /api/scenarios, /api/run/progress"]
-        static["Static Files&lt;br/&gt;CSS, JavaScript"]
-    end
-
-    subgraph Services["Service Layer"]
-        scanner_svc["Scanner&lt;br/&gt;(scanner.py)"]
-        runner_svc["Runner&lt;br/&gt;(runner.py)"]
-        sweep_svc["Sweep Resolver&lt;br/&gt;(sweep_resolver.py)"]
-    end
-
-    subgraph Storage["File System"]
-        outputs["outputs/&lt;br/&gt;YYYY-MM-DD/HH-MM-SS/"]
-        multirun["multirun/&lt;br/&gt;YYYY-MM-DD/HH-MM-SS/{0,1,2...}/"]
-        conf["conf/scenario/&lt;br/&gt;*.yaml"]
-    end
-
-    subgraph External["External Process (uv run scenario)"]
-        subprocess["subprocess.Popen()"]
-        ext_main["main()&lt;br/&gt;(examples/run.py)"]
-        ext_queue["ScenarioQueue"]
-        ext_runner["ScenarioRunner"]
-        ext_carla["CARLA Simulator"]
-    end
-
-    HTML --&gt; pages
-    JS --&gt; api
-    SSE --&gt; api
-    pages --&gt; scanner_svc
-    api --&gt; scanner_svc
-    api --&gt; runner_svc
-    api --&gt; sweep_svc
-    scanner_svc --&gt; outputs
-    scanner_svc --&gt; multirun
-    scanner_svc --&gt; conf
-    runner_svc --&gt; subprocess
-    subprocess --&gt; ext_main
-    ext_main --&gt; ext_queue
-    ext_queue --&gt; ext_runner
-    ext_runner --&gt; ext_carla
-    sweep_svc --&gt; conf
-    ext_runner --&gt;|"*_result.json&lt;br/&gt;*.trajectory.jsonl"| outputs
-    ext_runner --&gt;|"*_result.json&lt;br/&gt;*.trajectory.jsonl"| multirun</code></pre>
-<h3 id="component-responsibilities_1">Component Responsibilities<a class="headerlink" href="#component-responsibilities_1" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Component</th>
-<th>File</th>
-<th>Responsibility</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong><code>app.py</code></strong></td>
-<td><code>ui/app.py</code></td>
-<td>FastAPI routes, template rendering, SSE streaming</td>
-</tr>
-<tr>
-<td><strong><code>scanner.py</code></strong></td>
-<td><code>ui/scanner.py</code></td>
-<td>Scan <code>outputs/</code> and <code>multirun/</code> directories for result JSON files. Build session lists and condition trees.</td>
-</tr>
-<tr>
-<td><strong><code>runner.py</code></strong></td>
-<td><code>ui/runner.py</code></td>
-<td>Execute <code>uv run scenario</code> as subprocesses in a background thread (<code>subprocess.Popen</code>, each job in a session of its own, its output written to a file). Track progress with thread-safe global state.</td>
-</tr>
-<tr>
-<td><strong><code>sweep_resolver.py</code></strong></td>
-<td><code>ui/sweep_resolver.py</code></td>
-<td>Expand a scenario's sweep into concrete per-job override lists without launching CARLA, through the CLI's <code>sweeper.expand.expand_config</code> (constraints, route searches, ODD draws); a failure, or a scenario whose sweep expands to no case, is reported to the Run panel and nothing runs. The jobs run with the Run panel's extra overrides.</td>
-</tr>
-<tr>
-<td><strong><code>models.py</code></strong></td>
-<td><code>ui/models.py</code></td>
-<td>Pydantic data models for the viewer UI.</td>
-</tr>
-<tr>
-<td><strong><code>cases.py</code></strong></td>
-<td><code>ui/cases.py</code></td>
-<td>Which files are each case's: the stem its result, trajectory log, coverage and ODD archive share (a SLURM batch's manifest; for a local batch, the stem each <code>batch_results.json</code> entry names, or, for an entry that names none it can take (a summary written before #1957), the stem whose result and recorded case are the entry's). Its <code>session_dir</code> is the containment check every route and scanner function builds a session's directory with (resolved, it must stay under <code>multirun/</code> or <code>outputs/</code>; else 404), and its <code>session_type_matches</code> keeps a <code>single</code> and a <code>batch</code> URL, which share <code>outputs/</code>, to their own directories (a batch is a directory <code>batch_entries</code> finds one in; else 404). Metadata (<code>.hydra/overrides.yaml</code>, <code>multirun.yaml</code>, <code>batch_results.json</code>, the SLURM manifest and case outcomes) is read only when neither it nor a directory between is a symbolic link, as a case's own files are; a batch whose manifest is one, or is under a <code>slurm/</code> that is one, is no SLURM batch to the SLURM panel's API either (404), and its session page shows no SLURM panel (nor for a manifest the API cannot read), which would poll that 404 for ever.</td>
-</tr>
-<tr>
-<td><strong><code>results.py</code></strong></td>
-<td><code>ui/results.py</code></td>
-<td>A session's cases with their ODD case, coverage and metrics off the trajectory log; the cases in a cell of openodd's coverage view; sessions compared, cases matched by what they ran.</td>
-</tr>
-<tr>
-<td><strong><code>slurm_launch.py</code></strong></td>
-<td><code>ui/slurm_launch.py</code></td>
-<td>Submit a batch through SLURM (<code>launcher=slurm --no-wait</code>, in a session of its own, its output written to a temporary file rather than a pipe, so a viewer stopped meanwhile does not break the submission) and follow it from its directory and <code>squeue</code>; resubmit, collect, cancel with <code>scenario-slurm --own-files</code>. Neither the panel nor those actions read a batch record (a case's outcome, a task's status, a submission record) through a symbolic link, the session page's rule (<code>BatchLayout(..., own_files=True)</code>): such a case is pending, such a submission unreadable. A <code>launcher=flyte</code> batch (its manifest's or first submission record's <code>scheduler</code>, as <code>flyte.prepare.is_flyte_batch</code> reads it; a later record may name its own) is followed from its tasks' records alone (as <code>flyte.prepare.unfinished_tasks</code> reads them, but of the tasks <code>task_chunks()</code> gives, so a malformed record breaks nothing), with none of the rules for a submission without a job id, and its page renders the panel without <em>Resubmit</em> and <em>Cancel</em> (<code>app._panel_scheduler</code>; the status's <code>scheduler</code> field does the same once it answers).</td>
-</tr>
-<tr>
-<td><strong><code>slurm_options.py</code></strong></td>
-<td><code>ui/slurm_options.py</code></td>
-<td>The <code>launcher.*</code> keys the run panel sets: what each may hold, the Hydra overrides they become (quoted as Hydra reads them back) and the <code>scenario ... --no-wait</code> command line. Checked by the library check (<code>docs/typecheck.md</code>).</td>
-</tr>
-<tr>
-<td><strong><code>recordings.py</code></strong></td>
-<td><code>ui/recordings.py</code></td>
-<td>A case's Rerun recording, made from its trajectory log on demand in a worker thread (the optional <code>autoware_carla_scenario_rerun</code>), and where the page loads Rerun's web viewer from (a copy it serves, or the CDN).</td>
-</tr>
-</tbody>
-</table>
-<h3 id="data-models">Data Models<a class="headerlink" href="#data-models" title="Permanent link">&para;</a></h3>
-<pre class="mermaid"><code>classDiagram
-    class SessionSummary {
-        +date: str
-        +time: str
-        +session_type: str
-        +scenario_name: str
-        +passed_count: int
-        +total_count: int
-        +pending_count: int
-    }
-
-    class SessionItem {
-        +index: int
-        +scenario_name: str
-        +passed: bool | None
-        +elapsed_seconds: float | None
-        +overrides: list[str]
-        +message: str
-        +pending: bool
-    }
-
-    class ScenarioResultView {
-        +passed: bool | None
-        +message: str
-        +elapsed_seconds: float | None
-        +condition_statuses: list[ConditionNode]
-        +overrides: list[str]
-        +raw_log: str
-        +trajectory_path: str | None
-    }
-
-    class ConditionNode {
-        +label: str
-        +satisfied: bool
-        +message: str
-        +condition_type: str
-        +role: str
-        +details: dict
-        +children: list[ConditionNode]
-    }
-
-    class RunProgress {
-        +current: int
-        +total: int
-        +scenario_name: str
-        +status: Status
-    }
-
-    SessionSummary "1" --&gt; "*" SessionItem : contains
-    SessionItem "1" --&gt; "1" ScenarioResultView : details
-    ScenarioResultView "1" --&gt; "*" ConditionNode : condition tree
-    ConditionNode "1" --&gt; "*" ConditionNode : children (recursive)</code></pre>
-<h3 id="result-directory-structure">Result Directory Structure<a class="headerlink" href="#result-directory-structure" title="Permanent link">&para;</a></h3>
-<p>The scanner discovers results from two directory layouts:</p>
+<h2 id="result-directory-structure">Result Directory Structure<a class="headerlink" href="#result-directory-structure" title="Permanent link">&para;</a></h2>
+<p>Runs write their results in two directory layouts:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>base_path/
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>├── outputs/                          # Single and batch runs
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>│   └── YYYY-MM-DD/
@@ -4647,12 +4286,11 @@ running controller is found by.</p>
 <a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>            ├── 0/                    # Job index 0
 <a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>            │   ├── ScenarioName_result.json
 <a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>            │   ├── ScenarioName.trajectory.jsonl
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>            │   ├── raw_output.log    # Subprocess stdout/stderr (a viewer run's)
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>            │   └── .hydra/
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>            │       └── overrides.yaml
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>            ├── 1/                    # Job index 1
-<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>            │   └── ...
-<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>            └── N/
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>            │   └── .hydra/
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>            │       └── overrides.yaml
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>            ├── 1/                    # Job index 1
+<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>            │   └── ...
+<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>            └── N/
 </code></pre></div>
 <p><strong>Session types:</strong></p>
 <table>
@@ -4681,97 +4319,6 @@ running controller is found by.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="scenario-execution-from-viewer">Scenario Execution from Viewer<a class="headerlink" href="#scenario-execution-from-viewer" title="Permanent link">&para;</a></h3>
-<p>The viewer runs scenarios via subprocess to isolate the CARLA Python API (which can cause SIGSEGV) from the web server process:</p>
-<pre class="mermaid"><code>sequenceDiagram
-    participant B as Browser
-    participant A as FastAPI
-    participant R as Runner (thread)
-    participant S as Subprocess (uv run scenario)
-    participant SQ as ScenarioQueue
-    participant SR as ScenarioRunner
-    participant C as CARLA Simulator
-
-    B-&gt;&gt;A: POST /api/run {scenario, extra_overrides, sweeper, launcher, slurm}
-    opt The body is not JSON, not a JSON object, names no scenario, or a field has the wrong type
-        A--&gt;&gt;B: 400 {"status": "error", "message": ...}
-    end
-
-    alt With sweeper
-        A-&gt;&gt;A: sweep_resolver.resolve_sweep()
-        Note over A: expand_config, as the CLI: constraints,&lt;br/&gt;route searches, ODD draws
-        opt A scenario fails to expand
-            A--&gt;&gt;B: 400 {"status": "error", "message": ...}
-        end
-    else Without sweeper
-        A-&gt;&gt;A: Expand glob to scenario names
-    end
-    opt The pattern is refused or matches no scenario
-        A--&gt;&gt;B: 400 {"status": "error", "message": ...}
-    end
-
-    A-&gt;&gt;R: start_run(overrides_list, extra_overrides)
-    Note over R: Marks the run as running and resets&lt;br/&gt;its progress under one lock
-    alt Another run in progress
-        A--&gt;&gt;B: 409 {"status": "busy"}
-    else Started
-        A--&gt;&gt;B: {"status": "started"}
-    end
-
-    B-&gt;&gt;A: GET /api/run/progress (SSE)
-
-    loop For each job
-        R-&gt;&gt;R: _set_progress(running)
-        R-&gt;&gt;S: Popen(["uv", "run", "scenario", ...overrides]), output to a file
-
-        rect rgb(240, 248, 255)
-            Note over S,C: Isolated process — same execution&lt;br/&gt;pipeline as the scenario CLI command
-            S-&gt;&gt;SQ: main() → build_scenario() → queue.add()
-            SQ-&gt;&gt;SR: run_scenario(scenario)
-            SR-&gt;&gt;C: Setup, tick loop, recording, cleanup
-            C--&gt;&gt;SR: ScenarioResult
-            SR-&gt;&gt;SR: Write *_result.json + *.trajectory.jsonl
-        end
-
-        S--&gt;&gt;R: exit code (stdout/stderr written to raw_output.log as it ran)
-        R-&gt;&gt;R: _set_progress(passed/failed)
-        A--&gt;&gt;B: SSE event {current, total, status}
-    end
-
-    R-&gt;&gt;R: _set_progress(done, failed=k)
-    A--&gt;&gt;B: SSE event {status: "done", failed, message: "k of N failed"}</code></pre>
-<p><strong>Key design decisions:</strong></p>
-<ul>
-<li><strong>Process isolation</strong>: Each scenario runs in a separate <code>uv run scenario</code> subprocess. This prevents CARLA's C++ extension from crashing the web server.</li>
-<li><strong>Thread-safe progress</strong>: A global <code>RunProgress</code> object protected by <code>threading.Lock</code> provides progress state. <code>start_run()</code> checks for a run in progress and claims the run under that lock, so two runs never start at once and the stream never replays the previous run's <code>done</code>.</li>
-<li><strong>Job output on disk</strong>: a job's stdout and stderr go to a file as it runs, never held in memory: <code>raw_output.log</code> in its job directory when the run is grouped as a multirun (the scenario page shows its last 256 KB), a temporary file otherwise -- an ungrouped job's directory is Hydra's, not known to the runner -- removed once the job is over. A job directory left empty (a job stopped or not launched before Hydra wrote to it) is removed too, so it is not listed as a case. A failed job's warning logs the last 4 KB.</li>
-<li><strong>Checked run bodies</strong>: <code>/api/run</code> and <code>/api/run/preview</code> read their body through one parser (<code>app.parse_run_body</code>): it must be JSON (a body that does not parse, cut off or garbled, is refused rather than read as no body), a JSON object, <code>scenario</code> a string that is not blank (the run panel sends a whitespace-only field as <code>""</code>, which would run <code>scenario=</code>), <code>extra_overrides</code> a list of strings (null or absent: none), none of them starting with <code>-</code> (a flag of <code>scenario</code>, such as <code>--cfg=job</code>, which would make the job "pass" without running, #2440; the SLURM command builder refuses one too, through the same <code>ui.request_values.check_extra_overrides</code>), <code>sweeper</code> a string or null, <code>launcher</code> <code>local</code>, <code>slurm</code> or null, and <code>slurm</code> an object of text or number options. <code>/api/run</code> also needs <code>scenario</code>: an empty body, or one without it, would otherwise run <code>*/*</code>. Anything else is answered with 400 before a run starts or a batch is submitted, so a string of overrides is never run one character per argument (#1500). So is a request the body is read from but that cannot run: a scenario pattern that is refused or matches nothing, a sweep that fails to expand, or a SLURM option value that is not valid (<code>/api/run/preview</code> too), each with the same JSON body as before; a SLURM submission is refused with 503 where SLURM is not available and 409 while another is still being made (#1964). The SLURM <code>resubmit</code> action refuses a body that is not JSON or not an object, or a <code>failed</code> that is not a boolean, the same way (an empty one resubmits with no flags).</li>
-<li><strong>SSE streaming</strong>: The <code>/api/run/progress</code> endpoint uses Server-Sent Events for real-time progress updates (polled at 0.5 s intervals).</li>
-<li><strong>Multirun grouping</strong>: When running multiple scenarios, jobs share a timestamped <code>multirun/</code> directory with numbered subdirectories. The directory is the run's alone: one started in the same second as another run or a CLI sweep gets <code>HH-MM-SS-1</code>, then <code>HH-MM-SS-2</code>, ...</li>
-</ul>
-<h3 id="condition-tree-display">Condition Tree Display<a class="headerlink" href="#condition-tree-display" title="Permanent link">&para;</a></h3>
-<p>The viewer reconstructs the condition hierarchy from the JSON result for display:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>pass[0](all_roads_visited)         ← AndCondition (top-level)
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>├── StickyCondition(road_5)        ← Wrapper
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>│   └── EntityLanePositionCondition  ← Leaf
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>├── StickyCondition(road_12)
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>│   └── EntityLanePositionCondition
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>└── StickyCondition(road_8)
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    └── EntityLanePositionCondition
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>fail[0](ego_existence)             ← EntityExistenceCondition
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>fail[1](default_timeout)           ← TimeoutCondition
-</code></pre></div>
-<p>The scenario's own fail conditions come first, then the runner's
-<code>ego_existence</code>, then <code>default_timeout</code> — which is absent when the scenario
-registered a timeout of its own, as a pass or a fail condition.</p>
-<p>The <code>_build_condition_tree()</code> function in <code>scanner.py</code> recursively parses:</p>
-<ul>
-<li><code>children</code> key for composite conditions (<code>AndCondition</code>, <code>OrCondition</code>)</li>
-<li><code>child</code> key for wrapper conditions (<code>StickyCondition</code>, <code>PersistentCondition</code>, <code>NotCondition</code>)</li>
-</ul>
-<h3 id="caching-strategy">Caching Strategy<a class="headerlink" href="#caching-strategy" title="Permanent link">&para;</a></h3>
-<p>The scanner uses a module-level dictionary cache (<code>_cache</code>) keyed by path and session identifiers. The cache is cleared explicitly via the <code>/api/refresh</code> endpoint (triggered by the "Update" button in the UI). A batch's session and case pages are also kept only while the batch's files stay the same (<code>cases.batch_stamp</code>: the times of <code>batch_results.json</code>, the SLURM manifest, <code>collected.json</code>, and the <code>slurm/submissions/</code> and <code>slurm/results/</code> directories), so a SLURM batch resubmitted and collected again shows its new results on a reload; until it is collected again, its summary is older than its last submission or case outcome, and its cases are read from <code>slurm/results/</code> instead. A multirun or single session is stamped too, since a run still in progress writes its files after its pages were first read (#1964): a multirun session's page by the modification times of its directory and of each job directory (one <code>scandir</code> and a <code>stat</code> per job, not per file: a job added, or a result, log or other file created, removed or renamed in a job changes one), and it is kept only once every job has a result that could be read (a result written in place changes no directory's time); a case page of a multirun job, and a single run's session and case pages, by the name, time and size of every entry of the run's directory (a handful of <code>stat</code> calls). This avoids repeated filesystem scans while keeping results fresh on demand.</p>
 <hr />
 <h2 id="coordinate-transform-system">Coordinate Transform System<a class="headerlink" href="#coordinate-transform-system" title="Permanent link">&para;</a></h2>
 <p>Three coordinate systems are unified through <code>MapManager</code>:</p>
@@ -4988,16 +4535,12 @@ snapped spawn it writes stay its own: two scenarios built from one config (the
     Match --&gt; Resolve
     Bindings --&gt; Resolve
     Resolve --&gt; Jobs</code></pre>
-<p>The sweeper is registered as a Hydra plugin (<code>hydra_plugins/autoware_scenario_sweeper/</code>) and can also be invoked directly from the viewer via <code>sweep_resolver.py</code> (without CARLA, using only the Lanelet2 map).</p>
+<p>The sweeper is registered as a Hydra plugin (<code>hydra_plugins/autoware_scenario_sweeper/</code>) and <code>scenario-expand</code> resolves a sweep the same way without CARLA, using only the Lanelet2 map.</p>
 <hr />
 <h2 id="ports-and-environment-variables">Ports and Environment Variables<a class="headerlink" href="#ports-and-environment-variables" title="Permanent link">&para;</a></h2>
 <h3 id="network-ports">Network Ports<a class="headerlink" href="#network-ports" title="Permanent link">&para;</a></h3>
-<p>The system uses three TCP ports for inter-process communication with the CARLA simulator and the viewer web server:</p>
+<p>The system uses two TCP ports for inter-process communication with the CARLA simulator:</p>
 <pre class="mermaid"><code>graph LR
-    subgraph Viewer["Viewer Process"]
-        FastAPI["FastAPI&lt;br/&gt;(Uvicorn)"]
-    end
-
     subgraph Scenario["Scenario Process"]
         Client["carla.Client"]
         TM_Client["TrafficManager&lt;br/&gt;Client"]
@@ -5008,11 +4551,6 @@ snapped spawn it writes stay its own: two scenarios built from one config (the
         TM_Server["TrafficManager&lt;br/&gt;Server"]
     end
 
-    subgraph Browser["Browser"]
-        B["User"]
-    end
-
-    B --&gt;|"TCP 9000&lt;br/&gt;(VIEWER_PORT)"| FastAPI
     Client --&gt;|"TCP 2000&lt;br/&gt;(server.port)"| RPC
     TM_Client --&gt;|"TCP 8100&lt;br/&gt;(traffic_manager.port)"| TM_Server</code></pre>
 <table>
@@ -5043,20 +4581,8 @@ snapped spawn it writes stay its own: two scenarios built from one config (the
 <td><code>traffic_manager.port</code> (Hydra), <code>tm_port</code> constructor arg</td>
 <td>RPC port for the TrafficManager, which controls NPC vehicle autopilot behavior. The CARLA default is 8000, but this project uses 8100 to avoid conflicts with other services (e.g., VS Code).</td>
 </tr>
-<tr>
-<td><strong>9000</strong></td>
-<td>9000</td>
-<td>Viewer Web Server</td>
-<td>HTTP</td>
-<td><code>viewer --port</code>, <code>VIEWER_PORT</code> env var</td>
-<td>FastAPI/Uvicorn server for the result viewer web UI. Serves HTML pages, REST API, and SSE progress stream.</td>
-</tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>The CARLA RPC port and TrafficManager port are used within the <strong>scenario subprocess</strong>, not the viewer process. The viewer communicates with CARLA only indirectly, through the <code>uv run scenario</code> jobs its runner starts (<code>subprocess.Popen(["uv", "run", "scenario", ...])</code>, each in a session of its own, its output written to a file).</p>
-</div>
 <h3 id="environment-variables">Environment Variables<a class="headerlink" href="#environment-variables" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -5105,27 +4631,6 @@ snapped spawn it writes stay its own: two scenarios built from one config (the
 <td>Path to the Lanelet2 <code>.osm</code> file for the Nishishinjuku map. Resolved by OmegaConf's <code>oc.env</code> interpolation.</td>
 </tr>
 <tr>
-<td><strong><code>VIEWER_BASE_PATH</code></strong></td>
-<td>No</td>
-<td>Current working directory</td>
-<td>Viewer (<code>ui/__init__.py</code>)</td>
-<td>Base directory that the viewer scans for <code>outputs/</code> and <code>multirun/</code> result directories. <code>viewer --base-path</code> wins over it.</td>
-</tr>
-<tr>
-<td><strong><code>VIEWER_HOST</code></strong></td>
-<td>No</td>
-<td><code>127.0.0.1</code></td>
-<td>Viewer (<code>ui/__init__.py</code>)</td>
-<td>Bind address for the Uvicorn HTTP server. <code>viewer --host</code> wins over it; <code>0.0.0.0</code> serves every interface, with no authentication.</td>
-</tr>
-<tr>
-<td><strong><code>VIEWER_PORT</code></strong></td>
-<td>No</td>
-<td><code>9000</code></td>
-<td>Viewer (<code>ui/__init__.py</code>)</td>
-<td>Listen port for the Uvicorn HTTP server. <code>viewer --port</code> wins over it.</td>
-</tr>
-<tr>
 <td><strong><code>SWEEP_RESUME_FROM</code></strong></td>
 <td>No</td>
 <td><code>0</code></td>
@@ -5166,8 +4671,6 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
 <p>The conversion rule is: insert <code>_</code> before each uppercase letter that follows a lowercase letter or digit, convert to UPPER_SNAKE_CASE, and append <code>_PATH</code>.</p>
 <hr />
 <h2 id="key-design-decisions">Key Design Decisions<a class="headerlink" href="#key-design-decisions" title="Permanent link">&para;</a></h2>
-<h3 id="process-isolation-for-viewer">Process Isolation for Viewer<a class="headerlink" href="#process-isolation-for-viewer" title="Permanent link">&para;</a></h3>
-<p>The viewer deliberately avoids importing CARLA in its own process. All scenario execution happens via <code>subprocess.run(["uv", "run", "scenario", ...])</code>. This prevents CARLA's C++ extension from causing segmentation faults in the web server.</p>
 <h3 id="synchronous-simulation-mode">Synchronous Simulation Mode<a class="headerlink" href="#synchronous-simulation-mode" title="Permanent link">&para;</a></h3>
 <p>All scenario execution uses CARLA's synchronous mode at 20 Hz. This ensures:</p>
 <ul>
@@ -5179,15 +4682,15 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
 <p>A run renders no camera image for itself: the tick loop does no RGB processing beyond what the ego's own sensors need, which keeps condition evaluation timing accurate. What is needed to see the run afterwards is written as data (the trajectory log) and drawn by a viewer.</p>
 <h3 id="condition-composition-pattern">Condition Composition Pattern<a class="headerlink" href="#condition-composition-pattern" title="Permanent link">&para;</a></h3>
 <p>Complex pass/fail criteria are built by composing atomic conditions:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Example: pass when ego visits all three road segments</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">pass_condition</span> <span class="o">=</span> <span class="n">AndCondition</span><span class="p">(</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">label</span><span class="o">=</span><span class="s2">"all_roads_visited"</span><span class="p">,</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">conditions</span><span class="o">=</span><span class="p">[</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"5"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"12"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"8"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="p">],</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Example: pass when ego visits all three road segments</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">pass_condition</span> <span class="o">=</span> <span class="n">AndCondition</span><span class="p">(</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">label</span><span class="o">=</span><span class="s2">"all_roads_visited"</span><span class="p">,</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">conditions</span><span class="o">=</span><span class="p">[</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"5"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"12"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>        <span class="n">StickyCondition</span><span class="p">(</span><span class="n">EntityLanePositionCondition</span><span class="o">.</span><span class="n">anywhere_on_road</span><span class="p">(</span><span class="s2">"ego"</span><span class="p">,</span> <span class="s2">"8"</span><span class="p">,</span> <span class="o">...</span><span class="p">)),</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="p">],</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">)</span>
 </code></pre></div>
 <p><code>StickyCondition</code> latches once its child is satisfied, so each road only needs to be visited once. <code>AndCondition</code> requires all children to be satisfied simultaneously. It checks every child on every tick, so each sticky child latches when its own road is reached and the roads may be visited in any order; to require an order, latch the later one on the earlier: <code>StickyCondition(AndCondition([StickyCondition(on_5), on_12]))</code>.</p>
 <h3 id="world-reset-for-clean-state">World Reset for Clean State<a class="headerlink" href="#world-reset-for-clean-state" title="Permanent link">&para;</a></h3>
@@ -5214,7 +4717,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 00:04:02 UTC"><span class="timeago" datetime="2026-12-13T00:04:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 00:04:02 UTC">2026-12-13</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

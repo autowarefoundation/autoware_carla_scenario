@@ -2375,6 +2375,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-3200-the-viewer-and-the-server-rendered-editor-are-removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2740,6 +2751,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-3200-the-viewer-and-the-server-rendered-editor-are-removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3091,6 +3113,45 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="to-3200-the-viewer-and-the-server-rendered-editor-are-removed">To 32.0.0: the viewer and the server-rendered editor are removed<a class="headerlink" href="#to-3200-the-viewer-and-the-server-rendered-editor-are-removed" title="Permanent link">&para;</a></h2>
+<p>The result viewer (<code>viewer</code>, <code>autoware_carla_scenario.ui</code>) and the
+server-rendered Scenario Editor (<code>scenario-editor</code>,
+<code>autoware_carla_scenario.editor</code>) are gone, with the FastAPI, Starlette,
+Uvicorn and python-multipart dependencies they needed. Nothing in the
+framework started either, and the variables only they read (<code>VIEWER_*</code>,
+and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</code>, <code>_MAP_ROOTS</code> and
+<code>_MAP_VIEWER</code>) do nothing now.</p>
+<ul>
+<li><strong>Authoring scenarios</strong>: the <a href="../scenario_editor/">Scenario Editor</a> is now a
+  static web app, served with the documentation at <code>/editor/</code>; nothing has
+  to be installed or started to use it. It opens and saves the same Scenario
+  IR YAML as before, so drafts and the <code>document.yaml</code> of an exported package
+  open in it unchanged.</li>
+<li><strong>Checking and exporting a document</strong>: the framework stays the authority on
+  what a document means. <code>scenario-document validate DOC.yaml</code> runs the
+  validator (exit status 1 on an error), <code>scenario-document export DOC.yaml
+  -o DIR</code> writes the Scenario Package and its wheelhouse as the old editor's
+  <em>Export</em> did (<code>-o NAME.zip</code> writes the wheelhouse as the archive the old
+  editor handed back), and <code>scenario-document compile DOC.yaml</code> prints the
+  Hydra config the document runs as
+  (<a href="../usage/#scenario-document-scenario-documents">Usage</a>).</li>
+<li><strong>Looking at results</strong>: read a run's <code>*_result.json</code> and watch its Rerun
+  recording (<a href="../usage/#seeing-a-run">Seeing a run</a>); judge a set of runs with
+  <code>scenario-gate</code> and merge their coverage with <code>scenario-coverage</code>. A SLURM
+  batch is followed, collected, resubmitted and cancelled with
+  <code>scenario-slurm</code> (<a href="../slurm/">SLURM</a>), a Flyte batch with <code>scenario-flyte</code>.
+  <code>scenario-expand</code> resolves a sweep without CARLA, as the viewer's run panel
+  did.</li>
+<li><strong>Code importing the viewer's helpers</strong>: what the difftest and the sweeper
+  still need moved to <code>autoware_carla_scenario.run_results</code> (<code>case_paths</code>,
+  <code>cases</code>, <code>comparison</code>: a session's case files, a batch's stamp, a case's
+  outcome and key) and <code>autoware_carla_scenario.hydra_override</code>
+  (<code>quote_value</code>, which was <code>ui.slurm_options._quote</code>). The rest -- the
+  scanner, the runner, the sweep resolver, the result models, the drive
+  metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
+  <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
+  <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
 <h2 id="the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6">The vendored T4Scene contract follows T4Scene's commit <code>217d8c6</code><a class="headerlink" href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" title="Permanent link">&para;</a></h2>
 <p>The vendored T4Scene contract (<code>proto/t4scene/</code>) is now tier4/T4Scene's at
 commit <code>217d8c6</code>, which splits <code>t4_scene.proto</code> into <code>t4_scene.proto</code>,
@@ -3511,9 +3572,8 @@ Python, where <code>SpeedCondition</code> still defaults to
 <code>SpeedCoordinateSystem.WORLD</code>. Magnitude is unchanged.</p>
 <h2 id="the-viewer-and-the-editor-bind-127001-by-default">The viewer and the editor bind 127.0.0.1 by default<a class="headerlink" href="#the-viewer-and-the-editor-bind-127001-by-default" title="Permanent link">&para;</a></h2>
 <p><code>viewer</code> and <code>scenario-editor</code> now take command-line options (<code>--help</code>,
-<code>--host</code>, <code>--port</code>, and the directories they serve; see
-<a href="../usage/#viewer-scenario-result-viewer">usage</a> and
-<a href="../scenario_editor/#configuration">the editor's configuration</a>). They used to
+<code>--host</code>, <code>--port</code>, and the directories they serve). Both were removed in
+32.0.0 (<a href="#to-3200-the-viewer-and-the-server-rendered-editor-are-removed">above</a>). They used to
 ignore every argument and bind <code>0.0.0.0</code>; both now bind <code>127.0.0.1</code>, because
 neither has authentication and the viewer's API starts scenario runs and SLURM
 submissions.</p>
@@ -3619,7 +3679,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 10:36:29 UTC"><span class="timeago" datetime="2026-12-09T10:36:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 10:36:29 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

@@ -1304,74 +1304,13 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-6-check-results-in-the-viewer" class="md-nav__link">
+  <a href="#step-6-check-the-results" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 6 — Check Results in the Viewer
+        Step 6 — Check the Results
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="Step 6 — Check Results in the Viewer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-session-list" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        1. Session list
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-session-detail" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        2. Session detail
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3-concrete-scenario-detail" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3. Concrete scenario detail
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#4-running-scenarios-from-the-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        4. Running scenarios from the viewer
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#additional-notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Additional notes
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -2822,74 +2761,13 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#step-6-check-results-in-the-viewer" class="md-nav__link">
+  <a href="#step-6-check-the-results" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Step 6 — Check Results in the Viewer
+        Step 6 — Check the Results
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="Step 6 — Check Results in the Viewer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-session-list" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        1. Session list
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-session-detail" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        2. Session detail
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3-concrete-scenario-detail" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        3. Concrete scenario detail
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#4-running-scenarios-from-the-viewer" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        4. Running scenarios from the viewer
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#additional-notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Additional notes
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -3259,131 +3137,83 @@ merge the file into the root config, not into a nested key.</p>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span>scenario.timeout_seconds<span class="o">=</span><span class="m">20</span>.0
 </code></pre></div>
 <hr />
-<h2 id="step-6-check-results-in-the-viewer">Step 6 — Check Results in the Viewer<a class="headerlink" href="#step-6-check-results-in-the-viewer" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Start the viewer (defaults to port 9000)</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>uv<span class="w"> </span>run<span class="w"> </span>viewer
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Or scan another project: the directory containing outputs/ and multirun/</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>uv<span class="w"> </span>run<span class="w"> </span>viewer<span class="w"> </span>--base-path<span class="w"> </span>/path/to/project
-</code></pre></div>
-<p>Open <a href="http://localhost:9000">http://localhost:9000</a> in your browser. The viewer has three levels of
-navigation:</p>
-<h3 id="1-session-list">1. Session list<a class="headerlink" href="#1-session-list" title="Permanent link">&para;</a></h3>
-<p>The top page lists every test session with its timestamp, run type
-(<code>multirun</code> / single), scenario name, and overall result.</p>
-<p><img alt="Session list" src="../images/scenario_result.png" /></p>
-<p>Each row is color-coded: green for all-passed, red if any scenario failed.
-Click a session to drill down.</p>
-<h3 id="2-session-detail">2. Session detail<a class="headerlink" href="#2-session-detail" title="Permanent link">&para;</a></h3>
-<p>Inside a session you see every concrete scenario that was executed.
-For multirun (sweep) sessions, this can be hundreds of rows — each with its
-parameter overrides, individual PASS/FAIL badge, and execution time.</p>
-<p><img alt="Session detail — multirun sweep results" src="../images/logical_scenarios.png" /></p>
-<p>The progress bar and counter at the top (e.g. <strong>127/127 All passed</strong>) give an
-at-a-glance summary. Use the <strong>PASS</strong> / <strong>FAIL</strong> / <strong>N/A</strong> filter buttons to
-narrow the list.</p>
-<h3 id="3-concrete-scenario-detail">3. Concrete scenario detail<a class="headerlink" href="#3-concrete-scenario-detail" title="Permanent link">&para;</a></h3>
-<p>Click any row to open the detail view for a single concrete scenario. Here you
-can see:</p>
+<h2 id="step-6-check-the-results">Step 6 — Check the Results<a class="headerlink" href="#step-6-check-the-results" title="Permanent link">&para;</a></h2>
+<p>A run writes its results under <code>outputs/YYYY-MM-DD/HH-MM-SS/</code> (a sweep under
+<code>multirun/YYYY-MM-DD/HH-MM-SS/&lt;job-index&gt;/</code>):</p>
 <ul>
-<li><strong>Pass/Fail status</strong> and elapsed time</li>
-<li><strong>Condition tree</strong> — the evaluated condition expression showing exactly which
-  sub-conditions were met</li>
-<li><strong>Trajectory log</strong> — the path of the run's <code>trajectory.jsonl</code>, which the
-  <code>autoware_carla_scenario_rerun</code> package (<code>convert</code>) turns into a Rerun
-  recording to watch the
-  run in the Rerun viewer (<a href="../usage/#seeing-a-run">Seeing a run</a>); the
-  screenshot below predates 15.0.0, when this was a video</li>
+<li><code>MyScenario_result.json</code> -- the verdict (<code>passed</code>), the elapsed time and
+  the evaluated condition tree, showing exactly which sub-conditions were met;</li>
+<li><code>MyScenario.trajectory.jsonl</code> -- the run's trajectory log, which the
+  <code>autoware_carla_scenario_rerun</code> package turns into a Rerun recording to
+  watch the run in the Rerun viewer (<a href="../usage/#seeing-a-run">Seeing a run</a>);</li>
+<li><code>MyScenario_coverage.json</code> -- the ODD and scenario coverage of the run
+  (<a href="../coverage/">Coverage</a>).</li>
 </ul>
-<p><img alt="Concrete scenario detail — condition tree and recording" src="../images/concreate_scenario.png" /></p>
-<p>The <strong>Re-run</strong> button in the top-right corner lets you re-execute the same
-scenario directly from the viewer.</p>
-<h3 id="4-running-scenarios-from-the-viewer">4. Running scenarios from the viewer<a class="headerlink" href="#4-running-scenarios-from-the-viewer" title="Permanent link">&para;</a></h3>
-<p>You can also launch scenario runs directly from the browser without using the
-CLI. Click the <strong>Run Scenarios</strong> dropdown in the top-right corner to open the
-run form.</p>
-<p><img alt="Run Scenarios form" src="../images/run_logical_scenario.png" /></p>
-<p>The form lets you configure:</p>
-<ul>
-<li><strong>Scenario</strong> — a glob pattern to select which scenarios to run (e.g. <code>*/*</code>
-  for all scenarios)</li>
-<li><strong>Extra Overrides</strong> — Hydra overrides applied to every scenario in the run
-  (one <code>key=value</code> per line, e.g. <code>server.host=192.168.1.100</code>)</li>
-<li><strong>Sweeper</strong> — select <code>lanelet_constraint</code> to run a multirun sweep across
-  matching lanelets</li>
-</ul>
-<p>Click <strong>Start</strong> to begin execution. The generated command is shown at the
-bottom of the form for reference. Results appear in the session list below
-once the run completes — click <strong>Update</strong> to refresh.</p>
-<h3 id="additional-notes">Additional notes<a class="headerlink" href="#additional-notes" title="Permanent link">&para;</a></h3>
-<ul>
-<li>The viewer scans <code>outputs/</code> (single/batch runs) and <code>multirun/</code> (sweep runs)
-  for <code>*_result.json</code> files. Click <strong>Update</strong> if you ran a scenario while the
-  viewer was open.</li>
-</ul>
+<p>Judge a set of runs with <a href="../gate/#judging-scenario-gate"><code>scenario-gate</code></a>,
+and merge their coverage with <a href="../coverage/"><code>scenario-coverage</code></a>.</p>
 <hr />
 <h2 id="adding-sweep-parametric-testing">Adding Sweep (Parametric Testing)<a class="headerlink" href="#adding-sweep-parametric-testing" title="Permanent link">&para;</a></h2>
 <p>To test the same scenario across many lanelets automatically, add a <code>sweep</code>
 section to the YAML, say as <code>conf/scenario/my_scenario/sweep.yaml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># @package _global_</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="nt">scenario</span><span class="p">:</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my_scenario</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">expected_lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">460</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">265</span><span class="p p-Indicator">]</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">  </span><span class="nt">timeout_seconds</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">15.0</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="nt">ego</span><span class="p">:</span>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">  </span><span class="nt">initial_speed_kmh</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">  </span><span class="nt">spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">242</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">  </span><span class="c1"># Off the lanelet's start, which can sit on the seam between two</span>
-<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">  </span><span class="c1"># OpenDRIVE roads; inside every lanelet the sweep picks (30 m or more).</span>
-<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="w">  </span><span class="nt">spawn_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span>
-<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a>
-<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="nt">sweep</span><span class="p">:</span>
-<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="w">  </span><span class="nt">constraints</span><span class="p">:</span>
-<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span>
-<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">and</span>
-<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="w">        </span><span class="nt">constraints</span><span class="p">:</span>
-<a id="__codelineno-8-19" name="__codelineno-8-19" href="#__codelineno-8-19"></a><span class="w">          </span><span class="c1"># Long enough for the spawn above, short enough to leave in the</span>
-<a id="__codelineno-8-20" name="__codelineno-8-20" href="#__codelineno-8-20"></a><span class="w">          </span><span class="c1"># timeout from 5 km/h.</span>
-<a id="__codelineno-8-21" name="__codelineno-8-21" href="#__codelineno-8-21"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lanelet_length</span>
-<a id="__codelineno-8-22" name="__codelineno-8-22" href="#__codelineno-8-22"></a><span class="w">            </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">greater_than_or_equal</span>
-<a id="__codelineno-8-23" name="__codelineno-8-23" href="#__codelineno-8-23"></a><span class="w">            </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30.0</span>
-<a id="__codelineno-8-24" name="__codelineno-8-24" href="#__codelineno-8-24"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lanelet_length</span>
-<a id="__codelineno-8-25" name="__codelineno-8-25" href="#__codelineno-8-25"></a><span class="w">            </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">less_than_or_equal</span>
-<a id="__codelineno-8-26" name="__codelineno-8-26" href="#__codelineno-8-26"></a><span class="w">            </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
-<a id="__codelineno-8-27" name="__codelineno-8-27" href="#__codelineno-8-27"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
-<a id="__codelineno-8-28" name="__codelineno-8-28" href="#__codelineno-8-28"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
-<a id="__codelineno-8-29" name="__codelineno-8-29" href="#__codelineno-8-29"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">is_junction</span>
-<a id="__codelineno-8-30" name="__codelineno-8-30" href="#__codelineno-8-30"></a><span class="w">          </span><span class="c1"># Nor one the map draws no 3D model for.</span>
-<a id="__codelineno-8-31" name="__codelineno-8-31" href="#__codelineno-8-31"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
-<a id="__codelineno-8-32" name="__codelineno-8-32" href="#__codelineno-8-32"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
-<a id="__codelineno-8-33" name="__codelineno-8-33" href="#__codelineno-8-33"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">in_set</span>
-<a id="__codelineno-8-34" name="__codelineno-8-34" href="#__codelineno-8-34"></a><span class="w">              </span><span class="nt">values</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-8-35" name="__codelineno-8-35" href="#__codelineno-8-35"></a><span class="w">          </span><span class="c1"># Nor one that leads into a junction: nothing here tells the ego</span>
-<a id="__codelineno-8-36" name="__codelineno-8-36" href="#__codelineno-8-36"></a><span class="w">          </span><span class="c1"># which way to take through it, so it could leave by another lane</span>
-<a id="__codelineno-8-37" name="__codelineno-8-37" href="#__codelineno-8-37"></a><span class="w">          </span><span class="c1"># than the one the route below expects.</span>
-<a id="__codelineno-8-38" name="__codelineno-8-38" href="#__codelineno-8-38"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
-<a id="__codelineno-8-39" name="__codelineno-8-39" href="#__codelineno-8-39"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
-<a id="__codelineno-8-40" name="__codelineno-8-40" href="#__codelineno-8-40"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">previous_of</span>
-<a id="__codelineno-8-41" name="__codelineno-8-41" href="#__codelineno-8-41"></a><span class="w">              </span><span class="nt">constraints</span><span class="p">:</span>
-<a id="__codelineno-8-42" name="__codelineno-8-42" href="#__codelineno-8-42"></a><span class="w">                </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">is_junction</span>
-<a id="__codelineno-8-43" name="__codelineno-8-43" href="#__codelineno-8-43"></a><span class="w">          </span><span class="c1"># Nor one that leads onto a lanelet with no 3D model: the route</span>
-<a id="__codelineno-8-44" name="__codelineno-8-44" href="#__codelineno-8-44"></a><span class="w">          </span><span class="c1"># below ends there, so CARLA must draw it too.</span>
-<a id="__codelineno-8-45" name="__codelineno-8-45" href="#__codelineno-8-45"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
-<a id="__codelineno-8-46" name="__codelineno-8-46" href="#__codelineno-8-46"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
-<a id="__codelineno-8-47" name="__codelineno-8-47" href="#__codelineno-8-47"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">previous_of</span>
-<a id="__codelineno-8-48" name="__codelineno-8-48" href="#__codelineno-8-48"></a><span class="w">              </span><span class="nt">constraints</span><span class="p">:</span>
-<a id="__codelineno-8-49" name="__codelineno-8-49" href="#__codelineno-8-49"></a><span class="w">                </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">in_set</span>
-<a id="__codelineno-8-50" name="__codelineno-8-50" href="#__codelineno-8-50"></a><span class="w">                  </span><span class="nt">values</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-8-51" name="__codelineno-8-51" href="#__codelineno-8-51"></a><span class="w">  </span><span class="nt">bindings</span><span class="p">:</span>
-<a id="__codelineno-8-52" name="__codelineno-8-52" href="#__codelineno-8-52"></a><span class="w">    </span><span class="c1"># The spawn lanelet and the lanelet after it: the route the run asserts,</span>
-<a id="__codelineno-8-53" name="__codelineno-8-53" href="#__codelineno-8-53"></a><span class="w">    </span><span class="c1"># replaced with each pick.  Without it every case would still expect</span>
-<a id="__codelineno-8-54" name="__codelineno-8-54" href="#__codelineno-8-54"></a><span class="w">    </span><span class="c1"># [460, 265], which almost no spawn leads to.</span>
-<a id="__codelineno-8-55" name="__codelineno-8-55" href="#__codelineno-8-55"></a><span class="w">    </span><span class="c1"># A pick with no lanelet after it has no such route and is skipped; where</span>
-<a id="__codelineno-8-56" name="__codelineno-8-56" href="#__codelineno-8-56"></a><span class="w">    </span><span class="c1"># the lane splits in two, the lower lanelet ID is taken.</span>
-<a id="__codelineno-8-57" name="__codelineno-8-57" href="#__codelineno-8-57"></a><span class="w">    </span><span class="nt">scenario.expected_lanelet_ids</span><span class="p">:</span>
-<a id="__codelineno-8-58" name="__codelineno-8-58" href="#__codelineno-8-58"></a><span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">route_through</span>
-<a id="__codelineno-8-59" name="__codelineno-8-59" href="#__codelineno-8-59"></a><span class="w">      </span><span class="nt">depth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># @package _global_</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="nt">scenario</span><span class="p">:</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my_scenario</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">expected_lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">460</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">265</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="nt">timeout_seconds</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">15.0</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="nt">ego</span><span class="p">:</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">  </span><span class="nt">initial_speed_kmh</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">  </span><span class="nt">spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">242</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">  </span><span class="c1"># Off the lanelet's start, which can sit on the seam between two</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">  </span><span class="c1"># OpenDRIVE roads; inside every lanelet the sweep picks (30 m or more).</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">  </span><span class="nt">spawn_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="w">  </span><span class="nt">constraints</span><span class="p">:</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">and</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="w">        </span><span class="nt">constraints</span><span class="p">:</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="w">          </span><span class="c1"># Long enough for the spawn above, short enough to leave in the</span>
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a><span class="w">          </span><span class="c1"># timeout from 5 km/h.</span>
+<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lanelet_length</span>
+<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a><span class="w">            </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">greater_than_or_equal</span>
+<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a><span class="w">            </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30.0</span>
+<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lanelet_length</span>
+<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a><span class="w">            </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">less_than_or_equal</span>
+<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a><span class="w">            </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
+<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
+<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
+<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">is_junction</span>
+<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a><span class="w">          </span><span class="c1"># Nor one the map draws no 3D model for.</span>
+<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
+<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
+<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">in_set</span>
+<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a><span class="w">              </span><span class="nt">values</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a><span class="w">          </span><span class="c1"># Nor one that leads into a junction: nothing here tells the ego</span>
+<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a><span class="w">          </span><span class="c1"># which way to take through it, so it could leave by another lane</span>
+<a id="__codelineno-7-37" name="__codelineno-7-37" href="#__codelineno-7-37"></a><span class="w">          </span><span class="c1"># than the one the route below expects.</span>
+<a id="__codelineno-7-38" name="__codelineno-7-38" href="#__codelineno-7-38"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
+<a id="__codelineno-7-39" name="__codelineno-7-39" href="#__codelineno-7-39"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
+<a id="__codelineno-7-40" name="__codelineno-7-40" href="#__codelineno-7-40"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">previous_of</span>
+<a id="__codelineno-7-41" name="__codelineno-7-41" href="#__codelineno-7-41"></a><span class="w">              </span><span class="nt">constraints</span><span class="p">:</span>
+<a id="__codelineno-7-42" name="__codelineno-7-42" href="#__codelineno-7-42"></a><span class="w">                </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">is_junction</span>
+<a id="__codelineno-7-43" name="__codelineno-7-43" href="#__codelineno-7-43"></a><span class="w">          </span><span class="c1"># Nor one that leads onto a lanelet with no 3D model: the route</span>
+<a id="__codelineno-7-44" name="__codelineno-7-44" href="#__codelineno-7-44"></a><span class="w">          </span><span class="c1"># below ends there, so CARLA must draw it too.</span>
+<a id="__codelineno-7-45" name="__codelineno-7-45" href="#__codelineno-7-45"></a><span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not</span>
+<a id="__codelineno-7-46" name="__codelineno-7-46" href="#__codelineno-7-46"></a><span class="w">            </span><span class="nt">constraint</span><span class="p">:</span>
+<a id="__codelineno-7-47" name="__codelineno-7-47" href="#__codelineno-7-47"></a><span class="w">              </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">previous_of</span>
+<a id="__codelineno-7-48" name="__codelineno-7-48" href="#__codelineno-7-48"></a><span class="w">              </span><span class="nt">constraints</span><span class="p">:</span>
+<a id="__codelineno-7-49" name="__codelineno-7-49" href="#__codelineno-7-49"></a><span class="w">                </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">in_set</span>
+<a id="__codelineno-7-50" name="__codelineno-7-50" href="#__codelineno-7-50"></a><span class="w">                  </span><span class="nt">values</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-7-51" name="__codelineno-7-51" href="#__codelineno-7-51"></a><span class="w">  </span><span class="nt">bindings</span><span class="p">:</span>
+<a id="__codelineno-7-52" name="__codelineno-7-52" href="#__codelineno-7-52"></a><span class="w">    </span><span class="c1"># The spawn lanelet and the lanelet after it: the route the run asserts,</span>
+<a id="__codelineno-7-53" name="__codelineno-7-53" href="#__codelineno-7-53"></a><span class="w">    </span><span class="c1"># replaced with each pick.  Without it every case would still expect</span>
+<a id="__codelineno-7-54" name="__codelineno-7-54" href="#__codelineno-7-54"></a><span class="w">    </span><span class="c1"># [460, 265], which almost no spawn leads to.</span>
+<a id="__codelineno-7-55" name="__codelineno-7-55" href="#__codelineno-7-55"></a><span class="w">    </span><span class="c1"># A pick with no lanelet after it has no such route and is skipped; where</span>
+<a id="__codelineno-7-56" name="__codelineno-7-56" href="#__codelineno-7-56"></a><span class="w">    </span><span class="c1"># the lane splits in two, the lower lanelet ID is taken.</span>
+<a id="__codelineno-7-57" name="__codelineno-7-57" href="#__codelineno-7-57"></a><span class="w">    </span><span class="nt">scenario.expected_lanelet_ids</span><span class="p">:</span>
+<a id="__codelineno-7-58" name="__codelineno-7-58" href="#__codelineno-7-58"></a><span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">route_through</span>
+<a id="__codelineno-7-59" name="__codelineno-7-59" href="#__codelineno-7-59"></a><span class="w">      </span><span class="nt">depth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
 </code></pre></div>
 <p>Every swept key that a case depends on must move with the pick: a value
 outside <code>sweep:</code> that only fits the fixed case (a <code>spawn_s</code> beyond a shorter
@@ -3396,14 +3226,14 @@ The shipped sweeps do the same -- <code>intersection_passing/straight</code> bin
 <code>ego.spawn_s</code> with <code>stop_line_offset</code> and the route with <code>route_through</code>
 (<a href="../usage/">Usage</a>). Check what a sweep expands to, without CARLA, before
 running it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-expand<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/sweep
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-expand<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/sweep
 </code></pre></div>
 <p>Run as a multirun:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/sweep<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/sweep<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
 </code></pre></div>
 <p>The sweeper evaluates constraints against the Lanelet2 map and generates one
-job per matching lanelet. Results appear under <code>multirun/</code> in the viewer.</p>
+job per matching lanelet. Results appear under <code>multirun/</code>.</p>
 <hr />
 <h2 id="packaging-scenarios-in-a-separate-package">Packaging Scenarios in a Separate Package<a class="headerlink" href="#packaging-scenarios-in-a-separate-package" title="Permanent link">&para;</a></h2>
 <p>The manual walkthrough above adds scenarios <em>inside</em> <code>autoware_carla_scenario</code>
@@ -3418,19 +3248,19 @@ no fork of <code>autoware_carla_scenario</code>.</p>
 <h3 id="quickest-path-generate-one-with-scenario-new">Quickest path — generate one with <code>scenario-new</code><a class="headerlink" href="#quickest-path-generate-one-with-scenario-new" title="Permanent link">&para;</a></h3>
 <p>Instead of copying the template by hand, generate a fresh package (the files
 below are rendered from Jinja2 templates):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># scenario-new &lt;package-name&gt; [--scenario NAME] [--output-dir DIR] [--description TEXT] [--force]</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-new<span class="w"> </span>reach_goal_pkg<span class="w"> </span>--scenario<span class="w"> </span>reach_goal
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># scenario-new &lt;package-name&gt; [--scenario NAME] [--output-dir DIR] [--description TEXT] [--force]</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-new<span class="w"> </span>reach_goal_pkg<span class="w"> </span>--scenario<span class="w"> </span>reach_goal
 </code></pre></div>
 <p>This writes a ready-to-install package:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>reach_goal_pkg/
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>├── pyproject.toml                     # name + entry point filled in
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>├── README.md                          # how to install, run and check it
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>├── tests/test_typecheck.py            # the static check of its scenarios
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>└── src/reach_goal_pkg/
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>    ├── __init__.py                    # register() wired up
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>    ├── reach_goal.py                  # ReachGoalScenario
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>    ├── configs.py                     # ReachGoalConfig
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>    └── conf/scenario/reach_goal/default.yaml
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>reach_goal_pkg/
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>├── pyproject.toml                     # name + entry point filled in
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>├── README.md                          # how to install, run and check it
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>├── tests/test_typecheck.py            # the static check of its scenarios
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>└── src/reach_goal_pkg/
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>    ├── __init__.py                    # register() wired up
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    ├── reach_goal.py                  # ReachGoalScenario
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    ├── configs.py                     # ReachGoalConfig
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    └── conf/scenario/reach_goal/default.yaml
 </code></pre></div>
 <p>Its <code>ReachGoalConfig</code> has the template's <code>__post_init__</code>: it refuses a
 <code>timeout_seconds</code> that is not finite and positive (0, <code>nan</code>), naming
@@ -3517,20 +3347,20 @@ such as <code>openodd_scenarios_pkg</code>, is fine.</p>
 must be a single line and <code>uv build</code> refuses the package otherwise. The
 package's docstring keeps it as given. The Scenario Editor's package export
 folds a scenario's description the same way.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>reach_goal_pkg
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>reach_goal/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Static check, before CARLA starts: only this package's scenarios.</span>
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-check<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'reach_goal/*'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>reach_goal_pkg
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>reach_goal/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="c1"># Static check, before CARLA starts: only this package's scenarios.</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-check<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'reach_goal/*'</span>
 </code></pre></div>
 <p><code>scenario-check</code> type-checks the scenario with ty and reports a type error, a
 misspelled config key or a bad value at its line; see <a href="../typecheck/">Static check</a>.
 The generated package has a <code>tests/test_typecheck.py</code> that runs it under pytest.</p>
 <p>The same generator is available programmatically:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.scaffold</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_scenario_package</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">create_scenario_package</span><span class="p">(</span><span class="s2">"reach_goal_pkg"</span><span class="p">,</span> <span class="n">scenario_name</span><span class="o">=</span><span class="s2">"reach_goal"</span><span class="p">,</span>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>                        <span class="n">output_dir</span><span class="o">=</span><span class="s2">"~/pkgs"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.scaffold</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_scenario_package</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">create_scenario_package</span><span class="p">(</span><span class="s2">"reach_goal_pkg"</span><span class="p">,</span> <span class="n">scenario_name</span><span class="o">=</span><span class="s2">"reach_goal"</span><span class="p">,</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>                        <span class="n">output_dir</span><span class="o">=</span><span class="s2">"~/pkgs"</span><span class="p">)</span>
 </code></pre></div>
 <p>The rest of this section explains what the generated files contain.</p>
 <h3 id="what-a-scenario-package-needs">What a scenario package needs<a class="headerlink" href="#what-a-scenario-package-needs" title="Permanent link">&para;</a></h3>
@@ -3573,35 +3403,35 @@ The generated package has a <code>tests/test_typecheck.py</code> that runs it un
 <h3 id="register-at-import-time">Register at import time<a class="headerlink" href="#register-at-import-time" title="Permanent link">&para;</a></h3>
 <p>Everything you need is part of the framework's <strong>public API</strong> — import it from
 the top-level package, not from <code>examples</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># my_scenario_package/__init__.py</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">register_conf_dir</span><span class="p">,</span> <span class="n">register_scenario</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">.configs</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyScenarioConfig</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">.my_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyScenario</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>
-<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>
-<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>    <span class="n">register_scenario</span><span class="p">(</span><span class="s2">"my_scenario"</span><span class="p">,</span> <span class="n">MyScenario</span><span class="p">,</span> <span class="n">MyScenarioConfig</span><span class="p">)</span>
-<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>    <span class="n">register_conf_dir</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">"conf"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># my_scenario_package/__init__.py</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">register_conf_dir</span><span class="p">,</span> <span class="n">register_scenario</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">.configs</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyScenarioConfig</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">.my_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyScenario</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>    <span class="n">register_scenario</span><span class="p">(</span><span class="s2">"my_scenario"</span><span class="p">,</span> <span class="n">MyScenario</span><span class="p">,</span> <span class="n">MyScenarioConfig</span><span class="p">)</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a>    <span class="n">register_conf_dir</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">"conf"</span><span class="p">)</span>
 </code></pre></div>
 <p>Shared parameters (<code>ego</code>, <code>map</code>, <code>server</code>, <code>entity</code>, ...) are also public, so
 your config module reuses them instead of redefining them:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">EgoVehicleConfig</span><span class="p">,</span> <span class="n">MapConfig</span><span class="p">,</span> <span class="n">ServerConfig</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">EgoVehicleConfig</span><span class="p">,</span> <span class="n">MapConfig</span><span class="p">,</span> <span class="n">ServerConfig</span>
 </code></pre></div>
 <h3 id="advertise-the-entry-point">Advertise the entry point<a class="headerlink" href="#advertise-the-entry-point" title="Permanent link">&para;</a></h3>
 <p>In your package's <code>pyproject.toml</code>, declare the entry point so the <code>scenario</code>
 CLI discovers your <code>register()</code> automatically when the package is installed:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">[project.entry-points.</span><span class="s2">"autoware_carla_scenario.scenarios"</span><span class="k">]</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">my_scenario_package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_scenario_package:register"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[project.entry-points.</span><span class="s2">"autoware_carla_scenario.scenarios"</span><span class="k">]</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">my_scenario_package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_scenario_package:register"</span>
 </code></pre></div>
 <h3 id="run-it-no-framework-edits-required">Run it — no framework edits required<a class="headerlink" href="#run-it-no-framework-edits-required" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>path/to/my_scenario_package
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="c1"># Your scenario is discoverable by name, exactly like a built-in:</span>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'my_scenario/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>path/to/my_scenario_package
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="c1"># Your scenario is discoverable by name, exactly like a built-in:</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span><span class="s1">'my_scenario/*'</span><span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
 </code></pre></div>
 <p>At start-up the runner calls <code>load_scenario_plugins()</code>, which loads every
 installed <code>autoware_carla_scenario.scenarios</code> entry point (registering your
@@ -3609,9 +3439,8 @@ scenarios and <code>conf/</code> directory). A bundled Hydra <code>SearchPathPlu
 every registered <code>conf/</code> directory to Hydra's search path. The <code>map</code>, <code>ego</code>,
 <code>server</code>, and <code>entity</code> config groups still come from the framework's built-in
 <code>conf/</code>, so your package only ships the <code>scenario/</code> group it actually owns.
-The result viewer (<code>uv run viewer</code>) loads the packages the same way: its Run
-panel lists your scenarios, matches them in globs such as <code>my_scenario/*</code>,
-and expands their sweeps.</p>
+<code>scenario-expand</code> loads the packages the same way: it matches your
+scenarios in globs such as <code>my_scenario/*</code> and expands their sweeps.</p>
 <p>Scenario names share one registry, so give yours a name nothing else uses.
 Entry points load in a fixed order, sorted by distribution name (normalised,
 so <code>my-pkg</code> and <code>my_pkg</code> sort together) and then entry-point name, and every
@@ -3630,13 +3459,13 @@ What happens to a name that is already taken depends on who took it:</p>
   <code>scenario=lane_change/left</code> would hand <code>LaneChangeConfig</code>'s keys to the
   plugin's class, which is why <code>scenario-new</code> refuses built-in names (#1802):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>WARNING ... The scenario plugin 'my_scenario_package'
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>(my_scenario_package:register) replaced 'lane_change', registered before
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>the plugins loaded ...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>WARNING ... The scenario plugin 'my_scenario_package'
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>(my_scenario_package:register) replaced 'lane_change', registered before
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>the plugins loaded ...
 </code></pre></div>
 <p>This holds whether or not the runner (<code>examples.run</code>, which registers the
-  built-ins when it is imported) was imported before the plugins loaded: the
-  viewer and <code>scenario-expand</code> load them first. The built-in names are known
+  built-ins when it is imported) was imported before the plugins loaded:
+  <code>scenario-expand</code> loads them first. The built-in names are known
   without importing it, and the runner, imported later -- or by the plugin's
   own <code>register()</code>, after it registered the name -- does not take the name
   back from the plugin that replaced it.</p>
@@ -3649,9 +3478,9 @@ What happens to a name that is already taken depends on who took it:</p>
   package's class with the other's YAML. The warning names both entry points
   (#2034):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>WARNING ... The scenario plugin 'pkgb' (pkgb:register) was not loaded: it
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>registers scenario(s) an earlier plugin of the walk already registered
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>('dup' from 'pkga' (pkga:register)) ...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>WARNING ... The scenario plugin 'pkgb' (pkgb:register) was not loaded: it
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>registers scenario(s) an earlier plugin of the walk already registered
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>('dup' from 'pkga' (pkga:register)) ...
 </code></pre></div>
 <p>Only what the refused package registered itself is undone, and the
   framework's state comes back whole: a built-in its <code>register()</code> registered
@@ -3669,10 +3498,10 @@ logs a warning naming both directories and the one Hydra uses, since the later
 copy is never read. Only the new directory is scanned (what the earlier ones
 provide is indexed), so registering hundreds of packages stays cheap. A package's <code>conf/scenario/lane_change/left.yaml</code> is
 shadowed by the built-in one, for example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>WARNING ... The config directory /.../my_pkg/conf ships 1 config path(s) already
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>provided by /.../autoware_carla_scenario/examples/conf, which comes earlier on
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>Hydra's search path: scenario/lane_change/left.yaml. Hydra composes these from
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>the earlier directory and never reads the copies here ...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>WARNING ... The config directory /.../my_pkg/conf ships 1 config path(s) already
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>provided by /.../autoware_carla_scenario/examples/conf, which comes earlier on
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>Hydra's search path: scenario/lane_change/left.yaml. Hydra composes these from
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>the earlier directory and never reads the copies here ...
 </code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">No entry point? Register explicitly.</p>
@@ -3703,7 +3532,7 @@ is only what lets the stock <code>scenario</code> CLI find you automatically.</p
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 16:31:27 UTC"><span class="timeago" datetime="2026-12-08T16:31:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 16:31:27 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     

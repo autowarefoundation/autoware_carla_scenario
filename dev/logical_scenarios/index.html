@@ -4683,6 +4683,10 @@ trigonometry <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</c
 comparisons <code>&lt; &lt;= &gt; &gt;= == !=</code> (chained too), <code>and</code> / <code>or</code> / <code>not</code> and
 <code>a if c else b</code>. It is parsed with Python's <code>ast</code> and walked, never run:
 attribute access (<code>a.b</code>), subscripts, strings and any other call are refused.
+An expression of more than 200 operators and brackets is refused as nested
+too deep, told before it is parsed: parsing and walking it recurse, which
+overflows the stack under Pyodide instead of raising (#3570). The sweep's
+relations and derived terms have the same limit.
 A <code>${...}</code> that is a dotted key or a resolver (<code>${map.no_3d_model_lanelet_ids}</code>,
 <code>${oc.env:HOME}</code>) is a Hydra interpolation and left alone. A text that is a
 valid expression is never a key, so a decimal subtracted without spaces is
@@ -5288,7 +5292,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 11:20:37 UTC"><span class="timeago" datetime="2026-12-17T11:20:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 11:20:37 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
   </span>
 
     
