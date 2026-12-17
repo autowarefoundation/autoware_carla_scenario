@@ -271,6 +271,11 @@ route:
 | `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
 | `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
 
+The validator checks each stop's anchor as it does a route vertex's: the
+segment or junction index it names must exist in the pattern, and a `cross:`
+anchor on a path the search does not ask to cross (`crosses: "yes"`) is
+warned about.
+
 * The ego is first routed to the first stop, as it is to its goal: the
   route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or
   its own) becomes the last leg's.

@@ -3760,6 +3760,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     map, is known here.
     """
     route = document.route
+    segments = len(route.segments) if route is not None else 0
+    junctions = route.junction_count if route is not None else 0
     if route is not None:
         if not route.segments:
             out.error("route.segments", "A route search needs at least one segment.")
@@ -3792,9 +3794,6 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "route.ego_goal to false to keep it.",
                 ego.id,
             )
-    segments = len(route.segments) if route is not None else 0
-    junctions = route.junction_count if route is not None else 0
-    if route is not None:
         # An ego stop's anchor is measured on the route as a route_progress
         # anchor is (#3543); a null one is the route's start.
         for number, stop in enumerate(route.ego_stops):
