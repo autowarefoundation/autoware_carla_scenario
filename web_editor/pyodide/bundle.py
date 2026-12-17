@@ -22,8 +22,8 @@ script writes everything that worker loads into one directory, served as
   2. Pyodide's own packages (numpy, pydantic, lxml, scipy, ...), from the
      same release, checked against its ``pyodide-lock.json``;
   3. PyPI: a pure-Python wheel, a wheel built for this Pyodide ABI, or --
-     for a pure-Python project published as an sdist only -- the wheel
-     ``uv build`` makes of it.  Pinned by ``pins.json`` beside this script
+     for a pure-Python project published as an sdist only (``PURE_SDISTS``)
+     -- the wheel ``uv build`` makes of it.  Pinned by ``pins.json`` beside this script
      (version, file and SHA-256), so a bundle is rebuilt from the same files;
      ``--update`` resolves the newest versions again and rewrites it;
 
@@ -37,7 +37,8 @@ script writes everything that worker loads into one directory, served as
 Usage (from the repository root)::
 
     uv run web_editor/pyodide/bundle.py \\
-        --wheels DIR [--wheels DIR ...] -o OUT [--pyodide-dist DIR] [--update]
+        --wheels DIR [--wheels DIR ...] -o OUT [--pyodide-dist DIR] \\
+        [--require SPEC ...] [--update]
 
 Without ``--pyodide-dist`` the Pyodide release
 (``pyodide-<version>.tar.bz2``, about 340 MB) is downloaded from GitHub into
@@ -114,6 +115,11 @@ ROOTS = (
 #: carla-driver-interface needs for its gRPC transport, carries the marker
 #: ``sys_platform != 'emscripten'`` since 2.9.0.
 EXCLUDED: dict[str, str] = {}
+
+#: Projects whose PyPI release is an sdist only, known to be pure Python:
+#: the bundle builds their wheel with ``uv build``.  Any other project needs
+#: a wheel (PyPI's, Pyodide's or a local one).
+PURE_SDISTS = {"antlr4-python3-runtime"}
 
 PYPI_SIMPLE = "https://pypi.org/simple"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / (
@@ -216,6 +222,26 @@ def _wheel_metadata(path: Path) -> list[str]:
         )
         message = Parser().parsestr(zf.read(name).decode("utf-8"))
     return message.get_all("Requires-Dist") or []
+
+
+def _framework_holds(local: dict[str, list[Candidate]]) -> list[Requirement]:
+    """What the framework's own wheel asks of the roots it does not require
+    on emscripten: the ``rerun`` extra's converter, whose minor version
+    follows the trajectory log's format (a newer one may not read this
+    framework's logs)."""
+    held: list[Requirement] = []
+    for cand in local.get("autoware-carla-scenario", []):
+        assert cand.path is not None
+        for line in _wheel_metadata(cand.path):
+            req = Requirement(line)
+            if (
+                canonicalize_name(req.name) in {canonicalize_name(r) for r in ROOTS}
+                and req.marker is not None
+                and req.marker.evaluate({"extra": "rerun"})
+                and not req.marker.evaluate({"extra": ""})
+            ):
+                held.append(Requirement(f"{req.name}{req.specifier}"))
+    return held
 
 
 def _wheel_imports(path: Path) -> list[str]:
@@ -377,9 +403,15 @@ class Resolver:
             # A wheel of an older version before an sdist of a newer one:
             # an sdist is built only where no wheel fits at all.
             fits = [c for c in fits if not c.sdist] or fits
+            # An sdist is built only for a project known to be pure Python:
+            # building one with native code takes long and makes no wheel
+            # Pyodide can load.
+            fits = [c for c in fits if not c.sdist or name in PURE_SDISTS]
             if fits:
                 return max(fits, key=lambda c: c.version)
-            tried += [f"{c.source} {c.version}" for c in group]
+            tried += [
+                f"{c.source} {c.version}{' (sdist)' if c.sdist else ''}" for c in group
+            ]
         raise SystemExit(
             f"no wheel of {name}{spec} for Pyodide {PYODIDE_VERSION} "
             f"(found: {', '.join(tried) or 'none'})"
@@ -416,9 +448,15 @@ class Resolver:
         cand.filename = wheel.name
         return wheel
 
-    def resolve(self, roots: Iterable[str]) -> Resolution:
+    def resolve(
+        self, roots: Iterable[str], held: Iterable[Requirement] = ()
+    ) -> Resolution:
+        """The closure of *roots*, each package of it meeting *held* too."""
         res = Resolution()
         specs: dict[str, SpecifierSet] = {}
+        for r in held:
+            name = canonicalize_name(r.name)
+            specs[name] = specs.get(name, SpecifierSet()) & r.specifier
         queue: list[tuple[str, Requirement]] = [("", Requirement(r)) for r in roots]
         while queue:
             parent, req = queue.pop(0)
@@ -568,6 +606,14 @@ def main(argv: list[str] | None = None) -> int:
         help="the PyPI pins (default: pins.json beside this script)",
     )
     parser.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="SPEC",
+        help="hold a package of the closure to SPEC (repeatable), e.g. "
+        "typesafe-carla==1.0.0 to match a native run's",
+    )
+    parser.add_argument(
         "--update",
         action="store_true",
         help="resolve the newest PyPI versions again and rewrite the pins",
@@ -578,12 +624,6 @@ def main(argv: list[str] | None = None) -> int:
     target, pyodide, pyodide_lock = _pyodide_packages(dist)
     pins = json.loads(args.pins.read_text()) if args.pins.exists() else {}
     local = _local_wheels(args.wheels, target)
-    missing = [r for r in ROOTS if canonicalize_name(r) not in local]
-    if missing:
-        raise SystemExit(
-            f"no local wheel of {', '.join(missing)}: pass the directories "
-            "holding them with --wheels"
-        )
 
     out: Path = args.output
     if out.exists():
@@ -594,7 +634,8 @@ def main(argv: list[str] | None = None) -> int:
             target, local, pyodide, PyPI(target), pins, args.update, Path(work)
         )
         print(f"Resolving for Pyodide {PYODIDE_VERSION} ({target})", file=sys.stderr)
-        res = resolver.resolve(ROOTS)
+        held = _framework_holds(local) + [Requirement(r) for r in args.require]
+        res = resolver.resolve(ROOTS, held)
 
         # Pyodide's lock by canonical name: its keys and its `depends`
         # spell names as each project does.
@@ -657,7 +698,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.update or not args.pins.exists():
         args.pins.write_text(json.dumps(new_pins, indent=1, sort_keys=True) + "\n")
     elif new_pins.keys() != pins.keys():
-        unpinned = sorted(set(new_pins) - set(pins))
+        # A version --require names exactly is pinned by it (CI holds the
+        # native run's versions).
+        exact = {
+            canonicalize_name(r.name)
+            for r in map(Requirement, args.require)
+            if any(sp.operator in {"==", "==="} for sp in r.specifier)
+        }
+        unpinned = sorted(set(new_pins) - set(pins) - exact)
         if unpinned:
             raise SystemExit(
                 f"{args.pins} pins nothing for {', '.join(unpinned)}: run with --update"

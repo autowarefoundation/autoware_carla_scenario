@@ -19,6 +19,11 @@
   "sha256": "3d701d14e9a8828f1edd28bb70b725908b34277cdd72cf7d6a83f94dadc6b6a0",
   "version": "2.3.1"
  },
+ "openodd-py": {
+  "file": "openodd_py-0.49.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "bec8f007bdb7fbd918a7c2b12810353413d8071d2cef837281c1a1c020357dba",
+  "version": "0.49.0"
+ },
  "python-dotenv": {
   "file": "python_dotenv-1.2.4-py3-none-any.whl",
   "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
