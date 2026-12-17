@@ -29,11 +29,11 @@ Free of heavy imports.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 
+from ..nesting import loads_json
 from ..run_outputs import RUN_SUFFIXES
 
 # Whether a SLURM case's outcome is stale.
@@ -106,7 +106,7 @@ def _read_json(path: Path | None) -> Any:
         return None
     try:
         text = path.read_text(encoding="utf-8")
-        document = json.loads(text)
+        document = loads_json(text)
         # Only a document with a surrogate's escape can hold a lone one: a
         # file read as UTF-8 holds none of its own.
         if _SURROGATE_ESCAPE.search(text):

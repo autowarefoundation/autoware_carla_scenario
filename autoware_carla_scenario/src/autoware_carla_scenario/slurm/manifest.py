@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..nesting import NestedTooDeep, loads_json
 from ..failure import Failure
 from ..run_outputs import RUN_FILE_SUFFIXES
 from .scripts import BatchPaths, file_sha256
@@ -173,7 +174,7 @@ def write_json(path: Path, data: Any) -> None:
 
 def read_json(path: Path) -> Any:
     """Read the JSON file *path*."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    return loads_json(path.read_text(encoding="utf-8"))
 
 
 def read_submission_record(path: Path) -> SubmissionRecord | None:
@@ -187,19 +188,19 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
     listed: its sbatch failed) is ``None`` without one.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
-        logger.warning(
-            "Ignoring %s: it cannot be read as a submission record (%s)", path, exc
-        )
-        return None
-    except RecursionError:
+    except (RecursionError, NestedTooDeep):
         logger.warning(
             "Ignoring %s: it cannot be read as a submission record "
             "(it nests too deep to read)",
             path,
+        )
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "Ignoring %s: it cannot be read as a submission record (%s)", path, exc
         )
         return None
     if not isinstance(data, dict):
@@ -557,7 +558,7 @@ def manifest_of_text(text: str) -> Manifest | None:
     Raises what ``json.loads()`` raises for text that is not JSON (a
     :class:`ValueError`, a :class:`RecursionError` for text nested too deep
     for it), and nothing else."""
-    data = json.loads(text)
+    data = loads_json(text)
     if not isinstance(data, dict):
         return None
     return Manifest(data)
@@ -868,7 +869,7 @@ class BatchLayout(BatchPaths):
         path = self.submission(index)
         if not self.own(path):
             raise FileNotFoundError(f"{path} is reached through a symbolic link")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
         return SubmissionRecord(data)
@@ -891,7 +892,7 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = loads_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):
@@ -908,7 +909,7 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = loads_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):

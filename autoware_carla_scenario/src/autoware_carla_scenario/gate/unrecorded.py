@@ -18,12 +18,12 @@ Free of heavy imports.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Optional
 
 # The summary's name and the check of a stem it names: batch_report's, which
 # writes it (BATCH_RESULTS re-exported under the name it had here).
+from ..nesting import loads_json
 from ..batch_report import BATCH_RESULTS as BATCH_RESULTS
 from ..batch_report import is_plain_stem
 
@@ -93,7 +93,7 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     unrecorded: list[str] = []
     unreadable: Optional[str] = None
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        entries = loads_json(path.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
         unreadable = f"{path}: the batch summary cannot be read ({exc})"
         return unrecorded, 0, unreadable

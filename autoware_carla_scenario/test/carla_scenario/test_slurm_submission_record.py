@@ -36,6 +36,7 @@ from typing import Any
 import pytest
 
 import autoware_carla_scenario.slurm.manifest as manifest_mod
+from autoware_carla_scenario.nesting import NestedTooDeep, loads_json
 from autoware_carla_scenario.slurm import cli, collect as collect_mod, submit
 from autoware_carla_scenario.slurm import follow as slurm_follow
 from autoware_carla_scenario.slurm import status as slurm_status
@@ -1071,8 +1072,8 @@ def test_a_record_nested_deep_is_read_as_json_loads_reads_it(
         text = _record("timed-out", **{key: _nested(depth)})
     layout = _batch(tmp_path, text.encode())
     try:
-        old = json.loads(text)
-    except RecursionError:
+        old = loads_json(text)
+    except (RecursionError, NestedTooDeep):  # past the limit (#3570)
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             assert layout.submission_record(0) is None

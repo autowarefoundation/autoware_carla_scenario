@@ -42,6 +42,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
 
 # A member laid out as in the object json.dumps() writes, as gate.errored
@@ -91,7 +92,7 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
             read as this one's are (#2265).
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except RecursionError as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(data, dict):
