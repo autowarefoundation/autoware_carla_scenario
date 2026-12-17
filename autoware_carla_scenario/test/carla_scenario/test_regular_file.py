@@ -360,6 +360,31 @@ def test_a_fifo_opened_as_bytes_after_it_was_looked_at_is_not_read(
         promptly(read_regular_bytes, fifo)
 
 
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_a_refused_open_closes_what_it_opened(
+    tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # stat() says regular, fstat() of what was opened says FIFO: the
+    # descriptor opened is closed before the refusal.
+    fifo = tmp_path / "a.pb"
+    _stat_says_regular(monkeypatch, tmp_path, fifo)
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(5):
+        with pytest.raises(NotARegularFile):
+            promptly(open_regular, fifo)
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+def test_text_is_read_as_read_text_reads_it(tmp_path: Path) -> None:
+    # Universal newlines and strict UTF-8, as Path.read_text().
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"a\r\nb")
+    assert read_regular_text(path) == "a\nb" == path.read_text(encoding="utf-8")
+    path.write_bytes(b"\xff")
+    with pytest.raises(UnicodeDecodeError):
+        read_regular_text(path)
+
+
 # ---------------------------------------------------------------------------
 # Trajectory logs and rollouts (scenario-t4scene, scenario-wosac, #3604)
 # ---------------------------------------------------------------------------

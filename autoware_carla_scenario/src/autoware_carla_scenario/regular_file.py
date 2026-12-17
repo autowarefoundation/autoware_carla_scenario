@@ -64,6 +64,9 @@ def open_regular(path: Path, *, follow_symlinks: bool = True) -> BinaryIO:
     unless *follow_symlinks* is false: then a link at *path* (its last
     component) is not a regular file, and is never opened.
 
+    The file is opened from its descriptor, so its ``.name`` is that
+    descriptor's number, not *path*: a caller's message names *path* itself.
+
     Raises:
         FileNotFoundError: Nothing is at *path* (or a link there dangles).
         IsADirectoryError: *path* is a directory, as ``open()`` raises.
