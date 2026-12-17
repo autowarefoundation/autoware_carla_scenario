@@ -69,6 +69,10 @@ class Col(IntEnum):
     #: passes close by on purpose and which must not excuse it from making
     #: progress past it. What the liveness rules are gated on, m.
     OBSTRUCTION = 12
+    #: Room left to stop at the end of a route that ends (one published shorter
+    #: than `Limits.route_ends_within_m`): the distance to its end less what
+    #: stopping from the planned speed takes, m. Cap when the route goes on.
+    ROUTE_END_SLACK = 13
 
 
 N_COLUMNS = len(Col)
@@ -134,6 +138,7 @@ def signal_from_columns(**columns: torch.Tensor) -> torch.Tensor:
         Col.PROGRESS_SLACK: 10.0,
         Col.SPEED_HEADROOM: 5.0,
         Col.OBSTRUCTION: 50.0,
+        Col.ROUTE_END_SLACK: 50.0,
     }
 
     signal = torch.empty((n_steps, N_COLUMNS), dtype=torch.float32)

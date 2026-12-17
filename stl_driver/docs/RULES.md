@@ -42,7 +42,7 @@ objective decides, so the emergency plan is summoned only when no plan the
 search found avoids the breach.  Everywhere else the best plan found is
 driven, violations and all.
 
-Every rule is an STL formula over a signal of twelve columns, sampled at
+Every rule is an STL formula over a signal of fourteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -176,6 +176,33 @@ forward as the vehicle crept: a red light 30 m ahead stopped the rear axle at
 28.1 m rather than 26 m.  Now it stops at 25.5 m -- short of 26 by less than
 `liveness_stop_gap_m`, the room `makes_progress` lets a stopped vehicle leave
 (#1147).
+
+### `stop_at_route_end` — hard, weight 6, margin 0.5
+```
+□ (route_end_slack > 0)
+```
+Where the route ends, always have room to stop before its end.  The runtime
+publishes a fixed length of road ahead (80 m) wherever the road goes on, so
+a route published shorter than `route_ends_within_m` (60 m) is one that
+stops: a place the vehicle was sent to stop on its way (a bus stop,
+`route.ego_stops`, where the runtime shows the road ending at the stop), or
+the end of the road.  `route_end_slack` is the distance to that end less what
+stopping from the plan's speed takes, as `stop_slack` is for a stop line, so
+the end is arrived at rather than crept up on; while the route goes on it
+sits at its cap and the rule is silent, which is why it needs no gate.  The
+rig, the rear axle, is stopped at the end itself: the end is where the
+vehicle is to be.
+
+`makes_progress` asks for ground up to the route's end as it does up to a
+red light's line, and `stay_on_route` stands aside where the route ends.
+Its margin is sized for a road ahead that rolls on; on a route that ends it
+paid a vehicle at rest 10 m short of its stop more for staying there than
+`makes_progress` paid for moving up, and keeping room to stop before the end
+already keeps the plan from passing it.
+
+`route_ends_within_m: 0` turns the rule off: no route is then read as
+ending, and the vehicle drives on past the end of the road it is shown, as it
+did before.
 
 ## Safety
 

@@ -53,6 +53,7 @@ def make_inputs(
     light_active: bool = False,
     speed_limit_mps: float | None = None,
     published_length_m: float | None = None,
+    route_end_station_m: float | None = None,
 ) -> RolloutInputs:
     """Assemble rollout inputs for a described scenario.
 
@@ -112,6 +113,7 @@ def make_inputs(
         light_gate=scalar(gate if light_active else -gate),
         speed_limit_mps=scalar(limit),
         progress_target_m=scalar(config.progress_target_m(target, speed0_mps)),
+        route_end_station_m=None if route_end_station_m is None else scalar(route_end_station_m),
     )
 
 

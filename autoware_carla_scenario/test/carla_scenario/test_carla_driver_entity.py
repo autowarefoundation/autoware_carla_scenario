@@ -1217,7 +1217,7 @@ def test_a_reused_entity_draws_its_route_line_again_each_run(
 
     drawn: List[Any] = []
 
-    def draw(carla_map: Any, ids: List[int]) -> Any:
+    def draw(carla_map: Any, ids: List[int], **_: Any) -> Any:
         line = SimpleNamespace(ids=list(ids), points=())
         drawn.append(line)
         return line
@@ -2001,6 +2001,97 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     assert entity._t4 is None  # noqa: SLF001
 
 
+def test_the_scenes_times_are_the_runs_clock_through_on_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through ``on_tick`` with the elapsed times the runner passes -- 0 on a
+    run-up's ticks, the clock's after it starts on frame 100, the first tick
+    the ego is told of 101 -- a frame keeps one time across the run-up's
+    scenes, and has the run's clock's from its start (#3537)."""
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+    from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
+    from autoware_carla_scenario.t4_scene.live import LiveT4Scene
+
+    monkeypatch.setattr(
+        module, "_live_t4_scene", lambda config, offset: LiveT4Scene(31)
+    )
+    monkeypatch.setattr(module, "RendererDataBuilder", _FakeRenderer)
+    monkeypatch.setattr(CarlaDriverEntity, "_write_map", lambda self: "town-1")
+    monkeypatch.setattr(CarlaDriverEntity, "_road_ahead_in_map", lambda self: None)
+    entity, client = _entity(
+        policy_timestep_s=0.1, send_renderer_data=True, map_dir="/maps", t4_scene=True
+    )
+    ego = SimpleNamespace(
+        id=1,
+        type_id="vehicle.lincoln.mkz",
+        attributes={"role_name": "ego"},
+        bounding_box=SimpleNamespace(
+            extent=SimpleNamespace(x=2.45, y=1.07, z=0.77),
+            location=SimpleNamespace(x=0.0, y=0.0, z=0.7),
+        ),
+        get_control=lambda: SimpleNamespace(throttle=0.0, steer=0.0, brake=0.0, gear=1),
+    )
+    world = _world_with_route()
+    world.get_actors.side_effect = lambda ids=None: (
+        MagicMock() if ids is None else [ego]
+    )
+    world.get_vehicles_light_states.return_value = {}
+    frame = [90]
+
+    def snapshot() -> MagicMock:
+        taken = MagicMock()
+        taken.frame = frame[0]
+        taken.timestamp.elapsed_seconds = frame[0] * _TICK_S
+        state = SimpleNamespace(
+            id=1,
+            get_transform=lambda: SimpleNamespace(
+                location=SimpleNamespace(x=0.5 * frame[0], y=0.0, z=0.0),
+                rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+            ),
+            get_velocity=lambda: SimpleNamespace(x=10.0, y=0.0, z=0.0),
+            get_angular_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        )
+        taken.__iter__.side_effect = lambda: iter([state])
+        return taken
+
+    world.get_snapshot.side_effect = snapshot
+    entity.on_scenario_start(world)
+
+    def scenes() -> list[Any]:
+        found = []
+        for payload in client.renderer_payloads:
+            data = carla_driver_pb2.CarlaRendererData.FromString(payload)
+            scene = t4_scene_pb2.T4Scene.FromString(data.t4_scene)
+            frames = np.frombuffer(scene.frame_indices.data, dtype="<i8")
+            stamps = np.frombuffer(scene.timestamps_ns.data, dtype="<i8")
+            found.append(dict(zip(frames.tolist(), stamps.tolist())))
+        return found
+
+    for frame[0] in range(90, 96):  # a run-up: the ego is told 0
+        entity.on_tick(world, 0.0)
+    run_up = scenes()
+    # Drives on 90, 92 and 94, a row every 0.1 s back to the first tick.
+    assert run_up == [
+        {f: (f - 90) * 50_000_000 for f in range(first, last + 1, 2)}
+        for first, last in ((90, 90), (90, 92), (90, 94))
+    ]
+    # The runner's own ticks (96..99), then the clock's first frame (100),
+    # which the ego is not told of.
+    for frame[0] in range(101, 108):
+        entity.on_tick(world, (frame[0] - 100) * _TICK_S)
+    run = scenes()[len(run_up) :]
+    # Drives on 101, 103, 105 and 107, back to the run-up's rows (before 0;
+    # the runner's ticks between are rows the ego is not on).
+    assert run == [
+        {
+            f: (f - 100) * 50_000_000
+            for f in range(last - 2 * ((last - 90) // 2), last + 1, 2)
+        }
+        for last in (101, 103, 105, 107)
+    ]
+    entity.on_scenario_end(world)
+
+
 def test_the_scene_carries_the_first_lidars_sweep_or_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2069,7 +2160,7 @@ def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     made: list = []
 
-    def route_line(carla_map: Any, ids: list) -> str:
+    def route_line(carla_map: Any, ids: list, **_: Any) -> str:
         made.append(ids)
         return f"line{ids}"
 
@@ -2106,7 +2197,7 @@ def test_the_mission_route_is_the_route_line_in_carlas_frame_made_anew_per_route
     monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: next(routes))
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     lines = iter([RouteLine([(0.0, 1.0, 0.5), (4.0, 2.0, 0.5)]), None])
-    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids: next(lines))
+    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids, **_: next(lines))
     monkeypatch.setattr(
         module, "route_waypoints_in_rig", lambda *a, **k: np.zeros((0, 3))
     )

@@ -209,6 +209,53 @@ def test_it_slows_before_the_end_of_the_route(optimizer):
     assert speeds(solution)[-1].item() < speeds(solution)[0].item()
 
 
+def test_it_stops_at_the_end_of_a_route_that_ends(optimizer):
+    """A route that ends (a stop it was sent to) is stopped at, like a red
+    light's line: the plan keeps room to stop before its end."""
+    end = 25.0
+    inputs = make_inputs(
+        CONFIG,
+        route=straight_route(length_m=200.0),
+        speed0_mps=7.0,
+        published_length_m=end,
+        route_end_station_m=end,
+    )
+    solution = optimizer.solve(inputs)
+    assert stations(solution, inputs)[-1].item() < end
+    assert float(solution.per_rule["stop_at_route_end"]) > 0.0
+    assert speeds(solution)[-1].item() < speeds(solution)[0].item() * 0.75
+
+
+def test_at_rest_at_the_end_of_a_route_it_stays(optimizer):
+    """Stopped at the end of a route that ends, the vehicle is asked for no
+    more progress (`makes_progress` runs up to the end) and stays."""
+    inputs = make_inputs(
+        CONFIG,
+        route=straight_route(length_m=200.0),
+        speed0_mps=0.0,
+        published_length_m=0.5,
+        route_end_station_m=0.5,
+    )
+    solution = optimizer.solve(inputs)
+    assert speeds(solution).max().item() < 0.5
+    assert float(solution.per_rule["makes_progress"]) >= 0.0
+
+
+def test_at_rest_short_of_the_end_of_a_route_it_moves_up(optimizer):
+    """At rest 10 m short of the end of a route that ends, the vehicle moves
+    up to it rather than waiting there."""
+    inputs = make_inputs(
+        CONFIG,
+        route=straight_route(length_m=200.0),
+        speed0_mps=0.0,
+        published_length_m=10.0,
+        route_end_station_m=10.0,
+    )
+    solution = optimizer.solve(inputs)
+    assert speeds(solution).max().item() > 0.3
+    assert float(solution.per_rule["stop_at_route_end"]) > 0.0
+
+
 def test_it_stays_in_lane_on_a_curve(optimizer):
     inputs = make_inputs(CONFIG, route=curved_route(radius_m=45.0), speed0_mps=7.0)
     solution = optimizer.solve(inputs)

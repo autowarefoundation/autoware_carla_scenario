@@ -724,6 +724,9 @@ class DeclarativeScenario(BaseScenario):
             [round(s, 1) for _, s in places],
         )
         self.goal_pose = places[0][0]
+        from .route.active import set_ego_stops  # noqa: PLC0415
+
+        set_ego_stops([pose for pose, _ in places])
 
     def _spawn_route_s(self) -> float:
         """Route s of the ego's spawn pose on the scenario's route.
