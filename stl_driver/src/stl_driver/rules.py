@@ -89,6 +89,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     progress = column("progress_slack", Col.PROGRESS_SLACK)
     headroom = column("speed_headroom", Col.SPEED_HEADROOM)
     obstruction = column("obstruction", Col.OBSTRUCTION)
+    route_end = column("route_end_slack", Col.ROUTE_END_SLACK)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -171,6 +172,21 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             margin=0.5,
             hard=True,
             description="While a red or amber light governs us, never cross its stop line.",
+        ),
+        Rule(
+            "stop_at_route_end",
+            # Where a route ends -- one published shorter than
+            # `Limits.route_ends_within_m`, a stop the runtime sends the
+            # vehicle to -- always have room to stop before its end. The
+            # column is the room left at the cap while the route goes on, so
+            # the rule is satisfied and silent there; no gate is needed.
+            Always(route_end > 0.0),
+            weight=6.0,
+            # Small for the reason `stop_on_red`'s is: a larger margin pays
+            # the vehicle to stop short of where it was sent.
+            margin=0.5,
+            hard=True,
+            description="Where the route ends, stop before its end.",
         ),
         # -- safety --------------------------------------------------------
         Rule(

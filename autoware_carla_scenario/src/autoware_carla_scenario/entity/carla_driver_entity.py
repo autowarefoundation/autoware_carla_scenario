@@ -275,6 +275,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: Whether this run already tried to draw the route line: a route the
         #: map cannot draw is not tried again each step.
         self._route_line_tried = False
+        #: Where on the route's last lanelet the road ahead ends (its s), when
+        #: the goal is a place the ego stops on its way (``route.ego_stops``,
+        #: :func:`~autoware_carla_scenario.route.active.is_ego_stop`): the
+        #: policy is shown the road ending there, and stops at its end, rather
+        #: than walked on past it.  ``None`` for a goal to drive on from.
+        self._route_stop_s: Optional[float] = None
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
@@ -353,6 +359,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
             start = CarlaWorldPose.from_carla_transform(self.actor.get_transform())
         if start is not None:
+            from ..route.active import is_ego_stop  # noqa: PLC0415
+
+            self._route_stop_s = float(goal.s) if is_ego_stop(goal) else None
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -1000,7 +1009,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             and not self._route_line_tried
             and self._route_lanelet_ids
         ):
-            self._route_line = _route_line(self._map, self._route_lanelet_ids)
+            self._route_line = _route_line(
+                self._map, self._route_lanelet_ids, stop_s=self._route_stop_s
+            )
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
@@ -1461,10 +1472,14 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
 _ROUTE_END_BACK_M = 0.5
 
 
-def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[RouteLine]:
+def _route_line(
+    carla_map: "carla.Map", lanelet_ids: List[int], *, stop_s: Optional[float] = None
+) -> Optional[RouteLine]:
     """The centre line of *lanelet_ids*' lanes in the local frame, with the
     CARLA lane point to walk on from at its end; ``None``, said once, when the
-    map cannot draw it."""
+    map cannot draw it.  With *stop_s* the line ends there on the last
+    lanelet, and has no lane point to walk on from: the road ahead ends at a
+    place to stop (``route.ego_stops``)."""
     from ..coordinate import Lanelet2Pose, to_carla_location  # noqa: PLC0415
     from ..coordinate.transform import map_xy_to_carla  # noqa: PLC0415
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
@@ -1482,6 +1497,9 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
             return None
         last = lanelet_ids[-1]
         length = _lanelet_length(mm.lanelet_map.laneletLayer[last])
+        if stop_s is not None:
+            line.cut_at(line.length_m - max(length - stop_s, 0.0))
+            return line if len(line.points) >= 2 else None
         line.end = carla_map.get_waypoint(
             to_carla_location(Lanelet2Pose(last, max(length - _ROUTE_END_BACK_M, 0.0)))
         )

@@ -353,6 +353,7 @@ def test_the_rule_set_covers_the_four_declared_families(rules):
         "speed_limit",
         "no_reverse",
         "stop_on_red",
+        "stop_at_route_end",
         "collision_free",
         "safe_headway",
         "stay_on_route",
