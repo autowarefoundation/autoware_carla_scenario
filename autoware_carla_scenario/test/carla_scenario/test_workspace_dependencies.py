@@ -14,7 +14,8 @@ coordinate systems, and nothing the package ships may import it again.  With it
 gone this package is the workspace's only member, so there is no sibling left
 to import.  ``stl_driver`` and ``commonroad_metrics`` are projects of their own,
 excluded from the workspace and never dependencies of this package (one is
-added with ``uv run --with-editable``, the other runs as a process).  The member
+built by maturin from Rust and added with ``uv run --with-editable``, the other
+runs as a process).  The member
 list is pinned below: adding a member is a deliberate change that has to bring
 back the checks that its imports are declared and resolve from the workspace.
 """
