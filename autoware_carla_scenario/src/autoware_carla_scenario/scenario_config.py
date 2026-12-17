@@ -640,6 +640,10 @@ class DriverConfig:
     #: ``None`` to dial a policy already serving there.
     policy: str | None = None
 
+    #: A YAML file of the keyword arguments :attr:`policy` is built with, or
+    #: ``None`` for none.  See :attr:`DriverClientConfig.policy_settings`.
+    policy_settings: str | None = None
+
     #: How the run reaches the policy: ``tcp`` (the default), ``unix`` (a Unix
     #: socket), or ``direct`` (in-process calls carrying the same serialized
     #: alpasim messages; needs :attr:`policy`).  See

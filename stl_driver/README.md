@@ -239,6 +239,25 @@ it (`driver.address`, no `driver.policy`):
 cd stl_driver && uv run stl-driver serve --port 50051
 ```
 
+### Settings
+
+Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the
+cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling` and
+`passing` it nests. A settings file changes the fields it names and keeps the
+rest -- the comfort bounds of a vehicle with passengers standing, say:
+
+```json
+{"config": {"cruise_speed_mps": 11.1,
+            "limits": {"max_accel_mps2": 1.0, "max_decel_mps2": 2.5}}}
+```
+
+It holds the policy's keyword arguments, so the same file serves both ways: as
+`driver.policy_settings=<file>` to a run that loads the policy itself, and as
+`stl-driver serve --settings <file>` (JSON) to one served elsewhere
+(`--cruise-speed`, given too, wins). In Python, `EgoPolicy(config=...)` takes
+the mapping, and `config_from_mapping` builds the config from it. A key that is
+no setting, or a value of the wrong kind, is refused by name.
+
 Without a simulator, against carla_driver_interface's fake straight road:
 
 ```bash
