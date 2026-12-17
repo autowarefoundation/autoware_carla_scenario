@@ -1608,9 +1608,9 @@ rerun outputs/2026-10-18/08-48-12/CutInScenario-3.rrd     # the Rerun viewer
 | `rerun.enabled` | bool | `false` | Convert each run's trajectory log into `{ScenarioName}.rrd` as soon as the run ends |
 | `rerun.strict` | bool | `false` | Fail the conversion of a log with a record type or a field the converter does not know, rather than skip it with a warning ([Rerun strict](#rerun-strict)) |
 | `rerun.draw_radius_m` | float | `null` | Write only what comes this near the ego's trajectory, in metres: the map, the traffic lights and other actors (`autoware-carla-scenario-rerun` 0.3 or newer). `null` writes all of it |
-| `rerun.lidar` | bool | `false` | Put the LiDAR sweeps the ego's driver policy gets into the recording too ([Sensors](#sensors-in-the-recording)) |
+| `rerun.lidar` | bool | `false` | Put the LiDAR sweeps the ego's driver policy gets into the recording too; needs `ego.entity=carla_driver` with `driver.lidars` and `driver.send_renderer_data`, else refused ([Sensors](#sensors-in-the-recording)) |
 | `rerun.lidar_max_points` | int | `65536` | At most this many points of a sweep (an even subsample); `0` keeps them all, and a missing or null one is the default, `65536` |
-| `rerun.cameras` | bool | `false` | Put the camera frames the ego's driver policy gets into the recording too ([Sensors](#sensors-in-the-recording)) |
+| `rerun.cameras` | bool | `false` | Put the camera frames the ego's driver policy gets into the recording too; needs `ego.entity=carla_driver` with `driver.cameras`, else refused ([Sensors](#sensors-in-the-recording)) |
 
 With `rerun.enabled=true`:
 
@@ -1774,13 +1774,37 @@ The trajectory log holds no sensor data. With `rerun.enabled=true` and:
   `world/ego/pose/cameras` carries its pitch and roll, on every tick: the
   frustums tilt with the ego's box on a grade or under braking.
 
+Only an `ego.entity=carla_driver` ego sends its policy sensors, so only it
+records any: a case asking for what its ego cannot record is refused before
+anything runs, naming the keys, as `t4.enabled` is (#3580):
+
+- `rerun.lidar` or `rerun.cameras` with `ego.entity=autoware`, `ros2` or
+  `hils`, whose ego sends no sensors;
+- `rerun.lidar` with `ego.entity=carla_driver` and no `driver.lidars`, or
+  with `driver.send_renderer_data=false`: the driver's LiDARs are attached only
+  to fill the policy's `renderer_data` (`driver.lidars needs
+  driver.send_renderer_data`);
+- `rerun.cameras` with `ego.entity=carla_driver` and `driver.cameras: []`.
+
+An `ego.entity=autopilot` case (the default) is checked once its scenario is
+built, still before anything runs: a scenario may construct its own
+`CarlaDriverEntity` (`ego_entity=`), and is then checked against that
+entity's config; with none, its ego records nothing and the switches are
+refused. Only a case setting `rerun.enabled` is checked, as only its
+switches are read. In a batch each case is checked against its own switches,
+as `t4.enabled` is: one converter records, for every case, the sensors any
+case asks for, but a case that asks for sensors it cannot record is refused
+even when another case records them -- set the switches on the cases that
+record them.
+
 They are written during the run into `{ScenarioName}.sensors.rrd`; once the log
 is converted they are merged into `{ScenarioName}.rrd` (`rerun rrd merge`) and
 that file is removed. It needs the Rerun SDK of the converter's version:
 
 ```bash
 pip install 'autoware-carla-scenario[rerun-lidar]'
-uv run scenario scenario=cut_in/left driver=... rerun.enabled=true \
+uv run scenario scenario=cut_in/left ego.entity=carla_driver \
+    'driver.lidars=[{logical_id:top}]' rerun.enabled=true \
     rerun.lidar=true rerun.cameras=true
 ```
 

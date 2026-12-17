@@ -249,7 +249,7 @@ from .traffic_light_compliance import TrafficLightComplianceScenario
 
 if TYPE_CHECKING:
     from autoware_carla_scenario import AutowareBridgeConfig
-    from autoware_carla_scenario.driver import ControlConfig
+    from autoware_carla_scenario.driver import ControlConfig, DriverClientConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
     from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
 
@@ -2180,7 +2180,10 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
     Called before anything runs, so a run asking for recordings without the
     ``rerun`` extra installed, or with a ``rerun.lidar_max_points`` that is not
     a non-negative integer or a ``rerun.draw_radius_m`` that is not a finite
-    distance in any of its cases, is refused at once.
+    distance in any of its cases, is refused at once.  That each case's ego
+    can record the sensors it asks for is checked by
+    :func:`check_batch_configs` and :func:`build_scenario`
+    (:func:`_check_rerun_sensors`, #3580), not here.
 
     Raises:
         ValueError: A case asking for LiDAR sweeps sets a
@@ -3692,7 +3695,9 @@ def check_batch_configs(
     ``background_traffic`` (:func:`background_traffic_settings`),
     ``environment`` (:func:`environment_settings`) and the form of its
     ``rules`` (:func:`_check_weather_rules`), ``driver`` settings of an
-    ``ego.entity=carla_driver`` case (:func:`_check_driver_settings`), ``ros2``
+    ``ego.entity=carla_driver`` case (:func:`_check_driver_settings`),
+    ``rerun.lidar`` and ``rerun.cameras`` its ego cannot record
+    (:func:`_check_rerun_sensors`), ``ros2``
     settings of an ``ego.entity=ros2`` case (:func:`_check_ros2_settings`), the
     ``backends`` settings of the backends this package ships
     (:func:`_check_backend_settings`), the ``scenario`` settings its config
@@ -3760,6 +3765,7 @@ def check_batch_configs(
             environment_settings(cfg)
             _check_weather_rules(cfg)
             _check_driver_settings(cfg)
+            _check_rerun_sensors(cfg)
             _check_ros2_settings(cfg)
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
@@ -4570,6 +4576,133 @@ def _check_driver_settings(cfg: DictConfig) -> None:
         )
 
 
+def _rerun_sensor_keys(cfg: DictConfig) -> list[str]:
+    """The sensors *cfg* asks its own Rerun recording for: ``rerun.lidar``
+    and ``rerun.cameras``, those set, when it sets ``rerun.enabled`` (a case
+    that does not is recorded by no converter of its own:
+    :func:`build_rerun_converter` reads them only of the cases that do).
+
+    Raises:
+        ValueError: A switch is not true or false (:func:`_switch`).
+    """
+    if not _rerun_settings(cfg)[0]:
+        return []
+    return [
+        f"rerun.{key}" for key in ("lidar", "cameras") if _switch(cfg, "rerun", key)
+    ]
+
+
+def _rerun_sensors_unrecorded(keys: list[str], ego: str) -> str:
+    """Why *keys* (:func:`_rerun_sensor_keys`) record nothing of *ego*, an
+    ego that is no driver entity."""
+    asked = " and ".join(keys)
+    verb = "records" if len(keys) == 1 else "record"
+    off = " ".join(f"{key}=false" for key in keys)
+    return (
+        f"{asked} {verb} the sensors an ego.entity=carla_driver sends its "
+        f"policy (driver.lidars, driver.cameras): {ego} sends none, so the "
+        f"recording would hold none; set {off}"
+    )
+
+
+def _rerun_driver_problem(keys: list[str], driver: "DriverClientConfig") -> str | None:
+    """Why *keys* (:func:`_rerun_sensor_keys`) record nothing of a driver
+    entity built from *driver*, or ``None`` when they record something.
+
+    Only :class:`~autoware_carla_scenario.CarlaDriverEntity` writes the
+    run's sensors into its recording: the sweeps of the LiDARs it attaches
+    for the policy's ``renderer_data``, which it attaches only with
+    ``driver.send_renderer_data`` (as ``t4.enabled`` reads them, #2208), and
+    the frames of ``driver.cameras``.
+    """
+    if "rerun.lidar" in keys:
+        if not driver.lidars:
+            return (
+                "rerun.lidar records the sweeps of the driver's LiDARs, and "
+                "driver.lidars is empty: set driver.lidars, or rerun.lidar=false"
+            )
+        if not driver.send_renderer_data:
+            return (
+                "rerun.lidar records the LiDAR sweeps of an "
+                "ego.entity=carla_driver from its renderer_data: driver.lidars "
+                "needs driver.send_renderer_data"
+            )
+    if "rerun.cameras" in keys and not driver.cameras:
+        return (
+            "rerun.cameras records the frames of the driver's cameras, and "
+            "driver.cameras is empty: set driver.cameras, or rerun.cameras=false"
+        )
+    return None
+
+
+def _check_rerun_sensors(cfg: DictConfig) -> None:
+    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of a case asking for
+    recordings when its ego cannot record them (#3580): only an
+    ``ego.entity=carla_driver`` ego writes sensors into the recording
+    (:func:`_rerun_driver_problem`), so an ``autoware``, ``ros2`` or ``hils``
+    ego -- which replaces any ego the scenario builds -- records none, and a
+    driver ego no LiDAR sweep without ``driver.lidars`` and
+    ``driver.send_renderer_data``, and no camera frame without
+    ``driver.cameras``.
+
+    Each case's own switches, as :func:`_check_driver_settings` refuses each
+    case's ``t4.enabled``: in a batch one converter records the sensors every
+    case asking for them asks for (:func:`build_rerun_converter`), and a case
+    that asks for what it cannot record is refused even when another case
+    records them.
+
+    An ``ego.entity=autopilot`` case is checked once its scenario is built
+    (:func:`_check_rerun_ego`): its scenario may bring its own driver entity.
+
+    Raises:
+        ValueError: naming the keys refused.
+    """
+    keys = _rerun_sensor_keys(cfg)
+    entity = _ego_entity_setting(cfg)
+    if not keys or entity == "autopilot":
+        return
+    if entity != "carla_driver":
+        raise ValueError(_rerun_sensors_unrecorded(keys, f"ego.entity={entity}"))
+    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
+
+    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
+    problem = _rerun_driver_problem(
+        keys,
+        DriverClientConfig.from_mapping(
+            _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+        ),
+    )
+    if problem is not None:
+        raise ValueError(problem)
+
+
+def _check_rerun_ego(cfg: DictConfig, scenario: BaseScenario) -> None:
+    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of *cfg* when the ego of
+    its built *scenario* cannot record them (:func:`_check_rerun_sensors`,
+    which leaves an ``ego.entity=autopilot`` case to this): no
+    :class:`~autoware_carla_scenario.CarlaDriverEntity` (the scenario's own,
+    or that of ``ego.entity``), or one whose config records nothing of them.
+    Run when the scenario is built, before anything runs (#3580).
+
+    Raises:
+        ValueError: naming the keys refused.
+    """
+    keys = _rerun_sensor_keys(cfg)
+    if not keys:
+        return
+    from autoware_carla_scenario import CarlaDriverEntity  # noqa: PLC0415
+
+    entity = getattr(scenario, "ego_entity", None)
+    if not isinstance(entity, CarlaDriverEntity):
+        ego = f"ego.entity={_ego_entity_setting(cfg)}"
+        if entity is not None:
+            ego += f" (the scenario's {type(entity).__name__})"
+        raise ValueError(_rerun_sensors_unrecorded(keys, ego))
+    problem = _rerun_driver_problem(keys, entity.config)
+    if problem is not None:
+        raise ValueError(problem)
+
+
 def _entity_group(cfg: DictConfig, entity: str, group: str) -> Any:
     """The config group *group* the ego entity *entity* is built from
     (``driver`` for ``carla_driver``, ``ros2`` for ``ros2``), read as
@@ -4785,6 +4918,7 @@ def build_scenario(
             scenario.random_seed = seed
         _set_scenario_hash(cfg, scenario)
         _apply_ego_config(cfg, scenario)
+        _check_rerun_ego(cfg, scenario)
         add_background_traffic(cfg, scenario)
         add_environment(cfg, scenario)
         add_effect_measures(cfg, scenario)
@@ -4816,6 +4950,8 @@ def build_scenario(
     ego_entity = build_ego_entity(cfg)
     if ego_entity is not None:
         scenario.ego_entity = ego_entity
+    # Its ego is known only now: the scenario may have built its own (#3580).
+    _check_rerun_ego(cfg, scenario)
     add_background_traffic(cfg, scenario)
     add_environment(cfg, scenario)
     add_effect_measures(cfg, scenario)
