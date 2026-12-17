@@ -451,7 +451,10 @@ Unlike a vehicle, a prop may appear while a run is under way. When the zone appe
   the zone keeps its traffic out.
 
 TeraSim's `full_lane` mode places no object. Here the objects are always
-placed: a closure Autoware cannot see is one it drives into. At `end_time` the
+placed: a closure Autoware cannot see is one it drives into. So a zone whose
+props the simulator does not have fails the run as it is placed, with a
+`MissingPropError` naming the prop, before any is placed or the lane closed
+(#3609; it placed the others and went on). At `end_time` the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.
 

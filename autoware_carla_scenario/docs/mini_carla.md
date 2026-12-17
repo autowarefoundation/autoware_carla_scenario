@@ -148,6 +148,13 @@ for the details.
   `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
   names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
   `--legacy-blueprints`.
+- Props (`static.prop.*`: a `spawn` with no actor, `construction_zone`) need
+  a mini-carla that has CARLA 1.0's props as static obstacles
+  ([typesafe_carla's mini-carla, Props](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#props)),
+  the release after 1.3.0: their boxes are estimated, not CARLA's. On one
+  that lacks a prop -- 1.3.0 has none -- the run fails as the prop is
+  placed, with a `MissingPropError` naming it, as on a CARLA that lacks it
+  (#3609): it no longer runs on without it.
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on

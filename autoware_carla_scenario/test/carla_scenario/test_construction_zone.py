@@ -25,6 +25,7 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import spawn as prop_module
+from autoware_carla_scenario.actions.spawn import MissingPropError
 from autoware_carla_scenario.adversity import construction as construction_module
 from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
@@ -905,11 +906,21 @@ def test_two_zones_of_one_label_each_own_their_props() -> None:
     assert all(name.startswith(second._prefix + "/") for name in standing)
 
 
-def test_a_missing_prop_is_skipped() -> None:
-    world = _World(props=("constructioncone",))
+def test_a_missing_prop_fails_the_run_before_anything_is_done() -> None:
+    """A zone the simulator has no sign (or barrier) for is one the ego drives
+    through: the run fails, naming the prop, with nothing placed and the lane
+    left open (#3609; it placed the cones alone)."""
+    world, backend = _World(props=("constructioncone",)), _Backend()
     action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
-    _run(action, world, [0.0])
-    assert {p.blueprint for p in world.spawned} == {"static.prop.constructioncone"}
+    action.set_traffic_backend(backend)  # type: ignore[arg-type]
+    with pytest.raises(
+        MissingPropError, match="no prop .static.prop.warningconstruction. for a sign"
+    ) as raised:
+        _run(action, world, [0.0])
+    assert raised.value.blueprint == "static.prop.warningconstruction"
+    assert action.label in str(raised.value)
+    assert world.spawned == [] and prop_module.standing_props() == []
+    assert backend.removed == [] and backend.closed == []
 
 
 def test_an_urban_zone_is_placed_by_the_same_action() -> None:

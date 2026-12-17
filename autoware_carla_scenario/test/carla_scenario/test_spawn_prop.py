@@ -168,9 +168,11 @@ def test_what_cannot_be_added() -> None:
         SpawnAction(name="cone")
     with pytest.raises(ValueError):
         SpawnAction("npc1", name="cone", position=CarlaWorldPose(0.0, 0.0, 0.0))
-    assert not _add(
-        "x", CarlaWorldPose(0.0, 0.0, 0.0, 0.0), blueprint="static.prop.no_such"
-    ).apply(world)  # type: ignore[arg-type]
+    # A prop the simulator lacks fails the run, naming it (#3609).
+    with pytest.raises(prop_module.MissingPropError, match="static.prop.no_such"):
+        _add(
+            "x", CarlaWorldPose(0.0, 0.0, 0.0, 0.0), blueprint="static.prop.no_such"
+        ).apply(world)  # type: ignore[arg-type]
     # Relative to an entity that is not in the world: nowhere to stand.
     assert not _add("y", RelativeLanePose(ds=5.0, entity_ref="npc1")).apply(world)  # type: ignore[arg-type]
     assert world.spawned == [] and prop_module.standing_props() == []

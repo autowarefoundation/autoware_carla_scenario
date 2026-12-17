@@ -77,6 +77,7 @@ __all__ = [
     "DEFAULT_PROP_BLUEPRINT",
     "SHIFT_STEP_M",
     "SpawnAction",
+    "MissingPropError",
     "check_prop_blueprint",
     "clear_props",
     "remove_prop",
@@ -103,6 +104,30 @@ def check_prop_blueprint(label: str, blueprint: object) -> None:
             f"{label}: a prop's blueprint must be one CARLA prop id "
             f"(static.prop.*, no wildcards), not {shown(blueprint)}"
         )
+
+
+class MissingPropError(RuntimeError):
+    """The simulator's blueprint library has no prop of this id.
+
+    Raised as the prop is to be added, and not caught: a document that places
+    a prop the simulator lacks (one of CARLA's versions, or mini-carla, which
+    has CARLA 1.0's props) fails the run, rather than run on without it --
+    the ego would drive through a work zone that is not there (#3609).
+
+    Attributes:
+        blueprint: The prop's id.
+    """
+
+    blueprint: str
+
+    def __init__(self, label: str, blueprint: str, what: str = "") -> None:
+        for_what = f" for a {what}" if what else ""
+        super().__init__(
+            f"{label}: the simulator has no prop {blueprint!r}{for_what} "
+            "(its blueprint library lacks it); pick a prop it has, or run "
+            "this document on a simulator that has it"
+        )
+        self.blueprint = blueprint
 
 
 #: Metres apart the places on along its lane a spawn whose place is taken
@@ -524,6 +549,9 @@ class SpawnAction(BaseAction):
         point, read near a hint height
         (:func:`~..trajectory.resolve.road_height`), fetched once for them
         all.
+
+        Raises:
+            MissingPropError: A prop the simulator's blueprint library lacks.
         """
         if self._name:
             return self._add_prop(world, library, ground)
@@ -795,8 +823,7 @@ class SpawnAction(BaseAction):
         blueprints = world.get_blueprint_library() if library is None else library
         found = blueprints.filter(self._blueprint)
         if len(found) == 0:
-            logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
-            return False
+            raise MissingPropError(self.label, self._blueprint)
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )

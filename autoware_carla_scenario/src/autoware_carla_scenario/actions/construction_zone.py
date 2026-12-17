@@ -64,7 +64,12 @@ from ..trajectory.relative_lane import _centreline, _point_at, advance_along_lan
 from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
 from .base import BaseAction, TickTiming
-from .spawn import SpawnAction, check_prop_blueprint, remove_prop
+from .spawn import (
+    MissingPropError,
+    SpawnAction,
+    check_prop_blueprint,
+    remove_prop,
+)
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -359,6 +364,17 @@ class ConstructionZoneAction(_BackendAction):
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
         objects = construction_layout(start_s, end_s, width, self._settings)
+        # Fetched once for every prop of the zone.  A prop the simulator lacks
+        # fails the run before anything is done (#3609): a zone missing its
+        # cones is one the ego drives into.
+        library = world.get_blueprint_library()
+        for kind in sorted({item.kind for item in objects}):
+            name = self._blueprints[kind]
+            if len(library.filter(name)) == 0:
+                raise MissingPropError(self.label, name, kind)
+        # Each prop reads the road near its lanelet's own height (SpawnAction),
+        # so a zone on a road under an overpass stands on that road.
+        ground = road_height(run_carla_map(world))
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
@@ -371,22 +387,7 @@ class ConstructionZoneAction(_BackendAction):
                 self._close(
                     world, driver, _spans(features, start, min(closed), max(closed))
                 )
-        # Fetched once for every prop of the zone, and a missing prop said once.
-        # Each prop reads the road near its lanelet's own height (SpawnAction),
-        # so a zone on a road under an overpass stands on that road.
-        library = world.get_blueprint_library()
-        ground = road_height(run_carla_map(world))
-        available: set[str] = set()
-        for kind, name in self._blueprints.items():
-            if len(library.filter(name)) == 0:
-                logger.warning(
-                    "%s: CARLA has no prop %r for a %s", self.label, name, kind
-                )
-            else:
-                available.add(kind)
         for index, item in enumerate(objects):
-            if item.kind not in available:
-                continue
             try:
                 on_id, along = advance_along_lane(
                     manager.lanelet_map,
