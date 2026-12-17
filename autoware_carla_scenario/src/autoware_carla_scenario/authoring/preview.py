@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -242,6 +243,7 @@ def run_preview(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m autoware_carla_scenario.authoring.preview``: one preview run,
     its :class:`PreviewResult` printed as a JSON line."""
+    from ..carla_release import CARLA_REF_ENV, client_ref_for_backend  # noqa: PLC0415
     from .persistence import load_document  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -254,6 +256,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--osm", default=None, help="the Lanelet2 map to run on")
     parser.add_argument("overrides", nargs="*", help="more key=value overrides")
     args = parser.parse_args(argv)
+    # The client mini-carla speaks, unless one is chosen: it is selected
+    # before anything imports typesafe_carla (carla_release).
+    ref = client_ref_for_backend(args.backend)
+    if ref is not None:
+        os.environ.setdefault(CARLA_REF_ENV, ref)
     result = run_preview(
         load_document(args.document),
         Path(args.output),
@@ -263,7 +270,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         extra=args.overrides,
     )
     print(result.to_json())  # noqa: T201
-    return 0
+    # A scenario that fails is a result; a run that left none is an error.
+    return 0 if result.result is not None else 1
 
 
 if __name__ == "__main__":

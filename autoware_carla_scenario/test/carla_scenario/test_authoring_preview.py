@@ -7,9 +7,11 @@ on mini-carla, as CI's comparison of the two does.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Optional
 
 import pytest
 
@@ -17,7 +19,7 @@ from autoware_carla_scenario import registry
 from autoware_carla_scenario.authoring import preview
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml
 from autoware_carla_scenario.authoring.starter import new_document
-from autoware_carla_scenario.carla_release import MINI_CARLA_CLIENT_REF
+from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.examples.run import client_environment
 
 REPO = Path(__file__).resolve().parents[3]
@@ -87,6 +89,27 @@ def test_the_outputs_are_read_from_the_run_directory(tmp_path: Path) -> None:
 def test_a_run_that_wrote_nothing_has_no_result(tmp_path: Path) -> None:
     result = preview._outputs(tmp_path, 1)
     assert (result.recording, result.trajectory, result.result) == (None, None, None)
+
+
+@pytest.mark.parametrize(("result", "status"), [({"passed": False}, 0), (None, 1)])
+def test_the_command_selects_mini_carlas_client_and_fails_without_a_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    result: Optional[dict[str, Any]],
+    status: int,
+) -> None:
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    monkeypatch.delenv(CARLA_REF_ENV, raising=False)
+    seen: dict[str, Optional[str]] = {}
+
+    def fake_run(*args: object, **kwargs: object) -> preview.PreviewResult:
+        seen["ref"] = os.environ.get(CARLA_REF_ENV)
+        return preview.PreviewResult(str(tmp_path), None, None, result, 0, [])
+
+    monkeypatch.setattr(preview, "run_preview", fake_run)
+    assert preview.main([str(doc_path), "-o", str(tmp_path / "run")]) == status
+    assert seen["ref"] == MINI_CARLA_CLIENT_REF
 
 
 @pytest.mark.slow
