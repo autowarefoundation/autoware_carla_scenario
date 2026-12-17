@@ -16,7 +16,7 @@ import math
 import numbers
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 import typesafe_carla.carla as carla
 
@@ -26,20 +26,25 @@ from ..control_domain import ControlDomain, movement_of
 from ..entity.registry import find_pedestrian_entity
 from ..entity_role import EntityRole
 from ..pedestrian.ardy import ArdyBackend
-from ..pedestrian.motion_client import (
+from ..pedestrian.contract import (
     GeneratedFrame,
-    PedestrianMotionClient,
     TextSpan,
     to_carla,
     to_contract,
 )
 from ..pedestrian.poser import WalkerPoser, motion_frame
 from ..pedestrian.skeleton import directions_from_joints
+from ..platform_dependency import import_dependency
 from ..prepare.declare import need_prepare
 from ..prepare.pool import running_backend
 from ..kinematics.walker_motion import world_seconds
 from ..seed import SMART_PEDESTRIAN_STREAM, check_seed, derived_seed, resolve_seed
 from .base import BaseAction, TickTiming
+
+if TYPE_CHECKING:
+    # It speaks gRPC, which Pyodide lacks (grpcio is marked out there):
+    # imported when the action starts, so this module imports without it.
+    from ..pedestrian.motion_client import PedestrianMotionClient
 
 # A keyframes file's poses, the walk to the waypoints and the frame number
 # each falls on are actions._smart_pedestrian_frames', which has no grpc.
@@ -310,6 +315,9 @@ class SmartPedestrianControllerAction(BaseAction):
         here = actor.get_transform()
         self._ground_z = float(here.location.z)
         backend = running_backend(ArdyBackend)
+        import_dependency("grpc", "grpcio", "the smart pedestrian action")
+        from ..pedestrian.motion_client import PedestrianMotionClient
+
         # Kept at once: a call below that fails still has _end() close it
         # and hand the walker back.
         self._client = PedestrianMotionClient(

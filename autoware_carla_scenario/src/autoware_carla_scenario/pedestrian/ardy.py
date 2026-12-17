@@ -42,8 +42,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Mapping
 
-import grpc
-
+from ..platform_dependency import import_dependency
 from ..prepare.docker import (
     DockerBackend,
     DockerSettings,
@@ -51,7 +50,6 @@ from ..prepare.docker import (
     read_docker_settings,
     setting_key,
 )
-from .motion_client import PedestrianMotionClient
 
 __all__ = ["ACCELERATIONS", "DEFAULT_IMAGE", "ArdyBackend"]
 
@@ -151,6 +149,12 @@ class ArdyBackend(DockerBackend):
         return cls(docker, timeout_s=timeout_s)
 
     def ready(self, timeout_s: float) -> bool:
+        # The client speaks gRPC, which Pyodide lacks (grpcio is marked out
+        # there): imported here, so the smart pedestrian action imports
+        # without it.
+        grpc = import_dependency("grpc", "grpcio", "the ardy pedestrian backend")
+        from .motion_client import PedestrianMotionClient
+
         client = PedestrianMotionClient(self.address(), timeout_s=timeout_s)
         try:
             client.negotiate()
