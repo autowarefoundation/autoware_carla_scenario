@@ -139,13 +139,28 @@ def test_what_records_or_asks_nothing_is_accepted(
     run.check_batch_configs([cfg, _shipped([])], ["a", "b"])
 
 
-def _built(cfg: DictConfig, entity: Any = None) -> Any:
-    """Build *cfg* with an injected scenario whose own ego is *entity*."""
+def _refused() -> type[Exception]:
+    """What a refusal at build time is: a config error, as the checks'."""
+    from autoware_carla_scenario.examples import run
+
+    return run.RunConfigError
+
+
+def _built(
+    cfg: DictConfig,
+    entity: Any = None,
+    ego_type: Any = None,
+    scenario_class: type[_DummyScenario] = _DummyScenario,
+) -> Any:
+    """Build *cfg* with an injected scenario whose own ego is *entity*, and
+    its ``ego_type`` *ego_type* (the default ``EgoVehicle`` when ``None``)."""
     from autoware_carla_scenario.examples import run
 
     ego = _make_ego()
-    scenario = _DummyScenario(ego)
+    scenario = scenario_class(ego)
     scenario.ego_entity = entity
+    if ego_type is not None:
+        scenario.ego_type = ego_type
     return run.build_scenario(cfg, build_scenario_fn=lambda _cfg: (ego, scenario))
 
 
@@ -165,7 +180,7 @@ def test_an_autopilot_scenario_without_a_driver_entity_is_refused_when_built(
 ) -> None:
     cfg = _cfg(switches)
     with pytest.raises(
-        ValueError,
+        _refused(),
         match=rf"^{re.escape(keys)} the sensors .*: ego\.entity=autopilot sends none",
     ):
         _built(cfg)
@@ -173,7 +188,7 @@ def test_an_autopilot_scenario_without_a_driver_entity_is_refused_when_built(
     from autoware_carla_scenario.entity.externally_driven import ExternallyDrivenEgo
 
     with pytest.raises(
-        ValueError,
+        _refused(),
         match=r"ego\.entity=autopilot \(the scenario's ExternallyDrivenEgo\) sends none",
     ):
         _built(cfg, ExternallyDrivenEgo())
@@ -183,11 +198,11 @@ def test_an_autopilot_scenario_is_checked_against_its_own_driver_entity() -> Non
     """A scenario may bring its own driver entity: its config decides."""
     cfg = _cfg(_BOTH)
     _built(cfg, _driver_entity(lidars=[_LIDAR_TOP]))
-    with pytest.raises(ValueError, match=r"^rerun\.lidar records the sweeps"):
+    with pytest.raises(_refused(), match=r"^rerun\.lidar records the sweeps"):
         _built(cfg, _driver_entity())
-    with pytest.raises(ValueError, match=r"driver\.lidars needs"):
+    with pytest.raises(_refused(), match=r"driver\.lidars needs"):
         _built(cfg, _driver_entity(lidars=[_LIDAR_TOP], send_renderer_data=False))
-    with pytest.raises(ValueError, match=r"^rerun\.cameras records the frames"):
+    with pytest.raises(_refused(), match=r"^rerun\.cameras records the frames"):
         _built(cfg, _driver_entity(lidars=[_LIDAR_TOP], cameras=[]))
     # Asking for nothing: none is needed.
     _built(_cfg(["rerun.enabled=true"]))
@@ -207,6 +222,64 @@ def test_a_registered_autopilot_scenario_is_refused_when_built() -> None:
     """The issue's first case: the default ego of a registered scenario."""
     from autoware_carla_scenario.examples import run
 
-    with pytest.raises(ValueError, match=r"ego\.entity=autopilot sends none"):
+    with pytest.raises(_refused(), match=r"ego\.entity=autopilot sends none"):
         run.build_scenario(_cfg(["typecheck=off", *_LIDAR]))
     run.build_scenario(_cfg(["typecheck=off", "rerun.enabled=true"]))
+
+
+def test_an_autopilot_scenario_is_checked_against_its_ego_type() -> None:
+    """With no ``ego_entity``, ``create_ego()`` builds ``ego_type``: a
+    ``CarlaDriverEntity`` itself gets the default driver config, its one
+    camera and no LiDAR."""
+    from autoware_carla_scenario import CarlaDriverEntity
+    from autoware_carla_scenario.entity.externally_driven import ExternallyDrivenEgo
+
+    _built(_cfg(_CAMERAS), ego_type=CarlaDriverEntity)
+    with pytest.raises(_refused(), match=r"^rerun\.lidar records the sweeps"):
+        _built(_cfg(_BOTH), ego_type=CarlaDriverEntity)
+
+    class _Configured(CarlaDriverEntity):
+        """A subclass picks its own config: not known without building it."""
+
+    _built(_cfg(_BOTH), ego_type=_Configured)
+    with pytest.raises(
+        _refused(),
+        match=r"ego\.entity=autopilot \(the scenario's ExternallyDrivenEgo\) sends",
+    ):
+        _built(_cfg(_CAMERAS), ego_type=ExternallyDrivenEgo)
+
+
+class _OwnEgo(_DummyScenario):
+    """A scenario that spawns an ego of its own making."""
+
+    def create_ego(self) -> Any:
+        return super().create_ego()
+
+
+def test_a_scenario_overriding_create_ego_is_not_checked() -> None:
+    _built(_cfg(_BOTH), scenario_class=_OwnEgo)
+
+
+def test_a_batch_names_the_case_refused_when_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refusal at build time reads as the checks': ``<case>: ...``."""
+    from autoware_carla_scenario.examples import run
+
+    calls: list[str] = []
+    build_scenario = run.build_scenario
+
+    def build(cfg: DictConfig, **_: Any) -> Any:
+        calls.append("built")
+        ego = _make_ego()
+        scenario = _DummyScenario(ego)
+        return build_scenario(cfg, build_scenario_fn=lambda _cfg: (ego, scenario))
+
+    monkeypatch.setattr(run, "build_scenario", build)
+    fine = _cfg(["rerun.enabled=true"])
+    bad = _cfg(_LIDAR)
+    with pytest.raises(
+        run.RunConfigError, match=r"^Bad: rerun\.lidar records the sensors"
+    ):
+        run._build_batch_scenarios([fine, bad], ["Fine", "Bad"])
+    assert calls == ["built", "built"]

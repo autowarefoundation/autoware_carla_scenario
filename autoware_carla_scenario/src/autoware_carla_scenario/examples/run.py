@@ -3955,6 +3955,33 @@ def _may_select_slurm(scenario_names: list[str], overrides: list[str]) -> bool:
     return False
 
 
+def _build_batch_scenarios(
+    configs: list[DictConfig],
+    labels: list[str],
+    *,
+    build_scenario_fn: BuildScenarioFn | None = None,
+) -> list[BaseScenario]:
+    """Build (and statically check) every case of a batch, in order
+    (:func:`build_scenario`).
+
+    Raises:
+        RunConfigError: A case's build refuses its config, headed by the
+            case's label as :func:`check_batch_configs` heads its refusals
+            (#3580).
+    """
+    scenarios: list[BaseScenario] = []
+    for i, (name, cfg) in enumerate(zip(labels, configs), 1):
+        logger.info("Building scenario [%d/%d]: %s", i, len(labels), name)
+        try:
+            _ego, scenario = build_scenario(cfg, build_scenario_fn=build_scenario_fn)
+        except RunConfigError as exc:
+            if str(exc).startswith(f"{name}: "):
+                raise
+            raise RunConfigError(f"{name}: {exc}") from exc
+        scenarios.append(scenario)
+    return scenarios
+
+
 def run_batch(
     scenario_names: list[str],
     overrides: list[str],
@@ -4229,11 +4256,9 @@ def run_batch(
 
     # Build (and statically check) every scenario before anything reads the
     # config values or fetches the map, so a bad value is refused first.
-    scenarios: list[BaseScenario] = []
-    for i, (name, cfg) in enumerate(zip(labels, configs), 1):
-        logger.info("Building scenario [%d/%d]: %s", i, len(labels), name)
-        _ego, scenario = build_scenario(cfg, build_scenario_fn=build_scenario_fn)
-        scenarios.append(scenario)
+    scenarios = _build_batch_scenarios(
+        configs, labels, build_scenario_fn=build_scenario_fn
+    )
 
     first_cfg = configs[0]
     # Any case of the batch: a scenario's own YAML may be what sets it.
@@ -4661,11 +4686,11 @@ def _check_rerun_sensors(cfg: DictConfig) -> None:
     ``driver.send_renderer_data``, and no camera frame without
     ``driver.cameras``.
 
-    Each case's own switches, as :func:`_check_driver_settings` refuses each
-    case's ``t4.enabled``: in a batch one converter records the sensors every
-    case asking for them asks for (:func:`build_rerun_converter`), and a case
-    that asks for what it cannot record is refused even when another case
-    records them.
+    Each case is checked against its own switches, as
+    :func:`_check_driver_settings` checks each case's own ``t4.enabled``: in
+    a batch one converter records the sensors any case asks for
+    (:func:`build_rerun_converter`), and a case that asks for what it cannot
+    record is refused even when another case records them.
 
     An ``ego.entity=autopilot`` case is checked once its scenario is built
     (:func:`_check_rerun_ego`): its scenario may bring its own driver entity.
@@ -4693,30 +4718,59 @@ def _check_rerun_sensors(cfg: DictConfig) -> None:
 
 
 def _check_rerun_ego(cfg: DictConfig, scenario: BaseScenario) -> None:
-    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of *cfg* when the ego of
-    its built *scenario* cannot record them (:func:`_check_rerun_sensors`,
-    which leaves an ``ego.entity=autopilot`` case to this): no
-    :class:`~autoware_carla_scenario.CarlaDriverEntity` (the scenario's own,
-    or that of ``ego.entity``), or one whose config records nothing of them.
+    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of *cfg* when the ego its
+    built *scenario* would spawn cannot record them (:func:`_check_rerun_sensors`,
+    which leaves an ``ego.entity=autopilot`` case to this), as
+    :meth:`~autoware_carla_scenario.BaseScenario.create_ego` would give it:
+    the scenario's ``ego_entity`` (its own, or that of ``ego.entity``), else
+    an instance of its ``ego_type``.
+
+    - Not a :class:`~autoware_carla_scenario.CarlaDriverEntity`: refused.
+    - One, set or of ``ego_type`` ``CarlaDriverEntity`` itself (built with the
+      default :class:`~autoware_carla_scenario.driver.DriverClientConfig`):
+      refused when its config records nothing of them
+      (:func:`_rerun_driver_problem`).
+    - An ``ego_type`` that subclasses it, or a scenario overriding
+      ``create_ego``: accepted, as which config its ego gets is not known
+      without building it.
+
     Run when the scenario is built, before anything runs (#3580).
 
     Raises:
-        ValueError: naming the keys refused.
+        RunConfigError: naming the keys refused.
     """
     keys = _rerun_sensor_keys(cfg)
-    if not keys:
+    if not keys or type(scenario).create_ego is not BaseScenario.create_ego:
         return
     from autoware_carla_scenario import CarlaDriverEntity  # noqa: PLC0415
+    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     entity = getattr(scenario, "ego_entity", None)
-    if not isinstance(entity, CarlaDriverEntity):
-        ego = f"ego.entity={_ego_entity_setting(cfg)}"
-        if entity is not None:
-            ego += f" (the scenario's {type(entity).__name__})"
-        raise ValueError(_rerun_sensors_unrecorded(keys, ego))
-    problem = _rerun_driver_problem(keys, entity.config)
+    if entity is not None:
+        if not isinstance(entity, CarlaDriverEntity):
+            raise RunConfigError(
+                _rerun_sensors_unrecorded(
+                    keys,
+                    f"ego.entity={_ego_entity_setting(cfg)} "
+                    f"(the scenario's {type(entity).__name__})",
+                )
+            )
+        config = entity.config
+    else:
+        ego_type = getattr(scenario, "ego_type", None)
+        if not (isinstance(ego_type, type) and issubclass(ego_type, CarlaDriverEntity)):
+            ego = f"ego.entity={_ego_entity_setting(cfg)}"
+            # The default ego, EgoVehicle, goes unnamed.
+            if isinstance(ego_type, type) and ego_type is not EgoVehicle:
+                ego += f" (the scenario's {ego_type.__name__})"
+            raise RunConfigError(_rerun_sensors_unrecorded(keys, ego))
+        if ego_type is not CarlaDriverEntity:
+            return
+        # What CarlaDriverEntity() is built with, as create_ego() builds it.
+        config = DriverClientConfig()
+    problem = _rerun_driver_problem(keys, config)
     if problem is not None:
-        raise ValueError(problem)
+        raise RunConfigError(problem)
 
 
 def _entity_group(cfg: DictConfig, entity: str, group: str) -> Any:
