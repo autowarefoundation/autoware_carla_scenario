@@ -566,7 +566,8 @@ class TestJunctions:
     @pytest.mark.parametrize("value", ["yes", "no"])
     def test_an_arrow_or_none_asks_for_a_signal(self, value: str) -> None:
         # Only the W approach is signalised: neither answer about an arrow
-        # matches the unsignalised ways in from N, E and S (#3541).
+        # matches the unsignalised ways in from N, E and S (#3541).  The
+        # "yes" case is a regression guard: it passed before the fix too.
         lanelet_map = rm.crossroads(arrow="right")
         road = (lanelet_map, rm.routing_graph(lanelet_map))
 

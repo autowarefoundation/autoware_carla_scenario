@@ -322,8 +322,8 @@ class JunctionSegmentSpec:
             for the ego's turn (``left``, ``right``, or ``up`` going
             straight).  Both ``yes`` and ``no`` ask for a signalised
             junction (as ``traffic_light: yes``); only ``any`` matches an
-            unsignalised one, so with ``traffic_light: no`` it must be
-            ``any``.
+            unsignalised one, so with ``traffic_light: no``, ``yes`` and
+            ``no`` match nothing.
         crossing_from_left / crossing_from_right / crossing_from_opposite:
             Whether a lanelet entering the same junction from that approach
             conflicts with the ego's way through it.
