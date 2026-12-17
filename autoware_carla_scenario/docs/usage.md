@@ -157,6 +157,21 @@ same way, as its scenario list does.
   before it runs, and its coverage records what it drove with, so an ODD
   sweep drawing `traffic.vehicles.speed_factor` runs every case with its own
   draw (#3568). The same holds under `launcher=slurm` and `launcher=flyte`
+- All scenarios in a batch **share one CARLA server, its backends and one
+  ODD**, set up from the first case's config: the same `server` settings
+  (`server.backend`, `cooldown_seconds`, `cooldown_max_retries`,
+  `world_reset`, `reload_every`, `max_tick_rate_hz`, `fog_density_scale`,
+  `quality_level`, `ray_tracing`, `mini_carla_maps_dir`, `packs_dir`, ...,
+  and `server.host` and `server.port`, the server the batch dials; a SLURM or
+  Flyte task moves every case of it to its own port alike) (#3572), the same `backends` settings (#3575), and the same
+  `odd`, the ODD every case is measured against (#3573; names that define the
+  same ODD, such as `odd=default` and `odd=null`, are one). A batch whose
+  cases differ in any of them is refused before anything runs, naming the key
+  and the cases (`Error: batch scenarios must share one CARLA server, but
+  server.max_tick_rate_hz differs: None in A; 20 in B. ...`): set it on the
+  command line, or run the cases as separate batches. Each case's `odd_case`
+  and the ODD its sweep draws from (`sweep.odd_sample.odd`) are its own. The
+  same holds under `launcher=slurm` and `launcher=flyte`
 - A scenario the glob picked that does not fit the map -- its
   `scenario.required_map` names another `map.name` (the `adversity` cases,
   written for Town10HD_Opt), or a lanelet id it names (`ego.spawn_lanelet_id`,
@@ -3198,6 +3213,21 @@ setting each value.
 - Use `map=<name>` override to force all scenarios to use the same map, or set
   the differing key on the command line (e.g. `map.lanelet2_path=...`)
 - Or narrow the glob pattern to match scenarios for one map only
+
+### "batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")
+
+**Cause**: The batch's cases set a `server` key (`server.host` and
+`server.port` included), a `backends` key or `odd` differently -- a scenario's config,
+or a `ros2=` or `server=` group one case composes, sets it. The batch starts
+one server and its backends, and measures every case against one ODD, from
+its first case's config, so a later case's would be ignored (#3572, #3573,
+#3575). The message names the key that differs and the cases setting each
+value.
+
+**Solution**:
+- Set the key on the command line, for every case (e.g.
+  `server.max_tick_rate_hz=20`, `odd=my_package.odds:urban_odd`)
+- Or run the cases that need other settings as a batch of their own
 
 ### Ego vehicle falls through the ground
 
