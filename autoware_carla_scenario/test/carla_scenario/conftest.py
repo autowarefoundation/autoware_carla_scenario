@@ -121,6 +121,18 @@ def free_port() -> Iterator[int]:
 
 
 @pytest.fixture(autouse=True)
+def _server_version_forgotten() -> Iterator[None]:
+    """Forget the server version a test's version check recorded
+    (``carla_release.note_server_version``), so a mini-carla one does not
+    make the next test's followers steer by their vehicles' response."""
+    from autoware_carla_scenario import carla_release
+
+    carla_release.note_server_version(None)
+    yield
+    carla_release.note_server_version(None)
+
+
+@pytest.fixture(autouse=True)
 def _map_manager_left_as_found() -> Iterator[None]:
     """Put back the MapManager singleton a test found.
 

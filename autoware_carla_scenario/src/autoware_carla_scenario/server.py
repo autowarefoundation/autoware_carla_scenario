@@ -28,6 +28,7 @@ from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
 from .carla_release import (
     MINI_CARLA_CLIENT_REF,
+    MINI_CARLA_VERSION_TAG,
     backend_client_problem,
     client_server_mismatch,
     note_server_version,
@@ -1146,15 +1147,19 @@ class CarlaServerManager:
         backend_problem = backend_client_problem(self.backend)
         if backend_problem is not None:
             raise RuntimeError(backend_problem)
+        # Whether it is mini-carla, which steers by its vehicles' own wheels
+        # (carla_release.server_is_mini_carla): a check that cannot read the
+        # version forgets an earlier server's, unless this one is mini-carla.
+        note_server_version(None)
         try:
             client = carla.Client(self.host, self.port)
             client.set_timeout(10.0)
             versions = (client.get_client_version(), client.get_server_version())
         except Exception as exc:  # typesafe_carla raises RuntimeError and others
             logger.debug("CARLA version check skipped: %s", exc)
+            if self.backend == BACKEND_MINI_CARLA:
+                note_server_version(MINI_CARLA_VERSION_TAG)
             return
-        # Whether it is mini-carla, which steers by its vehicles' own wheels
-        # (carla_release.server_is_mini_carla).
         note_server_version(str(versions[1]))
         problem = client_server_mismatch(*versions)
         if problem is not None:

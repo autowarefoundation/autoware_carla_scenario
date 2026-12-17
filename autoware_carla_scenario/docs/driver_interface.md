@@ -231,10 +231,13 @@ whose vehicles do not steer as CARLA 1.0's MKZ the default map is measured on,
 the follower leaves both of the steering map's keys at their defaults
 (`max_steer_angle_deg` and `steer_exponent` null) for the vehicle's own
 response: linear in the steer, full lock the front wheel's `max_steer_angle`
-times its `steering_curve` at the current speed (70 degrees times 0.92 at
+times its `steering_curve` at the current speed (70 degrees times 0.93 at
 4 m/s, 0.86 at 10 m/s on mini-carla 0.15.1), read off the ego's physics
 control once (#3522). The 53 degree map would turn mini-carla's wheels 14-22%
-more than it asks. A map set in the config is steered by as set, and on CARLA
+more than it asks. A map set in the config is steered by as set -- except one
+set to the defaults themselves (`max_steer_angle_deg: 53` with
+`steer_exponent: 1`, under the 1.0 and ue58-dev clients), which cannot be told
+from leaving them null and so also gives way to the vehicle's; on CARLA
 the defaults are the server's, as above. mini-carla is told by the server
 version the server manager reads as it starts or reuses the server
 (`1.0.0-mini-carla`), not by the client, which is ue58-dev's for both.
