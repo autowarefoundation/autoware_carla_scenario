@@ -1161,7 +1161,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         observation: EgoObservation,
     ) -> None:
         """Add the tick to the run's T4Scenes, with what the policy is told of
-        the ego then."""
+        the ego then, and without the road users ``driver.actor_sensors``
+        have it not see then: ``renderer_data.actors`` leaves them out too
+        (#3534)."""
         from ..t4_scene.live import EgoExtras  # noqa: PLC0415
 
         assert self._t4 is not None  # noqa: S101 - checked by the caller
@@ -1170,6 +1172,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             steering = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - the scene goes on without it
             steering = None
+        unseen = (
+            frozenset()
+            if self._renderer is None
+            else self._renderer.unseen_actor_ids(
+                observation.pose, reach_m=self._t4.max_distance_m
+            )
+        )
         self._t4.record(
             world,
             elapsed,
@@ -1179,6 +1188,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 tire_steering_angle=steering,
                 velocity_rig=observation.linear_velocity[:2],
             ),
+            unseen=unseen,
         )
 
     def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> bytes:
