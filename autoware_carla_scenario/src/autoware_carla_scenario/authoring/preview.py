@@ -17,14 +17,19 @@ together, in this interpreter and on a document it is given:
 
 Nothing here is specific to the browser: ``python -m
 autoware_carla_scenario.authoring.preview DOC.yaml -o DIR`` runs the same
-preview natively, on mini-carla.
+preview natively, on mini-carla: it prints the :class:`PreviewResult` as the
+only line on stdout (the run's logs go to stderr) and exits non-zero when the
+run left no result.  Each preview replaces ``DIR/run``, so what it reports is
+its own run's, never a previous one's.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import shutil
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -181,6 +186,17 @@ def _run_scenario(argv: list[str]) -> int:
     return 0
 
 
+def _clear(path: Path) -> None:
+    """Remove *path* -- a previous run's outputs -- if it exists.
+
+    A symbolic link is unlinked, not followed: nothing outside *path* goes.
+    """
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
 def _outputs(run_dir: Path, exit_status: int) -> PreviewResult:
     from ..run_outputs import RECORDING_SUFFIX, TRAJECTORY_SUFFIX  # noqa: PLC0415
 
@@ -217,7 +233,9 @@ def run_preview(
     Args:
         document: The scenario.
         run_dir: The run's output directory; its ``conf/`` holds the Hydra
-            config written for the document.
+            config written for the document, its ``run/`` the run's outputs.
+            A previous run's ``run/`` is removed first, so the result reports
+            only what this run wrote.
         backend: ``server.backend``: ``in_process`` (Pyodide) or
             ``mini_carla``.
         xodr_path: The OpenDRIVE map to run on, instead of the map group's.
@@ -227,6 +245,7 @@ def run_preview(
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
     _register(document, run_dir / "conf")
+    _clear(run_dir / "run")
     status = _run_scenario(
         preview_overrides(
             document,
@@ -242,7 +261,11 @@ def run_preview(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m autoware_carla_scenario.authoring.preview``: one preview run,
-    its :class:`PreviewResult` printed as a JSON line."""
+    its :class:`PreviewResult` printed as a JSON line.
+
+    The JSON line is all the command prints on stdout: what the run prints or
+    logs there (Hydra's console log, the resolved config) goes to stderr.
+    """
     from ..carla_release import CARLA_REF_ENV, client_ref_for_backend  # noqa: PLC0415
     from .persistence import load_document  # noqa: PLC0415
 
@@ -263,14 +286,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ref = client_ref_for_backend(args.backend)
     if ref is not None and "typesafe_carla.carla" not in sys.modules:
         os.environ[CARLA_REF_ENV] = ref
-    result = run_preview(
-        load_document(args.document),
-        Path(args.output),
-        backend=args.backend,
-        xodr_path=args.xodr,
-        lanelet2_path=args.osm,
-        extra=args.overrides,
-    )
+    # Hydra's console handler writes to the sys.stdout it finds when the run
+    # configures logging: the redirected one, so stderr.
+    with contextlib.redirect_stdout(sys.stderr):
+        result = run_preview(
+            load_document(args.document),
+            Path(args.output),
+            backend=args.backend,
+            xodr_path=args.xodr,
+            lanelet2_path=args.osm,
+            extra=args.overrides,
+        )
     print(result.to_json())  # noqa: T201
     # A scenario that fails is a result; a run that left none is an error.
     return 0 if result.result is not None else 1

@@ -7,6 +7,7 @@ on mini-carla, as CI's comparison of the two does.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -112,6 +113,90 @@ def test_the_command_selects_mini_carlas_client_and_fails_without_a_result(
     monkeypatch.setattr(preview, "run_preview", fake_run)
     assert preview.main([str(doc_path), "-o", str(tmp_path / "run")]) == status
     assert seen["ref"] == MINI_CARLA_CLIENT_REF
+
+
+def _run_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[preview.PreviewResult, preview.PreviewResult]:
+    """Two previews into one directory: the first writes outputs, the second
+    (a run that failed before running, as on a RunConfigError) none."""
+    doc = new_document()
+    runs: list[bool] = [True, False]
+
+    def fake_run(argv: list[str]) -> int:
+        run_dir = Path(
+            next(a for a in argv if a.startswith("hydra.run.dir=")).split("=", 1)[1]
+        )
+        if not runs.pop(0):
+            return 1
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "S.rrd").write_bytes(b"RRD")
+        (run_dir / "S.trajectory.jsonl").write_text("{}\n")
+        (run_dir / "S_result.json").write_text(json.dumps({"passed": True}))
+        return 0
+
+    monkeypatch.setattr(preview, "_run_scenario", fake_run)
+    try:
+        first = preview.run_preview(doc, tmp_path / "out")
+        second = preview.run_preview(doc, tmp_path / "out")
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
+    return first, second
+
+
+def test_a_preview_reports_only_what_its_own_run_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = _run_twice(tmp_path, monkeypatch)
+    assert first.result == {"passed": True}
+    assert first.recording is not None
+    assert (second.result, second.recording, second.trajectory) == (None, None, None)
+    assert second.files == []
+    assert second.exit_status == 1
+
+
+def test_a_linked_run_directory_is_unlinked_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep_result.json").write_text("{}")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "run").symlink_to(elsewhere, target_is_directory=True)
+    _, second = _run_twice(tmp_path, monkeypatch)
+    assert second.result is None
+    assert (elsewhere / "keep_result.json").is_file()
+    assert not (elsewhere / "S_result.json").exists()
+
+
+def test_the_command_prints_only_the_json_line_on_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    log = logging.getLogger("test_authoring_preview.console")
+    log.propagate = False
+
+    def fake_run(*args: object, **kwargs: object) -> preview.PreviewResult:
+        # What Hydra does: a console handler on the sys.stdout of the moment.
+        handler = logging.StreamHandler(sys.stdout)
+        log.addHandler(handler)
+        try:
+            log.warning("Resolved config: ...")
+        finally:
+            log.removeHandler(handler)
+        print("chatter")  # noqa: T201
+        return preview.PreviewResult(str(tmp_path), None, None, {"passed": True}, 0, [])
+
+    monkeypatch.setattr(preview, "run_preview", fake_run)
+    assert preview.main([str(doc_path), "-o", str(tmp_path / "run")]) == 0
+    out, err = capsys.readouterr()
+    assert out.count("\n") == 1
+    assert json.loads(out)["result"] == {"passed": True}
+    assert "Resolved config" in err and "chatter" in err
 
 
 @pytest.mark.slow
