@@ -62,9 +62,14 @@ def load_in_process_simulator() -> InProcessSimulator:
     callable (a class, a factory) returning one; a callable that is already
     a simulator (it has ``serve_map``) is taken as it is.
 
+    typesafe_carla (1.0 and later) registers its own in every build, but
+    only its Pyodide build has one to make: natively its constructor
+    raises, which is reported as :class:`InProcessSimulatorError` too.
+
     Raises:
-        InProcessSimulatorError: None is registered, more than one is, or
-            what is registered is not an :class:`InProcessSimulator`.
+        InProcessSimulatorError: None is registered, more than one is, the
+            one registered cannot be made here, or what is registered is
+            not an :class:`InProcessSimulator`.
     """
     entries = _entry_points()
     if not entries:
@@ -88,7 +93,15 @@ def load_in_process_simulator() -> InProcessSimulator:
     if callable(loaded) and (
         isinstance(loaded, type) or not hasattr(loaded, "serve_map")
     ):
-        simulator = loaded()
+        try:
+            simulator = loaded()
+        except Exception as exc:
+            raise InProcessSimulatorError(
+                f"the in-process simulator {entry.name} = {entry.value} "
+                f"({ENTRY_POINT_GROUP!r}) cannot be made here: {exc}. It needs "
+                "typesafe_carla's Pyodide build; elsewhere, run "
+                "server.backend=mini_carla or carla."
+            ) from exc
     if not isinstance(simulator, InProcessSimulator):
         raise InProcessSimulatorError(
             f"the in-process simulator {entry.name} = {entry.value} "

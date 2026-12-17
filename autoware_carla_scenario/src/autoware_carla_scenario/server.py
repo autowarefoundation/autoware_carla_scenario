@@ -762,7 +762,8 @@ class CarlaServerManager:
         (:func:`~.carla_release.server_is_mini_carla`).
 
         Raises:
-            InProcessSimulatorError: None is registered, or more than one.
+            InProcessSimulatorError: None is registered, more than one is,
+                or the one registered cannot be made here (natively).
         """
         simulator = self._in_process
         if simulator is None:

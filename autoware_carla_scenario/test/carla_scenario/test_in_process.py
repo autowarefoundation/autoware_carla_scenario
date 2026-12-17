@@ -142,8 +142,24 @@ def test_what_is_no_simulator_is_refused(
 
 
 def test_the_real_lookup_reads_the_group() -> None:
-    # Nothing in this environment registers one.
-    assert in_process._entry_points() == []
+    # typesafe_carla registers its own in every build ...
+    assert [(e.name, e.value) for e in in_process._entry_points()] == [
+        ("mini_carla", "typesafe_carla.carla.in_process:InProcessSimulator")
+    ]
+    # ... which only its Pyodide build can make.
+    with pytest.raises(InProcessSimulatorError, match="Pyodide build"):
+        load_in_process_simulator()
+
+
+def test_a_simulator_that_cannot_be_made_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuses() -> FakeSimulator:
+        raise RuntimeError("no in-process server in this build")
+
+    _register(monkeypatch, _Entry("sim", refuses))
+    with pytest.raises(InProcessSimulatorError, match="no in-process server"):
+        load_in_process_simulator()
 
 
 # -- the server manager -------------------------------------------------------------

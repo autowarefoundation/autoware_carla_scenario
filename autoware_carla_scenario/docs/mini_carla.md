@@ -187,7 +187,9 @@ The run gives it the maps it would give a mini-carla it starts (see
 [Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
 interpreter's file system (Pyodide's virtual one), and calls `close()` when
 it ends (a batch keeps it for all its cases). None registered, or more than
-one, is an error naming the group. The client is the typesafe_carla build
+one, is an error naming the group. typesafe_carla registers its simulator
+(`mini_carla`) in every build, but only the Pyodide build can make one:
+natively, `in_process` is an error that says so. The client is the typesafe_carla build
 loaded in the interpreter, so the run does not switch it
 ([The client](#the-client)); otherwise it runs as on mini-carla, with what
 mini-carla does not do.
