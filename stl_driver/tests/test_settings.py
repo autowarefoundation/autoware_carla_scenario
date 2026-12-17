@@ -54,6 +54,9 @@ def test_a_base_is_changed_rather_than_the_defaults():
         # A number that does not convert is refused by name, not as OverflowError.
         ({"optimizer": {"seed": float("inf")}}, r"config.optimizer.seed must be a finite"),
         ({"optimizer": {"seed": float("nan")}}, r"config.optimizer.seed must be a finite"),
+        ({"optimizer": {"seed": 10**400}}, r"config.optimizer.seed must be from"),
+        ({"optimizer": {"seed": 2**64}}, r"config.optimizer.seed must be from"),
+        ({"optimizer": {"seed": -(2**63) - 1}}, r"config.optimizer.seed must be from"),
         ({"cruise_speed_mps": 10**400}, r"config.cruise_speed_mps must be a finite"),
         # And `OptimizerConfig` checks its ranges.
         (
@@ -109,8 +112,9 @@ def test_the_optimizer_takes_what_it_supports():
     assert isinstance(optimizer.seed, int)
     assert (optimizer.n_refine_steps, optimizer.n_reported_candidates) == (0, 0)
     assert optimizer.learning_rate == 0.0
-    # Any Python int is a whole number, however large.
-    assert config_from_mapping({"optimizer": {"seed": 10**400}}).optimizer.seed == 10**400
+    # The whole range torch's seeding takes, with no detour through float.
+    for seed in (2**64 - 1, -(2**63)):
+        assert config_from_mapping({"optimizer": {"seed": seed}}).optimizer.seed == seed
     assert config_from_mapping({"optimizer": {"device": "cuda:1"}}).optimizer.device == "cuda:1"
     # An integer budget is a number like any other, and null clears one.
     budgeted = config_from_mapping({"optimizer": {"time_budget_s": 1}})

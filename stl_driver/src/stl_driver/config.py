@@ -671,6 +671,10 @@ class OptimizerConfig:
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be positive, got {value}")
+        # `torch.quasirandom.SobolEngine` and `torch.manual_seed` both take a
+        # seed from -2**63 to 2**64 - 1 and overflow outside it.
+        if not -(2**63) <= self.seed < 2**64:
+            raise ValueError(f"seed must be from -2**63 to 2**64 - 1, got {self.seed}")
         budget = self.time_budget_s
         if budget is not None and (not math.isfinite(budget) or budget <= 0.0):
             raise ValueError(f"time_budget_s must be positive or None, got {budget}")
