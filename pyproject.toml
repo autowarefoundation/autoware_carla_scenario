@@ -115,6 +115,15 @@ exclude = [
 ]
 
 [[tool.mypy.overrides]]
+# The CARLA API is ty's to check (`scenario-check --library`, docs/typecheck.md),
+# against typesafe_carla's own annotations. typesafe_carla 1.0 ships them
+# (py.typed), so mypy would read them too and report every test double passed
+# where a carla.World or a carla.Actor is expected; skipped, its names are Any
+# to mypy, as they were before 1.0.
+module = ["typesafe_carla", "typesafe_carla.*"]
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
 # Generated protobuf modules carry no useful annotations of their own.
 module = ["autoware_carla_scenario.*._proto.*"]
 ignore_errors = true
