@@ -184,8 +184,9 @@ class InProcessSimulator(Protocol):
     def close(self) -> None: ...                                  # idempotent
 ```
 
-The run gives it the maps it would give a mini-carla it starts (see
-[Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
+The run gives it its maps (see [Maps](#maps); of
+`server.mini_carla_maps_dir`, only the one it loads, below) with
+`serve_map(name, xodr_path)`, the path being one on the
 interpreter's file system (Pyodide's virtual one), and calls `close()` when
 it ends (a batch keeps it for all its cases). None registered, or more than
 one, is an error naming the group. typesafe_carla registers its simulator
