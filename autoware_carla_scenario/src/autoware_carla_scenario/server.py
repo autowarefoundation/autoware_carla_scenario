@@ -78,13 +78,14 @@ def maps_dir_problem(backend: str, host: str, maps_dir: str) -> Optional[str]:
     """Why *maps_dir* (a ``mini_carla_maps_dir``) is not a directory of
     maps -- ``"must be a directory: <resolved path> does not exist"``, ``"...
     is not a directory"`` or ``"... cannot be read (<error>)"`` -- or ``None``
-    when it is one, or when no mini-carla is launched here to read it: a
-    *backend* other than mini-carla, or a *host* (bracketed or not) that is not this
-    machine (#3556).
+    when it is one, or when no simulator here reads it: a *backend* that
+    serves no maps (:data:`SERVED_MAP_BACKENDS`), or a mini-carla at a *host*
+    (bracketed or not) that is not this machine (#3556).  The in-process
+    simulator reads it in this interpreter, whatever the *host* (#3598).
 
     ``~`` is expanded, as the served maps directory expands it.
     """
-    if backend != BACKEND_MINI_CARLA:
+    if backend not in SERVED_MAP_BACKENDS:
         return None
     path = Path(maps_dir)
     try:
@@ -98,7 +99,7 @@ def maps_dir_problem(backend: str, host: str, maps_dir: str) -> Optional[str]:
         shown = path
     # Only a mini-carla launched here reads it: one at another host is used
     # as it is.  Asked last, as it may ask the resolver.
-    if not _is_local_host(_unbracketed_host(host)):
+    if backend == BACKEND_MINI_CARLA and not _is_local_host(_unbracketed_host(host)):
         return None
     return f"must be a directory: {shown} {reason}"
 
@@ -566,9 +567,12 @@ class CarlaServerManager:
                 registered in this interpreter
                 (:func:`~.in_process.load_in_process_simulator`), which
                 :meth:`start` loads and gives the maps :meth:`serve_map`
-                names, and :meth:`stop` closes; nothing is launched.
-            mini_carla_maps_dir: With ``backend="mini_carla"``, a directory
-                of ``<Name>.xodr`` maps the simulator offers too.
+                names (and a map of *mini_carla_maps_dir* once the run is to
+                load it, :meth:`serve_from_maps_dir`), and :meth:`stop`
+                closes; nothing is launched.
+            mini_carla_maps_dir: With ``backend="mini_carla"`` or
+                ``"in_process"``, a directory of ``<Name>.xodr`` maps the
+                simulator offers too.
             engine_settings: ``[SystemSettings]`` console variables a CARLA
                 this manager launches starts with, as ``{RAY_TRACING_CVAR:
                 "0"}`` turning ray tracing off (about 1.8 GB less GPU memory
@@ -580,8 +584,9 @@ class CarlaServerManager:
 
         Raises:
             ValueError: If *backend* is none of :data:`BACKENDS`, or is
-                ``"mini_carla"`` at a local *host* and *mini_carla_maps_dir*
-                names no existing directory (#3556).
+                ``"mini_carla"`` at a local *host*, or ``"in_process"``, and
+                *mini_carla_maps_dir* names no existing directory (#3556,
+                #3598).
         """
         check_backend(backend)
         if mini_carla_maps_dir is not None:
@@ -755,7 +760,9 @@ class CarlaServerManager:
 
     def _start_in_process(self) -> None:
         """:meth:`start` for ``backend="in_process"``: load the registered
-        simulator (once), and give it every map :meth:`serve_map` named.
+        simulator (once), and give it every map :meth:`serve_map` named
+        (a map of :attr:`mini_carla_maps_dir` among them once
+        :meth:`serve_from_maps_dir` has named it, #3598).
 
         No process, no port: the client reaches it on its usual connection
         path.  It is mini-carla, so the runs steer as on mini-carla
@@ -822,6 +829,32 @@ class CarlaServerManager:
         ):
             self._link_into_running(short, resolved)
 
+    def serve_from_maps_dir(self, name: str) -> None:
+        """With ``backend="in_process"``, serve the map *name* (its short
+        name) of :attr:`mini_carla_maps_dir`, as :meth:`serve_map` does,
+        unless :meth:`serve_map` has named it or the directory has no
+        ``<name>.xodr``; with any other backend, do nothing (#3598).
+
+        A mini-carla is given the whole directory at launch and reads a map
+        only when it is loaded.  The in-process simulator reads, builds and
+        loads each map it is served, so it is given one of the directory
+        only when the run is to load it (:class:`~.scenario_queue.ScenarioQueue`
+        asks for its map), and the directory's other entries, broken ones
+        included, are never read.
+
+        Raises:
+            FileNotFoundError: If the directory's ``<name>.xodr`` is not an
+                existing file (a dangling link, a directory).
+        """
+        if self.backend != BACKEND_IN_PROCESS:
+            return
+        short = name.split("/")[-1]
+        if short in self._maps:
+            return
+        entry = self._maps_dir_entries().get(short)
+        if entry is not None:
+            self.serve_map(short, str(entry))
+
     def _link_into_running(self, name: str, resolved: str) -> None:
         """Link *resolved* as ``<name>.xodr`` into the ``--maps-dir`` of the
         mini-carla this manager launched and is still running, which offers
@@ -854,6 +887,17 @@ class CarlaServerManager:
             return
         self._launched_maps[name] = resolved
 
+    def _maps_dir_entries(self) -> Dict[str, Path]:
+        """The ``<Name>.xodr`` entries of :attr:`mini_carla_maps_dir` (``~``
+        expanded), by name, in name order; none without one."""
+        extra = self.mini_carla_maps_dir
+        if extra is None:
+            return {}
+        return {
+            entry.stem: entry
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
+        }
+
     def _mini_carla_maps(self) -> str:
         """A directory holding the maps mini-carla is to offer, each
         ``<Name>.xodr`` a link to its file: those :meth:`serve_map` named,
@@ -866,11 +910,10 @@ class CarlaServerManager:
         if maps.exists():
             shutil.rmtree(str(maps))
         maps.mkdir(parents=True)
-        offered: Dict[str, str] = {}
-        extra = self.mini_carla_maps_dir
-        if extra is not None:
-            for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
-                offered[entry.stem] = str(entry.resolve())
+        offered = {
+            name: str(entry.resolve())
+            for name, entry in self._maps_dir_entries().items()
+        }
         # Resolved by serve_map.
         offered.update(self._maps)
         for name, target in offered.items():
@@ -1155,14 +1198,7 @@ class CarlaServerManager:
         """The short names of the maps :attr:`mini_carla_maps_dir` offers
         (as :meth:`_mini_carla_maps` links them), less those :meth:`serve_map`
         named."""
-        extra = self.mini_carla_maps_dir
-        if extra is None:
-            return []
-        return [
-            entry.stem
-            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
-            if entry.stem not in self._maps
-        ]
+        return [name for name in self._maps_dir_entries() if name not in self._maps]
 
     def _check_served_maps(self) -> None:
         """Raise when a reused mini-carla does not offer a map

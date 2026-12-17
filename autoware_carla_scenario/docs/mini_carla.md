@@ -128,7 +128,8 @@ the server's backend (a `server_backend` naming another one is refused with a
 server:` -- is given the map at once, since mini-carla reads its maps
 directory each time it lists or loads a map; `serve_map` links it there.
 
-`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. It is
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name (a map
+the run serves wins over one of the directory of the same name). It is
 checked on the machine that runs mini-carla: one that is not an existing
 directory there is refused before mini-carla starts, with a `ValueError`
 naming the key and the resolved path -- up front for a run or a local batch,
@@ -183,8 +184,9 @@ class InProcessSimulator(Protocol):
     def close(self) -> None: ...                                  # idempotent
 ```
 
-The run gives it the maps it would give a mini-carla it starts (see
-[Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
+The run gives it its maps (see [Maps](#maps); of
+`server.mini_carla_maps_dir`, only the one it loads, below) with
+`serve_map(name, xodr_path)`, the path being one on the
 interpreter's file system (Pyodide's virtual one), and calls `close()` when
 it ends (a batch keeps it for all its cases). None registered, or more than
 one, is an error naming the group. typesafe_carla registers its simulator
@@ -193,6 +195,15 @@ natively, `in_process` is an error that says so. The client is the typesafe_carl
 loaded in the interpreter, so the run does not switch it
 ([The client](#the-client)); otherwise it runs as on mini-carla, with what
 mini-carla does not do.
+
+`server.mini_carla_maps_dir` works as for a local mini-carla, whatever
+`server.host`: one that is not an existing directory is refused, and a
+`map.name` of it is loaded from it. Only that map is served, though, when
+the run is to load it: the in-process simulator reads, builds and loads
+every map it is given, where mini-carla reads one only when it is loaded, so
+the directory's other maps are never read (a broken one among them does not
+matter) and `get_available_maps()` does not list them. A client of its own
+loads one of them with `CarlaServerManager.serve_from_maps_dir(name)` first.
 
 ## Difftests
 

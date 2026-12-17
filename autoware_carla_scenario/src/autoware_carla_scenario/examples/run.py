@@ -1871,7 +1871,8 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
 def _check_mini_carla_maps_dir(cfg: DictConfig) -> None:
     """Refuse *cfg*'s ``server.mini_carla_maps_dir`` when it is not an
     existing directory here, for a mini-carla a run on this machine launches
-    (``server.backend: mini_carla`` at a local ``server.host``).  It was
+    (``server.backend: mini_carla`` at a local ``server.host``) or the
+    in-process simulator (``server.backend: in_process``, #3598).  It was
     accepted, and mini-carla started without its maps: a ``map.name`` from
     it then failed at ``load_world`` with an unexplained "not found"
     (#3556).  Only a run on this machine checks it, as
