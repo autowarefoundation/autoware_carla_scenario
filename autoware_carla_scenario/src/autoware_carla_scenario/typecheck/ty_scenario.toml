@@ -1,5 +1,9 @@
 # ty's rules for a scenario, an ODD and the program that builds a scenario
 # (typecheck/check.py, docs/typecheck.md): ty's defaults, and a name bound on
 # some paths only reported as a warning, as Python raises NameError there.
+# A typesafe_carla compatibility shortcut (an `@deprecated` member, such as an
+# Actor calling a Vehicle's method) is an error: the scenario must narrow to
+# the actor kind (`as_vehicle()`, ...) instead.
 [rules]
 possibly-unresolved-reference = "warn"
+deprecated = "error"
