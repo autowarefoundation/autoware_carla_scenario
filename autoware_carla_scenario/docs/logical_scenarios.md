@@ -286,6 +286,10 @@ route:
   goal: an Autoware ego does (pulling over towards the kerb when the stop is
   off the centreline, as its goal planner does); a driver policy that drives
   through its goal does not stop there.
+* A driver shown the road ahead rather than a goal (`carla_driver`) is
+  shown it ending at the stop while it is routed there, and the road on past
+  it once it is sent on: the STL driver stops at a route's end
+  (`stop_at_route_end`, `stl_driver/docs/RULES.md`).
 * Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
   like every other route pose, and the scenario runs on any map. Ask for a
   lane segment long enough to hold it, with the kerb on the side `offset`

@@ -1207,3 +1207,23 @@ class TestMapAnchors:
         ]
         x, y, _heading = frame.reference(crossing)
         assert _point_at(points, pose.s) == pytest.approx((x, y), abs=1e-6)
+
+
+def test_the_ego_s_stops_are_known_until_the_route_is_cleared() -> None:
+    """``route.ego_stops`` (#3528): a goal at one of them is a place to stop,
+    which a driver shown the road ahead is shown it ending at."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.route.active import (
+        clear_scenario_route,
+        is_ego_stop,
+        set_ego_stops,
+    )
+
+    set_ego_stops([Lanelet2Pose(lanelet_id=7, s=12.0)])
+    try:
+        assert is_ego_stop(Lanelet2Pose(lanelet_id=7, s=12.2))
+        assert not is_ego_stop(Lanelet2Pose(lanelet_id=7, s=20.0))
+        assert not is_ego_stop(Lanelet2Pose(lanelet_id=8, s=12.0))
+    finally:
+        clear_scenario_route()
+    assert not is_ego_stop(Lanelet2Pose(lanelet_id=7, s=12.0))

@@ -16,6 +16,7 @@ in, which is the point of writing the specification down in the first place.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -768,6 +769,7 @@ class EgoPolicy(BaseDriver):
             lead_speed_mps=tensor(forecast.lead_speed_mps),
             actor_excused=tensor(excused),
             stop_station_m=scalar(light.stop_station_m),
+            route_end_station_m=scalar(route_end_station_m(table, station0, config)),
             light_gate=scalar(
                 config.limits.gate_magnitude_m if light.active else -config.limits.gate_magnitude_m
             ),
@@ -892,3 +894,18 @@ def warmed_up_policy(**kwargs: Any) -> EgoPolicy:
     policy = EgoPolicy(**kwargs)
     policy.warm_up()
     return policy
+
+
+def route_end_station_m(table: RouteTable, station0_m: float, config: STLDriverConfig) -> float:
+    """Station of the end of the route, where it ends; ``inf`` where it goes on.
+
+    The runtime publishes a fixed length of road ahead wherever the road goes
+    on, so a route published shorter than `Limits.route_ends_within_m` ends
+    there: a stop the vehicle was sent to, or the end of the road
+    (`stop_at_route_end`). A route's end is where the vehicle is to be, so the
+    rig (the rear axle) is stopped at it, not short of it.
+    """
+    within = config.limits.route_ends_within_m
+    if within > 0.0 and table.published_length_m - station0_m < within:
+        return float(table.published_length_m)
+    return math.inf

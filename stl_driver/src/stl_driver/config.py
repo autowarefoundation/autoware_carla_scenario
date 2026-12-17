@@ -124,6 +124,13 @@ class Limits:
     #: gives way only to the room a moving vehicle can no longer stop short
     #: of -- see `perception.read_traffic_light`.
     stop_line_margin_m: float = 4.0
+    #: A published route shorter than this ends where it ends, and the vehicle
+    #: stops there (`stop_at_route_end`). The runtime publishes a fixed length
+    #: of road ahead (`route_horizon_m`, 80 m) wherever the road goes on, so a
+    #: shorter one is a route that stops: a stop on the way it was sent to (a
+    #: bus stop), or the end of the road.  0 turns stopping at a route's end
+    #: off: the rule then never applies.
+    route_ends_within_m: float = 60.0
 
     # -- safety ------------------------------------------------------------
     #: Clearance kept from every predicted actor footprint.
@@ -451,6 +458,11 @@ class Limits:
             raise ValueError(
                 "gate_magnitude_m must exceed stop_line_margin_m, or ordinary "
                 "stop-line overshoots would be clipped"
+            )
+        if not math.isfinite(self.route_ends_within_m) or self.route_ends_within_m < 0.0:
+            raise ValueError(
+                "route_ends_within_m must be finite and not negative, "
+                f"got {self.route_ends_within_m}"
             )
         if not 0.0 < self.plan_bound_inset <= 1.0:
             raise ValueError("plan_bound_inset must be a fraction of the comfort bounds")

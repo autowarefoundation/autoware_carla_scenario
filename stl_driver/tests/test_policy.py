@@ -764,3 +764,26 @@ def test_a_failed_warm_up_is_logged_not_swallowed(caplog):
         driver.warm_up()
     assert "warm-up failed" in caplog.text
     assert "warm-up broke (simulated)" in caplog.text
+
+
+def test_a_route_published_short_ends_where_it_ends():
+    """`route_end_station_m`: a route published shorter than
+    `Limits.route_ends_within_m` ends at its end; a full-length one goes on;
+    0 turns it off."""
+    import dataclasses
+    import math
+
+    from stl_driver.config import STLDriverConfig
+    from stl_driver.frenet import build_route_table
+    from stl_driver.policy import route_end_station_m
+    from tests.conftest import straight_route
+
+    config = STLDriverConfig()
+    short = build_route_table(straight_route(length_m=30.0), ds=1.0, length_m=120.0)
+    full = build_route_table(straight_route(length_m=80.0), ds=1.0, length_m=120.0)
+    assert route_end_station_m(short, 0.0, config) == pytest.approx(short.published_length_m)
+    assert math.isinf(route_end_station_m(full, 0.0, config))
+    off = dataclasses.replace(
+        config, limits=dataclasses.replace(config.limits, route_ends_within_m=0.0)
+    )
+    assert math.isinf(route_end_station_m(short, 0.0, off))
