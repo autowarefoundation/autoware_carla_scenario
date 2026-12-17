@@ -121,6 +121,13 @@ it unchanged:
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
+From Python, `ScenarioQueue(server=CarlaServerManager(backend="mini_carla"),
+xodr_path=..., map_name=...)` serves the map the same way: the queue goes by
+the server's backend (a `server_backend` naming another one is refused with a
+`ValueError`). A manager already started -- `with CarlaServerManager(...) as
+server:` -- is given the map at once, since mini-carla reads its maps
+directory each time it lists or loads a map; `serve_map` links it there.
+
 `server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. See
 mini-carla's own
 [Maps](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#maps)
