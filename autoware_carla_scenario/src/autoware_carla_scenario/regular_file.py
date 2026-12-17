@@ -1,0 +1,69 @@
+"""Reading a file found in an output tree only when it is a regular file.
+
+A reader that globs a directory of runs (``*_gate.json``, a SLURM batch's
+``slurm/submissions/*.json``) and opens what it finds with
+``Path.read_text()`` hangs on a FIFO there: ``open()`` of a FIFO with no
+writer blocks until one comes, which may be never (#3591, #3593, #3603).
+:func:`read_regular_text` looks at the path before it opens it, opens it
+without waiting for a writer, and looks at what it opened again, so neither
+a FIFO there nor one put there in between is read; a device or a socket is
+not read either.
+
+Free of imports of the package, so that any module can use it.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import stat
+from pathlib import Path
+
+__all__ = ["NOT_A_REGULAR_FILE", "read_regular_text"]
+
+#: What the ``OSError`` :func:`read_regular_text` raises for a path that is
+#: neither a regular file nor a directory says.
+NOT_A_REGULAR_FILE = "not a regular file"
+
+
+def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
+    """The text (UTF-8) of the file at *path*, read only when it is a regular
+    file, as ``path.read_text(encoding="utf-8")`` reads it otherwise.
+
+    A symbolic link to a regular file is followed, as ``read_text()``
+    follows it, unless *follow_symlinks* is false: then a link at *path*
+    (its last component) is not a regular file, and is never opened.
+
+    Raises:
+        FileNotFoundError: Nothing is at *path* (or a link there dangles).
+        IsADirectoryError: *path* is a directory, as ``read_text()`` raises.
+        OSError: *path* is anything else that is no regular file -- a FIFO, a
+            socket, a device, or a link when *follow_symlinks* is false
+            (:data:`NOT_A_REGULAR_FILE`) -- or cannot be read.
+        ValueError: The text is not UTF-8 (``UnicodeDecodeError``), or *path*
+            holds a NUL.
+    """
+    mode = os.stat(path, follow_symlinks=follow_symlinks).st_mode
+    if stat.S_ISDIR(mode):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+    if not stat.S_ISREG(mode):
+        raise OSError(NOT_A_REGULAR_FILE)
+    # Opened without waiting for a writer (nor following a link, unless
+    # asked), should the file have been replaced since stat(); the check is
+    # of the file opened.
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | (0 if follow_symlinks else getattr(os, "O_NOFOLLOW", 0))
+    )
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(NOT_A_REGULAR_FILE)
+        # O_NONBLOCK changes nothing for a regular file; cleared anyway.
+        os.set_blocking(fd, True)
+        with open(fd, encoding="utf-8", closefd=False) as file:
+            return file.read()
+    finally:
+        os.close(fd)
