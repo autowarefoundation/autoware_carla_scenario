@@ -33,6 +33,7 @@ from .server import (
     check_backend,
 )
 from .traffic.base import TrafficBackend
+from .traffic.config import TrafficParameters
 from .world_reset import RESET_RELOAD, check_world_reset
 
 from tqdm import tqdm
@@ -183,6 +184,13 @@ class ScenarioQueue:
     _timeouts: dict[int, float]
     #: id(scenario) -> the ODD case it runs, to record.
     _cases: dict[int, OddCase]
+    #: id(scenario) -> the parameters its road users are driven with, in
+    #: place of the traffic backend's own (#3568).
+    _traffic: dict[int, TrafficParameters]
+    #: The traffic backend's own parameters, kept before a scenario's
+    #: replaced them: what a scenario queued without its own runs with.
+    #: ``None`` until one did.
+    _backend_traffic: Optional[TrafficParameters]
     #: id(scenario) -> the stem its files are named by, in place of the next
     #: free one.
     _stems: dict[int, str]
@@ -306,7 +314,9 @@ class ScenarioQueue:
             traffic_backend: What drives the vehicles the scenarios did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*.
                 One backend serves every scenario in the queue, the same way
-                one CARLA server does.  Its
+                one CARLA server does: its name and options are the queue's,
+                while the parameters its road users are driven with can be
+                each scenario's own (:meth:`add`'s *traffic*).  Its
                 :meth:`~.traffic.TrafficBackend.check_output_dir` refuses
                 *output_dir* here, before CARLA starts.
             odd: The ODD every run is measured against: an
@@ -512,6 +522,8 @@ class ScenarioQueue:
         self._scenarios = []
         self._timeouts = {}
         self._cases = {}
+        self._traffic = {}
+        self._backend_traffic = None
         self._stems = {}
         self._results = []
         self._scenario_results = {}
@@ -531,6 +543,7 @@ class ScenarioQueue:
         timeout_seconds: Optional[float] = None,
         case: Optional[OddCase] = None,
         file_stem: Optional[str] = None,
+        traffic: Optional[TrafficParameters] = None,
     ) -> None:
         """Append a scenario to the queue.
 
@@ -546,6 +559,13 @@ class ScenarioQueue:
             file_stem: The stem its output files are named by; ``None``
                 names them by its class, numbered past the runs already in the
                 output directory (:meth:`ScenarioRunner.run_scenario`).
+            traffic: The parameters its vehicles, pedestrians and bicycles
+                are driven with (a batch case's ``traffic.vehicles``,
+                ``.pedestrians`` and ``.bicycles``), handed to the queue's
+                traffic backend before it runs, and recorded as the run's
+                (``odd.traffic_probes``); ``None``: the backend's own, as it
+                was built.  The backend itself, and its options, are the
+                queue's: a scenario cannot change them (#3568).
 
         Raises:
             ValueError: *timeout_seconds* is not positive and finite, or
@@ -578,6 +598,8 @@ class ScenarioQueue:
             self._timeouts[id(scenario)] = timeout_seconds
         if case is not None:
             self._cases[id(scenario)] = case
+        if traffic is not None:
+            self._traffic[id(scenario)] = traffic
         if file_stem is not None:
             self._stems[id(scenario)] = file_stem
 
@@ -587,11 +609,13 @@ class ScenarioQueue:
 
     def _forget(self, key: int) -> None:
         """Forget what :meth:`add` kept for the scenario of ``id()`` *key*:
-        its timeout, its case and its file stem."""
+        its timeout, its case, its traffic parameters and its file stem."""
         if key in self._timeouts:
             del self._timeouts[key]
         if key in self._cases:
             del self._cases[key]
+        if key in self._traffic:
+            del self._traffic[key]
         if key in self._stems:
             del self._stems[key]
 
@@ -680,6 +704,7 @@ class ScenarioQueue:
                 key = id(scenario)
                 timeout_seconds = self._timeouts.get(key)
                 case = self._cases.get(key)
+                traffic = self._traffic.get(key)
                 file_stem = self._stems.get(key)
                 if release:
                     # Keyed by id(): a released scenario's id may be the next
@@ -793,6 +818,9 @@ class ScenarioQueue:
                             _wait_with_progress(
                                 self._cooldown_seconds, desc="CARLA cooldown"
                             )
+                        # The scenario's own traffic parameters, which the
+                        # backend reads when the run prepares it (#3568).
+                        self._apply_traffic(traffic)
                         # Set before the run, not after it: a run that raises
                         # (here, or out of run_all() on Ctrl-C) leaves what it
                         # spawned and set in the world too.
@@ -888,6 +916,29 @@ class ScenarioQueue:
 
         self._results = results
         return results
+
+    def _apply_traffic(self, traffic: Optional[TrafficParameters]) -> None:
+        """Hand the runner's traffic backend the parameters the next run's road
+        users are driven with: *traffic*, a scenario's own, or, for one queued
+        without (``None``), the backend's own as it was before a scenario's
+        replaced them.  A queue none of whose scenarios brings its own leaves
+        the backend as it was built.
+
+        Raises:
+            TrafficParameterError: If *traffic* sets a field the backend does
+                not support.
+        """
+        if traffic is None:
+            if self._backend_traffic is None:
+                return
+            traffic = self._backend_traffic
+        runner = self._runner
+        if runner is None:
+            return
+        backend = runner.traffic_backend
+        if self._backend_traffic is None:
+            self._backend_traffic = TrafficParameters.of(backend)
+        traffic.apply_to(backend)
 
     def errored_indices(self) -> List[int]:
         """Return where, in the last :meth:`run_all`'s results, the scenarios

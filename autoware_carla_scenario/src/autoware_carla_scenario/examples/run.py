@@ -188,7 +188,10 @@ from autoware_carla_scenario.typecheck.mode import (
     typecheck_mode,
 )
 from autoware_carla_scenario.traffic.base import check_background_speed
-from autoware_carla_scenario.traffic.config import traffic_backend_name
+from autoware_carla_scenario.traffic.config import (
+    TrafficParameters,
+    traffic_backend_name,
+)
 from autoware_carla_scenario.traffic.registry import takes_null_options, tm_port_option
 from autoware_carla_scenario.traffic import (
     TrafficBackend,
@@ -1500,12 +1503,7 @@ def build_traffic_backend(cfg: DictConfig) -> TrafficBackend:
     # Third-party backends first, so a name from another package resolves.
     load_traffic_backend_plugins()
 
-    traffic_cfg = cfg.get("traffic")
-    config = (
-        TrafficConfig.from_mapping(_to_dict(traffic_cfg))
-        if traffic_cfg is not None
-        else TrafficConfig(options=_legacy_traffic_manager_options(cfg))
-    )
+    config = _traffic_config(cfg)
 
     # The groups declare their keys, null included, so that plain
     # `traffic.options.x=y` overrides work under Hydra's struct mode.  A
@@ -1526,6 +1524,23 @@ def build_traffic_backend(cfg: DictConfig) -> TrafficBackend:
         "Traffic backend: %s (registered: %s)", config.backend, available_backends()
     )
     return backend
+
+
+def _traffic_config(cfg: DictConfig) -> TrafficConfig:
+    """``cfg.traffic`` as :func:`build_traffic_backend` reads it: a config with
+    no ``traffic`` group selects the TrafficManager, on ``traffic_manager.port``.
+    """
+    traffic_cfg = cfg.get("traffic")
+    if traffic_cfg is None:
+        return TrafficConfig(options=_legacy_traffic_manager_options(cfg))
+    return TrafficConfig.from_mapping(_to_dict(traffic_cfg))
+
+
+def traffic_parameters(cfg: DictConfig) -> TrafficParameters:
+    """The parameters *cfg*'s road users are driven with: its
+    ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``, which a batch's
+    queue hands its one backend before the case runs (#3568)."""
+    return _traffic_config(cfg).parameters
 
 
 def _traffic_manager_port_text(cfg: DictConfig) -> str:
@@ -2927,6 +2942,12 @@ def _batch_queue(
 ) -> ScenarioQueue:
     """The queue a batch runs its cases in, on one CARLA, from its first config.
 
+    Its traffic backend is built from the first config too, but each case
+    runs with its own ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``
+    (``queue.add(..., traffic=traffic_parameters(cfg))``); what a backend is
+    built with -- ``traffic.backend``, ``traffic.options``,
+    ``traffic_manager.port`` -- the cases share (:func:`check_batch_traffic`).
+
     *map_paths* is what :func:`resolve_map_paths` gave for the batch's map;
     *extra_server_args* are added to the server's own (a SLURM task's ports);
     *rerun* converts each case's trajectory log as the case ends
@@ -3243,6 +3264,74 @@ def check_batch_map(configs: list[DictConfig], labels: list[str] | None = None) 
             )
 
 
+def _batch_traffic_settings(cfg: DictConfig) -> dict[str, Any]:
+    """What a batch's one traffic backend is built with, of *cfg*, by key:
+    ``traffic.backend``, ``traffic_manager.port`` and each
+    ``traffic.options.<key>``.  A null option is an unset one, and the
+    backend's TrafficManager port the port it uses (null: the default)."""
+    config = _traffic_config(cfg)
+    legacy = _legacy_traffic_manager_options(cfg).get("port")
+    settings: dict[str, Any] = {
+        "traffic.backend": config.backend,
+        "traffic_manager.port": DEFAULT_TM_PORT if legacy is None else legacy,
+    }
+    port_option = tm_port_option(config.backend)
+    for key, value in config.options.items():
+        if key == port_option and value is None:
+            value = DEFAULT_TM_PORT
+        if cfg.get("traffic") is not None and value is not None:
+            settings[f"traffic.options.{key}"] = value
+    return settings
+
+
+def check_batch_traffic(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would need different traffic backends.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- builds its
+    traffic backend from its first case (:func:`_batch_queue`), and hands each
+    case only its own ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``
+    (:func:`traffic_parameters`, #3568).  What the backend is built with --
+    ``traffic.backend``, ``traffic_manager.port`` and ``traffic.options``,
+    the TrafficManager's port among them -- is its connection, or its
+    process's: a case setting another would silently run on the first
+    case's.  The settings are compared as configured: nothing is built.
+
+    Args:
+        configs: The cases' configs, each one's traffic settings already
+            checked (:func:`build_traffic_backend`).
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    names = labels if labels is not None else []
+    per_case = [_batch_traffic_settings(cfg) for cfg in configs]
+    keys: list[str] = []
+    for settings in per_case:
+        keys.extend(key for key in settings if key not in keys)
+    for key in keys:
+        cases: dict[str, tuple[Any, list[str]]] = {}
+        for i, settings in enumerate(per_case):
+            label = names[i] if i < len(names) else f"case {i + 1}"
+            value = settings.get(key)
+            text = json.dumps(value, sort_keys=True, default=str)
+            cases.setdefault(text, (value, []))[1].append(label)
+        if len(cases) > 1:
+            found = "; ".join(
+                f"{value!r} in {', '.join(labels_)}"
+                for value, labels_ in cases.values()
+            )
+            raise RunConfigError(
+                f"batch scenarios must share one traffic backend, but {key} "
+                f"differs: {found}.  Only traffic.vehicles, traffic.pedestrians "
+                "and traffic.bicycles can differ from case to case; set it on "
+                "the command line rather than in a scenario's config"
+            )
+
+
 def check_scenario_maps(
     configs: list[DictConfig],
     labels: list[str] | None = None,
@@ -3366,6 +3455,11 @@ def check_batch_configs(
     its document names (:func:`check_scenario_maps`), and each case's
     ``map.projector_type`` (:func:`_check_projector_type`).
 
+    That they share one traffic backend (:func:`check_batch_traffic`): its
+    ``traffic.backend``, ``traffic.options`` and ``traffic_manager.port``,
+    once each case's own were accepted; each case's ``traffic.vehicles``,
+    ``.pedestrians`` and ``.bicycles`` are its own (#3568).
+
     The ``rerun``, ``t4``, ``driver`` and ``t4scene`` settings, as the batch
     reads them (:func:`_check_batch_writer_settings`); each case's timeout,
     ``typecheck`` mode (:func:`~autoware_carla_scenario.typecheck.mode.typecheck_mode`),
@@ -3485,6 +3579,8 @@ def check_batch_configs(
             # batch is checked, and the one refused need not be the first.
             prefix = f"{names[i]}: " if i < len(names) else ""
             raise RunConfigError(f"{prefix}{exc}") from exc
+    # That they share one traffic backend, once each case's settings passed.
+    check_batch_traffic(configs, labels)
     try:
         # That the cases name one file: a process loads one (#2612).
         canvas_config(*configs)
@@ -4005,6 +4101,8 @@ def run_batch(
             timeout_seconds=run_timeout_seconds(cfg),
             case=_odd_case(cfg),
             file_stem=stem,
+            # Its own, on the backend the first case's config built (#3568).
+            traffic=traffic_parameters(cfg),
         )
     # From here the queue alone holds the scenarios, and lets each go once it
     # has run: a batch reports results, and a finished scenario kept to the

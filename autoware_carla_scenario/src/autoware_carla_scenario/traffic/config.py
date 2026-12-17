@@ -30,15 +30,19 @@ the config layer can import it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from ..constants import DEFAULT_TM_PORT
 from ..number_settings import check_port as check_port  # re-exported (#2398)
 from .parameters import BicycleParameters, PedestrianParameters, VehicleParameters
 
+if TYPE_CHECKING:
+    from .base import TrafficBackend
+
 __all__ = [
     "TrafficConfig",
     "TrafficManagerBackendConfig",
+    "TrafficParameters",
     "check_port",
     "traffic_backend_name",
 ]
@@ -90,6 +94,50 @@ class TrafficManagerBackendConfig:
         from ..utils.config import checked_options, null_as_default  # noqa: PLC0415
 
         return cls(**null_as_default(cls, checked_options(cls, mapping)))
+
+
+@dataclass(frozen=True)
+class TrafficParameters:
+    """How a run's road users behave: the part of a ``traffic`` config that
+    can differ from run to run on one backend.
+
+    A backend is built once from its name and ``traffic.options``, and serves
+    every run of a :class:`~autoware_carla_scenario.ScenarioQueue`; its
+    road users' parameters are read again at each run's ``prepare``
+    (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.set_vehicle_parameters`).
+    So a batch's cases share the backend and its options, and each runs with
+    its own parameters (``ScenarioQueue.add(..., traffic=...)``, #3568).
+
+    Attributes:
+        vehicles: ``traffic.vehicles``.
+        pedestrians: ``traffic.pedestrians``.
+        bicycles: ``traffic.bicycles``.
+    """
+
+    vehicles: VehicleParameters = field(default_factory=VehicleParameters)
+    pedestrians: PedestrianParameters = field(default_factory=PedestrianParameters)
+    bicycles: BicycleParameters = field(default_factory=BicycleParameters)
+
+    @classmethod
+    def of(cls, backend: "TrafficBackend") -> "TrafficParameters":
+        """The parameters *backend* drives its road users with now."""
+        return cls(
+            vehicles=backend.vehicle_parameters,
+            pedestrians=backend.pedestrian_parameters,
+            bicycles=backend.bicycle_parameters,
+        )
+
+    def apply_to(self, backend: "TrafficBackend") -> None:
+        """Have *backend* drive its road users with these from its next
+        ``prepare`` on.
+
+        Raises:
+            TrafficParameterError: If a field is set that *backend* does not
+                support, as building it with them would.
+        """
+        backend.set_vehicle_parameters(self.vehicles)
+        backend.set_pedestrian_parameters(self.pedestrians)
+        backend.set_bicycle_parameters(self.bicycles)
 
 
 @dataclass
@@ -146,3 +194,10 @@ class TrafficConfig:
             pedestrians=PedestrianParameters.from_mapping(section("pedestrians")),
             bicycles=BicycleParameters.from_mapping(section("bicycles")),
         )
+
+    @property
+    def parameters(self) -> TrafficParameters:
+        """Its ``vehicles``, ``pedestrians`` and ``bicycles``: what a run on a
+        backend built from another config's ``backend`` and ``options`` can
+        still take (:class:`TrafficParameters`)."""
+        return TrafficParameters(self.vehicles, self.pedestrians, self.bicycles)

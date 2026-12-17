@@ -16,6 +16,7 @@ import pytest
 from omegaconf import DictConfig, OmegaConf
 
 from autoware_carla_scenario import BaseScenario, EgoConfig, SpawnTransform
+from autoware_carla_scenario.traffic import NullTrafficBackend
 from autoware_carla_scenario.autoware_stack.bridge_node import (
     launcher_bridge_parameters,
 )
@@ -2740,6 +2741,7 @@ def test_run_batch_gives_each_scenario_its_own_timeout(
             timeout_seconds: float | None = None,
             case: object = None,
             file_stem: str | None = None,
+            traffic: object = None,
         ) -> None:
             added.append((scenario, timeout_seconds))
 
@@ -2812,6 +2814,8 @@ def test_a_batch_lets_go_of_each_scenario_once_it_has_run(
 
         def __init__(self, *_: object, **__: object) -> None:
             self.xodr_path = None
+            # What a batch hands each case's traffic parameters (#3568).
+            self.traffic_backend = NullTrafficBackend()
 
         def load_map_by_name(self, _name: str) -> None:
             pass
@@ -2888,6 +2892,8 @@ def test_a_batch_goes_on_past_a_case_that_cannot_run(
     class FakeRunner:
         def __init__(self, *_: object, **__: object) -> None:
             self.xodr_path = None
+            # What a batch hands each case's traffic parameters (#3568).
+            self.traffic_backend = NullTrafficBackend()
 
         def load_map_by_name(self, _name: str) -> None:
             pass
@@ -2965,6 +2971,8 @@ def test_a_batch_goes_on_past_a_reset_that_fails_after_an_errored_case(
     class FakeRunner:
         def __init__(self, *_: object, **__: object) -> None:
             self.xodr_path = None
+            # What a batch hands each case's traffic parameters (#3568).
+            self.traffic_backend = NullTrafficBackend()
 
         def load_map_by_name(self, _name: str) -> None:
             pass

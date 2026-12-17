@@ -547,7 +547,8 @@ scenario.register_post_tick(
   naming the others. A visibility already held is held anew, from the new
   draws.
 - **One run only.** The change lasts until the run ends: the next run of a
-  queue starts from its own config.
+  queue starts from its own config -- in a batch, the next case's own
+  parameters ([In a batch](#in-a-batch)).
 - **In the scenario editor** it is two cards: *Traffic Parameters* on the
   environment track (the whole run's traffic) and *Vehicle Parameters* on an
   NPC's track (that vehicle alone), with a mean and a std field per
@@ -571,7 +572,9 @@ own hooks:
 
 One backend serves a whole queue: `ScenarioQueue` builds one runner, so over a
 batch the real sequence is `prepare … close, prepare … close`, with a different
-scenario — and possibly a different map — each time. `close()` is the end of a
+scenario — and possibly a different map, and other vehicle, pedestrian and
+bicycle parameters (`set_vehicle_parameters` and its siblings, called between
+a `close()` and the next `prepare()`) — each time. `close()` is the end of a
 *run*, not the end of the object: forget every vehicle created and every entity
 adopted, and be ready to `prepare()` again.
 
@@ -944,6 +947,43 @@ backend = build_backend(
 
 `ScenarioQueue` passes it to the `ScenarioRunner` it builds, and one backend
 serves every scenario in the queue — the same way one CARLA server does.
+What the backend is built with — its name and its options — is the queue's.
+How its road users behave can be each scenario's own: `add` takes a
+`TrafficParameters` (`vehicles`, `pedestrians`, `bicycles`), which the queue
+hands the backend before that scenario runs; a scenario added without one runs
+with the backend's own parameters, as it was built. The run records the
+parameters it drove with (its coverage's `odd.traffic_probes`):
+
+```python
+from autoware_carla_scenario.traffic import (
+    Spread,
+    TrafficParameters,
+    VehicleParameters,
+)
+
+
+def speed(mean: float) -> TrafficParameters:
+    return TrafficParameters(vehicles=VehicleParameters(speed_factor=Spread(mean)))
+
+
+queue.add(slow_case, traffic=speed(0.8))
+queue.add(fast_case, traffic=speed(1.3))
+```
+
+### In a batch
+
+A batch (`scenario='<glob>'`, a `--multirun` sweep, `launcher=slurm` or
+`launcher=flyte`) builds its one backend from its first case's config, and
+queues every case with its own `traffic.vehicles`, `traffic.pedestrians` and
+`traffic.bicycles` (#3568): an ODD sweep drawing
+`traffic.vehicles.speed_factor` runs, and records, each case's own draw. What
+the backend is built with cannot vary from case to case on one queue: the
+cases must share `traffic.backend`, `traffic_manager.port` and
+`traffic.options` (the TrafficManager's port, SUMO's process settings, ...),
+and a batch whose cases differ in any of them is refused before anything
+runs, naming the key and the cases
+([Batch constraints](usage.md#batch-execution-with-glob-patterns)). Set
+them on the command line rather than in a scenario's config.
 
 ## Background traffic
 

@@ -145,6 +145,18 @@ same way, as its scenario list does.
   configured. A batch whose cases differ in any of them is refused, naming the
   key and the cases (`map.no_3d_model_lanelet_ids` may differ: only a sweep's
   constraints read it)
+- All scenarios in a batch **share one traffic backend**, built from the
+  first case's config: the same `traffic.backend`, `traffic_manager.port` and
+  `traffic.options` (the backend's own, its TrafficManager port among them),
+  as configured. A batch whose cases differ in any of them is refused before
+  anything runs, naming the key and the cases
+  (`Error: batch scenarios must share one traffic backend, but
+  traffic_manager.port differs: 8000 in A; 8100 in B. ...`). How the road
+  users behave -- `traffic.vehicles`, `traffic.pedestrians` and
+  `traffic.bicycles` -- is each case's own: the backend is handed a case's
+  before it runs, and its coverage records what it drove with, so an ODD
+  sweep drawing `traffic.vehicles.speed_factor` runs every case with its own
+  draw (#3568). The same holds under `launcher=slurm` and `launcher=flyte`
 - A scenario the glob picked that does not fit the map -- its
   `scenario.required_map` names another `map.name` (the `adversity` cases,
   written for Town10HD_Opt), or a lanelet id it names (`ego.spawn_lanelet_id`,
