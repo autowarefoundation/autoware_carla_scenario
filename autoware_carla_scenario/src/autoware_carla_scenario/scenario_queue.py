@@ -140,6 +140,13 @@ class ScenarioQueue:
             queue = ScenarioQueue(server=server, map_name="Town10HD_Opt")
             queue.add(MyScenario(ego_config))
             results = queue.run_all()
+
+    A borrowed mini-carla serves a map given as an ``.xodr``, started or not::
+
+        with CarlaServerManager(backend="mini_carla") as server:
+            queue = ScenarioQueue(
+                server=server, xodr_path=Path("my_map.xodr"), map_name="MyMap"
+            )
     """
 
     _server: CarlaServerManager
@@ -355,11 +362,12 @@ class ScenarioQueue:
                 (``server.backend``): ``"carla"`` (the default) or
                 ``"mini_carla"`` (docs/mini_carla.md).  With *server*, the
                 server's own :attr:`~CarlaServerManager.backend` is the one
-                used, so this may be left out (#3555).  mini-carla loads a CARLA town, its
-                ``GridTown`` or a *map_pack*'s map (deployed as on CARLA) by
-                name; a map given as *xodr_path* alone is served as
-                *map_name* rather than installed into CARLA, so
-                *overwrite_xodr* changes nothing.
+                used, so this may be left out (#3555).  mini-carla loads a
+                CARLA town, its ``GridTown`` or a *map_pack*'s map (deployed
+                as on CARLA) by name; a map given as *xodr_path* alone is
+                served as *map_name* rather than installed into CARLA, so
+                *overwrite_xodr* changes nothing.  A *server* already started
+                is given it at once (:meth:`CarlaServerManager.serve_map`).
             mini_carla_maps_dir: With mini-carla, a directory of more
                 ``<Name>.xodr`` maps it offers.
             server_engine_settings: ``[SystemSettings]`` console variables

@@ -608,7 +608,7 @@ class CarlaServerManager:
                 reachable within *timeout* seconds, or a reused mini-carla
                 does not offer a map :meth:`serve_map` serves (#3497), or
                 the mini-carla this manager launched and is still running
-                was not given one (#3555).
+                does not offer one it could not be given (#3555).
         """
         process = self._process
         if process is not None and process.poll() is None:
@@ -703,8 +703,12 @@ class CarlaServerManager:
         """Have a mini-carla this manager launches offer *xodr_path* as the
         map *name* (its short name: ``load_world(name)`` loads it).
 
-        Only for ``backend="mini_carla"``; takes effect at the next launch.
-        A mini-carla :meth:`start` reuses instead is not given the map, so
+        Only for ``backend="mini_carla"``.  A mini-carla this manager has
+        launched and is still running is given the map at once: it reads its
+        ``--maps-dir`` at each ``get_available_maps``/``load_world``, so the
+        map is linked into it (as a queue handed a started manager serves
+        its own, #3555); otherwise it takes effect at the next launch.  A
+        mini-carla :meth:`start` reuses instead is not given the map, so
         reusing one that does not offer it is refused (#3497).
 
         Raises:
@@ -712,13 +716,57 @@ class CarlaServerManager:
                 would be linked as a dangling ``<Name>.xodr`` that mini-carla
                 lists but cannot load (#3163).
         """
-        if not Path(xodr_path).expanduser().is_file():
+        # Resolved once, here: what is linked, and what start() checks the
+        # running mini-carla was given.
+        resolved = str(Path(xodr_path).expanduser().resolve())
+        if not Path(resolved).is_file():
             raise FileNotFoundError(
-                f"serve_map: xodr_path is not an existing file: "
-                f"{Path(xodr_path).expanduser().resolve()} (to serve as the "
-                f"map {name!r})"
+                f"serve_map: xodr_path is not an existing file: {resolved} "
+                f"(to serve as the map {name!r})"
             )
-        self._maps[name.split("/")[-1]] = xodr_path
+        short = name.split("/")[-1]
+        self._maps[short] = resolved
+        if self._launched_maps.get(short) == resolved:
+            return
+        process = self._process
+        if (
+            self.backend == BACKEND_MINI_CARLA
+            and process is not None
+            and process.poll() is None
+        ):
+            self._link_into_running(short, resolved)
+
+    def _link_into_running(self, name: str, resolved: str) -> None:
+        """Link *resolved* as ``<name>.xodr`` into the ``--maps-dir`` of the
+        mini-carla this manager launched and is still running, which offers
+        it from the next ``get_available_maps``/``load_world`` (#3555).
+
+        Replaced atomically, so the running server never sees the map
+        missing.  A directory that cannot be written leaves the map
+        unrecorded as given, and :meth:`start` refuses it.
+        """
+        work = self._work_dir
+        if work is None:
+            return
+        maps = Path(work) / "maps"
+        link = maps / f"{name}.xodr"
+        staged = maps / f".{name}.xodr.{os.getpid()}.tmp"
+        try:
+            if staged.is_symlink() or staged.exists():
+                staged.unlink()
+            staged.symlink_to(resolved)
+            os.replace(str(staged), str(link))
+        except OSError as exc:
+            logger.warning(
+                "Could not offer %s as the map %s to the running mini-carla at "
+                "%s: %s",
+                resolved,
+                name,
+                _host_port(self.host, self.port),
+                exc,
+            )
+            return
+        self._launched_maps[name] = resolved
 
     def _mini_carla_maps(self) -> str:
         """A directory holding the maps mini-carla is to offer, each
@@ -737,38 +785,37 @@ class CarlaServerManager:
         if extra is not None:
             for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
                 offered[entry.stem] = str(entry.resolve())
-        for name, path in self._maps.items():
-            offered[name] = str(Path(path).expanduser().resolve())
+        # Resolved by serve_map.
+        offered.update(self._maps)
         for name, target in offered.items():
             (maps / f"{name}.xodr").symlink_to(target)
-        self._launched_maps = offered
+        self._launched_maps = dict(offered)
         return str(maps)
 
     def _check_launched_maps(self) -> None:
         """Raise when the mini-carla this manager launched, still running,
-        was not given a map :meth:`serve_map` has served since, or was given
-        it at another path (#3555).
+        does not offer a map :meth:`serve_map` has served since (#3555).
 
-        Its ``--maps-dir`` is written once, at the launch: a map served later
-        (as a queue handed the running manager serves its own) is offered
-        only from the next launch, and ``load_world`` would fail with a bare
-        "not found" until then.
+        :meth:`serve_map` links such a map into the running server's
+        ``--maps-dir``; only one it could not link is missing there, and
+        ``load_world`` would fail with a bare "not found".
         """
         if self.backend != BACKEND_MINI_CARLA:
             return
         stale = [
             name
             for name, path in self._maps.items()
-            if self._launched_maps.get(name) != str(Path(path).expanduser().resolve())
+            if self._launched_maps.get(name) != path
         ]
         if stale:
             raise RuntimeError(
                 f"The mini-carla this manager launched at "
                 f"{_host_port(self.host, self.port)} is already running without "
-                f"the map(s) {', '.join(stale)} as served since: a map given as "
-                "an .xodr is offered from the next launch. Serve it before the "
-                "manager starts, or stop the manager for start() to launch it "
-                "again."
+                f"the map(s) {', '.join(stale)}: they could not be linked into "
+                "its maps directory (see the warning logged when they were "
+                "served, as ScenarioQueue(server=...) serves its map). Make "
+                "that directory writable, or serve the map before the manager "
+                "starts, or stop the manager for start() to launch it again."
             )
 
     def _write_engine_settings(self) -> None:

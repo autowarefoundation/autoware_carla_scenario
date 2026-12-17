@@ -610,22 +610,78 @@ def test_a_running_mini_carla_given_the_map_at_launch_is_started_again(
         manager.stop()
 
 
-def test_a_running_mini_carla_without_the_map_is_refused() -> None:
-    # Its --maps-dir was written at the launch: a map served since is not
-    # offered, and load_world would fail with a bare "not found" (#3555).
+def test_a_running_mini_carla_is_given_a_map_served_since() -> None:
+    # The documented pattern, `with CarlaServerManager(...) as server:
+    # ScenarioQueue(server=server, ...)`, serves the map once the server has
+    # started: it is linked into the running server's maps directory, which
+    # mini-carla reads at each load_world (#3555).
     from autoware_carla_scenario.scenario_queue import ScenarioQueue
 
     manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
     try:
-        manager._mini_carla_maps()
+        maps = Path(manager._mini_carla_maps())
+        assert list(maps.iterdir()) == []
         manager._process = cast(Any, _Running())
         ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
-        with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
-            manager.start()
-        assert "already running" in str(raised.value)
+        assert [p.name for p in maps.iterdir()] == ["NishishinjukuMap.xodr"]
+        assert (maps / "NishishinjukuMap.xodr").resolve() == _XODR.resolve()
+        manager.start()  # Its own server, running with the map: nothing to do.
     finally:
         manager._process = None
         manager.stop()
+
+
+def test_a_map_served_again_on_a_running_mini_carla_is_relinked(
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / "other.xodr"
+    other.write_text("<OpenDRIVE/>")
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    try:
+        maps = Path(manager._mini_carla_maps())
+        manager._process = cast(Any, _Running())
+        manager.serve_map("NishishinjukuMap", str(other))
+        assert [p.name for p in maps.iterdir()] == ["NishishinjukuMap.xodr"]
+        assert (maps / "NishishinjukuMap.xodr").resolve() == other.resolve()
+        manager.start()
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_a_map_the_running_mini_carla_cannot_be_given_is_refused(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    def unwritable(src: str, dst: str) -> None:
+        raise PermissionError(13, "Permission denied", dst)
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    try:
+        maps = Path(manager._mini_carla_maps())
+        manager._process = cast(Any, _Running())
+        monkeypatch.setattr(server.os, "replace", unwritable)
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+        assert "Could not offer" in caplog.text
+        assert not (maps / "NishishinjukuMap.xodr").exists()
+        with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
+            manager.start()
+        assert "ScenarioQueue(server=...)" in str(raised.value)
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_serve_map_records_the_resolved_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "m.xodr").write_text("<OpenDRIVE/>")
+    monkeypatch.chdir(tmp_path)
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("/Game/Carla/Maps/Map", "m.xodr")
+    assert manager._maps == {"Map": str((tmp_path / "m.xodr").resolve())}
 
 
 def test_the_served_maps_directory(tmp_path: Path) -> None:
@@ -714,6 +770,23 @@ _ON_MINI_CARLA = textwrap.dedent(
         assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
         assert len(world.get_map().get_spawn_points()) > 0
     assert not manager.is_alive()
+
+    # A started manager handed to a queue (#3555): the map it serves is given
+    # to the running mini-carla.
+    with CarlaServerManager(port=free_port(), backend="mini_carla", timeout=30) as server:
+        queue = ScenarioQueue(
+            server=server,
+            tm_port=free_port(),
+            xodr_path=Path(xodr),
+            map_name="NishishinjukuMap",
+            output_dir=Path(out) / "borrowed",
+        )
+        with queue:
+            world = queue._runner._world
+            assert world.get_map().name.endswith("NishishinjukuMap"), (
+                world.get_map().name
+            )
+        assert server.is_alive()
 
     # A map given as an .xodr: served as map_name.
     queue = ScenarioQueue(
