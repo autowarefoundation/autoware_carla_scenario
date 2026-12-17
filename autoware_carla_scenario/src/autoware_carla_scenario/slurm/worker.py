@@ -906,7 +906,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         # each case brings only its own road users' parameters (#3568).
         run.check_batch_traffic([first_cfg, *configs], labels)
         # And its server, its backends and its ODD (#3572, #3573, #3575).
-        # This task's ports are every case's: server.port is not compared.
+        # Compared after worker_overrides: this task's port is every case's.
         run.check_batch_shared([first_cfg, *configs], labels)
         map_paths = run.resolve_map_paths(first_cfg.map)
         # The commit a branch resolved to, for the task's crash reports (#2460).

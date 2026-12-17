@@ -151,9 +151,7 @@ each keep their own.
 ## Settings
 
 Each backend reads its own block under `backends` of the config, and every key
-is optional. A batch starts its backends from its first case's block, so its
-cases must share `backends`: one whose cases differ in it is refused before
-anything runs, naming the key and the cases (#3575):
+is optional:
 
 ```yaml
 backends:
@@ -174,6 +172,11 @@ backends:
 ```bash
 scenario scenario=... backends.ardy.image=ghcr.io/hakuturu583/carla_ardy_backend:0.2.0
 ```
+
+A batch starts its backends from its first case's `backends`, so its cases
+must share them. A batch whose cases differ in any `backends` key is refused
+before anything runs, naming the key and the cases (#3575); set it on the
+command line, or run the cases as separate batches.
 
 The settings are checked when the backend is built, before any image is
 pulled or container started. A key that is absent or null takes its default.

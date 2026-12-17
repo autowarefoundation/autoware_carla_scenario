@@ -2947,8 +2947,8 @@ def _batch_queue(
     (``queue.add(..., traffic=traffic_parameters(cfg))``); what a backend is
     built with -- ``traffic.backend``, ``traffic.options``,
     ``traffic_manager.port`` -- the cases share (:func:`check_batch_traffic`).
-    So do its server (but for ``server.host`` and ``.port``), its backends
-    and its ODD (:func:`check_batch_shared`): each case's ``odd_case`` is its
+    So do its server (``server.host`` and ``.port`` among its settings), its
+    backends and its ODD (:func:`check_batch_shared`): each case's ``odd_case`` is its
     own.
 
     *map_paths* is what :func:`resolve_map_paths` gave for the batch's map;
@@ -3335,14 +3335,6 @@ def check_batch_traffic(
             )
 
 
-#: The ``server`` keys a batch's cases may set differently: a SLURM or Flyte
-#: task points each of its cases at its own CARLA (``server.port``, the
-#: task's port slot: :func:`~autoware_carla_scenario.slurm.worker.worker_overrides`),
-#: and the queue dials the first case's (:func:`_batch_queue`), so where a
-#: case says the server is is not what the batch runs it on (#3572).
-_BATCH_SERVER_KEYS_OWN = frozenset({"host", "port"})
-
-
 def _flat_settings(prefix: str, value: Any) -> dict[str, Any]:
     """*value* (a config block, as plain containers) by dotted key under
     *prefix*: a mapping's entries each under its own key, anything else (a
@@ -3401,21 +3393,22 @@ def _refuse_differing_settings(
             raise RunConfigError(
                 f"batch scenarios must share {what}, but {key} differs: "
                 f"{found}.  The batch runs every case with its first case's; "
-                "set it on the command line rather than in a scenario's config"
+                "set it on the command line rather than in a scenario's config, "
+                "or run the cases as separate batches"
             )
 
 
 def _batch_server_settings(cfg: DictConfig) -> dict[str, Any]:
     """What a batch's one CARLA server is started and run with, of *cfg*, by
-    ``server.<key>``: every key but :data:`_BATCH_SERVER_KEYS_OWN`."""
+    ``server.<key>``, ``server.host`` and ``server.port`` among them: the
+    queue dials the first case's server, and a SLURM or Flyte task points
+    every case of it at the task's own port alike
+    (:func:`~autoware_carla_scenario.slurm.worker.worker_overrides`).  An
+    absent or empty ``server`` sets nothing."""
     server = cfg.get("server")
-    if server is None:
+    if not server:
         return {}
-    return {
-        key: value
-        for key, value in _flat_settings("server", _to_dict(server)).items()
-        if key.split(".")[1] not in _BATCH_SERVER_KEYS_OWN
-    }
+    return _flat_settings("server", _to_dict(server))
 
 
 def check_batch_server(
@@ -3428,11 +3421,13 @@ def check_batch_server(
     (:func:`_batch_queue`): ``server.backend``, ``.cooldown_seconds``,
     ``.cooldown_max_retries``, ``.world_reset``, ``.reload_every``,
     ``.max_tick_rate_hz``, ``.fog_density_scale``, ``.quality_level``,
-    ``.ray_tracing``, ``.mini_carla_maps_dir``, ``.packs_dir``, ...  A case
+    ``.ray_tracing``, ``.mini_carla_maps_dir``, ``.packs_dir``, ...  and it
+    dials its first case's ``server.host`` and ``server.port``.  A case
     setting another would silently run with the first case's (#3572): a
     case's driver LiDARs would model its own fog scale while the server
-    renders the first case's.  ``server.host`` and ``server.port`` are not
-    compared (:data:`_BATCH_SERVER_KEYS_OWN`).  The settings are compared as
+    renders the first case's.  A SLURM or Flyte task moves every case of it
+    to its own port alike, so they are compared there too, after that
+    rewrite.  The settings are compared as
     configured, ``2`` and ``2.0`` alike: nothing is started.
 
     Args:
@@ -3472,7 +3467,7 @@ def check_batch_backends(
     for cfg in configs:
         backends = cfg.get("backends")
         per_case.append(
-            {} if backends is None else _flat_settings("backends", _to_dict(backends))
+            _flat_settings("backends", _to_dict(backends)) if backends else {}
         )
     _refuse_differing_settings(per_case, labels, "the same backends settings")
 
@@ -3545,7 +3540,8 @@ def check_batch_odd(configs: list[DictConfig], labels: list[str] | None = None) 
     raise RunConfigError(
         f"batch scenarios must be measured against one ODD, but odd differs: "
         f"{found}.  The batch measures every case against its first case's; "
-        "set it on the command line rather than in a scenario's config"
+        "set it on the command line rather than in a scenario's config, or run "
+        "the cases as separate batches"
     )
 
 
@@ -3684,9 +3680,9 @@ def check_batch_configs(
     once each case's own were accepted; each case's ``traffic.vehicles``,
     ``.pedestrians`` and ``.bicycles`` are its own (#3568).
     And that they share what else the queue builds from the first case
-    (:func:`check_batch_shared`): its ``server`` settings but
-    ``server.host`` and ``server.port`` (#3572), its ``backends`` (#3575) and
-    its ``odd`` (#3573).
+    (:func:`check_batch_shared`): its ``server`` settings, ``server.host``
+    and ``server.port`` among them (#3572), its ``backends`` (#3575) and its
+    ``odd`` (#3573).
 
     The ``rerun``, ``t4``, ``driver`` and ``t4scene`` settings, as the batch
     reads them (:func:`_check_batch_writer_settings`); each case's timeout,

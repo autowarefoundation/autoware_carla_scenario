@@ -161,9 +161,9 @@ same way, as its scenario list does.
   ODD**, set up from the first case's config: the same `server` settings
   (`server.backend`, `cooldown_seconds`, `cooldown_max_retries`,
   `world_reset`, `reload_every`, `max_tick_rate_hz`, `fog_density_scale`,
-  `quality_level`, `ray_tracing`, `mini_carla_maps_dir`, `packs_dir`, ...;
-  not `server.host` and `server.port`, which a SLURM or Flyte task points at
-  its own CARLA) (#3572), the same `backends` settings (#3575), and the same
+  `quality_level`, `ray_tracing`, `mini_carla_maps_dir`, `packs_dir`, ...,
+  and `server.host` and `server.port`, the server the batch dials; a SLURM or
+  Flyte task moves every case of it to its own port alike) (#3572), the same `backends` settings (#3575), and the same
   `odd`, the ODD every case is measured against (#3573; names that define the
   same ODD, such as `odd=default` and `odd=null`, are one). A batch whose
   cases differ in any of them is refused before anything runs, naming the key
@@ -3216,8 +3216,8 @@ setting each value.
 
 ### "batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")
 
-**Cause**: The batch's cases set a `server` key (other than `server.host` and
-`server.port`), a `backends` key or `odd` differently -- a scenario's config,
+**Cause**: The batch's cases set a `server` key (`server.host` and
+`server.port` included), a `backends` key or `odd` differently -- a scenario's config,
 or a `ros2=` or `server=` group one case composes, sets it. The batch starts
 one server and its backends, and measures every case against one ODD, from
 its first case's config, so a later case's would be ignored (#3572, #3573,

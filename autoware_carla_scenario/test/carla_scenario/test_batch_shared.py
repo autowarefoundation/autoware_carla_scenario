@@ -6,8 +6,9 @@ server it starts, paces, resets and cools down (``server.*``), the backends
 it starts (``backends``) and the ODD it measures every case against
 (``odd``).  A batch whose cases differ in any of them is refused up front,
 naming the key and the cases, rather than running a later case with the
-first case's settings.  ``server.host`` and ``server.port`` are left out: a
-SLURM or Flyte task points its cases at its own CARLA.
+first case's settings -- ``server.host`` and ``server.port`` too: the queue
+dials the first case's server, and a SLURM or Flyte task moves every case of
+it to its own port alike.
 """
 
 from __future__ import annotations
@@ -92,18 +93,60 @@ def test_the_server_backend_and_its_maps_dir_are_compared() -> None:
         )
 
 
-def test_cases_differing_in_server_host_or_port_are_accepted() -> None:
-    """A SLURM or Flyte task points every case at its own CARLA."""
+@pytest.mark.parametrize(
+    ("override", "key"),
+    [
+        (["server.port=31500"], "server.port"),
+        (["server.host=127.0.0.1"], "server.host"),
+    ],
+)
+def test_cases_differing_in_server_host_or_port_are_refused(
+    override: list[str], key: str
+) -> None:
+    """The batch dials its first case's server: a case naming another would
+    silently run on it."""
     from autoware_carla_scenario.examples import run
 
-    run.check_batch_configs(
-        [
-            _compose(),
-            _compose("server.port=31500"),
-            _compose("server.host=127.0.0.1", "server.port=2010"),
-        ],
-        ["A", "B", "C"],
+    with pytest.raises(run.RunConfigError) as refused:
+        run.check_batch_configs([_compose(), _compose(*override)], ["A", "B"])
+    message = str(refused.value)
+    assert f"must share one CARLA server, but {key} differs:" in message
+    assert "or run the cases as separate batches" in message
+
+
+def test_a_slurm_task_s_port_rewrite_keeps_its_cases_on_one_server() -> None:
+    """worker_overrides moves every case of a task to the task's port alike,
+    so the worker's comparison after it accepts cases submitted alike."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm.worker import worker_overrides
+
+    slot = SimpleNamespace(
+        rpc=31500, traffic_manager=31501, autoware_bridge=31502, driver_bridge=31503
     )
+    configs = [_compose(), _compose("traffic.vehicles.speed_factor.mean=1.3")]
+    for cfg in configs:
+        worker_overrides(cfg, slot)  # type: ignore[arg-type]
+    assert {int(cfg.server.port) for cfg in configs} == {31500}
+    run.check_batch_shared(configs, ["A", "B"])
+
+
+def test_an_empty_or_absent_server_block_sets_nothing() -> None:
+    from autoware_carla_scenario.examples import run
+
+    run.check_batch_server(
+        [
+            OmegaConf.create({"server": {}}),
+            OmegaConf.create({}),
+            OmegaConf.create({"server": None}),
+        ]
+    )
+    with pytest.raises(run.RunConfigError, match=r"server\.port differs"):
+        run.check_batch_server(
+            [
+                OmegaConf.create({"server": {}}),
+                OmegaConf.create({"server": {"port": 1}}),
+            ]
+        )
 
 
 def test_a_number_given_as_an_int_or_a_float_is_one_setting() -> None:
