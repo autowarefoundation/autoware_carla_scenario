@@ -936,6 +936,138 @@ class TestTheRunPicksItsRoute:
         with pytest.raises(ValueError, match="in order along the route"):
             _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
 
+    @pytest.mark.parametrize(
+        "stop",
+        [
+            # Behind the spawn (route s 45): the ego's first goal would be
+            # behind it, and it would never depart (#3544).
+            {"anchor": "start", "ds": 2, "dwell_s": 5},
+            # At the spawn: not ahead of it, as a stop at another stop is not.
+            {"anchor": "start", "ds": 45, "dwell_s": 5},
+        ],
+    )
+    def test_a_stop_not_ahead_of_the_spawn_is_refused(
+        self, loaded: None, stop: dict[str, Any]
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 45.0
+        raw["route"]["ego_stops"] = [stop]
+        with pytest.raises(
+            ValueError,
+            match=r"ahead of the ego's spawn .*: start \+\d+ m "
+            r"\(route s \d+\.\d m\); spawn route s 45\.0 m",
+        ):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_stop_left_at_the_defaults_is_at_the_default_spawn(
+        self, loaded: None
+    ) -> None:
+        """``ego_spawn_s`` 0 and a stop at ``anchor: null``, ``ds: 0``: the
+        stop is at the spawn, and refused (docs/logical_scenarios.md)."""
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 0.0
+        raw["route"]["ego_stops"] = [{}]
+        with pytest.raises(
+            ValueError, match=r"start \+0 m \(route s 0\.0 m\); spawn route s 0\.0 m"
+        ):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_ds_clamped_to_the_routes_start_is_reported_as_authored(
+        self, loaded: None
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 10.0
+        raw["route"]["ego_stops"] = [{"ds": -20}]
+        with pytest.raises(ValueError, match=r"start -20 m \(route s 0\.0 m\)"):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_stop_just_ahead_of_the_spawn_is_taken(self, loaded: None) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 45.0
+        raw["route"]["ego_stops"] = [{"anchor": "start", "ds": 46, "dwell_s": 5}]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        # Route s 46, a metre ahead of the spawn: the ego's first goal.
+        assert scenario.goal_pose == _approx_pose(rm.W_IN2, 36.0)
+
+    @pytest.mark.parametrize(
+        ("spawn", "refused"),
+        [
+            # Route s 45 (the route starts 40 m into W_IN1).
+            (Lanelet2Pose(rm.W_IN2, 35.0), True),
+            # Route s 1, a metre behind the stop.
+            (Lanelet2Pose(rm.W_IN1, 41.0), False),
+            # Not on the map: only the stops' order is checked.
+            (Lanelet2Pose(0, 0.0), False),
+        ],
+    )
+    def test_expanded_a_stop_behind_the_spawn_pose_is_refused(
+        self,
+        loaded: None,
+        road: tuple[Any, Any],
+        spawn: Lanelet2Pose,
+        refused: bool,
+    ) -> None:
+        """The spawn an expansion wrote is measured on the route (#3544)."""
+        raw = _raw()
+        raw["route"]["ego_stops"] = [{"anchor": "start", "ds": 2, "dwell_s": 5}]
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        (match,) = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=spawn,
+            config=DeclarativeScenarioConfig(route=match.to_config()),
+            document=document,
+        )
+        scenario.goal_pose = Lanelet2Pose(rm.N_OUT, 38.0)
+        if refused:
+            with pytest.raises(ValueError, match="ahead of the ego's spawn"):
+                scenario._prepare_route()
+        else:
+            scenario._prepare_route()
+            # Route s 2: the ego's first goal.
+            assert scenario.goal_pose == _approx_pose(rm.W_IN1, 42.0)
+
+    def test_a_spawn_off_the_map_is_not_named_in_the_refusal(
+        self, loaded: None, road: tuple[Any, Any]
+    ) -> None:
+        """A spawn the route cannot measure is not checked against, nor said
+        to be: only the stops' order is refused."""
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -5},
+            {"anchor": "junction:0:entry", "ds": -15},
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        (match,) = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=Lanelet2Pose(0, 0.0),
+            config=DeclarativeScenarioConfig(route=match.to_config()),
+            document=document,
+        )
+        scenario.goal_pose = Lanelet2Pose(rm.N_OUT, 38.0)
+        with pytest.raises(ValueError) as refused:
+            scenario._prepare_route()
+        message = str(refused.value)
+        assert "in order along the route, before the ego's goal" in message
+        assert "spawn" not in message
+        assert "junction:0:entry -5 m" in message
+
     def test_without_a_goal_the_ego_does_not_stop(
         self, loaded: None, caplog: pytest.LogCaptureFixture
     ) -> None:

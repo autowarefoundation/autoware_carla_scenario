@@ -610,11 +610,14 @@ class DeclarativeScenario(BaseScenario):
             match.length,
             len(match.segments),
         )
-        self._plan_ego_stops(spec.ego_stops, match)
+        self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
 
     def _plan_ego_stops(
-        self, stops: "Sequence[EgoStopSpec]", match: "RouteMatch"
+        self,
+        stops: "Sequence[EgoStopSpec]",
+        match: "RouteMatch",
+        spawn_s: Optional[float] = None,
     ) -> None:
         """Send the ego to its first stop, and on from each once it has stood
         there its dwell (``route.ego_stops``, docs/logical_scenarios.md).
@@ -628,9 +631,14 @@ class DeclarativeScenario(BaseScenario):
         :data:`~autoware_carla_scenario.route.model.EGO_STOP_REACH_M` of it
         along the route.
 
+        The stops must lie in order along the route, ahead of the ego's spawn
+        (*spawn_s*, its route s; ``None`` measures the spawn pose) and before
+        its goal: the ego is first routed to the first stop, and one behind
+        its spawn it would never reach, nor depart from (#3544).
+
         Raises:
             ValueError: A stop the route cannot place, or stops not in order
-                along the route ahead of the goal.
+                along the route, ahead of the spawn and before the goal.
         """
         if not stops:
             return
@@ -668,12 +676,33 @@ class DeclarativeScenario(BaseScenario):
                 raise ValueError(f"route.ego_stops[{index}] is not on a lane")
             places.append((pose, frame.route_s_of(pose.lanelet_id, pose.s)))
         goal_s = frame.route_s_of(goal.lanelet_id, goal.s)
-        along = [s for _, s in places] + [goal_s]
+        if spawn_s is None and self._spawn_pose is not None:
+            try:
+                spawn_s = frame.route_s_of(
+                    self._spawn_pose.lanelet_id, self._spawn_pose.s
+                )
+            except ValueError:
+                # A spawn not on the route's map: nothing to measure it by
+                # (_spawn_route_s() warns of it); only the stops' order is
+                # checked.
+                spawn_s = None
+        stops_s = [s for _, s in places]
+        along = ([] if spawn_s is None else [spawn_s]) + stops_s + [goal_s]
         if any(b <= a for a, b in zip(along, along[1:])):
+            # The authored place too: a ds before the route's start is
+            # clamped to route s 0, which alone would mislead.
+            authored = ", ".join(
+                f"{stop.anchor or 'start'} {stop.ds:+g} m (route s {s:.1f} m)"
+                for stop, s in zip(stops, stops_s)
+            )
+            if spawn_s is None:
+                where, spawn = "before the ego's goal", ""
+            else:
+                where = "ahead of the ego's spawn and before its goal"
+                spawn = f"spawn route s {spawn_s:.1f} m, "
             raise ValueError(
-                "route.ego_stops must lie in order along the route, before the "
-                f"ego's goal: route s {[round(s, 1) for s in along[:-1]]} m, "
-                f"goal {goal_s:.1f} m"
+                f"route.ego_stops must lie in order along the route, {where}: "
+                f"{authored}; {spawn}goal route s {goal_s:.1f} m"
             )
         ids = list(match.lanelet_ids)
         targets = [pose for pose, _ in places[1:]] + [goal]
@@ -724,6 +753,9 @@ class DeclarativeScenario(BaseScenario):
             [round(s, 1) for _, s in places],
         )
         self.goal_pose = places[0][0]
+        from .route.active import set_ego_stops  # noqa: PLC0415
+
+        set_ego_stops([pose for pose, _ in places])
 
     def _spawn_route_s(self) -> float:
         """Route s of the ego's spawn pose on the scenario's route.

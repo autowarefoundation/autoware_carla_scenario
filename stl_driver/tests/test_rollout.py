@@ -695,6 +695,7 @@ def test_gradients_flow_from_every_rule_to_the_parameters(config):
         "red light": make_inputs(config, stop_station_m=50.0, light_active=True, **common),
         "green light": make_inputs(config, light_active=False, **common),
         "at the speed limit": make_inputs(config, light_active=False, **at_the_limit),
+        "a route that ends": make_inputs(config, route_end_station_m=30.0, **common),
     }
     rules = RuleSet(build_rules(config))
     params = torch.tensor([0.2, -0.1, 0.1, 0.0, 0.2, -0.1], dtype=torch.float32)

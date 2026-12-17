@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Plan parameters in, STL signal out -- differentiably.
 
-This is the bridge between the optimizer's six numbers and the twelve columns
+This is the bridge between the optimizer's six numbers and the signal's columns
 the specification reads.  It has to be differentiable end to end, because the
 whole point of STLCG++ is that a robustness value has a gradient with respect
 to the trajectory that produced it.
@@ -139,6 +139,10 @@ class RolloutInputs:
     #: 0 otherwise: it counts for `collision_free` but not as an obstruction
     #: (`Col.OBSTRUCTION`). ``None`` for none.
     actor_excused: torch.Tensor | None = None
+    #: Station of the end of a route that ends there (`stop_at_route_end`):
+    #: one published shorter than `Limits.route_ends_within_m`; ``+inf`` when
+    #: the route goes on. ``None`` reads as ``+inf``.
+    route_end_station_m: torch.Tensor | None = None
 
     @property
     def n_actor_discs(self) -> int:
@@ -491,7 +495,13 @@ def rollout(
     # -- neither satisfied nor violated -- which is no way to report the most
     # correct thing it does.
     gap = config.limits.liveness_stop_gap_m
-    reachable = (inputs.stop_station_m - inputs.station0_m - stopping - gap).clamp_min(-gap)
+    # A route that ends is a place to stop as a red light's line is: the
+    # ground asked for runs up to whichever comes first.
+    stop_station = inputs.stop_station_m
+    route_end = inputs.route_end_station_m
+    if route_end is not None:
+        stop_station = torch.minimum(stop_station, route_end)
+    reachable = (stop_station - inputs.station0_m - stopping - gap).clamp_min(-gap)
     demanded = torch.minimum(inputs.progress_target_m, reachable)
     progress_slack = saturate(
         (station - inputs.station0_m) - demanded,
@@ -526,6 +536,22 @@ def rollout(
     )
 
     light_gate = torch.zeros_like(speed) + inputs.light_gate
+    # Room left to stop at the route's end, told as `_stop_slack` tells it for
+    # a stop line: approaching is allowed until the room runs out.
+    if route_end is None:
+        route_end_slack = torch.full_like(speed, limits.saturation_m)
+    else:
+        route_end_slack = saturate(
+            (route_end - station) - limits.stopping_distance(speed), limits.saturation_m
+        )
+        # Where the route ends, `stop_at_route_end` keeps the plan short of its
+        # end (room to stop before it is more than not passing it), and
+        # `stay_on_route` stands aside: its margin, sized for a road ahead
+        # that rolls on, paid a vehicle at rest 10 m short of a stop it was
+        # sent to more for staying there than `makes_progress` paid for going.
+        route_slack = torch.where(
+            torch.isfinite(route_end), torch.full_like(route_slack, cap), route_slack
+        )
 
     # Keyed by column so the assembly cannot silently transpose two of them,
     # then ordered by the enum's own values.
@@ -547,6 +573,7 @@ def rollout(
         Col.PROGRESS_SLACK: progress_slack,
         Col.SPEED_HEADROOM: speed_headroom,
         Col.OBSTRUCTION: obstruction,
+        Col.ROUTE_END_SLACK: route_end_slack,
     }
     if len(by_column) != N_COLUMNS:
         raise AssertionError(f"expected {N_COLUMNS} columns, built {len(by_column)}")

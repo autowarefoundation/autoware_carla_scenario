@@ -793,6 +793,16 @@ class RouteLine:
     def length_m(self) -> float:
         return self.stations[-1]
 
+    def cut_at(self, station: float) -> None:
+        """End the line *station* along it (``end`` is left as it is)."""
+        station = min(max(station, 0.0), self.length_m)
+        keep = [
+            i for i, s in enumerate(self.stations) if s < station - _ROUTE_LINE_SAME_M
+        ]
+        cut = self.at(station)
+        self.points = [self.points[i] for i in keep] + [cut]
+        self.stations = [self.stations[i] for i in keep] + [station]
+
     def locate(self, x: float, y: float) -> float:
         """How far along the line the point nearest local ``(x, y)`` is, no
         more than ``_ROUTE_LINE_BACK_M`` behind where the ego last was; it is
@@ -952,9 +962,16 @@ def _along_the_route_line(
     if end is not None and here >= route_line.length_m - step:
         return _rolled_on(route_line, here, end, ego_pose, horizon_m, step, route_roads)
     route_line.past_end = None
+    # A line with nowhere to walk on from ends where it ends (a place to stop,
+    # ``route.ego_stops``): at least two points of it are sent, the first
+    # behind the rig once the ego is at its end, so the road ahead still has a
+    # direction and the policy sees the ego at its end rather than no road.
+    start = (
+        here if end is not None else min(here, max(route_line.length_m - 2 * step, 0.0))
+    )
     points: List[npt.NDArray[np.float64]] = [
         np.array([x, y, z])
-        for x, y, z in route_line.between(here, here + horizon_m, step)
+        for x, y, z in route_line.between(start, here + horizon_m, step)
     ]
     left_m = horizon_m - step * (len(points) - 1)
     if route_line.end is not None and left_m > step:

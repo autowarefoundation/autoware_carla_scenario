@@ -13,7 +13,7 @@ read as this one's.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 from .model import RouteMatch
 
@@ -37,15 +37,22 @@ if TYPE_CHECKING:
 
 __all__ = [
     "clear_scenario_route",
+    "is_ego_stop",
     "lane_place",
     "scenario_anchor_s",
     "scenario_route",
     "scenario_route_frame",
+    "set_ego_stops",
     "set_scenario_route",
 ]
 
 _ROUTE: Optional[RouteMatch] = None
 _FRAME: Optional["RouteFrame"] = None
+#: Where the ego stops on its way (``route.ego_stops``), as lane poses.
+_EGO_STOPS: tuple["Lanelet2Pose", ...] = ()
+
+#: How near (m, along the lanelet) a goal is to an ego stop to be it.
+_SAME_STOP_M = 0.5
 
 
 def set_scenario_route(
@@ -85,9 +92,28 @@ def set_scenario_route(
 
 def clear_scenario_route() -> None:
     """Forget the scenario's route."""
-    global _ROUTE, _FRAME
+    global _ROUTE, _FRAME, _EGO_STOPS
     _ROUTE = None
     _FRAME = None
+    _EGO_STOPS = ()
+
+
+def set_ego_stops(stops: "Sequence[Lanelet2Pose]") -> None:
+    """Name the places the ego stops on its way (``route.ego_stops``): a goal
+    it is routed to there is a place to stop, not one to drive on from
+    (:func:`is_ego_stop`).  Cleared with the route."""
+    global _EGO_STOPS
+    _EGO_STOPS = tuple(stops)
+
+
+def is_ego_stop(goal: "Lanelet2Pose") -> bool:
+    """Whether *goal* is one of the places the ego stops on its way: a driver
+    shown the road ahead (``carla_driver``) is shown it ending there."""
+    return any(
+        int(stop.lanelet_id) == int(goal.lanelet_id)
+        and abs(float(stop.s) - float(goal.s)) <= _SAME_STOP_M
+        for stop in _EGO_STOPS
+    )
 
 
 def scenario_route() -> Optional[RouteMatch]:
