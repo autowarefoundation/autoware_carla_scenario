@@ -21,9 +21,6 @@ serde_json = "1"
 # (tests/keeping_in_step.rs compares them).
 mini-carla = { git = "https://github.com/hakuturu583/typesafe_carla", rev = "2a612d3", default-features = false }
 
-[dev-dependencies]
-sha2 = "0.10"
-
 [profile.release]
 opt-level = 3
 lto = true

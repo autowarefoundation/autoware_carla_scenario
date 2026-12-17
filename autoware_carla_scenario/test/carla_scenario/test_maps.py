@@ -44,6 +44,7 @@ from autoware_carla_scenario.maps import (
 from autoware_carla_scenario.maps.cache import (
     AUTOWARE_DATA_DIR_ENV,
     CACHE_ROOT_ENV,
+    _copy_atomically,
     is_lfs_pointer,
 )
 from autoware_carla_scenario.maps.opendrive import (
@@ -3135,6 +3136,58 @@ class TestInstallingAnOpenDrive:
         install_xodr(xodr, installed)
 
         assert installed_xodr("TownA") == original_xodr_path(installed)
+
+
+def _no_link(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Take hard links away: no ``os.link``, or Emscripten's, which fails."""
+    if how == "missing":
+        monkeypatch.delattr(os, "link")
+        return
+
+    def link(src: Any, dst: Any) -> None:
+        raise OSError(errno.EMLINK, os.strerror(errno.EMLINK))
+
+    monkeypatch.setattr(os, "link", link)
+
+
+@pytest.mark.parametrize("how", ["missing", "emlink"])
+def test_keeping_a_copy_without_hard_links_keeps_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    # #3570: Pyodide has no hard links; the first copy is kept all the same.
+    _no_link(monkeypatch, how)
+    first = tmp_path / "first.xodr"
+    first.write_text("first")
+    second = tmp_path / "second.xodr"
+    second.write_text("second")
+    kept = tmp_path / "kept.xodr"
+
+    assert _copy_atomically(first, kept, keep_existing=True)
+    assert not _copy_atomically(second, kept, keep_existing=True)
+
+    assert kept.read_text() == "first"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "first.xodr",
+        "kept.xodr",
+        "second.xodr",
+    ], "left scratch behind"
+
+
+@pytest.mark.parametrize("how", ["missing", "emlink"])
+def test_installing_an_opendrive_without_hard_links_keeps_the_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    _no_link(monkeypatch, how)
+    installed = tmp_path / "TownA.xodr"
+    installed.write_text("<OpenDRIVE>carla</OpenDRIVE>")
+    xodr = tmp_path / "a.xodr"
+    xodr.write_text("<OpenDRIVE>a</OpenDRIVE>")
+
+    assert install_xodr(xodr, installed)
+
+    assert installed.read_text() == "<OpenDRIVE>a</OpenDRIVE>"
+    original = original_xodr_path(installed)
+    assert original.read_text() == "<OpenDRIVE>carla</OpenDRIVE>"
 
 
 def test_a_derived_xodr_is_the_installations_original(

@@ -24,7 +24,6 @@ future from the same state.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
@@ -37,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 from google.protobuf import json_format
 from google.protobuf.message import DecodeError
 
+from ..nesting import loads_json
 from ..atomic_file import write_chunks_atomically
 from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 from ..seed import check_whole_number
@@ -122,7 +122,7 @@ def read_run(path: Path | str) -> Optional[dict[str, Any]]:
     if not sidecar.is_file():
         return None
     try:
-        run = json.loads(sidecar.read_text(encoding="utf-8"))
+        run = loads_json(sidecar.read_text(encoding="utf-8"))
     # RecursionError: nested too deep for json.loads() (#2965).
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{sidecar}: not JSON ({error})") from None

@@ -9,7 +9,6 @@ dependencies = [
  "mini-carla",
  "serde",
  "serde_json",
- "sha2",
  "wasm-bindgen",
 ]
 

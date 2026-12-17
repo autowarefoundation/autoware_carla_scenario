@@ -87,7 +87,11 @@ class ServerConfig:
     #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras and LiDARs.
+    #: and cached), and refuses cameras and LiDARs.  ``in_process`` is
+    #: mini-carla running in this interpreter (the in-browser preview under
+    #: Pyodide, #3570): registered by typesafe_carla's Pyodide build in the
+    #: entry point group ``autoware_carla_scenario.in_process_simulator``,
+    #: given the run's map, and never launched.
     backend: str = "carla"
 
     #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the

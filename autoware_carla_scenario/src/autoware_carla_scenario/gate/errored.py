@@ -33,6 +33,7 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
+from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
 
 # A member laid out as in the object json.dumps() writes: batch_report's,
@@ -180,7 +181,7 @@ def read_case_errored(path: Path) -> Optional[dict[str, Any]]:
     """The marker at *path* as a JSON object; ``None`` when it cannot be read
     or is not one (it still marks its job as given up)."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError):
         return None
     return data if isinstance(data, dict) else None

@@ -25,7 +25,7 @@ line, or in a scenario's YAML, does the same:
 
 ```yaml
 server:
-  backend: mini_carla       # carla (default) | mini_carla
+  backend: mini_carla       # carla (default) | mini_carla | in_process
   mini_carla_maps_dir: null # more <Name>.xodr maps it offers
 ```
 
@@ -161,6 +161,36 @@ for the details.
 
 The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
 default) works as on CARLA.
+
+## In this interpreter (`in_process`)
+
+`server.backend: in_process` runs mini-carla inside the Python interpreter
+itself, for the Scenario Editor's in-browser preview, where the framework
+runs under Pyodide and can neither launch a process nor serve on a socket
+(#3570). Nothing is launched: the simulator comes from the package that
+provides it, registered in the entry point group
+`autoware_carla_scenario.in_process_simulator` -- typesafe_carla's Pyodide
+build -- and `carla.Client` reaches it on its usual connection path, at
+`server.host`:`server.port` as ever.
+
+The entry point names an object with two methods, or a zero-argument factory
+(a class, a function) returning one
+(`autoware_carla_scenario.in_process.InProcessSimulator`):
+
+```python
+class InProcessSimulator(Protocol):
+    def serve_map(self, name: str, xodr_path: str) -> None: ...  # load/replace the map
+    def close(self) -> None: ...                                  # idempotent
+```
+
+The run gives it the maps it would give a mini-carla it starts (see
+[Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
+interpreter's file system (Pyodide's virtual one), and calls `close()` when
+it ends (a batch keeps it for all its cases). None registered, or more than
+one, is an error naming the group. The client is the typesafe_carla build
+loaded in the interpreter, so the run does not switch it
+([The client](#the-client)); otherwise it runs as on mini-carla, with what
+mini-carla does not do.
 
 ## Difftests
 

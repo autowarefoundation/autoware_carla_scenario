@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from autoware_carla_scenario.nesting import NestedTooDeep, loads_json
 from autoware_carla_scenario.slurm import cli, collect as collect_mod
 from autoware_carla_scenario.slurm import status as slurm_status
 from autoware_carla_scenario.slurm.collect import (
@@ -623,8 +624,8 @@ def test_a_status_nested_deep_is_read_as_json_loads_reads_it(
     layout = _batch(tmp_path, content)
     monkeypatch.setattr(slurm_status, "squeue_states", lambda job: {})
     try:
-        old = json.loads(content.decode("utf-8"))
-    except RecursionError:
+        old = loads_json(content.decode("utf-8"))
+    except (RecursionError, NestedTooDeep):  # past the limit (#3570)
         # Too deep for json.loads() to read: a status that cannot be read
         # (#2958).
         assert layout.read_task(0, 0) is None

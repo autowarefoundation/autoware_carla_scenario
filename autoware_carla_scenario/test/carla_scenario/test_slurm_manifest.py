@@ -823,7 +823,9 @@ def test_reserve_submission_takes_a_link_whose_reply_was_lost(
     assert _names(layout.submission(0).parent) == ["0.json"]
 
 
-@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP])
+@pytest.mark.parametrize(
+    "code", [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK, errno.ENOSYS]
+)
 def test_reserve_submission_without_hard_links_creates_the_file_exclusively(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask_022: None, code: int
 ) -> None:
@@ -838,6 +840,19 @@ def test_reserve_submission_without_hard_links_creates_the_file_exclusively(
     path = layout.submission(0)
     assert path.read_bytes() == _SUBMISSION_BYTES
     assert _mode(path) == 0o600
+    assert _names(path.parent) == ["0.json"]
+
+
+def test_reserve_submission_without_os_link_creates_the_file_exclusively(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask_022: None
+) -> None:
+    # A platform without os.link at all (#3570).
+    layout = _layout(tmp_path)
+    monkeypatch.delattr(os, "link")
+    record = dict(_SUBMISSION)
+    assert layout.reserve_submission(record) == 0
+    path = layout.submission(0)
+    assert path.read_bytes() == _SUBMISSION_BYTES
     assert _names(path.parent) == ["0.json"]
 
 

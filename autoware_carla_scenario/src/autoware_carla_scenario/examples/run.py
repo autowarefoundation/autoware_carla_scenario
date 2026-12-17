@@ -1813,8 +1813,8 @@ def _fog_density_scale(cfg: DictConfig) -> float | None:
 
 
 def server_backend(cfg: DictConfig) -> str:
-    """``server.backend``, checked: ``carla`` (absent or null too) or
-    ``mini_carla`` (docs/mini_carla.md).
+    """``server.backend``, checked: ``carla`` (absent or null too),
+    ``mini_carla`` or ``in_process`` (docs/mini_carla.md).
 
     Raises:
         ValueError: naming the key, for any other value.

@@ -3,8 +3,8 @@
 A Rust port of `stl_driver` (`/stl_driver`, the policy the framework's
 `driver=stl` runs) for the preview's ego. It is not the policy itself: it
 has no torch, and its search is cheaper. What it keeps, and where it parts
-from upstream, is below. `tests/keeping_in_step.rs` holds the rules to the
-Python ones (see the crate README, "Keeping in step").
+from upstream, is below. `tests/keeping_in_step.rs` holds the rules to a
+frozen golden of the Python ones (see the crate README, "Keeping in step").
 
 ## Kept
 

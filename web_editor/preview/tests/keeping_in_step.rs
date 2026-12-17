@@ -8,7 +8,6 @@ use acs_preview::stl::config::StlConfig;
 use acs_preview::stl::rollout::{col, Signal};
 use acs_preview::stl::rules::RuleSet;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const CRATE: &str = env!("CARGO_MANIFEST_DIR");
@@ -72,26 +71,10 @@ fn the_mini_carla_library_is_the_pinned_release() {
     );
 }
 
-/// STL driver: the sources the port follows are the ones it was checked against.
-#[test]
-fn the_stl_driver_sources_are_the_ones_ported() {
-    let recorded: Value = serde_json::from_str(&read(&format!(
-        "{CRATE}/tests/fixtures/stl_source_hash.json"
-    )))
-    .unwrap();
-    for (path, hash) in recorded.as_object().unwrap() {
-        let digest = Sha256::digest(std::fs::read(repo(path)).unwrap());
-        let now: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(
-            hash.as_str().unwrap(),
-            now,
-            "{path}: stl_driver changed: re-check the port and regenerate the golden \
-             (web_editor/preview/tests/gen_stl_golden.py)"
-        );
-    }
-}
-
-/// STL driver: the port's rules give the Python rules' robustness.
+/// STL driver: the port's rules give the robustness the Python rules gave on
+/// the frozen traces of `fixtures/stl_golden.json`. stl_driver is Rust now
+/// and the preview is to be replaced by the framework itself under Pyodide
+/// (#3570), so the golden is no longer regenerated nor held to its sources.
 #[test]
 fn the_rules_match_the_python_driver() {
     let golden: Value =

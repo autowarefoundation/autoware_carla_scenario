@@ -22,6 +22,8 @@ Usage from a scenario::
 See ``autoware_carla_scenario/docs/driver_interface.md`` for the full picture.
 """
 
+from typing import TYPE_CHECKING
+
 from .base import (
     BaseEgoDriverClient,
     DriveOutcome,
@@ -32,8 +34,10 @@ from .base import (
     EgoObservation,
 )
 from .control import ControlConfig, TrajectoryFollower, VehicleCommand
-from .egodriver_client import EgoDriverGrpcClient
 from .geometry import Pose, Trajectory
+
+if TYPE_CHECKING:
+    from .egodriver_client import EgoDriverGrpcClient
 
 __all__ = [
     "BaseEgoDriverClient",
@@ -50,3 +54,14 @@ __all__ = [
     "Trajectory",
     "VehicleCommand",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """Import the gRPC client on first use (PEP 562): it needs grpcio, which
+    Pyodide has not, and importing this package must work without it."""
+    if name == "EgoDriverGrpcClient":
+        from .egodriver_client import EgoDriverGrpcClient  # noqa: PLC0415
+
+        globals()[name] = EgoDriverGrpcClient
+        return EgoDriverGrpcClient
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

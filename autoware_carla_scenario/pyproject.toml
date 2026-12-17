@@ -56,18 +56,25 @@ dependencies = [
     # Headless: the only OpenCV calls in this package are imencode and
     # pointPolygonTest -- there is no imshow/namedWindow anywhere, so the GUI
     # build would add ~125 MB of GTK/GStreamer libraries (and a libGL system
-    # dependency) that nothing calls.
-    "opencv-python-headless>=4.8",
+    # dependency) that nothing calls. Not on Pyodide (#3570): there is no
+    # wasm wheel of it on PyPI (Pyodide's distribution has its own
+    # opencv-python, which provides cv2 too); the JPEG encoding of a driver
+    # camera, its only use on the run path, imports it when it encodes.
+    "opencv-python-headless>=4.8; sys_platform != 'emscripten'",
     "numpy>=1.21",
     "pytest>=9.0.1",
     # The static check (typecheck/, docs/typecheck.md): ty type-checks a
     # scenario's modules and the program that builds it from its config.
     # Pinned: a release of ty adds and changes diagnostics, so a scenario that
     # passed could fail after an upgrade; bump it on purpose, with the suite.
-    "ty==1.3.0",
+    # Not on Pyodide (#3570): ty is a native executable with no wasm build,
+    # and the check runs it as a process; without it the check is skipped,
+    # saying ty is not installed.
+    "ty==1.3.0; sys_platform != 'emscripten'",
     # The two checks ty does not make (typecheck/mypy_pass.py): a comparison
     # that is always False (--strict-equality) and a % format Python fails on.
-    "mypy>=1.19.0",
+    # Not on Pyodide, with ty: it only runs beside it.
+    "mypy>=1.19.0; sys_platform != 'emscripten'",
     "python-dotenv>=1.2.2",
     # `lanelet2` and `autoware_lanelet2_extension_python` are provided by
     # simple-lanelet2.  1.4 is the release whose `lanelet2.io.load` can name a
@@ -105,8 +112,11 @@ dependencies = [
     # 4.15.5 on (4.15.8, 4.16, 5.x) the aarch64 wheel is built for glibc 2.38
     # (manylinux_2_38; 4.15.5-4.15.7 have no Linux wheel), newer than the
     # Debian bookworm scenario image's 2.36, which then compiles Z3 from
-    # source and fails; 4.13-4.15.4's is manylinux_2_34.
-    "z3-solver>=4.13,<4.15.5",
+    # source and fails; 4.13-4.15.4's is manylinux_2_34. On Pyodide (#3570)
+    # the cap does not apply: the first wasm wheel is 5.x's
+    # (pyemscripten_2026_0), and its glibc is not the image's.
+    "z3-solver>=4.13,<4.15.5; sys_platform != 'emscripten'",
+    "z3-solver>=4.13; sys_platform == 'emscripten'",
     # `authoring/wheelhouse.py` reads a scenario package's `requires-python`
     # to choose the interpreters its wheelhouse is built for.
     "packaging>=23.0",
@@ -123,7 +133,10 @@ dependencies = [
     # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
     # releases read the devkit's older contract, which misreads them.
     "carla-driver-interface>=2.7.0,<3",
-    "grpcio>=1.60",
+    # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
+    # it (the egodriver client, the Autoware bridge server, the pedestrian
+    # motion client), and each imports it when it is used.
+    "grpcio>=1.60; sys_platform != 'emscripten'",
     # The vendored modules are protobuf 4.25 gencode, which every runtime from
     # 4.25 through 7.x loads. The 4.x runtime itself cannot load on Python 3.14,
     # so the range has to reach past it; the ceiling is the newest major tested.

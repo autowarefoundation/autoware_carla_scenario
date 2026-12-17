@@ -86,6 +86,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Callable, Mapping, Sequence
 
+from ..nesting import NestedTooDeep, check_expression_depth
 from .constraints import _real_number
 from .distributions import NormalDistribution
 
@@ -529,7 +530,10 @@ def parse_relation(text: Any, label: str) -> Relation:
             f"{label} must be a relation such as 'a.x > b.y + 1', got {text!r}"
         )
     try:
+        check_expression_depth(text.strip())
         parsed = ast.parse(text.strip(), mode="eval")
+    except NestedTooDeep as exc:
+        raise ValueError(f"{label}: {text!r} is nested too deep: {exc}") from exc
     except SyntaxError as exc:
         raise ValueError(f"{label}: {text!r} does not parse: {exc.msg}") from exc
     relation = Relation(
@@ -619,7 +623,10 @@ def parse_term(text: Any, label: str) -> Term:
     if not source:
         raise ValueError(f"{label} must be an expression, got a blank")
     try:
+        check_expression_depth(source)
         parsed = ast.parse(source, mode="eval")
+    except NestedTooDeep as exc:
+        raise ValueError(f"{label}: {source!r} is nested too deep: {exc}") from exc
     except SyntaxError as exc:
         raise ValueError(f"{label}: {source!r} does not parse: {exc.msg}") from exc
     tree = _node(parsed.body, label)
@@ -645,8 +652,9 @@ def rename_keys(text: str, mapping: Mapping[str, str]) -> str:
     A text that does not parse is returned as written, for the parser to
     refuse where it is read."""
     try:
+        check_expression_depth(str(text).strip())
         tree = ast.parse(str(text).strip(), mode="eval")
-    except SyntaxError:
+    except (SyntaxError, NestedTooDeep):
         return str(text)
     return ast.unparse(_Renamer(mapping).visit(tree))
 
@@ -657,9 +665,9 @@ def rename_keys(text: str, mapping: Mapping[str, str]) -> str:
 def _z3() -> Any:
     """The z3 module, imported on first use: a sweep without relations never
     loads the solver."""
-    import z3  # noqa: PLC0415
+    from ..platform_dependency import import_dependency  # noqa: PLC0415
 
-    return z3
+    return import_dependency("z3", "z3-solver", "`sweep.relations`")
 
 
 def _exact(value: float | Fraction) -> str:

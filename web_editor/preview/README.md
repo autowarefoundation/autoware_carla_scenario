@@ -105,15 +105,13 @@ fails when one moves without it:
    upstream releases the library the dependency is a commit, and the test
    only reports the two versions: move the dependency to the tag when it
    exists.
-2. **The STL driver's rules.** `tests/gen_stl_golden.py` evaluates the
-   Python rules on fixed signal traces (`fixtures/stl_golden.json`) and
-   records the SHA-256 of `stl_driver/src/stl_driver/rules.py` and
-   `config.py` (`fixtures/stl_source_hash.json`). The test asserts the
+2. **The STL driver's rules.** `fixtures/stl_golden.json` holds the Python
+   rules' robustness on fixed signal traces, frozen: the test asserts the
    port's per-rule robustness matches within 1e-4, the rule list (names,
-   weights, margins, hard) and the signal columns, and fails with "stl_driver
-   changed: re-check the port and regenerate the golden" when either source
-   changes. Regenerate with
-   `cd stl_driver && uv sync && uv run python ../web_editor/preview/tests/gen_stl_golden.py`.
+   weights, margins, hard) and the signal columns. It is no longer
+   regenerated nor checked against stl_driver's sources: stl_driver was
+   rewritten in Rust, and this preview is to be replaced by the framework
+   itself running under Pyodide (#3570).
 3. **Primitives.** Every action and condition type of the framework (read
    from `web_editor/app/src/generated/editor_schema.json` and from the
    registry, `authoring/registry.py`) must be in `SUPPORTED_*` or
