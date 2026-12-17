@@ -1557,7 +1557,13 @@ def _across(group: Sequence[int], lanelet_map: Any) -> List[Tuple[float, float, 
         t = f - j
         a = _at_fraction(*lines[j], u)
         b = _at_fraction(*lines[j + 1], u)
-        out.append(tuple(a[i] + t * (b[i] - a[i]) for i in range(3)))  # type: ignore[arg-type]
+        out.append(
+            (
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+                a[2] + t * (b[2] - a[2]),
+            )
+        )
     return out
 
 
