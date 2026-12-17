@@ -1185,6 +1185,7 @@ def build_construction_zone_action(
     """Build a :class:`ConstructionZoneAction`."""
     from ..actions.construction_zone import ConstructionZoneAction  # noqa: PLC0415
     from ..adversity.construction import ConstructionSettings  # noqa: PLC0415
+    from ..trajectory.authoring import authored_route_pose  # noqa: PLC0415
 
     params = compiled.params
     settings = ConstructionSettings(
@@ -1199,6 +1200,9 @@ def build_construction_zone_action(
         termination_zone_length=params["termination_zone_length"],
         side=str(params["side"]),
     )
+    route_pose = authored_route_pose(
+        route_vertex=params["route_pose"],
+    )
     return ConstructionZoneAction(
         lanelet_id=params["lanelet_id"],
         start_s=params["start_s"],
@@ -1211,6 +1215,7 @@ def build_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+        route_pose=route_pose,
     )
 
 
@@ -1430,6 +1435,7 @@ def build_urban_construction_zone_action(
     """Build a :class:`ConstructionZoneAction`."""
     from ..actions.construction_zone import ConstructionZoneAction  # noqa: PLC0415
     from ..adversity.construction import ConstructionSettings  # noqa: PLC0415
+    from ..trajectory.authoring import authored_route_pose  # noqa: PLC0415
 
     params = compiled.params
     settings = ConstructionSettings(
@@ -1441,6 +1447,9 @@ def build_urban_construction_zone_action(
         merge_distance=params["merge_distance"],
         merge_signs=params["merge_signs"],
         side=str(params["side"]),
+    )
+    route_pose = authored_route_pose(
+        route_vertex=params["route_pose"],
     )
     return ConstructionZoneAction(
         lanelet_id=params["lanelet_id"],
@@ -1454,6 +1463,7 @@ def build_urban_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+        route_pose=route_pose,
     )
 
 

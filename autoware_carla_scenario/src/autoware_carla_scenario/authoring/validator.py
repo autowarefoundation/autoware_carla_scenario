@@ -1144,6 +1144,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_spawn_target(out, path, node)
     if node.type in ("construction_zone", "urban_construction_zone", "stalled_object"):
         _check_spans(out, path, node)
+    if node.type in _ZONE_TYPES:
+        _check_zone_place(out, path, node)
     if node.type in ("traffic_parameters", "vehicle_parameters"):
         _check_traffic_parameters(out, path, node)
     if node.type in ("traffic_source", "traffic_sink"):
@@ -1534,6 +1536,49 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
     if _is_blank(lanelet) or not _coercible_float(lanelet):
         return False
     return int(float(str(lanelet))) > 0
+
+
+#: The cards that lay out a construction zone, on a lanelet or a route pose.
+_ZONE_TYPES = ("construction_zone", "urban_construction_zone")
+
+
+def _zone_on_route(holder: object) -> bool:
+    """Whether *holder* is a construction zone card placed by a route pose,
+    which takes the place of its lanelet (then 0)."""
+    if not isinstance(holder, ActionNode) or holder.type not in _ZONE_TYPES:
+        return False
+    route = holder.params.get("route_pose")
+    return bool(route) and not _is_blank(route)
+
+
+def _check_zone_place(out: _Collector, path: str, node: ActionNode) -> None:
+    """A construction zone's route pose is one ``lane`` vertex without an
+    offset or a yaw, as
+    :class:`~..actions.construction_zone.ConstructionZoneAction` takes it
+    (whether the route search has its anchor is checked with the route; a
+    zone with neither a route pose nor a lanelet, by its lanelet slot)."""
+    if not _zone_on_route(node):
+        return
+    try:
+        rows = parse_route_vertices(node.params.get("route_pose"))
+    except ValueError:
+        return  # already reported against the field
+    if len(rows) != 1 or rows[0].get("kind") != "lane":
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose is one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...').",
+            node.id,
+        )
+        return
+    row = rows[0]
+    if row.get("offset") or row.get("yaw") is not None:
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose takes ds, d_lane and anchor: its "
+            "side and work zone offset place it across the lane.",
+            node.id,
+        )
 
 
 def _number(params: dict[str, Any], key: str) -> Optional[float]:
@@ -3981,7 +4026,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         params.get(key),
                         "A route pose is",
                     )
-        if action.type == "spawn" and params.get("route_pose"):
+        if action.type in ("spawn", *_ZONE_TYPES) and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",
                 action.id,
@@ -4153,6 +4198,8 @@ def _check_required_lanelets(out: _Collector, document: ScenarioDocument) -> Non
         raw = _with_default(field_spec, holder.params.get(slot.field))
         if _is_blank(raw) or not _coercible_int(raw) or int(str(raw).strip()) > 0:
             continue
+        if _zone_on_route(holder):
+            continue  # its lane is where its route pose lands
         out.error(
             slot.key,
             f"{field_spec.label} is required: pick a lanelet ({spec.title}).",
