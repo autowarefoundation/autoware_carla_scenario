@@ -2,7 +2,7 @@
 # project (`pyproject.toml`). `core` is the whole decision step; the PyO3
 # binding joins it as a second member.
 [workspace]
-members = ["core"]
+members = ["core", "python"]
 resolver = "2"
 
 [workspace.package]

@@ -1,0 +1,22 @@
+[package]
+name = "stl-driver-python"
+version = "0.1.0"
+description = "The Python binding of the STL driver's core: `stl_driver._core`"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+# Nothing to test here without an interpreter: the Python tests exercise it.
+test = false
+doctest = false
+
+[dependencies]
+stl-driver-core = { path = "../core" }
+serde = "1"
+serde_json = "1"
+# abi3 from Python 3.10: one wheel for every CPython 3.10 to 3.14, and the
+# same for Pyodide's.
+pyo3 = { version = "0.29", features = ["abi3-py310"] }
