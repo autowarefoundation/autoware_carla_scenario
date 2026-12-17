@@ -1631,7 +1631,7 @@ def _live_t4_scene(
     from ..t4_scene.live import LiveT4Scene  # noqa: PLC0415
 
     return LiveT4Scene(
-        round(config.t4_scene_history_s / 0.1) + 1,
+        config.t4_scene_history_rows,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,
     )

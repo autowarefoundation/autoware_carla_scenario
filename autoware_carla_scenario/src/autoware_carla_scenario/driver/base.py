@@ -54,6 +54,38 @@ DEFAULT_CAMERA_LOGICAL_ID: str = "camera_front_wide_120fov"
 #: Logical id of a driver LiDAR given none (:class:`DriverLidarConfig`).
 DEFAULT_LIDAR_LOGICAL_ID: str = "lidar_top"
 
+#: The time between two rows of a live T4Scene (:attr:`DriverClientConfig.t4_scene`).
+T4_SCENE_ROW_S: float = 0.1
+
+
+def _t4_scene_history_rows(seconds: float) -> int:
+    """The rows a T4Scene reaching *seconds* back holds, the current one
+    included: *seconds* must be a multiple of :data:`T4_SCENE_ROW_S` (0 is
+    the current row alone).
+
+    A value within 1e-9 s of a multiple counts as one (0.3 is not exact in
+    binary, and ``0.3 / 0.1`` is 2.9999999999999996), as
+    :func:`~autoware_carla_scenario.constants.tick_multiple` counts ticks: a
+    value between two rows is refused, not rounded to one of them (#3538).
+
+    Raises:
+        ValueError: If *seconds* is negative, not finite, or not a multiple of
+            :data:`T4_SCENE_ROW_S`.
+    """
+    error = ValueError(
+        f"driver.t4_scene_history_s={seconds} is not a multiple of the "
+        f"{T4_SCENE_ROW_S} s between a scene's rows (0.0, 0.1, 0.2, ...)"
+    )
+    # Compared in rows, not seconds: above about 1e7 s, the product of the
+    # rows and 0.1 is more than 1e-9 s off a value that is a multiple.
+    rows = seconds / T4_SCENE_ROW_S
+    if not math.isfinite(rows):
+        raise error
+    whole = round(rows)
+    if whole < 0 or abs(rows - whole) > 1e-9 / T4_SCENE_ROW_S:
+        raise error
+    return whole + 1
+
 
 def _number(key: str, value: float) -> float:
     """*value*, a config's float field as it holds it, checked and returned as
@@ -594,7 +626,8 @@ class DriverClientConfig:
 
     t4_scene_history_s: float = 3.0
     """How far back a scene reaches, the current row aside: its rows are 0.1 s
-    apart. A run younger than this sends the rows it has."""
+    apart, so this is a multiple of 0.1 s (within 1e-9 s), not negative.
+    A run younger than this sends the rows it has."""
 
     t4_scene_wheel_base_m: Optional[float] = None
     """The ego's wheel base (positive), written in the scenes' ego shape;
@@ -685,6 +718,12 @@ class DriverClientConfig:
             # True, which the session would be handed as 1.
             check_seed("driver.random_seed", seed)
         self._check_numbers()
+
+    @property
+    def t4_scene_history_rows(self) -> int:
+        """The rows a scene holds, the current one included:
+        :attr:`t4_scene_history_s` in 0.1 s rows, plus one (3.0 s is 31)."""
+        return _t4_scene_history_rows(self.t4_scene_history_s)
 
     def _check_types(self) -> None:
         """Read the switches strictly, and refuse a number field holding a
@@ -820,6 +859,9 @@ class DriverClientConfig:
         ):
             if not math.isfinite(value):
                 raise ValueError(f"driver.{key} must be finite, got {value}")
+        # The scene's rows are 0.1 s apart: a value between two would be
+        # rounded to one of them, half a row down (#3538).
+        _t4_scene_history_rows(self.t4_scene_history_s)
         for key, optional in (
             ("rear_axle_offset_m", self.rear_axle_offset_m),
             ("t4_scene_wheel_base_m", self.t4_scene_wheel_base_m),
