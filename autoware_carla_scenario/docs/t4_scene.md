@@ -65,14 +65,22 @@ its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a `driver.policy_timestep_s` that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
 with the current sweep on it at its true time. Every row's time is the run's
-clock on its frame: nanoseconds since the run's first tick, the frame the clock
-starts on, as the trajectory log's `t` and the exported scene (below) give the
-same frame. Before that tick -- a run-up's rows (`driver.warmup_s`) -- times
-are negative, and while the run-up lasts, before the clock starts, the current
-row is 0. A drive a whole number of 0.1 s after the run's first tick has the
-rows the log converts to. The runner records that first tick before it steps
-the world, and the policy is first asked on the next one, so with a step that
-is a multiple of 0.1 s (the default) the drives usually fall a tick off the
+clock on its frame: nanoseconds since the run's first frame -- the frame the
+trajectory log's `t` = 0 is on, the exported scene's first row (below) -- so a
+frame has the same time in a live scene as in the log and its export. A
+run-up's rows (`driver.warmup_s`), before that frame, are negative. While the
+run-up lasts, before the run's clock starts, the scenes' times count from
+their first tick instead; they move to the run's clock once, on its first
+tick, and stay there. That is not the policy's own clock, which stamps the
+egodriver observations' sensor data and reads 0 on the frame its session
+started ([A stack serving the policy's world](driver_interface.md#a-stack-serving-the-policys-world-driverbridge)):
+the two differ by the run-up and the runner's brake-release ticks. A drive a
+whole number of 0.1 s after the run's first frame has the rows the log
+converts to, but for that frame itself: the runner records it before it steps
+the world and tells the ego of the next tick first, so a live scene never
+holds it, and a young run's scene lacks the export's first row. For the same
+reason the policy is first asked a tick after it, so with a step that is a
+multiple of 0.1 s (the default) the drives usually fall a tick off the
 exported scene's grid: their rows are the log's ticks between the export's,
 0.1 s apart, at the log's times, and two scenes' rows need not fall on the
 same times. A run younger than `t4_scene_history_s` sends the rows it has.

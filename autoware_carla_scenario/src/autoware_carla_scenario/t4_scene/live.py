@@ -30,14 +30,17 @@ counted back from it, so a policy stepping at any multiple of the tick (0.05,
 its true time.  Before the run has ``history_rows`` rows, the scene has fewer
 -- the driver decides what a short history means, nothing is made up here.
 
-Every row's time is the run's clock on its frame -- the ``t`` of the run's
-trajectory log, and the time the exported scene gives it -- not the time since
-this log's first row: the runner records the clock's first frame before it
-ticks, and the ego is first told of a tick one after it (and, with a run-up,
-of ticks before it).  Each tick's frame and the clock's reading on it (the
-``elapsed`` it is recorded at) say on which frame the clock read 0 (#3537).
-On a tick on the offline converter's grid (a whole ``step_s`` since that
-frame) the rows are the converter's.
+Once the run's clock has started, every row's time is that clock's on its
+frame -- the ``t`` of the run's trajectory log, and the time the exported
+scene gives it -- not the time since this log's first row: the runner records
+the clock's first frame before it ticks, and the ego is first told of a tick
+one after it (and, with a run-up, of ticks before it).  The first tick told a
+non-zero ``elapsed`` says on which frame the clock read 0 (#3537).  Before
+that -- a run-up's ticks, all told 0 -- the times count from the first tick
+taken, so the scenes' clock moves once, when the run's starts, and the
+run-up's rows are before 0 from then on.  On a tick on the offline
+converter's grid (a whole ``step_s`` since the clock's first frame) the rows
+are the converter's.
 """
 
 from __future__ import annotations
@@ -213,9 +216,11 @@ class LiveT4Scene:
         #: frozen at its last row, and no scene is made from it any more.
         self._stopped = False
         #: The first tick taken: no row is older.  The log's ``first_frame``
-        #: is instead the frame the run's clock read 0 on, which the rows'
-        #: times count from (:meth:`record`).
+        #: is instead what the rows' times count from (:meth:`record`).
         self._first_tick = -1
+        #: The frame the run's clock read 0 on, once a tick has said
+        #: (``None`` before: a run-up's ticks are told 0).
+        self._clock_start: Optional[int] = None
 
     # -- recording ------------------------------------------------------------
 
@@ -235,8 +240,9 @@ class LiveT4Scene:
         told of the ego then; keep only the rows a scene can still read.
 
         *elapsed* is the run's clock on the tick, as the runner tells the ego
-        (``0`` before it starts): the rows' times count from the frame it
-        read 0 on, as the run's trajectory log's do.
+        (``0`` before it starts): once a tick is told more, the rows' times
+        count from the frame the clock read 0 on, as the run's trajectory
+        log's do; until then, from the first tick taken.
 
         *unseen* are the ids of the road users ``driver.actor_sensors`` have
         the policy not see on this tick
@@ -263,12 +269,16 @@ class LiveT4Scene:
             self._first_tick = log.last_frame
         # The rows' times are the run's clock's, as in its trajectory log and
         # the scene exported from it: counted from the frame the clock read 0
-        # on -- this tick's, *elapsed* earlier.  Not from the first tick
-        # taken, which is one after the clock's first frame, the one the
-        # runner records before it ticks (#3537).  Before the clock starts
-        # (a run-up's ticks, told 0) that is the tick itself.
-        if math.isfinite(elapsed):
-            log.first_frame = log.last_frame - round(elapsed * 1e9 / _TICK_NS)
+        # on -- the first tick told it has started, *elapsed* earlier.  Not
+        # from the first tick taken, which is one after the clock's first
+        # frame, the one the runner records before it ticks (#3537).  Before
+        # then (a run-up's ticks, all told 0) they count from the first tick
+        # taken, so the scenes' clock moves once, not on every tick.
+        if self._clock_start is None and math.isfinite(elapsed) and elapsed > 0.0:
+            self._clock_start = log.last_frame - round(elapsed * 1e9 / _TICK_NS)
+        log.first_frame = (
+            self._first_tick if self._clock_start is None else self._clock_start
+        )
         # How the policy is told of the road users on this row, where a
         # PerceptionFaultInjectionAction has it differ: a row keeps what was
         # reported on it, as a perception stack's history would.

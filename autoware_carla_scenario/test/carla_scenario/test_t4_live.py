@@ -643,36 +643,42 @@ def test_a_drive_on_the_runs_grid_has_the_exported_rows(tmp_path: Path) -> None:
 
 
 def test_a_run_ups_rows_are_before_the_runs_first_tick() -> None:
-    """A run-up's ticks, before the clock starts, are told time 0: their
-    scenes' current row is 0.  Once it starts, a frame's time is the run's
-    clock's, the run-up's rows before 0, the ticks between (the runner's
-    own, the ego not told of them) without a row."""
+    """A run-up's ticks, before the clock starts, are all told time 0: their
+    scenes count from the first tick, one clock, so a frame keeps its time
+    from scene to scene.  Once the clock starts, the scenes move to it, once:
+    a frame's time is the run's clock's, the run-up's rows before 0, the
+    ticks between (the runner's own, the ego not told of them) without a row."""
     world = _World()
     live = LiveT4Scene(history_rows=31)
     live.start(world)
 
-    def tick(frame: int, elapsed: float) -> pb.T4Scene:
+    def tick(frame: int, elapsed: float) -> dict[int, int]:
         world.frame = frame
         world.snapshot = [_ActorSnapshot(1, 0.5 * (frame - 90), 10.0)]
         live.record(world, elapsed)
         scene = live.scene("run")
         assert scene is not None
-        return scene
+        return dict(
+            zip(
+                _numeric(scene.frame_indices).tolist(),
+                _numeric(scene.timestamps_ns).tolist(),
+            )
+        )
 
+    seen: dict[int, int] = {}
     for frame in range(90, 95):  # the run-up
-        scene = tick(frame, 0.0)
-        stamps = list(_numeric(scene.timestamps_ns))
-        assert stamps[-1] == 0
-        frames = list(_numeric(scene.frame_indices))
-        assert stamps == [(f - frame) * 50_000_000 for f in frames]
+        times = tick(frame, 0.0)
+        assert times == {f: (f - 90) * 50_000_000 for f in times}
+        # The same frame, the same time, in every run-up scene.
+        assert all(seen.get(f, t) == t for f, t in times.items())
+        seen.update(times)
     for frame in range(101, 106):  # the clock started on frame 100
-        scene = tick(frame, 0.05 * (frame - 100))
-    frames = list(_numeric(scene.frame_indices))
-    assert frames == list(range(91, 106, 2))
-    assert list(_numeric(scene.timestamps_ns)) == [
-        (f - 100) * 50_000_000 for f in frames
-    ]
-    assert list(_numeric(scene.ego.available)) == [f <= 94 or f >= 101 for f in frames]
+        times = tick(frame, 0.05 * (frame - 100))
+        assert times == {f: (f - 100) * 50_000_000 for f in times}
+    assert list(times) == list(range(91, 106, 2))
+    scene = live.scene("run")
+    assert scene is not None
+    assert list(_numeric(scene.ego.available)) == [f <= 94 or f >= 101 for f in times]
 
 
 def test_a_long_run_keeps_a_bounded_window() -> None:

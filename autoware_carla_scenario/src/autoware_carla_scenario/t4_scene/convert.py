@@ -166,6 +166,8 @@ class _Log:
     rows: dict[int, tuple[npt.NDArray[np.float64], dict[int, str]]] = field(
         default_factory=dict
     )
+    #: What the rows' times count from: the first tick's frame; for a live
+    #: log, the run's clock's first frame, which may have no row.
     first_frame: int = -1
     last_frame: int = -1
     #: The frame an entity spawned hidden was put on its place, by actor id.
@@ -1030,8 +1032,10 @@ def log_to_scene(
     ego = log.actors[ego_id]
     scene = pb.T4Scene(current_index=current_index)
     _fill_metadata(scene, log, stem)
-    # Nanoseconds since the log's first tick: one clock for every scene of a
-    # run, however late its rows start.
+    # Nanoseconds since the log's first frame: one clock for every scene of a
+    # run, however late its rows start.  A live log's scenes count from the
+    # run's clock's first frame too, once it has started; a run-up's scenes,
+    # before it, from their first tick (t4_scene.live).
     scene.timestamps_ns.CopyFrom(
         _array([(f - log.first_frame) * _TICK_NS for f in frames], "i8")
     )
