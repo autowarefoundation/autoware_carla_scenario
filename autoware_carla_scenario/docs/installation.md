@@ -137,35 +137,14 @@ check `server.host` and `server.port` when the message appears.
 
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
-dependency of the package (`typesafe-carla==0.15.1`, from PyPI, Linux
-x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. The
-static check writes ty stubs of its API ([Static Check](typecheck.md)). It
-pulls in `typesafe-carla-toolchain`, the Codon compiler typesafe_carla is
-built with. The official
-`carla` wheels are not used, and no extra has to be requested.
-
-The released wheel on PyPI carries its CPython package prebuilt
-(`typesafe_carla/carla/_prebuilt`), one build that serves every Python 3.10+,
-so `uv sync` (or `pip install`) is the whole installation: nothing is
-compiled, no C compiler is needed, and nothing is fetched beyond the install
-itself.
-
-Only where no matching prebuilt package exists -- typesafe_carla installed
-from a source checkout or an sdist, edited Codon sources, or a
-`typesafe-carla-toolchain` release other than the one the wheel was built
-with -- does the first `import typesafe_carla.carla` build it instead. That
-build takes 15 to 50 minutes and about 14 GB of RAM, needs a C compiler
-(`cc`), and lands in `~/.cache/typesafe_carla/pycarla`.
-
-```bash
-uv run typesafe-codon pycarla
-```
-
-runs it ahead of time, and reports that there is nothing to build when the
-prebuilt package applies. Set `TYPESAFE_CARLA_PYCARLA_DIR` to put the build
-elsewhere (a directory set this way is used in preference to the prebuilt
-package), and `TYPESAFE_CARLA_PYCARLA_BUILD=0` to make a missing build an
-`ImportError` instead of starting one.
+dependency of the package (`typesafe-carla==1.0.0`, from PyPI, Linux
+x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. It
+is a fully annotated Python package (`py.typed`) over a native library (a C
+ABI over LibCarla) that the wheel carries, one wheel for every Python 3.10+:
+`uv sync` (or `pip install`) is the whole installation, nothing is compiled
+and no C compiler is needed. The static check reads its annotations
+([Static Check](typecheck.md)). The official `carla` wheels are not used, and
+no extra has to be requested.
 
 ### Package Manager
 
@@ -205,15 +184,15 @@ converter separately when you need to generate a map.
     uv sync
     ```
 
-    The CARLA client arrives with its CPython package prebuilt; nothing more
-    to build (see [CARLA client](#carla-client)).
+    The CARLA client arrives with its native library; nothing more to
+    build (see [CARLA client](#carla-client)).
 
 !!! note
     The Lanelet2 binding comes from
     [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2)
     as a prebuilt wheel, so `uv sync` needs no apt packages and no C++
-    toolchain on any host, and the CARLA client's prebuilt CPython package
-    means no `cc` either.
+    toolchain on any host, and the CARLA client's wheel carries its native
+    library, so no `cc` either.
 
 ### From a Wheel
 
@@ -271,10 +250,10 @@ requires a CARLA server: a live one, or one to launch (`scenario-setup`, or
 
 The package's runtime dependencies (declared in `pyproject.toml`):
 
-- `typesafe-carla==0.15.1` (Linux x86_64 and aarch64) — the CARLA client and its Codon
-  library; pulls in `typesafe-carla-toolchain`. Pinned to one release, the
+- `typesafe-carla==1.0.0` (Linux x86_64 and aarch64) — the CARLA client, a
+  typed Python package over its native library. Pinned to one release, the
   version of `mini-carla`, below
-- `mini-carla==0.15.1` (Linux x86_64 and aarch64) — the rendering-free
+- `mini-carla==1.0.0` (Linux x86_64 and aarch64) — the rendering-free
   simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
   released with typesafe-carla under the same version. A dependency rather
   than an extra, so an installation that requests no extras (rosdep's

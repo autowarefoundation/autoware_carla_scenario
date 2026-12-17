@@ -6,18 +6,18 @@
 #
 # Wheels are built on Alpine (everything here is pure Python), installed into a
 # throwaway Debian stage, and only the finished virtualenv reaches the runtime.
-# The runtime cannot be Alpine -- typesafe-carla, its Codon toolchain,
+# The runtime cannot be Alpine -- typesafe-carla (its native library),
 # opencv-python-headless and simple-lanelet2 publish manylinux wheels only.
 #
 # The CARLA client is typesafe_carla (`import typesafe_carla.carla as carla`),
-# whose released wheel carries its CPython package prebuilt: nothing is
+# a Python package over a native library its wheel carries: nothing is
 # compiled here or in a container.
 #
 # The virtualenv does not reach the runtime as one lump. It is installed in
 # four steps and shipped as four layers, ordered from the input that changes
 # least often to the one that changes on every commit:
 #
-#   1. client     the virtualenv, typesafe-carla and its Codon toolchain,
+#   1. client     the virtualenv, typesafe-carla and typing-extensions,
 #                 at the versions uv.lock pins           <- typesafe-carla
 #   2. deps       the framework's third-party closure    <- uv.lock
 #   3. framework  the workspace wheels                   <- framework sources
@@ -65,7 +65,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --out-dir /wheels/framework framework \
     && uv export --directory framework --frozen --no-dev --no-emit-workspace \
         --no-hashes -o /wheels/requirements.txt \
-    && grep -E '^typesafe-carla(-toolchain)?==' /wheels/requirements.txt > /wheels/client.txt
+    && grep -E '^(typesafe-carla|typing-extensions)==' /wheels/requirements.txt > /wheels/client.txt
 
 # The export leaves the workspace out (--no-emit-workspace: the dependency
 # layer must not install the framework), so on its own it would not stop the
@@ -130,11 +130,11 @@ ENV UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
 
 # --- layer 1: the virtualenv and the CARLA client --------------------------
-# typesafe-carla (with its prebuilt CPython package) and its Codon toolchain,
-# on their own and before anything else, at the versions the lock pins:
-# client.txt holds just those two lines of the exported lock, so the layer is
-# a function of those two versions and the base image alone, and two images
-# built for the same client share it whatever else they contain.
+# typesafe-carla and its one dependency, typing-extensions, on their own and
+# before anything else, at the versions the lock pins: client.txt holds just
+# those two lines of the exported lock, so the layer is a function of those
+# two versions and the base image alone, and two images built for the same
+# client share it whatever else they contain.
 COPY --from=wheelhouse /wheels/client.txt /wheels/client.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv --python /usr/local/bin/python3 /opt/venv \
@@ -207,9 +207,7 @@ RUN set -eu; \
 # Reassemble the layers exactly as the runtime stage stacks them and check the
 # result, so a file lost or shadowed by the split fails the build here rather
 # than at run time. The reassembled tree is also the last chance to notice that
-# the client's prebuilt CPython package does not load
-# (TYPESAFE_CARLA_PYCARLA_BUILD=0: a missing or mismatched one is an
-# ImportError here, not a 15-minute compile), or that slimming broke an
+# the client's native library does not load, or that slimming broke an
 # extension module.
 #
 # mypy is checked too, by checking a program it has to report: the scenario
@@ -230,7 +228,7 @@ RUN set -eu; \
 RUN --mount=type=tmpfs,target=/opt/venv \
     sh /usr/local/bin/venv-layer.sh normalize /export \
     && sh /usr/local/bin/venv-layer.sh stack /export /opt/venv \
-    && TYPESAFE_CARLA_PYCARLA_BUILD=0 /opt/venv/bin/python -c "import typesafe_carla.carla as carla, cv2, lanelet2, numpy, scipy.interpolate, shapely; from importlib.metadata import version; from typesafe_carla import paths; carla.Location(1.0, 2.0, 3.0); print('typesafe-carla ' + version('typesafe-carla') + ' (CARLA ' + paths.native_info()['carla_git_ref'] + '); native extension modules import cleanly')" \
+    && /opt/venv/bin/python -c "import typesafe_carla.carla as carla, cv2, lanelet2, numpy, scipy.interpolate, shapely; from importlib.metadata import version; from typesafe_carla import paths; carla.Location(1.0, 2.0, 3.0); print('typesafe-carla ' + version('typesafe-carla') + ' (CARLA ' + paths.native_info()['carla_git_ref'] + '); native extension modules import cleanly')" \
     && out="$(/opt/venv/bin/python -m mypy --config-file= --no-incremental --cache-dir=/dev/null --show-error-codes -c "$(printf 'from typing import Optional\ndef f(x: Optional[int]) -> int:\n    return x\n')" 2>&1 || true)" \
     && if printf '%s\n' "${out}" | grep -q '\[return-value\]'; then echo 'mypy reads its typeshed'; else printf '%s\n' "${out}" >&2; exit 1; fi \
     && printf 'import cv2\nimport lanelet2.geometry\n\nlanelet2.geometry.distance\ncv2.imencode\n' > /tmp/ty-stubs.py \
@@ -270,8 +268,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     VIRTUAL_ENV=/opt/venv \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    HYDRA_FULL_ERROR=1 \
-    TYPESAFE_CARLA_PYCARLA_BUILD=0
+    HYDRA_FULL_ERROR=1
 
 LABEL org.opencontainers.image.title="autoware_carla_scenario scenario package" \
       org.opencontainers.image.description="A generated scenario package with its CARLA client (typesafe_carla)" \

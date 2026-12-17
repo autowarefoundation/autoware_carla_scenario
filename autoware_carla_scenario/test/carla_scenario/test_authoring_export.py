@@ -2174,10 +2174,10 @@ class TestCarlaClient:
         assert "find-links" not in data.get("tool", {}).get("uv", {})
         assert not (package / "carla_wheels").exists()
 
-    def test_the_readme_names_the_client_and_its_prebuilt_package(
+    def test_the_readme_names_the_client_and_its_native_library(
         self, package: Path
     ) -> None:
-        """The client is typesafe_carla, whose wheel carries its CPython package.
+        """The client is typesafe_carla, whose wheel carries its native library.
 
         The README has to name the import a scenario uses -- never the official
         `carla` package -- and tell an offline installer that nothing has to be
@@ -2185,7 +2185,8 @@ class TestCarlaClient:
         """
         readme = (package / "README.md").read_text()
         assert "import typesafe_carla.carla as carla" in readme
-        assert "prebuilt" in readme
+        assert "native library its wheel carries" in readme
+        assert "compiles nothing" in readme
         assert "carla-*.whl" not in readme
         assert "extra" not in readme
 
@@ -2744,13 +2745,13 @@ class TestExportSelfCheck:
         assert wheelhouse is not None, result.log
         assert wheelhouse.root.is_dir()
         # The scenario's own wheel and the framework -- the two that are not
-        # on any index -- and the CARLA client with the Codon toolchain it
-        # pins, without which the scenario cannot import carla.
+        # on any index -- and the CARLA client, without which the scenario
+        # cannot import carla.
         names = " ".join(wheelhouse.wheels)
         assert "my_cut_in_scenario-" in names
         assert "autoware_carla_scenario-" in names
         assert "typesafe_carla-" in names
-        assert "typesafe_carla_toolchain-" in names
+        assert "typesafe_carla_toolchain-" not in names
         assert (wheelhouse.root / "requirements.txt").is_file()
         readme = (wheelhouse.root / "README.md").read_text()
         # The venv layout is the exporting platform's, because that is the only

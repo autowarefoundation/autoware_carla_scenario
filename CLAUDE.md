@@ -243,20 +243,13 @@ If pre-commit hooks fail:
 
 - **simple-lanelet2** (>=1.2.3) - Provides `lanelet2` and
   `autoware_lanelet2_extension_python` as a single prebuilt wheel
-- **typesafe-carla** (==0.15.1, pinned with the `mini-carla` extra's
+- **typesafe-carla** (==1.0.0, pinned with the `mini-carla` extra's
   **mini-carla**, released with it under the same version: bump the two
   together; `server.backend=mini_carla` runs on it, docs/mini_carla.md) - The CARLA client (CARLA 1.0 by default; Linux
-  x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. Its PyPI wheel
-  carries the CPython package prebuilt (`typesafe_carla/carla/_prebuilt`, one
-  build for every Python 3.10+), so installing it compiles nothing and needs
-  no `cc`. Only where no matching prebuilt package exists (a source checkout
-  or sdist, edited Codon sources, a different typesafe-carla-toolchain) does
-  the first import build it (15-50 min, ~14 GB of memory, needs `cc`) into
-  `~/.cache/typesafe_carla/pycarla`; `typesafe-codon pycarla` does that ahead
-  of time ("nothing to build" when the prebuilt one applies).
-  `TYPESAFE_CARLA_PYCARLA_DIR` overrides the build directory (and wins over the
-  prebuilt package); `TYPESAFE_CARLA_PYCARLA_BUILD=0` turns a missing build
-  into an `ImportError`, as the Docker image does.
+  x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`.
+  From 1.0 it is a fully annotated Python package (`py.typed`) over a native
+  library its wheel carries, so installing it compiles nothing; its
+  compatibility shortcuts are `@deprecated` (ty's `deprecated` rule).
   The official `carla` package is not a dependency and must not be imported.
 - **openodd-py** (>=0.47.1) - Everything OpenODD: the ODD model, the
   OpenODD reader, versions, the bundled default ODD, the sampler, and
@@ -290,9 +283,10 @@ report (`comparison-overlap`, `str-format`: `typecheck/mypy_pass.py`). So:
   checks nothing.
 - The CARLA API is typesafe_carla's (the `typesafe-carla` package): code
   imports it as `import typesafe_carla.carla as carla` (never `import carla`).
-  The check writes strict stubs for it from typesafe_carla's inventory
-  (`typecheck/carla_stubs.py`): a misspelled CARLA method or a wrong argument
-  type is an error.
+  ty reads the package's own annotations: a misspelled CARLA method or a
+  wrong argument type is an error, and so (in a scenario,
+  `typecheck/ty_scenario.toml`) is a compatibility shortcut ty reports as
+  `deprecated`: narrow with `as_vehicle()`, `as_sensor()`, ... first.
 - A scenario class declares the attributes it assigns on `self` at class level
   (`_config: MyConfig`): a bare annotation, so nothing changes at run time.
 - The framework's own source is checked too (`uv run scenario-check --library`,
