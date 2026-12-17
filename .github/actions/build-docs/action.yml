@@ -23,10 +23,39 @@ inputs:
     description: Copy generated PDF to this path (relative to repo root). Skipped if empty or PDF not found.
     required: false
     default: ""
+  build-editor:
+    description: >
+      Build the Scenario Editor (web_editor/, with its WebAssembly preview)
+      into docs/editor/ first, so the site serves it at <site>/editor/.
+      Skipped when web_editor/ is not in the checkout (an older release).
+    required: false
+    default: "true"
 
 runs:
   using: composite
   steps:
+    - name: Check for the Scenario Editor
+      id: editor
+      shell: bash
+      run: |
+        if [ "${{ inputs.build-editor }}" = "true" ] && [ -f web_editor/app/package.json ]; then
+          echo "build=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "build=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Set up the web editor toolchain
+      if: steps.editor.outputs.build == 'true'
+      uses: ./.github/actions/setup-web-editor
+
+    # docs/editor/ is git-ignored: mkdocs copies it as static files, and mike
+    # publishes it with each version (<site>/<version>/editor/).
+    - name: Build the Scenario Editor into the docs
+      if: steps.editor.outputs.build == 'true'
+      shell: bash
+      working-directory: web_editor/app
+      run: npm run build:site
+
     - name: Build documentation for ${{ inputs.package-dir }}
       shell: bash
       env:

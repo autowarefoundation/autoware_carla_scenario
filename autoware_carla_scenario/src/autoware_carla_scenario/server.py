@@ -37,7 +37,7 @@ from .dotenv_file import load_run_dotenv
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
 # environment wins over it.  ``scenario-setup`` loads the same file the same
-# way, and the viewer its VIEWER_* variables (dotenv_file, #2851).
+# way (dotenv_file, #2851).
 load_run_dotenv()
 
 logger = logging.getLogger(__name__)

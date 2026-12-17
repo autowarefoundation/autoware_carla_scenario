@@ -1,9 +1,9 @@
 """Expand a scenario pattern to the config names it matches.
 
 The one resolver behind the ``scenario`` CLI's glob
-(``examples.run._resolve_scenario_glob``) and the viewer's launcher
-(``ui.app._resolve_scenario_names``), so a pattern runs the same scenarios
-from either.  The pattern is matched as :meth:`pathlib.Path.glob` reads it,
+(``examples.run._resolve_scenario_glob``) and the other commands that take a
+scenario pattern (``scenario-check``, ``scenario-expand``, ``scenario-odd``),
+so a pattern names the same scenarios in each.  The pattern is matched as :meth:`pathlib.Path.glob` reads it,
 ``scenario/{pattern}.yaml`` under each config directory, against the files
 :func:`config_files` finds there: ``*`` stays within
 one path component, and a ``**`` component crosses them (zero or more
@@ -18,9 +18,9 @@ would refuse with :class:`NotImplementedError`) or has a ``..``
 component.  A name without glob characters
 (:func:`is_scenario_glob`) matches its one file.  The names are
 Hydra config paths relative to ``scenario/`` without the ``.yaml`` suffix
-(``"lane_change/left"``), each once, in plain string order.  The viewer's
-scenario list (``ui.scanner.list_scenario_configs``) is every name under
-the config directories (:func:`scenario_names`), ordered by path component.
+(``"lane_change/left"``), each once, in plain string order.  The scenario
+list (:func:`scenario_names`) is every name under the config directories,
+ordered by path component.
 
 Both take only what Hydra can compose (:func:`_config_name`): a file, as
 the config registry's own scan does (``registry._config_paths``), so not a
@@ -30,13 +30,12 @@ dangling symlink, and nothing hidden -- no path component below
 is no scenario, and composing it would fail the whole batch (#2481).
 
 A symlinked directory below ``scenario/`` is walked like any other, by
-``**`` and by the viewer's list as by a ``*`` component, so a scenario set
+``**`` and by the scenario list as by a ``*`` component, so a scenario set
 shared into a config directory by a link is found whichever way it is named;
 a link back to a directory above it is not walked again (#2952).
 
 Free of heavy imports (only :mod:`os`, :mod:`fnmatch` and :mod:`pathlib`),
-so the viewer can resolve a
-pattern without importing CARLA through ``examples.run``.
+so a pattern resolves without importing CARLA through ``examples.run``.
 """
 
 from __future__ import annotations
@@ -56,7 +55,7 @@ __all__ = [
 
 def is_scenario_glob(value: str) -> bool:
     """Whether *value* is a pattern (has ``*``, ``?`` or ``[``) rather than
-    one scenario's name: the one test the CLI and the viewer both apply."""
+    one scenario's name: the one test every command applies."""
     return any(ch in value for ch in ("*", "?", "["))
 
 

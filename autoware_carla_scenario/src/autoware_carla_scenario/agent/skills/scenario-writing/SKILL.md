@@ -129,7 +129,7 @@ uv run scenario scenario=<name>/<variant> map=town10hd_opt
 
 **Warning:** `--multirun` without `hydra/sweeper=lanelet_constraint` runs Hydra's basic sweeper, which ignores the scenario's `sweep:` and runs the scenario as configured (it warns).
 
-Results go to `outputs/` (single runs, batches) and `multirun/` (sweeps); browse them with `uv run viewer` (port 9000).
+Results go to `outputs/` (single runs, batches) and `multirun/` (sweeps): read each case's `_result.json`, or judge a sweep's runs with `uv run scenario-gate <dir>`.
 
 ## Discovering Available Conditions and Actions
 

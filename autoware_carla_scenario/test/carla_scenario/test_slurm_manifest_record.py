@@ -21,8 +21,8 @@ it): what ``read_manifest`` gives for each key, as ``manifest[key]``,
 a ``dict`` and the oracles in place of its typed readers, what ``status``,
 ``collect``, ``resubmit --dry-run``, ``unfinished_cases``,
 ``resubmit_target``, the gate, the scripts' inputs, a task's start
-(``worker.run_task``, up to building its cases) and the viewer's batch status
-print, log, write and return.
+(``worker.run_task``, up to building its cases) print, log, write and
+return.
 """
 
 from __future__ import annotations
@@ -458,7 +458,7 @@ def _old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         # The gate's SLURM scan, as gate.evaluate read the manifest as a
         # dict then (#2394).
         patch.setattr(unrecorded_mod, "_slurm_cases", old_slurm_cases)
-        # status, cancel, the busy check and the viewer's case states, as
+        # status, cancel and the busy check, as
         # they read the records then.
         with old_reading(patch):
             yield
@@ -629,7 +629,6 @@ def _script_inputs(layout: BatchLayout) -> list[str]:
 
 def _readers(layout: BatchLayout) -> dict[str, Callable[[], Any]]:
     """Each reader of the batch's manifest, as a call."""
-    from autoware_carla_scenario.ui import slurm_launch
 
     batch = str(layout.batch_dir)
     settings = SlurmSettings()
@@ -668,7 +667,6 @@ def _readers(layout: BatchLayout) -> dict[str, Callable[[], Any]]:
         "collect-command": lambda: submit._collect_command(
             layout, layout.read_manifest(), remote, "70"
         ),
-        "batch-status": lambda: _text(slurm_launch.batch_status(layout.batch_dir)),
         "run-task": lambda: _run_task(layout),
     }
 
@@ -713,9 +711,8 @@ def _run_readers(
 def quiet_slurm(monkeypatch: pytest.MonkeyPatch) -> None:
     """squeue lists no task of any job, a task starts without CARLA, the
     scenarios or signal handlers, and stops before it builds its cases."""
-    from autoware_carla_scenario.ui import slurm_launch
 
-    for module in (slurm_status, submit, slurm_launch):
+    for module in (slurm_status, submit):
         monkeypatch.setattr(module, "squeue_states", lambda job: {})
     monkeypatch.setattr(slurm_status, "cancel_jobs", lambda jobs: True)
     package = types.ModuleType("autoware_carla_scenario.examples")

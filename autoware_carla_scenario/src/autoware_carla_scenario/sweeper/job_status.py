@@ -33,7 +33,7 @@ from ..gate.errored import (
     write_case_unfinished,
 )
 from ..run_outputs import remove_run_outputs, run_output_paths, run_output_stems
-from ..ui.case_paths import job_index
+from ..run_results.case_paths import job_index
 
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
@@ -361,8 +361,8 @@ def _remove_unplanned_job(directory: Path, job_log: Optional[str]) -> None:
             empty.rmdir()
         except OSError:
             logger.warning(
-                "Kept %s: it holds files that are no run's output; the viewer "
-                "lists it as a job without a result.",
+                "Kept %s: it holds files that are no run's output; it reads as "
+                "a job without a result.",
                 directory,
             )
             return

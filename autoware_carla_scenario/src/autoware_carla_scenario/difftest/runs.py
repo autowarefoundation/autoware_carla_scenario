@@ -3,9 +3,9 @@
 A set of runs is one directory the ``scenario`` command wrote: a batch (its
 ``batch_results.json``: a scenario glob, or a route or parameter sweep run as
 one batch), a ``--multirun`` (a job directory per case, each with its
-``.hydra/overrides.yaml``) or a single run.  It is read as the results
-viewer reads a session (``ui.cases``), and each case is keyed by what it ran
-as the viewer's comparison keys it (``ui.comparison.override_key``): its
+``.hydra/overrides.yaml``) or a single run.  It is read with
+:mod:`..run_results.cases`, and each case is keyed by what it ran
+(:func:`..run_results.comparison.override_key`): its
 scenario and its own overrides -- those beyond the command line every case
 of the set shares -- so a case keeps its pair when a sweep's order or size
 changes.  Two cases of one set with the same key (a sweep that names no case
@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from ..gate.errored import CASE_ERRORED, read_case_errored
-from ..ui.case_paths import _only_case, job_index, own_file
-from ..ui.cases import (
+from ..run_results.case_paths import _only_case, job_index, own_file
+from ..run_results.cases import (
     CaseFiles,
     _hydra_overrides,
     batch_case_files,
@@ -30,7 +30,7 @@ from ..ui.cases import (
     is_batch,
     session_overrides,
 )
-from ..ui.comparison import outcome_of, override_key, scenario_of
+from ..run_results.comparison import outcome_of, override_key, scenario_of
 
 __all__ = [
     "RunCase",

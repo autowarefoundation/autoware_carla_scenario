@@ -1960,7 +1960,7 @@ def expand_route(
 
 
 #: Why a sweep that expands to no case is refused -- by the lanelet sweeper,
-#: a ``--multirun`` batch, the viewer and ``scenario-expand`` alike (#1407).
+#: a ``--multirun`` batch and ``scenario-expand`` alike (#1407).
 #: Exit 0 means every case passed: a sweep that tests nothing (a misspelt
 #: constraint, the wrong map) must not look like one. A config without a
 #: sweep is not refused: it expands to itself, one case.

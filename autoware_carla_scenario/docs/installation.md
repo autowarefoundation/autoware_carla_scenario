@@ -238,9 +238,7 @@ package, or by loading a `.env` file (the package depends on
 is loaded, wherever the package is installed, and an exported variable wins
 over the file. These commands load it: `scenario` (the runner) and
 `scenario-setup`, before they parse their options, so `--help` shows the
-defaults it sets; `viewer` takes only the file's `VIEWER_*` variables, so the
-scenario and SLURM runs it starts in its base path load that directory's own
-`.env` for the rest. Python code loads it when it imports
+defaults it sets. Python code loads it when it imports
 `autoware_carla_scenario.server`. In a
 checkout of this repository that is a `.env` at its root (copy
 `autoware_carla_scenario/.env.example` there), found from anywhere inside it.
@@ -255,7 +253,6 @@ trust. The most common variables:
 | `NISHISHINJUKU_MAP_PATH` | when overwriting the built-in `.xodr` | Path inside the CARLA install where the original `.xodr` lives. |
 | `NISHISHINJUKU_XODR_PATH` | outside a checkout | Override the default OpenDRIVE file resolved in `conf/map/nishishinjuku.yaml`. |
 | `NISHISHINJUKU_LANELET2_PATH` | outside a checkout | Override the default Lanelet2 `.osm` path (`data/nishishinjuku.osm`, relative to the current directory). |
-| `VIEWER_BASE_PATH`, `VIEWER_HOST`, `VIEWER_PORT`, `VIEWER_CACHE_DIR`, `VIEWER_RERUN_WEB_VIEWER`, `VIEWER_RERUN_MAP_DIR` | optional | `viewer` web-app overrides (`viewer --help` for the flags that win over them). |
 
 See the [Usage Guide](usage.md) and [Architecture](architecture.md) for
 the full list.
@@ -295,9 +292,8 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   regulatory-element extensions, as a single wheel
 - `tqdm>=4.67.1`
 - `hydra-core>=1.3.2`, `omegaconf>=2.3.0`
-- `fastapi>=0.115.0`, `starlette>=0.37.2`, `uvicorn[standard]>=0.34.0`,
-  `jinja2>=3.1.0` — result viewer and Scenario Editor
-- `python-multipart>=0.0.9` — reads the Scenario Editor's form posts
+- `jinja2>=3.1.0` — renders the scaffold's and an exported Scenario
+  Package's templates
 - `pyyaml>=6.0`, `pydantic>=2.0.0`
 - `openodd-py>=0.47.1` — ASAM OpenODD: the ODD model, the sampler and
   coverage; this package is its CARLA backend

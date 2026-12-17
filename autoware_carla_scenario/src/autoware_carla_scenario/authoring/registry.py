@@ -43,7 +43,7 @@ from ..metrics import BUILT_IN_METRICS
 # seed field is bounded by MAX_SEED, as its constructor's check_seed is.
 from ..seed import MAX_SEED
 from dataclasses import dataclass, replace
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from typing import Any, Literal, Optional
 
 __all__ = [
@@ -73,7 +73,6 @@ __all__ = [
     "TRAFFIC_LIGHT_STATES",
     "TRUTHY_VALUES",
     "FALSY_VALUES",
-    "is_checked",
     "read_bool",
     "action_specs",
     "binding_specs",
@@ -167,9 +166,7 @@ INT_LIST_KINDS: tuple[FieldKind, ...] = ("int_list", "lanelet_list")
 #: would promise that a search fills the whole set.
 SEARCHABLE_LANELET_KINDS: frozenset[str] = frozenset({"lanelet"})
 
-#: Values a checked HTML checkbox may submit, and the strings a hand-edited
-#: document may spell a ``bool`` field with.  One set, so form parsing and
-#: document coercion cannot drift on what counts as true.
+#: The strings a hand-edited document may spell a true ``bool`` field with.
 TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 
 #: The strings that spell false, the counterpart of :data:`TRUTHY_VALUES`.
@@ -177,17 +174,6 @@ TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 #: nothing else: anything outside both (``"ture"``, ``"enabled"``, ``"2"``) is
 #: a validation error, never a quiet ``False`` (#1459).
 FALSY_VALUES = frozenset({"0", "false", "off", "no"})
-
-
-def is_checked(form: Mapping[str, Any], name: str) -> bool:
-    """Return whether a checkbox named *name* was submitted as checked.
-
-    An unchecked HTML checkbox submits nothing, so a missing field is
-    unchecked; a present one is checked when it spells one of
-    :data:`TRUTHY_VALUES`.  The editor's routes and its service read their
-    checkboxes through this one function.
-    """
-    return str(form.get(name, "")).lower() in TRUTHY_VALUES
 
 
 def read_bool(value: Any) -> Optional[bool]:
@@ -6055,9 +6041,9 @@ register_condition_spec(
                 default=None,
                 minimum=1,
                 help=(
-                    "Typed, not picked: the viewer's regulatory layer reports "
-                    "the linestring that draws a sign, not the id of the "
-                    "regulatory element itself."
+                    "Typed, not picked: a map's regulatory layer draws the "
+                    "linestring of a sign, not the id of the regulatory "
+                    "element itself."
                 ),
             ),
             FieldSpec(

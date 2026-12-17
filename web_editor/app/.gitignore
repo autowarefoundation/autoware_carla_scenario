@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# Built by ../preview/build.sh
+src/wasm/
+# Copied from /data by scripts/copy-maps.mjs
+public/maps/
+test-results/

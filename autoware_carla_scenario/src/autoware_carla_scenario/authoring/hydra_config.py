@@ -94,8 +94,8 @@ every ``map`` key, and the package is run with ``map=<own_map_group>``
 (:func:`run_map_group`).  A run that composes another map group anyway --
 the default one, when ``map=<own_map_group>`` is left out -- is refused before
 anything starts (:func:`own_map_mismatch`, :func:`scenario_map_refusal`), on
-every path that composes it: a run, a batch, a sweep, ``scenario-expand``, the
-viewer's sweep resolver and ``scenario-odd route``.  So is a built-in
+every path that composes it: a run, a batch, a sweep, ``scenario-expand`` and
+``scenario-odd route``.  So is a built-in
 scenario's config written for one map's lanelet ids, which says so with
 ``scenario.required_map`` (:func:`required_map_refusal`), on any other map.
 

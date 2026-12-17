@@ -20,15 +20,11 @@ The package provides these CLI commands:
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| [`viewer`](#viewer-scenario-result-viewer) | FastAPI + Uvicorn | Web UI for browsing and monitoring scenario test results |
-| [`scenario-editor`](scenario_editor.md) | FastAPI + Uvicorn | Web UI for authoring scenarios and exporting reproducible packages |
+| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), or write the editor's schema |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra |
 | [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |
-
-`viewer` and `scenario-editor` are separate applications on separate ports, and
-neither starts the other.
 
 ---
 
@@ -134,8 +130,7 @@ refuse it; both exit 2 before anything runs. Only files are selected, and nothin
 path with a component below `scenario/` that starts with `.` (an editor's
 `.#default.yaml` lock link, a macOS `._default.yaml`, a `.git/` directory), is
 no scenario, even when the pattern names it (#2481). The pattern means the
-same on every supported Python version, and the viewer's Run form reads it the
-same way, as its scenario list does.
+same on every supported Python version.
 
 **Batch constraints:**
 
@@ -165,8 +160,8 @@ same way, as its scenario list does.
   `Error: no scenario that scenario=<glob> matches fits map '<map.name>': ...`.
   A scenario named alone (no glob characters: `scenario=adversity/cut_in`) is
   refused for it rather than skipped, as is a case of a sweep (`--multirun`,
-  `hydra/sweeper=lanelet_constraint`, `map=a,b`); a SLURM batch, the
-  viewer's Run form and `scenario-expand` skip a glob's scenarios as a local
+  `hydra/sweeper=lanelet_constraint`, `map=a,b`); a SLURM batch and
+  `scenario-expand` skip a glob's scenarios as a local
   batch does
 - A config value a case would refuse -- an unknown `server.world_reset`, a
   `scenario.timeout_seconds` that is not positive, a `server.port` out of
@@ -210,8 +205,7 @@ same way, as its scenario list does.
   batch that dies at any point from there on -- in its first case too --
   still lists every case, and
   [`scenario-gate`](gate.md#cases-that-raised-no-record-so-the-set-is-refused)
-  refuses to judge it from the cases that finished alone; the viewer lists it
-  as a batch with its cases pending. A batch refused before any case runs
+  refuses to judge it from the cases that finished alone. A batch refused before any case runs
   (a backend or an Autoware workspace that cannot run, CARLA not coming up)
   writes no summary. The summary written when the batch ends lists no
   pending case. Each entry names the file stem of its case's outputs
@@ -674,7 +668,7 @@ SWEEP_RESUME_FROM ...`), exit 2, before the map is loaded -- even when
 every job", or raised as a traceback.
 
 Sweeps write results under `multirun/YYYY-MM-DD/HH-MM-SS/<job-index>/`,
-not `outputs/`. The result viewer scans both directories. A sweep started in
+not `outputs/`. A sweep started in
 the same second as another gets `HH-MM-SS-1`, then `HH-MM-SS-2`, ...: every
 sweep has a directory of its own, unless `hydra.sweep.dir=` names one.
 
@@ -698,7 +692,7 @@ at most `1 + server.cooldown_max_retries` times, as in a batch.
 A retry runs in the case's job directory, and before it starts the sweeper
 removes what the failed attempt wrote there (its result, coverage file,
 trajectory log, recordings ...), as a batch and a SLURM worker do: the retry
-takes the same file stem, so the viewer and the coverage merge read the
+takes the same file stem, so `scenario-gate` and the coverage merge read the
 retry's outputs alone. The logs of the services a run starts there
 (`backend_<name>.log`, `autoware-*.log`; a backend's and each Autoware
 stack's are appended to by each attempt) are kept, so a case given up still
@@ -712,7 +706,7 @@ run: before its first attempt the sweeper removes the run outputs the earlier
 sweep left there -- every file and directory named after a run's stem, its
 result, gate record, coverage file, trajectory log, recordings, T4 dataset
 ... -- so the case takes the same stem again and `scenario-gate`, the
-coverage merge, the viewer and the sweep's verdict read the new run alone,
+coverage merge and the sweep's verdict read the new run alone,
 not both. Hydra's job log and `.hydra/` directory, the case's
 `case_errored.json` (replaced as the case starts), the logs of the services
 a run starts there (`backend_<name>.log`, `autoware-*.log`) and any other
@@ -732,9 +726,9 @@ numbered job directory (`<sweep>/<n>`) that is no case of this sweep -- the
 cases a `--resume-from` skips are cases of it -- the earlier runs' outputs,
 the case's `case_errored.json`, the services' logs, Hydra's job log and
 `.hydra/` configs, and then the directory, so that `scenario-gate`, the
-coverage merge and the viewer read this sweep's cases alone (#3427). Any
-other file stays, and with it the directory, which the viewer then lists as
-a case without a result. Nothing is removed unless every case of the sweep,
+coverage merge read this sweep's cases alone (#3427). Any
+other file stays, and with it the directory, which then reads as a case
+without a result. Nothing is removed unless every case of the sweep,
 skipped or run, writes in the job directory named by its own number
 (`<sweep>/<n>`, the default `hydra.sweep.subdir`), nor when the directory of
 a case cannot be told. The earlier jobs are removed as soon as the plan is
@@ -767,13 +761,8 @@ it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
-only make a case that ran count as never run, which refuses the set. The
-viewer reads the plan too: a planned case that left no job directory, or
-whose result is older than its entry, is listed without a result (pending)
-(#3147). An entry whose directory is not a numbered job directory of the
-sweep (`<sweep>/<n>`; a custom `hydra.sweep.subdir`) is not listed, as the
-viewer lists no such job, and a plan that cannot be read is ignored, the
-job directories alone counted. Hydra's basic
+only make a case that ran count as never run, which refuses the set.
+Hydra's basic
 sweeper creates each job directory only as it reaches the case and writes
 no plan: a basic sweep killed mid-run leaves no trace of the cases it never
 reached
@@ -808,7 +797,7 @@ exit 1.
 A sweep with no case to run exits 1 before anything runs, as a batch with no
 case left does: its constraints, route or ODD sample match nothing on the map
 (`the sweep expands to no case`), or `--resume-from` is past its last case.
-A `--multirun` batch, the viewer and `scenario-expand` refuse such a sweep
+A `--multirun` batch and `scenario-expand` refuse such a sweep
 with the same message, naming the scenario. They refuse an invalid sweep (a
 `sweep.case_index` that is not a whole number >= 0 or is past its cases, a constraint that does not parse, a
 Lanelet2 map that is missing, unreadable or cannot be resolved, ...) the same
@@ -1246,7 +1235,7 @@ uv run scenario scenario='intersection_passing/*' \
   exit 2, and the directory is as it was.
 - Nothing tells a batch that is still running from one that was killed:
   resume only a batch whose process has ended (stopped with Ctrl-C, killed,
-  or stopped from the viewer), since a running one would go on writing the
+  or stopped with `kill`), since a running one would go on writing the
   same directory.
 - The batch's own logs in the directory are not replaced: each case's
   Autoware stack writes to `autoware-<stem>.log`, named by the case's stem
@@ -1621,9 +1610,7 @@ With `rerun.enabled=true`:
   does an errored case's entry (`Errored after N attempt(s)`), by the log of
   its last attempt, which the runner converted though the run raised; a
   SLURM task's case record and `scenario-slurm collect`'s summary count it
-  as a local batch's does. The
-  viewer's scenario page shows it in the embedded Rerun viewer, without
-  converting the log again ([Seeing a run in the viewer](#seeing-a-run-in-the-viewer)).
+  as a local batch's does.
 - A Hydra sweep (`--multirun` without a glob) runs each case in a process of
   its own, and each converts its own log. So does each task of a batch run on
   SLURM (`launcher=slurm`, [Running a Batch on SLURM](slurm.md)): it converts
@@ -1762,7 +1749,7 @@ a camera frame is its JPEG (`driver.image_quality`). A merge that fails, or
 takes longer than 10 minutes, keeps `{ScenarioName}.sensors.rrd` beside the
 recording (logged with the `rerun` command and what it wrote on stderr; not a
 failed conversion); converting the run again (below) merges it. The two cannot be
-opened together instead: the viewer registers a file by its recording id, and
+opened together instead: the Rerun viewer registers a file by its recording id, and
 the second replaces the first.
 
 A run made without it (or by a version before it) can be converted afterwards,
@@ -2597,418 +2584,48 @@ The detected lanelet IDs are stored in the map config's `no_3d_model_lanelet_ids
 
 ---
 
-## `viewer` - Scenario Result Viewer
+## `scenario-document` - Scenario Documents
 
-Web UI for browsing and monitoring scenario test results. Starts a FastAPI server with Uvicorn.
-
-### How It Works
-
-1. Scans the base path directory for scenario output files (`outputs/YYYY-MM-DD/HH-MM-SS/`)
-2. Serves a web interface for browsing sessions and viewing individual scenario results, each with its run in an embedded Rerun viewer ([Seeing a run in the viewer](#seeing-a-run-in-the-viewer))
-3. Provides an API for triggering scenario runs and monitoring progress in real time
-
-### Usage
+The [Scenario Editor](scenario_editor.md) is a static web app: it saves a
+scenario as the Scenario IR's YAML and checks it only as far as its schema
+says. `scenario-document` is what the framework does with such a document:
 
 ```bash
-# Start with default settings (127.0.0.1:9000, current directory)
-uv run viewer
+# Run the framework's validator: exit status 1 when the document cannot be
+# read or has an error, 0 otherwise (warnings are printed, not failed on)
+uv run scenario-document validate my_scenario.yaml
 
-# Custom host and port
-uv run viewer --host 127.0.0.1 --port 8080
+# Print the Hydra scenario config the document runs as (and its own map
+# group, when it names a map of its own)
+uv run scenario-document compile my_scenario.yaml
 
-# Scan another project: the directory containing outputs/ and multirun/
-uv run viewer --base-path /path/to/project
+# Export it as a reproducible Scenario Package and the wheelhouse built from
+# its lockfile: both side by side in a directory ...
+uv run scenario-document export my_scenario.yaml -o exports/
+# ... or the wheelhouse alone, zipped under its own directory
+uv run scenario-document export my_scenario.yaml -o my_scenario.zip
 
-# All options
-uv run viewer --help
+# Write the schema the web editor generates its forms from
+uv run scenario-document schema -o editor_schema.json
 ```
 
-Then open `http://localhost:9000` (or the configured host/port) in a browser.
+`export` locks the package, checks the lock with `uv sync --locked` and runs
+the package's own tests before it builds the wheelhouse
+([Exporting](scenario_editor.md)); `--no-verify` and `--no-tests` skip those
+checks, `--dev-mode` allows a local-path dependency on the framework (not
+portable; the manifest says so), `--force` replaces what an earlier export
+left at the output, and `-v` prints the tools' log. It needs `uv` and the
+network, as locking does.
 
-| Option | Environment variable | Default |
-|--------|----------------------|---------|
-| `--host` | `VIEWER_HOST` | `127.0.0.1` |
-| `--port` | `VIEWER_PORT` | `9000` |
-| `--base-path` | `VIEWER_BASE_PATH` | the working directory |
-| `--fetch-rerun-web-viewer [--from TGZ] [--version V]` | — | fetch the Rerun web viewer and exit ([below](#seeing-a-run-in-the-viewer)) |
-
-Each option defaults to its environment variable, so a flag on the command line
-wins over the environment. An unknown option is an error (exit 2) and serves
-nothing, as is a port (`--port` or `VIEWER_PORT`) that is not an integer within
-1-65535: 0, which would have the system pick a port the viewer does not report,
-is refused too.
-
-Ctrl-C or `SIGTERM` stops the viewer and the run it started from the Run form.
-An open browser tab keeps the server waiting for it for at most 5 s. The
-running `uv run scenario` job, which runs in a process group of its own, then
-gets `SIGTERM`, and `SIGKILL` if any of that group is left 10 s later. That job
-is recorded as failed, and the jobs after it do not start.
-
-!!! warning "The viewer listens on this machine only by default"
-    The viewer has no authentication, and its API starts scenario runs
-    (`POST /api/run`) and SLURM submissions (`/api/slurm/...`). `POST
-    /api/run` passes its `extra_overrides` to Hydra unvalidated (only a line
-    starting with `-`, a flag, is refused): `hydra.run.dir=...` makes the job
-    write wherever it names, and a Hydra callback (`+hydra.callbacks...`)
-    makes it run any code, so anyone who can reach the viewer's port can run
-    commands as the user the viewer runs as, on this machine or, through a
-    SLURM submission, on the cluster. It therefore binds `127.0.0.1` unless
-    told otherwise. It used to bind `0.0.0.0`, every
-    interface; to serve other machines as before, pass `--host 0.0.0.0` (or set
-    `VIEWER_HOST=0.0.0.0`) on a network you trust. The viewer prints a warning
-    when it listens on anything but a loopback address.
-
-    Binding loopback keeps other machines out, not a web page open in your own
-    browser, which can send requests to `127.0.0.1` too. So the viewer also
-    refuses them:
-
-    * A `POST`, `PUT`, `PATCH` or `DELETE` from another site is refused with
-      403: one whose `Sec-Fetch-Site` header is `cross-site` or `same-site`,
-      or whose `Origin` header is not the viewer's own scheme, host and port
-      (`Origin: null` included). A request with neither header, as curl or a
-      script sends it, is served.
-    * One `GET` can make something: a case's recording
-      (`/recording/<session>/<index>.rrd`) is converted from its trajectory
-      log, and written, when there is none yet. A request from another site
-      (the same `Sec-Fetch-Site` and `Origin` rules) is then refused with 403
-      and converts nothing. A recording already made is served to any page
-      (a Rerun viewer hosted elsewhere may load its URL); the
-      viewer's pages make it first (`POST /api/recording/...`), and the
-      *Download .rrd* link, a typed URL (`Sec-Fetch-Site: none`) and curl
-      are served as before. Every other `GET` only reads files on disk or
-      queries SLURM. Like the editor's (see the scenario editor's guide),
-      this rests on the browser sending `Sec-Fetch-Site`, which current
-      browsers do for loopback addresses but not for plain HTTP on another
-      address, and older browsers never send.
-    * A JSON route (`/api/run`, `/api/run/preview`,
-      `/api/slurm/.../resubmit`) refuses a body that is not sent as
-      `Content-Type: application/json` with 415, so a `text/plain` body, which
-      a page may send without asking the server first, is never read as JSON.
-    * Against DNS rebinding, a request whose `Host` header is not
-      `localhost`, a loopback address (`127.0.0.1`, `::1`) or the `--host` the
-      viewer is bound to, on any port, is refused with 400. Bound to every
-      interface (`0.0.0.0` or `::`), the viewer was asked to answer whatever
-      name it is reached under, and checks no `Host`; the `Origin` check still
-      applies.
-      A page served from a rebound name then passes both checks, so a
-      wildcard bind gives up the rebinding protection, even inside a container
-      published only on `127.0.0.1`. Behind a reverse proxy or a remote port
-      forwarder that serves it under another name or over HTTPS, the viewer
-      refuses requests unless it is bound to every interface; an SSH `-L`
-      tunnel to a loopback port keeps working.
-    * Against clickjacking, every response carries `X-Frame-Options: DENY`
-      and `Content-Security-Policy: frame-ancestors 'none'`, errors and
-      static files included, so no page can load the viewer in a hidden frame
-      and trick you into clicking Run, Rerun or a SLURM resubmit or cancel. The viewer never frames its own
-      pages either.
-
-### How a session's cases are counted
-
-The session list and a session's page count a session's cases the same way
-(#2285):
-
-- **passed**: its result's `passed` is `true`;
-- **without a result** (*pending* on the session list): it has no result to
-  read -- a multirun job's or a single run's result file is missing or
-  unreadable (a job still running, or one that crashed), a lanelet sweep's
-  plan (`sweep_plan.json`) lists the job but it never started, or its result
-  is an earlier sweep's (older than its plan entry), as `scenario-gate`
-  counts it (#3147), a batch lists it as
-  pending, or it is a SLURM case without an outcome yet or with a stale one,
-  as `scenario-slurm status` and the SLURM panel count it;
-- **failed**: every other case, a result whose `passed` is `false` or no
-  boolean at all (no verdict) among them.
-
-A session is *All passed* (green) only when every case passed; it is red
-when a case failed, and grey when the cases that did not pass are all
-without a result.
-
-### Seeing a run in the viewer
-
-A scenario's page shows its run in Rerun's web viewer, embedded in the page:
-the case's trajectory log made into a Rerun recording ([Seeing a run](#seeing-a-run)).
-A recording already beside the log (`X.rrd` beside `X.trajectory.jsonl`) is
-shown as it is; otherwise the viewer makes it the first time the page is
-opened (in a worker thread, some tens of milliseconds for a case) and keeps it
-beside the log, or, where the session's directory cannot be written, in its
-cache directory. A recording beside the log that is older than the log (after a
-copy that does not keep file times, `cp -r`, `scp`, `rsync -r`) is made again
-into the cache directory, never over the one beside the log, which may hold the
-run's sensors. Making one needs the converter in the viewer's environment:
+`schema` writes `web_editor/app/src/generated/editor_schema.json` in this
+repository: the document's JSON Schema, every registered action, condition,
+constraint and binding with its fields, the entity kinds and the starter
+templates. Re-run it after changing the registry; a test fails while the
+committed file is stale:
 
 ```bash
-pip install 'autoware-carla-scenario[rerun]'    # or: pip install autoware-carla-scenario-rerun
+uv run scenario-document schema -o web_editor/app/src/generated/editor_schema.json
 ```
-
-Without it the page says so, and still shows a recording already made.
-The page's *Download .rrd* link is the recording itself, for the native
-viewer (`rerun X.rrd`).
-
-The web viewer is the `@rerun-io/web-viewer` package of the version the
-converter writes recordings with (`RERUN_VERSION`, 0.38.1 for converter 0.3;
-a recording opens only in a viewer of its minor version). By default the page
-loads it from the unpkg CDN, pinned to that version. For a machine without
-the network, keep a copy that the viewer serves itself:
-
-```bash
-uv run viewer --fetch-rerun-web-viewer                 # from the npm registry, checked against its integrity hash
-uv run viewer --fetch-rerun-web-viewer --from web-viewer-0.38.1.tgz   # from the package's tarball, copied in
-```
-
-The copy goes to `~/.cache/autoware_carla_scenario/viewer/rerun-web-viewer/<version>/`
-(`VIEWER_CACHE_DIR` moves the cache) and is used from then on.
-`VIEWER_RERUN_WEB_VIEWER` overrides where the viewer comes from: an unpacked
-copy of the package (a directory), a mirror of it (a URL), or `none` for no
-embedded viewer (the page then names the recording only). A directory that
-lacks a file of the package (`index.js`, `re_viewer.js`, `re_viewer_bg.wasm`,
-`package.json`), or a relative or `~` path naming none, falls back to the
-cached copy, else the CDN, with a warning (once) naming what is missing; an
-absolute path naming no directory is taken as a URL on the viewer's own host
-(a mirror).
-
-### Results on the ODD
-
-A session's page links its results on the ODD
-(`/session/{type}/{date}/{time}/odd`): openodd's coverage matrix
-(`openodd.CoverageView`) of the cases' coverage files (`{stem}_coverage.json`),
-along two ODD attributes picked above it (by default the two the cases were
-drawn over that tell them apart most). Each cell holds the runs that spent
-time in it, coloured by what they did -- green passed, red failed, yellow
-flaky (both), white not sampled -- and a click on one drills into it: the
-matrix of the next two attributes inside it, and below, the cases in it, each
-linking to its page (and its run in the Rerun viewer) with its verdict, the
-buckets it was drawn in and a few metrics of how the ego drove, read off its
-trajectory log: the least gap from its box to another road user's
-(`min gap`), its hardest braking (over half a second), when it first stopped,
-how far it drove, its top and final speed, and the elapsed time. openodd's
-plot of the drawn cases (`openodd.CasePlot`) is shown too. A SLURM batch is
-shown before it is collected, from what its tasks have recorded: a case
-without an outcome yet is listed as PENDING, and a task that crashed recorded
-none, so its case stays PENDING until the batch is collected. A case whose
-recorded outcome holds no verdict, or a result that cannot be reported (no
-string `message`, no number `elapsed_seconds`, `condition_statuses` or a
-`failure` that cannot be read), shows as an error, as `scenario-slurm
-collect` reports it.
-A coverage file openodd cannot read -- one holding a number too long for a
-float (an integer of hundreds of digits, which Python's `json` reads) or
-`NaN` -- is left out of the matrix, the plot and the cases in a cell alike,
-and the page names it; `/compare` names the files each session's matrix left
-out the same way.
-
-### Comparing runs
-
-`/compare` (the navigation bar's *Compare*, or *Compare with past runs* on a
-session's page) compares two or more sessions of the same scenarios
-(`?s=batch/2026-10-18/16-09-52&s=...`), the oldest the baseline:
-
-- **Cases** are matched by what they ran -- their sweep overrides (less
-  `++odd_case`, `scenario.route.index` and `scenario.route.case_count`,
-  which name a case's position among its sweep's cases and their number,
-  and less the overrides of the session's command line: those Hydra recorded in a CLI multirun's
-  `multirun.yaml`, else those every job of a multirun session shares, such
-  as the Run panel's extra overrides, and all of a single run's), else the
-  ODD values they were drawn at -- not by their index, so two sessions that
-  differ only in an override given to all of their cases
-  (`autoware.planner=new`) are compared case by case, and a case keeps its
-  match when a sweep's order or size changes. Cases of one session that share a key (a
-  sweep that draws the same ODD values twice, as one over categorical
-  buckets can) are all kept: each run is listed, and a session with more
-  than one run of a case shows how many of them passed (`1/2 passed`).
-  Each case is marked by how its verdict changed, a session's verdict being
-  `pass` when every one of its runs passed, `fail` when none did (a fail and
-  an error are both not passing), and mixed otherwise:
-  - flaky (amber) when a session's verdict is mixed, whichever session it
-    is, even when that session alone ran the case; or when the first and
-    last sessions that ran it agree but a session between them does not;
-  - else `pass → fail` (a regression, listed first and in red) when every
-    run of the first session that ran it passed and no run of the last did,
-    and `fail → pass` (fixed) the other way;
-  - else the same, or run by one session only (new, or gone).
-
-  Beside it, the change of each metric (the mean of the last session's runs
-  less the first's; bold when it is more than 5% of the first's and more
-  than 0.05), each run's verdict linking to
-  its page, and *side by side*: the first run of the first session and the
-  last run of the last in two Rerun viewers on one page
-  (`/compare/runs?run=type/date/time/index&run=...`).
-- **ODD cells**: each session's passes and runs in each cell of the two
-  attributes picked (the buckets the cases were drawn in), red where the last
-  session passes fewer of them, green where more; and openodd's matrix of
-  each session beside the others. Every run is counted, a repeated case's
-  each run, so a session's cells add up to its pass rate's runs (but for the
-  cases drawn in no bucket of the attributes picked). A case's runs are all
-  in one cell: along each attribute, the bucket of the first run drawn in
-  one, so a case whose baseline run errored before it was drawn is in the
-  cell a later session drew it in.
-- **Pass rates** of each session.
-
-A session can be compared before all of its cases have a result, as the
-session pages count them ([How a session's cases are
-counted](#how-a-sessions-cases-are-counted)): a case without a result yet --
-a multirun job or a single run whose result file is missing or unreadable (a
-job still running, or one that crashed), or a SLURM batch's case without an
-outcome yet, compared from what its tasks have recorded before the batch is
-collected -- is PENDING and is left out of the comparison, as if that session
-had not run it (no regression, and not in its pass rate), and each session's
-summary says how many of its cases are pending (`1/1 passed · 1 pending (not
-collected)` for a batch, `(no result yet)` for the others). A SLURM task that
-crashed recorded no outcome, so its case stays pending until the batch is
-collected. A case whose recorded outcome holds no verdict, or a result that
-cannot be reported, is compared as an error.
-
-### Running through SLURM
-
-The *Run Scenarios* panel's **Launcher** runs the batch here, case after case
-(`local`, the default), or submits it as a SLURM array job (`SLURM`,
-[Running a Batch on SLURM](slurm.md)) with the `launcher.*` keys the panel
-sets: the partition (from `sinfo`), `array_parallelism`, `cases_per_task`,
-`time`, `mem`, `gres`, `start_stagger_seconds`, extra environment
-variables (`launcher.env`), and for a viewer whose host sees the nodes' file
-system at another path (an sshfs or NFS mount) `remote_cwd`, `python` and the
-`setup` lines a job runs first ([A submit host with other
-paths](slurm.md#a-submit-host-with-other-paths)); the extra overrides can set
-any other. The
-viewer runs `scenario [--multirun] scenario=... launcher=slurm ... --no-wait`
-(with a sweeper, every case of the sweep) in its base path, and opens the
-batch's page once it is submitted. The command is run with no input and in
-a process group of its own, its output written to a temporary file rather
-than a pipe, so a viewer stopped while it submits does not break the
-submission: the command finishes it (its collect job included), and its
-output stays in that file (`scenario-slurm-submit-*.log`); one that has not
-ended after 30 minutes (it runs
-the batch's checks before `sbatch`) is killed with its whole group, and the
-submission is marked failed (exit status 124) with why, so the next submit is
-taken. Stopped during `sbatch`, it leaves the batch's submission record in
-place, as a timed-out `sbatch` does ([Running a Batch on
-SLURM](slurm.md#how-it-works)): if `squeue --me` lists the job, it runs and the
-batch's page collects it. Where `sbatch` is not on the viewer's `PATH` the option is disabled,
-and says so.
-
-A SLURM batch's page (`outputs/<date>/<time>/` with a `slurm/` directory,
-whoever submitted it) follows it through `squeue` and the records its tasks
-write: each case passed, failed, errored, running, pending or missing (with
-why: its task's state and error), each submission's job and tasks (state,
-host, cases done, peak memory), and the cases as they land, before the batch
-has a summary. A submission with no job id names no job: while its `sbatch`
-is in flight it reads *being submitted* and its cases pending; once that
-`sbatch` timed out (or was interrupted) it reads *sbatch timed out*, with
-when, and its cases unknown, since the job may exist all the same (check
-`squeue --me`); a record its submitter left behind more than 600 s ago reads
-*no job*, and its cases missing. Its buttons run `scenario-slurm` on the
-batch: *Resubmit missing* (the cases with no outcome, including a result with
-no boolean `passed` or one that cannot be reported -- no string `message`, no
-number `elapsed_seconds`, unreadable `condition_statuses` or `failure` --
-which shows as failed, or that errored), *Resubmit failed too*
-(`--failed`), with the array parallelism and cases per task to use, *Collect*
-(the summary and `batch_results.json`) and *Cancel jobs*. Each shows the
-command's output, marked failed when the command failed: *Collect* is marked
-done when it collected the batch, even with cases that failed (exit 1 with a
-new `slurm/collected.json`), and failed when it could not collect it (an
-`Error:` such as an unreadable manifest or an unwritable batch directory, a
-traceback, or a `scenario-slurm` that could not be started or did not end in
-five minutes).
-A `launcher=flyte` batch gets the same panel, titled *Flyte*, followed from
-its tasks' records alone and without *Resubmit* and *Cancel* (see
-[Flyte](flyte.md#scenario-flyte)).
-
-`VIEWER_SCENARIO_COMMAND` replaces `uv run scenario` as the command a SLURM
-batch is submitted with (`.venv/bin/scenario`, say, where `uv run` must not
-sync the environment).
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VIEWER_BASE_PATH` | Current working directory | Base path for scanning scenario result files (`--base-path` wins) |
-| `VIEWER_HOST` | `127.0.0.1` | Server bind address (`--host` wins) |
-| `VIEWER_PORT` | `9000` | Server listen port (`--port` wins) |
-| `VIEWER_CACHE_DIR` | `~/.cache/autoware_carla_scenario/viewer` | The web viewer's copy, and recordings of sessions that cannot be written |
-| `VIEWER_RERUN_WEB_VIEWER` | the copy in the cache, else the CDN | Where the Rerun web viewer is loaded from: a directory, a URL, or `none` |
-| `VIEWER_RERUN_MAP_DIR` | `~/autoware_data/maps`, if it exists | Where the converter looks a map up by name when the log's own map file is not on this machine |
-| `VIEWER_SCENARIO_COMMAND` | `uv run scenario` | The command a SLURM batch is submitted with |
-
-### Web UI Pages
-
-| Route | Description |
-|-------|-------------|
-| `/` | Session list — displays all test sessions grouped by date/time |
-| `/session/{type}/{date}/{time}` | Session detail — shows all scenarios in a session with pass/fail status |
-| `/session/{type}/{date}/{time}/{index}` | Scenario detail — the run in the Rerun viewer, condition tree, per-condition status |
-| `/recording/{type}/{date}/{time}/{index}.rrd` | The case's Rerun recording (made first if need be) |
-| `/session/{type}/{date}/{time}/odd` | The session's results on the ODD (`?x=`, `?y=` the attributes, `?at=attribute=bucket` the cell drilled into) |
-| `/compare` | Sessions compared (`?s=type/date/time`, two or more; `?x=`, `?y=` the cells' attributes) |
-| `/compare/runs` | Runs side by side in Rerun viewers (`?run=type/date/time/index`, up to four) |
-
-### REST API Endpoints
-
-The viewer also provides API endpoints for programmatic use and the web UI's interactive features:
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/refresh` | Clear result cache and return updated session table HTML |
-| `GET` | `/api/scenarios` | List all available scenario config names |
-| `POST` | `/api/run/preview` | Preview the CLI command that would be executed (400 for an invalid SLURM option value) |
-| `POST` | `/api/run` | Start a scenario execution in the background (400 `{"status": "error"}` for a body that is not a JSON object or names no `scenario`, an extra override starting with `-` (a flag of `scenario`, not an override), a refused or unmatched pattern, a sweep that cannot be resolved or an invalid SLURM option value; 409 while a local run or a SLURM submission is still in progress; 503 when SLURM is not available) |
-| `GET` | `/api/run/status` | Get current run status (non-streaming) |
-| `GET` | `/api/run/progress` | SSE (Server-Sent Events) stream for real-time progress |
-| `GET` | `/api/launchers` | The launchers a run can use here (`slurm` only where `sbatch` and `squeue` are, with the partitions) |
-| `GET` | `/api/slurm/submission` | The batch the viewer last submitted through SLURM, and its page once submitted |
-| `GET` | `/api/slurm/{date}/{time}/status` | A SLURM batch's cases, jobs and tasks |
-| `POST` | `/api/slurm/{date}/{time}/{resubmit,collect,cancel}` | `scenario-slurm` on the batch (`resubmit` takes `failed`, `array_parallelism`, `cases_per_task`) |
-| `POST` | `/api/recording/{type}/{date}/{time}/{index}` | Make the case's Rerun recording if there is none; its URL and path (503 with the install hint without the converter) |
-
-**Run request body format** (`scenario` is required by `/api/run`: `*/*`
-runs every scenario only when asked for):
-
-```json
-{
-  "scenario": "*/*",
-  "extra_overrides": ["server.host=192.168.1.100"],
-  "sweeper": "",
-  "launcher": "local"
-}
-```
-
-With `"launcher": "slurm"`, `"slurm"` holds the `launcher.*` keys:
-`{"partition": "main", "array_parallelism": 2, "cases_per_task": null,
-"time": "02:00:00", "mem": "12G", "gres": null, "start_stagger_seconds": 30,
-"remote_cwd": "workspace/OnePlanner", "python": ".venv/bin/python",
-"setup": "source ~/env.sh", "env": {"NAME": "value"}}` (a number: a JSON
-number or its text, unset when missing, null or blank, so `0` is a count of
-0 and refused, and `0` seconds no stagger; `setup`: a shell line
-per line, without `${...}` or a backslash continuing it; `env`: `NAME=value`
-lines, or a mapping, each value exported as written, so without `${...}` either
--- an OmegaConf interpolation in the override the viewer passes on).
-
-**Progress SSE event format:**
-
-```json
-{
-  "current": 2,
-  "total": 5,
-  "scenario_name": "intersection_passing/straight",
-  "status": "running",
-  "message": "",
-  "failed": 0
-}
-```
-
-Each event is a `data:` line holding one such object. `status` is one of:
-
-- `"running"` -- job `current` of `total` (`scenario_name`) has started;
-- `"passed"` or `"failed"` -- that job has ended, by its exit code (a job
-  that could not be launched, or was stopped, is `"failed"`);
-- `"done"` -- the run is over (also when it was stopped); the stream ends
-  here;
-- `"idle"` -- no run has been started since the viewer started; the stream
-  ends here.
-
-`message` is empty but on a `"done"` of a run that failed as a whole before
-any job ran (its multirun directory could not be created), where it says why,
-and on a `"done"` of a run some of whose jobs failed, where it says how many
-(`"2 of 5 failed"`). `failed` is that count on a `"done"` (0 otherwise; a job
-a stop ended is not counted); the Run panel shows a `"done"` with a `message`
-in red, else "Completed!" in green.
 
 ---
 
@@ -3020,19 +2637,6 @@ in red, else "Completed!" in green.
 | `AUTOWARE_CARLA_SCENARIO_HOME` | `scenario-setup`, scenario runner | Moves `~/.autoware_carla_scenario` (CARLA lives in `bin/carla`) |
 | `NISHISHINJUKU_XODR_PATH` | map config | Override default OpenDRIVE file path for nishishinjuku |
 | `NISHISHINJUKU_LANELET2_PATH` | map config | Override default Lanelet2 file path for nishishinjuku |
-| `VIEWER_BASE_PATH` | viewer | Base path for scenario results |
-| `VIEWER_HOST` | viewer | Viewer server bind address (default `127.0.0.1`; `--host` wins) |
-| `VIEWER_PORT` | viewer | Viewer server listen port (`--port` wins) |
-| `VIEWER_CACHE_DIR` | viewer | The viewer's cache (the Rerun web viewer's copy, recordings it could not keep beside their logs) |
-| `VIEWER_RERUN_WEB_VIEWER` | viewer | Where the Rerun web viewer is loaded from (a directory, a URL, or `none`) |
-| `VIEWER_RERUN_MAP_DIR` | viewer | Where the Rerun converter looks maps up by name |
-| `VIEWER_SCENARIO_COMMAND` | viewer | The command a SLURM batch is submitted with (default `uv run scenario`) |
-| `SCENARIO_EDITOR_DRAFTS` | scenario editor | Directory holding scenario drafts |
-| `SCENARIO_EDITOR_EXPORT_DIR` | scenario editor | Staging area for exported package archives |
-| `SCENARIO_EDITOR_MAP_ROOTS` | scenario editor | Directories a map may be served and previewed from |
-| `SCENARIO_EDITOR_HOST` | scenario editor | Editor server bind address (default `127.0.0.1`; `--host` wins) |
-| `SCENARIO_EDITOR_PORT` | scenario editor | Editor server listen port (`--port` wins) |
-| `SCENARIO_EDITOR_MAP_VIEWER` | scenario editor | URL of a self-hosted `simple_lanelet2` map viewer |
 | `SCENARIO_EXPORT_FRAMEWORK_VERSION` | package export | Pin exported packages to a published framework release |
 | `SCENARIO_EXPORT_FRAMEWORK_REPOSITORY` | package export | Repository URL recorded for a commit pin |
 
@@ -3122,20 +2726,7 @@ uv run detect-no-3d-model autoware_carla_scenario/src/autoware_carla_scenario/ex
 uv run scenario scenario='intersection_passing/*' map=nishishinjuku
 ```
 
-### Use Case 6: Browse Results in the Web UI
-
-```bash
-# 1. Run scenarios
-uv run scenario scenario='*/*'
-
-# 2. Launch the viewer from the project directory: it scans outputs/ and
-#    multirun/ there (from elsewhere: --base-path <dir containing outputs/>)
-uv run viewer
-
-# 3. Open http://localhost:9000 in a browser
-```
-
-### Use Case 7: Resume a Failed Batch
+### Use Case 6: Resume a Failed Batch
 
 ```bash
 # Original batch run (5 scenarios, stopped at the 4th, e.g. by Ctrl+C), in

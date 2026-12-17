@@ -8,9 +8,8 @@ A validator that refuses such a value with its keyed ``ValueError`` shows it
 through :func:`shown`, which never raises (#1652); one that knows it holds
 such an integer shows it through :func:`huge_integer` (``hils.config`` does).
 
-And a text as a page shows it (:func:`display_text`): a file name that is not
-UTF-8, with its lone surrogates replaced, which both web applications, the
-viewer and the editor, show through it (#2767), neither importing the other.
+And a text as it is shown (:func:`display_text`): a file name that is not
+UTF-8, with its lone surrogates replaced (#2767).
 """
 
 from __future__ import annotations

@@ -182,7 +182,6 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "carla_driver_interface",
         "cv2",  # opencv-python-headless
         "dotenv",  # python-dotenv
-        "fastapi",
         "google",  # protobuf
         "grpc",  # grpcio
         "hydra",  # hydra-core
@@ -190,7 +189,6 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "lanelet2",  # simple-lanelet2
         "lxml",
         "mini_carla",  # mini-carla
-        "multipart",  # python-multipart
         "mypy",
         "numpy",
         "omegaconf",
@@ -200,11 +198,9 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "pydantic",
         "pytest",
         "pyxodr",
-        "starlette",
         "tomli",
         "tqdm",
         "typesafe_carla",
-        "uvicorn",
         "yaml",  # pyyaml
     }
 )
@@ -227,7 +223,6 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "autoware-carla-scenario-rerun",
         "autoware-carla-scenario-t4",
         "carla-driver-interface",
-        "fastapi",
         "grpcio",
         "hydra-core",
         "jinja2",
@@ -244,19 +239,16 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "pydantic",
         "pytest",
         "python-dotenv",
-        "python-multipart",
         "pyxodr",
         "pyyaml",
         "scipy",
         "sentry-sdk",
         "simple-lanelet2",
-        "starlette",
         "tomli",
         "tqdm",
         "ty",
         "typesafe-carla",
         "typesafe-carla-toolchain",
-        "uvicorn",
         "z3-solver",
     }
 )

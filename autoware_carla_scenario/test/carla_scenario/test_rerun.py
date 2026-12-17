@@ -1212,27 +1212,6 @@ def test_a_single_run_waits_for_its_recording_and_reports_it(
     assert "Rerun recordings: 0/0 written" in capsys.readouterr().out
 
 
-def test_the_viewer_shows_the_recording_rerun_enabled_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The viewer looks for a case's recording where ``rerun.enabled`` writes
-    it, and shows that one rather than making another."""
-    from autoware_carla_scenario.ui import recordings
-
-    for name in ("CutInScenario.trajectory.jsonl", "CutInScenario-3.trajectory.jsonl"):
-        log = tmp_path / name
-        assert recordings.recording_path(log) == recording_path(log)
-    log = tmp_path / "CutInScenario.trajectory.jsonl"
-    log.write_text("{}\n")
-    recording_path(log).write_bytes(b"RRD")
-
-    def convert(trajectory: Path, out: Path) -> None:
-        raise AssertionError(f"made {out} again")
-
-    monkeypatch.setattr(recordings, "_convert", convert)
-    assert recordings.ensure_recording(log) == recording_path(log)
-
-
 def test_a_failed_conversion_is_found_by_the_case_it_belongs_to(tmp_path: Path) -> None:
     from autoware_carla_scenario.examples.run import rerun_errors
 

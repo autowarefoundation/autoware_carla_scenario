@@ -1,0 +1,74 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseLaneletMap } from "../src/map/osm";
+import { newAction, removeEntity, renameEntity, template } from "../src/model/doc";
+import { validateDocument } from "../src/model/validate";
+import { loadDocumentYaml } from "../src/model/yaml";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const vectors = JSON.parse(readFileSync(join(here, "coord_vectors.json"), "utf8"));
+const map = parseLaneletMap(
+  readFileSync(join(here, "..", "..", "..", "data", "nishishinjuku.osm"), "utf8"),
+  {
+    x: vectors.mgrs_offset[0],
+    y: vectors.mgrs_offset[1],
+  },
+);
+const starter = loadDocumentYaml(readFileSync(join(here, "fixtures", "starter.yaml"), "utf8"));
+
+describe("browser validation", () => {
+  it("finds no error in the framework's starter and blank documents", () => {
+    for (const doc of [starter, template("starter"), template("blank")]) {
+      const errors = validateDocument(doc, map).filter((i) => i.level === "error");
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it("names unknown keys, missing references, bad choices and bounds", () => {
+    const doc = structuredClone(starter);
+    (doc as any).typo_key = 1;
+    doc.actions[0].actor = "nobody";
+    doc.actions[0].params.direction = "sideways";
+    const trigger = doc.actions[0].trigger!;
+    trigger.children[0].params.target = "ghost";
+    const messages = validateDocument(doc, map).map((i) => i.message);
+    expect(messages.some((m) => m.includes("typo_key"))).toBe(true);
+    expect(messages.some((m) => m.includes("no entity 'nobody'"))).toBe(true);
+    expect(messages.some((m) => m.includes("sideways"))).toBe(true);
+    expect(messages.some((m) => m.includes("no entity 'ghost'"))).toBe(true);
+  });
+
+  it("refuses an action its actor's kind cannot perform", () => {
+    const doc = structuredClone(starter);
+    doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
+    doc.actions.push(newAction("lane_change", "ped1"));
+    expect(
+      validateDocument(doc, map).some((i) =>
+        i.message.includes("cannot be performed by a pedestrian"),
+      ),
+    ).toBe(true);
+  });
+
+  it("warns about lanelets the map does not have", () => {
+    const doc = structuredClone(starter);
+    doc.entities[0].spawn.lanelet_id = 99999999;
+    expect(
+      validateDocument(doc, map).some(
+        (i) => i.level === "warning" && i.message.includes("99999999"),
+      ),
+    ).toBe(true);
+  });
+
+  it("renames an entity everywhere and removes it with its actions", () => {
+    const doc = structuredClone(starter);
+    renameEntity(doc, "npc1", "cutter");
+    expect(doc.actions[0].actor).toBe("cutter");
+    expect(doc.actions[0].trigger!.children[0].params.source).toBe("cutter");
+    expect(doc.assertions.pass[0].children[0].params.entity).toBe("cutter");
+    expect(validateDocument(doc, map).filter((i) => i.level === "error")).toEqual([]);
+    removeEntity(doc, "cutter");
+    expect(doc.actions).toEqual([]);
+  });
+});

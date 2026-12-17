@@ -1208,65 +1208,6 @@ class TestEnvironmentTrack:
             )
 
 
-class TestAddingToTheInitPhase:
-    """A card added to the init cell stays in the init cell.
-
-    Reported from the editor: adding a second action to init made it vanish.
-    It had not vanished -- the add control's phase was dropped on the way in,
-    so the card was created on the tick loop and drawn out on the step track,
-    where it then warned about firing on the first tick.
-    """
-
-    @staticmethod
-    def _document():
-        from autoware_carla_scenario.authoring.models import Entity, ScenarioDocument
-
-        document = ScenarioDocument(id="s", title="s")
-        document.entities.append(Entity(id="npc1", kind="vehicle"))
-        return document
-
-    def test_the_requested_phase_is_honoured(self):
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-
-        first = service.add_action(document, "lane_change", "npc1", "init")
-        second = service.add_action(document, "lane_change", "npc1", "init")
-
-        assert [first.phase, second.phase] == ["init", "init"]
-        assert [a.id for a in document.init_actions("npc1")] == [first.id, second.id]
-
-    def test_init_actions_take_no_step(self):
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-
-        service.add_action(document, "lane_change", "npc1", "init")
-        stepped = service.add_action(document, "lane_change", "npc1", "pre_tick")
-        document.sync_layout()
-
-        # The run's own first card is step 1, not step 2.
-        assert document.ui.column_of(stepped.id) == 0
-        assert document.action_slots("npc1") == [[stepped]]
-
-    def test_an_init_action_is_not_warned_about_firing_immediately(self):
-        from autoware_carla_scenario.authoring.validator import validate_document
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-        service.add_action(document, "lane_change", "npc1", "init")
-        service.add_action(document, "lane_change", "npc1", "init")
-        document.sync_layout()
-
-        report = validate_document(document)
-        assert not [
-            w for w in report.warnings if "fires on the first tick" in w.message
-        ]
-
-
 class TestWaitingOnAnInitAction:
     """An init action sets no column floor for what waits on it (#3477).
 
@@ -1277,38 +1218,31 @@ class TestWaitingOnAnInitAction:
 
     @staticmethod
     def _document():
-        from autoware_carla_scenario.editor.service import EditorService
+        from autoware_carla_scenario.authoring.models import ActionNode, Entity
 
-        service = EditorService.__new__(EditorService)
         document = ScenarioDocument(id="s", title="s")
-        service.add_entity(document, "ego")
-        npc = service.add_entity(document, "vehicle")
-        assert document.ego is not None
-        init = service.add_action(document, "set_speed", npc.id, "init")
-        waiting = service.add_action(document, "set_speed", document.ego.id)
-        waiting.trigger = ConditionNode(type="action_state", params={"action": init.id})
-        return document, service, init, waiting
+        document.entities.append(Entity(id="ego", kind="ego"))
+        document.entities.append(Entity(id="npc1", kind="vehicle"))
+        init = ActionNode(type="set_speed", actor="npc1", phase="init")
+        waiting = ActionNode(
+            type="set_speed",
+            actor="ego",
+            trigger=ConditionNode(type="action_state", params={"action": init.id}),
+        )
+        document.actions.extend([init, waiting])
+        return document, init, waiting
 
     def test_the_dependent_stays_in_step_one(self):
-        document, _, _, waiting = self._document()
+        document, _, waiting = self._document()
         document.sync_layout()
 
         assert document.ui.column_of(waiting.id) == 0
         assert document.ego is not None
         assert document.action_slots(document.ego.id) == [[waiting]]
 
-    def test_the_dependent_moves_back_to_step_one(self):
-        document, service, _, waiting = self._document()
-        document.sync_layout()
-        service.move_action(document, waiting.id, 1)
-        assert document.ui.column_of(waiting.id) == 1
-
-        service.move_action(document, waiting.id, -1)
-        assert document.ui.column_of(waiting.id) == 0
-
     def test_a_stored_column_for_the_init_action_sets_no_floor(self):
         """A hand-written file may store a node for an init action."""
-        document, _, init, waiting = self._document()
+        document, init, waiting = self._document()
         document.ui.set_column(init.id, 3)
         document.ui.set_column(waiting.id, 0)
 
@@ -1320,17 +1254,18 @@ class TestWaitingOnAnInitAction:
             if w.path.endswith(".column_hint")
         ]
 
-    def test_moving_the_init_action_writes_no_column(self):
-        document, service, init, _ = self._document()
+    def test_the_init_action_gets_no_column(self):
+        document, init, _ = self._document()
         document.sync_layout()
 
-        service.move_action(document, init.id, 1)
         assert init.id not in document.ui.nodes
 
     def test_a_tick_dependency_still_sets_the_floor(self):
-        document, service, init, waiting = self._document()
-        npc = document.ordered_entities()[-1]
-        tick = service.add_action(document, "set_speed", npc.id)
+        from autoware_carla_scenario.authoring.models import ActionNode
+
+        document, init, waiting = self._document()
+        tick = ActionNode(type="set_speed", actor="npc1")
+        document.actions.append(tick)
         waiting.trigger = ConditionNode(
             type="all",
             children=[
@@ -1342,8 +1277,6 @@ class TestWaitingOnAnInitAction:
 
         assert document.ui.column_of(tick.id) == 0
         assert document.ui.column_of(waiting.id) == 1
-        service.move_action(document, waiting.id, -1)
-        assert document.ui.column_of(waiting.id) == 1
 
 
 class TestInitTakesNoCondition:
@@ -1354,50 +1287,18 @@ class TestInitTakesNoCondition:
     already true would silently never run.
     """
 
-    @staticmethod
-    def _document_with_an_init_action():
-        from autoware_carla_scenario.authoring.models import Entity, ScenarioDocument
-        from autoware_carla_scenario.editor.service import EditorService
+    def test_a_hand_edited_document_is_rejected(self):
+        from autoware_carla_scenario.authoring.models import (
+            ActionNode,
+            ConditionNode,
+            Entity,
+        )
+        from autoware_carla_scenario.authoring.validator import validate_document
 
         document = ScenarioDocument(id="s", title="s")
         document.entities.append(Entity(id="npc1", kind="vehicle"))
-        service = EditorService.__new__(EditorService)
-        action = service.add_action(document, "lane_change", "npc1", "init")
-        return document, service, action
-
-    def test_a_condition_cannot_be_attached_to_one(self):
-        import pytest
-
-        from autoware_carla_scenario.editor.service import EditorError
-
-        document, service, action = self._document_with_an_init_action()
-
-        with pytest.raises(EditorError, match="initialization phase"):
-            service.add_condition(document, f"trigger:{action.id}", "elapsed_time")
-
-        assert action.trigger is None
-
-    def test_an_action_that_waits_cannot_move_into_init(self):
-        import pytest
-
-        from autoware_carla_scenario.editor.service import EditorError
-
-        document, service, action = self._document_with_an_init_action()
-        action.phase = "pre_tick"
-        service.add_condition(document, f"trigger:{action.id}", "elapsed_time")
-
-        with pytest.raises(EditorError, match="Remove the trigger first"):
-            service.update_action(document, action.id, {"phase": "init"})
-
-        # Refused, not silently repaired by deleting what the author wrote.
-        assert action.phase == "pre_tick"
-        assert action.trigger is not None
-
-    def test_a_hand_edited_document_is_rejected(self):
-        from autoware_carla_scenario.authoring.models import ConditionNode
-        from autoware_carla_scenario.authoring.validator import validate_document
-
-        document, _, action = self._document_with_an_init_action()
+        action = ActionNode(type="lane_change", actor="npc1", phase="init")
+        document.actions.append(action)
         action.trigger = ConditionNode(type="elapsed_time", params={"duration": 1.0})
 
         report = validate_document(document)

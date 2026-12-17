@@ -95,8 +95,7 @@ def oriented_box(
     *heading* (radians), *extent_x* and *extent_y* its half length and half
     width, *offset_x*, *offset_y* the box's centre in the road user's frame
     (turned with it) and *box_yaw* (radians) the box's own turn on top of
-    *heading*.  :func:`ground_box` reads them off a CARLA actor; the viewer
-    (``ui.drive_metrics.box``) off a trajectory log."""
+    *heading*.  :func:`ground_box` reads them off a CARLA actor."""
     yaw = heading + box_yaw
     # CARLA's frame is left-handed: +y is to the right of +x.
     forward = (math.cos(yaw), math.sin(yaw))

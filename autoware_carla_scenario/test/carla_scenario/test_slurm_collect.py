@@ -990,7 +990,7 @@ def test_an_outcome_a_resubmission_did_not_replace_is_stale(
 
     monkeypatch.setattr(collect_module, "resubmit_target", lambda *_a: _TARGET)
     monkeypatch.setattr(status_module, "squeue_states", lambda _job: {})
-    # Where the viewer finds it: a batch session under outputs/.
+    # A batch session under outputs/.
     layout = _layout(tmp_path, cases=2, directory=tmp_path / "outputs" / _DAY / _TIME)
     write_json(layout.submission(0), {"index": 0, "job_id": "70", "chunks": [[0, 1]]})
     write_json(layout.task(0, 0), {"state": "done"})
@@ -1009,22 +1009,14 @@ def test_an_outcome_a_resubmission_did_not_replace_is_stale(
     assert stale_reason(layout, 0, first) is None
     # The results pages, before it is collected: a stale outcome is without
     # one, saying why, never its old verdict (#2285).
-    _assert_results_pages(tmp_path, monkeypatch, layout, reason)
+    _assert_batch_entries(layout, reason)
     assert unfinished_cases(layout) == ([1] if stale else [])
     assert collect(layout) == (1 if stale else 0)
     out = capsys.readouterr().out
-    # The viewer shows a stale outcome as `status` counts it: without one.
-    from autoware_carla_scenario.ui import slurm_launch
-
-    shown = slurm_launch._case_states(layout, layout.read_manifest(), {0: {}, 1: {}})
     if not stale:
         assert reason is None
         assert "stale" not in out
-        assert shown[1].state == "passed"
         return
-    assert shown[1].state == "missing"
-    assert shown[1].message == (f"no result: task 0 of job 71 {state}: boom")
-    assert shown[0].state == "passed"
     assert reason == (
         f"submission 1 was to run the case again, but task 0 of job 71 {state} "
         "before it reached the case (boom): this outcome is an earlier "
@@ -1050,19 +1042,12 @@ _DAY = "2026-11-07"
 _TIME = "12-00-00"
 
 
-def _assert_results_pages(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    layout: BatchLayout,
-    reason: str | None,
-) -> None:
-    """What ``ui.cases.batch_entries``, the session list and the session page
-    show of the two-case batch at *layout*, case 1's outcome stale for
-    *reason* if it is not ``None`` (#2285)."""
-    from fastapi.testclient import TestClient
+def _assert_batch_entries(layout: BatchLayout, reason: str | None) -> None:
+    """What ``run_results.cases.batch_entries`` reads of the two-case batch
+    at *layout*, case 1's outcome stale for *reason* if it is not ``None``
+    (#2285)."""
 
-    from autoware_carla_scenario.ui import app as app_module
-    from autoware_carla_scenario.ui import cases, scanner, slurm_launch
+    from autoware_carla_scenario.run_results import cases
 
     found = cases.batch_entries(layout.batch_dir)
     assert found is not None
@@ -1074,27 +1059,6 @@ def _assert_results_pages(
     else:
         assert entries[1]["pending"] is True
         assert entries[1]["message"] == f"Stale result: {reason}"
-
-    monkeypatch.setattr(app_module, "BASE_PATH", tmp_path)
-    monkeypatch.setenv("VIEWER_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setattr(slurm_launch, "squeue_states", lambda _job: {})
-    scanner.clear_cache()
-    try:
-        client = TestClient(app_module.app, base_url="http://127.0.0.1")
-        index = client.get("/")
-        assert index.status_code == 200, index.text
-        page = client.get(f"/session/batch/{_DAY}/{_TIME}")
-        assert page.status_code == 200, page.text
-    finally:
-        scanner.clear_cache()
-    if reason is None:
-        assert "2/2 passed" in index.text
-        assert "All passed" in page.text
-        return
-    assert "1/2 passed" in index.text and "2/2 passed" not in index.text
-    assert "1 pending" in index.text
-    assert "All passed" not in page.text
-    assert "1 without a result" in page.text
 
 
 def test_a_stale_outcome_past_a_later_submission_that_left_the_case_alone(

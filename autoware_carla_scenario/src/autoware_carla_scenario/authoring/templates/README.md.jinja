@@ -116,10 +116,13 @@ build on the target, and it needs no C compiler.
 
 ## Edit it
 
-Re-open `src/{{ package_name }}/document.yaml` in the Scenario Editor:
+Open `src/{{ package_name }}/document.yaml` in the web Scenario Editor
+(the framework documentation's `/editor/` page), then check and export it
+again with the framework:
 
 ```bash
-uv run scenario-editor
+uv run scenario-document validate src/{{ package_name }}/document.yaml
+uv run scenario-document export src/{{ package_name }}/document.yaml -o ../
 ```
 
 Editing the YAML by hand works too -- it is validated on load, and

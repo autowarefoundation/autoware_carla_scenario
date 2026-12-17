@@ -1,0 +1,189 @@
+// Where a draft's map comes from: the sample map shipped with the site, files
+// the user picked (kept in IndexedDB so the draft still has them tomorrow),
+// or a URL.
+
+import { bytesToText } from "./bytes";
+import { mgrsOffset, xodrGeoReference } from "./coords";
+import type { LaneletMap } from "./osm";
+import type { MapWorkerRequest } from "./worker";
+
+export type MapSource =
+  | { kind: "builtin"; key: string }
+  | { kind: "user"; key: string }
+  | { kind: "url"; osm: string; xodr?: string };
+
+export interface BuiltinMap {
+  key: string;
+  title: string;
+  osm: string;
+  xodr: string;
+  /** The document's map.group / file names this map stands for. */
+  group: string;
+  files: string[];
+}
+
+export const BUILTIN_MAPS: BuiltinMap[] = [
+  {
+    key: "nishishinjuku",
+    title: "Nishishinjuku (sample)",
+    osm: "maps/nishishinjuku.osm.gz",
+    xodr: "maps/nishishinjuku_carla.xodr.gz",
+    group: "nishishinjuku",
+    files: ["nishishinjuku.osm", "nishishinjuku_carla.xodr"],
+  },
+];
+
+export interface LoadedMap {
+  source: MapSource;
+  name: string;
+  lanelets: LaneletMap;
+  xodr: string | null;
+  geoReference: string | null;
+}
+
+/** The map a document names, when it is one the site ships. */
+export function builtinFor(docMap: Record<string, any> | undefined): BuiltinMap | null {
+  if (!docMap) return BUILTIN_MAPS[0];
+  const base = (p: unknown) => (typeof p === "string" ? (p.split(/[\\/]/).pop() ?? "") : "");
+  for (const m of BUILTIN_MAPS) {
+    if (docMap.group === m.group) return m;
+    if (m.files.includes(base(docMap.lanelet2_path)) || m.files.includes(base(docMap.xodr_path)))
+      return m;
+  }
+  return null;
+}
+
+export function sourceKey(s: MapSource): string {
+  return s.kind === "url" ? `url:${s.osm}|${s.xodr ?? ""}` : `${s.kind}:${s.key}`;
+}
+
+// --- IndexedDB: the user's own map files ------------------------------------
+
+interface StoredMap {
+  key: string;
+  name: string;
+  osm: ArrayBuffer;
+  xodr: ArrayBuffer | null;
+  savedAt: string;
+}
+
+const DB_NAME = "acs-scenario-editor";
+const STORE = "maps";
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(STORE, { keyPath: "key" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function tx<T>(
+  mode: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(STORE, mode);
+    const req = fn(t.objectStore(STORE));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveUserMap(
+  name: string,
+  osm: ArrayBuffer,
+  xodr: ArrayBuffer | null,
+): Promise<string> {
+  const key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`;
+  await tx("readwrite", (s) =>
+    s.put({ key, name, osm, xodr, savedAt: new Date().toISOString() } satisfies StoredMap),
+  );
+  return key;
+}
+
+export async function listUserMaps(): Promise<{ key: string; name: string; savedAt: string }[]> {
+  try {
+    const all = await tx<StoredMap[]>("readonly", (s) => s.getAll() as IDBRequest<StoredMap[]>);
+    return all.map(({ key, name, savedAt }) => ({ key, name, savedAt }));
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteUserMap(key: string): Promise<void> {
+  await tx("readwrite", (s) => s.delete(key));
+}
+
+// --- Loading -----------------------------------------------------------------
+
+let worker: Worker | null = null;
+let nextId = 1;
+
+function parseInWorker(osm: ArrayBuffer, offset: { x: number; y: number }): Promise<LaneletMap> {
+  worker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+  const w = worker;
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const onMessage = (ev: MessageEvent<{ id: number; map?: LaneletMap; error?: string }>) => {
+      if (ev.data.id !== id) return;
+      w.removeEventListener("message", onMessage);
+      if (ev.data.map) resolve(ev.data.map);
+      else reject(new Error(ev.data.error ?? "could not read the map"));
+    };
+    w.addEventListener("message", onMessage);
+    w.postMessage({ id, osm, offset } satisfies MapWorkerRequest, [osm]);
+  });
+}
+
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return await res.arrayBuffer();
+}
+
+export async function loadMap(
+  source: MapSource,
+  progress: (text: string) => void = () => {},
+): Promise<LoadedMap> {
+  let osm: ArrayBuffer;
+  let xodr: ArrayBuffer | null = null;
+  let name: string;
+  if (source.kind === "builtin") {
+    const m = BUILTIN_MAPS.find((b) => b.key === source.key);
+    if (!m) throw new Error(`no built-in map '${source.key}'`);
+    name = m.title;
+    progress(`Downloading ${m.title}…`);
+    [osm, xodr] = await Promise.all([fetchBytes(m.osm), fetchBytes(m.xodr)]);
+  } else if (source.kind === "user") {
+    const stored = await tx<StoredMap | undefined>(
+      "readonly",
+      (s) => s.get(source.key) as IDBRequest<StoredMap | undefined>,
+    );
+    if (!stored)
+      throw new Error(
+        "This draft's map files are no longer stored in this browser; load them again.",
+      );
+    name = stored.name;
+    // Copies: the worker takes the buffer it is given.
+    osm = stored.osm.slice(0);
+    xodr = stored.xodr ? stored.xodr.slice(0) : null;
+  } else {
+    name = source.osm.split("/").pop() ?? source.osm;
+    progress(`Downloading ${name}…`);
+    [osm, xodr] = await Promise.all([
+      fetchBytes(source.osm),
+      source.xodr ? fetchBytes(source.xodr) : null,
+    ]);
+  }
+  progress("Reading the OpenDRIVE header…");
+  const xodrText = xodr ? await bytesToText(xodr) : null;
+  const geoReference = xodrText ? xodrGeoReference(xodrText) : null;
+  progress("Building lanelets…");
+  const lanelets = await parseInWorker(osm, mgrsOffset(geoReference));
+  return { source, name, lanelets, xodr: xodrText, geoReference };
+}

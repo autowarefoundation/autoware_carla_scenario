@@ -168,7 +168,7 @@ def require_sbatch() -> str:
 
 
 #: A name a job script can ``export``: what the shell takes as a variable name
-#: (#1891).  The run panel checks the same (``ui.slurm_options``).
+#: (#1891).
 _ENV_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 

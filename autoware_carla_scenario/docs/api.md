@@ -377,34 +377,22 @@ The plugin is registered with Hydra under
 `hydra/sweeper=lanelet_constraint`; see
 `src/hydra_plugins/autoware_scenario_sweeper/`.
 
-## Result viewer (`autoware_carla_scenario.ui`)
+## Run results (`autoware_carla_scenario.run_results`)
 
-Used internally by the `viewer` CLI. The web app is the supported
-surface, but the helper modules are importable for tooling:
+How a session's run outputs are named and matched, shared by `scenario-difftest`
+and the sweeper. None of it imports CARLA.
 
 | Symbol | Description |
 |--------|-------------|
-| `ui.app` | FastAPI application object and route handlers. |
-| `ui.scanner` | Discover sessions / scenarios under `outputs/` and `multirun/`, build condition trees. |
-| `ui.runner` | Background `subprocess.Popen(["uv", "run", "scenario", ...], start_new_session=True)` orchestration with thread-safe progress. |
-| `ui.sweep_resolver.resolve_sweep` | Resolve a sweep without launching CARLA. |
-| `ui.cases` | Which files are a session's cases: the stem each case's files share (a SLURM batch's manifest, or the `stem` each `batch_results.json` entry records, matched by result only for a summary written before #1957). `session_dir` / `job_dir` / `contained` are the one check every path the viewer builds from a URL goes through: resolved, it must stay under `multirun/` or `outputs/`, else the route answers 404. |
-| `ui.results` | A session's cases with their case, coverage and metrics (`load_results`, `case_metrics`), the cases in an ODD cell, and sessions compared case by case and cell by cell (`compare`). |
-| `ui.case_paths` | The path guard (`contained`, `session_dir`, `job_dir`), `CaseFiles`, the stems of a directory's cases and a batch's stamp (`batch_stamp`), which `ui.cases` re-exports, and a session's job indices and a case's `scenario=` override, which `ui.results` uses. |
-| `ui.comparison` | Sessions compared case by case and ODD cell by cell (`compare`, `default_axes`, `varying_attributes`, `METRICS`) on typed `ComparedCase` records, which `ui.results` builds from a case's coverage document (`CaseResult.compared`) and re-exports, and a case's outcome, scenario and key by overrides (`outcome_of`, `scenario_of`, `override_key`, `POSITIONAL_OVERRIDES`, `HYDRA_PREFIXES`). |
-| `ui.drive_metrics` | The box gaps and the running metrics of the ego's ticks (`DriveMetrics`) that `ui.results.case_metrics` reads a trajectory log with. |
-| `ui.slurm_launch` | Submitting a batch with `launcher=slurm` from the viewer (`build_command`, `start_submit`), a SLURM batch's progress (`batch_status`), and `scenario-slurm` run on it. |
-| `ui.slurm_case_state` | The state of one case of a SLURM batch and the message the viewer shows for it (`case_state`, `no_job_case_state`), which `ui.slurm_launch` reads off the batch's records. |
-| `ui.slurm_options` | The `launcher.*` keys the viewer sets (`SlurmOptions`), the checks of each field (`check_*`), the Hydra overrides they become (`SlurmOptions.overrides`) and the `scenario` command line that submits the batch (`build_command`, given how `scenario` is started); `ui.slurm_launch` reads them off the run panel (`SlurmOptions.from_request`) and re-exports them. |
-| `ui.recordings` | A case's Rerun recording, made on demand with `autoware_carla_scenario_rerun` when installed, and where the Rerun web viewer is loaded from. |
-| `ui.recording_files` | How recordings and the copy of Rerun's web viewer are kept on disk: a cached recording's name (`cached_recording_name`), whether a recording is fresh, and putting a recording or a copy of the web viewer in place; `ui.recordings` re-exports it. |
-| `ui.web_viewer_paths` | Where recordings and the copy of Rerun's web viewer are kept (`recording_path`, `web_viewer_cache_dir`) and which web viewer is used (`configured_viewer`, `local_package`, `cdn_url`) and why a setting naming a path is not a complete viewer (`setting_problem`, `missing_files`, `is_mirror_path`); `ui.recordings` re-exports it. |
-| `ui.request_values` | What the viewer reads off a request and links a session with (`_is_json_type`, `_session_ref`, `_attribute`, `wants_page`) and the check that a run's extra overrides are no flags (`check_extra_overrides`), which the local and SLURM launch paths share; `ui.app` re-exports it. |
-| `ui.models` | Pydantic models (`SessionSummary`, `SessionItem`, `ConditionNode`, `ScenarioResultView`, `RunProgress`). |
+| `run_results.case_paths` | `CaseFiles`, the stems of a directory's cases (`stem_order`, `own_file`, `last_result_path`), a job index (`job_index`, `is_index`) and a batch's stamp (`batch_stamp`). |
+| `run_results.cases` | Which files are a session's cases: the stem each case's files share (a SLURM batch's manifest, or the `stem` each `batch_results.json` entry records), `batch_case_files`, `batch_entries`, `session_overrides`. |
+| `run_results.comparison` | A case's outcome, scenario and key by overrides (`outcome_of`, `scenario_of`, `override_key`, `POSITIONAL_OVERRIDES`, `HYDRA_PREFIXES`). |
+| `hydra_override.quote_value` | A string as a Hydra override value Hydra reads back unchanged (`quote_value_always` quotes it whatever it is). |
 
 ## Scenario authoring (`autoware_carla_scenario.authoring`)
 
-The declarative authoring layer behind the [Scenario Editor](scenario_editor.md).
+The declarative authoring layer behind the [Scenario Editor](scenario_editor.md)
+and `scenario-document`.
 None of it imports CARLA or lanelet2, so a document can be loaded, validated,
 compiled and exported anywhere.
 
@@ -423,8 +411,9 @@ compiled and exported anywhere.
 | `build_scenario_config`, `dump_scenario_config` | Render a document as the framework's Hydra scenario config, including a `sweep` section the existing sweeper understands. |
 | `export_package` -> `ExportResult` | Write a reproducible Scenario Package and the wheelhouse built from it; raises `PackageExportError` (leaving nothing behind) when locking, verification or the wheelhouse fails. |
 | `build_wheelhouse` -> `Wheelhouse` | Resolve a locked package's whole dependency graph into wheels that `pip install --no-index --find-links` can install with no uv, git or network; raises `WheelhouseError`. |
-| `DraftStore`, `Draft`, `load_document`, `save_document` | YAML persistence for editor drafts and exported documents. |
+| `DraftStore`, `Draft`, `load_document`, `save_document` | YAML persistence for drafts and exported documents. |
 | `new_document`, `blank_document` | Starter documents. |
+| `authoring.editor_schema.editor_schema` | The schema the web Scenario Editor generates its forms from: the document's JSON Schema and every registered action, condition, constraint and binding with all of its `FieldSpec` metadata (`scenario-document schema`). |
 
 ## Declarative runtime (`autoware_carla_scenario.declarative`)
 
@@ -432,21 +421,6 @@ compiled and exported anywhere.
 |--------|-------------|
 | `DeclarativeScenario` | A `BaseScenario` whose content comes from a `ScenarioDocument`. A document passed as `document=` is copied, so the run's overrides never change the caller's object. Registers the same pre/post-tick actions and pass/fail conditions a hand-written scenario would. Imports CARLA. |
 | `DeclarativeScenarioConfig` | Hydra config group: `document_path`, `timeout_seconds`, `spawn_overrides` (the addressable per-entity spawn keys a sweep drives), `param_overrides`, and `route` (a logical scenario's route match, as `scenario-expand` writes it). |
-
-## Scenario editor (`autoware_carla_scenario.editor`)
-
-Used by the `scenario-editor` CLI. A separate application from `ui`; neither
-imports the other.
-
-| Symbol | Description |
-|--------|-------------|
-| `editor.app.create_app` | Build the FastAPI application (draft and export directories are arguments). |
-| `editor.routes` | HTML-partial routes driven by htmx. |
-| `editor.service.EditorService` | Every document mutation the editor performs, testable without a web client. |
-| `editor.map_preview.evaluate_slot` | Evaluate one lanelet field's constraints with the framework's own sweeper, and decide which lanelets the viewer outlines. |
-| `editor.map_preview.lanelet2_source` | The `.osm` the editor serves to `simple_lanelet2`'s wasm map viewer. |
-| `editor.app.map_viewer_url` | Where that viewer is loaded from (`SCENARIO_EDITOR_MAP_VIEWER`). |
-| `editor.forms.parse_params` | Turn a form submission into typed IR parameters, driven by `FieldSpec` metadata. |
 
 ## Utilities (`autoware_carla_scenario.utils`)
 
@@ -478,8 +452,7 @@ Defined in `pyproject.toml`'s `[project.scripts]`, in that order:
 | `scenario-new` | `autoware_carla_scenario.scaffold.generator:main` | Generate a standalone scenario package. See [Tutorial](tutorial.md). |
 | `scenario-setup` | `autoware_carla_scenario.carla_install:main` | Download a CARLA server (CARLA 1.0 by default) for the runner to launch. See [Installation](installation.md). |
 | `detect-no-3d-model` | `autoware_carla_scenario.tools.detect_no_3d_model_lanelets:main` | Detect lanelets without a matching 3D ground model in CARLA. See [Usage](usage.md#detect-no-3d-model-3d-model-detection). |
-| `viewer` | `autoware_carla_scenario.ui:main` | Scenario Result Viewer: a web UI for browsing scenario results and starting runs. See [Usage](usage.md#viewer-scenario-result-viewer). |
-| `scenario-editor` | `autoware_carla_scenario.editor:main` | Scenario Editor: a web UI for authoring scenarios and exporting them as packages; a separate application from `viewer`. See [Scenario Editor](scenario_editor.md). |
+| `scenario-document` | `autoware_carla_scenario.authoring.document_cli:main` | Validate, compile or export a Scenario IR document (the web Scenario Editor's YAML), or write the editor's schema. See [Usage](usage.md#scenario-document-scenario-documents). |
 | `scenario-agent` | `autoware_carla_scenario.agent.cli:main` | Install the scenario-writing skills into Claude Code or Codex, in the Git repository holding the working directory, and start the agent; needs the `agent` extra. See [Writing Scenarios with a Coding Agent](coding_agents.md). |
 | `scenario-hils` | `autoware_carla_scenario.hils.cli:main` | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra. See [HILS Bridge](hils.md). |
 | `scenario-t4scene` | `autoware_carla_scenario.t4_scene.__main__:main` | Write runs' trajectory logs as T4Scenes (tier4/T4Scene). See [T4 Scene](t4_scene.md). |

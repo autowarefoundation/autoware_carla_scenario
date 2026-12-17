@@ -268,8 +268,8 @@ register_conf_dir(_CONF_DIR)
 
 
 # Register built-in scenarios.  As built-ins: a scenario plugin that replaced
-# one before this module was imported (the viewer and ``scenario-expand`` load
-# the plugins first) keeps it, and the plugin walk does not take a built-in an
+# one before this module was imported (``scenario-expand`` loads the
+# plugins first) keeps it, and the plugin walk does not take a built-in an
 # import of this module registers for the importing plugin's own (#2034).
 _register_builtin_scenario(
     "intersection_passing", IntersectionPassingScenario, IntersectionPassingConfig
@@ -2551,9 +2551,8 @@ def _resolve_scenario_glob(pattern: str) -> list[str]:
 
     Each returned name is a Hydra config path relative to ``scenario/`` without
     the ``.yaml`` suffix (e.g. ``"intersection_passing/left_turn"``).  Matches
-    from external scenario packages are included alongside the built-ins.  The
-    viewer's launcher resolves its patterns with the same
-    :func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`.
+    from external scenario packages are included alongside the built-ins
+    (:func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`).
     An invalid pattern (a ``**`` that is not a whole path component, a
     leading or trailing ``/`` or a ``..`` component), like one that matches nothing, is
     reported on stderr, with the closest configs, and exits with status 2, as

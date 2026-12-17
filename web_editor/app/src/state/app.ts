@@ -1,0 +1,363 @@
+// The editor's state and the operations on it. One store for the document
+// and the UI around it; the preview's frames have their own store so 60
+// frames a second re-render only what draws them.
+
+import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
+import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
+import { type Issue, validateDocument } from "../model/validate";
+import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
+import type { Frame } from "../preview/types";
+import { createStore } from "./createStore";
+import {
+  type DraftMeta,
+  deleteDraft,
+  listDrafts,
+  loadDraft,
+  newDraftId,
+  saveDraft,
+} from "./drafts";
+import { decodeShare, encodeShare } from "./share";
+
+export type Selection =
+  | { kind: "scenario" }
+  | { kind: "entity"; id: string }
+  | { kind: "action"; id: string }
+  | { kind: "condition"; id: string }
+  | { kind: "advanced" };
+
+export interface Picking {
+  label: string;
+  /** Lanelets already chosen (a list field), highlighted. */
+  current: number[];
+  onPick: (id: number) => void;
+  multiple: boolean;
+}
+
+export interface AppState {
+  drafts: DraftMeta[];
+  draft: DraftMeta | null;
+  doc: ScenarioDocument | null;
+  past: ScenarioDocument[];
+  future: ScenarioDocument[];
+  selection: Selection;
+  map: LoadedMap | null;
+  mapStatus: string | null;
+  mapError: string | null;
+  picking: Picking | null;
+  issues: Issue[] | null;
+  previewOpen: boolean;
+  draftsOpen: boolean;
+  mapDialogOpen: boolean;
+  theme: "light" | "dark";
+  toast: { text: string; level: "info" | "error" } | null;
+  /** Map focus request: the map view centres on it once. */
+  focus: { x: number; y: number; seq: number } | null;
+}
+
+function initialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem("acs-editor.theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+export const app = createStore<AppState>({
+  drafts: [],
+  draft: null,
+  doc: null,
+  past: [],
+  future: [],
+  selection: { kind: "scenario" },
+  map: null,
+  mapStatus: null,
+  mapError: null,
+  picking: null,
+  issues: null,
+  previewOpen: false,
+  draftsOpen: false,
+  mapDialogOpen: false,
+  theme: initialTheme(),
+  toast: null,
+  focus: null,
+});
+
+export interface PreviewState {
+  frame: Frame | null;
+  status: "idle" | "loading" | "ready" | "error";
+  message: string | null;
+  playing: boolean;
+  speed: number;
+  follow: boolean;
+  /** The document the frames are of is older than the one edited. */
+  stale: boolean;
+}
+
+export const previewStore = createStore<PreviewState>({
+  frame: null,
+  status: "idle",
+  message: null,
+  playing: false,
+  speed: 1,
+  follow: true,
+  stale: false,
+});
+
+// --- Toasts -------------------------------------------------------------------
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function toast(text: string, level: "info" | "error" = "info"): void {
+  app.set({ toast: { text, level } });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => app.set({ toast: null }), level === "error" ? 7000 : 3500);
+}
+
+// --- Editing with undo ----------------------------------------------------------
+
+const HISTORY = 200;
+let lastCoalesce: { key: string; at: number } | null = null;
+
+/** Apply `fn` to a copy of the document, recording the old one for undo.
+ * Edits with the same `coalesce` key within a second are one undo step
+ * (typing in a field). */
+export function edit(fn: (doc: ScenarioDocument) => void, coalesce?: string): void {
+  const { doc, past } = app.get();
+  if (!doc) return;
+  const next = structuredClone(doc);
+  fn(next);
+  syncLayout(next);
+  const now = Date.now();
+  const merge =
+    coalesce && lastCoalesce && lastCoalesce.key === coalesce && now - lastCoalesce.at < 1000;
+  lastCoalesce = coalesce ? { key: coalesce, at: now } : null;
+  app.set({
+    doc: next,
+    past: merge ? past : [...past.slice(-HISTORY + 1), doc],
+    future: [],
+  });
+  scheduleSave();
+}
+
+export function undo(): void {
+  const { doc, past, future } = app.get();
+  if (!doc || past.length === 0) return;
+  lastCoalesce = null;
+  app.set({ doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future] });
+  scheduleSave();
+}
+
+export function redo(): void {
+  const { doc, past, future } = app.get();
+  if (!doc || future.length === 0) return;
+  lastCoalesce = null;
+  app.set({ doc: future[0], past: [...past, doc], future: future.slice(1) });
+  scheduleSave();
+}
+
+export function select(selection: Selection): void {
+  app.set({ selection, picking: null });
+}
+
+// --- Drafts ---------------------------------------------------------------------
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSave(): void {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+
+export function saveNow(): void {
+  const { draft, doc } = app.get();
+  if (!draft || !doc) return;
+  const meta: DraftMeta = {
+    ...draft,
+    name: doc.title || doc.id || draft.name,
+    updatedAt: new Date().toISOString(),
+  };
+  saveDraft(meta, { document: doc });
+  app.set({ draft: meta, drafts: listDrafts() });
+}
+
+function mapSourceFor(doc: ScenarioDocument): MapSource | null {
+  const builtin = builtinFor(doc.map);
+  return builtin ? { kind: "builtin", key: builtin.key } : null;
+}
+
+export function openDraft(id: string): void {
+  saveNow();
+  const meta = listDrafts().find((d) => d.id === id);
+  const data = loadDraft(id);
+  if (!meta || !data) {
+    toast("That draft could not be read", "error");
+    return;
+  }
+  const doc = normaliseDocument(data.document);
+  app.set({
+    draft: meta,
+    doc,
+    past: [],
+    future: [],
+    selection: { kind: "scenario" },
+    issues: null,
+    draftsOpen: false,
+    picking: null,
+  });
+  previewStore.set({ frame: null });
+  try {
+    localStorage.setItem("acs-editor.last", id);
+  } catch {
+    /* private mode */
+  }
+  ensureMap(meta.mapSource ?? mapSourceFor(doc));
+}
+
+export function createDraft(doc: ScenarioDocument, mapSource?: MapSource | null): void {
+  const normal = normaliseDocument(doc);
+  syncLayout(normal);
+  const meta: DraftMeta = {
+    id: newDraftId(),
+    name: normal.title || normal.id,
+    updatedAt: new Date().toISOString(),
+    mapSource: mapSource === undefined ? mapSourceFor(normal) : mapSource,
+  };
+  saveDraft(meta, { document: normal });
+  app.set({ drafts: listDrafts() });
+  openDraft(meta.id);
+}
+
+export function newFromTemplate(name: "starter" | "blank"): void {
+  createDraft(template(name));
+}
+
+export function duplicateDraft(id: string): void {
+  const data = loadDraft(id);
+  const meta = listDrafts().find((d) => d.id === id);
+  if (!data) return;
+  const doc = structuredClone(data.document);
+  doc.title = `${doc.title || doc.id} (copy)`;
+  createDraft(doc, meta?.mapSource);
+}
+
+export function removeDraft(id: string): void {
+  deleteDraft(id);
+  const { draft } = app.get();
+  const drafts = listDrafts();
+  app.set({ drafts });
+  if (draft?.id === id) {
+    if (drafts.length) openDraft(drafts[0].id);
+    else newFromTemplate("starter");
+  }
+}
+
+export function importYaml(text: string, fileName = "draft.yaml"): void {
+  try {
+    const doc = loadDocumentYaml(text);
+    createDraft(doc);
+    toast(`Imported ${fileName}`);
+  } catch (e) {
+    toast(`${fileName}: ${e instanceof Error ? e.message : String(e)}`, "error");
+  }
+}
+
+export function exportYaml(): { name: string; text: string } | null {
+  const { doc } = app.get();
+  if (!doc) return null;
+  return { name: `${doc.id || "scenario"}.yaml`, text: dumpDocumentYaml(doc) };
+}
+
+export async function shareUrl(): Promise<string | null> {
+  const { doc } = app.get();
+  if (!doc) return null;
+  const code = await encodeShare(doc);
+  const url = new URL(location.href);
+  url.hash = `doc=${code}`;
+  return url.toString();
+}
+
+/** Open the draft a shared URL carries, the last draft, or a new one. */
+export async function boot(): Promise<void> {
+  app.set({ drafts: listDrafts() });
+  const m = /[#&]doc=([\w-]+)/.exec(location.hash);
+  if (m) {
+    try {
+      const doc = normaliseDocument(await decodeShare(m[1]));
+      history.replaceState(null, "", location.pathname + location.search);
+      createDraft(doc);
+      toast("Opened the shared scenario as a new draft");
+      return;
+    } catch {
+      toast("The shared link could not be read", "error");
+    }
+  }
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem("acs-editor.last");
+  } catch {
+    last = null;
+  }
+  const drafts = listDrafts();
+  const pick = drafts.find((d) => d.id === last) ?? drafts[0];
+  if (pick) openDraft(pick.id);
+  else newFromTemplate("starter");
+}
+
+// --- Map --------------------------------------------------------------------------
+
+let mapLoading: string | null = null;
+
+export async function ensureMap(source: MapSource | null): Promise<void> {
+  const { map } = app.get();
+  if (!source) {
+    app.set({ map: null, mapStatus: null, mapError: "This draft has no map yet: load one." });
+    return;
+  }
+  const key = sourceKey(source);
+  if (map && sourceKey(map.source) === key) {
+    app.set({ mapError: null });
+    return;
+  }
+  if (mapLoading === key) return;
+  mapLoading = key;
+  app.set({ mapStatus: "Loading map…", mapError: null });
+  try {
+    const loaded = await loadMap(source, (text) => app.set({ mapStatus: text }));
+    if (mapLoading !== key) return;
+    app.set({ map: loaded, mapStatus: null, mapError: null });
+  } catch (e) {
+    if (mapLoading !== key) return;
+    app.set({ mapStatus: null, mapError: e instanceof Error ? e.message : String(e) });
+  } finally {
+    if (mapLoading === key) mapLoading = null;
+  }
+}
+
+/** Use `source` for the open draft. */
+export function setDraftMap(source: MapSource): void {
+  const { draft } = app.get();
+  if (draft) {
+    app.set({ draft: { ...draft, mapSource: source } });
+    saveNow();
+  }
+  ensureMap(source);
+}
+
+// --- Validation -------------------------------------------------------------------
+
+export function runValidation(): Issue[] {
+  const { doc, map } = app.get();
+  if (!doc) return [];
+  const issues = validateDocument(doc, map?.lanelets ?? null);
+  app.set({ issues });
+  return issues;
+}
+
+export function setTheme(theme: "light" | "dark"): void {
+  try {
+    localStorage.setItem("acs-editor.theme", theme);
+  } catch {
+    /* private mode */
+  }
+  app.set({ theme });
+}

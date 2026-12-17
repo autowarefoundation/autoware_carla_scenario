@@ -14,7 +14,7 @@ It is typically run against OpenDRIVE maps produced by the `convert` CLI of [`au
 - Pluggable traffic backends: CARLA's TrafficManager by default, `traffic=sumo` (SUMO co-simulation), `traffic=hybrid` (the TrafficManager near the ego, a mesoscopic model far from it), `traffic=none` for an empty road, or a traffic simulator of your own through an entry point ([docs](docs/traffic_backends.md)).
 - Coordinate transforms between Lanelet2, OpenDRIVE, and CARLA world frames.
 - Hydra `lanelet_constraint` sweeper plugin for parametric map-driven sweeps (resolvable without CARLA).
-- FastAPI + Uvicorn web viewer for browsing results and triggering runs.
+- A static web Scenario Editor for authoring scenarios, and `scenario-document` to validate them and export them as reproducible packages.
 - A trajectory log of every run (actors, lights, map, the ego's plan, conditions, verdict; JSON Schema in the package), which the `rerun` extra turns into a Rerun recording as the run ends (`rerun.enabled=true`), to see the run, beside CARLA's native recording.
 - `scenario-setup` downloads CARLA 1.0 (`--nightly`: the nightly build; `--auto`: the build typesafe-carla's client matches), which the runner then launches by itself.
 - CARLA maps cooked as content packs: `map.pack=OWNER/REPO/PACK@VERSION` downloads the pack through [carla-pack-registry](https://github.com/autowarefoundation/carla_content_pack_registry) (the `pack` extra; access by GitHub repository permissions), reads its Lanelet2 map and OpenDRIVE, and mounts it on the server before the map loads ([docs](docs/content_packs.md)).
@@ -40,7 +40,7 @@ The main CLI entry points (every command the package installs is in [CLI Command
 | `scenario` | Hydra | Run autonomous-driving scenario tests in CARLA |
 | `scenario-setup` | argparse | Download CARLA (1.0; `--nightly [DATE\|COMMIT]` for a nightly build, `--auto` for the one the client was built from) for `scenario` to launch |
 | `detect-no-3d-model` | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| `viewer` | FastAPI + Uvicorn | Web UI for browsing and monitoring scenario results |
+| `scenario-document` | argparse | Validate, compile or export a Scenario IR document (the web Scenario Editor's YAML) |
 
 ### Run a scenario
 
@@ -59,11 +59,7 @@ uv run scenario scenario=temporary_stop/temporary_stop
 uv run scenario scenario=traffic_light_compliance/traffic_light_compliance
 ```
 
-Results (JSON and the trajectory log) are written under the configured output directory and can be inspected interactively via:
-
-```bash
-uv run viewer
-```
+Results (JSON and the trajectory log) are written under the configured output directory; judge a set of runs with `scenario-gate` and merge their coverage with `scenario-coverage`.
 
 ### Detect missing 3D models
 
@@ -81,7 +77,7 @@ uv run detect-no-3d-model \
 Full guides live under [`docs/`](docs/) and are served by MkDocs:
 
 - [`docs/installation.md`](docs/installation.md) — system requirements, CARLA setup, `uv` install steps.
-- [`docs/usage.md`](docs/usage.md) — every CLI command, configuration overrides, glob batch execution, viewer.
+- [`docs/usage.md`](docs/usage.md) — every CLI command, configuration overrides, glob batch execution, scenario documents.
 - [`docs/architecture.md`](docs/architecture.md) — module layout, scenario lifecycle, condition/action system.
 - [`docs/api.md`](docs/api.md) — API reference (hand-maintained).
 - [`docs/development.md`](docs/development.md) — contributing, testing, pre-commit, release flow.

@@ -484,14 +484,6 @@ class LaneletChoice(_Node):
         """Whether the lanelet is worked out from the sweep's pick."""
         return self.mode == "derived"
 
-    @property
-    def binding_title(self) -> Optional[str]:
-        """The title of the binding a derived lanelet follows, if it has one."""
-        from .registry import get_binding_spec  # noqa: PLC0415
-
-        spec = get_binding_spec(self.binding.type) if self.binding else None
-        return spec.title if spec else None
-
     def sweep_constraint_dicts(self) -> list[dict[str, Any]]:
         """Return the constraint tree in ``sweep.constraints`` YAML form.
 
@@ -972,10 +964,6 @@ class ActionNode(_Node):
     def search(self, field: str) -> Optional[LaneletChoice]:
         """Return the stored choice for the lanelet parameter *field*."""
         return self.searches.get(field)
-
-    def vertex_condition(self, vertex: int) -> Optional[VertexCondition]:
-        """Return the waypoint condition on *vertex* (counted from 1), if any."""
-        return next((g for g in self.advance_conditions if g.vertex == vertex), None)
 
     @property
     def takes_trigger(self) -> bool:

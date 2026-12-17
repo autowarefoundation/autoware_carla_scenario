@@ -20,8 +20,6 @@ from autoware_carla_scenario.authoring.models import (
     BindingRef,
     ConstraintNode,
     GoalSpec,
-    JunctionSegment,
-    LaneSegment,
     ScenarioDocument,
     SignalControllerRef,
     SignalGroupRef,
@@ -36,7 +34,6 @@ from autoware_carla_scenario.authoring.persistence import (
 )
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import validate_document
-from autoware_carla_scenario.editor.service import parse_route_yaml
 from autoware_carla_scenario.sweeper.bindings import (
     RouteThroughBinding,
     parse_binding,
@@ -232,20 +229,6 @@ class TestBoolFields:
         assert "overrides: true" in text
         loaded = _load(tmp_path, text.replace("overrides: true", f"overrides: {word}"))
         assert loaded.actions[0].overrides is expected
-
-    def test_a_route_segment_s_yes_and_no_read_as_written(self) -> None:
-        route = parse_route_yaml(
-            "segments:\n"
-            "  - {kind: lane, opposite_lane: yes, stop_line: no}\n"
-            "  - {kind: junction, traffic_light: Yes, crossing_from_left: OFF}\n"
-        )
-        assert route is not None
-        lane, junction = route.segments
-        assert isinstance(lane, LaneSegment)
-        assert isinstance(junction, JunctionSegment)
-        assert (lane.opposite_lane, lane.stop_line) == ("yes", "no")
-        # The spellings YAML 1.1 read as a boolean still mean what they did.
-        assert (junction.traffic_light, junction.crossing_from_left) == ("yes", "no")
 
 
 class TestSweepFlags:

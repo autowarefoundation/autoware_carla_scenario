@@ -259,6 +259,9 @@ jobs:
         package-dir: autoware_carla_scenario
         config-file: mkdocs.ci.yml
         strict: "true"
+        # The Web Editor workflow builds the editor (and its wasm) on the
+        # pull requests that touch it; the Docs workflow builds it for Pages.
+        build-editor: "false"
 
     - name: Upload carla-scenario documentation artifact
       uses: actions/upload-artifact@v4

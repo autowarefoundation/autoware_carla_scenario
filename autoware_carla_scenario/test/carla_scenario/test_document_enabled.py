@@ -9,12 +9,10 @@ have").
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from autoware_carla_scenario.action_state import ActionState
@@ -27,12 +25,9 @@ from autoware_carla_scenario.authoring.models import (
     can_be_disabled,
 )
 from autoware_carla_scenario.authoring.parameters import resolve_document
-from autoware_carla_scenario.authoring.persistence import DraftStore
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.conditions import ActionStateCondition
 from autoware_carla_scenario.declarative import _NotBuiltAction
-from autoware_carla_scenario.editor.app import create_app
-from autoware_carla_scenario.editor.service import EditorService
 
 #: A CCCscp-like document: the obstruction car is spawned in the Standard
 #: Range only (``obstructed == 1``); the GVT crosses in every case.
@@ -252,19 +247,6 @@ def test_an_environment_action_is_not_switched_off_with_the_entity_it_names() ->
     assert not [w for w in warnings if w.path == "actions[0].trigger"]
 
 
-def test_deleting_the_named_entity_keeps_the_environment_action(
-    tmp_path: Path,
-) -> None:
-    document = _with_weather()
-    EditorService(DraftStore(tmp_path / "drafts")).delete_entity(
-        document, "obstruction_1"
-    )
-    assert [a.id for a in document.actions] == ["gvt_enters", "weather"]
-    weather = document.action("weather")
-    assert weather is not None and weather.actor is None
-    assert document.lane_members(None) == [weather]
-
-
 # -- the validator -------------------------------------------------------------
 
 
@@ -341,107 +323,3 @@ def test_a_literal_false_is_warned_of_too() -> None:
 
 
 # -- the editor ---------------------------------------------------------------
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(draft_dir=tmp_path / "drafts", export_dir=tmp_path / "packages"),
-        base_url="http://127.0.0.1",
-    )
-
-
-@pytest.fixture
-def draft_id(client: TestClient) -> str:
-    response = client.post(
-        "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
-    )
-    return response.headers["location"].rsplit("/", 1)[-1]
-
-
-def _stored(tmp_path: Path, draft_id: str) -> ScenarioDocument:
-    draft = DraftStore(tmp_path / "drafts").get(draft_id)
-    assert draft is not None
-    return draft.document
-
-
-def _declare_obstructed(client: TestClient, draft_id: str) -> None:
-    client.post(
-        f"/draft/{draft_id}/scenario",
-        data={
-            "parameters_form": "1",
-            "parameters.__rows": "1",
-            "parameters.0.name": "obstructed",
-            "parameters.0.default": "0",
-            "parameters.0.min": "0",
-            "parameters.0.max": "1",
-        },
-    )
-
-
-class TestTheEditorsSwitch:
-    def test_the_action_card_unchecks_and_rechecks(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        action = _stored(tmp_path, draft_id).actions[0]
-        body = client.get(f"/draft/{draft_id}/inspector/{action.id}").text
-        assert 'name="enabled_shown"' in body
-        assert 'name="enabled_when"' not in body  # no parameters yet
-        client.post(
-            f"/draft/{draft_id}/action/{action.id}", data={"enabled_shown": "1"}
-        )
-        assert _stored(tmp_path, draft_id).actions[0].enabled is False
-        canvas = client.get(f"/draft/{draft_id}").text
-        assert "is-disabled" in canvas
-        client.post(
-            f"/draft/{draft_id}/action/{action.id}",
-            data={"enabled_shown": "1", "enabled": "on"},
-        )
-        assert _stored(tmp_path, draft_id).actions[0].enabled is True
-
-    def test_a_form_without_the_switch_leaves_it(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        action = _stored(tmp_path, draft_id).actions[0]
-        client.post(f"/draft/{draft_id}/action/{action.id}", data={"title": "x"})
-        assert _stored(tmp_path, draft_id).actions[0].enabled is True
-
-    def test_the_entity_card_takes_an_expression(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        _declare_obstructed(client, draft_id)
-        client.post(
-            f"/draft/{draft_id}/entity/npc1",
-            data={
-                "enabled_shown": "1",
-                "enabled": "on",
-                "enabled_when": "${obstructed == 1}",
-            },
-        )
-        document = _stored(tmp_path, draft_id)
-        assert document.entity("npc1").enabled == "${obstructed == 1}"  # type: ignore[union-attr]
-        body = client.get(f"/draft/{draft_id}/inspector/npc1").text
-        assert 'value="${obstructed == 1}"' in body
-        # The default (0) leaves it out: its lane is drawn greyed.
-        canvas = client.get(f"/draft/{draft_id}").text
-        assert 'ed-lane is-disabled" data-entity="npc1"' in canvas
-        assert "if ${obstructed == 1}" in canvas
-
-    def test_the_ego_card_offers_no_switch(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        body = client.get(f"/draft/{draft_id}/inspector/ego").text
-        assert 'name="enabled_shown"' not in body
-        client.post(f"/draft/{draft_id}/entity/ego", data={"enabled_shown": "1"})
-        assert _stored(tmp_path, draft_id).entity("ego").enabled is True  # type: ignore[union-attr]
-
-    def test_a_word_in_enabled_when_is_refused(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        _declare_obstructed(client, draft_id)
-        response = client.post(
-            f"/draft/{draft_id}/entity/npc1",
-            data={"enabled_shown": "1", "enabled_when": "obstructed == 1"},
-        )
-        assert "is not an expression" in response.text
-        assert _stored(tmp_path, draft_id).entity("npc1").enabled is True  # type: ignore[union-attr]

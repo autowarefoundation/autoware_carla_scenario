@@ -1,0 +1,183 @@
+version: 1
+id: my_cut_in
+title: Cut in
+description: NPC1 cuts into the ego lane once it is close and closing.
+timeout_seconds: 30.0
+map:
+  group: nishishinjuku
+  name: NishishinjukuMap
+  source: null
+  directory: null
+  xodr_path: data/nishishinjuku_carla.xodr
+  lanelet2_path: data/nishishinjuku.osm
+  no_3d_model_lanelet_ids: []
+  signal_groups: []
+  traffic_signal_controllers: []
+entities:
+- id: ego
+  kind: ego
+  title: Ego
+  vehicle_type: vehicle.mini.cooper
+  size: null
+  initial_speed_kmh: 10.0
+  spawn:
+    mode: fixed
+    constraints: []
+    binding: null
+    lanelet_id: 183
+    s:
+      mode: fixed
+      value: 0.0
+      binding: null
+    t: 0.0
+    heading: 0.0
+    hidden: false
+  driven_by: autopilot
+  goal:
+    mode: fixed
+    constraints: []
+    binding: null
+    lanelet_id: 141
+    s: 0.0
+- id: npc1
+  kind: vehicle
+  title: NPC1
+  vehicle_type: vehicle.mini.cooper
+  size: null
+  initial_speed_kmh: 25.0
+  spawn:
+    mode: constraint_search
+    constraints:
+    - id: c_04f9bdf0
+      type: and
+      params: {}
+      constraints:
+      - id: c_bfe75fb2
+        type: has_adjacent
+        params:
+          value: left
+        constraints: []
+      - id: c_e83b13fa
+        type: lanelet_length
+        params:
+          rule: greater_than_or_equal
+          value: 10.0
+        constraints: []
+      - id: c_c194282e
+        type: not
+        params: {}
+        constraints:
+        - id: c_d6d94f3d
+          type: is_junction
+          params: {}
+          constraints: []
+      - id: c_680c6577
+        type: not
+        params: {}
+        constraints:
+        - id: c_edb82847
+          type: in_set
+          params:
+            values: ${map.no_3d_model_lanelet_ids}
+          constraints: []
+    binding: null
+    lanelet_id: 184
+    s:
+      mode: derived
+      value: 10.0
+      binding:
+        type: stop_line_offset
+        params:
+          offset: 15.0
+    t: 0.0
+    heading: 0.0
+    hidden: false
+  driven_by: autopilot
+  goal: null
+actions:
+- id: a_fcfa183b
+  type: lane_change
+  title: Cut in
+  actor: npc1
+  params:
+    direction: left
+    start_after_m: 0.0
+    lane_change_length_m: 0.0
+  trigger:
+    id: p_dae887cc
+    type: all
+    params: {}
+    children:
+    - id: p_021a6efe
+      type: entity_distance
+      params:
+        source: npc1
+        target: ego
+        rule: less_than
+        distance: 20.0
+        measure: entity
+        distance_type: EUCLIDEAN
+        edge_to_edge: false
+        signed: false
+        tolerance: 1.0e-06
+      children: []
+      searches: {}
+    - id: p_9d86e84e
+      type: ttc
+      params:
+        source: npc1
+        target: ego
+        rule: less_than
+        seconds: 4.0
+        measure: entity
+        edge_to_edge: false
+        tolerance: 1.0e-06
+      children: []
+      searches: {}
+    searches: {}
+  phase: pre_tick
+  once: true
+  overrides: false
+  searches: {}
+  advance_conditions: []
+assertions:
+  pass:
+  - id: p_0aaba35a
+    type: sticky
+    params: {}
+    children:
+    - id: p_f5cb0d57
+      type: entity_lane_position
+      params:
+        entity: npc1
+        lanelet_id: 183
+        s_min: null
+        s_max: null
+        t_min: null
+        t_max: null
+      children: []
+      searches: {}
+    searches: {}
+  fail:
+  - id: p_bd04e6f8
+    type: collision
+    params:
+      min_impulse: 0.0
+      target: null
+      target_type: ANY
+      min_relative_speed_kmh: 0.0
+    children: []
+    searches: {}
+  - id: p_1093ac0e
+    type: timeout
+    params:
+      timeout_seconds: 30.0
+    children: []
+    searches: {}
+ui:
+  actor_order:
+  - ego
+  - npc1
+  nodes:
+    a_fcfa183b:
+      column_hint: 0

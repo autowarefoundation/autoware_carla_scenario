@@ -1,0 +1,31 @@
+{
+  "name": "acs-scenario-editor",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Scenario Editor for autoware_carla_scenario: a static web app with an in-browser WebAssembly preview",
+  "scripts": {
+    "dev": "node scripts/copy-maps.mjs && vite",
+    "build": "node scripts/copy-maps.mjs && vite build",
+    "build:wasm": "bash ../preview/build.sh",
+    "build:site": "node scripts/build-site.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src test scripts",
+    "format": "biome check --write src test scripts",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "preact": "^11.3.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^26.6.12",
+    "preact-render-to-string": "^6.8.4",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

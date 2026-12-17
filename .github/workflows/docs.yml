@@ -43,6 +43,10 @@ on:
       - "autoware_carla_scenario/mkdocs.yml"
       - "autoware_carla_scenario/overrides/**"
       - ".github/actions/build-docs/**"
+      - ".github/actions/setup-web-editor/**"
+      - "web_editor/**"
+      - "data/nishishinjuku.osm"
+      - "data/nishishinjuku_carla.xodr"
       - ".github/scripts/publish-docs.sh"
       - ".github/workflows/docs.yml"
   workflow_dispatch:

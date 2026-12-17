@@ -1,0 +1,76 @@
+# Checks the Scenario Editor (web_editor/): the Rust preview engine that runs
+# in the browser as WebAssembly, and the TypeScript app around it. The Docs
+# workflow builds the same site into the documentation (<site>/editor/).
+
+name: Web Editor
+
+on:
+  pull_request:
+    paths:
+      - "web_editor/**"
+      - "data/nishishinjuku.osm"
+      - "data/nishishinjuku_carla.xodr"
+      - ".github/actions/setup-web-editor/**"
+      - ".github/workflows/web-editor.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: preview engine and app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the web editor toolchain
+        uses: ./.github/actions/setup-web-editor
+
+      - name: cargo fmt
+        working-directory: web_editor/preview
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: web_editor/preview
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        working-directory: web_editor/preview
+        run: cargo test --locked
+
+      - name: Build the wasm preview
+        working-directory: web_editor/preview
+        run: bash build.sh
+
+      - name: Typecheck
+        working-directory: web_editor/app
+        run: npm run typecheck
+
+      - name: Lint
+        working-directory: web_editor/app
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: web_editor/app
+        run: npm test
+
+      # The whole site as Pages gets it, without building the wasm again.
+      - name: Build the site
+        working-directory: web_editor/app
+        env:
+          SKIP_WASM: "1"
+        run: npm run build:site
+
+      - name: Upload the site
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenario-editor
+          path: web_editor/app/dist/
+          retention-days: 7

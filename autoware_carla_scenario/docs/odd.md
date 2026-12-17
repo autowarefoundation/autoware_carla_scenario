@@ -403,8 +403,7 @@ search.
 
 Files written before #2800 named only the item for its version and left the
 attribute bare in `odd.cells`, `odd.samples` and the `case`. The framework's
-readers -- `scenario-coverage`, `scenario-gate`, a sweep's `coverage_from`
-and the results viewer -- read such a file as one written since
+readers -- `scenario-coverage`, `scenario-gate`, and a sweep's `coverage_from` -- read such a file as one written since
 (`with_measure_versions`): it is recognised by its item named for the
 version (`odd.dynamic.vehicle_ahead_gap@v2`), so a batch resumed across the
 upgrade still pools its version 2 runs. A file of version 1 has no such item

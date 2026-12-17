@@ -18,8 +18,8 @@ timed out and why it has no job id (with a clock that counts its reads), which
 submission last gave a case, the message ``collect`` gives a case with no
 outcome; and, with the record read as a ``dict`` by the oracles in place of
 the readers, what ``status``, ``cancel``, a resubmit's ``_busy``, ``wait``
-(``submit.follow``), ``after_submit``, a task's start (``worker.run_task``),
-``collect`` and the viewer's batch status print, log, write and return.
+(``submit.follow``), ``after_submit``, a task's start (``worker.run_task``)
+and ``collect`` print, log, write and return.
 """
 
 from __future__ import annotations
@@ -436,7 +436,6 @@ def _old_read_submission(layout: BatchLayout, index: int) -> Any:
 @contextmanager
 def _old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Every reader of the batch reading the submission records as a dict."""
-    from autoware_carla_scenario.ui import slurm_launch
 
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -451,7 +450,6 @@ def _old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             collect_mod,
             submit,
             slurm_follow,
-            slurm_launch,
             test_slurm_batch_readers,
             test_slurm_follow,
         ):
@@ -467,7 +465,7 @@ def _old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         # wait and after_submit, as they read the records then.
         patch.setattr(submit, "follow", test_slurm_follow._old_follow)
         patch.setattr(submit, "after_submit", test_slurm_follow._old_after_submit)
-        # status, cancel, the busy check and the viewer's case states, as
+        # status, cancel and the busy check, as
         # they read the records then.
         with old_reading(patch):
             yield
@@ -793,7 +791,6 @@ def test_the_message_of_a_case_with_no_outcome_and_its_task_s_status(
 def _readers(layout: BatchLayout) -> dict[str, Callable[[], Any]]:
     """Each reader of the batch's submission records, as a call."""
     from autoware_carla_scenario.slurm import worker
-    from autoware_carla_scenario.ui import slurm_launch
 
     batch = str(layout.batch_dir)
     return {
@@ -814,7 +811,6 @@ def _readers(layout: BatchLayout) -> dict[str, Callable[[], Any]]:
             for i in collect_mod.unfinished_cases(layout)
         ],
         "collect": lambda: collect_mod.collect(layout),
-        "batch-status": lambda: _text(slurm_launch.batch_status(layout.batch_dir)),
     }
 
 
@@ -856,9 +852,8 @@ def _run_readers(
 def quiet_slurm(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """squeue lists no task of any job, and scancel cancels (what it was
     asked to cancel)."""
-    from autoware_carla_scenario.ui import slurm_launch
 
-    for module in (slurm_status, slurm_follow, test_slurm_follow, slurm_launch):
+    for module in (slurm_status, slurm_follow, test_slurm_follow):
         monkeypatch.setattr(module, "squeue_states", lambda job: {})
     cancelled: list[list[str]] = []
 
@@ -1003,8 +998,8 @@ def test_a_resubmit_is_refused_for_a_submission_in_flight_or_timed_out(
     reason = cli._busy(layout)
     assert reason == (
         "submission(s) 0 of this batch are being submitted (sbatch has not "
-        "returned yet), by another resubmit or the viewer; try again once it "
-        "has, or pass --force. A record left by a submitter that died is "
+        "returned yet), by another resubmit; try again once it has, or pass "
+        "--force. A record left by a submitter that died is "
         "ignored 600 s after it was made"
     )
     layout.submission(0).write_text(
@@ -1042,31 +1037,6 @@ def test_an_unreadable_record_refuses_a_resubmit_only_while_young(
         )
     ]
     assert clock.reads == 2
-
-
-def test_the_viewer_notes_why_a_submission_has_no_job_id(
-    tmp_path: Path, clock: _Clock, quiet_slurm: list[list[str]]
-) -> None:
-    from autoware_carla_scenario.ui import slurm_launch
-
-    layout = _batch(tmp_path, _record("timed-out").encode())
-    layout.submission(1).write_text(_record("in-flight"), encoding="utf-8")
-    batch = slurm_launch.batch_status(layout.batch_dir)
-    assert batch is not None
-    first, second = batch["submissions"]
-    assert (first["note"], first["sbatch_timed_out"], first["in_flight"]) == (
-        "no job id: sbatch timed out at 2026-11-12T00:00:10; the job may exist "
-        "all the same: check `squeue --me`",
-        True,
-        False,
-    )
-    assert (second["note"], second["sbatch_timed_out"], second["in_flight"]) == (
-        "no job id yet (sbatch in flight)",
-        False,
-        True,
-    )
-    assert second["active"] is True
-    assert [c["state"] for c in batch["cases"]] == ["passed", "pending", "pending"]
 
 
 # -- A record nested deep -----------------------------------------------------------

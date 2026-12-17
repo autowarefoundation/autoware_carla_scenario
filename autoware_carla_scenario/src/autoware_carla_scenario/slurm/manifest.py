@@ -249,7 +249,7 @@ def sbatch_timed_out(submission: SubmissionRecord) -> bool:
 
 def no_job_note(submission: SubmissionRecord, now: float | None = None) -> str:
     """Why *submission*, which has no ``job_id``, has none (#1791), as
-    ``status``, ``wait``, ``resubmit`` and the viewer say it: its sbatch timed
+    ``status``, ``wait`` and ``resubmit`` say it: its sbatch timed
     out (the job may exist), it is still in flight, or the record is stale (its
     submitter stopped before sbatch returned)."""
     if sbatch_timed_out(submission):
@@ -407,20 +407,6 @@ class SubmissionRecord(_Record):
         cases its task runs in a record its submitter wrote; an object's key
         or a string's character in place of one), handed on as it is."""
         return list(self.document.get("chunks") or [])
-
-    def task_chunks(self) -> list[list[int]]:
-        """The record's ``chunks`` as the viewer reads them, a list of the
-        cases each task runs: none when they are not a list (missing,
-        ``null``, a number, a string, an object a hand or another version
-        left), and a chunk that is not a list is a task that runs none, so
-        that the tasks keep their numbers.  One bad record must not break
-        the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
-        what iterating them raised.  Each case is the value the chunk holds
-        (an int in a record its submitter wrote), handed on as it is."""
-        chunks = self.document.get("chunks")
-        if not isinstance(chunks, list):
-            return []
-        return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
 
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as
@@ -590,13 +576,6 @@ class Manifest(_Record):
         scheduler = self.document.get("scheduler")
         return isinstance(scheduler, str) and scheduler == "flyte"
 
-    def listed_cases(self) -> list[ManifestCase]:
-        """The manifest's cases, as ``for case in manifest.get("cases") or
-        []`` gives them: none when it has none or false ones, the
-        :class:`TypeError` CPython raises for true ``cases`` it cannot
-        iterate (a number, ``true``)."""
-        return [ManifestCase(case) for case in self.document.get("cases") or []]
-
     def cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest["cases"]`` gives
         them (a list's items, an object's keys, a string's characters): a
@@ -765,7 +744,7 @@ def recorded_verdict(record: CaseOutcome | None) -> bool | None:
     A ``result`` that cannot be reported (:func:`readable_result`: its
     ``message``, ``elapsed_seconds``, ``condition_statuses`` or ``failure``
     missing or of the wrong type) holds no verdict either (#1726), so that the counts of
-    ``scenario-slurm status`` and ``wait``, the viewer, ``collect`` and
+    ``scenario-slurm status`` and ``wait``, ``collect`` and
     ``resubmit`` all agree that it did not pass."""
     if record is None:
         return None
@@ -785,7 +764,7 @@ def _verdict_of_result(result: JsonObject) -> bool | None:
 
 def verdict_of_document(document: Any) -> bool | None:
     """:func:`recorded_verdict` of a case's outcome as ``json.loads()``
-    reads it (``ui.cases`` reads the file itself): ``None`` for a document
+    reads it (``run_results.cases`` reads the file itself): ``None`` for a document
     that is not an object, or whose ``result`` is not one."""
     if not isinstance(document, dict):
         return None
@@ -809,8 +788,8 @@ class BatchLayout(BatchPaths):
         """Create the batch's next submission record from *record* (its
         ``index`` set), atomically; that index.
 
-        Two submitters of one batch at once -- two viewer tabs, the viewer
-        and ``scenario-slurm resubmit`` -- each get an index of their own
+        Two submitters of one batch at once -- two ``scenario-slurm
+        resubmit`` runs -- each get an index of their own
         (#1352): the record is created exclusively, and an index another
         submitter took is passed over.  :func:`write_json` then fills it in.
         """

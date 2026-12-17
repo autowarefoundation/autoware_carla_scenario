@@ -250,27 +250,3 @@ def test_lane_of_inherits_no_broken_road_constructor() -> None:
     condition = EntityLaneOfCondition.anywhere_on_road("ego", "5", label="x")
     assert type(condition) is EntityLanePositionCondition
     assert condition.get_details()["lane_id"] is None
-
-
-class TestMergeBinding:
-    def test_the_first_edit_of_a_missing_binding_is_kept(self) -> None:
-        from autoware_carla_scenario.editor.service import _merge_binding
-
-        binding = _merge_binding(
-            None,
-            {"binding_type": "stop_line_offset", "binding_offset": "25"},
-            produces="s",
-            default="stop_line_offset",
-        )
-        assert binding.params == {"offset": 25.0}
-
-    def test_a_change_of_type_starts_from_its_defaults(self) -> None:
-        from autoware_carla_scenario.editor.service import _merge_binding
-
-        binding = _merge_binding(
-            BindingRef(type="matched"),
-            {"binding_type": "adjacent", "binding_offset": "25"},
-            produces="lanelet",
-            default="matched",
-        )
-        assert binding.params == {"side": "left"}
