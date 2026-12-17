@@ -243,6 +243,82 @@ def test_a_size_an_expression_makes_zero_is_an_error_at_its_point() -> None:
     )
 
 
+def _drawn(document: ScenarioDocument, name: str, *draws: dict[str, Any]) -> None:
+    """Draw *name* with *draws* instead of enumerating it."""
+    assert document.sweep is not None
+    document.sweep.constraints[name] = list(draws)
+
+
+def test_an_unrounded_choice_of_a_drawn_parameter_is_an_error() -> None:
+    # #3549: a drawn value is no whole number, which no grid point showed.
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    with pytest.raises(ExpressionError):
+        resolve_document(document, {"walker_category": 0.37}, strict=True)
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=" in errors[0].message
+    assert "(drawn)" in errors[0].message
+    assert "no index" in errors[0].message
+
+
+@pytest.mark.parametrize(
+    "by", ["${round(walker_category)}", "${floor(walker_category)}"]
+)
+def test_a_rounded_choice_of_a_drawn_parameter_is_valid(by: str) -> None:
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    walker = _entity(document, "walker")
+    assert isinstance(walker.vehicle_type, ModelChoice)
+    walker.vehicle_type.by = by
+    assert not validate_document(document).errors
+
+
+def test_a_size_a_drawn_parameter_makes_negative_is_an_error() -> None:
+    # #3549: valid at the default, refused at every draw.
+    document = _document()
+    document.parameters[1].default = 2
+    document.parameters[1].max = 3
+    _drawn(document, "vehicle_category", {"type": "uniform", "low": 0.2, "high": 0.8})
+    oncoming = _entity(document, "oncoming")
+    assert oncoming.size is not None
+    oncoming.size.length = "${vehicle_category - 1}"
+    with pytest.raises(ValidationError):
+        resolve_document(document, {"vehicle_category": 0.5}, strict=True)
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[2].size.length"
+    ]
+    assert len(errors) == 1
+    assert "vehicle_category=0.2 (drawn)" in errors[0].message
+    assert "greater than 0" in errors[0].message
+
+
+def test_a_truncated_normal_is_checked_at_its_bounds() -> None:
+    document = _document()
+    document.parameters[1].max = 3
+    _drawn(
+        document,
+        "vehicle_category",
+        {"type": "normal", "mean": 0.5, "std": 1.0, "low": 0.0, "high": 3.0},
+    )
+    oncoming = _entity(document, "oncoming")
+    assert oncoming.size is not None
+    oncoming.size.length = "${3 - vehicle_category}"
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[2].size.length"
+    ]
+    assert len(errors) == 1
+    assert "vehicle_category=3 (drawn)" in errors[0].message
+
+
 def test_the_egos_model_is_not_chosen_by_a_parameter() -> None:
     document = _document()
     ego = _entity(document, "ego")

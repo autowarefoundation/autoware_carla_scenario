@@ -1490,8 +1490,8 @@ entities:
   ([What the validator checks](#what-the-validator-checks)): the choice it
   makes must suit the entity's kind (a pedestrian's a `walker.*` blueprint
   or an age), and its size must be above 0. A `by` whose value is no index
-  of the choices at the defaults or at a point of the grid is an error at
-  `vehicle_type.by`, naming the point.
+  of the choices at the defaults, at a point of the grid or at a draw point
+  of a drawn parameter is an error at `vehicle_type.by`, naming the point.
 * The ego's model is not chosen this way (a validation error): it is the
   run's `ego.vehicle_type`, which the export reads off the document, and a
   sweep sets it as any config key.
@@ -1530,6 +1530,17 @@ combination the relations keep, as the case writes it (rounded to 1e-9), must
 be inside its parameter's range: one outside is an error at
 `sweep.derived.<key>`, naming the first such combination. A relation that
 drops every combination is an error.
+
+A parameter a `uniform` or `normal` draws takes no grid value, so it is
+evaluated, and its concrete scenario validated, at **draw points**, the other
+parameters at their defaults (where the relations hold): the ends of the
+range it is drawn from (`low` and `high`; on a side a `normal` leaves
+unbounded, the parameter's `min` or `max`, or else three standard deviations
+from the `mean`) and a point between them that is no whole number (the
+midpoint, unless that is one). An error there names the draw
+(`entities[1].vehicle_type.by: At walker_category=0.2 (drawn): ... no index of
+the choices`), once per field: a model choice's `by` reading a drawn
+parameter rounds it (`${round(walker_category)}`).
 
 ## Matching semantics
 
