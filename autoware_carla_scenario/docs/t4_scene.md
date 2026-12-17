@@ -53,7 +53,7 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver \
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `driver.t4_scene` | bool | `false` | Send each drive's scene; needs `driver.map_dir` and `driver.send_renderer_data` |
-| `driver.t4_scene_history_s` | float | `3.0` | How far back a scene reaches, the current row aside |
+| `driver.t4_scene_history_s` | float | `3.0` | How far back a scene reaches, the current row aside: a multiple of 0.1 s, the time between two rows (3.0 s is 31 rows); a value between two rows is refused as the config is read |
 | `driver.t4_scene_wheel_base_m` | float or null | `null` | The ego's wheel base in the scenes' ego shape; `null` leaves it out |
 | `driver.t4_scene_goal` | `scenario` or `road_ahead` | `scenario` | The scenes' goal (`goal_poses_3d`): where the scenario routes the ego (`route_to`; none without one), at its lanelet's elevation there, or the far end of the road ahead the policy is sent -- where a policy reading the egodriver observations has its goal -- at the ego's elevation (the road ahead is planar) |
 | `driver.t4_scene_map` | `run` or `map_set` | `run` | The scenes' map: the run's Lanelet2 map, or the map set's (`map_dir`: roadgen's from the world's OpenDRIVE, or `lanelet2_path`), the one a policy reading the egodriver observations is given. The route and the lights are placed on it |

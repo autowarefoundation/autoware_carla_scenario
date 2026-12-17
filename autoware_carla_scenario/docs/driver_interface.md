@@ -191,7 +191,9 @@ and `warmup_s` must count in 0.05 s ticks without overflowing (no more than
 about 9e306);
 `route_horizon_m`, `route_resolution_m` and `t4_scene_wheel_base_m` (when not
 `null`) must be positive; `timeout_s`, `policy_timestep_s` positive as well,
-and `t4_scene_history_s` not negative.
+and `t4_scene_history_s` not negative and a multiple of 0.1 s, the time
+between a T4Scene's rows (within 1e-9 s: `0.3` is 4 rows; `0.15` or `0.04`
+is refused, not rounded).
 
 The switches `send_ground_truth`, `send_renderer_data`,
 `send_actor_ground_truth` and `t4_scene` are each `true` or `false`, or one of
