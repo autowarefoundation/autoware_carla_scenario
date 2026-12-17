@@ -43,7 +43,12 @@ from typing import (
 from ..constants import FIXED_DELTA_SECONDS
 from ..debug_markers import DebugMarkers
 from ..coordinate.map_manager import run_carla_map
-from ..driver.base import BaseEgoDriverClient, DriverClientConfig, EgoObservation
+from ..driver.base import (
+    T4_SCENE_ROW_S,
+    BaseEgoDriverClient,
+    DriverClientConfig,
+    EgoObservation,
+)
 from ..driver.control import ControlConfig, TrajectoryFollower
 from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
@@ -1659,7 +1664,8 @@ def _live_t4_scene(
     from ..t4_scene.live import LiveT4Scene  # noqa: PLC0415
 
     return LiveT4Scene(
-        round(config.t4_scene_history_s / 0.1) + 1,
+        config.t4_scene_history_rows,
+        step_s=T4_SCENE_ROW_S,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,
     )

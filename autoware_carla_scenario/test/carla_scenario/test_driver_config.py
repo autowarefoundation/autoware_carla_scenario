@@ -597,6 +597,71 @@ def test_t4_scenes_are_off_by_default_and_reach_three_seconds_back() -> None:
         DriverClientConfig(t4_scene_history_s=-1.0)
 
 
+@pytest.mark.parametrize(
+    ("seconds", "rows"),
+    [(0.0, 1), (0, 1), (0.1, 2), (0.3, 4), (0.7, 8), (1.1, 12), (3.0, 31), (3, 31)],
+)
+def test_t4_scene_history_counts_its_rows_without_float_drift(
+    seconds: float, rows: int
+) -> None:
+    """0.3 / 0.1 is 2.9999999999999996 in floats: still three rows back (#3538)."""
+    config = DriverClientConfig.from_mapping({"t4_scene_history_s": seconds})
+    assert config.t4_scene_history_rows == rows
+
+
+@pytest.mark.parametrize("seconds", [0.04, 0.05, 0.15, 0.25, 0.35, 0.45, 2.95, 3.01])
+def test_t4_scene_history_between_two_rows_is_refused(seconds: float) -> None:
+    """A value that is not a multiple of the 0.1 s between a scene's rows is
+    refused as the config is read, not rounded (x.x5 rounded down, 0.04 to no
+    history at all, #3538)."""
+    match = r"^driver\.t4_scene_history_s=.* is not a multiple of the 0\.1 s"
+    with pytest.raises(ValueError, match=match):
+        DriverClientConfig(t4_scene_history_s=seconds)
+    with pytest.raises(ValueError, match=match):
+        DriverClientConfig.from_mapping({"t4_scene_history_s": seconds})
+
+
+@pytest.mark.parametrize(
+    ("seconds", "nearest"),
+    [(0.04, "use 0.0 or 0.1"), (0.15, "use 0.1 or 0.2"), (2.95, "use 2.9 or 3.0")],
+)
+def test_t4_scene_history_refused_names_the_nearest_valid_values(
+    seconds: float, nearest: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"; {re.escape(nearest)}$"):
+        DriverClientConfig(t4_scene_history_s=seconds)
+
+
+def test_t4_scene_history_within_a_float_error_of_a_row_is_kept() -> None:
+    assert DriverClientConfig(t4_scene_history_s=0.1 + 0.2).t4_scene_history_rows == 4
+    assert DriverClientConfig(t4_scene_history_s=1e9).t4_scene_history_rows == (
+        10**10 + 1
+    )
+    # 100000000.99999999 rows: a few float steps off, so still a multiple.
+    config = DriverClientConfig(t4_scene_history_s=10000000.1)
+    assert config.t4_scene_history_rows == 100000002
+    with pytest.raises(ValueError, match="not a multiple"):
+        DriverClientConfig(t4_scene_history_s=10000000.15)
+
+
+@pytest.mark.parametrize(("seconds", "rows"), [(0.3, 4), (0.7, 8), (1.1, 12)])
+def test_the_live_scene_holds_the_configs_rows(seconds: float, rows: int) -> None:
+    """The entity builds the scene with the config's rows: 0.7 / 0.1 is
+    6.999999999999999 in floats, and 0.7 s is still 8 rows."""
+    from autoware_carla_scenario.entity.carla_driver_entity import _live_t4_scene
+
+    live = _live_t4_scene(DriverClientConfig(t4_scene_history_s=seconds), 0.0)
+    assert live.history_rows == rows
+
+
+def test_the_live_scene_never_sees_a_history_the_old_rounding_mangled() -> None:
+    """0.15 s was 2 rows and 0.04 s was 1 (no history) through the entity;
+    the config now refuses both before a scene is built (#3538)."""
+    for seconds in (0.04, 0.15):
+        with pytest.raises(ValueError, match="t4_scene_history_s"):
+            DriverClientConfig(t4_scene_history_s=seconds)
+
+
 def test_t4_scenes_take_the_scenarios_goal_and_the_runs_map_by_default() -> None:
     config = DriverClientConfig()
     assert (config.t4_scene_goal, config.t4_scene_map) == ("scenario", "run")
