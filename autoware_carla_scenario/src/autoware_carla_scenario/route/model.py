@@ -243,6 +243,9 @@ class LaneSegmentSpec:
             along it than the segment ends.
         traffic_light_stop_line: Whether its last lanelet's stop line belongs
             to a traffic light (one the segment reaches, likewise).
+        private: Whether its lanelets lie in a private area (a car park, a
+            site) off the public road: every one (``yes``), none (``no``),
+            or either.
     """
 
     length: Range = field(default_factory=Range)
@@ -252,6 +255,7 @@ class LaneSegmentSpec:
     shape: str = "any"
     stop_line: str = "any"
     traffic_light_stop_line: str = "any"
+    private: str = "any"
     kind: str = "lane"
 
     @property
@@ -289,6 +293,10 @@ class JunctionPathSpec:
             and of the lanelets it enters from and leaves onto -- so a
             crossing pose with ``origin=cross`` or a ``cross:`` anchor on it
             resolves (``yes``), or does not (``no``).
+        private: One of :data:`TRISTATE`: whether the path enters the
+            junction from a private area (its first junction lanelet lies in
+            one, :meth:`~.geometry.MapFeatures.is_private`): a car park's or
+            a site's exit onto the road.  Only such paths count as the path.
     """
 
     approach: str = "left"
@@ -297,6 +305,7 @@ class JunctionPathSpec:
     after: Range = field(default_factory=Range)
     path: Optional[int] = None
     crosses: str = "any"
+    private: str = "any"
 
 
 @dataclass(frozen=True)
@@ -327,6 +336,8 @@ class JunctionSegmentSpec:
             turns.
         length: The length of the ego's way through it (m): its junction
             lanelets' centrelines.
+        private: Whether its junction lanelets lie in a private area, as a
+            lane segment's ``private``.
     """
 
     turn: str = "any"
@@ -343,6 +354,7 @@ class JunctionSegmentSpec:
     crosswalk_exit: str = "any"
     paths: tuple[JunctionPathSpec, ...] = ()
     length: Range = field(default_factory=Range)
+    private: str = "any"
     kind: str = "junction"
 
     def crossing(self, approach: str) -> str:
@@ -377,6 +389,7 @@ _LANE_KEYS = {
     "shape",
     "stop_line",
     "traffic_light_stop_line",
+    "private",
 }
 _JUNCTION_KEYS = {
     "kind",
@@ -394,12 +407,13 @@ _JUNCTION_KEYS = {
     "crosswalk_exit",
     "paths",
     "length",
+    "private",
 }
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
     """A junction segment's ``paths``: a list of ``{approach, turn[, before,
-    after, path, crosses]}``."""
+    after, path, crosses, private]}``."""
     if raw is None:
         return ()
     if not isinstance(raw, Sequence) or isinstance(raw, str):
@@ -410,7 +424,8 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
         if not isinstance(item, Mapping):
             raise ValueError(f"{at} must be a mapping, got {item!r}")
         unknown = sorted(
-            set(item) - {"approach", "turn", "before", "after", "path", "crosses"}
+            set(item)
+            - {"approach", "turn", "before", "after", "path", "crosses", "private"}
         )
         if unknown:
             raise ValueError(f"{at}: a path does not take {unknown}")
@@ -438,6 +453,7 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
                 after=after,
                 path=which,
                 crosses=_tristate(f"{at}.crosses", item.get("crosses")),
+                private=_tristate(f"{at}.private", item.get("private")),
             )
         )
     return tuple(out)
@@ -485,6 +501,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             traffic_light_stop_line=_tristate(
                 f"{where}.traffic_light_stop_line", raw.get("traffic_light_stop_line")
             ),
+            private=_tristate(f"{where}.private", raw.get("private")),
         )
     if kind == "junction":
         unknown = sorted(set(raw) - _JUNCTION_KEYS)

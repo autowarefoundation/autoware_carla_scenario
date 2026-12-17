@@ -1439,9 +1439,14 @@ class LaneSegment(_Node):
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
+    private: Tristate = "any"
 
     _yes_no = field_validator(
-        "opposite_lane", "stop_line", "traffic_light_stop_line", mode="before"
+        "opposite_lane",
+        "stop_line",
+        "traffic_light_stop_line",
+        "private",
+        mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
     def summary(self) -> str:
@@ -1460,6 +1465,7 @@ class LaneSegment(_Node):
             ("opposite_lane", "opposite lane"),
             ("stop_line", "stop line"),
             ("traffic_light_stop_line", "signal stop line"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1479,8 +1485,9 @@ class JunctionPath(_Node):
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
     crosses: Tristate = "any"
+    private: Tristate = "any"
 
-    _yes_no = field_validator("crosses", mode="before")(
+    _yes_no = field_validator("crosses", "private", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
     _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
@@ -1507,6 +1514,7 @@ class JunctionSegment(_Node):
     crosswalk_exit: Tristate = "any"
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
+    private: Tristate = "any"
 
     _yes_no = field_validator(
         "traffic_light",
@@ -1519,6 +1527,7 @@ class JunctionSegment(_Node):
         "approach_from_opposite",
         "crosswalk_entry",
         "crosswalk_exit",
+        "private",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
@@ -1540,6 +1549,7 @@ class JunctionSegment(_Node):
             ("approach_from_opposite", "way in from opposite"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1699,8 +1709,9 @@ class RouteSearch(_Node):
                 for name in ("before", "after"):
                     if path.get(name) == {}:
                         del path[name]
-                if path.get("crosses") == "any":
-                    del path["crosses"]
+                for name in ("crosses", "private"):
+                    if path.get(name) == "any":
+                        del path[name]
         return out
 
 

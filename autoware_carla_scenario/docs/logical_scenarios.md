@@ -184,6 +184,7 @@ lanelet with a `turn_direction` tag):
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
 | `stop_line` | `any` / `yes` / `no` | Whether its **last** lanelet owns a stop line (any of the three patterns `has_stop_line` uses) that the segment reaches. A last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m): `yes` never matches a route that ends before the stop line, and `no` matches one that does. |
 | `traffic_light_stop_line` | `any` / `yes` / `no` | Whether its last lanelet's stop line is a traffic light's -- one the segment reaches, as for `stop_line`. |
+| `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
 one to four consecutive lanelets carrying `turn_direction`:
@@ -197,8 +198,9 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
 | `form` | `any` / `crossroad` / `t_junction` / `y_junction` | The junction's shape by its **arms**, the ego's own and those only leaving it included (see *Junction forms* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
+| `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `paths` | list of `{approach, turn, before, after, path, crosses}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). |
+| `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
 silently ignored constraint. A junction segment does not take lane keys and
@@ -301,7 +303,7 @@ their defaults. At least two vertices.
 |--------|----------------|--------------|
 | `lane` | `ds` (0), `offset` (0), `d_lane` (0), `yaw` (null), `anchor` (null) | `RouteLanePose` |
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`) | `RouteCrossingPose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
 | `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
 
@@ -336,7 +338,9 @@ from 0.
   lanes turning the same way, say. `distance` is metres along that path
   from where it enters the junction (its first junction lanelet's start):
   negative is back on its approach road (the predecessors that lead in),
-  positive through the junction and beyond. `origin` moves where it counts from,
+  positive through the junction and beyond. `private` (`yes` / `no`) keeps only
+  members whose first junction lanelet is (not) tagged `location=private`: a car
+  coming out of a car park. `origin` moves where it counts from,
   along the same path: `entry` (default) that junction entry; **`cross`**
   where the path's centreline crosses the route's reference line (the ego's
   way through the junction -- the conflict point of the two centrelines);

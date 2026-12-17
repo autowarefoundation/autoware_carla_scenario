@@ -430,6 +430,9 @@ class RouteCrossingPose:
             crossing the ego's way first, then the lowest lanelet id.
         origin: Where *distance* counts from along the path: ``entry``,
             ``cross`` or ``centre``.
+        private: ``yes``: only paths entering the junction from a private
+            area (a car park's or a site's exit) are picked from; ``no``: only
+            the others; ``any`` (default): either.
     """
 
     junction: int = 0
@@ -441,11 +444,13 @@ class RouteCrossingPose:
     d_lane: int = 0
     path: Optional[int] = None
     origin: str = "entry"
+    private: str = "any"
 
     def __post_init__(self) -> None:
-        from ..route.model import PATH_APPROACHES  # noqa: PLC0415
+        from ..route.model import PATH_APPROACHES, TRISTATE  # noqa: PLC0415
 
         _one_of("RouteCrossingPose", "origin", self.origin, CROSSING_ORIGINS)
+        _one_of("RouteCrossingPose", "private", self.private, TRISTATE)
 
         object.__setattr__(
             self, "distance", _finite("RouteCrossingPose", "distance", self.distance)

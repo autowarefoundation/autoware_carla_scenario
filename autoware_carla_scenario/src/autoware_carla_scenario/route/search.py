@@ -330,6 +330,8 @@ class _Search:
                 seg.opposite_lane, f.opposite(ll) is not None
             ):
                 return False
+            if not tristate_holds(seg.private, f.is_private(ll)):
+                return False
         last = lanelets[-1]
         stop_s = f.length(last) if end_s is None else end_s
         stop_line = f.has_stop_line(last)
@@ -392,6 +394,8 @@ class _Search:
         if seg.length.min is not None or seg.length.max is not None:
             if not seg.length.contains(math.fsum(f.length(ll) for ll in way)):
                 return False
+        if not all(tristate_holds(seg.private, f.is_private(ll)) for ll in way):
+            return False
         if seg.traffic_light != "any":
             lit = any(f.has_traffic_light(ll) for ll in way) or (
                 entry is not None and f.has_traffic_light(entry)
@@ -423,7 +427,9 @@ class _Search:
                 options = [
                     m
                     for m in members
-                    if m.approach == path.approach and m.turn == path.turn
+                    if m.approach == path.approach
+                    and m.turn == path.turn
+                    and tristate_holds(path.private, f.is_private(m.lanelet))
                 ]
                 if not options:
                     return False
