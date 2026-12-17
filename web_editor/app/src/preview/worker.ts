@@ -11,17 +11,26 @@ import bootPy from "./python/boot.py?raw";
 import grpcStubPy from "./python/grpc_stub.py?raw";
 import type { PreviewResult } from "./types";
 
-export type WorkerRequest = {
-  type: "run";
-  id: number;
-  /** The bundle's URL (`<site>/editor/wheels/`), ending in a slash. */
-  wheels: string;
-  /** The document as the Scenario IR's YAML. */
-  document: string;
-  /** The map, as the editor read it (the .osm possibly gzipped). */
-  osm: ArrayBuffer;
-  xodr: string;
-};
+export type WorkerRequest =
+  | {
+      type: "run";
+      id: number;
+      /** The bundle's URL (`<site>/editor/wheels/`), ending in a slash. */
+      wheels: string;
+      /** The document as the Scenario IR's YAML. */
+      document: string;
+      /** The map, as the editor read it (the .osm possibly gzipped). */
+      osm: ArrayBuffer;
+      xodr: string;
+    }
+  | {
+      /** Convert the last run's log again, its lights' labels shown or not. */
+      type: "relabel";
+      id: number;
+      /** The run's trajectory log, in the worker's file system. */
+      trajectory: string;
+      lightLabels: boolean;
+    };
 
 export type WorkerResponse =
   | { type: "progress"; id: number; message: string }
@@ -32,6 +41,7 @@ export type WorkerResponse =
       recording: Uint8Array | null;
       log: string;
     }
+  | { type: "recording"; id: number; recording: Uint8Array }
   | { type: "error"; id: number; message: string };
 
 /** What `bundle.py` writes beside the wheels. */
@@ -51,6 +61,7 @@ interface PyodideFS {
 interface PyProxyModule {
   setup(): string;
   run(document: string, xodr: string, osm: string): string;
+  relabel(trajectory: string, lightLabels: boolean): string;
 }
 interface Pyodide {
   FS: PyodideFS;
@@ -102,7 +113,13 @@ async function start(base: string, progress: (m: string) => void) {
   return { py, boot };
 }
 
-async function run(req: WorkerRequest, progress: (m: string) => void) {
+async function relabel(req: Extract<WorkerRequest, { type: "relabel" }>) {
+  if (!ready) throw new Error("no run to convert again");
+  const { py, boot } = await ready;
+  return py.FS.readFile(boot.relabel(req.trajectory, req.lightLabels)).slice();
+}
+
+async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: string) => void) {
   ready ??= start(req.wheels, progress);
   let env: Awaited<typeof ready>;
   try {
@@ -134,6 +151,11 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const post = (m: WorkerResponse, transfer: Transferable[] = []) =>
     (self as unknown as Worker).postMessage(m, transfer);
   try {
+    if (req.type === "relabel") {
+      const recording = await relabel(req);
+      post({ type: "recording", id: req.id, recording }, [recording.buffer as ArrayBuffer]);
+      return;
+    }
     const out = await run(req, (m) => post({ type: "progress", id: req.id, message: m }));
     post(
       { type: "ok", id: req.id, ...out },

@@ -7,12 +7,13 @@ import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
 import { type ConditionStatus, conditionId, type PreviewOutcome } from "../preview/types";
+import { seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
 import { app, previewStore, select } from "../state/app";
 import { useSelector } from "../state/createStore";
 
 /** Rerun's web viewer (`@rerun-io/web-viewer`, the minor version the
  *  recording is written with), loaded the first time a recording is shown. */
-function RerunView(props: { recording: Uint8Array }) {
+function RerunView(props: { recording: Uint8Array; viewTime?: number | null }) {
   const parent = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -25,7 +26,10 @@ function RerunView(props: { recording: Uint8Array }) {
         const { WebViewer } = await import("@rerun-io/web-viewer");
         if (cancelled) return;
         const viewer = new WebViewer();
-        stop = () => viewer.stop();
+        stop = () => {
+          setShownViewer(null);
+          viewer.stop();
+        };
         await viewer.start(null, el, {
           hide_welcome_screen: true,
           width: "100%",
@@ -34,6 +38,8 @@ function RerunView(props: { recording: Uint8Array }) {
         });
         if (cancelled) return;
         viewer.open_channel("preview").send_rrd(props.recording);
+        setShownViewer(viewer);
+        if (typeof props.viewTime === "number") seekWhenLoaded(viewer, props.viewTime);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
@@ -100,6 +106,19 @@ export function PreviewStage() {
             Download .rrd
           </button>
         ) : null}
+        {p.outcome?.recording ? (
+          <label
+            class="toggle small"
+            title="The traffic lights' ids and states, and their stop lines, written in the 3D view"
+          >
+            <input
+              type="checkbox"
+              checked={p.lightLabels}
+              onChange={(e) => void preview.setLightLabels(e.currentTarget.checked)}
+            />{" "}
+            Light labels
+          </label>
+        ) : null}
         {p.stale && !running ? (
           <span class="badge warn" title="Run it again to see the edited scenario">
             edited since this run
@@ -107,7 +126,9 @@ export function PreviewStage() {
         ) : null}
       </div>
       <div class="preview-canvas">
-        {p.outcome?.recording ? <RerunView recording={p.outcome.recording} /> : null}
+        {p.outcome?.recording ? (
+          <RerunView recording={p.outcome.recording} viewTime={p.outcome.viewTime} />
+        ) : null}
         {p.outcome ? <Verdict outcome={p.outcome} /> : null}
         {running || p.status === "error" ? (
           <div class={`preview-message ${running ? "loading" : "error"}`}>{p.message}</div>

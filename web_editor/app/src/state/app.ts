@@ -92,6 +92,9 @@ export interface PreviewState {
   message: string | null;
   /** The document or the map changed since the outcome's run. */
   stale: boolean;
+  /** Show the traffic lights' labels (ids, states, stop lines) in the
+   *  recording's 3D view; hidden by default, as they cover the scene. */
+  lightLabels: boolean;
 }
 
 export const previewStore = createStore<PreviewState>({
@@ -99,6 +102,7 @@ export const previewStore = createStore<PreviewState>({
   status: "idle",
   message: null,
   stale: false,
+  lightLabels: false,
 });
 
 // --- Toasts -------------------------------------------------------------------

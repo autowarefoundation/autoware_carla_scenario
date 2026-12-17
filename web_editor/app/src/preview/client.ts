@@ -38,7 +38,7 @@ export class PreviewClient {
         }
         done();
         if (m.type === "ok") resolve(outcomeOf(m.result, m.recording, m.log));
-        else reject(new Error(m.message));
+        else if (m.type === "error") reject(new Error(m.message));
       };
       const onError = (ev: ErrorEvent) => {
         done();
@@ -59,6 +59,39 @@ export class PreviewClient {
         } satisfies WorkerRequest,
         [osm],
       );
+    });
+  }
+
+  /** The last run's recording again, from its *trajectory* log, with the
+   *  traffic lights' labels shown in the 3D view or hidden. */
+  relabel(trajectory: string, lightLabels: boolean): Promise<Uint8Array> {
+    const id = this.nextId++;
+    const w = this.worker;
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        w.removeEventListener("message", onMessage);
+        w.removeEventListener("error", onError);
+      };
+      const onMessage = (ev: MessageEvent<WorkerResponse>) => {
+        const m = ev.data;
+        if (m.id !== id || m.type === "progress") return;
+        done();
+        if (m.type === "recording") resolve(m.recording);
+        else if (m.type === "error") reject(new Error(m.message));
+        else reject(new Error(`unexpected answer ${m.type}`));
+      };
+      const onError = (ev: ErrorEvent) => {
+        done();
+        reject(new Error(ev.message || "the preview worker failed"));
+      };
+      w.addEventListener("message", onMessage);
+      w.addEventListener("error", onError);
+      w.postMessage({
+        type: "relabel",
+        id,
+        trajectory,
+        lightLabels,
+      } satisfies WorkerRequest);
     });
   }
 

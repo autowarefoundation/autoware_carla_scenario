@@ -43,6 +43,20 @@ def setup() -> str:
     return json.dumps({"grpc_stub": _install_grpc_stub()})
 
 
+def relabel(trajectory_path: str, light_labels: bool) -> str:
+    """Convert the last run's trajectory log at *trajectory_path* again, with
+    the traffic lights' labels shown in the 3D view as the recording opens,
+    or hidden (``traffic_light_labels``); the new recording's path.
+
+    The log names the map the run drew (``/preview/maps/map.osm``), which is
+    still there."""
+    import autoware_carla_scenario_rerun as converter
+
+    out = RUN_DIR / ("labels.rrd" if light_labels else "no-labels.rrd")
+    converter.convert(trajectory_path, str(out), traffic_light_labels=light_labels)
+    return str(out)
+
+
 def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
     """Run the document at *document_path* on the map files given; the
     :class:`~autoware_carla_scenario.authoring.preview.PreviewResult` as JSON."""

@@ -211,14 +211,14 @@ ros2 = [
 # SDK of the minor version its recordings are written with, whose CLI carries
 # a run's sensors over when its log is converted again (rerun.py).
 rerun = [
-    "autoware-carla-scenario-rerun>=0.4,<0.5",
+    "autoware-carla-scenario-rerun>=0.5,<0.6",
     "rerun-sdk>=0.38.1,<0.39",
 ]
 # The LiDAR sweeps of each run as a Rerun recording too (`rerun.lidar=true`):
 # the converter, and the Rerun SDK of the minor version its recordings are
 # written with, which writes the sweeps.
 rerun-lidar = [
-    "autoware-carla-scenario-rerun>=0.4,<0.5",
+    "autoware-carla-scenario-rerun>=0.5,<0.6",
     "rerun-sdk>=0.38.1,<0.39",
 ]
 # A T4 dataset of each run (`t4.enabled=true`, docs/t4_dataset.md): the
@@ -276,7 +276,7 @@ agent = [
 # converter's own `viewer` extra, which pins the Rerun minor version its
 # recordings are written with.
 viewer = [
-    "autoware-carla-scenario-rerun[viewer]>=0.4,<0.5",
+    "autoware-carla-scenario-rerun[viewer]>=0.5,<0.6",
 ]
 
 # Kept for `autoware-carla-scenario[mini-carla]`, which installations and
