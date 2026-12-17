@@ -1096,3 +1096,67 @@ def test_an_unused_command_launcher_is_not_refused(
 
     monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
     run.check_run_config(_shipped(["autoware.launcher.type=command"]))
+
+
+# ---------------------------------------------------------------------------
+# #3556: server.mini_carla_maps_dir, read where mini-carla runs
+# ---------------------------------------------------------------------------
+
+_MISSING_MAPS = [
+    "server.backend=mini_carla",
+    "server.mini_carla_maps_dir=/no/such/maps",
+]
+
+
+def test_a_missing_maps_dir_is_refused_for_a_run_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run's own mini-carla started without its maps, and a map.name from
+    the directory failed at load_world with an unexplained "not found"; a
+    sweep's base too, which the sweeper runs here (#3556)."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    message = (
+        r"^server\.mini_carla_maps_dir must be a directory: "
+        r"/no/such/maps does not exist$"
+    )
+    for sweeping in (False, True):
+        with pytest.raises(run.RunConfigError, match=message):
+            run.check_run_config(_shipped(_MISSING_MAPS), sweeping=sweeping)
+    # CARLA reads no maps directory.
+    run.check_run_config(_shipped(["server.mini_carla_maps_dir=/no/such/maps"]))
+
+
+@pytest.mark.parametrize("launcher", ["local", "slurm", "flyte"])
+def test_a_batch_checks_the_maps_dir_only_when_it_runs_here(
+    launcher: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SLURM or Flyte batch's cases read the directory on their node, which
+    the submit host or the preparing pod need not have (#3556)."""
+    from autoware_carla_scenario.examples import run
+
+    class Checked(Exception):
+        """The batch went on past its checks."""
+
+    def past_the_checks(*_: Any, **__: Any) -> None:
+        raise Checked
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    monkeypatch.setattr(run, "_batch_launcher", lambda _configs: launcher)
+    monkeypatch.setattr(run, "build_rerun_converter", past_the_checks)
+    if launcher == "flyte":
+        monkeypatch.setattr(
+            "autoware_carla_scenario.flyte.settings.FlyteSettings.from_mapping",
+            lambda _mapping: None,
+        )
+    name = "intersection_passing/straight_3npc"
+    if launcher == "local":
+        with pytest.raises(
+            run.RunConfigError,
+            match=rf"^{name}: server\.mini_carla_maps_dir must be a directory: ",
+        ):
+            run.run_batch([name], list(_MISSING_MAPS))
+    else:
+        with pytest.raises(Checked):
+            run.run_batch([name], list(_MISSING_MAPS))

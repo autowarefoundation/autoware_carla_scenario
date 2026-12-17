@@ -135,17 +135,19 @@ def test_the_installed_carla_is_the_fallback(
 
 
 def test_start_raises_without_env_var(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free_port: int
 ) -> None:
     """CarlaServerManager.start() raises RuntimeError when there is no launcher.
 
     reuse_if_running=False forces start() to attempt launching a new process
     (rather than reusing an already-running server), so the missing-env-var
     guard is always reached regardless of whether CARLA is running locally.
+    A free port, not the default 2000, keeps a simulator another test runs
+    there from failing the port check first (#3560).
     """
     monkeypatch.delenv(CarlaServerManager.ENV_VAR, raising=False)
     monkeypatch.setenv(HOME_ENV, str(tmp_path))  # nothing installed there
-    manager = CarlaServerManager(reuse_if_running=False)
+    manager = CarlaServerManager(port=free_port, reuse_if_running=False)
     with pytest.raises(RuntimeError, match=CarlaServerManager.ENV_VAR):
         manager.start()
 

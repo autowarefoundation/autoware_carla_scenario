@@ -176,6 +176,7 @@ from autoware_carla_scenario.server import (
     BACKENDS,
     RAY_TRACING_CVAR,
     fog_density_scale_args,
+    maps_dir_problem,
     quality_level_args,
 )
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
@@ -1832,6 +1833,9 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
     """``server.mini_carla_maps_dir``: a directory, or *None* (absent, null
     or blank).
 
+    Whether the directory exists is :func:`_check_mini_carla_maps_dir`'s:
+    it is read where mini-carla runs, which for a remote launcher is not here.
+
     Raises:
         ValueError: naming the key, when it is not a string.
     """
@@ -1843,6 +1847,33 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
             f"server.mini_carla_maps_dir must be a directory (got {shown(value)})"
         )
     return value.strip() or None
+
+
+def _check_mini_carla_maps_dir(cfg: DictConfig) -> None:
+    """Refuse *cfg*'s ``server.mini_carla_maps_dir`` when it is not an
+    existing directory here, for a mini-carla a run on this machine launches
+    (``server.backend: mini_carla`` at a local ``server.host``).  It was
+    accepted, and mini-carla started without its maps: a ``map.name`` from
+    it then failed at ``load_world`` with an unexplained "not found"
+    (#3556).  Only a run on this machine checks it, as
+    :func:`_check_map_files`: a remote launcher's cases read it on their
+    node, where :class:`~autoware_carla_scenario.CarlaServerManager` refuses
+    it.
+
+    Raises:
+        ValueError: naming the key and the resolved path.
+    """
+    maps_dir = _mini_carla_maps_dir(cfg)
+    if maps_dir is None:
+        return
+    host = (cfg.get("server") or {}).get("host")
+    problem = maps_dir_problem(
+        server_backend(cfg),
+        host.strip() if isinstance(host, str) else "localhost",
+        maps_dir,
+    )
+    if problem is not None:
+        raise ValueError(f"server.mini_carla_maps_dir {problem}")
 
 
 def server_ray_tracing(cfg: DictConfig) -> bool | None:
@@ -3493,11 +3524,13 @@ def check_run_config(
             "launcher=local, to run it here"
         )
     check_batch_configs([cfg], build_scenario_fn=build_scenario_fn, sweeping=sweeping)
-    if not sweeping:
-        try:
+    try:
+        # Run here, sweep or not (the sweeper does not read it).
+        _check_mini_carla_maps_dir(cfg)
+        if not sweeping:
             _check_map_files(cfg)
-        except ValueError as exc:
-            raise RunConfigError(str(exc)) from exc
+    except ValueError as exc:
+        raise RunConfigError(str(exc)) from exc
 
 
 def check_run_extras(cfg: DictConfig) -> None:
@@ -3790,6 +3823,14 @@ def run_batch(
     # Its cases run elsewhere, as the tasks of a SLURM array or of a Flyte
     # workflow: this process only checks and records them.
     remote_tasks = launcher != "local"
+    if not remote_tasks:
+        # The mini-carla this batch launches reads its maps directory here;
+        # a remote launcher's tasks read it on their node (#3556).
+        for label, cfg in zip(labels, configs):
+            try:
+                _check_mini_carla_maps_dir(cfg)
+            except ValueError as exc:
+                raise RunConfigError(f"{label}: {exc}") from exc
     if resumed is not None and remote_tasks:
         name, tool = _REMOTE_LAUNCHERS[launcher]
         print(  # noqa: T201
