@@ -17,7 +17,9 @@
 #     <out>/venv-layer.sh
 #
 # Members come from `[tool.uv.workspace] members` in the root manifest, globs
-# and all, so the set stays in step with the workspace itself.
+# and all, so the set stays in step with the workspace itself -- less those
+# built from Rust by maturin (stl_driver): the wheelhouse stage has no native
+# toolchain, and they are development tools the framework never depends on.
 #
 # Used by action.yml next to it, and by anyone building the image by hand
 # (see autoware_carla_scenario/docs/docker.md).
@@ -200,10 +202,26 @@ with (root / "pyproject.toml").open("rb") as handle:
     workspace = tomllib.load(handle).get("tool", {}).get("uv", {}).get("workspace", {})
 
 excluded = {path for pattern in workspace.get("exclude", []) for path in root.glob(pattern)}
+
+
+def built_by_maturin(path: Path) -> bool:
+    manifest = path / "pyproject.toml"
+    if not manifest.is_file():
+        return False
+    with manifest.open("rb") as handle:
+        backend = tomllib.load(handle).get("build-system", {}).get("build-backend", "")
+    return backend.split(".")[0] == "maturin"
+
+
 seen: list[Path] = []
 for pattern in workspace.get("members", []):
     for path in sorted(root.glob(pattern)):
-        if path.is_dir() and path not in excluded and path not in seen:
+        if (
+            path.is_dir()
+            and path not in excluded
+            and path not in seen
+            and not built_by_maturin(path)
+        ):
             seen.append(path)
 for path in seen:
     print(path.relative_to(root))
@@ -292,6 +310,8 @@ else
     echo "assemble-context.sh: no python3 with tomllib; falling back to a depth-one scan" >&2
     for candidate in "${framework_dir}"/*/; do
         [ -f "${candidate}pyproject.toml" ] || continue
+        # Built from Rust by maturin: left out, as above.
+        grep -Eq '^build-backend *= *"maturin' "${candidate}pyproject.toml" && continue
         member_paths+=("$(basename "${candidate}")")
     done
 fi

@@ -123,6 +123,13 @@ def test_framework_wheel_builds_with_its_license(context: Path, tmp_path: Path) 
     assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names), names
 
 
+def test_members_built_by_maturin_stay_out(context: Path) -> None:
+    """stl_driver is built from Rust; the wheelhouse stage has no toolchain."""
+    assert (_REPO_ROOT / "stl_driver" / "pyproject.toml").is_file()
+    assert not (context / "framework" / "stl_driver").exists()
+    assert (context / "framework" / _FRAMEWORK / "pyproject.toml").is_file()
+
+
 def _wheelhouse_runs() -> list[str]:
     """The shell commands of the Dockerfile's wheelhouse stage, in order.
 
