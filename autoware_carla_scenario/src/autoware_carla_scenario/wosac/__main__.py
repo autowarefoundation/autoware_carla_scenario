@@ -298,6 +298,11 @@ def _main(argv: Optional[list[str]]) -> int:
     )
 
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    args.paths = [path.expanduser() for path in args.paths]
+    for name in ("output_dir", "object_ids", "metadata"):
+        if getattr(args, name, None) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.command == "export":
         return _export(args, export)

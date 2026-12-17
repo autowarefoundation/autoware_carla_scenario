@@ -650,6 +650,7 @@ def test_tilde_paths_are_the_home_directory(
     package.mkdir()
     (package / "pyproject.toml").write_text("[project]\nname='p'\n")
     command = [str(package), str(base), "scenario=x"]
+    # The workdir is created before --cwd is checked, so both are seen here.
     assert cli.main([*command, "--workdir=~/wd", "--cwd=~/missing"]) == 2
     assert f"--cwd {tmp_path / 'missing'}: not a directory" in capsys.readouterr().err
     assert (tmp_path / "wd").is_dir()

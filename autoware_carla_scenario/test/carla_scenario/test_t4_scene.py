@@ -933,6 +933,37 @@ def test_cli_refuses_a_map_file_that_does_not_exist(
     assert main([str(log), "--no-map", "--lanelet2", str(missing)]) == 0
 
 
+def test_cli_expands_tilde_paths_to_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    seen: dict[str, Any] = {}
+
+    def convert(log: Path, output_dir: Optional[Path], **kw: Any) -> tuple[Path, Any]:
+        seen.update(kw, log=log, output_dir=output_dir)
+        return Path(f"{log}.scene"), None
+
+    import autoware_carla_scenario.t4_scene.__main__ as cli
+
+    monkeypatch.setattr(cli, "write_t4_scene", convert)
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", EGO, _tick(100, _state(1, 0.0, 0.0))
+    )
+    (tmp_path / "map.osm").write_text("")
+    (tmp_path / "map.xodr").write_text("")
+    argv = ["~/Run.trajectory.jsonl", "--output-dir=~/out"]
+    assert main([*argv, "--lanelet2=~/map.osm", "--xodr=~/map.xodr"]) == 0
+    assert seen["log"] == log
+    assert seen["output_dir"] == tmp_path / "out"
+    assert seen["lanelet2_path"] == tmp_path / "map.osm"
+    assert seen["xodr_path"] == tmp_path / "map.xodr"
+    assert not any(elsewhere.iterdir())  # no directory named ~
+
+
 def test_an_unused_xodr_is_warned_about(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
