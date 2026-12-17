@@ -115,7 +115,7 @@
     {% endfor %}
   </ol>
   <p class="ed-help">
-    Ego spawns {{ document.route.ego_spawn_s }} m along the route;
+    Ego spawns {{ document.route.ego_spawn_s }} m along the route{% if document.route.ego_spawn_d_lane %}, {{ document.route.ego_spawn_d_lane | abs }} lane(s) to its {{ 'left' if document.route.ego_spawn_d_lane > 0 else 'right' }}, and changes lanes to follow it{% endif %};
     {% if document.route.ego_goal %}its goal is the route's end{% if document.route.ego_goal_margin %} less {{ document.route.ego_goal_margin }} m{% endif %}{% else %}it keeps its own goal{% endif %}.
     Up to {{ document.route.max_matches }} matches{% if document.route.seed is not none %} (seed {{ document.route.seed }}){% endif %};
     an unexpanded run takes match {{ document.route.match_index }}.
@@ -136,7 +136,7 @@
       lanes_right, opposite_lane, shape, stop_line, traffic_light_stop_line) and
       <code>junction</code> (turn, traffic_light, crossing_from_left / right /
       opposite, crosswalk_entry / exit, length, paths: approach, turn, before,
-      after, path, crosses), plus ego_spawn_s, ego_goal,
+      after, path, crosses), plus ego_spawn_s, ego_spawn_d_lane, ego_goal,
       ego_goal_margin, match_index, max_matches, seed. Empty removes it.
     </p>
   </div>

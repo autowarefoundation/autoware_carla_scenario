@@ -1599,6 +1599,9 @@ class RouteSearch(_Node):
         segments: The pattern, in driving order.
         ego_spawn_s: Where the ego spawns, metres along the route from its
             start.
+        ego_spawn_d_lane: How many same-direction lanes across from the route
+            the ego spawns (``+1`` left, ``-1`` right): an ego that must
+            change lanes to follow the route.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
@@ -1610,13 +1613,16 @@ class RouteSearch(_Node):
     segments: list[RouteSegment] = Field(default_factory=list)
     #: May be an expression over the document's parameters, as a length is.
     ego_spawn_s: NonNegativeNumberOrExpression = 0.0
+    ego_spawn_d_lane: int = 0
     ego_goal: bool = True
     ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
 
-    @field_validator("match_index", "max_matches", "seed", mode="before")
+    @field_validator(
+        "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
+    )
     @classmethod
     def _not_a_bool(cls, value: Any) -> Any:
         """Refuse ``true`` / ``false`` for a count, which pydantic reads as 1 / 0.
@@ -1643,6 +1649,8 @@ class RouteSearch(_Node):
         ``paths``, as it did before they existed.
         """
         out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
+        if not out.get("ego_spawn_d_lane"):
+            out.pop("ego_spawn_d_lane", None)
         for segment in out.get("segments", []):
             if segment.get("paths") == []:
                 del segment["paths"]

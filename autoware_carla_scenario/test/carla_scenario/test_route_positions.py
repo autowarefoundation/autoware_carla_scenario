@@ -172,6 +172,41 @@ class TestTheFrame:
         with pytest.raises(ValueError, match="not ahead of the spawn"):
             ego_placement(frame, 125.0, True, 10.0)
 
+    def test_ego_placement_lanes_across(self, frame: RouteFrame) -> None:
+        """#3515: the ego spawns beside the route and changes lanes to its goal."""
+        spawn, goal = ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        # Abreast of route s 5 (W_IN1 at 45 m), on the lane to its right.
+        assert spawn == (rm.W_OUT_LANE1, pytest.approx(45.0))
+        assert goal == (rm.E_OUT1, pytest.approx(40.0))
+        # Without a goal, only the spawn moves.
+        assert ego_placement(frame, 5.0, False, 0.0, d_lane=-1)[0] == spawn
+        with pytest.raises(ValueError, match="no lane to its left"):
+            ego_placement(frame, 5.0, True, 10.0, d_lane=1)
+
+    def test_ego_placement_needs_a_route_to_the_goal(
+        self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A lane the ego cannot change out of (a solid line) is no spawn."""
+
+        class NoRoute:
+            def __init__(self, graph: Any) -> None:
+                self._graph = graph
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._graph, name)
+
+            def getRoute(self, *args: Any) -> None:  # noqa: N802 -- lanelet2's name
+                return None
+
+        monkeypatch.setattr(frame, "graph", NoRoute(frame.graph))
+        with pytest.raises(ValueError, match="has no route to the goal"):
+            ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        # On the route the graph is not asked.
+        assert ego_placement(frame, 5.0, True, 10.0)[0] == (
+            rm.W_IN1,
+            pytest.approx(45.0),
+        )
+
     @pytest.mark.parametrize("bad", [math.nan, math.inf, -1.0])
     def test_ego_placement_refuses_a_spawn_off_the_route(
         self, frame: RouteFrame, bad: float
