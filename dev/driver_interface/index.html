@@ -3139,7 +3139,7 @@ and sweeps all behave exactly as they do for a TrafficManager-driven ego.</p>
 <a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="w">  </span><span class="nt">control</span><span class="p">:</span>
 <a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="w">    </span><span class="nt">lookahead_gain_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.6</span>
 <a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="w">    </span><span class="nt">wheelbase_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.8</span>
-<a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a><span class="w">    </span><span class="nt">max_steer_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: the server's, 53 deg on CARLA 1.0, 56 on 0.10</span>
+<a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a><span class="w">    </span><span class="nt">max_steer_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: the server's, 53 deg on CARLA 1.0, 56 on 0.10; the vehicle's own on mini-carla</span>
 <a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a><span class="w">    </span><span class="nt">max_steer_angle_rad</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># ... or the same in radians; set one of the two</span>
 <a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="w">    </span><span class="nt">steer_exponent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">        </span><span class="c1"># null: the server's, 1 (53 deg * steer) on CARLA 1.0, 2 (56 deg * steer**2) on 0.10</span>
 <a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="w">    </span><span class="nt">yaw_rate_ki</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3.0</span><span class="w">            </span><span class="c1"># integral trim on the measured yaw rate</span>
@@ -3198,6 +3198,21 @@ keys (<code>driver.control.max_steer_angle_deg and max_steer_angle_rad set the s
 angle, ...; set one of them to null</code>), since neither may silently win. <code>conf/driver/default.yaml</code> leaves both
 of the full lock's null, so <code>driver.control.max_steer_angle_rad=0.6</code> and
 <code>driver.control.max_steer_angle_deg=35</code> each work as an override.
+On mini-carla (<code>server.backend=mini_carla</code>, <a href="../mini_carla/">mini_carla.md</a>),
+whose vehicles do not steer as CARLA 1.0's MKZ the default map is measured on,
+the follower leaves both of the steering map's keys at their defaults
+(<code>max_steer_angle_deg</code> and <code>steer_exponent</code> null) for the vehicle's own
+response: linear in the steer, full lock the front wheel's <code>max_steer_angle</code>
+times its <code>steering_curve</code> at the current speed (70 degrees times 0.93 at
+4 m/s, 0.86 at 10 m/s on mini-carla 0.15.1), read off the ego's physics
+control once (#3522). The 53 degree map would turn mini-carla's wheels 14-22%
+more than it asks. A map set in the config is steered by as set -- except one
+set to the defaults themselves (<code>max_steer_angle_deg: 53</code> with
+<code>steer_exponent: 1</code>, under the 1.0 and ue58-dev clients), which cannot be told
+from leaving them null and so also gives way to the vehicle's; on CARLA
+the defaults are the server's, as above. mini-carla is told by the server
+version the server manager reads as it starts or reuses the server
+(<code>1.0.0-mini-carla</code>), not by the client, which is ue58-dev's for both.
 What the controller divides by -- <code>wheelbase_m</code>,
 <code>max_steer_angle_deg</code> (or <code>_rad</code>), <code>steer_exponent</code>, <code>min_lookahead_m</code> and
 <code>velocity_lookahead_time</code> -- must be positive, and <code>max_lookahead_m</code> at least
@@ -3494,7 +3509,8 @@ Autoware's does. Where the chain differs from the replay:</p>
 <li>The steering actuator and the yaw response are CARLA's vehicle physics, not the
   replay's identified X2 plant (<code>PLANT_SCHED</code>, <code>PLANT_CENTRE</code>, <code>PLANT_FRICTION</code>,
   <code>PLANT_YAW</code>); the MPC's command reaches CARLA through <code>control</code>'s steering map
-  (<code>max_steer_angle_deg</code>, <code>steer_exponent</code>).</li>
+  (<code>max_steer_angle_deg</code>, <code>steer_exponent</code>; on mini-carla, by default, the
+  vehicle's own, at the ego's speed).</li>
 <li>The MPC ticks on its own 0.03 s clock, but CARLA steps every 0.05 s: a step runs
   the ticks that fell due within it, all on the pose at the step.</li>
 <li>The localization lag delays only what the controller reads; the policy is told
@@ -4186,7 +4202,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 13:47:33 UTC"><span class="timeago" datetime="2026-12-13T13:47:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 13:47:33 UTC">2026-12-13</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 06:31:21 UTC"><span class="timeago" datetime="2026-12-17T06:31:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 06:31:21 UTC">2026-12-17</span>
   </span>
 
     
