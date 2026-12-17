@@ -482,7 +482,10 @@ the lanelet conditions. It is converted once, under the cache's
 OpenDRIVE's content, and converted again only by another roadgen), and read
 from its `local_x` / `local_y` tags (`local_xy`): roadgen writes it in the
 OpenDRIVE's own frame, so the two maps line up with no offset
-(`MapManager.mgrs_offset` is `(0, 0)`).
+(`MapManager.mgrs_offset` is `(0, 0)`). A sweep reads the same converted map,
+from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
+search and the `LaneletConstraintSweeper` pick their lanelets on the map the
+run then places vehicles on.
 
 The conversion needs roadgen, the `map` extra
 (`autoware-carla-scenario[map]`, roadgen 0.47.2 or later). Earlier versions
@@ -493,7 +496,9 @@ then finds no vertex of a long straight lanelet near the ego and starts the
 path at the next one, past a stop line at its start. Either way Autoware does
 not stop for the sign. Without roadgen the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
-that is not still runs.
+that is not still runs. A sweep that needs the map (a lanelet constraint or a
+route search) is refused as an invalid sweep, saying the scenario names no
+Lanelet2 map and that converting its OpenDRIVE needs roadgen.
 
 Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
 same roads: a scenario written for one does not run on the other by its ids.
