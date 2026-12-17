@@ -15,6 +15,7 @@ from typing import Any, Optional
 from collections.abc import Iterator
 
 import pytest
+import yaml
 
 from autoware_carla_scenario import (
     URBAN_CONSTRUCTION,
@@ -25,6 +26,18 @@ from autoware_carla_scenario import (
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import spawn as prop_module
 from autoware_carla_scenario.adversity import construction as construction_module
+from autoware_carla_scenario.authoring.builders import instantiate_action
+from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
+from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.route import (
+    clear_scenario_route,
+    parse_route_search,
+    set_scenario_route,
+)
+from autoware_carla_scenario.route.search import find_route_matches
+from autoware_carla_scenario.trajectory.model import RouteLanePose, RouteRoadsidePose
 from autoware_carla_scenario.adversity.construction import (
     BARRIER,
     CONE,
@@ -1034,3 +1047,200 @@ def test_a_zone_refuses_a_blueprint_that_is_no_prop_when_built(blueprint: str) -
         ConstructionZoneAction(
             rm.W_IN1, 20.0, 70.0, SHORT, blueprints={"cone": blueprint}
         )
+
+
+# -- on the scenario's route -------------------------------------------------------
+
+#: The route straight through the crossroads, from the W road onto the E road.
+_STRAIGHT = {
+    "segments": [
+        {"kind": "lane", "length": {"max": 60}},
+        {"kind": "junction", "turn": "straight", "traffic_light": "yes"},
+        {"kind": "lane", "length": {"max": 50}},
+    ]
+}
+
+
+@pytest.fixture
+def on_route(crossroads: None) -> Iterator[None]:  # noqa: F811
+    """The crossroads loaded, its straight route the scenario's."""
+    manager = MapManager.get_instance()
+    road = (manager.lanelet_map, manager.routing_graph)
+    (match,) = find_route_matches(parse_route_search(_STRAIGHT), *road)
+    set_scenario_route(match, *road)
+    yield
+    clear_scenario_route()
+
+
+@pytest.mark.usefixtures("on_route")
+def test_a_zone_on_a_route_pose_counts_from_where_the_pose_lands() -> None:
+    """80 m before the junction's entry (W_IN2's end, x = -10) is 20 m along
+    W_IN1: the zone from there, 0 to 50 m, is the one from 20 to 70 m along
+    W_IN1, whatever its lanelet_id (0)."""
+    by_lanelet, by_route = _World(), _World()
+    _run(
+        ConstructionZoneAction(
+            rm.W_IN1, 20.0, 70.0, SHORT, close_lane=False, clear_traffic=False
+        ),
+        by_lanelet,
+        [0.0],
+    )
+    action = ConstructionZoneAction(
+        0,
+        0.0,
+        50.0,
+        SHORT,
+        close_lane=False,
+        clear_traffic=False,
+        route_pose=RouteLanePose(ds=-80.0, anchor="junction:0:entry"),
+    )
+    _run(action, by_route, [0.0])
+    assert action.prop_count == len(by_lanelet.spawned) == 11
+    for mine, theirs in zip(by_route.spawned, by_lanelet.spawned):
+        assert (mine.transform.location.x, mine.transform.location.y) == (
+            pytest.approx(
+                (theirs.transform.location.x, theirs.transform.location.y), abs=1e-6
+            )
+        )
+
+
+@pytest.mark.usefixtures("crossroads")
+def test_a_route_pose_with_no_route_is_not_placed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A route pose the run cannot place (no route here) is said once; the
+    zone is not placed, and the run goes on."""
+    clear_scenario_route()
+    world = _World()
+    action = ConstructionZoneAction(
+        0,
+        0.0,
+        50.0,
+        SHORT,
+        route_pose=RouteLanePose(ds=10.0, anchor="start"),
+    )
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0, 0.1, 0.2])
+    assert world.spawned == [] and action.prop_count == 0
+    assert action.cleared and action.state is ActionState.COMPLETE
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "route pose" in warnings[0]
+
+
+def test_a_zone_refuses_a_route_pose_that_is_not_on_a_lane() -> None:
+    with pytest.raises(ValueError, match="lane route pose"):
+        ConstructionZoneAction(
+            0,
+            0.0,
+            50.0,
+            route_pose=RouteRoadsidePose(ds=10.0),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="takes ds, d_lane and anchor"):
+        ConstructionZoneAction(
+            0, 0.0, 50.0, route_pose=RouteLanePose(ds=10.0, offset=1.0)
+        )
+    with pytest.raises(ValueError, match="takes ds, d_lane and anchor"):
+        ConstructionZoneAction(0, 0.0, 50.0, route_pose=RouteLanePose(yaw=0.5))
+
+
+# -- the card ----------------------------------------------------------------------
+
+_ZONE_DOCUMENT = """
+id: logical_work_zone
+title: A work zone on the route
+timeout_seconds: 60
+route:
+  segments:
+    - kind: lane
+      length: {min: 30, max: 60}
+    - kind: junction
+      turn: straight
+    - kind: lane
+      length: {max: 40}
+  ego_spawn_s: 5.0
+  ego_goal: true
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot}
+actions:
+  - id: zone
+    type: construction_zone
+    params:
+      lanelet_id: 0
+      route_pose: "lane anchor=start ds=20"
+      start_s: 0
+      end_s: 40
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+def _zone_card(**params: Any) -> tuple[Any, list[str]]:
+    """The document with the zone card's *params* changed (``None`` drops
+    one), and its validation errors."""
+    raw = yaml.safe_load(_ZONE_DOCUMENT)
+    card = raw["actions"][0]
+    for name, value in params.items():
+        if name == "type":
+            card["type"] = value
+        elif value is None:
+            card["params"].pop(name, None)
+        else:
+            card["params"][name] = value
+    document = ScenarioDocument.model_validate(raw)
+    errors = [
+        f"{i.path}: {i.message}"
+        for i in validate_document(document).issues
+        if i.severity == "error"
+    ]
+    return document, errors
+
+
+@pytest.mark.parametrize("card", ["construction_zone", "urban_construction_zone"])
+def test_a_zone_card_on_a_route_pose_needs_no_lanelet(card: str) -> None:
+    document, errors = _zone_card(type=card)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._route_pose == RouteLanePose(ds=20.0, anchor="start")
+
+
+def test_a_zone_card_without_a_route_pose_keeps_its_lanelet() -> None:
+    document, errors = _zone_card(route_pose=None, lanelet_id=rm.W_IN1)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._route_pose is None and action._lanelet_id == rm.W_IN1
+
+
+@pytest.mark.parametrize(
+    ("params", "says"),
+    [
+        ({"route_pose": None}, "needs a lane"),
+        ({"route_pose": "roadside ds=10 anchor=start"}, "one lane route vertex"),
+        ({"route_pose": "lane ds=1\nlane ds=2"}, "one lane route vertex"),
+        ({"route_pose": "lane ds=10 offset=1 anchor=start"}, "takes ds, d_lane"),
+        ({"route_pose": "lane ds=10 anchor=junction:3:entry"}, "Route vertex 1"),
+    ],
+)
+def test_what_a_zone_card_s_place_refuses(params: dict[str, Any], says: str) -> None:
+    _document, errors = _zone_card(**params)
+    assert any(says in e for e in errors), errors
+
+
+def test_a_zone_card_s_route_pose_needs_a_route_search() -> None:
+    raw = yaml.safe_load(_ZONE_DOCUMENT)
+    del raw["route"]
+    raw["assertions"]["pass"] = []
+    errors = [
+        i.message
+        for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+        if i.severity == "error"
+    ]
+    assert any("has no route search" in m for m in errors), errors

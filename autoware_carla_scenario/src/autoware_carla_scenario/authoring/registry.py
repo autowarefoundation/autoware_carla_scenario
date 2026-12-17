@@ -2416,6 +2416,33 @@ _ADVERSITY_KINDS: tuple[SelectOption, ...] = (
     SelectOption("merge", "Cut off a merge"),
 )
 
+#: The route pose a construction zone's lane is measured from, in place of
+#: its lanelet: a logical scenario places the zone on its route, on any map.
+_ZONE_ROUTE_POSE = BuiltArgument(
+    kwarg="route_pose",
+    target="..trajectory.authoring:authored_route_pose",
+    parts=(BuiltPart(args=(("route_vertex", "route_pose"),)),),
+)
+
+
+def _zone_route_pose_field(what: str) -> FieldSpec:
+    """A construction zone card's ``route_pose`` field; *what* names what its
+    start and end are (the work, the approach)."""
+    return FieldSpec(
+        name="route_pose",
+        label="Route pose",
+        kind="route_trajectory",
+        default=None,
+        required=False,
+        help=(
+            "Where the lane is measured from, as one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...', as Route vertices take "
+            "them), placed on the scenario's route when the zone appears; it "
+            f"takes the place of the lanelet, and {what} count from it."
+        ),
+    )
+
+
 _CONSTRUCTION_SETTINGS = (
     "construction_type",
     "spacing",
@@ -2448,14 +2475,20 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the work's start and end"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lane the zone is on is measured from this lanelet's start.",
+                required=False,
+                help=(
+                    "The lane the zone is on is measured from this lanelet's "
+                    "start. Not needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",
@@ -2642,14 +2675,20 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the approach's start and the intersection"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The approach is measured from this lanelet's start.",
+                required=False,
+                help=(
+                    "The approach is measured from this lanelet's start. Not "
+                    "needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",

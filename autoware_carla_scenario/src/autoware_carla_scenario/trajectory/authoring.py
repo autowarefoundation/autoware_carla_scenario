@@ -88,6 +88,7 @@ __all__ = [
     "authored_optional_place",
     "authored_place",
     "authored_route",
+    "authored_route_pose",
     "authored_timing",
     "authored_trajectory",
     "authored_waypoints",
@@ -811,6 +812,21 @@ def authored_optional_place(
     if not parse_route_vertices(route_vertex) and not lanelet_id:
         return None
     return authored_place(lanelet_id=lanelet_id, s=s, route_vertex=route_vertex)
+
+
+def authored_route_pose(route_vertex: Any = None) -> Any:
+    """A card's optional ``route_pose`` on its own (a construction zone's):
+    the route pose its one route vertex names, or ``None`` for an empty field.
+
+    Raises:
+        ValueError: For a ``route_pose`` of more than one vertex.
+    """
+    rows = parse_route_vertices(route_vertex)
+    if len(rows) > 1:
+        raise ValueError(f"a route pose is one route vertex, got {len(rows)}")
+    if rows:
+        return route_pose(rows[0])
+    return None
 
 
 def authored_place(

@@ -1144,6 +1144,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_spawn_target(out, path, node)
     if node.type in ("construction_zone", "urban_construction_zone", "stalled_object"):
         _check_spans(out, path, node)
+    if node.type in _ZONE_TYPES:
+        _check_zone_place(out, path, node)
     if node.type in ("traffic_parameters", "vehicle_parameters"):
         _check_traffic_parameters(out, path, node)
     if node.type in ("traffic_source", "traffic_sink"):
@@ -1534,6 +1536,48 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
     if _is_blank(lanelet) or not _coercible_float(lanelet):
         return False
     return int(float(str(lanelet))) > 0
+
+
+#: The cards that lay out a construction zone, on a lanelet or a route pose.
+_ZONE_TYPES = ("construction_zone", "urban_construction_zone")
+
+
+def _check_zone_place(out: _Collector, path: str, node: ActionNode) -> None:
+    """A construction zone is on a lane: a lanelet (above 0) or a route pose,
+    and that pose one ``lane`` vertex without an offset or a yaw, as
+    :class:`~..actions.construction_zone.ConstructionZoneAction` takes it
+    (whether the route search has its anchor is checked with the route)."""
+    if not _has_place(node):
+        out.error(
+            f"{path}.lanelet_id",
+            "A construction zone needs a lane: give it a lanelet or a route "
+            "pose (a lane route vertex such as 'lane anchor=start ds=60').",
+            node.id,
+        )
+        return
+    route = node.params.get("route_pose")
+    if not route or _is_blank(route):
+        return
+    try:
+        rows = parse_route_vertices(route)
+    except ValueError:
+        return  # already reported against the field
+    if len(rows) != 1 or rows[0].get("kind") != "lane":
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose is one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...').",
+            node.id,
+        )
+        return
+    row = rows[0]
+    if row.get("offset") or row.get("yaw") is not None:
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose takes ds, d_lane and anchor: its "
+            "side and work zone offset place it across the lane.",
+            node.id,
+        )
 
 
 def _number(params: dict[str, Any], key: str) -> Optional[float]:
@@ -3981,7 +4025,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         params.get(key),
                         "A route pose is",
                     )
-        if action.type == "spawn" and params.get("route_pose"):
+        if action.type in ("spawn", *_ZONE_TYPES) and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",
                 action.id,
