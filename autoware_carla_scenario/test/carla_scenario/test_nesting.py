@@ -94,11 +94,20 @@ def test_an_expression_past_the_limit_is_refused(source: str) -> None:
 
 def test_an_expression_the_tokenizer_refuses_is_left_to_the_parser() -> None:
     check_expression_depth("(" * 10)  # unclosed: ast.parse() refuses it
-    # Python's tokenizer refuses more than 200 nested brackets itself.
     deep = "(" * 201 + "1" + ")" * 201
-    check_expression_depth(deep)
-    with pytest.raises(ExpressionError, match="does not parse"):
-        parse_expression(deep)
+    if sys.version_info >= (3, 12):
+        # The C tokenizer (3.12 on) refuses more than 200 nested brackets
+        # itself, so the count never reaches them: the parser refuses them.
+        check_expression_depth(deep)
+        with pytest.raises(ExpressionError, match="does not parse"):
+            parse_expression(deep)
+    else:
+        # The pure-Python tokenizer before 3.12 has no such limit: the
+        # count refuses them.
+        with pytest.raises(NestedTooDeep):
+            check_expression_depth(deep)
+        with pytest.raises(ExpressionError, match="nested too deep"):
+            parse_expression(deep)
 
 
 def test_a_relation_or_term_past_the_limit_is_refused() -> None:
