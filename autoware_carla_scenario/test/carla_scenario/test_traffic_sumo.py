@@ -5554,8 +5554,8 @@ class _WheeledActor(_FakeActor):
 def test_the_wheels_give_the_rear_axle_in_metres_or_centimetres(
     scale: float, x: float, y: float, yaw: float
 ) -> None:
-    """CARLA 1.0 reports its wheels in world metres, CARLA 0.9.x and
-    mini_carla in world centimetres: either gives the wheelbase and the rear
+    """CARLA 1.0 and mini_carla report their wheels in world metres, CARLA
+    0.9.x in world centimetres: either gives the wheelbase and the rear
     axle, also where centimetres read as metres would put the rear axle a
     plausible distance behind (the car about 1.5 m from the world origin
     along its heading, #3043)."""

@@ -50,8 +50,8 @@ CARLA_TORQUE_CURVE_LEAD: Tuple[Tuple[float, float], ...] = (
 )
 
 #: The scales a wheel's reported position is tried at, in turn, to bring it
-#: into metres: CARLA 1.0's world metres, then the world centimetres of CARLA
-#: 0.9.x and mini_carla.
+#: into metres: the world metres of CARLA 1.0 and mini_carla, then CARLA
+#: 0.9.x's world centimetres.
 WHEEL_UNIT_SCALES: Tuple[float, float] = (1.0, 0.01)
 #: How far (m) ahead of or behind its actor's origin a wheel may sit, and how
 #: far above or below it: a wheel read in the wrong unit lands tens of metres
