@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 from pathlib import Path
 from typing import Any, Optional
 
 from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
+from ..regular_file import read_regular_text
 
 # A member laid out as in the object json.dumps() writes: batch_report's,
 # which lays out a batch's summary the same way.
@@ -206,28 +206,12 @@ def _marker_text(path: Path) -> str:
     file of its own: not a FIFO, whose open() or read() blocks until a
     writer comes, which may be never (#3591), nor a device, nor a symbolic
     link, which may name any file on the machine, and whose target a job
-    given up did not write.
+    given up did not write (:func:`~autoware_carla_scenario.regular_file.read_regular_text`).
 
     Raises:
         OSError: When it is anything else, or cannot be read.
     """
-    if not stat.S_ISREG(os.lstat(path).st_mode):
-        raise OSError(f"{path}: not a regular file")
-    # Opened without following a link nor waiting for a writer, should the
-    # file have been replaced since lstat(); the checks are of the file
-    # opened.
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    fd = os.open(path, flags)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise OSError(f"{path}: not a regular file")
-        data = stream.read()
-    return data.decode("utf-8")
+    return read_regular_text(path, follow_symlinks=False)
 
 
 def read_case_errored(path: Path) -> Optional[dict[str, Any]]:
