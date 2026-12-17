@@ -3038,7 +3038,15 @@ record:</p>
   before the marker was removed. A result older than the marker is an
   earlier run's in the same directory, and the marker counts. A marker of a
   job given up still counts beside a result, which may be an earlier
-  attempt's, and so does a marker that cannot be read.</p>
+  attempt's, and so does a marker that cannot be read. Anything at the
+  marker's name that is not a regular file -- a FIFO, a symbolic link, a
+  directory -- is never opened (a FIFO would block the gate until something
+  wrote to it, #3591): it is a marker that cannot be read, and counts. A
+  symbolic link is not followed even to a marker the sweep wrote, so a job's
+  marker cannot be made to read as one beside a newer result; a sweep writes
+  its marker over whatever is at the name, a link too, rather than through
+  it. So a copy of a sweep made of symbolic links (<code>cp -rs</code>) counts each of
+  its markers as one that cannot be read: copy the files themselves.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>scenario-gate: multirun/2026-11-06/12-00-00: 7 job(s) of the sweep raised, timed out, crashed or did not finish, and left no gate record (3 (timed out after 900s), 4 (crashed (SIGSEGV)), 5 (exit code 1), 6 (exit code 1), 7 (did not finish (its process died, or the sweep was stopped)), and 2 more); the gate would be judged over the runs that survived. Run them again, or pass --allow-unrecorded to judge the records there are
 </code></pre></div>
 <ul>
@@ -3317,7 +3325,7 @@ whatever its <code>gate_record(result, file_stem)</code> method returns (a
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 12:48:49 UTC"><span class="timeago" datetime="2026-12-12T12:48:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 12:48:49 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 20:57:39 UTC"><span class="timeago" datetime="2026-12-17T20:57:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 20:57:39 UTC">2026-12-17</span>
   </span>
 
     
