@@ -78,6 +78,10 @@ __all__ = ["find_route_matches", "junction_turn", "lane_shape"]
 
 logger = logging.getLogger(__name__)
 
+# The light bulb arrow for the ego's turn through a junction (an Autoware
+# map's ``arrow`` attribute; ``up`` is straight on).
+_ARROW_OF_TURN = {"left": "left", "right": "right", "straight": "up"}
+
 
 class _Exhausted(Exception):
     """The search ran out of steps."""
@@ -393,6 +397,14 @@ class _Search:
                 entry is not None and f.has_traffic_light(entry)
             )
             if not tristate_holds(seg.traffic_light, lit):
+                return False
+        if seg.traffic_light_arrow != "any":
+            arrows: set[str] = set()
+            for ll in [*way, *([] if entry is None else [entry])]:
+                arrows |= f.traffic_light_arrows(ll)
+            bulb = _ARROW_OF_TURN.get(junction_turn(f, way))
+            has_arrow = bulb is not None and any(bulb in a.split("_") for a in arrows)
+            if not tristate_holds(seg.traffic_light_arrow, has_arrow):
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False

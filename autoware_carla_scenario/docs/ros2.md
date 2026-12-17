@@ -307,7 +307,7 @@ ros2:
   control:
     lookahead_gain_s: 0.6
     wheelbase_m: 2.8
-    max_steer_angle_deg: null   # null: the server's full lock
+    max_steer_angle_deg: null   # null: the server's full lock (the vehicle's on mini-carla)
     longitudinal_controller: pid
     # ...
 ```

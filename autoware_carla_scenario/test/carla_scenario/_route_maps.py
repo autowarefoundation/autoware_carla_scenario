@@ -201,9 +201,13 @@ SPLIT_FIRST, SPLIT_SECOND = 590, 591
 SIDE_RIGHT = 604
 
 
-def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
+def crossroads(
+    split_path: bool = False, side_turn: bool = False, arrow: str | None = None
+) -> Any:
     """The map described in the module docstring (see also ``SPLIT_FIRST`` and
-    ``SIDE_RIGHT``)."""
+    ``SIDE_RIGHT``).  With *arrow*, the W approach's traffic light is an
+    Autoware one whose light bulbs have a green arrow bulb, its ``arrow``
+    attribute that value."""
     b = _Builder()
     # Road reference lines are the centre lines (y = 0 / x = 0).
     # --- W road ---------------------------------------------------------------
@@ -292,12 +296,39 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
         ],
         AttributeMap({"type": "stop_line"}),
     )
-    signal = lanelet2.core.TrafficLight(
-        TRAFFIC_LIGHT,
-        AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
-        [light],
-        stop_line,
-    )
+    if arrow is None:
+        signal = lanelet2.core.TrafficLight(
+            TRAFFIC_LIGHT,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
+            [light],
+            stop_line,
+        )
+    else:
+        from autoware_lanelet2_extension_python.regulatory_elements import (  # noqa: PLC0415
+            AutowareTrafficLight,
+        )
+
+        bulbs = LineString3d(
+            next(b._next),
+            [
+                Point3d(next(b._next), -8.0, -6.0, 5.0, AttributeMap({"color": "red"})),
+                Point3d(
+                    next(b._next),
+                    -8.0,
+                    -5.5,
+                    5.0,
+                    AttributeMap({"color": "green", "arrow": arrow}),
+                ),
+            ],
+            AttributeMap({"type": "light_bulbs"}),
+        )
+        signal = AutowareTrafficLight(
+            TRAFFIC_LIGHT,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
+            [light],
+            stop_line,
+            [bulbs],
+        )
     for lid in (W_IN2, J[("W", "E")], J[("W", "N")], J[("W", "S")]):
         b.map.laneletLayer[lid].addRegulatoryElement(signal)
     # --- crosswalks -----------------------------------------------------------
