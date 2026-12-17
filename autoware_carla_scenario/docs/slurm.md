@@ -109,7 +109,10 @@ Each task, on its node:
    first case's -- the cases must share the traffic backend's
    `traffic.backend`, `traffic_manager.port` and `traffic.options`, or the
    batch is refused before it is submitted, while each case runs with its own
-   `traffic.vehicles`, `traffic.pedestrians` and `traffic.bicycles` (#3568) --
+   `traffic.vehicles`, `traffic.pedestrians` and `traffic.bicycles` (#3568);
+   so must their `server` settings but `server.host` and `server.port` (#3572),
+   their `backends` (#3575) and their `odd` (#3573), refused alike and again
+   by each task, whose own ports every case of it takes --
    Rerun recordings are made when any case sets `rerun.enabled` (strict when
    any sets `rerun.strict`), and the canvas and the heavy metrics are the
    batch's. The manifest records which cases decide them

@@ -151,7 +151,9 @@ each keep their own.
 ## Settings
 
 Each backend reads its own block under `backends` of the config, and every key
-is optional:
+is optional. A batch starts its backends from its first case's block, so its
+cases must share `backends`: one whose cases differ in it is refused before
+anything runs, naming the key and the cases (#3575):
 
 ```yaml
 backends:
