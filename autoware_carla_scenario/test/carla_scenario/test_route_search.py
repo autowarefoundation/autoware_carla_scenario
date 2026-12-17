@@ -563,6 +563,32 @@ class TestJunctions:
         assert ways("yes") == has_arrow
         assert ways("no") == no_arrow
 
+    @pytest.mark.parametrize("value", ["yes", "no"])
+    def test_an_arrow_or_none_asks_for_a_signal(self, value: str) -> None:
+        # Only the W approach is signalised: neither answer about an arrow
+        # matches the unsignalised ways in from N, E and S (#3541).  The
+        # "yes" case is a regression guard: it passed before the fix too.
+        lanelet_map = rm.crossroads(arrow="right")
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+
+        def ways(**junction: str) -> set[int]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(**junction),
+                    _lane(length={"max": 20}),
+                ],
+            )
+            return {m.segments[1].lanelet_ids[0] for m in matches}
+
+        signalised = {rm.J[("W", "N")], rm.J[("W", "E")], rm.J[("W", "S")]}
+        assert ways(traffic_light="no")  # The map has unsignalised ways.
+        found = ways(traffic_light_arrow=value)
+        assert found and found <= signalised
+        assert found == ways(traffic_light="yes", traffic_light_arrow=value)
+        assert not ways(traffic_light="no", traffic_light_arrow=value)
+
     def test_an_arrow_for_the_turn_is_read(self) -> None:
         spec = parse_route_search({"segments": [_junction(traffic_light_arrow="yes")]})
         junction = spec.segments[0]
@@ -1232,13 +1258,13 @@ class TestNishishinjuku:
     def test_right_turns_with_and_without_an_arrow_for_them(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:
-        def ways(value: str) -> set[tuple[int, ...]]:
+        def ways(value: str, light: str = "yes") -> set[tuple[int, ...]]:
             matches = _find(
                 nishishinjuku,
                 segments=[
                     _lane(length={"min": 30, "max": 60}),
                     _junction(
-                        turn="right", traffic_light="yes", traffic_light_arrow=value
+                        turn="right", traffic_light=light, traffic_light_arrow=value
                     ),
                     _lane(length={"min": 20, "max": 40}),
                 ],
@@ -1250,6 +1276,10 @@ class TestNishishinjuku:
         with_arrow, without = ways("yes"), ways("no")
         assert with_arrow and without
         assert not with_arrow & without
+        # "no" is a signalised turn without an arrow: not one of the map's
+        # unsignalised right turns as well (#3541).
+        assert ways("any", light="no")
+        assert ways("no", light="any") == without
 
     def test_a_signalised_right_turn_with_crossing_traffic(
         self, nishishinjuku: tuple[Any, Any]
