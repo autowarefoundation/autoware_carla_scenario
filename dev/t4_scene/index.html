@@ -2775,10 +2775,26 @@ drive's own tick -- and the rows before it 0.1 s apart, counted back from it,
 its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a <code>driver.policy_timestep_s</code> that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
-with the current sweep on it at its true time; with one that is (the default),
-the rows are the ones the log converts to. Every row's time is still
-nanoseconds since the run's first tick, so two scenes' rows need not fall on
-the same times. A run younger than <code>t4_scene_history_s</code> sends the rows it has.
+with the current sweep on it at its true time. Every row's time is the run's
+clock on its frame: nanoseconds since the run's first frame -- the frame the
+trajectory log's <code>t</code> = 0 is on, the exported scene's first row (below) -- so a
+frame has the same time in a live scene as in the log and its export. A
+run-up's rows (<code>driver.warmup_s</code>), before that frame, are negative. While the
+run-up lasts, before the run's clock starts, the scenes' times count from
+their first tick instead; they move to the run's clock once, on its first
+tick, and stay there. That is not the policy's own clock, which stamps the
+egodriver observations' sensor data and reads 0 on the frame its session
+started (<a href="../driver_interface/#a-stack-serving-the-policys-world-driverbridge">A stack serving the policy's world</a>):
+the two differ by the run-up and the runner's brake-release ticks. A drive a
+whole number of 0.1 s after the run's first frame has the rows the log
+converts to, but for that frame itself: the runner records it before it steps
+the world and tells the ego of the next tick first, so a live scene never
+holds it, and a young run's scene lacks the export's first row. For the same
+reason the policy is first asked a tick after it, so with a step that is a
+multiple of 0.1 s (the default) the drives usually fall a tick off the
+exported scene's grid: their rows are the log's ticks between the export's,
+0.1 s apart, at the log's times, and two scenes' rows need not fall on the
+same times. A run younger than <code>t4_scene_history_s</code> sends the rows it has.
 On top of what the log holds, a scene carries what the policy is told and
 a log does not: the ego's velocity and acceleration as the egodriver
 observations carry them (of <code>base_link</code>, the acceleration an estimate), the
@@ -3055,7 +3071,7 @@ that revision and regenerate.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 08:47:56 UTC"><span class="timeago" datetime="2026-12-17T08:47:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 08:47:56 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 09:15:23 UTC"><span class="timeago" datetime="2026-12-17T09:15:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 09:15:23 UTC">2026-12-17</span>
   </span>
 
     
