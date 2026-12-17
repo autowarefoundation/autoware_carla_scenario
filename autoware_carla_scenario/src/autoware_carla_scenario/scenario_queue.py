@@ -225,7 +225,7 @@ class ScenarioQueue:
         backends: Optional["BackendPreparer"] = None,
         map_pack: Optional[MapPack] = None,
         stack_logs_by_stem: bool = False,
-        server_backend: str = BACKEND_CARLA,
+        server_backend: Optional[str] = None,
         mini_carla_maps_dir: Optional[str] = None,
         server_engine_settings: Optional[Mapping[str, str]] = None,
     ) -> None:
@@ -352,8 +352,10 @@ class ScenarioQueue:
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
             server_backend: The simulator the queue's own server launches
-                (``server.backend``): ``"carla"`` or ``"mini_carla"``
-                (docs/mini_carla.md).  mini-carla loads a CARLA town, its
+                (``server.backend``): ``"carla"`` (the default) or
+                ``"mini_carla"`` (docs/mini_carla.md).  With *server*, the
+                server's own :attr:`~CarlaServerManager.backend` is the one
+                used, so this may be left out (#3555).  mini-carla loads a CARLA town, its
                 ``GridTown`` or a *map_pack*'s map (deployed as on CARLA) by
                 name; a map given as *xodr_path* alone is served as
                 *map_name* rather than installed into CARLA, so
@@ -372,7 +374,8 @@ class ScenarioQueue:
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*, or *server_backend* is unknown, or
+                *map_name*, or *server_backend* is unknown, or is given with a
+                *server* whose backend is another one, or
                 *max_tick_rate_hz* is positive but below 1e-9 Hz,
                 or *server* is given with a *host* or *port* that is neither
                 the default nor the server's, or *traffic_backend* cannot
@@ -418,10 +421,22 @@ class ScenarioQueue:
                 "map_name. Leave overwrite_xodr off to load the map by name "
                 "and keep the OpenDRIVE CARLA ships."
             )
-        check_backend(server_backend)
-        mini_carla_xodr = _mini_carla_xodr(
-            server_backend, map_name, xodr_path, map_pack
-        )
+        if server_backend is not None:
+            check_backend(server_backend)
+        if server is not None:
+            # A borrowed server's map is served as its own backend has it,
+            # not as the queue's default backend would (#3555).
+            if server_backend is not None and server_backend != server.backend:
+                raise ValueError(
+                    f"ScenarioQueue: server_backend={server_backend!r}, but the "
+                    f"server given runs {server.backend!r}. The queue uses the "
+                    "backend of the server it is given: leave server_backend "
+                    "out, or set backend on the CarlaServerManager."
+                )
+            backend = server.backend
+        else:
+            backend = BACKEND_CARLA if server_backend is None else server_backend
+        mini_carla_xodr = _mini_carla_xodr(backend, map_name, xodr_path, map_pack)
         if server is not None:
             # The server's address is the one to connect to (#56): the queue's
             # own host and port, defaults unless given, name no server.  Only
@@ -444,14 +459,14 @@ class ScenarioQueue:
                 host=host,
                 port=port,
                 extra_args=server_extra_args,
-                backend=server_backend,
+                backend=backend,
                 mini_carla_maps_dir=mini_carla_maps_dir,
                 engine_settings=server_engine_settings,
             )
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:
             self._server.serve_map(map_name, str(mini_carla_xodr))
-        if server_backend == BACKEND_MINI_CARLA:
+        if backend == BACKEND_MINI_CARLA:
             # Served as the map rather than installed into a CARLA (above).
             overwrite_xodr = False
 

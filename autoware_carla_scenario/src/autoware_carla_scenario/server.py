@@ -485,6 +485,7 @@ class CarlaServerManager:
     _reused: bool
     _launcher: Optional[Path]
     _maps: Dict[str, str]
+    _launched_maps: Dict[str, str]
     _work_dir: Optional[str]
 
     def __init__(
@@ -544,6 +545,8 @@ class CarlaServerManager:
             dict(engine_settings or {}) if backend == BACKEND_CARLA else {}
         )
         self._maps = {}
+        # The maps the mini-carla start() last launched was given.
+        self._launched_maps = {}
         self._work_dir = None
         self.host = _unbracketed_host(host)
         self.port = port
@@ -567,8 +570,10 @@ class CarlaServerManager:
         0. If the process an earlier :meth:`start` launched is still running,
            return: starting a started manager does nothing, so it stays the
            server's owner and :meth:`stop` still stops it (a queue handed the
-           server, ``ScenarioQueue(server=...)``, starts it again).  One that
-           has exited is launched again, by the steps below.
+           server, ``ScenarioQueue(server=...)``, starts it again), unless it
+           is a mini-carla launched without a map :meth:`serve_map` has
+           served since (or at another path).  One that has exited is
+           launched again, by the steps below.
         1. If *reuse_if_running* is ``True`` and the server is already
            reachable, record that we are reusing it and return immediately.
         2. If *host* is not this machine, raise: a server launched here would
@@ -601,12 +606,15 @@ class CarlaServerManager:
                 launched), the launched process exits before it answers,
                 the executable does not exist, or the server does not become
                 reachable within *timeout* seconds, or a reused mini-carla
-                does not offer a map :meth:`serve_map` serves (#3497).
+                does not offer a map :meth:`serve_map` serves (#3497), or
+                the mini-carla this manager launched and is still running
+                was not given one (#3555).
         """
         process = self._process
         if process is not None and process.poll() is None:
             # Its own server, still running: pinged, it would answer and be
             # marked reused, which stop() and atexit never stop (#56).
+            self._check_launched_maps()
             return
         remote = not _is_local_host(self.host)
         # A remote server is the one there or none: never launched here, so
@@ -733,7 +741,35 @@ class CarlaServerManager:
             offered[name] = str(Path(path).expanduser().resolve())
         for name, target in offered.items():
             (maps / f"{name}.xodr").symlink_to(target)
+        self._launched_maps = offered
         return str(maps)
+
+    def _check_launched_maps(self) -> None:
+        """Raise when the mini-carla this manager launched, still running,
+        was not given a map :meth:`serve_map` has served since, or was given
+        it at another path (#3555).
+
+        Its ``--maps-dir`` is written once, at the launch: a map served later
+        (as a queue handed the running manager serves its own) is offered
+        only from the next launch, and ``load_world`` would fail with a bare
+        "not found" until then.
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        stale = [
+            name
+            for name, path in self._maps.items()
+            if self._launched_maps.get(name) != str(Path(path).expanduser().resolve())
+        ]
+        if stale:
+            raise RuntimeError(
+                f"The mini-carla this manager launched at "
+                f"{_host_port(self.host, self.port)} is already running without "
+                f"the map(s) {', '.join(stale)} as served since: a map given as "
+                "an .xodr is offered from the next launch. Serve it before the "
+                "manager starts, or stop the manager for start() to launch it "
+                "again."
+            )
 
     def _write_engine_settings(self) -> None:
         """Write :attr:`engine_settings` into CARLA's user ``Engine.ini`` for

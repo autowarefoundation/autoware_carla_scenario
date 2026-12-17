@@ -506,6 +506,128 @@ def test_the_queue_serves_the_map_instead_of_installing_it() -> None:
     assert queue._overwrite_xodr is False
 
 
+def test_a_borrowed_mini_carla_serves_the_map() -> None:
+    # The borrowed server's backend decides, not server_backend's default
+    # (#3555): the map is served and overwrite_xodr turned off.
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    queue = ScenarioQueue(
+        server=manager,
+        xodr_path=_XODR,
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+    )
+    assert queue._server is manager
+    assert manager._maps == {"NishishinjukuMap": str(_XODR)}
+    assert queue._overwrite_xodr is False
+    # Naming the server's own backend is no conflict.
+    again = ScenarioQueue(
+        server=CarlaServerManager(backend=BACKEND_MINI_CARLA),
+        xodr_path=_XODR,
+        map_name="NishishinjukuMap",
+        server_backend=BACKEND_MINI_CARLA,
+    )
+    assert again._server._maps == {"NishishinjukuMap": str(_XODR)}
+
+
+def test_a_borrowed_carla_installs_the_map() -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_CARLA)
+    queue = ScenarioQueue(
+        server=manager,
+        xodr_path=_XODR,
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+    )
+    assert manager._maps == {}
+    assert queue._overwrite_xodr is True
+
+
+@pytest.mark.parametrize(
+    ("server_backend", "given"),
+    [(BACKEND_CARLA, BACKEND_MINI_CARLA), (BACKEND_MINI_CARLA, BACKEND_CARLA)],
+)
+def test_the_queue_refuses_a_backend_other_than_the_borrowed_servers(
+    server_backend: str, given: str
+) -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=given)
+    with pytest.raises(ValueError, match="server_backend") as raised:
+        ScenarioQueue(
+            server=manager,
+            xodr_path=_XODR,
+            map_name="NishishinjukuMap",
+            server_backend=server_backend,
+        )
+    assert repr(given) in str(raised.value)
+    assert manager._maps == {}
+
+
+def test_the_queue_refuses_an_unknown_server_backend_with_a_server() -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    with pytest.raises(ValueError, match="server.backend must be one of"):
+        ScenarioQueue(
+            server=CarlaServerManager(backend=BACKEND_MINI_CARLA),
+            server_backend="unreal",
+        )
+
+
+class _Running:
+    """A launched process that has not exited."""
+
+    pid = 0
+
+    def poll(self) -> None:
+        return None
+
+
+def test_a_running_mini_carla_given_the_map_at_launch_is_started_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Served before the launch, as a queue serves an unstarted manager's map,
+    # then borrowed again by another queue while it runs: nothing to launch.
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    try:
+        manager._mini_carla_maps()  # As the launch writes them.
+        manager._process = cast(Any, _Running())
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+
+        def no_ping() -> bool:
+            raise AssertionError("a running server of its own is not pinged")
+
+        monkeypatch.setattr(manager, "_ping", no_ping)
+        manager.start()
+        assert not manager.reused
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_a_running_mini_carla_without_the_map_is_refused() -> None:
+    # Its --maps-dir was written at the launch: a map served since is not
+    # offered, and load_world would fail with a bare "not found" (#3555).
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    try:
+        manager._mini_carla_maps()
+        manager._process = cast(Any, _Running())
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+        with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
+            manager.start()
+        assert "already running" in str(raised.value)
+    finally:
+        manager._process = None
+        manager.stop()
+
+
 def test_the_served_maps_directory(tmp_path: Path) -> None:
     extra = tmp_path / "extra"
     extra.mkdir()
