@@ -64,18 +64,33 @@ def check_backend(backend: str) -> None:
         )
 
 
-def maps_dir_problem(maps_dir: str) -> Optional[str]:
+def maps_dir_problem(backend: str, host: str, maps_dir: str) -> Optional[str]:
     """Why *maps_dir* (a ``mini_carla_maps_dir``) is not a directory of
-    maps -- ``"must be a directory: <resolved path> does not exist"`` or
-    ``"... is not a directory"`` -- or ``None`` when it is one (#3556).
+    maps -- ``"must be a directory: <resolved path> does not exist"``, ``"...
+    is not a directory"`` or ``"... cannot be read (<error>)"`` -- or ``None``
+    when it is one, or when no mini-carla is launched here to read it: a
+    *backend* other than mini-carla, or a *host* (bracketed or not) that is not this
+    machine (#3556).
 
     ``~`` is expanded, as the served maps directory expands it.
     """
-    path = Path(maps_dir).expanduser()
-    if path.is_dir():
+    if backend != BACKEND_MINI_CARLA:
         return None
-    reason = "is not a directory" if path.exists() else "does not exist"
-    return f"must be a directory: {path.resolve()} {reason}"
+    path = Path(maps_dir)
+    try:
+        path = path.expanduser()
+        if path.is_dir():
+            return None
+        reason = "is not a directory" if path.exists() else "does not exist"
+        shown = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        reason = f"cannot be read ({exc})"
+        shown = path
+    # Only a mini-carla launched here reads it: one at another host is used
+    # as it is.  Asked last, as it may ask the resolver.
+    if not _is_local_host(_unbracketed_host(host)):
+        return None
+    return f"must be a directory: {shown} {reason}"
 
 
 def mini_carla_executable() -> Optional[Path]:
@@ -548,12 +563,13 @@ class CarlaServerManager:
                 reused.
 
         Raises:
-            ValueError: If *backend* is none of :data:`BACKENDS`, or
-                *mini_carla_maps_dir* names no existing directory (#3556).
+            ValueError: If *backend* is none of :data:`BACKENDS`, or is
+                ``"mini_carla"`` at a local *host* and *mini_carla_maps_dir*
+                names no existing directory (#3556).
         """
         check_backend(backend)
         if mini_carla_maps_dir is not None:
-            problem = maps_dir_problem(mini_carla_maps_dir)
+            problem = maps_dir_problem(backend, host, mini_carla_maps_dir)
             if problem is not None:
                 raise ValueError(f"mini_carla_maps_dir {problem}")
         self.backend = backend
