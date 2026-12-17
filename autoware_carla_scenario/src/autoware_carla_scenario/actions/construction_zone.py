@@ -22,6 +22,12 @@ placed.  At ``end_time`` the props are removed and the lane reopened; a zone
 whose ``end_time`` has passed before it would be placed is never placed (said
 once).  When the run ends, the lane is reopened and the runner takes the
 props away with every other (:func:`~.spawn.clear_props`).
+
+With a ``route_pose`` (a :class:`~..trajectory.model.RouteLanePose`), the zone
+is placed on the scenario's route rather than on a lanelet of one map: as it is
+placed, the pose is resolved on the route, and ``start_s`` and ``end_s`` count
+from where it lands, along that lane.  A pose the route cannot place is said
+once and the zone is not placed.
 """
 
 from __future__ import annotations
@@ -43,12 +49,17 @@ from ..adversity.construction import (
     ConstructionSettings,
     construction_layout,
 )
-from ..conditions.base import BaseCondition, ScenarioResult
+from ..conditions.base import (
+    BaseCondition,
+    ScenarioResult,
+    find_actor_by_role_name,
+)
 from ..coordinate.map_manager import MapManager, run_carla_map
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.transform import on_lanelet, project_onto_lanelet, to_carla_world
 from ..route.geometry import MapFeatures
 from ..traffic.base import TrafficBackend
+from ..trajectory.model import RouteLanePose
 from ..trajectory.relative_lane import _centreline, _point_at, advance_along_lane
 from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
@@ -105,19 +116,27 @@ class ConstructionZoneAction(_BackendAction):
         timing: Tick phase.
         label: Human-readable identifier, in logs; the props are named by
             it and the action's number (``<label>#<k>/...``).
+        route_pose: Where on the scenario's route the lane is measured from,
+            in place of *lanelet_id* (then ignored): a lane route pose
+            (``ds``, ``d_lane``, ``anchor``; no ``anchor`` counts from the
+            ego when the zone is placed), resolved on the route when the
+            zone is placed.  *start_s* and *end_s* count from where it lands.
 
     Raises:
         ValueError: a *lanelet_id* that is not an integer (a boolean, a
             fraction, a string), a boolean *start_s*, *end_s*, *start_time*
             or *end_time*, a non-finite *start_s* or *end_s*,
             *end_s* not after *start_s*, a negative or non-finite
-            *start_time*, or an *end_time* not after it.
+            *start_time*, an *end_time* not after it, or a *route_pose* that
+            is not a lane route pose, or one with an ``offset`` or a ``yaw``
+            (the zone's side and offset say where across the lane it is).
     """
 
     # Declared for the static check (docs/typecheck.md).
     _lanelet_id: int
     _start_s: float
     _end_s: float
+    _route_pose: Optional[RouteLanePose]
     _settings: ConstructionSettings
     _start_time: float
     _end_time: Optional[float]
@@ -146,6 +165,7 @@ class ConstructionZoneAction(_BackendAction):
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         label: str = "construction_zone",
+        route_pose: Optional[RouteLanePose] = None,
     ) -> None:
         # A boolean is no lanelet, distance or time, though Python counts it
         # as 0 or 1 (#2899).
@@ -177,6 +197,17 @@ class ConstructionZoneAction(_BackendAction):
             raise ValueError(f"{label}: start_time must be finite and not negative")
         if end_time is not None and not end_time > start_time:
             raise ValueError(f"{label}: end_time must be after start_time")
+        if route_pose is not None:
+            if not isinstance(route_pose, RouteLanePose):
+                raise ValueError(
+                    f"{label}: route_pose must be a lane route pose "
+                    f"('lane ds=... anchor=...'), not {type(route_pose).__name__}"
+                )
+            if route_pose.offset != 0.0 or route_pose.yaw is not None:
+                raise ValueError(
+                    f"{label}: route_pose takes ds, d_lane and anchor; the "
+                    "zone's side and work_zone_offset place it across the lane"
+                )
         end: BaseCondition = _Cleared(self, label)
         super().__init__(
             label, condition=condition, timing=timing, once=True, until=end
@@ -184,6 +215,7 @@ class ConstructionZoneAction(_BackendAction):
         self._lanelet_id = lanelet
         self._start_s = float(start_s)
         self._end_s = float(end_s)
+        self._route_pose = route_pose
         self._settings = settings
         self._start_time = float(start_time)
         self._end_time = end_time
@@ -281,22 +313,59 @@ class ConstructionZoneAction(_BackendAction):
 
     # -- placing -------------------------------------------------------------
 
+    def _lane_start(self, world: "carla.World") -> Optional[tuple[int, float]]:
+        """The lanelet the zone's lane is measured from, and how far along it
+        ``s`` 0 is: *lanelet_id* and 0, or where *route_pose* lands on the
+        scenario's route; ``None`` (said) where the route cannot place it."""
+        if self._route_pose is None:
+            return self._lanelet_id, 0.0
+        pose: RouteLanePose = self._route_pose
+        # Imported here, as the other route-pose readers do: route.active
+        # imports trajectory.model at its top.
+        from ..route.active import scenario_route_frame  # noqa: PLC0415
+        from ..route.positions import resolve_route_pose  # noqa: PLC0415
+
+        try:
+            ego_s: Optional[float] = None
+            if pose.anchor is None:
+                ego_s = _ego_route_s(world)
+            placed = resolve_route_pose(pose, scenario_route_frame(), ego_s)
+        except ValueError as exc:
+            logger.warning(
+                "%s: not placed -- its route pose is on no lane of the "
+                "scenario's route: %s",
+                self.label,
+                exc,
+            )
+            return None
+        if not isinstance(placed, Lanelet2Pose):
+            logger.warning("%s: not placed -- its route pose is on no lane", self.label)
+            return None
+        on: Lanelet2Pose = placed
+        return int(on.lanelet_id), float(on.s)
+
     def _place(self, world: "carla.World") -> None:
         self._placed = True
+        found = self._lane_start(world)
+        if found is None:
+            # Nothing stands, so nothing is cleared away at end_time.
+            self._cleared = True
+            return
+        lanelet_id, base = found
+        start_s = base + self._start_s
+        end_s = base + self._end_s
         manager = MapManager.get_instance()
         features = MapFeatures(manager.lanelet_map, manager.routing_graph)
-        start: ConstLanelet = manager.lanelet_map.laneletLayer[self._lanelet_id]
-        width = _lane_width(start, self._start_s)
-        objects = construction_layout(self._start_s, self._end_s, width, self._settings)
+        start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
+        width = _lane_width(start, start_s)
+        objects = construction_layout(start_s, end_s, width, self._settings)
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
         if backend is not None:
             driver: TrafficBackend = backend
             if self._clear_traffic:
-                self._clear_zone(
-                    world, driver, _spans(features, start, self._start_s, self._end_s)
-                )
+                self._clear_zone(world, driver, _spans(features, start, start_s, end_s))
             closed = [item.s for item in objects if item.kind != SIGN]
             if self._close_lane and closed:
                 self._close(
@@ -319,10 +388,10 @@ class ConstructionZoneAction(_BackendAction):
             if item.kind not in available:
                 continue
             try:
-                lanelet_id, along = advance_along_lane(
+                on_id, along = advance_along_lane(
                     manager.lanelet_map,
                     manager.routing_graph,
-                    self._lanelet_id,
+                    lanelet_id,
                     0.0,
                     item.s,
                 )
@@ -331,7 +400,7 @@ class ConstructionZoneAction(_BackendAction):
             name = f"{self._prefix}/{item.zone}/{index}"
             added = SpawnAction(
                 name=name,
-                position=Lanelet2Pose(lanelet_id, along, item.t),
+                position=Lanelet2Pose(on_id, along, item.t),
                 blueprint=self._blueprints[item.kind],
                 label=self.label,
             )
@@ -342,9 +411,9 @@ class ConstructionZoneAction(_BackendAction):
             self.label,
             len(self._props),
             len(objects),
-            self._lanelet_id,
-            self._start_s,
-            self._end_s,
+            lanelet_id,
+            start_s,
+            end_s,
         )
 
     def _clear_zone(
@@ -427,6 +496,25 @@ class _Cleared(BaseCondition):
             message=f"{self._action.label} cleared away",
             elapsed_seconds=elapsed,
         )
+
+
+def _ego_route_s(world: "carla.World") -> float:
+    """The ego's route s now, which a route pose without an anchor counts from.
+
+    Raises:
+        ValueError: With no ego in the world, or no route.
+    """
+    from ..conditions.route_progress import route_s_of_carla_point  # noqa: PLC0415
+    from ..constants import EGO_ROLE_NAME  # noqa: PLC0415
+
+    ego = find_actor_by_role_name(world, EGO_ROLE_NAME)
+    if ego is None:
+        raise ValueError(
+            "a route pose without an anchor counts from the ego, which is not "
+            "in the world"
+        )
+    location = ego.get_location()
+    return route_s_of_carla_point(location.x, location.y)[0]
 
 
 def _spans(
