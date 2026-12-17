@@ -657,9 +657,9 @@ def rename_keys(text: str, mapping: Mapping[str, str]) -> str:
 def _z3() -> Any:
     """The z3 module, imported on first use: a sweep without relations never
     loads the solver."""
-    import z3  # noqa: PLC0415
+    from ..platform_dependency import import_dependency  # noqa: PLC0415
 
-    return z3
+    return import_dependency("z3", "z3-solver", "`sweep.relations`")
 
 
 def _exact(value: float | Fraction) -> str:
