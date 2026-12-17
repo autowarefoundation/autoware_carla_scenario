@@ -1461,11 +1461,11 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
     try:
         mm = MapManager.get_instance()
         points: List[Tuple[float, float, float]] = []
-        for lanelet_id in lanelet_ids:
-            for point in mm.lanelet_map.laneletLayer[lanelet_id].centerline:
-                x, y = map_xy_to_carla(point.x, point.y, mm.mgrs_offset)
+        for group in _abreast_groups(lanelet_ids, mm.routing_graph, mm.lanelet_map):
+            for px, py, pz in _across(group, mm.lanelet_map):
+                x, y = map_xy_to_carla(px, py, mm.mgrs_offset)
                 # The local frame is CARLA's with y flipped (to_local_vector).
-                points.append((x, -y, point.z - mm.z_offset))
+                points.append((x, -y, pz - mm.z_offset))
         line = RouteLine(points)
         if len(line.points) < 2:
             return None
@@ -1482,6 +1482,83 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
             exc_info=True,
         )
         return None
+
+
+#: The share of a lane change's lanelets at either end driven straight on its
+#: own lane: the move across is made over the middle of them.
+_LANE_CHANGE_MARGIN = 0.15
+
+#: Points per lanelet where a route's line moves across onto a lane beside.
+_LANE_CHANGE_SAMPLES = 40
+
+
+def _abreast_groups(
+    lanelet_ids: Sequence[int], routing_graph: Any, lanelet_map: Any
+) -> List[List[int]]:
+    """*lanelet_ids* in runs of lanelets side by side: a lanelet that is not
+    one the one before leads on to is a lane change onto it (the lane route
+    is made with lane changes allowed), and joins that one's run."""
+    layer = lanelet_map.laneletLayer
+    groups: List[List[int]] = []
+    for lanelet_id in lanelet_ids:
+        if groups:
+            following = {
+                int(f.id) for f in routing_graph.following(layer[groups[-1][-1]])
+            }
+            if int(lanelet_id) not in following:
+                groups[-1].append(int(lanelet_id))
+                continue
+        groups.append([int(lanelet_id)])
+    return groups
+
+
+def _at_fraction(
+    points: Sequence[Tuple[float, float, float]], stations: Sequence[float], u: float
+) -> Tuple[float, float, float]:
+    """The point *u* (0 to 1) of the way along the line through *points*."""
+    target = u * stations[-1]
+    for i in range(len(points) - 1):
+        if target <= stations[i + 1] or i == len(points) - 2:
+            along = stations[i + 1] - stations[i]
+            f = (
+                0.0
+                if along <= 0
+                else min(max((target - stations[i]) / along, 0.0), 1.0)
+            )
+            (x0, y0, z0), (x1, y1, z1) = points[i], points[i + 1]
+            return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), z0 + f * (z1 - z0))
+    return points[-1]
+
+
+def _across(group: Sequence[int], lanelet_map: Any) -> List[Tuple[float, float, float]]:
+    """The map-frame line of a run of lanelets: one lanelet's centreline, or,
+    across lanelets side by side, a line from the first's centreline onto the
+    last's, moving over between them along the middle of their length rather
+    than jumping back to where the next one starts (#3520)."""
+    layer = lanelet_map.laneletLayer
+    lines = []
+    for lanelet_id in group:
+        pts = [(p.x, p.y, p.z) for p in layer[lanelet_id].centerline]
+        stations = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            stations.append(stations[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        lines.append((pts, stations))
+    if len(lines) == 1:
+        return list(lines[0][0])
+    out: List[Tuple[float, float, float]] = []
+    steps = _LANE_CHANGE_SAMPLES * (len(lines) - 1)
+    for k in range(steps + 1):
+        u = k / steps
+        w = min(
+            max((u - _LANE_CHANGE_MARGIN) / (1.0 - 2.0 * _LANE_CHANGE_MARGIN), 0.0), 1.0
+        )
+        f = (w * w * (3.0 - 2.0 * w)) * (len(lines) - 1)
+        j = min(int(f), len(lines) - 2)
+        t = f - j
+        a = _at_fraction(*lines[j], u)
+        b = _at_fraction(*lines[j + 1], u)
+        out.append(tuple(a[i] + t * (b[i] - a[i]) for i in range(3)))  # type: ignore[arg-type]
+    return out
 
 
 def _mission_route(lanelet_ids: Sequence[int], line: Optional[RouteLine]) -> EgoRoute:
