@@ -823,13 +823,15 @@ class BatchLayout(BatchPaths):
             FileNotFoundError: *batch_dir* holds no SLURM batch.
             ValueError: The manifest is not JSON, not a JSON object, or of a
                 version this framework cannot read (#1630).
-            OSError: The manifest cannot be read.
+            OSError: The manifest cannot be read, or is no regular file (a FIFO
+                put there since it was looked at is not opened:
+                :func:`~autoware_carla_scenario.regular_file.read_regular_text`).
         """
         if not self.manifest.is_file() or not self.own(self.manifest):
             raise FileNotFoundError(
                 f"{self.batch_dir} holds no SLURM batch (no {self.manifest})"
             )
-        manifest = manifest_of_text(self.manifest.read_text(encoding="utf-8"))
+        manifest = manifest_of_text(read_regular_text(self.manifest))
         if manifest is None:
             raise ValueError(
                 f"{self.manifest} is not a SLURM batch manifest "
@@ -893,12 +895,14 @@ class BatchLayout(BatchPaths):
         """Case *case*'s outcome, or ``None`` when there is none to read:
         missing, cannot be read, not JSON (not UTF-8 among them), JSON nested
         too deep to read (#2963), or JSON that is not an object (#1630), or
-        not the batch's own (:meth:`~.scripts.BatchPaths.own`)."""
+        not the batch's own (:meth:`~.scripts.BatchPaths.own`); or no regular file
+        (:func:`~autoware_carla_scenario.regular_file.read_regular_text`:
+        a FIFO, even one put there since it was looked at, is not opened)."""
         path = self.result(case)
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = loads_json(path.read_text(encoding="utf-8"))
+            data = loads_json(read_regular_text(path))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):
@@ -910,12 +914,14 @@ class BatchLayout(BatchPaths):
         there is none to read: missing, cannot be read, not JSON (not UTF-8
         among them), JSON nested too deep to read, or JSON that is not an
         object (#1630), or not the batch's own
-        (:meth:`~.scripts.BatchPaths.own`)."""
+        (:meth:`~.scripts.BatchPaths.own`); or no regular file
+        (:func:`~autoware_carla_scenario.regular_file.read_regular_text`:
+        a FIFO, even one put there since it was looked at, is not opened)."""
         path = self.task(submission, task)
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = loads_json(path.read_text(encoding="utf-8"))
+            data = loads_json(read_regular_text(path))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):

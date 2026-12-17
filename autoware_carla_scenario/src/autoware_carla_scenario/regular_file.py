@@ -19,11 +19,27 @@ import os
 import stat
 from pathlib import Path
 
-__all__ = ["NOT_A_REGULAR_FILE", "read_regular_text"]
+__all__ = ["NOT_A_REGULAR_FILE", "NotARegularFile", "read_regular_text"]
 
 #: What the ``OSError`` :func:`read_regular_text` raises for a path that is
 #: neither a regular file nor a directory says.
 NOT_A_REGULAR_FILE = "not a regular file"
+
+
+class NotARegularFile(OSError):
+    """The path is neither a regular file nor a directory (a FIFO, a socket,
+    a device, or a link not followed): ``EINVAL``, the path its
+    ``filename``.
+
+    Its text is :data:`NOT_A_REGULAR_FILE` alone, not ``OSError``'s
+    ``[Errno 22] ...: 'path'``: each reader's message names the path
+    already (``{path}: ... cannot be read (not a regular file)``)."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(errno.EINVAL, NOT_A_REGULAR_FILE, os.fspath(path))
+
+    def __str__(self) -> str:
+        return NOT_A_REGULAR_FILE
 
 
 def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
@@ -37,9 +53,10 @@ def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
     Raises:
         FileNotFoundError: Nothing is at *path* (or a link there dangles).
         IsADirectoryError: *path* is a directory, as ``read_text()`` raises.
-        OSError: *path* is anything else that is no regular file -- a FIFO, a
-            socket, a device, or a link when *follow_symlinks* is false
-            (:data:`NOT_A_REGULAR_FILE`) -- or cannot be read.
+        NotARegularFile: *path* is anything else that is no regular file -- a
+            FIFO, a socket, a device, or a link when *follow_symlinks* is
+            false (an ``OSError``).
+        OSError: *path* cannot be read.
         ValueError: The text is not UTF-8 (``UnicodeDecodeError``), or *path*
             holds a NUL.
     """
@@ -47,7 +64,7 @@ def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
     if stat.S_ISDIR(mode):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
     if not stat.S_ISREG(mode):
-        raise OSError(NOT_A_REGULAR_FILE)
+        raise NotARegularFile(path)
     # Opened without waiting for a writer (nor following a link, unless
     # asked), should the file have been replaced since stat(); the check is
     # of the file opened.
@@ -60,7 +77,7 @@ def read_regular_text(path: Path, *, follow_symlinks: bool = True) -> str:
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(NOT_A_REGULAR_FILE)
+            raise NotARegularFile(path)
         # O_NONBLOCK changes nothing for a regular file; cleared anyway.
         os.set_blocking(fd, True)
         with open(fd, encoding="utf-8", closefd=False) as file:

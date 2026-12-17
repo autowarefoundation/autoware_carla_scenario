@@ -7,6 +7,7 @@ so a regression fails the test rather than hanging it."""
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -26,7 +27,16 @@ from autoware_carla_scenario.gate.evaluate import (
 )
 from autoware_carla_scenario.gate.record import read_gate_record
 from autoware_carla_scenario.flyte.prepare import is_flyte_batch
-from autoware_carla_scenario.regular_file import NOT_A_REGULAR_FILE, read_regular_text
+from autoware_carla_scenario.gate.sweep_plan import (
+    SWEEP_PLAN,
+    read_sweep_plan,
+    write_sweep_plan,
+)
+from autoware_carla_scenario.regular_file import (
+    NOT_A_REGULAR_FILE,
+    NotARegularFile,
+    read_regular_text,
+)
 from autoware_carla_scenario.run_results.cases import batch_entries
 from autoware_carla_scenario.slurm.manifest import (
     MANIFEST_VERSION,
@@ -97,24 +107,45 @@ def test_what_read_text_raises_is_raised(tmp_path: Path) -> None:
         read_regular_text(bad)
 
 
+def _stat_says_regular(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *fifos: Path
+) -> None:
+    """Make each of *fifos* a FIFO that ``os.stat()`` (and so
+    ``Path.is_file()``) is told is a regular file: one put there after it
+    was looked at."""
+    regular = tmp_path / "regular.json"
+    regular.write_text("{}", encoding="utf-8")
+    for fifo in fifos:
+        fifo.parent.mkdir(parents=True, exist_ok=True)
+        if fifo.exists():
+            fifo.unlink()
+        os.mkfifo(fifo)
+    swapped = {os.fspath(fifo) for fifo in fifos}
+    real_stat = os.stat
+
+    def stat_(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) in swapped:
+            path = regular
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_)
+
+
 def test_a_fifo_put_there_after_it_was_looked_at_is_not_read(
     tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # stat() is told of a regular file; the FIFO opened is looked at again.
-    regular = tmp_path / "regular.json"
-    regular.write_text("{}", encoding="utf-8")
     fifo = tmp_path / "a.json"
-    os.mkfifo(fifo)
-    real_stat = os.stat
-    monkeypatch.setattr(
-        os,
-        "stat",
-        lambda path, **kwargs: real_stat(
-            regular if Path(path) == fifo else path, **kwargs
-        ),
-    )
-    with pytest.raises(OSError, match=NOT_A_REGULAR_FILE):
+    _stat_says_regular(monkeypatch, tmp_path, fifo)
+    assert fifo.is_file()
+    with pytest.raises(NotARegularFile) as raised:
         promptly(read_regular_text, fifo)
+    # An OSError carrying the path, whose text is the reason alone: each
+    # reader's message names the path already.
+    assert isinstance(raised.value, OSError)
+    assert raised.value.errno == errno.EINVAL
+    assert raised.value.filename == os.fspath(fifo)
+    assert str(raised.value) == NOT_A_REGULAR_FILE
 
 
 # ---------------------------------------------------------------------------
@@ -240,3 +271,29 @@ def test_a_symlinked_submission_record_is_read_when_the_batch_allows_links(
     record = layout.submission_record(2)
     assert record is not None and record.document["index"] == 2
     assert layout.read_submission(2) is not None
+
+
+def test_the_batch_files_checked_with_is_file_are_not_read_when_a_fifo(
+    tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # read_manifest, read_result and read_task look at the file first
+    # (is_file()); a FIFO put there after that is not opened either.
+    layout = _batch(tmp_path)
+    _stat_says_regular(
+        monkeypatch, tmp_path, layout.manifest, layout.result(0), layout.task(0, 0)
+    )
+    with pytest.raises(NotARegularFile):
+        promptly(layout.read_manifest)
+    assert promptly(layout.read_result, 0) is None
+    assert promptly(layout.read_task, 0, 0) is None
+
+
+def test_a_sweep_plan_that_is_a_fifo_is_not_read(
+    tmp_path: Path, promptly: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sweep = tmp_path / "sweep"
+    write_sweep_plan(sweep, [(sweep / "0", ["a=1"])])
+    assert read_sweep_plan(sweep / SWEEP_PLAN)
+    _stat_says_regular(monkeypatch, tmp_path, sweep / SWEEP_PLAN)
+    with pytest.raises(NotARegularFile):
+        promptly(read_sweep_plan, sweep / SWEEP_PLAN)
