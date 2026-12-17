@@ -294,4 +294,13 @@ def find_case_errored(path: Path) -> list[Path]:
     file or not: one that is not cannot be read, and counts (#3591)."""
     if not path.is_dir():
         return []
-    return sorted(p for p in path.rglob(CASE_ERRORED) if marker_mtime(p) is not None)
+    # Walked by hand rather than with rglob: Python 3.10's rglob checks a
+    # literal name with exists(), which follows links and so misses a
+    # dangling one. Like rglob, this does not descend into linked directories.
+    found: list[Path] = []
+    for directory, dirnames, filenames in os.walk(path):
+        if CASE_ERRORED in dirnames or CASE_ERRORED in filenames:
+            marker = Path(directory) / CASE_ERRORED
+            if marker_mtime(marker) is not None:
+                found.append(marker)
+    return sorted(found)
