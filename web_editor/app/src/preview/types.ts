@@ -42,6 +42,11 @@ export interface PreviewOutcome {
   statuses: ConditionStatus[];
   /** The run's `.rrd`, for Rerun's web viewer. */
   recording: Uint8Array | null;
+  /** The run's trajectory log in the worker, to convert it again. */
+  trajectory: string | null;
+  /** Where to put the viewer's time when it shows `recording` (a
+   *  recording converted again keeps the time it was at). */
+  viewTime?: number | null;
   /** The end of the run's log, for when it went wrong. */
   log: string;
 }
@@ -71,6 +76,7 @@ export function outcomeOf(
     conditions,
     statuses,
     recording,
+    trajectory: result.trajectory,
     log,
   };
 }

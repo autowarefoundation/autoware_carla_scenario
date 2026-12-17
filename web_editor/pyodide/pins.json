@@ -5,9 +5,9 @@
   "version": "4.9.3"
  },
  "autoware-carla-scenario-rerun": {
-  "file": "autoware_carla_scenario_rerun-0.4.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
-  "sha256": "7101a1667e4c307269cb2d820d447532a378c16af921e1e1869eba105cac24e1",
-  "version": "0.4.0"
+  "file": "autoware_carla_scenario_rerun-0.5.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "d2c1e4362a7b02790c55b8bd8b58af6bf6b189a910e40712a1395093f030b9fc",
+  "version": "0.5.0"
  },
  "carla-driver-interface": {
   "file": "carla_driver_interface-2.9.0-py3-none-any.whl",

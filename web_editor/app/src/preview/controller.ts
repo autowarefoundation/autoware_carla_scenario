@@ -7,6 +7,8 @@ import type { ScenarioDocument } from "../model/doc";
 import { dumpDocumentYaml } from "../model/yaml";
 import { app, previewStore } from "../state/app";
 import { PreviewClient } from "./client";
+import type { PreviewOutcome } from "./types";
+import { shownTime } from "./viewerTime";
 
 class Controller {
   private client: PreviewClient | null = null;
@@ -53,6 +55,9 @@ class Controller {
         },
       );
       if (gen !== this.generation) return;
+      // The framework writes the recording with the lights' labels hidden.
+      if (previewStore.get().lightLabels) await this.withLabels(outcome, true);
+      if (gen !== this.generation) return;
       this.ranDoc = doc;
       this.ranMap = sourceKey(map.source);
       previewStore.set({ status: "ready", message: null, outcome, stale: false });
@@ -60,6 +65,32 @@ class Controller {
       if (gen !== this.generation) return;
       previewStore.set({ status: "error", message: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  /** Show the traffic lights' labels in the recording's 3D view, or hide
+   *  them: the run's log converted again, the viewer kept at its time. */
+  async setLightLabels(on: boolean): Promise<void> {
+    previewStore.set({ lightLabels: on });
+    const { outcome, status } = previewStore.get();
+    if (!outcome || status === "running") return;
+    const gen = this.generation;
+    try {
+      const next = { ...outcome, viewTime: shownTime() };
+      await this.withLabels(next, on);
+      if (gen === this.generation && previewStore.get().outcome === outcome)
+        previewStore.set({ outcome: next });
+    } catch (e) {
+      previewStore.set({
+        message: `The recording could not be converted again: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }
+
+  /** Replace *outcome*'s recording with its log converted again, the lights'
+   *  labels shown (*on*) or hidden. */
+  private async withLabels(outcome: PreviewOutcome, on: boolean): Promise<void> {
+    if (!outcome.trajectory || !this.client) return;
+    outcome.recording = await this.client.relabel(outcome.trajectory, on);
   }
 
   /** The document changed: the outcome shown is of an older one. */

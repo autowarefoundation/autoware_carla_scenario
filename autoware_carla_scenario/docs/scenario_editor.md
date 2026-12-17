@@ -158,7 +158,13 @@ Worker runs `autoware_carla_scenario` in [Pyodide](https://pyodide.org)
 the verdict (PASS / FAIL and why), every condition's final status (each
 linked to its card), and the run's [Rerun](https://rerun.io) recording in
 Rerun's web viewer: scrub it, follow the actors, read the plans and
-signals. **Download .rrd** saves the recording for the desktop viewer
+signals. The traffic lights' labels (each light's id and state, and its stop
+lines' names) start hidden in the 3D view, where at a junction they cover
+the scene: **Light labels** shows them, or hides them again, keeping the
+viewer at its time (the run's log converted again,
+`autoware_carla_scenario_rerun.convert(..., traffic_light_labels=...)`; in
+the desktop viewer, their eyes in the blueprint panel do the same).
+**Download .rrd** saves the recording for the desktop viewer
 (`rerun file.rrd`). Editing the document marks the shown run *edited since
 this run*; run it again to see the change.
 
