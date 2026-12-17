@@ -7,12 +7,15 @@ must not import them, and the code that needs one fails naming it.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
+import autoware_carla_scenario
 from autoware_carla_scenario import platform_dependency
 from autoware_carla_scenario.platform_dependency import (
     MissingPlatformDependency,
@@ -41,8 +44,8 @@ _BLOCKER = textwrap.dedent(
                 for f in traceback.extract_stack()
                 if "<frozen" not in f.filename and "importlib" not in f.filename
             ]
-            caller = frames[-2].filename.replace("\\\\", "/")
-            if "/autoware_carla_scenario/" in caller and "/test/" not in caller:
+            caller = frames[-2].filename
+            if caller.startswith(PACKAGE_DIR):
                 SEEN.append(f"{name} from {caller}:{frames[-2].lineno}")
                 raise ModuleNotFoundError(f"No module named {name!r}", name=name)
             return None
@@ -52,8 +55,15 @@ _BLOCKER = textwrap.dedent(
 )
 
 
+#: The framework's own source directory, with a trailing separator: a caller
+#: is the framework's when its file is under it. (Matching a path component
+#: instead would also catch the virtual environment of a checkout that happens
+#: to be named `autoware_carla_scenario`.)
+_PACKAGE_DIR = str(Path(autoware_carla_scenario.__file__).resolve().parent) + os.sep
+
+
 def _run(body: str) -> None:
-    code = _BLOCKER + textwrap.dedent(body)
+    code = f"PACKAGE_DIR = {_PACKAGE_DIR!r}\n" + _BLOCKER + textwrap.dedent(body)
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
