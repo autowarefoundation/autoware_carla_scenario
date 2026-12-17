@@ -3471,6 +3471,11 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <td><code>any</code> / <code>yes</code> / <code>no</code></td>
 <td>Whether its last lanelet's stop line is a traffic light's -- one the segment reaches, as for <code>stop_line</code>.</td>
 </tr>
+<tr>
+<td><code>private</code></td>
+<td><code>any</code> / <code>yes</code> / <code>no</code></td>
+<td>Whether its lanelets are tagged <code>location=private</code> -- a car park, a filling station, a private drive: every lanelet of the segment (<code>yes</code>) or none (<code>no</code>). A route leaving a car park for the road is <code>private: yes</code> lane, <code>private: yes</code> junction, <code>private: no</code> lane.</td>
+</tr>
 </tbody>
 </table>
 <p><strong>Junction segment</strong> (<code>kind: junction</code>) -- the ego's way through a junction:
@@ -3520,14 +3525,19 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 <td>Whether a crosswalk crosses the ego's path on the way in / out (see <em>Crosswalks</em> below).</td>
 </tr>
 <tr>
+<td><code>private</code></td>
+<td><code>any</code> / <code>yes</code> / <code>no</code></td>
+<td>Whether the ego's way through the junction is tagged <code>location=private</code>, on every one of its lanelets (<code>yes</code>) or none (<code>no</code>), as for a lane segment.</td>
+</tr>
+<tr>
 <td><code>length</code></td>
 <td><code>{min, max}</code> (m)</td>
 <td>The length of the ego's way through the junction (its junction lanelets' centrelines); open by default.</td>
 </tr>
 <tr>
 <td><code>paths</code></td>
-<td>list of <code>{approach, turn, before, after, path, crosses}</code> (default none)</td>
-<td>Other paths through the junction it must have: a member entering from <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>) whose path turns <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>). It need not conflict with the ego's way. <code>before</code> / <code>after</code> (ranges, m, open by default) bound the road the path runs on before the junction and after it (see <em>Junctions</em> below). What a <code>crossing</code> pose with that approach and turn needs. With <code>path</code> (from 1) the junction has at least that many such paths, and <code>before</code> / <code>after</code> bound the <code>path</code>-th from the left: what a crossing pose naming that <code>path</code> needs. <code>crosses</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's centreline crosses the ego's way: what a crossing pose with <code>origin=cross</code> or a <code>cross:</code> anchor on it needs (see <em>Junctions</em> below).</td>
+<td>list of <code>{approach, turn, before, after, path, crosses, private}</code> (default none)</td>
+<td>Other paths through the junction it must have: a member entering from <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>) whose path turns <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>). It need not conflict with the ego's way. <code>before</code> / <code>after</code> (ranges, m, open by default) bound the road the path runs on before the junction and after it (see <em>Junctions</em> below). What a <code>crossing</code> pose with that approach and turn needs. With <code>path</code> (from 1) the junction has at least that many such paths, and <code>before</code> / <code>after</code> bound the <code>path</code>-th from the left: what a crossing pose naming that <code>path</code> needs. <code>crosses</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's centreline crosses the ego's way: what a crossing pose with <code>origin=cross</code> or a <code>cross:</code> anchor on it needs (see <em>Junctions</em> below). <code>private</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's first junction lanelet is tagged <code>location=private</code>: a car leaving a car park across the ego's way is <code>private: yes</code> there; what a crossing pose with <code>private=yes</code> needs.</td>
 </tr>
 </tbody>
 </table>
@@ -3668,7 +3678,7 @@ their defaults. At least two vertices.</p>
 </tr>
 <tr>
 <td><code>crossing</code></td>
-<td><code>junction</code> (0), <code>approach</code> (<code>left</code>), <code>distance</code> (0), <code>turn</code> (null), <code>offset</code> (0), <code>yaw</code> (null), <code>d_lane</code> (0), <code>path</code> (null), <code>origin</code> (<code>entry</code>)</td>
+<td><code>junction</code> (0), <code>approach</code> (<code>left</code>), <code>distance</code> (0), <code>turn</code> (null), <code>offset</code> (0), <code>yaw</code> (null), <code>d_lane</code> (0), <code>path</code> (null), <code>origin</code> (<code>entry</code>), <code>private</code> (<code>any</code>)</td>
 <td><code>RouteCrossingPose</code></td>
 </tr>
 <tr>
@@ -3714,7 +3724,9 @@ from 0.</p>
   lanes turning the same way, say. <code>distance</code> is metres along that path
   from where it enters the junction (its first junction lanelet's start):
   negative is back on its approach road (the predecessors that lead in),
-  positive through the junction and beyond. <code>origin</code> moves where it counts from,
+  positive through the junction and beyond. <code>private</code> (<code>yes</code> / <code>no</code>) keeps only
+  members whose first junction lanelet is (not) tagged <code>location=private</code>: a car
+  coming out of a car park. <code>origin</code> moves where it counts from,
   along the same path: <code>entry</code> (default) that junction entry; <strong><code>cross</code></strong>
   where the path's centreline crosses the route's reference line (the ego's
   way through the junction -- the conflict point of the two centrelines);
@@ -5251,7 +5263,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 06:52:19 UTC"><span class="timeago" datetime="2026-12-17T06:52:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 06:52:19 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 06:53:00 UTC"><span class="timeago" datetime="2026-12-17T06:53:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 06:53:00 UTC">2026-12-17</span>
   </span>
 
     
