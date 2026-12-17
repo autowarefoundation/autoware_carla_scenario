@@ -16,8 +16,10 @@ in, which is the point of writing the specification down in the first place.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -32,7 +34,7 @@ from carla_driver_interface.driver import (
 )
 from carla_driver_interface.geometry import Pose, Trajectory
 
-from stl_driver.config import STLDriverConfig
+from stl_driver.config import STLDriverConfig, config_from_mapping
 from stl_driver.fallback import emergency_brake_plan, hold_plan
 from stl_driver.frenet import (
     RouteTable,
@@ -142,7 +144,7 @@ class EgoPolicy(BaseDriver):
     def __init__(
         self,
         cruise_speed_mps: float | None = None,
-        config: STLDriverConfig | None = None,
+        config: STLDriverConfig | Mapping[str, Any] | None = None,
         rules: RuleSet | None = None,
         signalling_rules: RuleSet | None = None,
         passing_rules: RuleSet | None = None,
@@ -152,7 +154,12 @@ class EgoPolicy(BaseDriver):
         # `cruise_speed_mps` defaults to None rather than a speed because a
         # loader passes it only when asked to, and its absence has to mean
         # "whatever the config says" rather than "8 m/s".
-        base = config or STLDriverConfig()
+        # A mapping is a settings file's (`config_from_mapping`): the fields it
+        # names changed from the defaults, so a runtime can pass it as is.
+        if isinstance(config, Mapping):
+            base = config_from_mapping(config)
+        else:
+            base = config or STLDriverConfig()
         if cruise_speed_mps is None:
             self.config = base
         else:
@@ -768,6 +775,7 @@ class EgoPolicy(BaseDriver):
             lead_speed_mps=tensor(forecast.lead_speed_mps),
             actor_excused=tensor(excused),
             stop_station_m=scalar(light.stop_station_m),
+            route_end_station_m=scalar(route_end_station_m(table, station0, config)),
             light_gate=scalar(
                 config.limits.gate_magnitude_m if light.active else -config.limits.gate_magnitude_m
             ),
@@ -892,3 +900,18 @@ def warmed_up_policy(**kwargs: Any) -> EgoPolicy:
     policy = EgoPolicy(**kwargs)
     policy.warm_up()
     return policy
+
+
+def route_end_station_m(table: RouteTable, station0_m: float, config: STLDriverConfig) -> float:
+    """Station of the end of the route, where it ends; ``inf`` where it goes on.
+
+    The runtime publishes a fixed length of road ahead wherever the road goes
+    on, so a route published shorter than `Limits.route_ends_within_m` ends
+    there: a stop the vehicle was sent to, or the end of the road
+    (`stop_at_route_end`). A route's end is where the vehicle is to be, so the
+    rig (the rear axle) is stopped at it, not short of it.
+    """
+    within = config.limits.route_ends_within_m
+    if within > 0.0 and table.published_length_m - station0_m < within:
+        return float(table.published_length_m)
+    return math.inf

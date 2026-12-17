@@ -21,8 +21,11 @@ class _FakePolicy:
 
     instances: list[_FakePolicy] = []
 
-    def __init__(self, cruise_speed_mps: float | None = None) -> None:
+    def __init__(
+        self, cruise_speed_mps: float | None = None, config: dict[str, Any] | None = None
+    ) -> None:
         self.cruise_speed_mps = cruise_speed_mps
+        self.config = config
         self.warmed_up = False
         self.name = "fake"
         self.rules: list[object] = []
@@ -153,3 +156,25 @@ def test_serve_passes_valid_values_through(
     assert built.warmed_up
     assert built.cruise_speed_mps == 12.0
     assert built.map_dir == "/shared/maps"
+
+
+def test_serve_builds_the_policy_with_its_settings(
+    tmp_path: Any, fake_policy: type[_FakePolicy], served: list[dict[str, Any]]
+) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"config": {"limits": {"max_accel_mps2": 1.0}}}')
+    assert cli.main(["serve", "--settings", str(settings), "--cruise-speed", "5"]) == 0
+    (built,) = fake_policy.instances
+    assert built.config == {"limits": {"max_accel_mps2": 1.0}}
+    assert built.cruise_speed_mps == 5.0
+    assert built.warmed_up
+
+
+def test_serve_refuses_settings_that_are_not_an_object(
+    tmp_path: Any, fake_policy: type[_FakePolicy], served: list[dict[str, Any]]
+) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text("[1, 2]")
+    with pytest.raises(SystemExit, match="must hold a JSON object"):
+        cli.main(["serve", "--settings", str(settings)])
+    assert fake_policy.instances == []

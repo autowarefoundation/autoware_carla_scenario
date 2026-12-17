@@ -1217,7 +1217,7 @@ def test_a_reused_entity_draws_its_route_line_again_each_run(
 
     drawn: List[Any] = []
 
-    def draw(carla_map: Any, ids: List[int]) -> Any:
+    def draw(carla_map: Any, ids: List[int], **_: Any) -> Any:
         line = SimpleNamespace(ids=list(ids), points=())
         drawn.append(line)
         return line
@@ -2160,7 +2160,7 @@ def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     made: list = []
 
-    def route_line(carla_map: Any, ids: list) -> str:
+    def route_line(carla_map: Any, ids: list, **_: Any) -> str:
         made.append(ids)
         return f"line{ids}"
 
@@ -2197,7 +2197,7 @@ def test_the_mission_route_is_the_route_line_in_carlas_frame_made_anew_per_route
     monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: next(routes))
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     lines = iter([RouteLine([(0.0, 1.0, 0.5), (4.0, 2.0, 0.5)]), None])
-    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids: next(lines))
+    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids, **_: next(lines))
     monkeypatch.setattr(
         module, "route_waypoints_in_rig", lambda *a, **k: np.zeros((0, 3))
     )

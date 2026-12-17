@@ -25,6 +25,7 @@ from typing import Any, Optional, Sequence, cast
 
 import grpc
 import numpy as np
+import yaml
 from numpy.typing import NDArray
 
 from carla_driver_interface.contract import (
@@ -531,24 +532,47 @@ def _open_channel(config: DriverClientConfig) -> tuple[grpc.Channel, str]:
             grpc.insecure_channel(config.address, options=channel_options()),
             config.address,
         )
-    _lend_map_dir(_policy(config.policy), config.map_dir)
+    spec, settings = config.policy, config.policy_settings
+    _lend_map_dir(_policy(spec, settings), config.map_dir)
     if config.transport == "direct":
-        return _in_process_channel(config.policy), f"policy {config.policy!r} (direct)"
+        return _in_process_channel(spec, settings), f"policy {spec!r} (direct)"
     if config.transport == "unix":
-        target = _serve_on_unix_socket(config.policy)
+        target = _serve_on_unix_socket(spec, settings)
     else:
-        target = f"localhost:{_serve_in_process(config.policy)}"
+        target = f"localhost:{_serve_in_process(spec, settings)}"
     return grpc.insecure_channel(target, options=channel_options()), target
 
 
 @functools.lru_cache(maxsize=None)
-def _policy(spec: str) -> BaseDriver:
+def _policy(spec: str, settings: Optional[str] = None) -> BaseDriver:
     """The *spec* policy, loaded once per run whatever transport reaches it.
 
     Every scenario's session goes to the same policy, which the protocol resets
-    between sessions, so a model is loaded once, not per scenario.
+    between sessions, so a model is loaded once, not per scenario. *settings*,
+    a YAML file of the policy's keyword arguments (``driver.policy_settings``),
+    is what it is built with.
     """
-    return load_policy(spec)
+    return load_policy(spec, **policy_settings(settings))
+
+
+def policy_settings(path: Optional[str]) -> dict[str, Any]:
+    """The keyword arguments the YAML file at *path* holds; none for ``None``.
+
+    Raises:
+        ValueError: If the file holds anything but a mapping with string keys.
+    """
+    if path is None:
+        return {}
+    with open(path, encoding="utf-8") as stream:
+        settings = yaml.safe_load(stream)
+    if settings is None:
+        return {}
+    if not isinstance(settings, dict) or not all(isinstance(k, str) for k in settings):
+        raise ValueError(
+            f"driver.policy_settings {path} must hold a mapping of the policy's "
+            f"keyword arguments, got {type(settings).__name__}"
+        )
+    return settings
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).
@@ -580,9 +604,9 @@ def _lend_map_dir(policy: BaseDriver, map_dir: Optional[str]) -> None:
 
 
 @functools.lru_cache(maxsize=None)
-def _serve_in_process(spec: str) -> int:
+def _serve_in_process(spec: str, settings: Optional[str] = None) -> int:
     """Serve the *spec* policy from this process and return its port. Once per run."""
-    server, port = build_server(_policy(spec), port=0, host="localhost")
+    server, port = build_server(_policy(spec, settings), port=0, host="localhost")
     _start_or_stop(server)
     atexit.register(server.stop, None)
     logger.info("Serving policy %r in this process on port %d", spec, port)
@@ -605,14 +629,14 @@ _MAX_SOCKET_PATH = 107
 
 
 @functools.lru_cache(maxsize=None)
-def _serve_on_unix_socket(spec: str) -> str:
+def _serve_on_unix_socket(spec: str, settings: Optional[str] = None) -> str:
     """Serve the *spec* policy from this process on a Unix socket; its address. Once per run.
 
     In a directory of its own (``0700``, under ``$TMPDIR``), so runs sharing a node
     -- SLURM tasks, say -- never share a socket, and nothing else can dial it.
     """
     # Loaded before the directory exists: a policy that fails to load leaves none.
-    policy = _policy(spec)
+    policy = _policy(spec, settings)
     directory = tempfile.mkdtemp(prefix="acs-policy-")
     if len(os.path.join(directory, "policy.sock")) > _MAX_SOCKET_PATH:
         shutil.rmtree(directory, ignore_errors=True)
@@ -633,13 +657,15 @@ def _serve_on_unix_socket(spec: str) -> str:
 
 
 @functools.lru_cache(maxsize=None)
-def _in_process_servicer(spec: str) -> EgodriverServicer:
+def _in_process_servicer(
+    spec: str, settings: Optional[str] = None
+) -> EgodriverServicer:
     """The servicer a server for *spec* would run, for the direct transport. Once per run."""
     logger.info("Serving policy %r in this process, called directly", spec)
-    return EgodriverServicer(_policy(spec))
+    return EgodriverServicer(_policy(spec, settings))
 
 
-def _in_process_channel(spec: str) -> grpc.Channel:
+def _in_process_channel(spec: str, settings: Optional[str] = None) -> grpc.Channel:
     """A fresh channel to *spec*'s one servicer, carrying both services a server would.
 
     One per client: closing it at the end of a scenario leaves the servicer, and the
@@ -647,7 +673,7 @@ def _in_process_channel(spec: str) -> grpc.Channel:
     """
     from carla_driver_interface.inprocess import InProcessChannel  # noqa: PLC0415
 
-    servicer = _in_process_servicer(spec)
+    servicer = _in_process_servicer(spec, settings)
     channel = InProcessChannel(channel_options())
     add_EgodriverServiceServicer_to_server(servicer, channel)
     add_CarlaVehicleServiceServicer_to_server(servicer, channel)

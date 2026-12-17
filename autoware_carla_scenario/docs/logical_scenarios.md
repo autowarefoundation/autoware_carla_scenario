@@ -267,9 +267,14 @@ route:
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
 | `anchor` | anchor or null | `null` (the route's start) | The named point `ds` counts from ([Anchors](#anchors)). |
-| `ds` | float | `0.0` | Metres along the route from the anchor. |
+| `ds` | float | `0.0` | Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default `ego_spawn_s` of 0, a stop left at the defaults (`anchor: null`, `ds: 0`) is at the spawn and is refused. |
 | `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
 | `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
+
+The validator checks each stop's anchor as it does a route vertex's: the
+segment or junction index it names must exist in the pattern, and a `cross:`
+anchor on a path the search does not ask to cross (`crosses: "yes"`) is
+warned about.
 
 * The ego is first routed to the first stop, as it is to its goal: the
   route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or
@@ -278,14 +283,23 @@ route:
   it is re-routed to the next stop, or its goal -- a Routing card on the ego
   named `ego_stop_<i>_depart`, which an `action_state` condition can wait on
   (a road user overtaking the bus as it pulls out, say).
-* The stops must lie in order along the route ahead of the goal; a run whose
-  stops do not is refused, naming their route s. With no goal
+* The stops must lie in order along the route, ahead of the ego's spawn
+  (`ego_spawn_s`, or the spawn an expansion wrote) and before its goal; a
+  stop at the spawn or behind it, like one out of order, is refused, naming
+  each stop's anchor and `ds` with its route s, and the spawn's and the
+  goal's route s (#3544). With the default `ego_spawn_s` of 0, the ego
+  spawns at the route's start, so a stop left at `anchor: null`, `ds: 0` is
+  at the spawn and refused: give it a `ds` that puts it ahead. With no goal
   (`ego_goal: false` and none of its own) there is nothing to route on to:
   the ego is not stopped, with a warning.
 * The ego stops because it is routed there, so its driver must stop at its
   goal: an Autoware ego does (pulling over towards the kerb when the stop is
   off the centreline, as its goal planner does); a driver policy that drives
   through its goal does not stop there.
+* A driver shown the road ahead rather than a goal (`carla_driver`) is
+  shown it ending at the stop while it is routed there, and the road on past
+  it once it is sent on: the STL driver stops at a route's end
+  (`stop_at_route_end`, `stl_driver/docs/RULES.md`).
 * Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
   like every other route pose, and the scenario runs on any map. Ask for a
   lane segment long enough to hold it, with the kerb on the side `offset`

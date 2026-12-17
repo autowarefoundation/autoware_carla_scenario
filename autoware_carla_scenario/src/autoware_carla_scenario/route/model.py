@@ -631,7 +631,7 @@ class RouteSearchSpec:
             shuffles them with it (deterministically) before ``max_matches``
             cuts the list, for a sample spread over the map.
         ego_stops: Where along the route the ego stops on its way to its
-            goal, in order (:class:`EgoStopSpec`).
+            goal, in order, ahead of its spawn (:class:`EgoStopSpec`).
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]

@@ -1653,7 +1653,7 @@ class RouteSearch(_Node):
         seed: Shuffle the matches with this seed before ``max_matches`` cuts
             the list; ``None`` keeps them sorted by lanelet ids.
         ego_stops: Where along the route the ego stops on its way to its
-            goal, in order.
+            goal, in order, ahead of its spawn.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
