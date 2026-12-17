@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -67,11 +68,13 @@ def _run(
     tick_error: BaseException | None = None,
     coverage_end_error: BaseException | None = None,
     coverage_write_error: BaseException | None = None,
+    metrics_error: BaseException | None = None,
     settings_before: Any = None,
     runner_out: list[ScenarioRunner] | None = None,
 ) -> ScenarioRunner:
     """Run a scenario of three ticks through run_scenario, on stand-ins
-    (the runner also appended to *runner_out*, for a run that raises)."""
+    (the runner also appended to *runner_out*, for a run that raises);
+    *metrics_error* is raised judging the metrics of its pass."""
     with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
         runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
     if runner_out is not None:
@@ -130,6 +133,12 @@ def _run(
             "autoware_carla_scenario.scenario_runner.TrajectoryRecorder",
             new=MagicMock(return_value=trajectory),
         ),
+        patch(
+            "autoware_carla_scenario.scenario_runner._judge_metrics",
+            new=MagicMock(side_effect=metrics_error),
+        )
+        if metrics_error is not None
+        else nullcontext(),
     ):
         clock.return_value.simulated = 0.1
         if coverage_end_error is not None:
@@ -299,13 +308,13 @@ def test_a_log_the_recorder_gave_up_on_goes_to_rerun_when_the_run_raises(
     trajectory = _failing_trajectory(tmp_path)
     rerun = MagicMock()
     write_result = MagicMock()
-    with pytest.raises(ValueError, match="coverage broke"):
+    with pytest.raises(ValueError, match="metrics broke"):
         _run(
             tmp_path,
             trajectory,
             write_result=write_result,
             rerun=rerun,
-            coverage_end_error=ValueError("coverage broke"),
+            metrics_error=ValueError("metrics broke"),
         )
     rerun.submit.assert_called_once_with(trajectory.path, ANY)
     write_result.assert_not_called()
@@ -329,12 +338,12 @@ def test_the_runner_names_the_recording_of_a_run_that_raised(
     trajectory.active = True
     trajectory.path = tmp_path / "S.trajectory.jsonl"
     runners: list[ScenarioRunner] = []
-    with pytest.raises(ValueError, match="coverage broke"):
+    with pytest.raises(ValueError, match="metrics broke"):
         _run(
             tmp_path,
             trajectory,
             rerun=_converter(),
-            coverage_end_error=ValueError("coverage broke"),
+            metrics_error=ValueError("metrics broke"),
             runner_out=runners,
         )
     assert runners[0].last_rerun_recording == str(tmp_path / "S.rrd")
@@ -430,15 +439,18 @@ def test_a_run_whose_metrics_raise_ends_its_log_without_the_loop_verdict(
     write_result.assert_not_called()
 
 
-def test_a_run_whose_coverage_end_raises_ends_its_log_without_a_verdict(
-    tmp_path: Path,
+def test_a_run_whose_coverage_end_raises_keeps_its_verdict(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """The coverage's end is best effort, as its file (#2747): it does not
+    judge the run, whose verdict the log ends with and the result writes.
+    A collector whose end failed writes no file (#3585)."""
     trajectory = MagicMock()
     trajectory.active = True
     trajectory.path = tmp_path / "S.trajectory.jsonl"
     rerun = MagicMock()
     write_result = MagicMock()
-    with pytest.raises(ValueError, match="coverage broke"):
+    with caplog.at_level(logging.WARNING, logger="autoware_carla_scenario"):
         _run(
             tmp_path,
             trajectory,
@@ -446,10 +458,223 @@ def test_a_run_whose_coverage_end_raises_ends_its_log_without_a_verdict(
             rerun=rerun,
             coverage_end_error=ValueError("coverage broke"),
         )
-    trajectory.record_result.assert_not_called()
-    trajectory.close.assert_called_once()
+    trajectory.record_result.assert_called_once()
+    assert trajectory.record_result.call_args.args[0].passed
+    write_result.assert_called_once()
+    assert write_result.call_args.args[4].passed
     rerun.submit.assert_called_once_with(trajectory.path, ANY)
+    assert "Sampling the coverage at the run's end failed" in caplog.text
+    assert "coverage broke" in caplog.text
+
+
+# -- A failure the loop reached stands when judging the metrics raises (#3585)
+
+
+class _FiresOn:
+    """A live fail condition (an ego collision) that fires on the first tick
+    it is checked on, in the attempts *attempts* names (counted from 1)."""
+
+    def __init__(self, attempts: set[int]) -> None:
+        self.label = "ego collided"
+        self.attempts = attempts
+        self.attempt = 0
+
+    def check(self, world: Any, elapsed: float) -> Any:
+        from autoware_carla_scenario.conditions import ScenarioResult
+
+        del world
+        if self.attempt not in self.attempts:
+            return None
+        return ScenarioResult(
+            passed=True, message="ego collided", elapsed_seconds=elapsed
+        )
+
+    def prepare(self, world: Any) -> None:
+        del world
+
+    def get_details(self) -> dict[str, Any]:
+        return {}
+
+    def reset(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _queued_runs(
+    tmp_path: Path,
+    *,
+    fires_on: set[int],
+    judge_error: BaseException | None = None,
+    judge_error_attempts: set[int] | None = None,
+    coverage_end_error: BaseException | None = None,
+    cooldown_max_retries: int = 1,
+) -> tuple[Any, list[Any], MagicMock, Any, MagicMock]:
+    """Run one scenario through a real ScenarioRunner in a ScenarioQueue
+    (``continue_on_error``), on stand-ins: a live fail condition that fires
+    in the attempts *fires_on* names (counted from 1), a MetricCondition
+    judged after the loop, and *judge_error* raised judging the metrics in
+    the attempts *judge_error_attempts* names (every attempt by default).
+    The queue, its results, the result writer, the MetricCondition and the
+    coverage collector."""
+    from autoware_carla_scenario.conditions import MetricCondition
+    from autoware_carla_scenario.failure import FailureCategory
+    from autoware_carla_scenario.metrics import COLLISION_AT_FAULT
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
+        runner = ScenarioRunner(MagicMock(), output_dir=tmp_path)
+    world = MagicMock()
+    frame = {"n": 0}
+    world.tick.side_effect = lambda: frame.__setitem__("n", frame["n"] + 1)
+    world.get_snapshot.side_effect = lambda: SimpleNamespace(frame=frame["n"])
+    runner._world = world
+    runner._pace_tick = lambda: None  # type: ignore[method-assign]
+    runner._traffic_backend = MagicMock()
+    runner.reset_world = MagicMock()  # type: ignore[method-assign]
+    runner.rerun = None
+    live = _FiresOn(fires_on)
+    metric = MetricCondition(COLLISION_AT_FAULT, label="collision at fault")
+    scenario = _mock_scenario()
+    scenario.STABILIZE_TICKS = 1
+    scenario._pass_conditions = []
+    scenario._fail_conditions = [live, metric]
+    scenario._pre_tick_actions = []
+    scenario._post_tick_actions = []
+    scenario._pre_tick_callbacks = []
+    scenario._post_tick_callbacks = []
+    scenario.fail_category.return_value = FailureCategory.COLLISION
+    ticks = {"n": 0}
+
+    def setup() -> None:
+        live.attempt += 1
+        ticks["n"] = 0
+
+    def is_done() -> bool:
+        ticks["n"] += 1
+        return ticks["n"] > 3
+
+    scenario.setup.side_effect = setup
+    scenario.is_done.side_effect = is_done
+    scenario.create_ego.side_effect = lambda *_, **__: _Ego()
+    write_result = MagicMock()
+
+    def judged(_s: Any, _r: Any, _w: Any, result: Any, *_: Any, **__: Any) -> Any:
+        if judge_error is not None and (
+            judge_error_attempts is None or live.attempt in judge_error_attempts
+        ):
+            raise judge_error
+        return result
+
+    judge = MagicMock(side_effect=judged)
+    queue = ScenarioQueue(
+        server=MagicMock(),
+        output_dir=tmp_path,
+        cooldown_max_retries=cooldown_max_retries,
+    )
+    queue._runner = runner  # type: ignore[assignment]
+    queue.add(scenario)
+    with (
+        patch("autoware_carla_scenario.scenario_runner.prepare_measures"),
+        patch("autoware_carla_scenario.scenario_runner.CoverageCollector") as cov,
+        patch(
+            "autoware_carla_scenario.scenario_runner._write_result", new=write_result
+        ),
+        patch("autoware_carla_scenario.scenario_runner._record_run"),
+        patch("autoware_carla_scenario.scenario_runner._judge_metrics", new=judge),
+        patch(
+            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            new=MagicMock(return_value=_npc_monitor()),
+        ),
+        patch("autoware_carla_scenario.scenario_runner._ScenarioClock") as clock,
+        patch(
+            "autoware_carla_scenario.scenario_runner.TrajectoryRecorder",
+            new=MagicMock(return_value=MagicMock(active=False)),
+        ),
+    ):
+        clock.return_value.simulated = 0.05
+        if coverage_end_error is not None:
+            cov.return_value.end.side_effect = coverage_end_error
+        results = queue.run_all(continue_on_error=True)
+    return queue, results, write_result, metric, cov.return_value
+
+
+def test_a_failure_stands_when_judging_its_metrics_raises(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The issue's case: the ego collided on the first attempt and judging
+    the metrics raised.  The failure is written, not retried -- a retry that
+    passed would report the collision as a pass -- nor turned into an error
+    the gate refuses the set for; the metric condition is not judged, and
+    says why (#3585)."""
+    from autoware_carla_scenario.metric_batch import MetricEvaluationError
+
+    with caplog.at_level(logging.ERROR, logger="autoware_carla_scenario"):
+        queue, results, write_result, metric, _cov = _queued_runs(
+            tmp_path,
+            fires_on={1},
+            judge_error=MetricEvaluationError("the CommonRoad worker died"),
+            # A retry would neither collide nor raise, and pass.
+            judge_error_attempts={1},
+        )
+    assert len(results) == 1
+    result = results[0]
+    assert not result.passed
+    assert result.message == "ego collided"
+    assert result.failure is not None and result.failure.condition
+    assert queue.errored_indices() == []
+    # Written once, the failure: no second attempt ran.
+    write_result.assert_called_once()
+    assert write_result.call_args.args[4] is result
+    queue._runner.reset_world.assert_not_called()
+    statuses = {s.label: s for s in result.condition_statuses}
+    status = statuses[f"fail[1]({metric.label})"]
+    assert not status.satisfied
+    assert status.message == (
+        "not judged: MetricEvaluationError: the CommonRoad worker died"
+    )
+    assert status.details["judged"] is False
+    # Logged with its traceback.
+    record = next(r for r in caplog.records if "Judging the metric" in r.message)
+    assert record.exc_info is not None
+    assert "the CommonRoad worker died" in caplog.text
+
+
+def test_a_pass_whose_metrics_raise_still_errors(tmp_path: Path) -> None:
+    """A pass the metrics could not judge cannot be trusted: the attempt
+    raises, is retried, and errors once its retries are spent."""
+    from autoware_carla_scenario.metric_batch import MetricEvaluationError
+
+    queue, results, write_result, _metric, _cov = _queued_runs(
+        tmp_path,
+        fires_on=set(),
+        judge_error=MetricEvaluationError("the CommonRoad worker died"),
+    )
+    assert queue.errored_indices() == [0]
+    assert not results[0].passed
+    assert "MetricEvaluationError" in results[0].message
     write_result.assert_not_called()
+
+
+def test_an_interrupt_while_judging_a_failure_propagates(tmp_path: Path) -> None:
+    """Ctrl-C is not an error of the metrics: it stops the batch."""
+    with pytest.raises(KeyboardInterrupt):
+        _queued_runs(tmp_path, fires_on={1}, judge_error=KeyboardInterrupt())
+
+
+def test_a_failure_stands_when_the_coverage_end_raises(
+    tmp_path: Path,
+) -> None:
+    queue, results, write_result, _metric, cov = _queued_runs(
+        tmp_path, fires_on={1}, coverage_end_error=RuntimeError("server gone")
+    )
+    assert not results[0].passed
+    assert results[0].message == "ego collided"
+    assert queue.errored_indices() == []
+    write_result.assert_called_once()
+    # No coverage file without its end.
+    cov.write.assert_not_called()
 
 
 def test_the_log_ends_with_the_verdict_the_metrics_returned(tmp_path: Path) -> None:
@@ -1160,3 +1385,65 @@ def test_a_failure_is_at_the_tick_it_fired_on(tmp_path: Path) -> None:
     assert result.elapsed_seconds == pytest.approx(0.05)
     assert result.failure is not None
     assert result.failure.at == pytest.approx(0.05)
+
+
+def test_metrics_not_judged_keeps_an_earlier_reason() -> None:
+    """A metric condition already not judged for a reason of its own (the
+    heavy metrics off) keeps it; one that was judged, or not yet, is not
+    judged for the error.  The live condition's status, and the failure,
+    are left as they were (#3585)."""
+    from autoware_carla_scenario.conditions import (
+        ConditionStatus,
+        MetricCondition,
+        ScenarioResult,
+    )
+    from autoware_carla_scenario.metrics import COLLISION_AT_FAULT
+    from autoware_carla_scenario.scenario_runner import (
+        _metrics_not_judged,
+        _status_label,
+    )
+
+    live = _FiresOn({1})
+    heavy = MetricCondition(COLLISION_AT_FAULT, label="heavy")
+    heavy.mark_not_judged("heavy metrics off")
+    judged = MetricCondition(COLLISION_AT_FAULT, label="judged")
+    judged.judge([0.0, 0.05], [1.0, 1.0], 0.05)
+    assert judged.get_details().get("judged") is not False
+    scenario = _mock_scenario()
+    scenario._fail_conditions = [live, heavy, judged]
+    labels = [
+        _status_label("fail", i, c) for i, c in enumerate(scenario._fail_conditions)
+    ]
+    before = [
+        ConditionStatus(
+            label=label,
+            satisfied=i == 0,
+            message="ego collided" if i == 0 else "judged after the run",
+            condition_type="X",
+            role="fail",
+            details={},
+        )
+        for i, label in enumerate(labels)
+    ]
+    result = ScenarioResult(
+        passed=False,
+        message="ego collided",
+        elapsed_seconds=0.05,
+        condition_statuses=list(before),
+    )
+
+    after = _metrics_not_judged(
+        scenario, MagicMock(), result, RuntimeError("worker died")
+    )
+
+    assert after is result and not after.passed
+    assert [s.label for s in after.condition_statuses] == labels
+    statuses = after.condition_statuses
+    assert statuses[0] is before[0]
+    assert statuses[1].message == "not judged: heavy metrics off"
+    assert statuses[1].details["reason"] == "heavy metrics off"
+    assert statuses[2].message == "not judged: RuntimeError: worker died"
+    assert statuses[2].details["judged"] is False
+    assert statuses[2].details["reason"] == "RuntimeError: worker died"
+    assert "ng_seconds" not in statuses[2].details
+    assert not statuses[2].satisfied

@@ -30,7 +30,10 @@ openodd's `openodd-coverage`.
    **hit** in the bucket it falls in.
 3. Each run writes its hits to `{ScenarioName}_coverage.json` next to
    `{ScenarioName}_result.json`. A batch that runs one scenario class more
-   than once writes `{ScenarioName}-1_coverage.json` and so on.
+   than once writes `{ScenarioName}-1_coverage.json` and so on. The file is
+   best effort: a run whose items cannot be sampled on its end (`end`), or
+   whose file cannot be written (a full disk), writes none, with a warning,
+   and its result all the same.
 4. `scenario-coverage` merges any number of those files. It grades each item
    and lists its **holes**: the buckets no run has hit.
 
