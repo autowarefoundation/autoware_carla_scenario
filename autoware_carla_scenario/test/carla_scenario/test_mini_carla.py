@@ -197,13 +197,106 @@ def test_the_manager_refuses_an_unknown_backend() -> None:
         CarlaServerManager(backend="unreal")
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [(None, None), ("  ", None), ("/maps", "/maps")],
-)
+@pytest.mark.parametrize(("value", "expected"), [(None, None), ("  ", None)])
 def test_the_maps_dir_setting(value: object, expected: str | None) -> None:
     cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": value}})
     assert run._mini_carla_maps_dir(cfg) == expected
+
+
+def test_the_maps_dir_setting_names_a_directory(tmp_path: Path) -> None:
+    cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": f" {tmp_path} "}})
+    assert run._mini_carla_maps_dir(cfg) == str(tmp_path)
+    # Its type alone: the directory is read where mini-carla runs, which for
+    # a remote launcher is not where the batch is checked (#3556).
+    cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": "/no/such/maps"}})
+    assert run._mini_carla_maps_dir(cfg) == "/no/such/maps"
+
+
+def _maps_dir_cfg(maps_dir: object, **server: object) -> Any:
+    return OmegaConf.create(
+        {
+            "server": {
+                "backend": BACKEND_MINI_CARLA,
+                "mini_carla_maps_dir": maps_dir,
+                **server,
+            }
+        }
+    )
+
+
+def test_a_missing_maps_dir_setting_is_refused(tmp_path: Path) -> None:
+    # It was accepted, and mini-carla started without its maps (#3556).
+    missing = tmp_path / "no" / "maps"
+    with pytest.raises(
+        ValueError, match="server.mini_carla_maps_dir must be a directory"
+    ) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg(str(missing)))
+    assert f"{missing.resolve()} does not exist" in str(raised.value)
+    # A file is no directory either.
+    xodr = tmp_path / "Map.xodr"
+    xodr.write_text("<OpenDRIVE/>")
+    with pytest.raises(ValueError, match="server.mini_carla_maps_dir") as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg(str(xodr)))
+    assert f"{xodr.resolve()} is not a directory" in str(raised.value)
+    # An existing one, and none, pass.
+    run._check_mini_carla_maps_dir(_maps_dir_cfg(str(tmp_path)))
+    run._check_mini_carla_maps_dir(_maps_dir_cfg(None))
+
+
+def test_a_maps_dir_no_local_mini_carla_reads_is_not_checked() -> None:
+    # CARLA reads no maps directory, and a mini-carla at another host is used
+    # as it is: neither is refused for a directory missing here.
+    run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", backend="carla"))
+    run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", host="192.0.2.1"))
+    CarlaServerManager(backend=BACKEND_CARLA, mini_carla_maps_dir="/no/such/maps")
+    CarlaServerManager(
+        host="192.0.2.1",
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir="/no/such/maps",
+    )
+    with pytest.raises(ValueError, match="mini_carla_maps_dir"):
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", host="[::1]"))
+
+
+def test_an_unreadable_maps_dir_is_refused_naming_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(_path: Path) -> bool:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(Path, "is_dir", refused)
+    with pytest.raises(
+        ValueError, match=r"server\.mini_carla_maps_dir must be a directory: "
+    ) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("/maps"))
+    assert "/maps cannot be read (Permission denied)" in str(raised.value)
+
+
+def test_a_home_relative_maps_dir_setting_is_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "maps").mkdir()
+    cfg = _maps_dir_cfg("~/maps")
+    assert run._mini_carla_maps_dir(cfg) == "~/maps"
+    run._check_mini_carla_maps_dir(cfg)
+    with pytest.raises(ValueError) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("~/missing"))
+    assert str((tmp_path / "missing").resolve()) in str(raised.value)
+
+
+def test_the_manager_refuses_a_missing_maps_dir(tmp_path: Path) -> None:
+    # For API users: the maps directory was globbed and found empty (#3556).
+    missing = tmp_path / "missing"
+    with pytest.raises(
+        ValueError, match="mini_carla_maps_dir must be a directory"
+    ) as raised:
+        CarlaServerManager(backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(missing))
+    assert f"{missing.resolve()} does not exist" in str(raised.value)
+    xodr = tmp_path / "Map.xodr"
+    xodr.write_text("<OpenDRIVE/>")
+    with pytest.raises(ValueError, match="is not a directory"):
+        CarlaServerManager(backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(xodr))
 
 
 def test_server_group_selects_mini_carla() -> None:
