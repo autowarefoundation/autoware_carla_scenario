@@ -22,9 +22,12 @@ pub struct Rule {
     pub name: String,
     pub formula: Formula,
     /// Its pull in the objective the optimizer ascends.
+    #[serde(with = "crate::jsonf::num")]
     pub weight: f64,
     /// How much slack is enough: the objective saturates each rule's
-    /// contribution around it. Infinite leaves the rule unsaturated.
+    /// contribution around it. Infinite leaves the rule unsaturated (JSON:
+    /// `"inf"`).
+    #[serde(with = "crate::jsonf::num")]
     pub margin: f64,
     /// Whether a violation may summon the emergency plan, and how the
     /// objective treats a violation (see [`RuleSet::objective`]).

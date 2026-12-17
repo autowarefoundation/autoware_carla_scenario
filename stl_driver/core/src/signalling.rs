@@ -20,16 +20,21 @@ use crate::Error;
 pub struct Signalling {
     /// How far along the route, from the ego, a turn is looked for, m: the
     /// 30 m the law asks for, plus about half a junction turn's arc.
+    #[serde(with = "crate::jsonf::num")]
     pub lookahead_m: f64,
     /// Spacing of the route-ahead signal, m.
+    #[serde(with = "crate::jsonf::num")]
     pub sample_m: f64,
     /// A swing ahead of at least this much is a turn to signal, degrees.
+    #[serde(with = "crate::jsonf::num")]
     pub on_deg: f64,
     /// A lit indicator stays lit while at least this much swing is left
     /// ahead, degrees; below it the turn is done.
+    #[serde(with = "crate::jsonf::num")]
     pub off_deg: f64,
     /// Magnitude of the indicator columns, degrees: large enough that a gate
     /// decides an implication outright rather than trading against a swing.
+    #[serde(with = "crate::jsonf::num")]
     pub gate_deg: f64,
 }
 

@@ -28,26 +28,36 @@ use crate::Error;
 pub struct Passing {
     /// How long a stopped vehicle has to have blocked us before we go round,
     /// s: long enough that one pulling away is not overtaken.
+    #[serde(with = "crate::jsonf::num")]
     pub wait_s: f64,
     /// Spacing of the history signal, s.
+    #[serde(with = "crate::jsonf::num")]
     pub sample_s: f64,
     /// Below this speed a vehicle counts as stopped, m/s.
+    #[serde(with = "crate::jsonf::num")]
     pub stopped_speed_mps: f64,
     /// How far ahead of the ego's front a stopped vehicle blocks us, m.
+    #[serde(with = "crate::jsonf::num")]
     pub reach_m: f64,
     /// How far off the route's centreline a stopped vehicle's centre must sit
     /// to count as parked rather than queued, m.
+    #[serde(with = "crate::jsonf::num")]
     pub aside_m: f64,
     /// Largest angle between a stopped vehicle and the route at which it
     /// still lies along the lane and can be parked, deg.
+    #[serde(with = "crate::jsonf::num")]
     pub aligned_deg: f64,
     /// Room kept between the ego's side and the vehicle it passes, m.
+    #[serde(with = "crate::jsonf::num")]
     pub side_margin_m: f64,
     /// Largest shift asked for, m: about a lane.
+    #[serde(with = "crate::jsonf::num")]
     pub max_shift_m: f64,
     /// Distance over which the shift is taken on and given back, m.
+    #[serde(with = "crate::jsonf::num")]
     pub taper_m: f64,
     /// Magnitude of the gate columns.
+    #[serde(with = "crate::jsonf::num")]
     pub gate: f64,
 }
 

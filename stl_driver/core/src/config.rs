@@ -24,6 +24,7 @@ use crate::Error;
 #[serde(default, deny_unknown_fields)]
 pub struct Horizon {
     pub n_steps: usize,
+    #[serde(with = "crate::jsonf::num")]
     pub step_s: f64,
 }
 
@@ -94,8 +95,10 @@ pub struct Limits {
     /// Allowed overshoot of the target speed -- the lower of the cruise speed
     /// and the posted limit (`StlDriverConfig::target_speed_mps`) -- before
     /// `speed_limit` is violated.
+    #[serde(with = "crate::jsonf::num")]
     pub speed_tolerance_mps: f64,
     /// Fallback cap when the runtime reports no speed limit (0 means unknown).
+    #[serde(with = "crate::jsonf::num")]
     pub default_speed_limit_mps: f64,
     /// How much room under the limit still counts as more room.
     ///
@@ -108,6 +111,7 @@ pub struct Limits {
     /// unsaturated -> 6.75 / 2.67. 0.5 is too narrow the other way (plans
     /// crossed the limit on 2.5% of steps); 0.75 keeps the approach under
     /// gradient while refusing to pay for a dawdle.
+    #[serde(with = "crate::jsonf::num")]
     pub speed_headroom_scale_mps: f64,
     /// Stop this far short of the reported traffic-light distance.
     ///
@@ -115,16 +119,19 @@ pub struct Limits {
     /// keeps the front bumper (`ego_front_m`, 3.75 m) short of the line. It
     /// gives way only to the room a moving vehicle can no longer stop short
     /// of -- see `perception::read_traffic_light`.
+    #[serde(with = "crate::jsonf::num")]
     pub stop_line_margin_m: f64,
     /// A published route shorter than this ends where it ends, and the
     /// vehicle stops there (`stop_at_route_end`). The runtime publishes a
     /// fixed length of road ahead (80 m) wherever the road goes on, so a
     /// shorter one is a route that stops. 0 turns stopping at a route's end
     /// off.
+    #[serde(with = "crate::jsonf::num")]
     pub route_ends_within_m: f64,
 
     // -- safety -----------------------------------------------------------
     /// Clearance kept from every predicted actor footprint.
+    #[serde(with = "crate::jsonf::num")]
     pub collision_margin_m: f64,
     /// The longitudinal safe distance follows Responsibility-Sensitive Safety
     /// (Shalev-Shwartz, Shammah & Shashua 2017):
@@ -134,31 +141,43 @@ pub struct Limits {
     /// The last term credits the lead for the distance its own braking takes,
     /// which a fixed time headway leaves out. Response delay before our
     /// braking takes effect.
+    #[serde(with = "crate::jsonf::num")]
     pub rss_response_s: f64,
     /// What we might still be doing during that delay.
+    #[serde(with = "crate::jsonf::num")]
     pub rss_response_accel_mps2: f64,
     /// The braking we guarantee to apply afterwards.
+    #[serde(with = "crate::jsonf::num")]
     pub rss_brake_mps2: f64,
     /// The hardest the vehicle ahead might brake. Larger is more conservative.
+    #[serde(with = "crate::jsonf::num")]
     pub rss_lead_brake_mps2: f64,
     /// Never ride closer than this, whatever the arithmetic says.
+    #[serde(with = "crate::jsonf::num")]
     pub standstill_gap_m: f64,
     /// Half-width of the corridor `lane_keeping` allows.
+    #[serde(with = "crate::jsonf::num")]
     pub lane_half_width_m: f64,
     /// How far inside the road's edge the vehicle's side keeps when the
     /// runtime asks for a lateral offset and the map says where the edge is
     /// (`road`). The Euro NCAP road-edge limit is 0.1 m *past* it.
+    #[serde(with = "crate::jsonf::num")]
     pub road_edge_margin_m: f64,
 
     // -- comfort ----------------------------------------------------------
     /// What `comfort` asserts. These bounds belong to the *specification*;
     /// what a *plan* may command is a little tighter -- see
     /// `plan_bound_inset` and [`Limits::plan_accel_envelope`].
+    #[serde(with = "crate::jsonf::num")]
     pub max_accel_mps2: f64,
+    #[serde(with = "crate::jsonf::num")]
     pub max_decel_mps2: f64,
+    #[serde(with = "crate::jsonf::num")]
     pub max_jerk_mps3: f64,
+    #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
     /// Only the fallback plan may exceed `max_decel_mps2`.
+    #[serde(with = "crate::jsonf::num")]
     pub emergency_decel_mps2: f64,
     /// How far inside the comfort bounds a plan keeps itself.
     ///
@@ -168,40 +187,51 @@ pub struct Limits {
     /// the measured acceleration and the first knot over one 0.1 s tick, so
     /// two callers insetting differently put ten times their disagreement
     /// into the jerk.
+    #[serde(with = "crate::jsonf::num")]
     pub plan_bound_inset: f64,
 
     // -- liveness ---------------------------------------------------------
     /// `makes_progress` asks for this fraction of what free-flow travel over
     /// the horizon would cover: a floor on effort, not a demand to speed.
+    #[serde(with = "crate::jsonf::num")]
     pub progress_fraction: f64,
     /// Where the runtime sets the ego a velocity limit, `makes_progress` asks
     /// instead for this fraction of what holding that speed covers, reached
     /// at `pace_accel_mps2`.
+    #[serde(with = "crate::jsonf::num")]
     pub pace_fraction: f64,
     /// The acceleration that pace is reached at: inside `max_accel_mps2`, so
     /// that a pull-away to the speed set can keep `comfort`.
+    #[serde(with = "crate::jsonf::num")]
     pub pace_accel_mps2: f64,
     /// Surplus distance beyond the progress target that stops earning reward.
     /// Finite on purpose -- an unbounded liveness reward would eventually
     /// outbid a hard safety rule.
+    #[serde(with = "crate::jsonf::num")]
     pub progress_margin_m: f64,
     /// Below this the vehicle counts as stopped rather than crawling.
+    #[serde(with = "crate::jsonf::num")]
     pub creep_speed_mps: f64,
     /// Clearance below which something counts as obstructing us, for the
     /// purpose of excusing a lack of progress. Gating on the lead vehicle
     /// alone missed most of what stops a car: crossing traffic, a vehicle
     /// alongside at a junction.
+    #[serde(with = "crate::jsonf::num")]
     pub liveness_clearance_m: f64,
     /// How little room to stop must be left before a red light excuses being
     /// stopped rather than merely slowing: how close to the line the vehicle
     /// must come before it may settle.
+    #[serde(with = "crate::jsonf::num")]
     pub liveness_stop_gap_m: f64,
 
     // -- geometry ---------------------------------------------------------
     /// Ego body dimensions, used to build its collision footprint.
+    #[serde(with = "crate::jsonf::num")]
     pub ego_length_m: f64,
+    #[serde(with = "crate::jsonf::num")]
     pub ego_width_m: f64,
     /// Distance from the rig origin (the rear axle) to the centre of the body.
+    #[serde(with = "crate::jsonf::num")]
     pub ego_rear_axle_to_centre_m: f64,
     /// How much wider than the true body a footprint may be.
     ///
@@ -209,9 +239,11 @@ pub struct Limits {
     /// to a vehicle one 3.5 m lane away. Capping the inflation instead, and
     /// using however many discs that takes, keeps the approximation honest
     /// where it matters (`perception::footprint_discs`).
+    #[serde(with = "crate::jsonf::num")]
     pub footprint_max_inflation_m: f64,
     /// Lateral half-extent within which an actor's *centre* counts as being
     /// in our lane, and so as something to follow.
+    #[serde(with = "crate::jsonf::num")]
     pub lead_capture_half_width_m: f64,
 
     // -- prediction -------------------------------------------------------
@@ -219,13 +251,16 @@ pub struct Limits {
     pub frenet_prediction: bool,
     /// Time constant on an actor's lateral rate relative to our route. 0
     /// integrates it unchanged over the whole horizon.
+    #[serde(with = "crate::jsonf::num")]
     pub prediction_lateral_decay_s: f64,
     /// How far off the route Frenet coordinates still describe a vehicle
     /// usefully; beyond it the straight line is the more honest model.
+    #[serde(with = "crate::jsonf::num")]
     pub frenet_prediction_half_width_m: f64,
     /// How near a predicted disc must come before the rollout is told about
     /// it: a floor, raised by `StlDriverConfig::actor_reach_m` to cover the
     /// ego's own reach at the config's top speed.
+    #[serde(with = "crate::jsonf::num")]
     pub actor_reach_m: f64,
 
     // -- numerics ---------------------------------------------------------
@@ -234,12 +269,14 @@ pub struct Limits {
     /// minimum), and the rest padded with discs nothing can reach.
     pub max_actor_discs: usize,
     /// Distance-like columns saturate here rather than running to infinity.
+    #[serde(with = "crate::jsonf::num")]
     pub saturation_m: f64,
     /// Magnitude of the +-gate columns that drive the implications.
     ///
     /// `Implies(a, b)` is `max(-rho_a, rho_b)`, so this one number sets both
     /// the value of a vacuously-true rule (`+gate`) and the floor on an
     /// active violation (`-gate`). 20 m comfortably brackets both.
+    #[serde(with = "crate::jsonf::num")]
     pub gate_magnitude_m: f64,
 }
 
@@ -413,11 +450,14 @@ pub struct OptimizerConfig {
     /// lexicographic (satisfying first, then the objective), so a braking
     /// seed winning on robustness can no longer trap the vehicle at a halt.
     pub n_refine_seeds: usize,
+    #[serde(with = "crate::jsonf::num")]
     pub learning_rate: f64,
     /// Inverse temperature schedule for the smoothed objective: start soft so
     /// every timestep contributes gradient, finish sharp so the last steps
     /// optimize something close to the true min.
+    #[serde(with = "crate::jsonf::num")]
     pub temperature_start: f64,
+    #[serde(with = "crate::jsonf::num")]
     pub temperature_end: f64,
     /// Wall-clock bound on the whole search, or `None` to always take every
     /// refinement step.
@@ -427,17 +467,20 @@ pub struct OptimizerConfig {
     /// does not. Enforced by predicting whether the next step fits, and only
     /// with a clock given to the optimizer (`optimizer::Clock`): the core
     /// itself never reads one.
+    #[serde(with = "crate::jsonf::opt")]
     pub time_budget_s: Option<f64>,
     /// Fixed for reproducibility -- the runtime's rollouts are seeded, and a
     /// policy that re-randomised would make them irreproducible.
     pub seed: u64,
     /// How far into the horizon a hard-rule violation must fall to count as
     /// imminent enough for the emergency plan.
+    #[serde(with = "crate::jsonf::num")]
     pub fallback_window_s: f64,
     /// How much better a different plan must be, in merit (the exact
     /// weighted objective), before it is preferred over continuing last
     /// step's. Without it the parameter vector jumped clear across its own
     /// box on 48% of steps, and the commanded speed jittered.
+    #[serde(with = "crate::jsonf::num")]
     pub continuity_margin: f64,
     /// Candidates echoed back as `sampled_trajectories_in_rig`.
     pub n_reported_candidates: usize,
@@ -478,6 +521,7 @@ impl Default for OptimizerConfig {
 pub struct StlDriverConfig {
     /// Speed the policy aims for when nothing else binds. Capped by the
     /// posted limit when the runtime reports one.
+    #[serde(with = "crate::jsonf::num")]
     pub cruise_speed_mps: f64,
     pub horizon: Horizon,
     pub limits: Limits,
@@ -488,9 +532,11 @@ pub struct StlDriverConfig {
     pub passing: Passing,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
+    #[serde(with = "crate::jsonf::num")]
     pub route_table_ds_m: f64,
     /// Extra table length beyond what the fastest plan could reach, so the
     /// lookup never clamps at the end of a route.
+    #[serde(with = "crate::jsonf::num")]
     pub route_table_margin_m: f64,
 }
 
@@ -748,6 +794,12 @@ fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> 
         return Ok(value.clone());
     }
     if let Value::Number(n) = current {
+        // JSON has no NaN or infinity: a Python float that is not finite
+        // arrives as `"nan"`, `"inf"` or `"-inf"` (`jsonf`), and is refused
+        // by the checks below as Python refuses the float itself.
+        if n.is_f64() && matches!(value.as_str(), Some("nan" | "inf" | "-inf")) {
+            return Ok(value.clone());
+        }
         let Some(number) = value.as_f64() else {
             return Err(Error::new(format!(
                 "{place} must be a number, got {}",
@@ -850,6 +902,42 @@ mod tests {
             Some(&config),
         );
         assert!(again.is_err());
+    }
+
+    #[test]
+    fn a_float_that_is_not_finite_arrives_as_text_and_is_refused() {
+        let cases = [
+            (
+                json!({"cruise_speed_mps": "nan"}),
+                "cruise_speed_mps must be positive, got nan",
+            ),
+            (
+                json!({"cruise_speed_mps": "-inf"}),
+                "cruise_speed_mps must be positive, got -inf",
+            ),
+            (
+                json!({"limits": {"gate_magnitude_m": "inf"}}),
+                "gate_magnitude_m must be finite, got inf",
+            ),
+            (
+                json!({"horizon": {"n_steps": "inf"}}),
+                "n_steps must be a number",
+            ),
+            (
+                json!({"cruise_speed_mps": "fast"}),
+                "must be a number, got 'fast'",
+            ),
+        ];
+        for (mapping, message) in cases {
+            let error = config_from_value(&mapping, None).unwrap_err().to_string();
+            assert!(error.contains(message), "{error} lacks {message}");
+        }
+        // And a config holding one round-trips through JSON as such.
+        let mut config = StlDriverConfig::default();
+        config.limits.route_ends_within_m = f64::INFINITY;
+        let text = serde_json::to_string(&config).unwrap();
+        let back: StlDriverConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.limits.route_ends_within_m, f64::INFINITY);
     }
 
     #[test]
