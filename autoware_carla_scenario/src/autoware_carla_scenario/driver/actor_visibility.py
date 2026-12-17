@@ -52,7 +52,8 @@ _AT_MOUNT_M: float = 1e-9
 class ActorSensorConfig:
     """One sensor on the ego whose view decides which road users a policy is told of.
 
-    It renders nothing: it only limits ``renderer_data.actors``.  The mount uses
+    It renders nothing: it only limits ``renderer_data.actors``, and the
+    live T4Scene's boxes (``driver.t4_scene``) alike.  The mount uses
     CARLA's convention relative to the ego vehicle's origin, as a camera's and
     a LiDAR's do (x forward, y right; yaw in degrees, positive turning right).
     """

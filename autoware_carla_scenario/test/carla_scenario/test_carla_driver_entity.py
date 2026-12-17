@@ -1894,13 +1894,15 @@ class _FakeLiveScene:
         self.started = 0
         self.ticks: list = []
         self.asked: list = []
+        self.unseen: list = []
         self.map_resource = None
 
     def start(self, world) -> None:
         self.started += 1
 
-    def record(self, world, elapsed, extras) -> None:
+    def record(self, world, elapsed, extras, *, unseen=()) -> None:
         self.ticks.append((elapsed, extras))
+        self.unseen.append(unseen)
 
     def scene(self, stem, **kwargs):
         from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2
@@ -1928,6 +1930,9 @@ class _FakeRenderer:
 
     def reset(self) -> None:
         pass
+
+    def unseen_actor_ids(self, pose) -> frozenset:
+        return frozenset({7})
 
 
 def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
@@ -1964,6 +1969,8 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     # Every tick, with what the policy is told of the ego.
     assert len(live.ticks) == 3
     assert live.ticks[-1][1].tire_steering_angle == 0.02
+    # Without the road users the actor sensors miss then (#3534).
+    assert live.unseen == [frozenset({7})] * 3
     # Every drive (ticks 1 and 3 at 0.1 s), with the route and goal.
     assert len(client.renderer_payloads) == 2
     for payload, ticks in zip(client.renderer_payloads, (1, 3)):

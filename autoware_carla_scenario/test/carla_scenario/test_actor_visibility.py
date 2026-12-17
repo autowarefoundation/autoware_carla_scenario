@@ -8,6 +8,7 @@ only when one of them sees it.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
@@ -19,8 +20,11 @@ from autoware_carla_scenario.driver.actor_visibility import (
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
 from autoware_carla_scenario.driver.geometry import Pose
+from autoware_carla_scenario.driver.renderer import RendererDataBuilder
+from autoware_carla_scenario.t4_scene.convert import log_to_scene
 
 from .test_driver_renderer import _build, _ego, _vehicle, _walker, _world
+from .test_t4_live import _ActorSnapshot, _numeric, _with_a_car
 
 
 def _car(x: float, y: float = 0.0, yaw: float = 0.0) -> ActorFootprint:
@@ -233,3 +237,70 @@ def test_the_horizon_still_applies_with_sensors() -> None:
         _world(actors=actors), _ego(), actor_sensors=(sensor,), actor_horizon_m=150.0
     )
     assert [a.track_id for a in message.actors] == ["2"]
+
+
+# ---------------------------------------------------------------------------
+# The live T4Scene (#3534)
+# ---------------------------------------------------------------------------
+
+
+def _unseen(actors: list, **overrides: Any) -> frozenset[int]:
+    config = DriverClientConfig(**overrides)
+    builder = RendererDataBuilder(_world(actors=actors), _ego(), config)
+    return builder.unseen_actor_ids(Pose.identity())
+
+
+def test_the_unseen_road_users_are_the_ones_the_payload_leaves_out() -> None:
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=180.0)
+    actors = [
+        _vehicle(2, x=10.0),
+        _walker(3, x=25.0),  # behind the car
+        _vehicle(4, x=-20.0),  # behind the ego
+        _vehicle(5, x=400.0),  # beyond the horizon: no candidate at all
+    ]
+    overrides: dict[str, Any] = {"actor_sensors": (sensor,), "actor_occlusion": True}
+    message = _build(_world(actors=actors), _ego(), **overrides)
+    assert [a.track_id for a in message.actors] == ["2"]
+    assert _unseen(actors, **overrides) == {3, 4}
+
+
+def test_without_sensors_no_road_user_is_unseen() -> None:
+    assert _unseen([_vehicle(2, x=10.0), _vehicle(3, x=-20.0)]) == frozenset()
+
+
+def _scene_boxes(unseen_from: int, unseen: frozenset[int]):
+    """A run with a second car (id 2) that the sensors stop seeing on tick
+    *unseen_from*: the live scene's boxes, and the offline converter's."""
+    world, live, grid = _with_a_car(history_rows=3)
+    for tick in range(11):  # rows on the 0.1 s grid: 106, 108, 110
+        world.frame = 100 + tick
+        world.snapshot = [
+            _ActorSnapshot(1, 0.5 * tick, 10.0),
+            _ActorSnapshot(2, 20.0 + 0.25 * tick, 5.0),
+        ]
+        live.record(world, 0.05 * tick, unseen=unseen if tick >= unseen_from else ())
+    scene = live.scene("run")
+    assert scene is not None
+    frames = live.frames()
+    return scene, log_to_scene(grid, frames, len(frames) - 1, "run", None)
+
+
+def test_a_scene_leaves_a_road_user_the_sensors_miss_out_of_its_rows() -> None:
+    scene, _ = _scene_boxes(unseen_from=7, unseen=frozenset({2}))
+    # Rows 106 (before the sensors lost it), 108 and 110: only the first has it.
+    assert list(_numeric(scene.frame_indices)) == [106, 108, 110]
+    assert list(_numeric(scene.annotations.box_offsets)) == [0, 1, 1, 1]
+    assert list(_numeric(scene.annotations.available)) == [True, True, True]
+    # The ego is never left out, even were its id among the unseen.
+    scene, _ = _scene_boxes(unseen_from=0, unseen=frozenset({1}))
+    assert list(_numeric(scene.annotations.box_offsets)) == [0, 1, 2, 3]
+    assert len(_numeric(scene.ego.poses_3d)) == 3
+
+
+def test_the_recorded_log_keeps_the_road_users_the_sensors_miss() -> None:
+    """The trajectory log -- what the T4 dataset and the offline T4Scene are
+    made of -- is ground truth: the sensors filter only what the policy is
+    told."""
+    _, converted = _scene_boxes(unseen_from=0, unseen=frozenset({2}))
+    boxes = converted.annotations.values.boxes
+    assert [v.value for v in boxes.track_ids.values] == ["2", "2", "2"]

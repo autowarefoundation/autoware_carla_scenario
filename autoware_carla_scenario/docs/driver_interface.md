@@ -693,7 +693,9 @@ Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle
 origin (`position_x` forward, `position_y` right, `yaw` in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of `horizontal_fov_deg`
 (more than 0, at most 360, the default: all round) out to `range_m` (positive, or
-`.inf`). It renders nothing: it only decides what the policy is told. An actor within
+`.inf`). It renders nothing: it only decides what the policy is told -- in
+`renderer_data.actors` and, with `driver.t4_scene`, in the live T4Scene's boxes (below).
+An actor within
 `actor_horizon_m` is reported when at least one sensor sees part of it: one of nine
 points of its bounding box seen from above -- the centre, the four corners, the middles
 of the four sides -- within that sensor's range and field of view.
@@ -709,6 +711,14 @@ CARLA's actor list nor mini-carla gives their geometry. An actor hides another b
 true box, whatever a [perception fault](#perception-faults) has the policy told of it;
 a fault then applies to what is seen as before. `actor_sensors: []`, the default,
 keeps the circle.
+
+The live T4Scene (`driver.t4_scene`) leaves out the same road users, tick by
+tick: a row has no box for one the sensors did not see on that row's tick, as a
+perception stack's history would, while the rows before still show it. Only
+the sensors are shared: the T4Scene keeps its own reach (100 m), not
+`actor_horizon_m`, and the ego is never left out. What is recorded is not
+filtered: the trajectory log, the T4 dataset, a T4Scene converted after the run,
+the metrics and the conditions keep every road user, as CARLA has them.
 
 ### LiDAR
 

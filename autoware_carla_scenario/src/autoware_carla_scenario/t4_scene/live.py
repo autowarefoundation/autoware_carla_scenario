@@ -40,7 +40,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence, cast
+from typing import IO, Any, Collection, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -213,10 +213,22 @@ class LiveT4Scene:
         self._recorder.start(world)
 
     def record(
-        self, world: Any, elapsed: float, extras: Optional[EgoExtras] = None
+        self,
+        world: Any,
+        elapsed: float,
+        extras: Optional[EgoExtras] = None,
+        *,
+        unseen: Collection[int] = (),
     ) -> None:
         """Take the tick the world was just stepped to, and what the policy is
         told of the ego then; keep only the rows a scene can still read.
+
+        *unseen* are the ids of the road users ``driver.actor_sensors`` have
+        the policy not see on this tick
+        (:meth:`~autoware_carla_scenario.driver.renderer.RendererDataBuilder.unseen_actor_ids`):
+        the tick's row leaves them out, as ``renderer_data.actors`` does, and
+        keeps doing so in later scenes -- the row holds what was reported on
+        it.  The ego is never left out: it is not among the road users.
 
         Once the recorder has stopped -- an error it logged closed it -- the
         tick is not taken: the log's last row is an older tick's, whose
@@ -238,6 +250,9 @@ class LiveT4Scene:
         faults = perception_faults()
         if faults and log.last_frame in log.rows:
             log.faults[log.last_frame] = faults
+        # And the road users the sensors did not see on it.
+        if unseen and log.last_frame in log.rows:
+            log.unseen[log.last_frame] = frozenset(int(i) for i in unseen)
         # Any tick may be a scene's row: the rows are counted back from the
         # tick a scene is asked for on.
         if extras is not None:

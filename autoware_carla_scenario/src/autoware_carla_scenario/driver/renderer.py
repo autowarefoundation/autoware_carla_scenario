@@ -30,6 +30,7 @@ import math
 from typing import (
     TYPE_CHECKING,
     Dict,
+    FrozenSet,
     List,
     NamedTuple,
     Optional,
@@ -411,6 +412,74 @@ class RendererDataBuilder:
         resolved in the local frame.
         """
         states: List[carla_driver_pb2.CarlaActorState] = []
+        candidates = self._candidates(ego_pose, timestamp_us / _US_PER_S)
+        for actor, pose, size, walker_velocity in self._seen(candidates):
+            # What a PerceptionFaultInjectionAction has the policy told of it.
+            fault = perception_fault(int(actor.id))
+            if fault is not None and not fault.visible:
+                continue
+
+            velocity = (
+                walker_velocity if walker_velocity is not None else actor.get_velocity()
+            )
+            type_id = str(actor.type_id)
+            if fault is not None:
+                size = fault.size(*size)
+                if fault.category is not PerceivedCategory.ACTUAL:
+                    type_id = renderer_type_id(fault.category)
+            states.append(
+                carla_driver_pb2.CarlaActorState(
+                    track_id=str(actor.id),
+                    type_id=type_id,
+                    pose_local_to_aabb=pose.to_proto(),
+                    aabb=common_pb2.AABB(
+                        size_x=size[0],
+                        size_y=size[1],
+                        size_z=size[2],
+                    ),
+                    dynamic_state=common_pb2.DynamicState(
+                        # Resolved in the local frame, not the actor's own: a
+                        # policy rotates these into its rig frame and would
+                        # double-count an actor-frame velocity.
+                        linear_velocity=_vec3(
+                            to_local_vector(velocity.x, velocity.y, velocity.z)
+                        ),
+                    ),
+                )
+            )
+        return states
+
+    def unseen_actor_ids(self, ego_pose: Pose) -> FrozenSet[int]:
+        """The ids of the road users ``renderer_data.actors`` would leave out
+        now for ``driver.actor_sensors`` (and ``driver.actor_occlusion``):
+        within the horizon, but seen by no sensor.  Empty without sensors.
+
+        The live T4Scene leaves the same ones out of the tick's row (#3534),
+        so a policy is told of a road user in neither or both.  Walkers'
+        velocities are not measured: :meth:`build` measures them, between
+        its own calls.  If reading the world fails, every road user counts
+        as seen, and the warning is logged.
+        """
+        if not self._config.actor_sensors:
+            return frozenset()
+        try:
+            candidates = self._candidates(ego_pose, None)
+            seen = {int(candidate.actor.id) for candidate in self._seen(candidates)}
+        except (RuntimeError, AttributeError, TypeError, ValueError):
+            logger.warning(
+                "Failed to work out what the actor sensors see", exc_info=True
+            )
+            return frozenset()
+        return frozenset(
+            int(candidate.actor.id)
+            for candidate in candidates
+            if int(candidate.actor.id) not in seen
+        )
+
+    def _candidates(self, ego_pose: Pose, elapsed: Optional[float]) -> List[_Candidate]:
+        """Every other road user and prop within the horizon, before the
+        sensors (:meth:`_seen`); walkers' velocities measured at *elapsed*
+        seconds, or not at all with ``None``."""
         candidates: List[_Candidate] = []
         horizon = self._config.actor_horizon_m
         ego_position = ego_pose.position
@@ -421,14 +490,13 @@ class RendererDataBuilder:
             for pattern in _ACTOR_PATTERNS
             for actor in world_actors.filter(pattern)
         ]
-        elapsed = timestamp_us / _US_PER_S
         walker_ids: set[int] = set()
         for actor in actors:
             if actor.id == self._ego.id:
                 continue
             transform = actor.get_transform()
             walker_velocity = None
-            if is_walker(actor):
+            if elapsed is not None and is_walker(actor):
                 # Measured before any skip -- hidden, beyond the horizon -- so
                 # that where it stood is always the last build's: a walker
                 # brought in from under the map is then a teleport, no walk.
@@ -468,45 +536,12 @@ class RendererDataBuilder:
             extent = box.extent
             size = (2.0 * float(extent.x), 2.0 * float(extent.y), 2.0 * float(extent.z))
             candidates.append(_Candidate(actor, pose, size, walker_velocity))
-        # Walkers gone from the world: nothing more to measure.
-        for gone in self._walker_ids - walker_ids:
-            self._walkers.forget(gone)
-        self._walker_ids = walker_ids
-        for actor, pose, size, walker_velocity in self._seen(candidates):
-            # What a PerceptionFaultInjectionAction has the policy told of it.
-            fault = perception_fault(int(actor.id))
-            if fault is not None and not fault.visible:
-                continue
-
-            velocity = (
-                walker_velocity if walker_velocity is not None else actor.get_velocity()
-            )
-            type_id = str(actor.type_id)
-            if fault is not None:
-                size = fault.size(*size)
-                if fault.category is not PerceivedCategory.ACTUAL:
-                    type_id = renderer_type_id(fault.category)
-            states.append(
-                carla_driver_pb2.CarlaActorState(
-                    track_id=str(actor.id),
-                    type_id=type_id,
-                    pose_local_to_aabb=pose.to_proto(),
-                    aabb=common_pb2.AABB(
-                        size_x=size[0],
-                        size_y=size[1],
-                        size_z=size[2],
-                    ),
-                    dynamic_state=common_pb2.DynamicState(
-                        # Resolved in the local frame, not the actor's own: a
-                        # policy rotates these into its rig frame and would
-                        # double-count an actor-frame velocity.
-                        linear_velocity=_vec3(
-                            to_local_vector(velocity.x, velocity.y, velocity.z)
-                        ),
-                    ),
-                )
-            )
-        return states
+        if elapsed is not None:
+            # Walkers gone from the world: nothing more to measure.
+            for gone in self._walker_ids - walker_ids:
+                self._walkers.forget(gone)
+            self._walker_ids = walker_ids
+        return candidates
 
     def _seen(self, candidates: List[_Candidate]) -> List[_Candidate]:
         """The *candidates* one of ``driver.actor_sensors`` sees; every one
