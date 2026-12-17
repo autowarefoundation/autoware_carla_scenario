@@ -9,8 +9,9 @@ one limit without constructing a whole policy.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import TypeVar
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from typing import Any, TypeVar
 
 from stl_driver.passing import Passing
 from stl_driver.signalling import Signalling
@@ -20,6 +21,7 @@ __all__ = [
     "Limits",
     "OptimizerConfig",
     "STLDriverConfig",
+    "config_from_mapping",
 ]
 
 
@@ -454,6 +456,18 @@ class Limits:
             )
         if not 0.0 < self.plan_bound_inset <= 1.0:
             raise ValueError("plan_bound_inset must be a fraction of the comfort bounds")
+        # Set from a settings file too (`config_from_mapping`), where a sign
+        # slip would otherwise turn a bound into one no plan can meet.
+        for name in (
+            "max_accel_mps2",
+            "max_decel_mps2",
+            "max_jerk_mps3",
+            "max_lat_accel_mps2",
+            "emergency_decel_mps2",
+        ):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be positive, got {value}")
 
 
 @dataclass(frozen=True)
@@ -767,3 +781,52 @@ class STLDriverConfig:
             raise ValueError(f"cruise_speed_mps must be positive, got {self.cruise_speed_mps}")
         if not math.isfinite(self.route_table_ds_m) or self.route_table_ds_m <= 0.0:
             raise ValueError(f"route_table_ds_m must be positive, got {self.route_table_ds_m}")
+
+
+def config_from_mapping(
+    mapping: Mapping[str, Any], base: STLDriverConfig | None = None
+) -> STLDriverConfig:
+    """*base* (the defaults if ``None``) with the settings *mapping* names changed.
+
+    *mapping* is nested the way the dataclasses are -- ``{"cruise_speed_mps":
+    11.1, "limits": {"max_accel_mps2": 1.0}}`` -- so a settings file (JSON or
+    YAML) written by hand or by a tool sets a few fields and keeps the rest.
+    Each changed dataclass is validated as it is built.
+
+    Raises:
+        ValueError: A key that is no setting, a mapping where a value goes (or
+            the reverse), a value of the wrong type, or one its dataclass refuses.
+    """
+    return _replaced(base or STLDriverConfig(), mapping, "config")
+
+
+def _replaced(settings: Any, mapping: Any, where: str) -> Any:
+    """*settings*, a dataclass, with the fields *mapping* names changed."""
+    if not isinstance(mapping, Mapping):
+        raise ValueError(f"{where} must be a mapping, got {type(mapping).__name__}")
+    known = {f.name for f in fields(settings) if f.init}
+    changes: dict[str, Any] = {}
+    for key, value in mapping.items():
+        if key not in known:
+            raise ValueError(f"{where}.{key} is no setting; one of {sorted(known)}")
+        changes[key] = _setting(getattr(settings, key), value, f"{where}.{key}")
+    return replace(settings, **changes)
+
+
+def _setting(current: Any, value: Any, where: str) -> Any:
+    """*value* for a field now holding *current*, of the same kind."""
+    if is_dataclass(current):
+        return _replaced(current, value, where)
+    if isinstance(current, bool) or isinstance(value, bool):
+        if not (isinstance(current, bool) and isinstance(value, bool)):
+            raise ValueError(f"{where} must be {type(current).__name__}, got {value!r}")
+        return value
+    if isinstance(current, int | float):
+        if not isinstance(value, int | float):
+            raise ValueError(f"{where} must be a number, got {value!r}")
+        if isinstance(current, int):
+            if float(value) != int(value):
+                raise ValueError(f"{where} must be a whole number, got {value!r}")
+            return int(value)
+        return float(value)
+    return value

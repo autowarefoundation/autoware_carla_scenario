@@ -455,6 +455,14 @@ class DriverClientConfig:
     an alpasim driver, ...).
     """
 
+    policy_settings: Optional[str] = None
+    """A YAML file of the keyword arguments :attr:`policy` is built with: a
+    mapping, passed to ``carla_driver_interface.policies.load_policy`` as is.
+    What it may hold is the policy's own (stl_driver's ``config`` is its
+    ``STLDriverConfig``, by field). ``None`` builds it with none. Needs
+    :attr:`policy`: a policy serving in a process of its own was built there.
+    """
+
     transport: str = "tcp"
     """How the run reaches the policy, one of :data:`DRIVER_TRANSPORTS`.
 
@@ -670,6 +678,12 @@ class DriverClientConfig:
                 "and driver.policy is unset; set driver.policy, or use "
                 "driver.transport=tcp (or unix) to dial a policy at driver.address"
             )
+        if self.policy_settings is not None and self.policy is None:
+            raise ValueError(
+                "driver.policy_settings builds the policy this run serves, and "
+                "driver.policy is unset; set driver.policy, or give the settings "
+                "to the policy serving at driver.address where it is started"
+            )
         if (
             self.transport == "unix"
             and self.policy is None
@@ -786,7 +800,11 @@ class DriverClientConfig:
         # empty string or false is no name: policy '' failed at session
         # start, map_dir '' wrote the map set into the working directory and
         # map_dir false reached the export (#2241).
-        for key, optional in (("policy", self.policy), ("map_dir", self.map_dir)):
+        for key, optional in (
+            ("policy", self.policy),
+            ("policy_settings", self.policy_settings),
+            ("map_dir", self.map_dir),
+        ):
             if optional is not None and (
                 not isinstance(optional, str) or not optional.strip()
             ):
