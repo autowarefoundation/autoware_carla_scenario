@@ -64,6 +64,20 @@ def check_backend(backend: str) -> None:
         )
 
 
+def maps_dir_problem(maps_dir: str) -> Optional[str]:
+    """Why *maps_dir* (a ``mini_carla_maps_dir``) is not a directory of
+    maps -- ``"must be a directory: <resolved path> does not exist"`` or
+    ``"... is not a directory"`` -- or ``None`` when it is one (#3556).
+
+    ``~`` is expanded, as the served maps directory expands it.
+    """
+    path = Path(maps_dir).expanduser()
+    if path.is_dir():
+        return None
+    reason = "is not a directory" if path.exists() else "does not exist"
+    return f"must be a directory: {path.resolve()} {reason}"
+
+
 def mini_carla_executable() -> Optional[Path]:
     """The mini-carla executable: ``MINI_CARLA_BIN``, else the one installed
     beside this interpreter (the ``mini-carla`` wheel, a dependency of the
@@ -534,9 +548,14 @@ class CarlaServerManager:
                 reused.
 
         Raises:
-            ValueError: If *backend* is none of :data:`BACKENDS`.
+            ValueError: If *backend* is none of :data:`BACKENDS`, or
+                *mini_carla_maps_dir* names no existing directory (#3556).
         """
         check_backend(backend)
+        if mini_carla_maps_dir is not None:
+            problem = maps_dir_problem(mini_carla_maps_dir)
+            if problem is not None:
+                raise ValueError(f"mini_carla_maps_dir {problem}")
         self.backend = backend
         self.mini_carla_maps_dir = mini_carla_maps_dir
         # mini-carla renders nothing and reads no Engine.ini.

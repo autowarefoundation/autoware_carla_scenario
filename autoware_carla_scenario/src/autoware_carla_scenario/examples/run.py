@@ -176,6 +176,7 @@ from autoware_carla_scenario.server import (
     BACKENDS,
     RAY_TRACING_CVAR,
     fog_density_scale_args,
+    maps_dir_problem,
     quality_level_args,
 )
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
@@ -1833,7 +1834,10 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
     or blank).
 
     Raises:
-        ValueError: naming the key, when it is not a string.
+        ValueError: naming the key, when it is not a string, or names no
+            existing directory (with the resolved path, #3556): mini-carla
+            would otherwise start without its maps, and a ``map.name`` from
+            it fail later with an unexplained "not found".
     """
     value = (cfg.get("server") or {}).get("mini_carla_maps_dir")
     if value is None:
@@ -1842,7 +1846,13 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
         raise ValueError(
             f"server.mini_carla_maps_dir must be a directory (got {shown(value)})"
         )
-    return value.strip() or None
+    value = value.strip()
+    if not value:
+        return None
+    problem = maps_dir_problem(value)
+    if problem is not None:
+        raise ValueError(f"server.mini_carla_maps_dir {problem}")
+    return value
 
 
 def server_ray_tracing(cfg: DictConfig) -> bool | None:

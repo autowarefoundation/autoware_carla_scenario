@@ -121,7 +121,9 @@ it unchanged:
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 
-`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. See
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. One that
+is not an existing directory is refused before mini-carla starts, with a
+`ValueError` naming the key and the resolved path. See
 mini-carla's own
 [Maps](https://github.com/hakuturu583/typesafe_carla/blob/main/simulator/README.md#maps)
 for the details.
