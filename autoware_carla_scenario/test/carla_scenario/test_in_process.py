@@ -26,6 +26,7 @@ from autoware_carla_scenario.in_process import (
 from autoware_carla_scenario.scenario_queue import ScenarioQueue
 from autoware_carla_scenario.server import (
     BACKEND_IN_PROCESS,
+    BACKEND_MINI_CARLA,
     BACKENDS,
     CarlaServerManager,
 )
@@ -229,33 +230,104 @@ def test_a_map_named_after_start_is_served_at_once(
     ]
 
 
-def test_start_serves_the_maps_directory_too(
-    simulator: FakeSimulator, tmp_path: Path
-) -> None:
-    # As a mini-carla the run starts is given them (#3598).
+def _maps_dir(tmp_path: Path) -> Path:
+    """A maps directory with two maps and entries that are none."""
     maps_dir = tmp_path / "maps"
     maps_dir.mkdir()
     (maps_dir / "Extra.xodr").write_text("<OpenDRIVE/>")
-    (maps_dir / "Nishi.xodr").write_text("<OpenDRIVE/>")  # served over it
+    (maps_dir / "Nishi.xodr").write_text("<OpenDRIVE/>")
+    (maps_dir / "Dangling.xodr").symlink_to(tmp_path / "missing.xodr")
+    (maps_dir / "Folder.xodr").mkdir()
+    (maps_dir / "Broken.xodr").write_text("not OpenDRIVE")
     (maps_dir / "notes.txt").write_text("not a map")
+    return maps_dir
+
+
+def test_a_maps_directory_map_is_served_only_when_loaded(
+    simulator: FakeSimulator, tmp_path: Path
+) -> None:
+    # The in-process simulator builds each map it is served: the directory's
+    # are not all served at start, so its broken entries do not matter (#3598).
+    maps_dir = _maps_dir(tmp_path)
     manager = CarlaServerManager(
         backend=BACKEND_IN_PROCESS, mini_carla_maps_dir=str(maps_dir)
     )
     manager.serve_map("Nishi", str(_XODR))
     manager.start()
     try:
-        assert sorted(simulator.served) == [
-            ("Extra", str((maps_dir / "Extra.xodr").resolve())),
+        assert simulator.served == [("Nishi", str(_XODR.resolve()))]
+        manager.serve_from_maps_dir("Carla/Maps/Extra")
+        manager.serve_from_maps_dir("Extra")  # served already: not again
+        # One serve_map named wins over the directory's.
+        manager.serve_from_maps_dir("Nishi")
+        # One the directory does not have is left to the simulator.
+        manager.serve_from_maps_dir("GridTown")
+        assert simulator.served == [
             ("Nishi", str(_XODR.resolve())),
+            ("Extra", str((maps_dir / "Extra.xodr").resolve())),
         ]
-        # Started again: nothing is served again.
-        manager.start()
-        assert len(simulator.served) == 2
-        # A map of the directory served under its name replaces it.
-        manager.serve_map("Extra", str(_XODR))
-        assert simulator.served[-1] == ("Extra", str(_XODR.resolve()))
+        # A broken entry the run loads is refused, naming it.
+        for name in ("Dangling", "Folder"):
+            with pytest.raises(FileNotFoundError, match=f"map '{name}'"):
+                manager.serve_from_maps_dir(name)
     finally:
         manager.stop()
+
+
+def test_a_restart_serves_the_maps_directory_map_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    made: list[FakeSimulator] = []
+
+    def factory() -> FakeSimulator:
+        made.append(FakeSimulator())
+        return made[-1]
+
+    _register(monkeypatch, _Entry("sim", factory))
+    maps_dir = _maps_dir(tmp_path)
+    manager = CarlaServerManager(
+        backend=BACKEND_IN_PROCESS, mini_carla_maps_dir=str(maps_dir)
+    )
+    manager.serve_from_maps_dir("Extra")  # before start: served at start
+    manager.start()
+    manager.stop()
+    manager.start()
+    extra = ("Extra", str((maps_dir / "Extra.xodr").resolve()))
+    assert [s.served for s in made] == [[extra], [extra]]
+    manager.stop()
+
+
+def test_the_queue_serves_its_map_from_the_maps_directory(
+    simulator: FakeSimulator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    maps_dir = _maps_dir(tmp_path)
+    queue = ScenarioQueue(
+        map_name="Extra",
+        server_backend=BACKEND_IN_PROCESS,
+        mini_carla_maps_dir="~/maps",  # expanded
+    )
+    queue._server.start()
+    try:
+        assert simulator.served == [("Extra", str((maps_dir / "Extra.xodr").resolve()))]
+    finally:
+        queue._server.stop()
+
+
+def test_a_mini_carla_is_given_the_whole_maps_directory(tmp_path: Path) -> None:
+    maps_dir = _maps_dir(tmp_path)
+    manager = CarlaServerManager(
+        backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(maps_dir)
+    )
+    manager.serve_from_maps_dir("Extra")  # mini-carla reads it itself
+    assert manager._maps == {}
+    assert manager._maps_dir_names() == [
+        "Broken",
+        "Dangling",
+        "Extra",
+        "Folder",
+        "Nishi",
+    ]
 
 
 def test_a_missing_maps_directory_is_refused(tmp_path: Path) -> None:

@@ -185,9 +185,7 @@ class InProcessSimulator(Protocol):
 ```
 
 The run gives it the maps it would give a mini-carla it starts (see
-[Maps](#maps)) -- its own, and those of `server.mini_carla_maps_dir`, which
-is checked as for a local mini-carla, whatever `server.host` -- with
-`serve_map(name, xodr_path)`, the path being one on the
+[Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
 interpreter's file system (Pyodide's virtual one), and calls `close()` when
 it ends (a batch keeps it for all its cases). None registered, or more than
 one, is an error naming the group. typesafe_carla registers its simulator
@@ -196,6 +194,15 @@ natively, `in_process` is an error that says so. The client is the typesafe_carl
 loaded in the interpreter, so the run does not switch it
 ([The client](#the-client)); otherwise it runs as on mini-carla, with what
 mini-carla does not do.
+
+`server.mini_carla_maps_dir` works as for a local mini-carla, whatever
+`server.host`: one that is not an existing directory is refused, and a
+`map.name` of it is loaded from it. Only that map is served, though, when
+the run is to load it: the in-process simulator reads, builds and loads
+every map it is given, where mini-carla reads one only when it is loaded, so
+the directory's other maps are never read (a broken one among them does not
+matter) and `get_available_maps()` does not list them. A client of its own
+loads one of them with `CarlaServerManager.serve_from_maps_dir(name)` first.
 
 ## Difftests
 
