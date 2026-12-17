@@ -143,8 +143,12 @@ dependencies = [
     "protobuf>=4.25.0,<8",
     # Serialises the trajectory log (trajectory_recorder.py) on every tick: a
     # Rust JSON encoder, several times faster than the stdlib's, writing the
-    # same floats byte for byte.
-    "orjson>=3.13.0",
+    # same floats byte for byte. On Pyodide (#3570) the floor is the
+    # release Pyodide 314 ships (3.11.8): there is no wasm wheel of 3.13 on
+    # PyPI, and the calls made here (dumps with OPT_APPEND_NEWLINE and
+    # OPT_INDENT_2, loads, the two error types) are all in 3.11.
+    "orjson>=3.13.0; sys_platform != 'emscripten'",
+    "orjson>=3.11; sys_platform == 'emscripten'",
     "scipy>=1.10",
     # crash_report.install() passes the options each major names: 3.x
     # renamed the frame-variables option and made the logging integration's
