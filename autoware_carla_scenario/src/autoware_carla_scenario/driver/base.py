@@ -482,8 +482,8 @@ class DriverClientConfig:
     alpasim places the rig origin at the rear-axle centre projected to the ground while
     CARLA places the actor origin at the vehicle centre.  ``None`` derives the offset
     from the vehicle's rear wheels, else its bounding box.  The wheels' world
-    positions are read in metres (CARLA 1.0) first, then in centimetres (CARLA
-    0.9.x, mini_carla), and a unit is taken only when every rear wheel's whole
+    positions are read in metres (CARLA 1.0, mini_carla) first, then in
+    centimetres (CARLA 0.9.x), and a unit is taken only when every rear wheel's whole
     position is plausible in the actor's frame; CARLA 0.10's zero positions and
     wheels implausible in both units leave the box.  Set it explicitly (e.g.
     ``-1.4``) if the derived value looks wrong.

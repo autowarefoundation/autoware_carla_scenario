@@ -997,8 +997,8 @@ Two conversions sit between CARLA and the contract, both handled in
 
 !!! warning "Rear-axle offset on CARLA 0.9.x, 0.10 and 1.0"
     The offset is derived from the rear wheels' reported positions, whose unit
-    depends on the server: CARLA 1.0 reports them in world coordinates and metres,
-    CARLA 0.9.x and mini_carla in world coordinates and centimetres. They are read
+    depends on the server: CARLA 1.0 and mini_carla report them in world coordinates
+    and metres, CARLA 0.9.x in world coordinates and centimetres. They are read
     in metres first, then in centimetres, and a unit is taken only when every rear
     wheel lands where a wheel can be in the actor's frame: within 5 m ahead or
     behind, within twice the box's half width (`extent.y`) to either side, and
