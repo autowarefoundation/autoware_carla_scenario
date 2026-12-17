@@ -3030,8 +3030,17 @@ over.</p>
 </li>
 </ol>
 <p>Every scenario of a batch uses the same launcher: set <code>autoware.launcher</code> on
-the command line, not in a scenario's config (a batch whose scenarios disagree
-on it is refused).</p>
+the command line, not in a scenario's config. The <code>scenario</code> command refuses
+a batch whose scenarios' <code>autoware.launcher</code> groups differ in any setting (an
+<code>env</code> entry included), whatever their <code>ego.entity</code>, with <code>Error: batch
+scenarios must share autoware.launcher</code> -- a local batch, and a
+<code>launcher=slurm</code> or <code>launcher=flyte</code> one before it is submitted. That is the
+command's own check: <code>check_batch_configs</code> (and a SLURM or Flyte task, which
+runs the cases of a manifest as recorded) validates each case's launcher
+settings alone, without comparing them. Whichever launchers a batch's cases
+end up with, its queue prepares the launcher of each of its Autoware cases
+before CARLA starts, its logs in the batch's directory, and closes it when the
+batch ends, whether or not the first case is an Autoware one (#3574).</p>
 <p>A stack that exits during a scenario ends it: the result's message says
 <code>The Autoware stack exited with code &lt;n&gt;</code>.</p>
 <p>So does a stack that stops answering once it is ready, launched or not.
@@ -3642,7 +3651,9 @@ session: start the node afresh for each scenario attempt with such a server.</p>
 <a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="c1"># Each scenario's AutowareEgoEntity is given the same launcher:</span>
 <a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="c1">#   AutowareEgoEntity(config, bridge=..., launcher=launcher)</span>
 </code></pre></div>
-<p>The queue prepares the launcher when it starts and closes it when it stops;
+<p>The queue prepares the launcher when it starts and closes it when it stops
+(scenarios whose egos start their stacks with other launchers list those as
+<code>autoware_launchers=[...]</code>, which the queue prepares and closes too);
 <code>AutowareEgoEntity</code> starts and stops a stack per scenario. Any object with
 <code>prepare</code> / <code>start</code> / <code>poll</code> / <code>stop</code> / <code>close</code>
 (<code>autoware_carla_scenario.autoware_stack.AutowareLauncher</code>) can stand in for
@@ -3670,7 +3681,7 @@ stack (<code>autoware_carla_scenario.autoware_stack.bridge_node</code> builds it
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 08:17:51 UTC"><span class="timeago" datetime="2026-12-12T08:17:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 08:17:51 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 17:52:31 UTC"><span class="timeago" datetime="2026-12-17T17:52:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 17:52:31 UTC">2026-12-17</span>
   </span>
 
     
