@@ -13,10 +13,10 @@ except where they differ by construction:
   ``stl_solve_seconds``);
 - actor ids and frame numbers: each server numbers its actors and frames
   from its own start (a launched mini-carla has loaded maps and ticked
-  before the run).  Ids are renamed in order of first appearance, frames
-  counted from the warm-up's first;
-- lists the simulator builds from unordered maps (a tick's actors):
-  compared as multisets;
+  before the run).  Ids are renamed (an actor by its role, a traffic light
+  by its OpenDRIVE id), frames counted from the warm-up's first;
+- what the simulator lists from unordered maps (a tick's actors, the
+  per-actor records written once): compared as multisets;
 - floats: a few ulps apart where they come from libm or from times counted
   from another start (``math.isclose`` with ``FLOAT_REL_TOL``).
 
@@ -68,10 +68,18 @@ def _one(directory: Path, pattern: str) -> Path:
 
 
 class _Ids:
-    """Simulator ids renamed in order of first appearance."""
+    """Simulator ids renamed: an actor by its role, a traffic light by its
+    OpenDRIVE id, anything else in order of first appearance."""
 
-    def __init__(self) -> None:
+    def __init__(self, records: list[dict[str, Any]]) -> None:
         self.names: dict[int, str] = {}
+        for record in records:
+            if record.get("type") == "actor" and record.get("role"):
+                self.names.setdefault(int(record["id"]), str(record["role"]))
+            elif record.get("type") == "traffic_light":
+                self.names.setdefault(
+                    int(record["id"]), f"light {record.get('opendrive_id')}"
+                )
 
     def __call__(self, value: Any) -> Any:
         if isinstance(value, bool) or not isinstance(value, (int, str)):
@@ -80,8 +88,26 @@ class _Ids:
         return self.names.setdefault(key, f"#{len(self.names)}")
 
 
+#: Records written once per actor, in the order the server lists its actors
+#: (from an unordered map): a run of them is compared sorted.
+PER_ACTOR = {"actor", "rear_axle", "traffic_light"}
+
+
+def _sort_per_actor_runs(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    run: list[dict[str, Any]] = []
+    for record in [*records, {"type": ""}]:
+        if record.get("type") in PER_ACTOR:
+            run.append(record)
+            continue
+        out += sorted(run, key=lambda r: (str(r.get("id")), r["type"]))
+        run = []
+        out.append(record)
+    return out[:-1]
+
+
 def _normalise(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ids = _Ids()
+    ids = _Ids(records)
     first_frame = next(
         (r["start_frame"] for r in records if r.get("type") == "warmup"), 0
     )
@@ -115,7 +141,7 @@ def _normalise(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if isinstance(rec[key], dict):
                 rec[key] = {ids(k): v for k, v in rec[key].items()}
         out.append(rec)
-    return out
+    return _sort_per_actor_runs(out)
 
 
 def _differences(a: Any, b: Any, path: str, out: list[str]) -> None:
