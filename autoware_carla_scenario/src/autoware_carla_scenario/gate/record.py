@@ -31,6 +31,7 @@ from typing import Any, Optional
 
 from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
+from ..regular_file import read_regular_text
 from ..seed import check_whole_number
 
 __all__ = [
@@ -445,12 +446,17 @@ def write_gate_record(path: Path, record: GateRecord) -> None:
 def read_gate_record(path: Path) -> GateRecord:
     """The gate record in *path*.
 
+    Only a regular file is read (:func:`~autoware_carla_scenario.regular_file.read_regular_text`),
+    a symbolic link to one followed: a FIFO a search of a directory of runs
+    found (``*_gate.json``) is a record that cannot be read, not one whose
+    open() waits for a writer that may never come (#3603).
+
     Raises:
         ValueError: If the file cannot be read, is not JSON, or is not a gate
             record -- malformed in any way, never another exception.
     """
     try:
-        raw = loads_json(path.read_text(encoding="utf-8"))
+        raw = loads_json(read_regular_text(path))
         # A string with a lone surrogate ("\ud800") parses, but cannot be
         # written out again (stdout, the reports): refuse it here.
         json.dumps(raw, ensure_ascii=False).encode("utf-8")

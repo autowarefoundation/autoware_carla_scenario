@@ -3636,15 +3636,18 @@ def test_an_unreadable_manifest_is_one_error_line(
     batch directory with none keeps its message."""
     from autoware_carla_scenario.slurm import cli
 
+    from autoware_carla_scenario.slurm import manifest as manifest_mod
+
     layout = _batch_on_disk(tmp_path)
-    read_text = Path.read_text
+    # The manifest is read with read_regular_text() (#3603).
+    read_regular_text = manifest_mod.read_regular_text
 
     def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:
         if path == layout.manifest:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return read_text(path, *args, **kwargs)
+        return read_regular_text(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(manifest_mod, "read_regular_text", unreadable)
     assert cli.main([command, str(layout.batch_dir)]) == 1
     line = _one_error_line(capsys.readouterr().err)
     assert line == f"Error: [Errno 13] Permission denied: '{layout.manifest}'"
