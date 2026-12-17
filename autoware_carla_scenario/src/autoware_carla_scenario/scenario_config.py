@@ -737,7 +737,8 @@ class DriverConfig:
     #: :attr:`DriverClientConfig.t4_scene`.
     t4_scene: bool = False
 
-    #: How far back a scene reaches, in seconds, the current row aside.
+    #: How far back a scene reaches, in seconds, the current row aside: a
+    #: multiple of the 0.1 s between its rows.
     t4_scene_history_s: float = 3.0
 
     #: The ego's wheel base in the scenes' ego shape; ``null`` leaves it out.
