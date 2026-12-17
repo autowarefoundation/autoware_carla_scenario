@@ -6,7 +6,16 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Union,
+)
 
 from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
@@ -34,6 +43,7 @@ from .server import (
     check_backend,
 )
 from .traffic.base import TrafficBackend
+from .traffic.config import TrafficParameters
 from .world_reset import RESET_RELOAD, check_world_reset
 
 from tqdm import tqdm
@@ -171,6 +181,9 @@ class ScenarioQueue:
     _traffic_backend: Optional[TrafficBackend]
     _odd: OddDefinition
     _autoware_launcher: Optional["AutowareLauncher"]
+    #: Every launcher the queue prepares, log-stems and closes: *autoware_launcher*
+    #: and *autoware_launchers*, each once (by identity), in that order.
+    _autoware_launchers: List["AutowareLauncher"]
     #: Whether each Autoware stack's log is named after its case's file stem.
     _stack_logs_by_stem: bool
     _backends: Optional["BackendPreparer"]
@@ -186,6 +199,13 @@ class ScenarioQueue:
     _timeouts: dict[int, float]
     #: id(scenario) -> the ODD case it runs, to record.
     _cases: dict[int, OddCase]
+    #: id(scenario) -> the parameters its road users are driven with, in
+    #: place of the traffic backend's own (#3568).
+    _traffic: dict[int, TrafficParameters]
+    #: The traffic backend's own parameters, kept before a scenario's
+    #: replaced them: what a scenario queued without its own runs with.
+    #: ``None`` until one did.
+    _backend_traffic: Optional[TrafficParameters]
     #: id(scenario) -> the stem its files are named by, in place of the next
     #: free one.
     _stems: dict[int, str]
@@ -226,6 +246,7 @@ class ScenarioQueue:
         traffic_backend: Optional[TrafficBackend] = None,
         odd: Union[str, OddDefinition, None] = None,
         autoware_launcher: Optional["AutowareLauncher"] = None,
+        autoware_launchers: Sequence["AutowareLauncher"] = (),
         map_source: Optional[str] = None,
         rerun: Optional[RerunConverter] = None,
         t4: Optional[T4Recorder] = None,
@@ -309,7 +330,9 @@ class ScenarioQueue:
             traffic_backend: What drives the vehicles the scenarios did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*.
                 One backend serves every scenario in the queue, the same way
-                one CARLA server does.  Its
+                one CARLA server does: its name and options are the queue's,
+                while the parameters its road users are driven with can be
+                each scenario's own (:meth:`add`'s *traffic*).  Its
                 :meth:`~.traffic.TrafficBackend.check_output_dir` refuses
                 *output_dir* here, before CARLA starts.
             odd: The ODD every run is measured against: an
@@ -323,6 +346,13 @@ class ScenarioQueue:
                 CARLA server is started, and its stacks' logs go to
                 *output_dir*.  The egos are handed the same launcher; *None*
                 when Autoware is not the framework's to start.
+            autoware_launchers: The other launchers the queue's Autoware egos
+                start their stacks with, when they do not all share
+                *autoware_launcher* -- a batch whose first case is not an
+                Autoware one, or whose cases' ``autoware.launcher`` settings
+                differ (#3574).  Each is prepared, told each case's stem and
+                closed as *autoware_launcher* is, once however often it is
+                listed.
             map_source: Where the map came from (the run's ``map.source`` or
                 ``map.directory``), which each run's trajectory log names
                 beside the files it read.
@@ -505,6 +535,14 @@ class ScenarioQueue:
         # Resolved now, so a misspelt ODD fails before CARLA starts.
         self._odd = resolve_odd(odd)
         self._autoware_launcher = autoware_launcher
+        self._autoware_launchers = []
+        for each in (autoware_launcher, *autoware_launchers):
+            # By identity: a launcher is not hashable, nor equal to another
+            # built from the same settings in any useful way.
+            if each is not None and not any(
+                each is known for known in self._autoware_launchers
+            ):
+                self._autoware_launchers.append(each)
         self._stack_logs_by_stem = stack_logs_by_stem
         self._map_source = map_source
         self._map_pack = map_pack
@@ -516,6 +554,8 @@ class ScenarioQueue:
         self._scenarios = []
         self._timeouts = {}
         self._cases = {}
+        self._traffic = {}
+        self._backend_traffic = None
         self._stems = {}
         self._results = []
         self._scenario_results = {}
@@ -535,6 +575,7 @@ class ScenarioQueue:
         timeout_seconds: Optional[float] = None,
         case: Optional[OddCase] = None,
         file_stem: Optional[str] = None,
+        traffic: Optional[TrafficParameters] = None,
     ) -> None:
         """Append a scenario to the queue.
 
@@ -550,6 +591,13 @@ class ScenarioQueue:
             file_stem: The stem its output files are named by; ``None``
                 names them by its class, numbered past the runs already in the
                 output directory (:meth:`ScenarioRunner.run_scenario`).
+            traffic: The parameters its vehicles, pedestrians and bicycles
+                are driven with (a batch case's ``traffic.vehicles``,
+                ``.pedestrians`` and ``.bicycles``), handed to the queue's
+                traffic backend before it runs, and recorded as the run's
+                (``odd.traffic_probes``); ``None``: the backend's own, as it
+                was built.  The backend itself, and its options, are the
+                queue's: a scenario cannot change them (#3568).
 
         Raises:
             ValueError: *timeout_seconds* is not positive and finite, or
@@ -582,6 +630,8 @@ class ScenarioQueue:
             self._timeouts[id(scenario)] = timeout_seconds
         if case is not None:
             self._cases[id(scenario)] = case
+        if traffic is not None:
+            self._traffic[id(scenario)] = traffic
         if file_stem is not None:
             self._stems[id(scenario)] = file_stem
 
@@ -591,11 +641,13 @@ class ScenarioQueue:
 
     def _forget(self, key: int) -> None:
         """Forget what :meth:`add` kept for the scenario of ``id()`` *key*:
-        its timeout, its case and its file stem."""
+        its timeout, its case, its traffic parameters and its file stem."""
         if key in self._timeouts:
             del self._timeouts[key]
         if key in self._cases:
             del self._cases[key]
+        if key in self._traffic:
+            del self._traffic[key]
         if key in self._stems:
             del self._stems[key]
 
@@ -684,6 +736,7 @@ class ScenarioQueue:
                 key = id(scenario)
                 timeout_seconds = self._timeouts.get(key)
                 case = self._cases.get(key)
+                traffic = self._traffic.get(key)
                 file_stem = self._stems.get(key)
                 if release:
                     # Keyed by id(): a released scenario's id may be the next
@@ -702,8 +755,11 @@ class ScenarioQueue:
                 run_stem = ""
                 if file_stem is not None:
                     run_stem = file_stem
-                if self._stack_logs_by_stem and self._autoware_launcher is not None:
-                    _use_log_stem(self._autoware_launcher, file_stem)
+                if self._stack_logs_by_stem:
+                    # Each launcher: whichever the case's ego starts its stack
+                    # with names the log after the case (#3574).
+                    for launcher in self._autoware_launchers:
+                        _use_log_stem(launcher, file_stem)
                 last_error: Optional[Exception] = None
                 last_message = ""
                 # The Rerun recording of the last attempt that raised, which
@@ -797,6 +853,9 @@ class ScenarioQueue:
                             _wait_with_progress(
                                 self._cooldown_seconds, desc="CARLA cooldown"
                             )
+                        # The scenario's own traffic parameters, which the
+                        # backend reads when the run prepares it (#3568).
+                        self._apply_traffic(traffic)
                         # Set before the run, not after it: a run that raises
                         # (here, or out of run_all() on Ctrl-C) leaves what it
                         # spawned and set in the world too.
@@ -893,6 +952,29 @@ class ScenarioQueue:
         self._results = results
         return results
 
+    def _apply_traffic(self, traffic: Optional[TrafficParameters]) -> None:
+        """Hand the runner's traffic backend the parameters the next run's road
+        users are driven with: *traffic*, a scenario's own, or, for one queued
+        without (``None``), the backend's own as it was before a scenario's
+        replaced them.  A queue none of whose scenarios brings its own leaves
+        the backend as it was built.
+
+        Raises:
+            TrafficParameterError: If *traffic* sets a field the backend does
+                not support.
+        """
+        if traffic is None:
+            if self._backend_traffic is None:
+                return
+            traffic = self._backend_traffic
+        runner = self._runner
+        if runner is None:
+            return
+        backend = runner.traffic_backend
+        if self._backend_traffic is None:
+            self._backend_traffic = TrafficParameters.of(backend)
+        traffic.apply_to(backend)
+
     def errored_indices(self) -> List[int]:
         """Return where, in the last :meth:`run_all`'s results, the scenarios
         are that raised on every attempt (``continue_on_error``), rather than
@@ -957,11 +1039,12 @@ class ScenarioQueue:
             # model takes longer than CARLA to come up.
             preparer: BackendPreparer = self._backends
             preparer.prepare_scenarios(self._scenarios, log_dir=self._output_dir)
-        if self._autoware_launcher is not None:
-            # First: a workspace that has to be built takes far longer than
-            # CARLA to start, and one that cannot run a scenario at all is
-            # better refused before anything else starts.
-            self._autoware_launcher.prepare(log_dir=self._output_dir)
+        # First: a workspace that has to be built takes far longer than CARLA
+        # to start, and one that cannot run a scenario at all is better
+        # refused before anything else starts -- every case's launcher, not
+        # only the first case's (#3574).
+        for launcher in self._autoware_launchers:
+            launcher.prepare(log_dir=self._output_dir)
         self._start_world()
         # Here, not in _start_world(): a restart mid-run_all() clears it in
         # the attempt it comes before.
@@ -1186,8 +1269,7 @@ class ScenarioQueue:
         # that loads no lanelet map would read this one's (run_carla_map).
         MapManager.reset()
         try:
-            if self._autoware_launcher is not None:
-                self._autoware_launcher.close()
+            self._close_launchers()
         finally:
             # Even when the launcher's close() raises, against its contract.
             try:
@@ -1196,6 +1278,22 @@ class ScenarioQueue:
             finally:
                 if self._owns_server:
                     self._server.stop()
+
+    def _close_launchers(self) -> None:
+        """Close every Autoware launcher, the others too when one's
+        ``close()`` raises against its contract; the first error is raised
+        once they all are."""
+        error: Optional[Exception] = None
+        for launcher in self._autoware_launchers:
+            try:
+                launcher.close()
+            except Exception as exc:
+                if error is None:
+                    error = exc
+                else:
+                    logger.exception("Closing an Autoware launcher failed")
+        if error is not None:
+            raise error
 
     # ------------------------------------------------------------------
     # pytest fixture factory

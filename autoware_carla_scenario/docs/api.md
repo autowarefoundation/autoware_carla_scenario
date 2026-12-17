@@ -270,6 +270,7 @@ asked of the ones it did. See [Traffic Backends](traffic_backends.md).
 | `TrafficManagerBackend` | CARLA's TrafficManager — the default backend. |
 | `NullTrafficBackend` | No traffic model at all (`traffic=none`). |
 | `TrafficConfig`, `TrafficManagerBackendConfig` | Which backend drives a run, and the TrafficManager's own options. |
+| `TrafficParameters` | How a run's vehicles, pedestrians and bicycles behave: what each case of a batch, or each `ScenarioQueue.add(..., traffic=...)`, brings to the queue's one backend. |
 | `register_backend`, `build_backend`, `available_backends` | The registry a third-party backend joins through the `autoware_carla_scenario.traffic_backends` entry point. |
 | `TrafficBackendError`, `TrafficBackendUnavailable` | A backend that cannot do what the run needs; the second names a simulator that is not installed. |
 

@@ -748,6 +748,13 @@ uv run scenario scenario=intersection_passing/left_turn odd=path/to/urban.yaml
 uv run scenario scenario=intersection_passing/left_turn odd=my_package.odds:urban_odd
 ```
 
+A batch measures every case against one ODD, its first case's, so its cases
+must name the same one (names that define the same ODD, such as `odd=default`
+and `odd=null`, are one): a batch whose cases name different ODDs is refused
+before anything runs, naming them and the cases (#3573). Each case's own
+`odd_case`, and the ODD its sweep draws from (`sweep.odd_sample.odd`), may
+differ.
+
 A package that ships its ODD registers it through the
 `autoware_carla_scenario.odds` entry point group, or openodd's `openodd.odds`
 when the ODD is not CARLA's alone (both are read; `openodd.resolve_odd()`
