@@ -202,7 +202,8 @@ class MapManager:
         FileNotFoundError
             If either map file does not exist.
         ValueError
-            If the XODR file lacks a valid ``geoReference``, or its
+            If the XODR file lacks a valid ``geoReference`` (except for the
+            Lanelet2 map roadgen converted from it, #3533), or its
             map_projector_info.yaml names an invalid ``map_origin`` (#3311).
         """
         if self._lanelet_map is not None or self._road_network is not None:
