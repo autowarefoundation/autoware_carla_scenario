@@ -674,6 +674,20 @@ class OptimizerConfig:
         budget = self.time_budget_s
         if budget is not None and (not math.isfinite(budget) or budget <= 0.0):
             raise ValueError(f"time_budget_s must be positive or None, got {budget}")
+        # "auto" is decided by `STLDriverConfig.resolved_device`; anything
+        # else is handed to torch as is, so it must be a device torch can
+        # parse ("cpu", "cuda", "cuda:1", ...). torch is already loaded: the
+        # rule modules this one imports need it.
+        if self.device != "auto":
+            import torch
+
+            try:
+                torch.device(self.device)
+            except (RuntimeError, TypeError) as error:
+                raise ValueError(
+                    f'device must be "cpu", "cuda", "auto" or another device torch '
+                    f"knows, got {self.device!r}"
+                ) from error
 
 
 @dataclass(frozen=True)
@@ -856,7 +870,16 @@ def _replaced(settings: Any, mapping: Any, where: str) -> Any:
         if key not in known:
             raise ValueError(f"{where}.{key} is no setting; one of {sorted(known)}")
         changes[key] = _setting(getattr(settings, key), value, f"{where}.{key}", hints.get(key))
-    return replace(settings, **changes)
+    try:
+        return replace(settings, **changes)
+    except ValueError as error:
+        # The dataclass's own check names the field, not where it sits in
+        # the mapping: prefix the path, as the type errors carry it.
+        message = str(error)
+        field_name = message.split(" ", 1)[0]
+        if field_name in known:
+            raise ValueError(f"{where}.{message}") from error
+        raise ValueError(f"{where}: {message}") from error
 
 
 def _setting(current: Any, value: Any, where: str, annotation: Any = None) -> Any:
@@ -885,15 +908,18 @@ def _setting(current: Any, value: Any, where: str, annotation: Any = None) -> An
     if kind is int or kind is float:
         if not isinstance(value, int | float):
             raise ValueError(f"{where} must be a number, got {value!r}")
-        # `int(inf)` overflows and `int(nan)`, `float(10**400)` fail too.
+        if kind is int:
+            if isinstance(value, int):
+                return value
+            if not math.isfinite(value):
+                raise ValueError(f"{where} must be a finite number, got {value!r}")
+            if not value.is_integer():
+                raise ValueError(f"{where} must be a whole number, got {value!r}")
+            return int(value)
         try:
-            converted = kind(value)
-            whole = kind is float or float(value) == converted
-        except (OverflowError, ValueError) as error:
+            return float(value)
+        except OverflowError as error:  # an int too large for a float
             raise ValueError(f"{where} must be a finite number, got {value!r}") from error
-        if not whole:
-            raise ValueError(f"{where} must be a whole number, got {value!r}")
-        return converted
     if kind is str:
         if not isinstance(value, str):
             raise ValueError(f"{where} must be str, got {value!r}")

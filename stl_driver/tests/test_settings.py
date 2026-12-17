@@ -56,9 +56,15 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"optimizer": {"seed": float("nan")}}, r"config.optimizer.seed must be a finite"),
         ({"cruise_speed_mps": 10**400}, r"config.cruise_speed_mps must be a finite"),
         # And `OptimizerConfig` checks its ranges.
-        ({"optimizer": {"time_budget_s": float("nan")}}, r"time_budget_s must be positive"),
-        ({"optimizer": {"time_budget_s": 0.0}}, r"time_budget_s must be positive"),
-        ({"optimizer": {"torch_threads": -3}}, r"torch_threads must be at least 1"),
+        (
+            {"optimizer": {"time_budget_s": float("nan")}},
+            r"config.optimizer.time_budget_s must be positive",
+        ),
+        ({"optimizer": {"time_budget_s": 0.0}}, r"config.optimizer.time_budget_s must be positive"),
+        (
+            {"optimizer": {"torch_threads": -3}},
+            r"config.optimizer.torch_threads must be at least 1",
+        ),
         ({"optimizer": {"torch_threads": 0}}, r"torch_threads must be at least 1"),
         ({"optimizer": {"n_samples": 0}}, r"n_samples must be at least 1"),
         ({"optimizer": {"n_refine_seeds": 0}}, r"n_refine_seeds must be at least 1"),
@@ -70,6 +76,11 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"optimizer": {"continuity_margin": -0.3}}, r"continuity_margin must be"),
         ({"optimizer": {"temperature_start": 0.0}}, r"temperature_start must be positive"),
         ({"optimizer": {"temperature_end": float("nan")}}, r"temperature_end must be positive"),
+        ({"optimizer": {"device": "gpu"}}, r"config.optimizer.device must be"),
+        # Range errors name the dotted key, whichever dataclass raises them.
+        ({"limits": {"max_accel_mps2": -1.0}}, r"config.limits.max_accel_mps2 must be positive"),
+        ({"horizon": {"n_steps": 0}}, r"config.horizon.n_steps must be positive"),
+        ({"signalling": {"off_deg": 170.0}}, r"config.signalling: need 0 < off_deg"),
     ],
 )
 def test_a_mistake_is_refused_by_name(mapping, match):
@@ -98,6 +109,9 @@ def test_the_optimizer_takes_what_it_supports():
     assert isinstance(optimizer.seed, int)
     assert (optimizer.n_refine_steps, optimizer.n_reported_candidates) == (0, 0)
     assert optimizer.learning_rate == 0.0
+    # Any Python int is a whole number, however large.
+    assert config_from_mapping({"optimizer": {"seed": 10**400}}).optimizer.seed == 10**400
+    assert config_from_mapping({"optimizer": {"device": "cuda:1"}}).optimizer.device == "cuda:1"
     # An integer budget is a number like any other, and null clears one.
     budgeted = config_from_mapping({"optimizer": {"time_budget_s": 1}})
     assert budgeted.optimizer.time_budget_s == 1.0
