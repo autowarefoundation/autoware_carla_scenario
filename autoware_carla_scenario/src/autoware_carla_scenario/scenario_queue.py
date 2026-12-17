@@ -1004,21 +1004,19 @@ class ScenarioQueue:
         self._runner.t4scene = self._t4scene
         self._runner.preparer = self._backends
         lanelet2_path, projector_type = self._lanelet2_path, self._projector_type
-        if lanelet2_path is None and xodr_path is not None and xodr_path.is_file():
-            # A map with only an OpenDRIVE file: its Lanelet2 side is the one
-            # roadgen converts it to, in the OpenDRIVE's own frame.
-            from .maps.derived_lanelet2 import (  # noqa: PLC0415
-                DERIVED_LANELET2_PROJECTION,
-                lanelet2_from_opendrive,
-            )
+        # A map with only an OpenDRIVE file: its Lanelet2 side is the one
+        # roadgen converts it to, in the OpenDRIVE's own frame -- the map a
+        # sweep picks its lanelets on (sweeper.map_loader.load_map).
+        from .maps.derived_lanelet2 import lanelet2_side  # noqa: PLC0415
 
-            try:
-                lanelet2_path = lanelet2_from_opendrive(xodr_path)
-                projector_type = DERIVED_LANELET2_PROJECTION
-            except ImportError as error:
-                # As before roadgen could: no MapManager, so a scenario placed
-                # on lanelets fails, and one that is not still runs.
-                logger.warning("%s; running without a Lanelet2 map", error)
+        try:
+            lanelet2_path, projector_type = lanelet2_side(
+                lanelet2_path, xodr_path, projector_type
+            )
+        except ImportError as error:
+            # As before roadgen could: no MapManager, so a scenario placed
+            # on lanelets fails, and one that is not still runs.
+            logger.warning("%s; running without a Lanelet2 map", error)
         self._runner.lanelet2_path = lanelet2_path
         self._runner.projector_type = projector_type
         # Always: the runs read the map the MapManager holds (run_carla_map),

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Optional
 
 from ..coordinate.projection import LOCAL_XY
 from .cache import DERIVED_SUBDIR, map_root
@@ -28,6 +29,7 @@ __all__ = [
     "DERIVED_LANELET2_PROJECTION",
     "derived_lanelet2_dir",
     "lanelet2_from_opendrive",
+    "lanelet2_side",
 ]
 
 #: How a converted Lanelet2 map is read.
@@ -64,3 +66,31 @@ def lanelet2_from_opendrive(xodr_path: Path) -> Path:
     path = root / map_id / MAP_FORMATS["lanelet2"]
     logger.info("Lanelet2 map converted from %s by roadgen: %s", xodr_path.name, path)
     return path
+
+
+def lanelet2_side(
+    lanelet2_path: Optional[Path],
+    xodr_path: Optional[Path],
+    projector_type: Optional[str],
+) -> tuple[Optional[Path], Optional[str]]:
+    """The Lanelet2 map a map's files stand for, and the projection to read it with.
+
+    A map that names a Lanelet2 file is read as it is.  One that has only an
+    OpenDRIVE file stands for the Lanelet2 map roadgen converts that file to
+    (:func:`lanelet2_from_opendrive`), read with
+    :data:`DERIVED_LANELET2_PROJECTION`.  A run and a sweep both ask this way, so
+    the lanelets a sweep picks are the ones the run places vehicles on.
+
+    Returns:
+        ``(lanelet2_path, projector_type)``.  The converted map and
+        :data:`DERIVED_LANELET2_PROJECTION` for a map with only an OpenDRIVE
+        file; otherwise the two arguments unchanged, so ``lanelet2_path`` is
+        ``None`` for a map with neither file.
+
+    Raises:
+        ImportError: The map has only an OpenDRIVE file and roadgen is not
+            installed, naming that file.
+    """
+    if lanelet2_path is not None or xodr_path is None or not Path(xodr_path).is_file():
+        return lanelet2_path, projector_type
+    return lanelet2_from_opendrive(Path(xodr_path)), DERIVED_LANELET2_PROJECTION
