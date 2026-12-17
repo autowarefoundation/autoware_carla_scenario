@@ -17,6 +17,7 @@ frames aligned except for CARLA's flipped y.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
 
@@ -427,6 +428,80 @@ class TestRouteRoadsidePose:
         )
         assert (pose.x, pose.y) == pytest.approx((-70.0, -6.5))  # type: ignore[union-attr]
         assert pose.yaw == pytest.approx(0.0)  # type: ignore[union-attr]
+
+
+def _box_hides(
+    centre: tuple[float, float],
+    length: float,
+    width: float,
+    a: tuple[float, float],
+    b: tuple[float, float],
+) -> bool:
+    """Whether the sight line *a* -- *b* runs through an axis-aligned box
+    *length* along x and *width* along y about *centre*."""
+    steps = 1000
+    return any(
+        abs(a[0] + (b[0] - a[0]) * k / steps - centre[0]) <= length / 2
+        and abs(a[1] + (b[1] - a[1]) * k / steps - centre[1]) <= width / 2
+        for k in range(steps + 1)
+    )
+
+
+class TestABlindCorner:
+    """#3518: an obstruction placed at the corner by a roadside vertex counted
+    back from the junction entry hides a road user on the road from that side
+    (docs/logical_scenarios.md, "Blind corners")."""
+
+    def test_it_hides_the_road_from_the_left_close_to_the_junction(
+        self, frame: RouteFrame
+    ) -> None:
+        from autoware_carla_scenario.route.positions import (
+            crossing_path,
+            route_anchor_s,
+        )
+
+        corner = resolve_route_pose(
+            RouteRoadsidePose(
+                ds=-6.0,
+                side="left",
+                kerb_distance=1.5,
+                anchor="junction:0:entry",
+                yaw=0.0,
+            ),
+            frame,
+        )
+        assert isinstance(corner, MapPose)
+        # Off the road: beyond the opposite lane's outer edge (y = 3.5).
+        centre = (corner.x, corner.y)
+        assert centre == pytest.approx((-16.0, 5.0))
+        # A road user 15 m up the road from the left, on its centreline.
+        _, line, entry = crossing_path(frame, 0, "left", "straight", None)
+        (x0, y0), (x1, y1) = line[0], line[-1]
+        run = math.hypot(x1 - x0, y1 - y0)
+        f = (entry - 15.0) / run
+        other = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+        entry_s = route_anchor_s(frame, "junction:0:entry")
+        near = frame.point(entry_s - 10.0)[:2]
+        far = frame.point(entry_s - 40.0)[:2]
+        assert _box_hides(centre, 10.0, 2.5, near, other)
+        assert not _box_hides(centre, 10.0, 2.5, far, other)
+
+
+def test_the_documented_blind_corner_is_a_valid_document() -> None:
+    import yaml
+
+    from autoware_carla_scenario.authoring.compiler import compile_document
+    from autoware_carla_scenario.authoring.models import ScenarioDocument
+    from autoware_carla_scenario.authoring.validator import validate_document
+
+    docs = Path(__file__).resolve().parents[2] / "docs" / "logical_scenarios.md"
+    section = docs.read_text(encoding="utf-8").split("### Blind corners", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+    document = ScenarioDocument.model_validate(yaml.safe_load(block))
+    report = validate_document(document)
+    assert report.ok, report.errors
+    assert not report.warnings, report.warnings
+    compile_document(document)
 
 
 # ---------------------------------------------------------------------------

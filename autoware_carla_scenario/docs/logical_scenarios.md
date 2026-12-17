@@ -374,6 +374,95 @@ Which to use:
 * Where the lanes meet the box -- the stop line, the box's mouth --
   `junction:K:entry` / `exit` as before.
 
+### Blind corners: an obstruction the scenario places
+
+A Lanelet2 map has no buildings, walls or hedges, so a route search cannot
+pick a junction by what hides it, and a CARLA map's own buildings differ from
+map to map. A scenario that needs the ego's view blocked -- a car or a
+pedestrian coming out from behind a corner -- places the obstruction itself,
+against the route, so it stands at the corner on any map: an entity spawned
+hidden and brought in, standing still, by a Spawn card whose `route_pose` is a
+`roadside` vertex counted back from the junction entry, on the side the other
+road user comes from.
+
+```yaml
+version: 1
+id: blind_corner_crossing
+title: A car crossing from behind a blind corner on the left
+timeout_seconds: 60
+
+route:
+  segments:
+    - {kind: lane, length: {min: 40, max: 80}}
+    - {kind: junction, turn: straight, crossing_from_left: "yes"}
+    - {kind: lane, length: {max: 30}}
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: corner
+    kind: vehicle
+    vehicle_type: auto            # the vehicle of the running CARLA nearest ...
+    size: {length: 10.0, width: 2.5}   # ... a box that hides the corner
+    spawn: {hidden: true}
+  - id: crossing_car
+    kind: vehicle
+    spawn: {hidden: true}
+
+actions:
+  # The obstruction: at the start, on the left kerb just before the junction
+  # entry, along the road (yaw 0), standing still.
+  - id: corner_placed
+    type: spawn
+    actor: corner
+    trigger:
+      type: route_progress
+      params: {value: 0.0, anchor: start}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=junction:0:entry ds=-6 side=left kerb_distance=1.5 yaw=0"
+  # The car it hides: brought in 25 m up the road from the left as the ego
+  # comes within 30 m of the junction, and driven across.
+  - id: crossing_car_enters
+    type: spawn
+    actor: crossing_car
+    trigger:
+      type: route_progress
+      params: {value: -30.0, anchor: "junction:0:entry"}
+    params:
+      speed_ms: 6.0
+      route_pose: "crossing junction=0 approach=left turn=straight distance=-25"
+  - id: crossing_car_drive
+    type: routing
+    actor: crossing_car
+    trigger:
+      type: action_state
+      params: {action: crossing_car_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 6.0
+      route_vertices:
+        - {kind: crossing, junction: 0, approach: left, turn: straight, distance: -25.0}
+        - {kind: crossing, junction: 0, approach: left, turn: straight, distance: 30.0}
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -2.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+How much it hides is a matter of where it stands and how long it is: from
+10 m short of the junction entry a 10 m box standing 6 m back on the left
+kerb is across the ego's line of sight to a road user 15 m up the road from
+the left; from much further back the line misses it, as it
+would past a corner building. Several boxes (`roadside` vertices at other
+`ds`) make a longer wall; a prop (a Spawn card with no `actor`, its
+`blueprint` a `static.prop.*`) stands where a road user would not.
+
 ### `route_progress` condition
 
 ```yaml
