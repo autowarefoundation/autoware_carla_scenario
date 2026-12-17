@@ -17,6 +17,7 @@ from autoware_carla_scenario.driver.control import (
     ControlConfig,
     TrajectoryFollower,
     VehicleCommand,
+    VehicleSteering,
     plan_velocities,
     steer_angle,
     steer_command,
@@ -164,6 +165,111 @@ def test_steer_map_inverts_carla_10_linear_response() -> None:
         math.radians(5.3),
         ControlConfig(max_steer_angle_rad=math.radians(56.0), steer_exponent=2.0),
     ) == pytest.approx(0.31, abs=0.01)
+
+
+class _SteeredActor:
+    """A vehicle whose physics control reports mini-carla 0.15.1's MKZ steering:
+    70 degrees, the curve (0, 1), (20, 0.9), (60, 0.8), (120, 0.7) in km/h."""
+
+    def __init__(self, max_steer_deg: float = 70.0) -> None:
+        self.reads = 0
+        self._physics = SimpleNamespace(
+            wheels=[SimpleNamespace(max_steer_angle=max_steer_deg)],
+            steering_curve=[
+                SimpleNamespace(x=0.0, y=1.0),
+                SimpleNamespace(x=20.0, y=0.9),
+                SimpleNamespace(x=60.0, y=0.8),
+                SimpleNamespace(x=120.0, y=0.7),
+            ],
+        )
+
+    def get_physics_control(self) -> SimpleNamespace:
+        self.reads += 1
+        return self._physics
+
+
+def _on_mini_carla(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    monkeypatch.setattr(carla_release, "_server_version", version)
+
+
+def test_the_vehicle_steering_scales_the_full_lock_by_the_curve() -> None:
+    """mini-carla turns the wheels by max_steer_angle * steering_curve(km/h),
+    linear in the steer (#3522; 64.6 deg per steer at 4.33 m/s, 60.3 at 9.8)."""
+    steering = VehicleSteering.from_actor(_SteeredActor())  # type: ignore[arg-type]
+    assert steering is not None
+    assert math.degrees(steering.full_lock_rad(0.0)) == pytest.approx(70.0)
+    assert math.degrees(steering.full_lock_rad(4.33)) == pytest.approx(64.5, abs=0.1)
+    assert math.degrees(steering.full_lock_rad(9.8)) == pytest.approx(60.3, abs=0.1)
+    # Held beyond the curve's ends, and the speed's sign does not matter.
+    assert math.degrees(steering.full_lock_rad(50.0)) == pytest.approx(49.0)
+    assert steering.full_lock_rad(-4.33) == steering.full_lock_rad(4.33)
+    lock = steering.full_lock_rad(4.33)
+    assert steering.command(0.1 * lock, 4.33) == pytest.approx(0.1)
+    assert steering.command(-2.0 * lock, 4.33) == -1.0
+    for angle in (-0.3, -0.05, 0.0, 0.1):
+        assert steering.angle(steering.command(angle, 9.8), 9.8) == pytest.approx(
+            angle, abs=1e-12
+        )
+
+
+def test_no_vehicle_steering_without_a_physics_control() -> None:
+    assert VehicleSteering.from_actor(object()) is None  # type: ignore[arg-type]
+    actor = _SteeredActor(max_steer_deg=0.0)
+    assert VehicleSteering.from_actor(actor) is None  # type: ignore[arg-type]
+
+
+def test_on_mini_carla_the_follower_steers_by_the_vehicles_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default map (CARLA 1.0's MKZ, 53 deg) over-applies mini-carla's
+    steering by 14-22%; there the vehicle's own response is steered by,
+    read once (#3522)."""
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    follower = TrajectoryFollower(ControlConfig())
+    actor = _SteeredActor()
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    assert actor.reads == 1
+    assert follower.steering is not None
+    lock = math.radians(70.0 * 0.9225)
+    assert follower.steer_command(0.1 * lock, 4.3) == pytest.approx(0.1, abs=1e-3)
+    assert follower.steer_angle(0.1, 4.3) == pytest.approx(0.1 * lock, rel=1e-3)
+    # Kept across a reset: the vehicle is the same.
+    follower.reset()
+    assert follower.steering is not None
+
+
+@pytest.mark.parametrize("version", [None, "1.0-82c52a7c2", "0.10.0"])
+def test_on_carla_the_follower_keeps_the_configs_map(
+    monkeypatch: pytest.MonkeyPatch, version: str | None
+) -> None:
+    """CARLA's vehicles answer as the measured map says, whatever their
+    physics control reports: the actor is not even read."""
+    _on_mini_carla(monkeypatch, version)
+    config = ControlConfig()
+    follower = TrajectoryFollower(config)
+    actor = _SteeredActor()
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    assert actor.reads == 0
+    assert follower.steering is None
+    for angle in (-0.2, 0.0, 0.05):
+        assert follower.steer_command(angle, 9.8) == steer_command(angle, config)
+        assert follower.steer_angle(angle, 9.8) == steer_angle(angle, config)
+
+
+def test_a_map_set_in_the_config_wins_on_mini_carla(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    config = ControlConfig(max_steer_angle_rad=math.radians(35.0))
+    follower = TrajectoryFollower(config)
+    follower.follow_steering(_SteeredActor())  # type: ignore[arg-type]
+    assert follower.steering is None
+    assert follower.steer_command(math.radians(3.5), 4.3) == pytest.approx(
+        steer_command(math.radians(3.5), config)
+    )
 
 
 def test_the_steer_map_defaults_to_the_servers() -> None:

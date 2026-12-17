@@ -465,6 +465,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         if isinstance(command, TrajectoryCommand):
             trajectory: TrajectoryCommand = command
             self._follower.follow_wheel_grip(actor)
+            self._follower.follow_steering(actor)
             vehicle_command = self._follower.step(
                 self._plan(trajectory, selection.received_us),
                 observation.pose,

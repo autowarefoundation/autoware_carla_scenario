@@ -116,3 +116,18 @@ def test_the_servers_physics_follow_the_selected_client(
     assert carla_release.default_max_steer_angle_deg() == lock
     assert carla_release.walker_speed_scale() == scale
     assert carla_release.walker_max_speed_mps() == most
+
+
+def test_mini_carla_is_told_by_its_server_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mini-carla speaks ue58-dev's RPC, so its family is CARLA 1.0's; its
+    version string tells it apart (#3522)."""
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    assert not carla_release.server_is_mini_carla()
+    carla_release.note_server_version("1.0.0-mini-carla")
+    assert carla_release.server_is_mini_carla()
+    carla_release.note_server_version("1.0-82c52a7c2")
+    assert not carla_release.server_is_mini_carla()
+    carla_release.note_server_version(None)
+    assert not carla_release.server_is_mini_carla()
