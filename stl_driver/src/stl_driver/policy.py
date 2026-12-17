@@ -120,6 +120,10 @@ class EgoPolicy(BaseDriver):
             base = config or STLDriverConfig()
         if cruise_speed_mps is None:
             self.config = base
+        elif isinstance(cruise_speed_mps, str | bool):
+            # `float` would read "5" or "nan" from a settings file as a
+            # number, and a bool as 0 or 1: a speed is a number.
+            raise ValueError(f"cruise_speed_mps must be a number, got {cruise_speed_mps!r}")
         else:
             self.config = replace(base, cruise_speed_mps=float(cruise_speed_mps))
 

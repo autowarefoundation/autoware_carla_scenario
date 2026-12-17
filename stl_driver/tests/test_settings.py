@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 
 import pytest
 
@@ -128,12 +129,44 @@ def test_a_string_is_no_number(place, text):
     mapping: dict = {name: text}
     for section in reversed(sections):
         mapping = {section: mapping}
-    with pytest.raises(ValueError, match=rf"^config\.{place} must be a number, got '{text}'$"):
+    message = f"config.{place} must be a number, got '{text}'"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         config_from_mapping(mapping)
+
+
+class _Reprs:
+    """An object JSON cannot hold, which therefore reaches the core as its
+    ``repr`` -- as numpy 1.x's ``np.float32("nan")`` reaches it as ``nan``."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+@pytest.mark.parametrize("text", NUMBER_TEXTS)
+def test_an_object_whose_repr_reads_as_a_number_is_no_number(text):
+    message = f"config.limits.collision_margin_m must be a number, got {text}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        config_from_mapping({"limits": {"collision_margin_m": _Reprs(text)}})
+    message = f"config.horizon.n_steps must be a number, got {text}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        config_from_mapping({"horizon": {"n_steps": _Reprs(text)}})
+    message = f"n_steps must be a number, got {text}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        Horizon(n_steps=_Reprs(text))  # type: ignore[arg-type]
 
 
 def test_every_number_setting_refuses_a_string():
     defaults = json.loads(config_to_json(STLDriverConfig()))
+    # Every leaf that is no bool and no str is a number (or None, for
+    # `optimizer.time_budget_s`, a float or None).
+    expected = sum(
+        not isinstance(value, bool | str)
+        for values in defaults.values()
+        for value in (values.values() if isinstance(values, dict) else [values])
+    )
     checked = 0
     for section, values in defaults.items():
         for name, value in values.items() if isinstance(values, dict) else [(None, values)]:
@@ -141,16 +174,21 @@ def test_every_number_setting_refuses_a_string():
                 continue
             place = section if name is None else f"{section}.{name}"
             mapping = {section: "nan"} if name is None else {section: {name: "nan"}}
-            with pytest.raises(ValueError, match=rf"^config\.{place} must be a number"):
+            with pytest.raises(
+                ValueError, match=f"^{re.escape(f'config.{place} must be a number')}"
+            ):
                 config_from_mapping(mapping)
             checked += 1
-    assert checked > 28
+    assert checked == expected
+    assert expected >= 28
 
 
 def test_a_dataclass_refuses_a_string_for_a_number():
-    with pytest.raises(ValueError, match=r"^collision_margin_m must be a number, got 'inf'$"):
+    with pytest.raises(
+        ValueError, match="^" + re.escape("collision_margin_m must be a number, got 'inf'")
+    ):
         Limits(collision_margin_m="inf")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match=r"^n_steps must be a number, got 'int:40'$"):
+    with pytest.raises(ValueError, match="^" + re.escape("n_steps must be a number, got 'int:40'")):
         Horizon(n_steps="int:40")  # type: ignore[arg-type]
 
 
@@ -211,3 +249,11 @@ def test_a_policy_takes_a_settings_mapping_as_its_config():
     policy = EgoPolicy(config={"limits": {"max_accel_mps2": 1.0}}, cruise_speed_mps=6.0)
     assert policy.config.limits.max_accel_mps2 == 1.0
     assert policy.config.cruise_speed_mps == 6.0
+
+
+@pytest.mark.parametrize("speed", ["5", "nan", "inf", True])
+def test_a_cruise_speed_that_is_no_number_is_refused(speed):
+    """`float` would read a settings file's "5" or "nan" (and a bool) as one."""
+    message = f"cruise_speed_mps must be a number, got {speed!r}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        EgoPolicy(cruise_speed_mps=speed)
