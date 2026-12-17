@@ -548,8 +548,8 @@ def _register_builtin_scenario(
 
     As :func:`register_scenario`, except that it is recorded as a built-in,
     and that a plugin which already replaced the built-in keeps the name:
-    ``examples.run`` can be imported after the plugins loaded (the viewer and
-    ``scenario-expand`` load them first), and a plugin replacing a built-in
+    ``examples.run`` can be imported after the plugins loaded (``scenario-expand``
+    loads them first), and a plugin replacing a built-in
     is warned about when it does (#1802), not silently undone later.
     """
     builtin = (scenario_cls, config_cls)

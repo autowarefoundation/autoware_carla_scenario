@@ -19,9 +19,9 @@ The check reads the source and never runs the scenario: it changes nothing at
 run time. The CARLA API a scenario calls is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), the
 statically typed CARLA client this framework runs on, imported as
-`import typesafe_carla.carla as carla`; the check gives ty strict stubs of it
-(see [The CARLA API](#the-carla-api)), so a misspelled CARLA method or a
-wrong argument type is an error too.
+`import typesafe_carla.carla as carla`, a fully annotated package that ty
+reads as it is (see [The CARLA API](#the-carla-api)), so a misspelled CARLA
+method or a wrong argument type is an error too.
 
 ## Running it
 
@@ -178,8 +178,7 @@ check's file whichever check cached it.
 
 When mypy stops without checking anyway -- it exits with a status other than
 0 or 1, or with 1 and no located error -- the check says so with a warning
-that carries mypy's message, trimmed (the cause first, mypy's complaints about
-the CARLA stubs last), instead of reading the silence as "nothing found"
+that carries mypy's message, trimmed, instead of reading the silence as "nothing found"
 (#3136). Causes left are a directory the check adds as a search path (one on
 `PYTHONPATH`, a plugin's) that holds its own `typing_extensions.py` or
 `mypy_extensions.py`, or a mypy that cannot read its bundled typeshed
@@ -203,22 +202,19 @@ too:
 
 ### The CARLA API
 
-typesafe_carla's CARLA API is generated from its typed Codon library. The
-check writes `.pyi` stubs of it from typesafe_carla's own inventory
-(`typecheck/carla_stubs.py`), once per typesafe_carla version, under the
-user's cache directory:
+typesafe_carla (1.0 and later) is an ordinary Python package with complete
+annotations (`py.typed`), so ty and mypy read its own types: there are no
+stubs to write. A class, method or argument the API does not have is an
+error, and so is a result that may be `None` used without a check.
 
-- every class with every method, field and property, with the types
-  typesafe_carla declares (overloads where it has several);
-- the enumerations with the members the run-time package has (aliases too);
-- `carla.command`;
-- the compatibility shortcuts of typesafe_carla's `Actor`: the methods of
-  its subclasses (`Vehicle.apply_control`, ...) that code calls on the `Actor`
-  the world returns, with the subclasses' signatures.
-
-There is no catch-all `__getattr__`: a name the API does not have is an error.
-The stubs are a partial stub package (`typesafe_carla-stubs`), so the rest of
-`typesafe_carla` (`paths`, `toolchain`, ...) resolves to the installed package.
+typesafe_carla keeps the CARLA Python API's compatibility shortcuts -- the
+methods of `Actor`'s subclasses called on the `Actor` the world returns
+(`world.get_actor(i).apply_control(...)`) -- but marks them `@deprecated`.
+The scenario check makes ty's `deprecated` rule an error
+(`typecheck/ty_scenario.toml`): narrow the actor to its kind first
+(`actor.as_vehicle().apply_control(...)`, `as_sensor()`,
+`as_traffic_light()`, ...), which also fails at once, with a clear message,
+on an actor of the wrong kind.
 
 ### Search paths
 
@@ -242,9 +238,8 @@ needs no type check.
 - Annotate the parameters and return type of every helper. An unannotated
   parameter is `Unknown` to ty, which checks nothing that flows through it.
 - Check an `Optional` before using it (`if cfg.min_speed_kmh is not None:`).
-  CARLA results that may be `None` (`Map.get_waypoint(...,
-  project_to_road=False)`, `World.try_spawn_actor`, ...) are `Optional` in the
-  stubs.
+  CARLA results that may be `None` (`Map.get_waypoint`,
+  `World.try_spawn_actor`, ...) are `Optional` in typesafe_carla.
 - Silence a diagnostic only where ty is wrong, with
   `# ty: ignore[<rule>]` on the line and a comment saying why.
 

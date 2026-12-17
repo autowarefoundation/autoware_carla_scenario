@@ -1,0 +1,827 @@
+//! The policy step (`policy.py`'s `EgoPolicy.drive`), as a pure function of
+//! its input and the driver's memory.
+//!
+//! [`StlDriver::step`] takes one [`StepInput`] -- plain data a binding
+//! translates a runtime's `DriveContext` into -- and returns one
+//! [`StepOutput`]: the trajectory, the turn-indicator command and every
+//! debug scalar the Python policy reports, under the same names. What the
+//! policy carries from one step to the next is [`Memory`], held inside the
+//! driver: one driver per session.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::StlDriverConfig;
+use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
+use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
+use crate::geometry::Pose;
+use crate::jsonf;
+use crate::optimizer::{Clock, Optimizer, PlanSolution};
+use crate::passing::{
+    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassingHistory,
+};
+use crate::perception::{
+    actors_in_rig, forecast_actors, light_requires_stop, pad_actor_discs, read_traffic_light,
+    standing_aside, Actor, LightObservation, TrafficLight,
+};
+use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
+use crate::rollout::{plan_xy, Params, RolloutInputs};
+use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
+use crate::ruleset::{validate_rules, Rule, RuleSet};
+use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
+use crate::signals::{col, DRIVING_COLUMNS};
+use crate::Error;
+
+/// The longest interval the acceleration anchor is rate-limited over: a
+/// longer gap between two steps is treated as this long.
+pub const MAX_ANCHOR_INTERVAL_S: f64 = 1.0;
+
+/// How far the road reaches either side of each route waypoint, as a map
+/// would say (`MapFiles.drivable_extent`), computed by the caller.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadExtents {
+    pub left_m: Vec<f64>,
+    pub right_m: Vec<f64>,
+}
+
+/// One step's input: what the Python policy reads off a `DriveContext`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepInput {
+    /// The step's time (`DriveContext.time_now_us`).
+    pub time_now_us: i64,
+    /// Route waypoints in the rig frame (`route_waypoints_in_rig`).
+    #[serde(default)]
+    pub route: Vec<[f64; 3]>,
+    /// The ego pose, rig to local (`latest_pose`); `None` before the first.
+    #[serde(default)]
+    pub anchor: Option<Pose>,
+    /// The ego's speed, m/s.
+    #[serde(default)]
+    pub speed_mps: f64,
+    /// The measured longitudinal acceleration; `None` without a dynamic state
+    /// (read as 0). Non-finite values may be written `"nan"`, `"inf"`.
+    #[serde(default, with = "crate::jsonf::opt")]
+    pub accel_mps2: Option<f64>,
+    /// Other actors, in the local frame.
+    #[serde(default)]
+    pub actors: Vec<Actor>,
+    /// The light governing the ego, when the runtime reports one.
+    #[serde(default)]
+    pub traffic_light: Option<LightObservation>,
+    /// The posted speed limit; 0 when unknown.
+    #[serde(default)]
+    pub speed_limit_mps: f64,
+    /// A velocity limit the runtime set for the ego; `None` for none.
+    #[serde(default, with = "crate::jsonf::opt")]
+    pub velocity_limit_mps: Option<f64>,
+    /// How far off its route the runtime asks the ego to drive, positive
+    /// left; 0 for none.
+    #[serde(default)]
+    pub lateral_offset_m: f64,
+    /// Where the road is around each route waypoint, when a map can say;
+    /// `None` drives lateral offsets as asked.
+    #[serde(default)]
+    pub road_extents: Option<RoadExtents>,
+}
+
+/// One step's output (`DriveResult`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StepOutput {
+    pub trajectory: Vec<PlanPoint>,
+    /// The runners-up, for inspection (`sampled_trajectories_in_rig`).
+    #[serde(default)]
+    pub sampled_trajectories: Vec<Vec<PlanPoint>>,
+    pub turn_indicator: TurnIndicator,
+    /// The step explained in the specification's terms, in the order the
+    /// Python policy builds its dictionary.
+    #[serde(with = "jsonf::map")]
+    pub debug_scalars: Vec<(String, f64)>,
+}
+
+impl StepOutput {
+    /// A debug scalar by name.
+    pub fn scalar(&self, name: &str) -> Option<f64> {
+        self.debug_scalars
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| *v)
+    }
+}
+
+/// One step's output with what produced it: the rollout inputs the search
+/// was given and its solution, when there was a search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepTrace {
+    pub output: StepOutput,
+    pub inputs: Option<RolloutInputs>,
+    pub solution: Option<PlanSolution>,
+}
+
+/// What one rollout carries from one step to the next (`_RolloutMemory`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    /// Last step's answer, to start this step's search from.
+    pub warm_start: Option<Params>,
+    /// The acceleration the last plan was anchored at, and when.
+    pub anchor_accel_mps2: Option<f64>,
+    pub anchor_time_us: Option<i64>,
+    /// Last step's reading of the light.
+    pub light: Option<TrafficLight>,
+    /// Set once the map has failed to say where the road is.
+    pub road_unreadable: bool,
+    /// The turn indicator last shown.
+    pub indicator: TurnIndicator,
+    /// What the passing rules read of the past.
+    pub passing_history: PassingHistory,
+    /// Where, in the local frame, the ego began going round a stopped
+    /// vehicle; `None` when it is not.
+    pub pass_start_xy: Option<P2>,
+    /// The box being gone round, local frame: `(centre, heading, length,
+    /// width)`.
+    pub passed_box: Option<(P2, P2, f64, f64)>,
+}
+
+impl StepTrace {
+    fn bare(output: StepOutput) -> StepTrace {
+        StepTrace {
+            output,
+            inputs: None,
+            solution: None,
+        }
+    }
+}
+
+/// Debug scalars, in insertion order, a later value replacing an earlier.
+#[derive(Default)]
+struct Scalars(Vec<(String, f64)>);
+
+impl Scalars {
+    fn set(&mut self, name: impl Into<String>, value: f64) {
+        let name = name.into();
+        match self.0.iter_mut().find(|(n, _)| *n == name) {
+            Some(entry) => entry.1 = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    fn extend(&mut self, other: Scalars) {
+        for (n, v) in other.0 {
+            self.set(n, v);
+        }
+    }
+}
+
+/// Where the ego is: the route table and its `(station, offset)` on it.
+type Frame = (RouteTable, f64, f64);
+
+/// The STL driver (`EgoPolicy`), for one session.
+pub struct StlDriver {
+    config: StlDriverConfig,
+    signalling_rules: RuleSet,
+    passing_rules: RuleSet,
+    optimizer: Optimizer,
+    memory: Memory,
+    clock: Option<Box<dyn Clock + Send>>,
+}
+
+impl std::fmt::Debug for StlDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StlDriver")
+            .field("config", &self.config)
+            .field("memory", &self.memory)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StlDriver {
+    /// A driver with the default rule sets for `config`.
+    pub fn new(config: StlDriverConfig) -> Result<StlDriver, Error> {
+        StlDriver::with_rules(config, None, None, None)
+    }
+
+    /// A driver whose specification, signalling or passing rules may be
+    /// replaced; a replacement is validated against this config's horizons
+    /// as the Python policy does.
+    pub fn with_rules(
+        config: StlDriverConfig,
+        rules: Option<Vec<Rule>>,
+        signalling_rules: Option<Vec<Rule>>,
+        passing_rules: Option<Vec<Rule>>,
+    ) -> Result<StlDriver, Error> {
+        config.validate()?;
+        let rules = match rules {
+            Some(r) => {
+                validate_rules(&r, config.horizon.n_steps)?;
+                r
+            }
+            None => build_rules(&config)?,
+        };
+        let signalling = match signalling_rules {
+            Some(r) => {
+                validate_rules(&r, config.signalling.n_samples())?;
+                r
+            }
+            None => build_signalling_rules(&config)?,
+        };
+        let passing = match passing_rules {
+            Some(r) => {
+                validate_rules(&r, config.passing.n_samples())?;
+                r
+            }
+            None => build_passing_rules(&config)?,
+        };
+        Ok(StlDriver {
+            signalling_rules: RuleSet::new(signalling, &SIGNALLING_COLUMNS)?,
+            passing_rules: RuleSet::new(passing, &crate::passing::PASSING_COLUMNS)?,
+            optimizer: Optimizer::new(RuleSet::new(rules, &DRIVING_COLUMNS)?, config.clone()),
+            config,
+            memory: Memory::default(),
+            clock: None,
+        })
+    }
+
+    pub fn config(&self) -> &StlDriverConfig {
+        &self.config
+    }
+
+    pub fn rules(&self) -> &RuleSet {
+        &self.optimizer.rules
+    }
+
+    pub fn signalling_rules(&self) -> &RuleSet {
+        &self.signalling_rules
+    }
+
+    pub fn passing_rules(&self) -> &RuleSet {
+        &self.passing_rules
+    }
+
+    pub fn optimizer(&self) -> &Optimizer {
+        &self.optimizer
+    }
+
+    pub fn memory(&self) -> &Memory {
+        &self.memory
+    }
+
+    pub fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.memory
+    }
+
+    /// Forget everything carried between steps, as at a session's start.
+    pub fn reset(&mut self) {
+        self.memory = Memory::default();
+    }
+
+    /// Give the driver a clock: the solve is then timed
+    /// (`stl_solve_seconds`) and `OptimizerConfig::time_budget_s` applies.
+    pub fn set_clock(&mut self, clock: Option<Box<dyn Clock + Send>>) {
+        self.clock = clock;
+    }
+
+    /// One policy step, reading the road from `input.road_extents`.
+    pub fn step(&mut self, input: &StepInput) -> StepOutput {
+        self.step_traced(input).output
+    }
+
+    /// [`StlDriver::step`], with the rollout inputs and the solution.
+    pub fn step_traced(&mut self, input: &StepInput) -> StepTrace {
+        match &input.road_extents {
+            Some(extents) => {
+                let mut road = PrecomputedExtents {
+                    left: &extents.left_m,
+                    right: &extents.right_m,
+                };
+                self.step_traced_with_road(input, Some(&mut road))
+            }
+            None => self.step_traced_with_road(input, None),
+        }
+    }
+
+    /// One policy step, asking `road` where the road is (`None`: lateral
+    /// offsets are driven as asked).
+    pub fn step_with_road(
+        &mut self,
+        input: &StepInput,
+        road: Option<&mut dyn RoadMap>,
+    ) -> StepOutput {
+        self.step_traced_with_road(input, road).output
+    }
+
+    /// [`StlDriver::step_with_road`], with the rollout inputs and the
+    /// solution.
+    pub fn step_traced_with_road(
+        &mut self,
+        input: &StepInput,
+        mut road: Option<&mut dyn RoadMap>,
+    ) -> StepTrace {
+        let config = self.config.clone();
+        let speed_mps = input.speed_mps;
+        let accel =
+            self.plausible_acceleration(input.accel_mps2.unwrap_or(0.0), Some(input.time_now_us));
+        let route = &input.route;
+        let Some(anchor) = input.anchor.filter(|_| route.len() >= 2) else {
+            // Not an error: the route has not arrived yet.
+            return StepTrace::bare(StepOutput {
+                trajectory: hold_plan(input.time_now_us, speed_mps, &config),
+                sampled_trajectories: Vec::new(),
+                turn_indicator: TurnIndicator::NoCommand,
+                debug_scalars: vec![
+                    ("stl_no_route".into(), 1.0),
+                    ("current_speed_mps".into(), speed_mps),
+                ],
+            });
+        };
+
+        // Read off the route as published: a side shift is not a turn.
+        let (indicator, indicator_scalars) = self.indicator(route);
+
+        let velocity_limit = input.velocity_limit_mps.filter(|v| v.is_finite());
+        let offset = if input.lateral_offset_m.is_finite() {
+            input.lateral_offset_m
+        } else {
+            0.0
+        };
+        let mut offset_here = offset;
+        let mut pass_scalars = Scalars::default();
+        let mut route: Vec<[f64; 3]> = route.clone();
+        let mut unshifted: Option<Frame> = None;
+        if offset != 0.0 {
+            let asked = vec![offset; route.len()];
+            let offsets = self.offsets_on_road(
+                &route,
+                &anchor,
+                &asked,
+                road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+            );
+            offset_here = offsets[0];
+            route = shift_route(&route, &offsets);
+        } else {
+            let mut passed = None;
+            if let Ok(frame) = self.locate_ego(&route, velocity_limit) {
+                let (p, scalars) = self.pass_offsets(&route, &anchor, input, &frame);
+                passed = p;
+                pass_scalars = scalars;
+                unshifted = Some(frame);
+            }
+            if let Some(passed) = passed {
+                unshifted = None;
+                let offsets = self.offsets_on_road(
+                    &route,
+                    &anchor,
+                    &passed,
+                    road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+                );
+                route = shift_route(&route, &offsets);
+            }
+        }
+
+        let frame = match unshifted {
+            Some(f) => Ok(f),
+            None => self.locate_ego(&route, velocity_limit),
+        };
+        let frame = match frame {
+            Ok(f) => f,
+            Err(_) => {
+                // A degenerate route: coasting is the right answer.
+                let mut scalars = Scalars::default();
+                scalars.set("stl_bad_route", 1.0);
+                scalars.set("current_speed_mps", speed_mps);
+                scalars.extend(indicator_scalars);
+                return StepTrace::bare(StepOutput {
+                    trajectory: hold_plan(input.time_now_us, speed_mps, &config),
+                    sampled_trajectories: Vec::new(),
+                    turn_indicator: indicator,
+                    debug_scalars: scalars.0,
+                });
+            }
+        };
+        let inputs = self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
+
+        let warm_start = self.memory.warm_start;
+        let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
+        let solution = self.optimizer.solve(&inputs, warm_start.as_ref(), clock);
+
+        let mut scalars = self.debug_scalars(&solution, &inputs, speed_mps);
+        scalars.extend(indicator_scalars);
+        scalars.extend(pass_scalars);
+        if offset != 0.0 {
+            scalars.set("lateral_offset_asked_m", offset);
+            scalars.set("lateral_offset_on_road_m", offset_here);
+        }
+
+        if solution.needs_fallback {
+            // Not the optimizer's best plan: it breaks a rule we said we
+            // would never break.
+            self.memory.warm_start = None;
+            let (table, station0, offset0) = &frame;
+            let output = StepOutput {
+                trajectory: emergency_brake_plan(
+                    input.time_now_us,
+                    speed_mps,
+                    &config,
+                    Some(table),
+                    *station0,
+                    *offset0,
+                ),
+                sampled_trajectories: Vec::new(),
+                turn_indicator: indicator,
+                debug_scalars: scalars.0,
+            };
+            return StepTrace {
+                output,
+                inputs: Some(inputs),
+                solution: Some(solution),
+            };
+        }
+        self.memory.warm_start = Some(solution.params);
+        let output = StepOutput {
+            trajectory: self.to_trajectory(&solution.params, &inputs, input.time_now_us),
+            sampled_trajectories: solution
+                .alternatives
+                .iter()
+                .map(|p| self.to_trajectory(p, &inputs, input.time_now_us))
+                .collect(),
+            turn_indicator: indicator,
+            debug_scalars: scalars.0,
+        };
+        StepTrace {
+            output,
+            inputs: Some(inputs),
+            solution: Some(solution),
+        }
+    }
+
+    /// The turn-indicator command, chosen by the signalling rules, and what
+    /// to report about it (`_indicator`).
+    fn indicator(&mut self, route: &[[f64; 3]]) -> (TurnIndicator, Scalars) {
+        let lit = self.memory.indicator;
+        let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
+        let (wanted, scores) =
+            choose_indicator(&self.signalling_rules, &xy, lit, &self.config.signalling);
+        self.memory.indicator = wanted;
+        let mut scalars = Scalars::default();
+        scalars.set("turn_indicator", wanted as i32 as f64);
+        for (candidate, score) in scores {
+            scalars.set(format!("stl_signal_{}", candidate.lower_name()), score);
+        }
+        (indicator_command(wanted, lit), scalars)
+    }
+
+    /// The shift round a stopped vehicle when the passing rules call for one
+    /// (`_pass_offsets`): offsets per route waypoint, or `None`.
+    fn pass_offsets(
+        &mut self,
+        route: &[[f64; 3]],
+        anchor: &Pose,
+        input: &StepInput,
+        frame: &Frame,
+    ) -> (Option<Vec<f64>>, Scalars) {
+        let limits = &self.config.limits;
+        let passing = &self.config.passing;
+        let half_width = limits.ego_width_m / 2.0;
+        let (table, station0, _) = frame;
+        let obstacle = find_stopped_obstacle(
+            &actors_in_rig(&input.actors, anchor),
+            table,
+            *station0,
+            limits.ego_front_m(),
+            limits.ego_rear_m(),
+            half_width,
+            passing,
+        );
+        let red = light_requires_stop(input.traffic_light.as_ref());
+        let parked = obstacle.is_some_and(|o| is_parked(&o, half_width, passing));
+        let now_s = input.time_now_us as f64 * 1e-6;
+        let memory = &mut self.memory;
+        memory
+            .passing_history
+            .record(now_s, obstacle.is_some(), parked, red, passing.wait_s);
+        let was_passing = memory.pass_start_xy.is_some();
+        let (go, (stay_score, go_score)) = choose_pass(
+            &self.passing_rules,
+            &memory.passing_history,
+            now_s,
+            was_passing,
+            passing,
+        );
+        let going = if go { obstacle } else { None };
+        match going {
+            None => memory.pass_start_xy = None,
+            Some(_) if memory.pass_start_xy.is_none() => {
+                let p = anchor.transform_point([0.0; 3]);
+                memory.pass_start_xy = Some([p[0], p[1]]);
+            }
+            Some(_) => {}
+        }
+        let start_xy = memory.pass_start_xy;
+        memory.passed_box = going.map(|g| {
+            let c = anchor.transform_point([g.centre_xy[0], g.centre_xy[1], 0.0]);
+            let h = anchor.rotate([g.heading_xy[0], g.heading_xy[1], 0.0]);
+            ([c[0], c[1]], [h[0], h[1]], g.length_m, g.width_m)
+        });
+        let mut scalars = Scalars::default();
+        scalars.set("passing", if going.is_some() { 1.0 } else { 0.0 });
+        scalars.set("stl_pass_stay", stay_score);
+        scalars.set("stl_pass_go", go_score);
+        if let Some(o) = &obstacle {
+            scalars.set("pass_obstacle_offset_m", o.offset_m);
+            scalars.set("pass_obstacle_half_width_m", o.half_width_m);
+            scalars.set("pass_obstacle_ahead_m", o.rear_m - station0);
+            scalars.set("pass_obstacle_alignment", o.alignment);
+            scalars.set("pass_obstacle_parked", if parked { 1.0 } else { 0.0 });
+        }
+        let (Some(going), Some(start_xy)) = (going, start_xy) else {
+            return (None, scalars);
+        };
+        let start_rig = anchor
+            .inverse()
+            .transform_point([start_xy[0], start_xy[1], 0.0]);
+        let (ramp_from, _) = table.project([start_rig[0], start_rig[1]]);
+        let stations: Vec<f64> = route
+            .iter()
+            .map(|p| table.project([p[0], p[1]]).0)
+            .collect();
+        let offsets = pass_offsets(
+            &stations,
+            ramp_from,
+            &going,
+            half_width,
+            limits.ego_front_m(),
+            limits.ego_rear_m(),
+            passing,
+        );
+        let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
+        let sum: f64 = offsets.iter().sum();
+        let sign = if sum > 0.0 {
+            1.0
+        } else if sum < 0.0 {
+            -1.0
+        } else {
+            0.0
+        };
+        scalars.set("pass_shift_m", largest * sign);
+        (Some(offsets), scalars)
+    }
+
+    /// The lateral offset at each waypoint, kept on the road the map shows
+    /// (`_offsets_on_road`); as asked without a map, or once the map has
+    /// failed to say.
+    fn offsets_on_road(
+        &mut self,
+        route: &[[f64; 3]],
+        anchor: &Pose,
+        asked: &[f64],
+        road: Option<&mut dyn RoadMap>,
+    ) -> Vec<f64> {
+        let Some(road) = road else {
+            return asked.to_vec();
+        };
+        if self.memory.road_unreadable {
+            return asked.to_vec();
+        }
+        let limits = &self.config.limits;
+        match offsets_on_road(
+            route,
+            anchor,
+            asked,
+            road,
+            limits.ego_width_m / 2.0,
+            limits.road_edge_margin_m,
+            20.0,
+        ) {
+            Ok(offsets) => offsets,
+            Err(_) => {
+                self.memory.road_unreadable = true;
+                asked.to_vec()
+            }
+        }
+    }
+
+    /// Confine the measured acceleration to the plan's envelope, moving no
+    /// faster than the jerk limit allows since the last anchor
+    /// (`_plausible_acceleration`).
+    fn plausible_acceleration(&mut self, measured_mps2: f64, time_now_us: Option<i64>) -> f64 {
+        if !measured_mps2.is_finite() {
+            return 0.0;
+        }
+        let limits = &self.config.limits;
+        let (lowest, highest) = limits.plan_accel_envelope();
+        let mut plausible = measured_mps2.clamp(lowest, highest);
+        if let Some(previous) = self.memory.anchor_accel_mps2 {
+            let interval = self.anchor_interval_s(self.memory.anchor_time_us, time_now_us);
+            let step = limits.plan_jerk_limit() * interval;
+            plausible = plausible.max(previous - step).min(previous + step);
+        }
+        self.memory.anchor_accel_mps2 = Some(plausible);
+        self.memory.anchor_time_us = time_now_us;
+        plausible
+    }
+
+    /// The time the anchor's rate limit covers (`_anchor_interval_s`).
+    fn anchor_interval_s(&self, previous_us: Option<i64>, now_us: Option<i64>) -> f64 {
+        let nominal = self.config.horizon.step_s;
+        let (Some(previous), Some(now)) = (previous_us, now_us) else {
+            return nominal;
+        };
+        let elapsed = (now - previous) as f64 * 1e-6;
+        if !elapsed.is_finite() || elapsed <= 0.0 {
+            return nominal;
+        }
+        elapsed.min(MAX_ANCHOR_INTERVAL_S)
+    }
+
+    /// The route table and the ego's `(station, offset)` on it
+    /// (`_locate_ego`).
+    fn locate_ego(&self, route: &[[f64; 3]], velocity_limit: Option<f64>) -> Result<Frame, Error> {
+        locate_ego(&self.config, route, velocity_limit)
+    }
+
+    /// Everything the rollout needs that does not depend on the plan
+    /// (`_build_inputs`).
+    fn build_inputs(
+        &mut self,
+        anchor: &Pose,
+        input: &StepInput,
+        speed_mps: f64,
+        accel_mps2: f64,
+        velocity_limit: Option<f64>,
+        frame: &Frame,
+    ) -> RolloutInputs {
+        let config = &self.config;
+        let (table, station0, offset0) = frame;
+        let light = read_traffic_light(
+            input.traffic_light.as_ref(),
+            *station0,
+            config,
+            speed_mps,
+            accel_mps2,
+            Some(anchor),
+            self.memory.light.as_ref(),
+        );
+        self.memory.light = Some(light);
+        let forecast = forecast_actors(
+            &input.actors,
+            anchor,
+            table,
+            *station0,
+            config,
+            velocity_limit,
+        );
+        let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
+        let (ego_offsets, ego_radius) = config.ego_footprint();
+        let (centres, radii) = pad_actor_discs(
+            &forecast.centres,
+            &forecast.radii,
+            config.limits.max_actor_discs,
+        );
+        let mut excused = standing_aside(&centres, &radii, table, *station0, &config.limits);
+        if let (Some((centre, heading, length, width)), false) =
+            (self.memory.passed_box, radii.is_empty())
+        {
+            let to_rig = anchor.inverse();
+            let c = to_rig.transform_point([centre[0], centre[1], 0.0]);
+            let h = to_rig.rotate([heading[0], heading[1], 0.0]);
+            let inside = inside_box(&centres[0], [c[0], c[1]], [h[0], h[1]], length, width, 0.5);
+            for (e, i) in excused.iter_mut().zip(inside) {
+                if i {
+                    *e = 1.0;
+                }
+            }
+        }
+        let gate = config.limits.gate_magnitude_m;
+        RolloutInputs {
+            route_xy: table.xy.clone(),
+            route_tangent: table.tangent.clone(),
+            route_curvature: table.curvature.clone(),
+            route_ds: table.ds,
+            published_length_m: table.published_length_m,
+            station0_m: *station0,
+            offset0_m: *offset0,
+            speed0_mps: speed_mps,
+            accel0_mps2: accel_mps2,
+            actor_centres: centres,
+            actor_radii: radii,
+            n_actors: forecast.n_actors,
+            n_forecast_discs: forecast.n_discs(),
+            ego_disc_offsets: ego_offsets,
+            ego_disc_radius: ego_radius,
+            lead_station_m: forecast.lead_station_m,
+            lead_speed_mps: forecast.lead_speed_mps,
+            stop_station_m: light.stop_station_m,
+            light_gate: if light.active { gate } else { -gate },
+            speed_limit_mps: target_speed,
+            progress_target_m: match velocity_limit {
+                None => config.progress_target_m(target_speed, speed_mps),
+                Some(_) => config.paced_progress_target_m(target_speed, speed_mps),
+            },
+            actor_excused: Some(excused),
+            route_end_station_m: Some(route_end_station_m(table, *station0, config)),
+        }
+    }
+
+    fn to_trajectory(
+        &self,
+        params: &Params,
+        inputs: &RolloutInputs,
+        time_now_us: i64,
+    ) -> Vec<PlanPoint> {
+        let (positions, headings) = plan_xy(params, inputs, &self.config);
+        trajectory(time_now_us, &positions, &headings, &self.config)
+    }
+
+    /// The step, explained in the specification's own terms
+    /// (`_debug_scalars`).
+    fn debug_scalars(
+        &self,
+        solution: &PlanSolution,
+        inputs: &RolloutInputs,
+        speed_mps: f64,
+    ) -> Scalars {
+        let mut s = Scalars::default();
+        s.set("stl_robustness", solution.robustness);
+        s.set(
+            "stl_fallback",
+            if solution.needs_fallback { 1.0 } else { 0.0 },
+        );
+        s.set("stl_solve_seconds", solution.solve_seconds);
+        s.set("stl_refine_steps", solution.n_refine_steps as f64);
+        // Every candidate is evaluated in the one path there is.
+        s.set("stl_vmap", 1.0);
+        s.set("current_speed_mps", speed_mps);
+        s.set("route_length_m", inputs.published_length_m);
+        s.set("n_actor_discs", inputs.n_forecast_discs as f64);
+        s.set(
+            "n_actor_discs_dropped",
+            inputs
+                .n_forecast_discs
+                .saturating_sub(inputs.n_actor_discs()) as f64,
+        );
+        s.set("n_actors", inputs.n_actors as f64);
+        s.set(
+            "light_active",
+            if inputs.light_gate > 0.0 { 1.0 } else { 0.0 },
+        );
+        for (name, value) in &solution.per_rule {
+            s.set(format!("stl_rule_{name}"), *value);
+        }
+        if let Some(rule) = &solution.imminent_rule {
+            s.set(format!("stl_fallback_rule_{rule}"), 1.0);
+        }
+        let signal = &solution.signal;
+        let rows = signal.rows().max(1) as f64;
+        s.set("target_speed_mps", inputs.speed_limit_mps);
+        s.set(
+            "plan_mean_speed_mps",
+            signal.column(col::SPEED).iter().sum::<f64>() / rows,
+        );
+        s.set(
+            "min_clearance_m",
+            signal
+                .column(col::CLEARANCE)
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min),
+        );
+        s.set(
+            "min_headway_slack_m",
+            signal
+                .column(col::HEADWAY_SLACK)
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min),
+        );
+        s
+    }
+}
+
+/// The route table, long enough for the fastest plan under
+/// `velocity_limit`, reaching back over the ego, and the ego's `(station,
+/// offset)` on it (`_locate_ego`).
+pub fn locate_ego(
+    config: &StlDriverConfig,
+    route: &[[f64; 3]],
+    velocity_limit: Option<f64>,
+) -> Result<Frame, Error> {
+    let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
+    let table = RouteTable::build(
+        &xy,
+        config.route_table_ds_m,
+        config.route_table_length_m(velocity_limit),
+        distance_behind_start(&xy, [0.0, 0.0]),
+    )?;
+    let (station, offset) = table.project([0.0, 0.0]);
+    Ok((table, station, offset))
+}
+
+/// Station of the end of the route where it ends; `+inf` where it goes on
+/// (`route_end_station_m`).
+pub fn route_end_station_m(table: &RouteTable, station0_m: f64, config: &StlDriverConfig) -> f64 {
+    let within = config.limits.route_ends_within_m;
+    if within > 0.0 && table.published_length_m - station0_m < within {
+        table.published_length_m
+    } else {
+        f64::INFINITY
+    }
+}

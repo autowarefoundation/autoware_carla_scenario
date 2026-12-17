@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Callable, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -343,7 +343,11 @@ class CarlaCameraSensor(CameraSensorBase):
         self._sensor = world.spawn_actor(camera_bp, transform, attach_to=actor)
         with self._generation_lock:
             generation = self._generation
-        self._sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        # typesafe_carla passes the measurement's own class (an Image), but
+        # types a listener Callable[[SensorData], object] for every sensor.
+        self._sensor.listen(
+            lambda data: self._on_sensor_data(cast("carla.Image", data), generation)
+        )
         self._attached = True
 
         logger.info(
@@ -512,7 +516,6 @@ def _bgr(
     image: "carla.Image",
 ) -> npt.NDArray[np.uint8]:
     """*image*'s pixels as an HxWx3 BGR array (CARLA's BGRA, alpha dropped)."""
-    # raw_data supports the buffer protocol, which its stub does not say.
-    array = np.frombuffer(cast(Any, image.raw_data), dtype=np.uint8)
+    array = np.frombuffer(image.raw_data, dtype=np.uint8)
     array = array.reshape((image.height, image.width, 4))  # BGRA
     return np.ascontiguousarray(array[:, :, :3])  # BGR

@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..nesting import NestedTooDeep, loads_json
 from ..failure import Failure
 from ..run_outputs import RUN_FILE_SUFFIXES
 from .scripts import BatchPaths, file_sha256
@@ -173,7 +174,7 @@ def write_json(path: Path, data: Any) -> None:
 
 def read_json(path: Path) -> Any:
     """Read the JSON file *path*."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    return loads_json(path.read_text(encoding="utf-8"))
 
 
 def read_submission_record(path: Path) -> SubmissionRecord | None:
@@ -187,19 +188,19 @@ def read_submission_record(path: Path) -> SubmissionRecord | None:
     listed: its sbatch failed) is ``None`` without one.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
-        logger.warning(
-            "Ignoring %s: it cannot be read as a submission record (%s)", path, exc
-        )
-        return None
-    except RecursionError:
+    except (RecursionError, NestedTooDeep):
         logger.warning(
             "Ignoring %s: it cannot be read as a submission record "
             "(it nests too deep to read)",
             path,
+        )
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "Ignoring %s: it cannot be read as a submission record (%s)", path, exc
         )
         return None
     if not isinstance(data, dict):
@@ -249,7 +250,7 @@ def sbatch_timed_out(submission: SubmissionRecord) -> bool:
 
 def no_job_note(submission: SubmissionRecord, now: float | None = None) -> str:
     """Why *submission*, which has no ``job_id``, has none (#1791), as
-    ``status``, ``wait``, ``resubmit`` and the viewer say it: its sbatch timed
+    ``status``, ``wait`` and ``resubmit`` say it: its sbatch timed
     out (the job may exist), it is still in flight, or the record is stale (its
     submitter stopped before sbatch returned)."""
     if sbatch_timed_out(submission):
@@ -291,12 +292,22 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             stream.write(text)
+        link = getattr(os, "link", None)
         try:
-            os.link(tmp, path)
+            if link is None:  # a platform without hard links
+                raise OSError(errno.ENOSYS, "no os.link on this platform")
+            link(tmp, path)
         except FileExistsError:
             return os.stat(tmp).st_nlink == 2
         except OSError as exc:
-            if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+            # EMLINK: Emscripten's (Pyodide's) link(), which never links.
+            if exc.errno not in (
+                errno.EPERM,
+                errno.ENOTSUP,
+                errno.EOPNOTSUPP,
+                errno.EMLINK,
+                errno.ENOSYS,
+            ):
                 raise
             try:
                 created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -407,20 +418,6 @@ class SubmissionRecord(_Record):
         cases its task runs in a record its submitter wrote; an object's key
         or a string's character in place of one), handed on as it is."""
         return list(self.document.get("chunks") or [])
-
-    def task_chunks(self) -> list[list[int]]:
-        """The record's ``chunks`` as the viewer reads them, a list of the
-        cases each task runs: none when they are not a list (missing,
-        ``null``, a number, a string, an object a hand or another version
-        left), and a chunk that is not a list is a task that runs none, so
-        that the tasks keep their numbers.  One bad record must not break
-        the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
-        what iterating them raised.  Each case is the value the chunk holds
-        (an int in a record its submitter wrote), handed on as it is."""
-        chunks = self.document.get("chunks")
-        if not isinstance(chunks, list):
-            return []
-        return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
 
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as
@@ -561,7 +558,7 @@ def manifest_of_text(text: str) -> Manifest | None:
     Raises what ``json.loads()`` raises for text that is not JSON (a
     :class:`ValueError`, a :class:`RecursionError` for text nested too deep
     for it), and nothing else."""
-    data = json.loads(text)
+    data = loads_json(text)
     if not isinstance(data, dict):
         return None
     return Manifest(data)
@@ -589,13 +586,6 @@ class Manifest(_Record):
         none."""
         scheduler = self.document.get("scheduler")
         return isinstance(scheduler, str) and scheduler == "flyte"
-
-    def listed_cases(self) -> list[ManifestCase]:
-        """The manifest's cases, as ``for case in manifest.get("cases") or
-        []`` gives them: none when it has none or false ones, the
-        :class:`TypeError` CPython raises for true ``cases`` it cannot
-        iterate (a number, ``true``)."""
-        return [ManifestCase(case) for case in self.document.get("cases") or []]
 
     def cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest["cases"]`` gives
@@ -765,7 +755,7 @@ def recorded_verdict(record: CaseOutcome | None) -> bool | None:
     A ``result`` that cannot be reported (:func:`readable_result`: its
     ``message``, ``elapsed_seconds``, ``condition_statuses`` or ``failure``
     missing or of the wrong type) holds no verdict either (#1726), so that the counts of
-    ``scenario-slurm status`` and ``wait``, the viewer, ``collect`` and
+    ``scenario-slurm status`` and ``wait``, ``collect`` and
     ``resubmit`` all agree that it did not pass."""
     if record is None:
         return None
@@ -785,7 +775,7 @@ def _verdict_of_result(result: JsonObject) -> bool | None:
 
 def verdict_of_document(document: Any) -> bool | None:
     """:func:`recorded_verdict` of a case's outcome as ``json.loads()``
-    reads it (``ui.cases`` reads the file itself): ``None`` for a document
+    reads it (``run_results.cases`` reads the file itself): ``None`` for a document
     that is not an object, or whose ``result`` is not one."""
     if not isinstance(document, dict):
         return None
@@ -809,8 +799,8 @@ class BatchLayout(BatchPaths):
         """Create the batch's next submission record from *record* (its
         ``index`` set), atomically; that index.
 
-        Two submitters of one batch at once -- two viewer tabs, the viewer
-        and ``scenario-slurm resubmit`` -- each get an index of their own
+        Two submitters of one batch at once -- two ``scenario-slurm
+        resubmit`` runs -- each get an index of their own
         (#1352): the record is created exclusively, and an index another
         submitter took is passed over.  :func:`write_json` then fills it in.
         """
@@ -879,7 +869,7 @@ class BatchLayout(BatchPaths):
         path = self.submission(index)
         if not self.own(path):
             raise FileNotFoundError(f"{path} is reached through a symbolic link")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
         return SubmissionRecord(data)
@@ -902,7 +892,7 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = loads_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):
@@ -919,7 +909,7 @@ class BatchLayout(BatchPaths):
         if not path.is_file() or not self.own(path):
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = loads_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict):

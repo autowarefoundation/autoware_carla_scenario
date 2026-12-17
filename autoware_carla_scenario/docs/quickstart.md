@@ -30,13 +30,10 @@ uv sync
 
 This also installs [`carla-driver-interface`](https://github.com/hakuturu583/carla_driver_interface)
 2.x, the policy side of the gRPC contract (versioned on its own; the framework requires
-`carla-driver-interface>=2.7.0,<3`, so a policy accepting 2.7.0 or a later 2.x shares
+`carla-driver-interface>=2.9.0,<3`, so a policy accepting 2.9.0 or a later 2.x shares
 the environment),
-and the CARLA client, typesafe_carla. Its wheel carries a prebuilt CPython package.
-Where that package does not match the installed toolchain, the first run that
-imports the client builds it once instead (15-50 min, ~14 GB of memory, needs `cc`)
-into `~/.cache/typesafe_carla`. `uv run typesafe-codon pycarla` does that ahead of
-time, and says "nothing to build" when the prebuilt package applies.
+and the CARLA client, typesafe_carla: a typed Python package over a native
+library that its wheel carries, so nothing is compiled.
 
 ## 2. Download CARLA
 

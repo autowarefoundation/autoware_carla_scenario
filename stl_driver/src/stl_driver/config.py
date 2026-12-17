@@ -1,32 +1,96 @@
 # SPDX-License-Identifier: Apache-2.0
 """Every tunable in one place.
 
-Split into four frozen dataclasses so that the rule library, the rollout and
-the optimizer can each be handed only what they need -- and so a test can vary
-one limit without constructing a whole policy.
+Split into frozen dataclasses so that each part of the policy -- the rules,
+the rollout, the search, the signalling and passing decisions -- reads only
+what it needs, and so a test can vary one limit without constructing a whole
+policy.
+
+**The defaults live in the Rust core** (`core/src/config.rs`), which is what
+drives: every field below reads its default from ``stl_driver._core``, and
+every dataclass is validated by the core as it is built, so the two cannot
+disagree (``tests/test_binding.py`` checks that they have the same fields).
+What is written here is the field list, its types and what each setting
+means. To change a default, change it in the core.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, is_dataclass, replace
-from typing import Any, TypeVar, get_args, get_type_hints
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from typing import Any
 
-from stl_driver.passing import Passing
-from stl_driver.signalling import Signalling
+from stl_driver import _core
 
 __all__ = [
     "Horizon",
     "Limits",
     "OptimizerConfig",
+    "Passing",
     "STLDriverConfig",
+    "Signalling",
+    "config_from_json",
     "config_from_mapping",
+    "config_to_json",
 ]
 
+#: Settings the core still accepts, so that a settings file written for the
+#: torch implementation loads, and ignores: there is nothing to compile, no
+#: thread pool and no device. They are not fields here.
+IGNORED_SETTINGS = {"optimizer": ("torch_threads", "compile_search", "device")}
 
-#: A speed: a float, or a ``torch.Tensor`` of them (the rollout's).
-_Speed = TypeVar("_Speed")
+_DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
+
+
+def _default(section: str | None, name: str) -> Any:
+    """The core's default for ``name`` (in ``section``, or at the top level)."""
+    return (_DEFAULTS if section is None else _DEFAULTS[section])[name]
+
+
+#: Which part of the config each dataclass is, for validating it alone.
+_SECTIONS: dict[str, str | None] = {
+    "Horizon": "horizon",
+    "Limits": "limits",
+    "OptimizerConfig": "optimizer",
+    "Signalling": "signalling",
+    "Passing": "passing",
+    "STLDriverConfig": None,
+}
+
+
+def _jsonable(value: Any) -> Any:
+    """``value`` with every number JSON cannot carry written as the core reads
+    it: ``"nan"``, ``"inf"``, ``"-inf"``, and ``"int:<digits>"``."""
+    if isinstance(value, Mapping):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return "nan" if math.isnan(value) else ("inf" if value > 0.0 else "-inf")
+    # The core reads integers from -2**63 to 2**64 - 1 exactly; one outside
+    # that travels as its digits, so it is refused by name, not by the parser.
+    if isinstance(value, int) and not isinstance(value, bool) and not -(2**63) <= value < 2**64:
+        return f"int:{value}"
+    return value
+
+
+def _dumps(value: Any) -> str:
+    # `default=repr`: an object JSON cannot hold reaches the core as text, which
+    # it refuses by name ("must be a number, got ...") as Python used to.
+    return json.dumps(_jsonable(value), default=repr, allow_nan=False)
+
+
+def _validate(settings: Any) -> None:
+    """Have the core check ``settings``, one dataclass of the config.
+
+    Raises:
+        ValueError: worded as the core words it.
+    """
+    section = _SECTIONS[type(settings).__name__]
+    values = asdict(settings)
+    _core.validate_config(_dumps(values if section is None else {section: values}))
 
 
 @dataclass(frozen=True)
@@ -39,14 +103,11 @@ class Horizon:
     inside the plan.
     """
 
-    n_steps: int = 40
-    step_s: float = 0.1
+    n_steps: int = _default("horizon", "n_steps")
+    step_s: float = _default("horizon", "step_s")
 
     def __post_init__(self) -> None:
-        if self.n_steps <= 0:
-            raise ValueError(f"n_steps must be positive, got {self.n_steps}")
-        if not math.isfinite(self.step_s) or self.step_s <= 0.0:
-            raise ValueError(f"step_s must be positive, got {self.step_s}")
+        _validate(self)
 
     @property
     def duration_s(self) -> float:
@@ -90,9 +151,9 @@ class Limits:
     #: Allowed overshoot of the target speed -- the lower of the cruise speed
     #: and the posted limit (`STLDriverConfig.target_speed_mps`) -- before
     #: `speed_limit` is violated.
-    speed_tolerance_mps: float = 0.5
+    speed_tolerance_mps: float = _default("limits", "speed_tolerance_mps")
     #: Fallback cap when the runtime reports no speed limit (0 means unknown).
-    default_speed_limit_mps: float = 13.9
+    default_speed_limit_mps: float = _default("limits", "default_speed_limit_mps")
     #: How much room under the limit still counts as more room.
     #:
     #: `speed_headroom` reads exactly above the limit and saturates below it,
@@ -118,25 +179,25 @@ class Limits:
     #: -- the rule has almost no say until the limit is upon it, and on the
     #: road plans crossed it on 2.5% of steps against 0.2% before. 0.75 keeps
     #: the approach under gradient while refusing to pay for a dawdle.
-    speed_headroom_scale_mps: float = 0.75
+    speed_headroom_scale_mps: float = _default("limits", "speed_headroom_scale_mps")
     #: Stop this far short of the reported traffic-light distance.
     #:
     #: Both are measured at the rig origin, the rear axle, so this is what
     #: keeps the front bumper (`ego_front_m`, 3.75 m) short of the line. It
     #: gives way only to the room a moving vehicle can no longer stop short
     #: of -- see `perception.read_traffic_light`.
-    stop_line_margin_m: float = 4.0
+    stop_line_margin_m: float = _default("limits", "stop_line_margin_m")
     #: A published route shorter than this ends where it ends, and the vehicle
     #: stops there (`stop_at_route_end`). The runtime publishes a fixed length
     #: of road ahead (`route_horizon_m`, 80 m) wherever the road goes on, so a
     #: shorter one is a route that stops: a stop on the way it was sent to (a
     #: bus stop), or the end of the road.  0 turns stopping at a route's end
     #: off: the rule then never applies.
-    route_ends_within_m: float = 60.0
+    route_ends_within_m: float = _default("limits", "route_ends_within_m")
 
     # -- safety ------------------------------------------------------------
     #: Clearance kept from every predicted actor footprint.
-    collision_margin_m: float = 0.6
+    collision_margin_m: float = _default("limits", "collision_margin_m")
     # -- following distance, after RSS ------------------------------------
     #: The longitudinal safe distance follows the Responsibility-Sensitive
     #: Safety model (Shalev-Shwartz, Shammah & Shashua 2017), which asks:
@@ -155,23 +216,23 @@ class Limits:
     #: with the lead 29 m away.
     #:
     #: Response delay before our braking takes effect.
-    rss_response_s: float = 0.5
+    rss_response_s: float = _default("limits", "rss_response_s")
     #: What we might still be doing during that delay.
-    rss_response_accel_mps2: float = 2.0
+    rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
     #: The braking we guarantee to apply afterwards.
-    rss_brake_mps2: float = 4.0
+    rss_brake_mps2: float = _default("limits", "rss_brake_mps2")
     #: The hardest the vehicle ahead might brake. Larger is more conservative.
-    rss_lead_brake_mps2: float = 8.0
+    rss_lead_brake_mps2: float = _default("limits", "rss_lead_brake_mps2")
     #: Never ride closer than this, whatever the arithmetic says.
-    standstill_gap_m: float = 2.5
+    standstill_gap_m: float = _default("limits", "standstill_gap_m")
     #: Half-width of the corridor `lane_keeping` allows.
-    lane_half_width_m: float = 1.2
+    lane_half_width_m: float = _default("limits", "lane_half_width_m")
     #: How far inside the road's edge the vehicle's side keeps when the runtime
     #: asks for a lateral offset and the map says where the edge is
     #: (`stl_driver.road`). The Euro NCAP road-edge limit is 0.1 m *past* it;
     #: this keeps a car 2.1 m wide on the right side of that with room for
     #: how closely it follows the route.
-    road_edge_margin_m: float = 0.15
+    road_edge_margin_m: float = _default("limits", "road_edge_margin_m")
 
     # -- comfort -----------------------------------------------------------
     #: What `comfort` asserts. These bounds belong to the *specification*: they
@@ -179,12 +240,12 @@ class Limits:
     #: command is a little tighter -- see `plan_bound_inset` and the two
     #: accessors below, which is what everything building or anchoring a plan
     #: must ask, rather than reaching for these.
-    max_accel_mps2: float = 2.0
-    max_decel_mps2: float = 4.0
-    max_jerk_mps3: float = 4.0
-    max_lat_accel_mps2: float = 2.5
+    max_accel_mps2: float = _default("limits", "max_accel_mps2")
+    max_decel_mps2: float = _default("limits", "max_decel_mps2")
+    max_jerk_mps3: float = _default("limits", "max_jerk_mps3")
+    max_lat_accel_mps2: float = _default("limits", "max_lat_accel_mps2")
     #: Only the fallback plan may exceed `max_decel_mps2`.
-    emergency_decel_mps2: float = 7.0
+    emergency_decel_mps2: float = _default("limits", "emergency_decel_mps2")
     #: How far inside the comfort bounds a plan keeps itself.
     #:
     #: Landing exactly on a bound leaves the rule reading exactly zero, where
@@ -201,14 +262,14 @@ class Limits:
     #: asked for anything, a fifth of the budget, which made `comfort`
     #: unsatisfiable by every candidate on the steps that followed a hard stop.
     #: The vehicle's only relief was to pull away more gently than it meant to.
-    plan_bound_inset: float = 0.98
+    plan_bound_inset: float = _default("limits", "plan_bound_inset")
 
     # -- liveness ----------------------------------------------------------
     #: `makes_progress` asks for this fraction of what free-flow travel over
     #: the horizon would cover. Below 1 so that ordinary caution -- easing off
     #: for a curve, following a slightly slower vehicle -- does not read as a
     #: violation; it is a floor on effort, not a demand to speed.
-    progress_fraction: float = 0.5
+    progress_fraction: float = _default("limits", "progress_fraction")
     #: Where the runtime sets the ego a velocity limit (a scenario running a
     #: test at a speed), `makes_progress` asks instead for this fraction of
     #: what holding that speed covers -- reached from the current speed at
@@ -217,17 +278,17 @@ class Limits:
     #: this fraction of the limit and the limit's tolerance over it, where
     #: nothing else binds; when something does, `makes_progress` gives way as
     #: it always does.
-    pace_fraction: float = 0.98
+    pace_fraction: float = _default("limits", "pace_fraction")
     #: The acceleration that pace is reached at: inside `max_accel_mps2`, so
     #: that a pull-away to the speed set can keep `comfort`.
-    pace_accel_mps2: float = 1.5
+    pace_accel_mps2: float = _default("limits", "pace_accel_mps2")
     #: Surplus distance beyond the progress target that stops earning reward.
     #: Finite on purpose -- an unbounded liveness reward would eventually
     #: outbid a hard safety rule, which is exactly the trade no specification
     #: should be willing to make.
-    progress_margin_m: float = 5.0
+    progress_margin_m: float = _default("limits", "progress_margin_m")
     #: Below this the vehicle counts as stopped rather than crawling.
-    creep_speed_mps: float = 1.0
+    creep_speed_mps: float = _default("limits", "creep_speed_mps")
     #: Clearance below which something counts as obstructing us, for the
     #: purpose of excusing a lack of progress.
     #:
@@ -238,7 +299,7 @@ class Limits:
     #: metres -- crossing traffic, a vehicle alongside at a junction -- and 60
     #: were clear at that instant but blocked later in the same horizon. Only
     #: 15 were genuine.
-    liveness_clearance_m: float = 2.0
+    liveness_clearance_m: float = _default("limits", "liveness_clearance_m")
     #: How little room to stop must be left before a red light excuses being
     #: stopped rather than merely slowing.
     #:
@@ -253,17 +314,17 @@ class Limits:
     #: red light anywhere ahead a licence to stand still: standing still
     #: satisfies every other rule, so the vehicle braked for a light 26 m away,
     #: stopped 18.7 m short of it, and stayed there until it went green.
-    liveness_stop_gap_m: float = 1.0
+    liveness_stop_gap_m: float = _default("limits", "liveness_stop_gap_m")
 
     # -- geometry ----------------------------------------------------------
     #: Ego body dimensions, used to build its collision footprint.
-    ego_length_m: float = 4.7
-    ego_width_m: float = 2.0
+    ego_length_m: float = _default("limits", "ego_length_m")
+    ego_width_m: float = _default("limits", "ego_width_m")
     #: Distance from the rig origin to the centre of the body. The rig frame
     #: is anchored at the rear axle, not the vehicle centre, so a footprint
     #: centred on the origin would sit most of a car length too far back and
     #: over-report forward clearance.
-    ego_rear_axle_to_centre_m: float = 1.4
+    ego_rear_axle_to_centre_m: float = _default("limits", "ego_rear_axle_to_centre_m")
 
     #: How much wider than the true body a footprint may be.
     #:
@@ -275,7 +336,7 @@ class Limits:
     #: brakes on an empty road. Capping the inflation instead, and using
     #: however many discs that takes, keeps the approximation honest where it
     #: matters. See `footprint_discs`.
-    footprint_max_inflation_m: float = 0.15
+    footprint_max_inflation_m: float = _default("limits", "footprint_max_inflation_m")
     #: Lateral half-extent within which an actor's *centre* counts as being
     #: in our lane, and so as something to follow.
     #:
@@ -283,19 +344,19 @@ class Limits:
     #: to qualify widens the window to +-2.6 m, which reaches into the
     #: neighbouring lane -- and a car passing in the next lane then becomes
     #: the vehicle we are following, a few metres ahead.
-    lead_capture_half_width_m: float = 1.7
+    lead_capture_half_width_m: float = _default("limits", "lead_capture_half_width_m")
 
     # -- prediction --------------------------------------------------------
     #: Predict other vehicles along the road rather than in a straight line.
     #: See `_predict_centres` for what each model gets wrong.
-    frenet_prediction: bool = True
+    frenet_prediction: bool = _default("limits", "frenet_prediction")
     #: Time constant on an actor's lateral rate relative to our route. 0
     #: integrates it unchanged over the whole horizon.
-    prediction_lateral_decay_s: float = 1.5
+    prediction_lateral_decay_s: float = _default("limits", "prediction_lateral_decay_s")
     #: How far off the route Frenet coordinates still describe a vehicle
     #: usefully. Beyond it -- or behind the route's start -- the straight
     #: line is the more honest model, and the two are mixed per actor.
-    frenet_prediction_half_width_m: float = 8.0
+    frenet_prediction_half_width_m: float = _default("limits", "frenet_prediction_half_width_m")
     #: How near a predicted disc must come before the rollout is told about it.
     #:
     #: Measured against the disc's *closest approach over the horizon*, which
@@ -316,7 +377,7 @@ class Limits:
     #: came within 61.3 m on any step. Gating there cuts the search from 59.9
     #: to 48.8 ms and the forecast's own cost with it. See
     #: `_drop_traffic_out_of_reach`.
-    actor_reach_m: float = 60.0
+    actor_reach_m: float = _default("limits", "actor_reach_m")
 
     # -- numerics ----------------------------------------------------------
     #: How many actor footprint discs the rollout is given, always.
@@ -336,12 +397,12 @@ class Limits:
     #: produces. Discs beyond it are dropped farthest-first, which is the right
     #: way round: `collision_free` is a minimum, so only the nearest can decide
     #: it.
-    max_actor_discs: int = 48
+    max_actor_discs: int = _default("limits", "max_actor_discs")
     #: Distance-like columns saturate here rather than running to infinity.
     #: An unbounded column would collapse the softmax weights inside `And` and
     #: dominate the weighted objective -- the sort of bug that shows up as
     #: "the policy ignores red lights whenever there is no vehicle ahead".
-    saturation_m: float = 100.0
+    saturation_m: float = _default("limits", "saturation_m")
     #: Magnitude of the +-gate columns that drive the implications.
     #:
     #: `Implies(a, b)` is `max(-rho_a, rho_b)`, so this one number sets both
@@ -351,7 +412,10 @@ class Limits:
     #: 1 m overshoot and starve the optimizer of gradient -- and the per-rule
     #: `margin` in the objective is what stops the vacuous `+gate` from
     #: dominating. 20 m comfortably brackets both.
-    gate_magnitude_m: float = 20.0
+    gate_magnitude_m: float = _default("limits", "gate_magnitude_m")
+
+    def __post_init__(self) -> None:
+        _validate(self)
 
     def plan_accel_envelope(self) -> tuple[float, float]:
         """Accelerations a plan may command, as ``(lowest, highest)``.
@@ -399,25 +463,11 @@ class Limits:
         brake = -lowest
         return brake, brake / (2.0 * self.plan_jerk_limit())
 
-    def stopping_distance(self, speed: _Speed) -> _Speed:
-        """``v^2 / 2b + v * b / 2j`` (`stopping_terms`) at *speed*, unfloored.
-
-        Plain arithmetic, so it takes a float or a ``torch.Tensor`` alike and
-        keeps the tensor's gradient: the one place the formula is written,
-        for `stopping_distance_m`, `stop_on_red`'s slack and `makes_progress`'s
-        demand in the rollout.
-        """
-        brake, ramp = self.stopping_terms()
-        # Squared as each caller always squared it, to the last bit: a
-        # float's ``**`` goes through libm's pow, which is not always the
-        # rounded ``v * v``, and a tensor's ``v * v`` accumulates its gradient
-        # in another order than ``v**2`` does.
-        square = speed * speed if isinstance(speed, float) else speed**2  # type: ignore[operator]
-        return square / (2.0 * brake) + speed * ramp  # type: ignore[operator,no-any-return]
-
     def stopping_distance_m(self, speed_mps: float) -> float:
         """Room a plan needs to stop from ``speed_mps``, as `stop_on_red` counts it."""
-        return float(self.stopping_distance(max(0.0, float(speed_mps))))
+        brake, ramp = self.stopping_terms()
+        speed = max(0.0, float(speed_mps))
+        return speed * speed / (2.0 * brake) + speed * ramp
 
     def stop_room_m(self, speed_mps: float, accel_mps2: float = 0.0) -> float:
         """The most room `stop_on_red` will ask for while a plan stops.
@@ -453,41 +503,13 @@ class Limits:
             peak = max(peak, covered + self.stopping_distance_m(speed))
         return peak
 
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.gate_magnitude_m):
-            raise ValueError(f"gate_magnitude_m must be finite, got {self.gate_magnitude_m}")
-        if self.gate_magnitude_m <= self.stop_line_margin_m:
-            raise ValueError(
-                "gate_magnitude_m must exceed stop_line_margin_m, or ordinary "
-                "stop-line overshoots would be clipped"
-            )
-        if not math.isfinite(self.route_ends_within_m) or self.route_ends_within_m < 0.0:
-            raise ValueError(
-                "route_ends_within_m must be finite and not negative, "
-                f"got {self.route_ends_within_m}"
-            )
-        if not 0.0 < self.plan_bound_inset <= 1.0:
-            raise ValueError("plan_bound_inset must be a fraction of the comfort bounds")
-        # Set from a settings file too (`config_from_mapping`), where a sign
-        # slip would otherwise turn a bound into one no plan can meet.
-        for name in (
-            "max_accel_mps2",
-            "max_decel_mps2",
-            "max_jerk_mps3",
-            "max_lat_accel_mps2",
-            "emergency_decel_mps2",
-        ):
-            value = getattr(self, name)
-            if not math.isfinite(value) or value <= 0.0:
-                raise ValueError(f"{name} must be positive, got {value}")
-
 
 @dataclass(frozen=True)
 class OptimizerConfig:
     """Search budget and shape."""
 
     #: Quasi-random seeds drawn once at construction and reused every step.
-    n_samples: int = 64
+    n_samples: int = _default("optimizer", "n_samples")
     #: Adam steps applied to each seed, all of them taken unless
     #: `time_budget_s` is set.
     #:
@@ -496,7 +518,7 @@ class OptimizerConfig:
     #: changes when the work happens rather than how much of it there is. The
     #: ceiling was 8 before, and raising this to it would roughly double the
     #: policy's latency past the 100 ms step it has to fit inside.
-    n_refine_steps: int = 4
+    n_refine_steps: int = _default("optimizer", "n_refine_steps")
     #: How many starting points the gradient stage descends from at once.
     #:
     #: Descending from one finds the nearest local optimum, and which one that
@@ -528,13 +550,13 @@ class OptimizerConfig:
     #: route: satisfied 95.2/95.5/95.8% at one seed against 96.2/97.8/98.2% at
     #: eight, with the emergency plan driven 7/7/7 times against 2/4/4. No
     #: collisions either way.
-    n_refine_seeds: int = 8
-    learning_rate: float = 0.3
+    n_refine_seeds: int = _default("optimizer", "n_refine_seeds")
+    learning_rate: float = _default("optimizer", "learning_rate")
     #: Inverse temperature schedule for the smoothed objective: start soft so
     #: every timestep contributes gradient, finish sharp so the last steps
     #: optimize something close to the true min.
-    temperature_start: float = 2.0
-    temperature_end: float = 8.0
+    temperature_start: float = _default("optimizer", "temperature_start")
+    temperature_end: float = _default("optimizer", "temperature_end")
     #: Wall-clock bound on the whole search, or ``None`` to always take every
     #: refinement step above.
     #:
@@ -560,15 +582,15 @@ class OptimizerConfig:
     #: spent the budget: before it there is no measured step cost to predict
     #: with. A budget that leaves less than one step after sampling is overrun
     #: by up to that step; every later step is predicted.
-    time_budget_s: float | None = None
+    time_budget_s: float | None = _default("optimizer", "time_budget_s")
     #: Fixed for reproducibility -- the runtime's rollouts are seeded, and a
     #: policy that re-randomised would make them irreproducible.
-    seed: int = 0
+    seed: int = _default("optimizer", "seed")
     #: How far into the horizon a hard-rule violation must fall to count as
     #: imminent enough for the emergency plan. Beyond this the optimizer is
     #: already slowing for it and the next replan -- a tenth of a second
     #: later, with a fresh forecast -- gets another say.
-    fallback_window_s: float = 1.2
+    fallback_window_s: float = _default("optimizer", "fallback_window_s")
     #: How much better a different plan must be, in merit (the exact
     #: weighted objective `solve` selects on, not the robustness), before it
     #: is preferred over continuing last step's.
@@ -585,113 +607,87 @@ class OptimizerConfig:
     #: Continuity is a property of a *sequence* of plans, so it cannot be
     #: written as a rule about one plan; it belongs here, in how the search
     #: chooses, rather than in what the specification demands.
-    continuity_margin: float = 0.3
+    continuity_margin: float = _default("optimizer", "continuity_margin")
     #: Candidates echoed back as `DriveResult.sampled_trajectories_in_rig`.
-    n_reported_candidates: int = 4
-    #: Threads torch may use.
-    #:
-    #: This was 2, on the grounds that the tensors here are tiny and more
-    #: threads would cost more in synchronisation than they saved in
-    #: arithmetic. That stopped being true when the actor discs were padded to
-    #: a fixed width and the search compiled: 67 candidates over 40 timesteps
-    #: against 48 discs is no longer tiny. Measured, one configuration per
-    #: process so that nothing recompiles for the wrong reason: 91.2 ms at one
-    #: thread, 71.9 at two, 59.9 at four, 61.5 at eight.
-    torch_threads: int = 4
-    #: Compile the two hot paths with ``torch.compile`` before driving.
-    #:
-    #: On, and measured on the road rather than on a bench -- for two drives
-    #: this was the wrong answer, and what made it right is worth keeping,
-    #: because both faults were the same fault and neither is visible on a
-    #: bench.
-    #:
-    #: `torch.compile` specialises on what it sees, so anything that varies
-    #: step to step is a new graph compiled mid-drive, inside the policy's own
-    #: deadline. It specialised first on the *values* of the Python floats in
-    #: `RolloutInputs` -- the ego station, the route length, the speed -- and a
-    #: 400-step drive went from 57.9 s to 200.5 s against dynamo's
-    #: recompilation limit. Those are 0-d tensors now. It then specialised on
-    #: two *shapes*: the actor footprint tensor, as wide as there are vehicles
-    #: nearby, and the candidate batch, one row wider once a previous plan
-    #: exists to warm start from. Both are fixed widths now -- see
-    #: `Limits.max_actor_discs` and `RobustnessOptimizer._candidates`.
-    #:
-    #: A bench sees none of this: traffic density is what varies, and a bench
-    #: pins it. Two runs each on a pinned route through thirty vehicles, per
-    #: step: median solve 0.0749/0.0751 s eager against 0.0636/0.0658 s
-    #: compiled, p95 0.0863/0.0865 against 0.0737/0.0750, worst step
-    #: 0.1015/0.1008 against 0.0897/0.0827. Against a 0.100 s timestep that
-    #: last column is the one that decides: compiled fits inside it on every
-    #: step of both runs, and eager does not on either. Specification
-    #: satisfaction was 85.5/86.2% against 87.2/83.5% -- a spread the closed
-    #: loop cannot resolve, so latency is what this is bought for.
-    #:
-    #: The compile itself costs a few seconds, paid in `prepare` before the
-    #: runtime is waiting. Failure there is caught and falls back to eager.
-    compile_search: bool = True
-    #: Where the search runs: ``"cpu"``, ``"cuda"``, or ``"auto"``.
-    #:
-    #: CPU is the default because it is faster at this size, not merely
-    #: smaller: 64 candidates over a 40-step horizon is small enough that
-    #: kernel launch latency dominates the arithmetic. It stops being the
-    #: right answer if the search grows -- a few thousand candidates puts the
-    #: batched STL masks into the tens of millions of elements -- so the
-    #: choice is exposed rather than assumed. It needs a CUDA build of torch,
-    #: which PyPI's Linux wheel is.
-    #:
-    #: Worth knowing before reaching for it: measured on this specification,
-    #: 64x the samples and 25x the refinement steps with no time limit at all
-    #: changed the fraction of steps satisfying the specification by nothing
-    #: whatever, and rescued exactly zero violations. The violations are
-    #: situations with no satisfying plan, not searches that ran out of time.
-    device: str = "cpu"
+    n_reported_candidates: int = _default("optimizer", "n_reported_candidates")
 
     def __post_init__(self) -> None:
-        # Set from a settings file too (`config_from_mapping`), where a slip
-        # would otherwise surface mid-session or never: a negative thread count
-        # fails in `torch.set_num_threads`, a NaN budget silently never binds.
-        for name in ("n_samples", "n_refine_seeds", "torch_threads"):
-            value = getattr(self, name)
-            if value < 1:
-                raise ValueError(f"{name} must be at least 1, got {value}")
-        for name in ("n_refine_steps", "n_reported_candidates"):
-            value = getattr(self, name)
-            if value < 0:
-                raise ValueError(f"{name} must not be negative, got {value}")
-        # Zero is a legitimate "off": no gradient movement, no emergency
-        # window beyond the two rows `_fallback_rows` always judges, no
-        # preference for the previous plan.
-        for name in ("learning_rate", "fallback_window_s", "continuity_margin"):
-            value = getattr(self, name)
-            if not math.isfinite(value) or value < 0.0:
-                raise ValueError(f"{name} must be finite and not negative, got {value}")
-        # Inverse temperatures: a negative one would turn the soft minimum
-        # into a soft maximum.
-        for name in ("temperature_start", "temperature_end"):
-            value = getattr(self, name)
-            if not math.isfinite(value) or value <= 0.0:
-                raise ValueError(f"{name} must be positive, got {value}")
-        # `torch.quasirandom.SobolEngine` and `torch.manual_seed` both take a
-        # seed from -2**63 to 2**64 - 1 and overflow outside it.
-        if not -(2**63) <= self.seed < 2**64:
-            raise ValueError(f"seed must be from -2**63 to 2**64 - 1, got {self.seed}")
-        budget = self.time_budget_s
-        if budget is not None and (not math.isfinite(budget) or budget <= 0.0):
-            raise ValueError(f"time_budget_s must be positive or None, got {budget}")
-        # "auto" is decided by `STLDriverConfig.resolved_device`; anything
-        # else is handed to torch as is, so it must be a device torch can
-        # parse ("cpu", "cuda", "cuda:1", ...). torch is already loaded: the
-        # rule modules this one imports need it.
-        if self.device != "auto":
-            import torch
+        _validate(self)
 
-            try:
-                torch.device(self.device)
-            except (RuntimeError, TypeError) as error:
-                raise ValueError(
-                    f'device must be "cpu", "cuda", "auto" or another device torch '
-                    f"knows, got {self.device!r}"
-                ) from error
+
+@dataclass(frozen=True)
+class Signalling:
+    """The constants the signalling rules are written with."""
+
+    #: How far along the route, from the ego, a turn is looked for, m. The
+    #: 30 m the law asks for, plus about half a junction turn's arc: the
+    #: heading has swung `on_deg` roughly halfway round a right-angle turn.
+    lookahead_m: float = _default("signalling", "lookahead_m")
+    #: Spacing of the route-ahead signal, m: one sample per this many metres.
+    sample_m: float = _default("signalling", "sample_m")
+    #: A swing ahead of at least this much is a turn to signal, degrees.
+    on_deg: float = _default("signalling", "on_deg")
+    #: A lit indicator stays lit while at least this much swing is left
+    #: ahead, degrees; below it the turn is done.
+    off_deg: float = _default("signalling", "off_deg")
+    #: Magnitude of the indicator columns, degrees: large enough that a gate
+    #: decides an implication outright rather than trading against a swing.
+    gate_deg: float = _default("signalling", "gate_deg")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+    @property
+    def n_samples(self) -> int:
+        """Samples in the route-ahead signal: the ego's point and the lookahead."""
+        return int(round(self.lookahead_m / self.sample_m)) + 1
+
+    @property
+    def last(self) -> int:
+        """Index of the last sample, for a window over the whole lookahead."""
+        return self.n_samples - 1
+
+
+@dataclass(frozen=True)
+class Passing:
+    """The constants the passing rules and the shift are written with."""
+
+    #: How long a stopped vehicle has to have blocked us before we go round,
+    #: s: long enough that one pulling away is not overtaken.
+    wait_s: float = _default("passing", "wait_s")
+    #: Spacing of the history signal, s.
+    sample_s: float = _default("passing", "sample_s")
+    #: Below this speed a vehicle counts as stopped, m/s.
+    stopped_speed_mps: float = _default("passing", "stopped_speed_mps")
+    #: How far ahead of the ego's front a stopped vehicle blocks us, m.
+    reach_m: float = _default("passing", "reach_m")
+    #: How far off the route's centreline a stopped vehicle's centre must sit
+    #: to count as parked rather than queued, m.
+    aside_m: float = _default("passing", "aside_m")
+    #: Largest angle between a stopped vehicle and the route at which it
+    #: still lies along the lane and can be parked, deg.
+    aligned_deg: float = _default("passing", "aligned_deg")
+    #: Room kept between the ego's side and the vehicle it passes, m.
+    side_margin_m: float = _default("passing", "side_margin_m")
+    #: Largest shift asked for, m: about a lane.
+    max_shift_m: float = _default("passing", "max_shift_m")
+    #: Distance over which the shift is taken on and given back, m.
+    taper_m: float = _default("passing", "taper_m")
+    #: Magnitude of the gate columns.
+    gate: float = _default("passing", "gate")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+    @property
+    def n_samples(self) -> int:
+        """Samples in the history signal: now and `wait_s` back."""
+        return int(round(self.wait_s / self.sample_s)) + 1
+
+    @property
+    def last(self) -> int:
+        """Index of the oldest sample, for a window over the whole wait."""
+        return self.n_samples - 1
 
 
 @dataclass(frozen=True)
@@ -700,7 +696,7 @@ class STLDriverConfig:
 
     #: Speed the policy aims for when nothing else binds. Capped by the posted
     #: limit when the runtime reports one.
-    cruise_speed_mps: float = 8.0
+    cruise_speed_mps: float = _default(None, "cruise_speed_mps")
     horizon: Horizon = field(default_factory=Horizon)
     limits: Limits = field(default_factory=Limits)
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
@@ -711,45 +707,13 @@ class STLDriverConfig:
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.
-    route_table_ds_m: float = 1.0
+    route_table_ds_m: float = _default(None, "route_table_ds_m")
     #: Extra table length beyond what the fastest plan could reach, so the
     #: lookup never clamps and never loses its gradient at the end of a route.
-    route_table_margin_m: float = 20.0
+    route_table_margin_m: float = _default(None, "route_table_margin_m")
 
-    def ego_footprint(self) -> tuple[list[float], float]:
-        """The ego's collision discs, as offsets from the rig origin.
-
-        `footprint_discs` measures offsets from the body centre; the rig frame
-        is anchored at the rear axle, so they are shifted forward by
-        `ego_rear_axle_to_centre_m`. Skipping that shift puts the whole
-        footprint most of a car length too far back, which reads as generous
-        clearance to whatever is directly ahead.
-        """
-        from stl_driver.perception import footprint_discs
-
-        limits = self.limits
-        offsets, radius = footprint_discs(
-            limits.ego_length_m, limits.ego_width_m, limits.footprint_max_inflation_m
-        )
-        return [float(o) + limits.ego_rear_axle_to_centre_m for o in offsets], radius
-
-    def resolved_device(self) -> str:
-        """The device to run on, with ``"auto"`` decided here.
-
-        Kept as a method rather than resolved at construction so that a config
-        can be built, pickled and compared without asking about hardware.
-        """
-        import torch
-
-        requested = self.optimizer.device
-        if requested == "auto":
-            return "cuda" if torch.cuda.is_available() else "cpu"
-        if requested == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError(
-                "device='cuda' but torch reports no CUDA device; install a "
-                "CUDA build of torch, or use device='auto'"
-            )
-        return requested
+    def __post_init__(self) -> None:
+        _validate(self)
 
     def target_speed_mps(
         self, speed_limit_mps: float, velocity_limit_mps: float | None = None
@@ -835,11 +799,37 @@ class STLDriverConfig:
         average = 0.5 * (max(0.0, current_speed_mps) + max(0.0, target_speed_mps))
         return self.limits.progress_fraction * average * self.horizon.duration_s
 
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.cruise_speed_mps) or self.cruise_speed_mps <= 0.0:
-            raise ValueError(f"cruise_speed_mps must be positive, got {self.cruise_speed_mps}")
-        if not math.isfinite(self.route_table_ds_m) or self.route_table_ds_m <= 0.0:
-            raise ValueError(f"route_table_ds_m must be positive, got {self.route_table_ds_m}")
+
+def config_to_json(config: STLDriverConfig) -> str:
+    """``config`` as the core reads it (JSON)."""
+    return _dumps(asdict(config))
+
+
+def config_from_json(text: str) -> STLDriverConfig:
+    """The config the core wrote as ``text``; the settings it ignores dropped."""
+    return _build(STLDriverConfig, json.loads(text), None)
+
+
+def _number(value: Any) -> Any:
+    if isinstance(value, str) and value in ("nan", "inf", "-inf"):
+        return float(value)
+    return value
+
+
+def _build(cls: Any, values: Mapping[str, Any], section: str | None) -> Any:
+    ignored = IGNORED_SETTINGS.get(section or "", ())
+    kwargs: dict[str, Any] = {}
+    for item in fields(cls):
+        value = values[item.name]
+        current = item.default_factory() if callable(item.default_factory) else None
+        if is_dataclass(current):
+            kwargs[item.name] = _build(type(current), value, item.name)
+        else:
+            kwargs[item.name] = _number(value)
+    unknown = set(values) - set(kwargs) - set(ignored)
+    if unknown:
+        raise RuntimeError(f"the core has settings {sorted(unknown)} that config.py lacks")
+    return cls(**kwargs)
 
 
 def config_from_mapping(
@@ -850,82 +840,13 @@ def config_from_mapping(
     *mapping* is nested the way the dataclasses are -- ``{"cruise_speed_mps":
     11.1, "limits": {"max_accel_mps2": 1.0}}`` -- so a settings file (JSON or
     YAML) written by hand or by a tool sets a few fields and keeps the rest.
-    Each changed dataclass is validated as it is built.
+    The core merges and validates it (``config_from_value``).
 
     Raises:
         ValueError: A key that is no setting, a mapping where a value goes (or
-            the reverse), a value of the wrong type -- read from the field's
-            annotation where its current value is ``None``, so ``float | None``
-            takes a number or null, and a string field takes only a string --
-            a number that does not convert (``inf`` for an integer), or one its
-            dataclass refuses.
+            the reverse), a value of the wrong type, or one the checks refuse.
     """
-    return _replaced(base or STLDriverConfig(), mapping, "config")
-
-
-def _replaced(settings: Any, mapping: Any, where: str) -> Any:
-    """*settings*, a dataclass, with the fields *mapping* names changed."""
-    if not isinstance(mapping, Mapping):
-        raise ValueError(f"{where} must be a mapping, got {type(mapping).__name__}")
-    known = {f.name for f in fields(settings) if f.init}
-    hints = get_type_hints(type(settings))
-    changes: dict[str, Any] = {}
-    for key, value in mapping.items():
-        if key not in known:
-            raise ValueError(f"{where}.{key} is no setting; one of {sorted(known)}")
-        changes[key] = _setting(getattr(settings, key), value, f"{where}.{key}", hints.get(key))
-    try:
-        return replace(settings, **changes)
-    except ValueError as error:
-        # The dataclass's own check names the field, not where it sits in
-        # the mapping: prefix the path, as the type errors carry it.
-        message = str(error)
-        field_name = message.split(" ", 1)[0]
-        if field_name in known:
-            raise ValueError(f"{where}.{message}") from error
-        raise ValueError(f"{where}: {message}") from error
-
-
-def _setting(current: Any, value: Any, where: str, annotation: Any = None) -> Any:
-    """*value* for a field now holding *current*, of the same kind.
-
-    The kind is *current*'s type, or, where *current* is ``None``, the one
-    other type its *annotation* names (``float`` for ``float | None``). A
-    field annotated as optional also takes ``None``.
-    """
-    if is_dataclass(current):
-        return _replaced(current, value, where)
-    members = get_args(annotation)
-    if value is None and type(None) in members:
-        return None
-    kinds = [member for member in members if member is not type(None)]
-    if current is not None:
-        kind: Any = type(current)
-    elif len(kinds) == 1:
-        kind = kinds[0]
-    else:
-        return value
-    if kind is bool or isinstance(value, bool):
-        if not (kind is bool and isinstance(value, bool)):
-            raise ValueError(f"{where} must be {kind.__name__}, got {value!r}")
-        return value
-    if kind is int or kind is float:
-        if not isinstance(value, int | float):
-            raise ValueError(f"{where} must be a number, got {value!r}")
-        if kind is int:
-            if isinstance(value, int):
-                return value
-            if not math.isfinite(value):
-                raise ValueError(f"{where} must be a finite number, got {value!r}")
-            if not value.is_integer():
-                raise ValueError(f"{where} must be a whole number, got {value!r}")
-            return int(value)
-        try:
-            return float(value)
-        except OverflowError as error:  # an int too large for a float
-            raise ValueError(f"{where} must be a finite number, got {value!r}") from error
-    if kind is str:
-        if not isinstance(value, str):
-            raise ValueError(f"{where} must be str, got {value!r}")
-        return value
-    return value
+    merged = _core.config_from_mapping(
+        _dumps(mapping), None if base is None else config_to_json(base)
+    )
+    return config_from_json(merged)

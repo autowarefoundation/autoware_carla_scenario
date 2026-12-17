@@ -7,8 +7,8 @@ Run with the image's own interpreter::
         my-scenario:latest /tmp/smoke-test.py
 
 It asserts the properties the image exists to guarantee: the CARLA client,
-typesafe_carla's prebuilt CPython package, is in the image and loads
-without compiling anything, the official `carla` package is not there, the
+typesafe_carla and its native library, is in the image and loads, the
+official `carla` package is not there, the
 scenario package's entry point registers its scenario, and Hydra can reach
 that package's config directory, which exists and holds its scenario configs.
 """
@@ -16,7 +16,6 @@ that package's config directory, which exists and holds its scenario configs.
 from __future__ import annotations
 
 import importlib.util
-import os
 import sys
 from collections.abc import Sequence
 from importlib.metadata import version
@@ -53,22 +52,15 @@ def check_conf_dirs(conf_dirs: Sequence[Path], framework_conf_dir: Path) -> str 
 
 
 def main(argv: list[str]) -> int:
-    """Check the prebuilt CARLA client and the registered scenarios."""
+    """Check the CARLA client and the registered scenarios."""
     if len(argv) != 1:
         print(f"usage: {argv[0]}", file=sys.stderr)
         return 2
 
-    if os.environ.get("TYPESAFE_CARLA_PYCARLA_BUILD") != "0":
-        print(
-            "TYPESAFE_CARLA_PYCARLA_BUILD is not 0: a container whose prebuilt "
-            "CARLA client did not apply would compile it on its first import",
-            file=sys.stderr,
-        )
-        return 1
     try:
         import typesafe_carla.carla as carla
     except ImportError as exc:
-        print(f"The prebuilt CARLA client does not load: {exc}", file=sys.stderr)
+        print(f"The CARLA client does not load: {exc}", file=sys.stderr)
         return 1
     carla.Transform(carla.Location(1.0, 2.0, 3.0))
     if importlib.util.find_spec("carla") is not None:

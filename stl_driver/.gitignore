@@ -1,0 +1,5 @@
+/target/
+# The compiled core an editable install (`uv sync`, `maturin develop`) puts
+# next to the Python sources.
+/src/stl_driver/_core*.so
+/src/stl_driver/_core*.pyd

@@ -9,8 +9,13 @@ is not a correctness test -- but a policy that quietly stopped refining
 would look fine everywhere else while driving noticeably worse, and that is
 worth noticing.
 
-Measured, not estimated.  The thresholds are loose enough to survive a busy
-machine and tight enough to catch a real regression.
+Measured, not estimated.  On the machine the Rust core was moved on, a
+``drive`` takes a median 6.8 ms (p95 7.5 ms): 3.8 ms of search in the core,
+about 2.6 ms building the ``DriveResult``'s poses (one scipy rotation each, for
+the plan and the four alternatives) and 0.2 ms of JSON. The torch
+implementation took 73 ms. The thresholds are loose enough to survive a busy
+machine and tight enough to catch a real regression -- a step five times
+slower than today's still passes, one back at torch's speed does not.
 """
 
 from __future__ import annotations
@@ -21,7 +26,6 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-import torch
 from carla_driver_interface.driver import DriveContext, SessionState
 from carla_driver_interface.geometry import Pose, Trajectory
 from carla_driver_interface.protocol import DynamicState, Vec3
@@ -57,7 +61,7 @@ def make_context(route: np.ndarray, speed_mps: float, time_now_us: int) -> Drive
 @pytest.fixture(scope="module")
 def warm_policy() -> EgoPolicy:
     policy = EgoPolicy()
-    # The same warm-up the service performs before the first observation.
+    # A session started as the service starts one, before any observation.
     policy.on_session_start(SessionState(uuid="warm", seed=0, scene_id="warm", cameras={}))
     return policy
 
@@ -78,26 +82,18 @@ def measure(policy: EgoPolicy, route: np.ndarray) -> list[float]:
 def test_a_step_fits_inside_the_policy_timestep(warm_policy):
     durations = measure(warm_policy, curved_route(radius_m=60.0))
     median_ms = statistics.median(durations) * 1000.0
-    p95_ms = sorted(durations)[int(0.95 * len(durations))] * 1000.0
-
-    print(f"\n  median {median_ms:.1f} ms, p95 {p95_ms:.1f} ms (budget 100 ms/step)")
-    assert median_ms < 100.0
-    assert p95_ms < 150.0
+    worst_ms = max(durations) * 1000.0
+    print(f"\n  drive: median {median_ms:.1f} ms, worst {worst_ms:.1f} ms")
+    assert median_ms < 35.0
+    assert worst_ms < 100.0
 
 
 @pytest.mark.latency
 def test_the_search_fits_inside_the_policy_step(warm_policy):
-    """What actually has to hold: a plan every 100 ms.
-
-    There is no wall-clock cutoff by default -- the search is a fixed number
-    of steps so that the same situation gives the same plan -- so this is the
-    requirement the fixed count has to be chosen against, rather than a check
-    that a cutoff fired.
-    """
+    """``stl_solve_seconds`` is the core's own timing of its search."""
     ctx = make_context(curved_route(radius_m=60.0), speed_mps=7.0, time_now_us=0)
     result = warm_policy.drive(ctx)
-    assert warm_policy.config.optimizer.time_budget_s is None
-    assert result.debug_scalars["stl_solve_seconds"] < 0.100
+    assert 0.0 < result.debug_scalars["stl_solve_seconds"] < 0.020
 
 
 @pytest.mark.latency
@@ -122,16 +118,8 @@ def test_refinement_still_runs_under_an_opt_in_budget():
 
 @pytest.mark.latency
 def test_the_first_step_after_a_session_starts_is_a_full_search_in_time():
-    """The warm-up exists so that torch's start-up cost is already paid.
-
-    Its effect cannot be observed by timing a second policy in the same
-    process -- torch initialises once per process, so by the time any test
-    runs it is long since warm. What *is* observable, and is what actually
-    matters, is that the first real step of a session takes every refinement
-    step and still lands inside the 100 ms step rather than spending it on
-    start-up. (Under an opt-in budget the warm-up must also reach every
-    refinement step; `test_optimizer` checks that without a clock.)
-    """
+    """No warm-up is owed any more: the first step of a fresh policy's first
+    session takes every refinement step and lands well inside the 100 ms step."""
     policy = EgoPolicy()
     policy.on_session_start(SessionState(uuid="w", seed=0, scene_id="w", cameras={}))
 
@@ -140,20 +128,8 @@ def test_the_first_step_after_a_session_starts_is_a_full_search_in_time():
     first_ms = (time.perf_counter() - started) * 1000.0
 
     print(f"\n  first step after session start: {first_ms:.1f} ms")
-    assert first_ms < 100.0
+    assert first_ms < 50.0
     # And it was the whole search: with no budget nothing may cut it short,
     # so a step that fits only by refining less is a regression too.
     assert policy.config.optimizer.time_budget_s is None
     assert result.debug_scalars["stl_refine_steps"] == policy.config.optimizer.n_refine_steps
-
-
-def test_the_batched_path_is_live(warm_policy):
-    """The loop fallback would roughly double the sampling stage."""
-    ctx = make_context(curved_route(radius_m=60.0), speed_mps=7.0, time_now_us=0)
-    result = warm_policy.drive(ctx)
-    assert result.debug_scalars["stl_vmap"] == 1.0
-
-
-def test_thread_count_is_pinned(warm_policy):
-    """Small tensors: more threads costs more in synchronisation than it saves."""
-    assert torch.get_num_threads() == warm_policy.config.optimizer.torch_threads

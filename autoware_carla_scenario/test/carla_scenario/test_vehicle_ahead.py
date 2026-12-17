@@ -650,7 +650,6 @@ def test_a_version_2_file_from_before_2800_joins_those_since(
         load_coverage_files,
         main,
     )
-    from autoware_carla_scenario.ui.results import _own_coverage
 
     new = _measured_run(straight_road, False, 16.0)
     before = _before_2800(_measured_run(straight_road, True, 15.0))
@@ -677,7 +676,6 @@ def test_a_version_2_file_from_before_2800_joins_those_since(
         paths.append(tmp_path / f"{name}_coverage.json")
         paths[-1].write_text(json.dumps(doc), encoding="utf-8")
     documents = [doc for _, doc in load_coverage_files(paths)]
-    assert _own_coverage(paths[0]) == documents[0]
     report = load_and_merge(paths)
     assert [(g.runs, g.runs_failed) for g in report.cell_flakiness] == [(2, 1)]
     assert len(report.flaky_cells(min_runs=2)) == 1

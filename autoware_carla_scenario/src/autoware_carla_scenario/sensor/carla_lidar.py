@@ -27,7 +27,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -342,7 +342,14 @@ class CarlaLidarSensor:
         self._world = world
         with self._generation_lock:
             generation = self._generation
-        self._sensor.listen(lambda data: self._on_sensor_data(data, generation))
+        # typesafe_carla passes the measurement's own class (a
+        # LidarMeasurement), but types a listener Callable[[SensorData],
+        # object] for every sensor.
+        self._sensor.listen(
+            lambda data: self._on_sensor_data(
+                cast("carla.LidarMeasurement", data), generation
+            )
+        )
         logger.info(
             "CarlaLidarSensor attached: %d channels, %.0f m, %d pts/s "
             "(%d pts a sweep: one revolution a tick), "
@@ -382,8 +389,7 @@ class CarlaLidarSensor:
         before draining the queue (#2323).
         """
         try:
-            # raw_data supports the buffer protocol, which its stub does not say.
-            raw = np.frombuffer(cast(Any, measurement.raw_data), dtype=np.float32)
+            raw = np.frombuffer(measurement.raw_data, dtype=np.float32)
             sweep = (int(measurement.frame), raw.reshape(-1, 4).copy())
             with self._generation_lock:
                 if generation is not None and generation != self._generation:

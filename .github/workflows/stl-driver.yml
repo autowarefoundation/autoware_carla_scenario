@@ -1,22 +1,23 @@
 name: stl_driver
 
-# stl_driver/ is a project of its own (its own lock, not a workspace member:
-# it pulls torch), so it is tested on its own, and only when it, or the
-# workflow, changes.
+# stl_driver/ is a workspace member with a suite of its own (and a Rust core),
+# tested when it, the workspace's lock, or the workflow changes.
 on:
   push:
     branches: [ master, main, develop ]
     paths:
       - "stl_driver/**"
+      - "uv.lock"
       - ".github/workflows/stl-driver.yml"
   pull_request:
     branches: [ master, main, develop ]
     paths:
       - "stl_driver/**"
+      - "uv.lock"
       - ".github/workflows/stl-driver.yml"
 
-# The default token reads the repository and nothing else: the job installs
-# the project's locked dependencies and runs a pull request's test code (#2302).
+# The default token reads the repository and nothing else: the jobs install
+# the project's locked dependencies and run a pull request's test code (#2302).
 permissions:
   contents: read
 
@@ -24,15 +25,57 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
-    # The floor and the ceiling of `requires-python`, as the framework's pull
-    # request runs.
-    name: test (${{ matrix.python-version }})
+  rust:
+    # The core (stl_driver/core) and the binding (stl_driver/python): format,
+    # lints, the Rust suite (unit, golden, behavioural, closed loop), and the
+    # core's wasm32 build (it builds for wasm32-unknown-unknown as it is).
+    name: rust
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: stl_driver
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+        components: rustfmt, clippy
+
+    - name: Cache the cargo build
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: stl_driver
+
+    - name: cargo fmt
+      run: cargo fmt --check
+
+    - name: cargo clippy
+      run: cargo clippy --all-targets --locked -- -D warnings
+
+    - name: cargo test
+      run: cargo test --release --locked
+
+    - name: The core builds for wasm32
+      run: cargo build -p stl-driver-core --target wasm32-unknown-unknown --release --locked
+
+  test:
+    # The floor and the ceiling of `requires-python`, on x86_64 and aarch64,
+    # as the framework's pull request runs. `uv sync` builds the binding with
+    # maturin; one abi3 wheel serves every Python version.
+    name: test (${{ matrix.python-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
         python-version: ["3.10", "3.14"]
     defaults:
       run:
@@ -45,23 +88,92 @@ jobs:
       with:
         persist-credentials: false
 
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache the cargo build
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: stl_driver
+        key: ${{ matrix.python-version }}
+
     - name: Install uv
       uses: astral-sh/setup-uv@v10.3.3
       with:
         version: "latest"
         enable-cache: true
-        cache-dependency-glob: "stl_driver/uv.lock"
+        cache-dependency-glob: "uv.lock"
         cache-suffix: stl-driver-${{ matrix.python-version }}
 
+    # From stl_driver/, the workspace's lock, this member and its dependencies.
     - name: Install dependencies
-      run: uv sync --locked
+      run: uv sync --locked --package stl-driver
 
     - name: Run the fast tests
       run: uv run pytest -v --tb=short -m "not slow"
 
-    # The closed-loop rollouts: a few minutes. Not the latency benchmarks
-    # (`latency`): they time steps against the 100 ms the runtime allows, and
-    # on a shared runner they measure its neighbours -- they missed by 5-40%
-    # on a 4-core machine before stl_driver moved here. Run them locally.
+    # The closed-loop rollouts. Not the latency benchmarks (`latency`): they
+    # time steps, and on a shared runner they measure its neighbours. Run them
+    # locally.
     - name: Run the slow tests
       run: uv run pytest -v --tb=short -m "slow and not latency"
+
+    # The release wheel, as it would be published: built, installed into an
+    # environment of its own, and loaded. abi3, so once per platform.
+    - name: Build the wheel
+      if: matrix.python-version == '3.10'
+      run: uvx --from "maturin>=1.9,<2" maturin build --release --locked --out dist
+
+    - name: Load the wheel
+      if: matrix.python-version == '3.10'
+      run: |
+        uv run --isolated --no-project --with dist/*.whl -- python -c \
+          "from stl_driver import _core, policy; print(len(_core.config_defaults()), 'bytes of defaults')"
+
+  pyodide:
+    # The binding cross-compiled for Pyodide, loaded under Node and stepped
+    # through the golden fixtures (stl_driver/pyodide). The cross-build
+    # environment (Emscripten included) is cached by Pyodide version.
+    name: pyodide
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: stl_driver/pyodide
+    env:
+      PYODIDE_VERSION: "314.0.8"
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.3.3
+      with:
+        version: "latest"
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: stl_driver/pyodide/package-lock.json
+
+    - name: Cache the cross-build environment
+      uses: actions/cache@v4
+      with:
+        path: stl_driver/pyodide/.work/xbuildenv
+        key: pyodide-xbuildenv-${{ env.PYODIDE_VERSION }}
+
+    - name: Build the wheel
+      run: ./build.sh
+
+    - name: Load it in Pyodide and step the core
+      run: |
+        npm ci
+        node smoke.mjs
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: stl-driver-pyodide-wheel
+        path: stl_driver/pyodide/dist/*.whl
+        retention-days: 14

@@ -120,7 +120,6 @@ def fake_image(
         conf_dirs=[framework_conf],
         scenarios={"my_scenario_package/reach_goal": object()},
     )
-    monkeypatch.setenv("TYPESAFE_CARLA_PYCARLA_BUILD", "0")
 
     carla = ModuleType("typesafe_carla.carla")
     carla.Location = lambda *args: args  # type: ignore[attr-defined]

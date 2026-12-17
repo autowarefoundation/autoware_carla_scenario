@@ -1,17 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """**The driving specification.** This is the file to edit.
 
-Nine formulas in Signal Temporal Logic that say what the vehicle may and may
+Ten formulas in Signal Temporal Logic that say what the vehicle may and may
 not do, six more (:func:`build_signalling_rules`) that say when it
 signals a turn, and three (:func:`build_passing_rules`) that say when it goes
 round a stopped vehicle.  Everything else in the package -- the rollout, the search, the gRPC
 plumbing -- exists so that these can be evaluated on a candidate plan and
 maximised.  Change the behaviour here, not in the planner.
 
-The file is deliberately nothing but the specification: :class:`Rule` and
-:class:`RuleSet`, which say what a rule *is* and how a set of them is scored,
-live in :mod:`stl_driver.ruleset` and do not need touching to change what the
-car does.
+The file is deliberately nothing but the specification, written in the small
+STL language of :mod:`stl_driver.stl`. The policy builds its rules from the
+functions here and hands them to the Rust core, which evaluates and optimises
+them: editing this file changes how the car drives, with no Rust to rebuild.
+
+The core carries the same rules built in (``core/src/rules.rs``) for the
+callers that have no Python -- the Rust tests -- and
+``tests/test_binding.py`` checks that the two say the same thing, formula for
+formula. An edit here that is meant to stay is made there too; one that is
+an experiment fails that test as a reminder, and drives as edited.
 
 Replacing it wholesale
 ----------------------
@@ -19,7 +25,7 @@ Replacing it wholesale
 alternative specification is a module that offers the same function::
 
     from stl_driver.policy import EgoPolicy
-    from stl_driver.ruleset import RuleSet
+    from stl_driver.rules import RuleSet
     from my_rules import build_rules
 
     policy = EgoPolicy(rules=RuleSet(build_rules(config)))
@@ -43,7 +49,7 @@ How a rule takes part
     Whether a violation may summon the emergency plan, and how the objective
     treats a violation.  See :meth:`RuleSet.objective`.
 
-Every rule reads the ``[T, D]`` signal described in :mod:`stl_driver.signals`,
+Every rule reads the ``[T, D]`` signal described by :class:`stl_driver.stl.Col`,
 whose columns are all *slacks* -- quantities that should stay positive -- so
 each rule compares against the constant ``0``.  Speed limits, stop-line
 positions and route lengths change every step; folding them into the column
@@ -54,11 +60,20 @@ at 10 Hz.
 from __future__ import annotations
 
 from stl_driver.config import STLDriverConfig
-from stl_driver.passing import PCol
-from stl_driver.ruleset import Rule, RuleSet, validate_rules
-from stl_driver.signalling import SCol
-from stl_driver.signals import Col, column
-from stl_driver.stl_backend import Always, And, Eventually, Implies
+from stl_driver.stl import (
+    Always,
+    And,
+    Col,
+    Eventually,
+    Formula,
+    Implies,
+    PCol,
+    Rule,
+    RuleSet,
+    SCol,
+    column,
+    validate_rules,
+)
 
 # Re-exported so that `from stl_driver.rules import RuleSet` keeps working and
 # a replacement specification can import everything it needs from one place.
@@ -336,10 +351,10 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     indicate = {side: column(f"indicate_{side}", cols[1]) for side, cols in sides.items()}
     lit = {side: column(f"lit_{side}", cols[2]) for side, cols in sides.items()}
 
-    def turn(side: str, degrees: float):
+    def turn(side: str, degrees: float) -> Formula:
         return Eventually(swing[side] > degrees, interval=ahead)
 
-    def rule(name: str, formula, description: str) -> Rule:
+    def rule(name: str, formula: Formula, description: str) -> Rule:
         return Rule(name, formula, weight=1.0, margin=1.0, description=description)
 
     rules = (

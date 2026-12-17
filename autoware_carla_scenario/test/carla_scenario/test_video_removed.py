@@ -1,9 +1,7 @@
-"""The video is gone (15.0.0): what an old config's video.* gets, and what
-the viewer shows instead."""
+"""The video is gone (15.0.0): what an old config's video.* gets."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +9,6 @@ from omegaconf import OmegaConf
 
 import autoware_carla_scenario
 from autoware_carla_scenario.examples.run import warn_if_video_set
-from autoware_carla_scenario.ui import scanner
 
 
 def _shipped(overrides: list[str]):
@@ -66,19 +63,3 @@ def test_the_video_api_is_gone() -> None:
         __import__("autoware_carla_scenario.camera_recorder")
     with pytest.raises(ImportError):
         __import__("autoware_carla_scenario.video_render")
-
-
-def test_the_viewer_points_at_the_trajectory_log(tmp_path: Path) -> None:
-    job = tmp_path / "outputs" / "2026-10-18" / "10-00-00"
-    job.mkdir(parents=True)
-    (job / "CutInScenario_result.json").write_text(
-        json.dumps({"passed": True, "message": "ok", "elapsed_seconds": 1.0})
-    )
-    (job / "CutInScenario.trajectory.jsonl").write_text("{}\n")
-    scanner.clear_cache()
-    result = scanner.load_scenario(tmp_path, "single", "2026-10-18", "10-00-00", 0)
-    assert result is not None
-    assert result.trajectory_path == str(
-        (job / "CutInScenario.trajectory.jsonl").resolve()
-    )
-    assert not hasattr(result, "video_filename")

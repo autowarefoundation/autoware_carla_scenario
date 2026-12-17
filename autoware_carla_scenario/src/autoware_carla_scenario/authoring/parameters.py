@@ -49,6 +49,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
 
+from ..nesting import NestedTooDeep, check_expression_depth
 from .expression_math import (
     _ARITY,
     _arity_text,
@@ -259,6 +260,10 @@ def _parse_source(source: str) -> Expression:
     if not source:
         raise ExpressionError("an empty expression, ${}")
     names: set[str] = set()
+    try:
+        check_expression_depth(source)
+    except NestedTooDeep:
+        raise ExpressionError(_too_deep(source)) from None
     try:
         tree = ast.parse(source, mode="eval").body
         _check(tree, source, names)

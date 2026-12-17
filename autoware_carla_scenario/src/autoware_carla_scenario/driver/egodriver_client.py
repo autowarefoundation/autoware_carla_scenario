@@ -23,10 +23,18 @@ import shutil
 import tempfile
 from typing import Any, Optional, Sequence, cast
 
-import grpc
 import numpy as np
 import yaml
 from numpy.typing import NDArray
+
+from ..platform_dependency import missing_dependency
+
+try:
+    import grpc
+except ImportError as _exc:
+    raise missing_dependency(
+        "grpcio", "the egodriver client (`ego=carla_driver`)", "grpc"
+    ) from _exc
 
 from carla_driver_interface.contract import (
     CONTRACT_REVISION,

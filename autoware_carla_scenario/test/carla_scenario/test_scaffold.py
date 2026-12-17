@@ -207,7 +207,6 @@ class TestReservedPackageNames:
             ("grpcio", "grpcio"),
             ("opencv_python_headless", "opencv-python-headless"),
             ("python_dotenv", "python-dotenv"),
-            ("typesafe_carla_toolchain", "typesafe-carla-toolchain"),
             ("autoware_carla_scenario_rerun", "autoware-carla-scenario-rerun"),
             ("autoware-carla-scenario-t4", "autoware-carla-scenario-t4"),
         ],
@@ -256,9 +255,7 @@ class TestReservedPackageNames:
             )
         }
         assert companions
-        # ... and the Codon toolchain typesafe-carla pulls in.
-        toolchain = {"typesafe-carla-toolchain"}
-        assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions | toolchain
+        assert _DEPENDENCY_DISTRIBUTION_NAMES == declared | companions
         # The installed metadata covers the floor, extras' requirements too
         # (read only where the framework is installed, not from a bare tree).
         names = _dependency_distribution_names()

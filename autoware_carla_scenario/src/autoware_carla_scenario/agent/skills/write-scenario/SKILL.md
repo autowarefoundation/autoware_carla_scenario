@@ -122,4 +122,4 @@ Remind the user:
 - Both `hydra/sweeper=lanelet_constraint` AND `--multirun` are required
 - Without the sweeper name, `--multirun` runs Hydra's basic sweeper, which ignores `sweep:` and runs the concrete scenario (it warns)
 - Use `map=<name>` to switch maps (the maps are `conf/map/*.yaml`: `nishishinjuku`, `town10hd_opt`)
-- Results land under `multirun/`; browse them with `uv run viewer`
+- Results land under `multirun/`: each job's `_result.json`, and `uv run scenario-gate multirun/<date>/<time>` to judge them

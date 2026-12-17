@@ -1,8 +1,8 @@
-"""SLURM's command-line tools, as the submitting side and the viewer run them:
-``sbatch``, ``squeue``, ``scancel``, ``scontrol`` and ``sinfo`` (docs/slurm.md).
+"""SLURM's command-line tools, as the submitting side runs them: ``sbatch``,
+``squeue``, ``scancel`` and ``scontrol`` (docs/slurm.md).
 
-What :mod:`.submit` and ``ui.slurm_launch`` ask SLURM, split out of them
-(#1634); both re-export these names.  The
+What :mod:`.submit` asks SLURM, split out of it (#1634), which re-exports
+these names.  The
 command lines and what is read of the tools' output are :mod:`.scripts`' and
 :mod:`.settings`'.
 
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -29,10 +28,8 @@ __all__ = [
     "SBATCH_TIMEOUT_SECONDS",
     "SCANCEL_TIMEOUT_SECONDS",
     "SbatchTimedOut",
-    "availability",
     "cancel_jobs",
     "max_array_size",
-    "partitions",
     "squeue_states",
 ]
 
@@ -281,36 +278,3 @@ def cancel_jobs(jobs: Sequence[str]) -> bool:
         )
         return False
     return True
-
-
-def availability() -> tuple[bool, str]:
-    """Whether batches can be submitted from here, and if not, why."""
-    missing = [tool for tool in ("sbatch", "squeue") if shutil.which(tool) is None]
-    if missing:
-        return False, (
-            f"SLURM's {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
-            "not on this viewer's PATH: run the viewer on a SLURM submit (login) "
-            "host to launch batches through SLURM (docs/slurm.md)."
-        )
-    return True, ""
-
-
-def partitions() -> list[str]:
-    """The partitions ``sinfo`` lists (the default one first), if it can."""
-    try:
-        done = subprocess.run(
-            ["sinfo", "-h", "-o", "%P"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    names = [line.strip() for line in done.stdout.splitlines() if line.strip()]
-    default = [n.rstrip("*") for n in names if n.endswith("*")]
-    every: set[str] = {n.rstrip("*") for n in names}
-    defaults: set[str] = set(default)
-    others: set[str] = every - defaults
-    return default + sorted(others)

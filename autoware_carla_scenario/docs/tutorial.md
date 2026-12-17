@@ -282,86 +282,21 @@ uv run scenario scenario=my_scenario/default scenario.timeout_seconds=20.0
 
 ---
 
-## Step 6 — Check Results in the Viewer
+## Step 6 — Check the Results
 
-```bash
-# Start the viewer (defaults to port 9000)
-uv run viewer
+A run writes its results under `outputs/YYYY-MM-DD/HH-MM-SS/` (a sweep under
+`multirun/YYYY-MM-DD/HH-MM-SS/<job-index>/`):
 
-# Or scan another project: the directory containing outputs/ and multirun/
-uv run viewer --base-path /path/to/project
-```
+- `MyScenario_result.json` -- the verdict (`passed`), the elapsed time and
+  the evaluated condition tree, showing exactly which sub-conditions were met;
+- `MyScenario.trajectory.jsonl` -- the run's trajectory log, which the
+  `autoware_carla_scenario_rerun` package turns into a Rerun recording to
+  watch the run in the Rerun viewer ([Seeing a run](usage.md#seeing-a-run));
+- `MyScenario_coverage.json` -- the ODD and scenario coverage of the run
+  ([Coverage](coverage.md)).
 
-Open <http://localhost:9000> in your browser. The viewer has three levels of
-navigation:
-
-### 1. Session list
-
-The top page lists every test session with its timestamp, run type
-(`multirun` / single), scenario name, and overall result.
-
-![Session list](images/scenario_result.png)
-
-Each row is color-coded: green for all-passed, red if any scenario failed.
-Click a session to drill down.
-
-### 2. Session detail
-
-Inside a session you see every concrete scenario that was executed.
-For multirun (sweep) sessions, this can be hundreds of rows — each with its
-parameter overrides, individual PASS/FAIL badge, and execution time.
-
-![Session detail — multirun sweep results](images/logical_scenarios.png)
-
-The progress bar and counter at the top (e.g. **127/127 All passed**) give an
-at-a-glance summary. Use the **PASS** / **FAIL** / **N/A** filter buttons to
-narrow the list.
-
-### 3. Concrete scenario detail
-
-Click any row to open the detail view for a single concrete scenario. Here you
-can see:
-
-- **Pass/Fail status** and elapsed time
-- **Condition tree** — the evaluated condition expression showing exactly which
-  sub-conditions were met
-- **Trajectory log** — the path of the run's `trajectory.jsonl`, which the
-  `autoware_carla_scenario_rerun` package (`convert`) turns into a Rerun
-  recording to watch the
-  run in the Rerun viewer ([Seeing a run](usage.md#seeing-a-run)); the
-  screenshot below predates 15.0.0, when this was a video
-
-![Concrete scenario detail — condition tree and recording](images/concreate_scenario.png)
-
-The **Re-run** button in the top-right corner lets you re-execute the same
-scenario directly from the viewer.
-
-### 4. Running scenarios from the viewer
-
-You can also launch scenario runs directly from the browser without using the
-CLI. Click the **Run Scenarios** dropdown in the top-right corner to open the
-run form.
-
-![Run Scenarios form](images/run_logical_scenario.png)
-
-The form lets you configure:
-
-- **Scenario** — a glob pattern to select which scenarios to run (e.g. `*/*`
-  for all scenarios)
-- **Extra Overrides** — Hydra overrides applied to every scenario in the run
-  (one `key=value` per line, e.g. `server.host=192.168.1.100`)
-- **Sweeper** — select `lanelet_constraint` to run a multirun sweep across
-  matching lanelets
-
-Click **Start** to begin execution. The generated command is shown at the
-bottom of the form for reference. Results appear in the session list below
-once the run completes — click **Update** to refresh.
-
-### Additional notes
-
-- The viewer scans `outputs/` (single/batch runs) and `multirun/` (sweep runs)
-  for `*_result.json` files. Click **Update** if you ran a scenario while the
-  viewer was open.
+Judge a set of runs with [`scenario-gate`](gate.md#judging-scenario-gate),
+and merge their coverage with [`scenario-coverage`](coverage.md).
 
 ---
 
@@ -456,7 +391,7 @@ uv run scenario --multirun scenario=my_scenario/sweep \
 ```
 
 The sweeper evaluates constraints against the Lanelet2 map and generates one
-job per matching lanelet. Results appear under `multirun/` in the viewer.
+job per matching lanelet. Results appear under `multirun/`.
 
 ---
 
@@ -677,9 +612,8 @@ scenarios and `conf/` directory). A bundled Hydra `SearchPathPlugin` then adds
 every registered `conf/` directory to Hydra's search path. The `map`, `ego`,
 `server`, and `entity` config groups still come from the framework's built-in
 `conf/`, so your package only ships the `scenario/` group it actually owns.
-The result viewer (`uv run viewer`) loads the packages the same way: its Run
-panel lists your scenarios, matches them in globs such as `my_scenario/*`,
-and expands their sweeps.
+`scenario-expand` loads the packages the same way: it matches your
+scenarios in globs such as `my_scenario/*` and expands their sweeps.
 
 Scenario names share one registry, so give yours a name nothing else uses.
 Entry points load in a fixed order, sorted by distribution name (normalised,
@@ -706,8 +640,8 @@ What happens to a name that is already taken depends on who took it:
   ```
 
   This holds whether or not the runner (`examples.run`, which registers the
-  built-ins when it is imported) was imported before the plugins loaded: the
-  viewer and `scenario-expand` load them first. The built-in names are known
+  built-ins when it is imported) was imported before the plugins loaded:
+  `scenario-expand` loads them first. The built-in names are known
   without importing it, and the runner, imported later -- or by the plugin's
   own `register()`, after it registered the name -- does not take the name
   back from the plugin that replaced it.

@@ -48,7 +48,7 @@ import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import typesafe_carla.carla as carla
 import hydra
@@ -158,7 +158,11 @@ from autoware_carla_scenario.run_outputs import (
     result_json_line as _result_json_line,
 )
 from autoware_carla_scenario.run_timeout import run_timeout_seconds
-from autoware_carla_scenario.scenario_config import EgoVehicleConfig, EntityConfig
+from autoware_carla_scenario.scenario_config import (
+    EgoVehicleConfig,
+    EntityConfig,
+    MapConfig,
+)
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
@@ -272,8 +276,8 @@ register_conf_dir(_CONF_DIR)
 
 
 # Register built-in scenarios.  As built-ins: a scenario plugin that replaced
-# one before this module was imported (the viewer and ``scenario-expand`` load
-# the plugins first) keeps it, and the plugin walk does not take a built-in an
+# one before this module was imported (``scenario-expand`` loads the
+# plugins first) keeps it, and the plugin walk does not take a built-in an
 # import of this module registers for the importing plugin's own (#2034).
 _register_builtin_scenario(
     "intersection_passing", IntersectionPassingScenario, IntersectionPassingConfig
@@ -1828,8 +1832,8 @@ def _fog_density_scale(cfg: DictConfig) -> float | None:
 
 
 def server_backend(cfg: DictConfig) -> str:
-    """``server.backend``, checked: ``carla`` (absent or null too) or
-    ``mini_carla`` (docs/mini_carla.md).
+    """``server.backend``, checked: ``carla`` (absent or null too),
+    ``mini_carla`` or ``in_process`` (docs/mini_carla.md).
 
     Raises:
         ValueError: naming the key, for any other value.
@@ -2600,9 +2604,8 @@ def _resolve_scenario_glob(pattern: str) -> list[str]:
 
     Each returned name is a Hydra config path relative to ``scenario/`` without
     the ``.yaml`` suffix (e.g. ``"intersection_passing/left_turn"``).  Matches
-    from external scenario packages are included alongside the built-ins.  The
-    viewer's launcher resolves its patterns with the same
-    :func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`.
+    from external scenario packages are included alongside the built-ins
+    (:func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`).
     An invalid pattern (a ``**`` that is not a whole path component, a
     leading or trailing ``/`` or a ``..`` component), like one that matches nothing, is
     reported on stderr, with the closest configs, and exits with status 2, as
@@ -3768,6 +3771,9 @@ def check_batch_configs(
     odd_specs: set[str | None] = set()
     for i, cfg in enumerate(configs):
         try:
+            # A misspelled key of a block read key by key, first: it would
+            # otherwise leave the default the other checks read (#3579).
+            check_config_keys(cfg)
             run_timeout_seconds(cfg)
             _check_projector_type(cfg)
             # When the scenario is statically checked, and which ego drives
@@ -4916,6 +4922,99 @@ def _check_backend_settings(cfg: DictConfig) -> None:
         if not isinstance(settings, DictConfig):
             raise ValueError(f"backends.{name} must be a mapping, got {settings!r}")
         backend.from_settings(_to_dict(settings))
+
+
+def _field_names(config_cls: type) -> frozenset[str]:
+    """The names of *config_cls*'s fields, a dataclass's."""
+    # A dataclass, which a bare ``type`` does not say.
+    return frozenset(field.name for field in dataclasses.fields(cast(Any, config_cls)))
+
+
+#: The keys of each block a run reads key by key, by the block's name
+#: (``background_traffic.source`` for one nested in another): every key a
+#: run, a batch, a sweep or the tools read of it.  A block mirrored by a
+#: dataclass of :mod:`~autoware_carla_scenario.scenario_config` takes its
+#: fields; the others the keys the shipped ``config.yaml`` declares, which
+#: ``test_config_keys.py`` holds them to.
+CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
+    "server": _field_names(ServerConfig),
+    "map": _field_names(MapConfig),
+    "ego": _field_names(EgoVehicleConfig),
+    "entity": _field_names(EntityConfig),
+    "background_traffic": frozenset({"enabled", "seed", "source", "sink"}),
+    "background_traffic.source": frozenset(
+        {
+            "constraints",
+            "initial_vehicles",
+            "vehicles_per_minute",
+            "stop_after_seconds",
+            "max_vehicles",
+            "speed_kmh",
+            "min_gap_m",
+            "blueprint",
+        }
+    ),
+    "background_traffic.sink": frozenset({"constraints", "stop_after_seconds"}),
+    "rerun": frozenset(
+        {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
+    ),
+    "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
+    "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
+    "metrics": frozenset({"heavy"}),
+    "canvas": frozenset({"config"}),
+}
+
+
+def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
+    """*cfg*'s block *name* (``a.b`` for ``b`` in ``a``) as a plain mapping,
+    its values unresolved; ``None`` when it, or the block holding it, is
+    absent, null or no mapping (refused, where it is, by what reads it)."""
+    first, *rest = name.split(".")
+    node = cfg.get(first)
+    if OmegaConf.is_config(node):
+        # Unresolved: a key is told apart by its name alone, and a value may
+        # interpolate what only a Hydra job has.
+        node = OmegaConf.to_container(node, resolve=False)
+    for part in rest:
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(part)
+    return node if isinstance(node, Mapping) else None
+
+
+def check_config_keys(cfg: DictConfig) -> None:
+    """Refuse a key of a block in :data:`CONFIG_BLOCK_KEYS` that the block
+    does not take (``server.cooldown_second``, ``rerun.enable``,
+    ``background_traffic.source.vehicles_per_minut``), as ``environment``
+    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579): each
+    is read key by key, so a misspelled key set nothing, and the run went on
+    with the default.  Hydra's struct mode refuses a plain override of such a
+    key, but neither a ``++`` one nor one a scenario's YAML merges in.
+
+    Whether or not the block is on (``rerun.enabled``,
+    ``background_traffic.enabled``), and resolving nothing: the key alone is
+    read.  A block that is absent, null or no mapping is left to what reads
+    it, which refuses the last.
+
+    Raises:
+        ValueError: naming the first unknown key, the closest known one where
+            there is one, and the block's keys.
+    """
+    import difflib  # noqa: PLC0415
+
+    for name, known in CONFIG_BLOCK_KEYS.items():
+        block = _unresolved_block(cfg, name)
+        if block is None:
+            continue
+        for key, value in block.items():
+            if key in known:
+                continue
+            close = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
+            hint = f" (did you mean {name}.{close[0]}?)" if close else ""
+            raise ValueError(
+                f"{name}.{key!s} is no {name} setting, got {shown(value)}{hint}: "
+                f"the settings are {', '.join(sorted(known))}"
+            )
 
 
 def _check_scenario_config(cfg: DictConfig) -> None:

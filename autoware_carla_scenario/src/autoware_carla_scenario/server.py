@@ -3,7 +3,9 @@
 ``server.backend`` picks the simulator :class:`CarlaServerManager` launches
 when none answers: ``carla`` (``CarlaUnreal.sh``) or ``mini_carla``, the
 rendering-free traffic simulator released with typesafe_carla (the
-``mini-carla`` executable, installed with the framework; docs/mini_carla.md).
+``mini-carla`` executable, installed with the framework; docs/mini_carla.md),
+or ``in_process``, mini-carla running in this interpreter (Pyodide, #3570;
+:mod:`.in_process`), which nothing launches.
 """
 
 from __future__ import annotations
@@ -34,10 +36,11 @@ from .carla_release import (
     note_server_version,
 )
 from .dotenv_file import load_run_dotenv
+from .in_process import InProcessSimulator, load_in_process_simulator
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
 # environment wins over it.  ``scenario-setup`` loads the same file the same
-# way, and the viewer its VIEWER_* variables (dotenv_file, #2851).
+# way (dotenv_file, #2851).
 load_run_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -46,8 +49,15 @@ logger = logging.getLogger(__name__)
 BACKEND_CARLA = "carla"
 #: ``server.backend``: mini-carla, the simulator installed with the framework.
 BACKEND_MINI_CARLA = "mini_carla"
+#: ``server.backend``: mini-carla in this interpreter (Pyodide), registered
+#: by a package in the entry point group :data:`.in_process.ENTRY_POINT_GROUP`.
+BACKEND_IN_PROCESS = "in_process"
 #: Every ``server.backend``.
-BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA)
+BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA, BACKEND_IN_PROCESS)
+#: The backends that serve a map given as an ``.xodr`` under its name
+#: (:meth:`CarlaServerManager.serve_map`), rather than have it installed into
+#: a CARLA: mini-carla's, in a process or in this interpreter.
+SERVED_MAP_BACKENDS = (BACKEND_MINI_CARLA, BACKEND_IN_PROCESS)
 
 #: The variable naming the mini-carla executable to run, as the mini_carla
 #: launcher reads it; unset, the one the wheel installed beside this
@@ -516,6 +526,7 @@ class CarlaServerManager:
     _maps: Dict[str, str]
     _launched_maps: Dict[str, str]
     _work_dir: Optional[str]
+    _in_process: Optional[InProcessSimulator]
 
     def __init__(
         self,
@@ -551,7 +562,11 @@ class CarlaServerManager:
                 (``CarlaUnreal.sh``, with *extra_args*) or ``"mini_carla"``
                 (the ``mini-carla`` executable, which takes none of them; it
                 serves the maps :meth:`serve_map` names and those in
-                *mini_carla_maps_dir*).
+                *mini_carla_maps_dir*), or ``"in_process"``: the simulator
+                registered in this interpreter
+                (:func:`~.in_process.load_in_process_simulator`), which
+                :meth:`start` loads and gives the maps :meth:`serve_map`
+                names, and :meth:`stop` closes; nothing is launched.
             mini_carla_maps_dir: With ``backend="mini_carla"``, a directory
                 of ``<Name>.xodr`` maps the simulator offers too.
             engine_settings: ``[SystemSettings]`` console variables a CARLA
@@ -593,6 +608,7 @@ class CarlaServerManager:
         self._process = None
         self._reused = False  # True when we connected to an existing server
         self._launcher = None  # The launcher start() last ran.
+        self._in_process = None  # The in-process simulator start() loaded.
 
     # ------------------------------------------------------------------
     # Public API
@@ -645,6 +661,9 @@ class CarlaServerManager:
                 the mini-carla this manager launched and is still running
                 does not offer one it could not be given (#3555).
         """
+        if self.backend == BACKEND_IN_PROCESS:
+            self._start_in_process()
+            return
         process = self._process
         if process is not None and process.poll() is None:
             # Its own server, still running: pinged, it would answer and be
@@ -734,11 +753,38 @@ class CarlaServerManager:
             self.stop()
             raise
 
+    def _start_in_process(self) -> None:
+        """:meth:`start` for ``backend="in_process"``: load the registered
+        simulator (once), and give it every map :meth:`serve_map` named.
+
+        No process, no port: the client reaches it on its usual connection
+        path.  It is mini-carla, so the runs steer as on mini-carla
+        (:func:`~.carla_release.server_is_mini_carla`).
+
+        Raises:
+            InProcessSimulatorError: None is registered, more than one is,
+                or the one registered cannot be made here (natively).
+        """
+        simulator = self._in_process
+        if simulator is None:
+            simulator = load_in_process_simulator()
+            self._in_process = simulator
+            self._launched_maps = {}
+            atexit.register(self.stop)
+        for short, resolved in self._maps.items():
+            if self._launched_maps.get(short) != resolved:
+                simulator.serve_map(short, resolved)
+                self._launched_maps[short] = resolved
+        self._reused = False
+        note_server_version(MINI_CARLA_VERSION_TAG)
+
     def serve_map(self, name: str, xodr_path: str) -> None:
         """Have a mini-carla this manager launches offer *xodr_path* as the
         map *name* (its short name: ``load_world(name)`` loads it).
 
-        Only for ``backend="mini_carla"``.  A mini-carla this manager has
+        Only for ``backend="mini_carla"`` and ``"in_process"``.  An
+        in-process simulator :meth:`start` has loaded is given the map at
+        once, otherwise at :meth:`start`.  A mini-carla this manager has
         launched and is still running is given the map at once: it reads its
         ``--maps-dir`` at each ``get_available_maps``/``load_world``, so the
         map is linked into it (as a queue handed a started manager serves
@@ -762,6 +808,11 @@ class CarlaServerManager:
         short = name.split("/")[-1]
         self._maps[short] = resolved
         if self._launched_maps.get(short) == resolved:
+            return
+        simulator = self._in_process
+        if simulator is not None:
+            simulator.serve_map(short, resolved)
+            self._launched_maps[short] = resolved
             return
         process = self._process
         if (
@@ -967,7 +1018,16 @@ class CarlaServerManager:
         worker processes may still be shutting down.  We therefore poll the
         process group with signal 0 and send SIGKILL if it has not fully
         disappeared within the grace period.
+
+        An in-process simulator (``backend="in_process"``) is closed.
         """
+        simulator = self._in_process
+        if simulator is not None:
+            self._in_process = None
+            self._launched_maps = {}
+            atexit.unregister(self.stop)
+            simulator.close()
+            return
         if self._reused or self._process is None:
             self._remove_work_dir()
             return
@@ -1017,7 +1077,12 @@ class CarlaServerManager:
         return self._reused
 
     def is_alive(self) -> bool:
-        """Return True if the server is reachable (regardless of who started it)."""
+        """Return True if the server is reachable (regardless of who started it).
+
+        An in-process simulator is alive from :meth:`start` to :meth:`stop`.
+        """
+        if self.backend == BACKEND_IN_PROCESS:
+            return self._in_process is not None
         if not self._reused and (
             self._process is None or self._process.poll() is not None
         ):
@@ -1159,7 +1224,7 @@ class CarlaServerManager:
         match the client's (#3499).
 
         mini-carla's snapshot layout follows its ``--carla-ref`` (default
-        ``$TYPESAFE_CARLA_CARLA_REF``, else 1.0), which its version string
+        ``$TYPESAFE_CARLA_CARLA_REF``, else ue58-dev), which its version string
         does not tell. The ue58-dev client reads a 1.0 snapshot without an
         error but without its actors: none at all, and every actor at the
         origin. Every world has a spectator, which the RPC names

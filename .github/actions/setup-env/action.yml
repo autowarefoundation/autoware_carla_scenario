@@ -99,6 +99,19 @@ runs:
         # job with it would otherwise restore under the same key.
         cache-suffix: ${{ inputs.python-version }}-${{ inputs.sync-dev-group == 'true' && 'dev' || 'nodev' }}-${{ steps.uv-lock.outputs.digest }}
 
+    # The workspace's stl_driver member is built by maturin from Rust
+    # (stl_driver/python), so 'uv sync' needs cargo.
+    - name: Set up Rust
+      if: inputs.install-dev-deps == 'true'
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache the cargo build
+      if: inputs.install-dev-deps == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: stl_driver
+        key: ${{ inputs.python-version }}
+
     - name: Install Python dependencies
       if: inputs.install-dev-deps == 'true'
       shell: bash

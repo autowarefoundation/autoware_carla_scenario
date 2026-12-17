@@ -1,5 +1,5 @@
 """run_dirs: the Hydra argv helpers and the run directory reservation that
-examples.run and ui.runner share (#1653)."""
+examples.run uses (#1653)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import pytest
 
 from autoware_carla_scenario import run_dirs
 from autoware_carla_scenario.examples import run
-from autoware_carla_scenario.ui import runner
 
 _NOW = datetime(2026, 3, 13, 12, 0, 0)
 
@@ -240,9 +239,6 @@ def test_a_dangling_link_takes_the_name_unless_told_otherwise(tmp_path: Path) ->
     assert run_dirs.reserve_timestamped_dir(tmp_path, "multirun", _NOW) == (
         "multirun/2026-03-13/12-00-00-1"
     )
-    # ui.runner's copy raised there, and still does.
-    with pytest.raises(FileExistsError):
-        runner._reserve_multirun_dir(tmp_path, _NOW)
 
 
 def test_any_other_failure_is_raised(

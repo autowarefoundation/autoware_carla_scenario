@@ -230,8 +230,7 @@ start and end runs on the ECUs and read the commands they send. Its default,
 `0.0.0.0:7700`, is every interface, so bind it to the interface that faces the
 scenario runner (or to `127.0.0.1` when the runner is on the same machine), or
 firewall the port so only the runner reaches it. Listening on an address that
-is not a loopback one, `scenario-hils` says so on stderr when it starts, as the
-viewer and the scenario editor do.
+is not a loopback one, `scenario-hils` says so on stderr when it starts.
 
 ## Configuration
 

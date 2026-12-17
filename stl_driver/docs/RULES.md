@@ -5,10 +5,12 @@ This is what the policy aims at.  It is the same set of rules that
 document explains *why* each one is phrased the way it is.
 
 `src/stl_driver/rules.py` is nothing but the specification, so it can be
-edited or replaced outright; `ruleset.py` holds what a rule *is* and how a set
-of them is scored, and knows nothing about driving.  `EgoPolicy(rules=...)`
-takes a rule set directly, so a different specification needs no edits here at
-all.
+edited or replaced outright; `stl.py` holds what a formula and a rule *are*
+(a small DSL whose formulas the Rust core in `core/` evaluates), and knows
+nothing about driving.  `EgoPolicy(rules=...)` takes a rule set directly, so a
+different specification needs no edits here at all.  The core carries the same
+rules as built-ins (`core/src/rules.rs`), and `tests/test_binding.py` checks the
+two agree.
 
 ## It aims; it does not guarantee
 
@@ -477,7 +479,7 @@ decides whether a plan is acceptable.  It equals the minimum over the
 individual rules, which is what makes the per-rule breakdown in
 `debug_scalars` a genuine decomposition rather than a parallel calculation.
 
-`RuleSet.objective` is the weighted, saturated sum described above, evaluated
+The objective (`core/src/ruleset.rs`) is the weighted, saturated sum described above, evaluated
 with a smooth approximation so it has useful gradients.  That is what the
 optimizer ascends.
 
@@ -489,13 +491,14 @@ weakening what "satisfied" means.
 
 ## Intervals are indices
 
-STLCG++ measures temporal intervals in timesteps, not seconds.  Every rule
+The STL semantics (STLCG++'s, which the Rust core reimplements) measure
+temporal intervals in timesteps, not seconds.  Every rule
 that wants a wall-clock window goes through `Horizon.index_at`, so changing
 the step size cannot silently reinterpret a rule.  Row `k` of the signal is the
 state at `(k + 1) × step_s` -- now is not a row -- so `index_at(0.5)` is row 4
 at the default 0.1 s step, and `lane_keeping`'s window really does open at
 0.5 s.  A count of rows, such as the emergency plan's 1.2 s window, goes
 through `Horizon.rows_within` instead.  A bounded interval must
-also fit inside the horizon: upstream pads a robustness trace beyond its
+also fit inside the horizon: STLCG++ pads a robustness trace beyond its
 bounds with `-1e9`, which would read as a catastrophic violation.
-`build_rules` asserts this at construction.
+The core refuses such a rule when the policy is built.

@@ -1,8 +1,8 @@
 # `pack-scenario-image`
 
 Build a container image for a scenario package generated with `scenario-new`,
-with its CARLA client -- typesafe_carla, whose wheel carries its CPython
-package prebuilt, so nothing is compiled -- built in.
+with its CARLA client -- typesafe_carla, a Python package over a native
+library its wheel carries, so nothing is compiled -- built in.
 
 This directory is self-contained — `action.yml`, the `Dockerfile`, the
 build-context assembler and the smoke test all live here — so the action is
@@ -28,8 +28,8 @@ fails the build. Push to a registry with
 image is pushed only after its smoke test passed: the action builds and tests
 it locally, then pushes the same build from the builder's cache.
 
-The virtualenv ships as four layers -- the CARLA client (typesafe-carla with
-its prebuilt CPython package, and its Codon toolchain), the rest of the
+The virtualenv ships as four layers -- the CARLA client (typesafe-carla, with
+its native library), the rest of the
 framework's dependency closure, the framework wheels, the scenario -- ordered
 so that rebuilding a scenario against an unchanged lock and framework leaves
 the first three untouched, and pulling the new image transfers only the last.

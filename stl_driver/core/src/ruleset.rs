@@ -1,0 +1,280 @@
+//! What a rule *is*, and how a set of them is evaluated (`ruleset.py`).
+//!
+//! Two evaluations, deliberately different. [`RuleSet::spec_robustness`] is
+//! the exact conjunction of every rule: the specification, what is reported
+//! and what decides whether a plan is acceptable. [`RuleSet::objective`] is a
+//! weighted, saturated sum: what the optimizer ascends. A min of mins is flat
+//! in every rule but the worst, so a gradient step would improve one rule at a
+//! time; keeping the scoring separate from the specification is what makes the
+//! search tractable without weakening what "satisfied" means.
+
+use serde::{Deserialize, Serialize};
+
+use crate::real::Real;
+use crate::signals::Signal;
+use crate::stl::{assert_interval_fits, conjoin, Eval, Formula};
+use crate::Error;
+
+/// One named clause of the specification.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub name: String,
+    pub formula: Formula,
+    /// Its pull in the objective the optimizer ascends.
+    #[serde(with = "crate::jsonf::num")]
+    pub weight: f64,
+    /// How much slack is enough: the objective saturates each rule's
+    /// contribution around it. Infinite leaves the rule unsaturated (JSON:
+    /// `"inf"`).
+    #[serde(with = "crate::jsonf::num")]
+    pub margin: f64,
+    /// Whether a violation may summon the emergency plan, and how the
+    /// objective treats a violation (see [`RuleSet::objective`]).
+    #[serde(default)]
+    pub hard: bool,
+    /// One line, surfaced by `stl-driver explain`.
+    #[serde(default)]
+    pub description: String,
+}
+
+impl Rule {
+    pub fn new(
+        name: &str,
+        formula: Formula,
+        weight: f64,
+        margin: f64,
+        hard: bool,
+        description: String,
+    ) -> Rule {
+        Rule {
+            name: name.to_string(),
+            formula,
+            weight,
+            margin,
+            hard,
+            description,
+        }
+    }
+}
+
+/// Catch the mistakes that would otherwise surface as strange behaviour
+/// (`validate_rules`).
+pub fn validate_rules(rules: &[Rule], n_steps: usize) -> Result<(), Error> {
+    let mut duplicates: Vec<&str> = rules
+        .iter()
+        .filter(|r| rules.iter().filter(|o| o.name == r.name).count() > 1)
+        .map(|r| r.name.as_str())
+        .collect();
+    duplicates.sort();
+    duplicates.dedup();
+    if !duplicates.is_empty() {
+        return Err(Error::new(format!("duplicate rule names: {duplicates:?}")));
+    }
+    for rule in rules {
+        for interval in rule.formula.intervals() {
+            assert_interval_fits(Some(interval), n_steps, &format!("rule {:?}", rule.name))?;
+            if rule.hard {
+                if let Some(upper) = interval.1 {
+                    // The emergency-stop check judges hard rules on the
+                    // opening rows alone, where a bounded window runs off the
+                    // end and is padded with -1e9.
+                    return Err(Error::new(format!(
+                        "rule {:?} is hard and has the bounded interval [{}, {}]; hard rules \
+                         must be unbounded, because the emergency-stop check evaluates them on \
+                         a truncated signal, where a bounded window reads as -1e9. Make it \
+                         soft, or drop the interval",
+                        rule.name, interval.0, upper
+                    )));
+                }
+            }
+        }
+        if !rule.weight.is_finite() || rule.weight <= 0.0 {
+            return Err(Error::new(format!(
+                "rule {:?} has non-positive weight {}",
+                rule.name, rule.weight
+            )));
+        }
+        // An infinite margin is allowed on purpose: it leaves the rule
+        // unsaturated. Only NaN is refused.
+        if rule.margin.is_nan() || rule.margin <= 0.0 {
+            return Err(Error::new(format!(
+                "rule {:?} has non-positive margin {}",
+                rule.name, rule.margin
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The specification, plus the two ways of evaluating it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleSet {
+    rules: Vec<Rule>,
+    schema: Vec<String>,
+}
+
+impl RuleSet {
+    /// A rule set over signals whose columns `schema` names, with every
+    /// column a formula names resolved against it. Not validated against a
+    /// horizon: [`validate_rules`] does that, as in Python.
+    pub fn new(rules: Vec<Rule>, schema: &[&str]) -> Result<RuleSet, Error> {
+        if rules.is_empty() {
+            return Err(Error::new("cannot conjoin an empty set of formulas"));
+        }
+        let resolved = rules
+            .into_iter()
+            .map(|r| {
+                let formula = r
+                    .formula
+                    .resolved(schema)
+                    .map_err(|e| Error::new(format!("rule {:?}: {e}", r.name)))?;
+                Ok(Rule { formula, ..r })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(RuleSet {
+            rules: resolved,
+            schema: schema.iter().map(|s| s.to_string()).collect(),
+        })
+    }
+
+    pub fn rules(&self) -> &[Rule] {
+        &self.rules
+    }
+
+    pub fn len(&self) -> usize {
+        self.rules.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        self.rules.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    pub fn hard_rules(&self) -> Vec<&str> {
+        self.rules
+            .iter()
+            .filter(|r| r.hard)
+            .map(|r| r.name.as_str())
+            .collect()
+    }
+
+    /// The column names the formulas read.
+    pub fn schema(&self) -> Vec<&str> {
+        self.schema.iter().map(|s| s.as_str()).collect()
+    }
+
+    /// The whole specification as one conjunction.
+    pub fn spec(&self) -> Formula {
+        conjoin(self.rules.iter().map(|r| r.formula.clone()).collect())
+            .expect("a rule set is never empty")
+    }
+
+    /// The specification's robustness: exact, and the number reported. The
+    /// minimum over the rules, which is the conjunction's value.
+    pub fn spec_robustness<R: Real>(&self, signal: &Signal<R>) -> R {
+        let mut worst: Option<R> = None;
+        for rule in &self.rules {
+            let r = rule.formula.robustness(signal, Eval::Exact);
+            worst = Some(match worst {
+                Some(w) if w.v() <= r.v() => w,
+                _ => r,
+            });
+        }
+        worst.expect("a rule set is never empty")
+    }
+
+    /// Each rule's robustness separately, in rule order.
+    pub fn per_rule<R: Real>(&self, signal: &Signal<R>, eval: Eval) -> Vec<(String, R)> {
+        self.rules
+            .iter()
+            .map(|r| (r.name.clone(), r.formula.robustness(signal, eval)))
+            .collect()
+    }
+
+    /// What the optimizer ascends: a weighted, saturated sum.
+    ///
+    /// `margin * tanh(rho / margin)` per rule, so the gradient never dies
+    /// outright. A **soft** rule saturates in both directions: its influence
+    /// is bounded either way. A **hard** rule saturates only above (the
+    /// minimum of `rho` and its saturation): rewards for surplus safety level
+    /// off, but the penalty for violating one grows without limit, so a
+    /// collision always dominates however much progress is on offer.
+    pub fn objective<R: Real>(&self, signal: &Signal<R>, eval: Eval) -> R {
+        let mut total = R::cst(0.0);
+        for rule in &self.rules {
+            let r = rule.formula.robustness(signal, eval);
+            total += saturated(r, rule) * rule.weight;
+        }
+        total
+    }
+
+    /// Both exact scores -- the objective and the robustness -- from one
+    /// evaluation of the rules (`merit_and_robustness`).
+    pub fn merit_and_robustness(&self, signal: &Signal<f64>) -> (f64, f64) {
+        let mut total = 0.0;
+        let mut worst = f64::INFINITY;
+        for rule in &self.rules {
+            let r = rule.formula.robustness(signal, Eval::Exact);
+            worst = worst.min(r);
+            total += saturated(r, rule) * rule.weight;
+        }
+        (total, worst)
+    }
+
+    /// Name of the most-violated rule, or `None` if all are satisfied. Ties
+    /// go to the first in `per_rule`'s order, as Python's `min` does.
+    pub fn worst_violated(per_rule: &[(String, f64)]) -> Option<String> {
+        let mut worst: Option<(&str, f64)> = None;
+        for (name, value) in per_rule {
+            if *value < 0.0 && worst.is_none_or(|(_, w)| *value < w) {
+                worst = Some((name, *value));
+            }
+        }
+        worst.map(|(n, _)| n.to_string())
+    }
+
+    /// The worst hard rule's robustness over the opening `n_steps` rows.
+    pub fn hard_window_robustness(
+        &self,
+        signal: &Signal<f64>,
+        n_steps: usize,
+    ) -> Result<f64, Error> {
+        let window = signal.truncated(n_steps.min(signal.rows()).max(2));
+        let mut worst: Option<f64> = None;
+        for rule in self.rules.iter().filter(|r| r.hard) {
+            let r = rule.formula.robustness(&window, Eval::Exact);
+            worst = Some(worst.map_or(r, |w: f64| w.min(r)));
+        }
+        worst.ok_or_else(|| Error::new("the specification has no hard rule"))
+    }
+
+    /// The first hard rule violated within the opening `n_steps`, if any:
+    /// what summons the emergency plan.
+    pub fn imminent_hard_violation(&self, signal: &Signal<f64>, n_steps: usize) -> Option<String> {
+        let window = signal.truncated(n_steps.min(signal.rows()).max(2));
+        self.rules
+            .iter()
+            .filter(|r| r.hard)
+            .find(|r| r.formula.robustness(&window, Eval::Exact) < 0.0)
+            .map(|r| r.name.clone())
+    }
+}
+
+/// One rule's contribution to the objective (`RuleSet._saturate`).
+#[inline]
+fn saturated<R: Real>(robustness: R, rule: &Rule) -> R {
+    if !rule.margin.is_finite() {
+        return robustness;
+    }
+    let s = (robustness / rule.margin).tanh() * rule.margin;
+    if rule.hard && robustness.v() < s.v() {
+        // Keep violations linear and unbounded; saturate rewards.
+        robustness
+    } else {
+        s
+    }
+}

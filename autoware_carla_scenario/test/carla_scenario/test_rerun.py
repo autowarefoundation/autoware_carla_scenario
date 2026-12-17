@@ -255,6 +255,24 @@ def test_submit_returns_at_once_and_wait_waits_for_every_log(tmp_path: Path) -> 
     }
 
 
+def test_where_no_thread_starts_each_log_converts_as_it_is_submitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pyodide (#3570) cannot start a thread: the conversions run in the
+    # caller's, as each log is submitted, and wait() reports them as before.
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    fake = _FakeConverter(fail=("S-1.trajectory.jsonl",))
+    logs = [tmp_path / f"S-{k}.trajectory.jsonl" for k in range(2)]
+    with RerunConverter(converter=fake) as converter:
+        converter.submit(logs[0], "S-0")
+        assert [Path(c[0]).name for c in fake.calls] == ["S-0.trajectory.jsonl"]
+        converter.submit(logs[1], "S-1")
+        conversions = converter.wait()
+    assert fake.threads == [threading.current_thread().name] * 2
+    assert [c.ok for c in conversions] == [True, False]
+    assert conversions[1].error == "ValueError: cannot read S-1.trajectory.jsonl"
+
+
 def test_conversions_run_off_the_calling_thread_in_the_order_the_runs_ended(
     tmp_path: Path,
 ) -> None:
@@ -1210,27 +1228,6 @@ def test_a_single_run_waits_for_its_recording_and_reports_it(
     with pytest.raises(RuntimeError, match="closed"):
         seen["rerun"].submit(Path("x.trajectory.jsonl"), "x")
     assert "Rerun recordings: 0/0 written" in capsys.readouterr().out
-
-
-def test_the_viewer_shows_the_recording_rerun_enabled_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The viewer looks for a case's recording where ``rerun.enabled`` writes
-    it, and shows that one rather than making another."""
-    from autoware_carla_scenario.ui import recordings
-
-    for name in ("CutInScenario.trajectory.jsonl", "CutInScenario-3.trajectory.jsonl"):
-        log = tmp_path / name
-        assert recordings.recording_path(log) == recording_path(log)
-    log = tmp_path / "CutInScenario.trajectory.jsonl"
-    log.write_text("{}\n")
-    recording_path(log).write_bytes(b"RRD")
-
-    def convert(trajectory: Path, out: Path) -> None:
-        raise AssertionError(f"made {out} again")
-
-    monkeypatch.setattr(recordings, "_convert", convert)
-    assert recordings.ensure_recording(log) == recording_path(log)
 
 
 def test_a_failed_conversion_is_found_by_the_case_it_belongs_to(tmp_path: Path) -> None:

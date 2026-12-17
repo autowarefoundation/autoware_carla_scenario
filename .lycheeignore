@@ -56,10 +56,6 @@ file://.*
 ^https://git-lfs\.github\.com/spec/v1(/n)?$
 # ISO answers link checkers with 403; the standard's page is there.
 ^https://www\.iso\.org/standard/
-# The web viewer's CDN and npm registry URLs are templates (`{version}` is
-# filled in from the installed rerun), not links (#572).
-^https://unpkg\.com/@rerun-io/web-viewer@(%7B|\{)version(%7D|\})$
-^https://registry\.npmjs\.org/@rerun-io/web-viewer/(%7B|\{)version(%7D|\})$
 # The prefix CARLA's nightlies are downloaded from (carla_install.py's
 # NIGHTLY_DIR_URL): a bucket path with no listing, so it answers 404 while
 # every <YYYYMMDD>_<commit>.tar.gz under it downloads (#2648).

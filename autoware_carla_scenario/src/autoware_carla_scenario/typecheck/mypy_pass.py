@@ -10,9 +10,9 @@ when it runs:
   mypy's ``str-format``.
 
 :func:`mypy_findings` runs mypy on the files and keeps those two codes only;
-everything else mypy says is ty's to say.  mypy is given the stubs of
-typesafe_carla (:mod:`.carla_stubs`) and keeps its cache under the user's
-cache directory, so a second check of the same scenario is fast.
+everything else mypy says is ty's to say.  mypy reads typesafe_carla's own
+annotations (a typed package) and keeps its cache under the user's cache
+directory, so a second check of the same scenario is fast.
 
 mypy checks copies of the files, laid out by module name under the scratch
 directory (:data:`COPY_DIR`), and the findings name the original files.  A
@@ -65,14 +65,9 @@ class MypyFailed(RuntimeError):
     """mypy stopped without checking the files (or its output is unreadable)."""
 
 
-def _trimmed(text: str, stub_root: Path | None) -> str:
-    """*text* cut short, its lines about the CARLA stubs last: mypy reports
-    their ``valid-type`` errors on every run, and they must not crowd out the
-    line that says why mypy stopped."""
+def _trimmed(text: str) -> str:
+    """*text* cut short."""
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
-    if stub_root is not None:
-        stubs = str(stub_root)
-        lines.sort(key=lambda line: line.startswith(stubs))
     shown = "\n".join(lines[:_MESSAGE_LINES])
     if len(lines) > _MESSAGE_LINES:
         shown += f"\n... ({len(lines) - _MESSAGE_LINES} more lines)"
@@ -152,7 +147,6 @@ def _original(path: str, originals: Mapping[Path, Path]) -> str:
 def mypy_findings(
     paths: Iterable[Path],
     *,
-    stub_root: Path | None,
     cwd: Path,
     timeout: float,
     modules: Mapping[Path, str] | None = None,
@@ -209,7 +203,6 @@ def mypy_findings(
     from .check import search_paths  # noqa: PLC0415 - check imports this module
 
     roots = [
-        *([stub_root] if stub_root is not None else []),
         *([copy_root] if copies else []),
         *search_paths(),
     ]
@@ -230,7 +223,7 @@ def mypy_findings(
     ):
         raise MypyFailed(
             f"mypy failed (exit status {done.returncode}): "
-            + _trimmed(f"{done.stderr}\n{done.stdout}", stub_root)
+            + _trimmed(f"{done.stderr}\n{done.stdout}")
         )
     found: list[MypyFinding] = []
     for raw in lines:

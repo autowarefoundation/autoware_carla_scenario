@@ -122,7 +122,7 @@ through these stages, asking you to confirm at each one:
 | 4. Debug | Runs the concrete scenario in CARLA (the `debug-concrete-scenario` skill), reads the result and fixes it, up to 3 tries on one issue before asking you | Keep a CARLA server reachable; confirm the behaviour is what you meant |
 | 5. Review | Reviews the parameters (the `scenario-review` skill): the one swept lanelet, what is derived from it with bindings, what stays constant | Confirm the parameter design |
 | 6. Sweep | Adds `sweep.constraints` / `bindings` to the YAML and previews the cases with `scenario-expand` | Commit, as it suggests |
-| 7. Multirun | Gives the multirun command (`--multirun` with `hydra/sweeper=lanelet_constraint`) | Run it; browse the results with `uv run viewer` |
+| 7. Multirun | Gives the multirun command (`--multirun` with `hydra/sweeper=lanelet_constraint`) | Run it; judge the results with `scenario-gate` and `scenario-coverage` |
 
 You can also call the other skills directly at any time, e.g.
 `/debug-concrete-scenario <name>/<variant>` for a scenario that fails, or
