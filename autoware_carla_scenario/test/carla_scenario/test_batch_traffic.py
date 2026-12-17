@@ -177,6 +177,75 @@ def test_a_case_parameter_the_backend_refuses_errors_that_case_alone(
     assert backend.started == [(Spread(1.2), Spread(1.2))]
 
 
+class _OverridingBackend(_SpeedBackend):
+    """A :class:`_SpeedBackend` that, in the runs it is told to, changes the
+    speed factor mid-run as a TrafficParametersAction does
+    (:meth:`override_vehicle_parameters`), and puts the run's own back when
+    the run closes, as the built-in backends do."""
+
+    name = "overriding_fake"
+
+    def __init__(self, override_in: set[int]) -> None:
+        super().__init__()
+        self._override_in = override_in
+        self._ticked = False
+        #: The speed factor each overridden run drove with after the override.
+        self.overridden: list[Any] = []
+
+    def supported_vehicle_overrides(self) -> set[str]:
+        return {"speed_factor"}
+
+    def override_vehicle_parameters(
+        self, world: Any, overrides: VehicleParameters
+    ) -> None:
+        self._remember_parameters()
+        self._vehicle_parameters = self.vehicle_parameters.overridden_by(overrides)
+
+    def start(self, world: Any, *, skip_actor_ids: Collection[int] = ()) -> None:
+        super().start(world, skip_actor_ids=skip_actor_ids)
+        self._ticked = False
+
+    def tick(self, world: Any, elapsed: float) -> None:
+        if not self._ticked and len(self.started) - 1 in self._override_in:
+            self._ticked = True
+            self.override_vehicle_parameters(
+                world, VehicleParameters(speed_factor=Spread(2.0))
+            )
+            self.overridden.append(self.vehicle_parameters.speed_factor)
+
+    def close(self) -> None:
+        self._restore_parameters()
+
+
+def test_a_mid_run_override_does_not_leak_into_the_next_case(
+    queue_on: Any,
+) -> None:
+    """A case whose run changes the speed factor (a TrafficParametersAction)
+    leaves the next case to run with its own -- given, or the backend's as
+    built -- and that is what the next run records."""
+    backend = _OverridingBackend(override_in={0, 1})
+    backend.set_vehicle_parameters(VehicleParameters(speed_factor=Spread(0.9)))
+    queue = queue_on(backend)
+    # Overridden in its run, and followed by a case without its own.
+    queue.add(_scenario(), traffic=_speed(0.8))
+    # Without its own, overridden in its run too.
+    queue.add(_scenario())
+    queue.add(_scenario())
+    queue.add(_scenario(), traffic=_speed(1.3))
+
+    results = queue.run_all(release=True)
+
+    assert [r.passed for r in results] == [True] * 4
+    assert backend.started == [
+        (Spread(0.8), Spread(0.8)),
+        (Spread(0.9), Spread(0.9)),
+        (Spread(0.9), Spread(0.9)),
+        (Spread(1.3), Spread(1.3)),
+    ]
+    # Each overridden run did drive with the override.
+    assert backend.overridden == [Spread(2.0), Spread(2.0)]
+
+
 # ---------------------------------------------------------------------------
 # The batch: each case's parameters reach the queue; what cannot vary is refused
 # ---------------------------------------------------------------------------
