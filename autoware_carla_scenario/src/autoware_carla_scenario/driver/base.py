@@ -65,25 +65,34 @@ def _t4_scene_history_rows(seconds: float) -> int:
 
     A value within 1e-9 s of a multiple counts as one (0.3 is not exact in
     binary, and ``0.3 / 0.1`` is 2.9999999999999996), as
-    :func:`~autoware_carla_scenario.constants.tick_multiple` counts ticks: a
-    value between two rows is refused, not rounded to one of them (#3538).
+    :func:`~autoware_carla_scenario.constants.tick_multiple` counts ticks; a
+    large value within a few float steps of one does too (10000000.1 is
+    100000000.99999999 rows).  A value between two rows is refused, naming
+    the nearest valid ones, not rounded to one of them (#3538).
 
     Raises:
         ValueError: If *seconds* is negative, not finite, or not a multiple of
             :data:`T4_SCENE_ROW_S`.
     """
-    error = ValueError(
+    message = (
         f"driver.t4_scene_history_s={seconds} is not a multiple of the "
         f"{T4_SCENE_ROW_S} s between a scene's rows (0.0, 0.1, 0.2, ...)"
     )
-    # Compared in rows, not seconds: above about 1e7 s, the product of the
-    # rows and 0.1 is more than 1e-9 s off a value that is a multiple.
     rows = seconds / T4_SCENE_ROW_S
     if not math.isfinite(rows):
-        raise error
+        raise ValueError(message)
     whole = round(rows)
-    if whole < 0 or abs(rows - whole) > 1e-9 / T4_SCENE_ROW_S:
-        raise error
+    # Compared in rows, with a tolerance that grows with them: 1e-9 s, or
+    # a few float steps of the quotient, whichever is larger, so float error
+    # in the division never refuses a multiple.
+    if whole < 0 or abs(rows - whole) > max(1e-9 / T4_SCENE_ROW_S, abs(rows) * 1e-15):
+        if rows >= 0.0:
+            below = math.floor(rows)
+            # Rounded to the nanosecond: 3 rows are 0.30000000000000004 s.
+            low = round(below * T4_SCENE_ROW_S, 9)
+            high = round((below + 1) * T4_SCENE_ROW_S, 9)
+            message += f"; use {low} or {high}"
+        raise ValueError(message)
     return whole + 1
 
 
