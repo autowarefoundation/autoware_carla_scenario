@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,8 +45,11 @@ from autoware_carla_scenario.authoring.hydra_config import (
     build_scenario_config,
 )
 from autoware_carla_scenario.authoring.models import (
+    EgoStop,
+    JunctionPath,
     JunctionSegment,
     LaneSegment,
+    RouteSearch,
     ScenarioDocument,
 )
 from autoware_carla_scenario.authoring.persistence import DraftStore, dump_yaml
@@ -269,6 +273,13 @@ class TestTheDocument:
         summary = document.route.segments[1].summary()
         assert "path from same turning right" in summary
         assert "path from left turning straight (before >= 30 m)" in summary
+        # A path's private area is shown as its other keys are (#3542).
+        raw["route"]["segments"][1]["paths"][0]["private"] = "yes"
+        private = ScenarioDocument.model_validate(raw).route
+        assert private is not None
+        assert "path from same turning right (private area: yes)" in (
+            private.segments[1].summary()
+        )
         # A junction's length reaches the search, and says nothing unset.
         raw["route"]["segments"][1]["length"] = {"min": 15.0, "max": 25.0}
         bounded = ScenarioDocument.model_validate(raw)
@@ -1312,6 +1323,29 @@ class TestTheEditor:
         assert "lane 30-60 m, lanes left &lt;= 0, straight, opposite lane: yes" in body
         assert "junction, turn left, traffic light: yes" in body
         assert 'name="route_yaml"' in body
+
+    def test_the_help_names_every_key_the_box_accepts(
+        self, client: TestClient, draft_id: str
+    ) -> None:
+        """Each field of the route models is named in the box's help (#3542).
+
+        The help abbreviates a family of keys (``crosswalk_entry / exit``);
+        each is spelled out before the names are compared.
+        """
+        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
+        start = body.index("Segments in driving order")
+        text = " ".join(body[start : body.index("</p>", start)].split())
+        text = re.sub(
+            r"\b(\w+_)(\w+)((?: / \w+)+)",
+            lambda m: ", ".join(
+                m.group(1) + word for word in [m.group(2), *m.group(3).split(" / ")[1:]]
+            ),
+            text,
+        )
+        named = set(re.findall(r"\w+", text.lower()))  # "Segments in ..."
+        models = (LaneSegment, JunctionSegment, JunctionPath, RouteSearch, EgoStop)
+        fields = {name for model in models for name in model.model_fields}
+        assert fields - {"kind"} - named == set()
 
     def test_an_empty_box_removes_it(
         self, client: TestClient, draft_id: str, tmp_path: Path

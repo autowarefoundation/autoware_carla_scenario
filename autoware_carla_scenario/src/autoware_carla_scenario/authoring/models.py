@@ -1560,6 +1560,8 @@ class JunctionSegment(_Node):
                 text += f" (path {path.path} from the left)"
             if path.crosses != "any":
                 text += f" (crosses the ego's way: {path.crosses})"
+            if path.private != "any":
+                text += f" (private area: {path.private})"
             for name in ("before", "after"):
                 reach = _range_text(getattr(path, name), "m")
                 if reach != "any":
