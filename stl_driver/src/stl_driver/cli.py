@@ -146,7 +146,7 @@ def _serve(args: argparse.Namespace) -> int:
     policy = EgoPolicy(**settings)
     if args.map_dir is not None:
         policy.map_dir = args.map_dir
-    logging.info("compiling the search before serving")
+    logging.info("checking the policy steps before serving")
     policy.warm_up()
     logging.info(
         "serving %s on %s:%d with %d rules",
@@ -205,7 +205,7 @@ def _explain(args: argparse.Namespace) -> int:
     """Print the specification: what this policy is promising to do."""
     from stl_driver.config import STLDriverConfig
     from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
-    from stl_driver.ruleset import Rule  # noqa: F401  (the annotation below)
+    from stl_driver.stl import Rule
 
     config = STLDriverConfig()
     rules = build_rules(config)
