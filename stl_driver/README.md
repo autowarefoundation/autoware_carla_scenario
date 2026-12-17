@@ -265,7 +265,11 @@ It holds the policy's keyword arguments, so the same file serves both ways: as
 `stl-driver serve --settings <file>` (JSON) to one served elsewhere
 (`--cruise-speed`, given too, wins). In Python, `EgoPolicy(config=...)` takes
 the mapping, and `config_from_mapping` builds the config from it. A key that is
-no setting, or a value of the wrong kind, is refused by name.
+no setting, a value of the wrong kind (a field that defaults to `null`, such as
+`optimizer.time_budget_s`, takes a number or `null`; a string field such as
+`optimizer.device` only a string), a number that does not convert (`inf` for
+an integer), or one out of its range (a `torch_threads` below 1, a negative
+`n_reported_candidates`, a NaN) is refused by name.
 
 Without a simulator, against carla_driver_interface's fake straight road:
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_args, get_type_hints
 
 from stl_driver.passing import Passing
 from stl_driver.signalling import Signalling
@@ -646,6 +646,53 @@ class OptimizerConfig:
     #: situations with no satisfying plan, not searches that ran out of time.
     device: str = "cpu"
 
+    def __post_init__(self) -> None:
+        # Set from a settings file too (`config_from_mapping`), where a slip
+        # would otherwise surface mid-session or never: a negative thread count
+        # fails in `torch.set_num_threads`, a NaN budget silently never binds.
+        for name in ("n_samples", "n_refine_seeds", "torch_threads"):
+            value = getattr(self, name)
+            if value < 1:
+                raise ValueError(f"{name} must be at least 1, got {value}")
+        for name in ("n_refine_steps", "n_reported_candidates"):
+            value = getattr(self, name)
+            if value < 0:
+                raise ValueError(f"{name} must not be negative, got {value}")
+        # Zero is a legitimate "off": no gradient movement, no emergency
+        # window beyond the two rows `_fallback_rows` always judges, no
+        # preference for the previous plan.
+        for name in ("learning_rate", "fallback_window_s", "continuity_margin"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and not negative, got {value}")
+        # Inverse temperatures: a negative one would turn the soft minimum
+        # into a soft maximum.
+        for name in ("temperature_start", "temperature_end"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be positive, got {value}")
+        # `torch.quasirandom.SobolEngine` and `torch.manual_seed` both take a
+        # seed from -2**63 to 2**64 - 1 and overflow outside it.
+        if not -(2**63) <= self.seed < 2**64:
+            raise ValueError(f"seed must be from -2**63 to 2**64 - 1, got {self.seed}")
+        budget = self.time_budget_s
+        if budget is not None and (not math.isfinite(budget) or budget <= 0.0):
+            raise ValueError(f"time_budget_s must be positive or None, got {budget}")
+        # "auto" is decided by `STLDriverConfig.resolved_device`; anything
+        # else is handed to torch as is, so it must be a device torch can
+        # parse ("cpu", "cuda", "cuda:1", ...). torch is already loaded: the
+        # rule modules this one imports need it.
+        if self.device != "auto":
+            import torch
+
+            try:
+                torch.device(self.device)
+            except (RuntimeError, TypeError) as error:
+                raise ValueError(
+                    f'device must be "cpu", "cuda", "auto" or another device torch '
+                    f"knows, got {self.device!r}"
+                ) from error
+
 
 @dataclass(frozen=True)
 class STLDriverConfig:
@@ -807,7 +854,11 @@ def config_from_mapping(
 
     Raises:
         ValueError: A key that is no setting, a mapping where a value goes (or
-            the reverse), a value of the wrong type, or one its dataclass refuses.
+            the reverse), a value of the wrong type -- read from the field's
+            annotation where its current value is ``None``, so ``float | None``
+            takes a number or null, and a string field takes only a string --
+            a number that does not convert (``inf`` for an integer), or one its
+            dataclass refuses.
     """
     return _replaced(base or STLDriverConfig(), mapping, "config")
 
@@ -817,28 +868,64 @@ def _replaced(settings: Any, mapping: Any, where: str) -> Any:
     if not isinstance(mapping, Mapping):
         raise ValueError(f"{where} must be a mapping, got {type(mapping).__name__}")
     known = {f.name for f in fields(settings) if f.init}
+    hints = get_type_hints(type(settings))
     changes: dict[str, Any] = {}
     for key, value in mapping.items():
         if key not in known:
             raise ValueError(f"{where}.{key} is no setting; one of {sorted(known)}")
-        changes[key] = _setting(getattr(settings, key), value, f"{where}.{key}")
-    return replace(settings, **changes)
+        changes[key] = _setting(getattr(settings, key), value, f"{where}.{key}", hints.get(key))
+    try:
+        return replace(settings, **changes)
+    except ValueError as error:
+        # The dataclass's own check names the field, not where it sits in
+        # the mapping: prefix the path, as the type errors carry it.
+        message = str(error)
+        field_name = message.split(" ", 1)[0]
+        if field_name in known:
+            raise ValueError(f"{where}.{message}") from error
+        raise ValueError(f"{where}: {message}") from error
 
 
-def _setting(current: Any, value: Any, where: str) -> Any:
-    """*value* for a field now holding *current*, of the same kind."""
+def _setting(current: Any, value: Any, where: str, annotation: Any = None) -> Any:
+    """*value* for a field now holding *current*, of the same kind.
+
+    The kind is *current*'s type, or, where *current* is ``None``, the one
+    other type its *annotation* names (``float`` for ``float | None``). A
+    field annotated as optional also takes ``None``.
+    """
     if is_dataclass(current):
         return _replaced(current, value, where)
-    if isinstance(current, bool) or isinstance(value, bool):
-        if not (isinstance(current, bool) and isinstance(value, bool)):
-            raise ValueError(f"{where} must be {type(current).__name__}, got {value!r}")
+    members = get_args(annotation)
+    if value is None and type(None) in members:
+        return None
+    kinds = [member for member in members if member is not type(None)]
+    if current is not None:
+        kind: Any = type(current)
+    elif len(kinds) == 1:
+        kind = kinds[0]
+    else:
         return value
-    if isinstance(current, int | float):
+    if kind is bool or isinstance(value, bool):
+        if not (kind is bool and isinstance(value, bool)):
+            raise ValueError(f"{where} must be {kind.__name__}, got {value!r}")
+        return value
+    if kind is int or kind is float:
         if not isinstance(value, int | float):
             raise ValueError(f"{where} must be a number, got {value!r}")
-        if isinstance(current, int):
-            if float(value) != int(value):
+        if kind is int:
+            if isinstance(value, int):
+                return value
+            if not math.isfinite(value):
+                raise ValueError(f"{where} must be a finite number, got {value!r}")
+            if not value.is_integer():
                 raise ValueError(f"{where} must be a whole number, got {value!r}")
             return int(value)
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError as error:  # an int too large for a float
+            raise ValueError(f"{where} must be a finite number, got {value!r}") from error
+    if kind is str:
+        if not isinstance(value, str):
+            raise ValueError(f"{where} must be str, got {value!r}")
+        return value
     return value
