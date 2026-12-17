@@ -1385,3 +1385,65 @@ def test_a_failure_is_at_the_tick_it_fired_on(tmp_path: Path) -> None:
     assert result.elapsed_seconds == pytest.approx(0.05)
     assert result.failure is not None
     assert result.failure.at == pytest.approx(0.05)
+
+
+def test_metrics_not_judged_keeps_an_earlier_reason() -> None:
+    """A metric condition already not judged for a reason of its own (the
+    heavy metrics off) keeps it; one that was judged, or not yet, is not
+    judged for the error.  The live condition's status, and the failure,
+    are left as they were (#3585)."""
+    from autoware_carla_scenario.conditions import (
+        ConditionStatus,
+        MetricCondition,
+        ScenarioResult,
+    )
+    from autoware_carla_scenario.metrics import COLLISION_AT_FAULT
+    from autoware_carla_scenario.scenario_runner import (
+        _metrics_not_judged,
+        _status_label,
+    )
+
+    live = _FiresOn({1})
+    heavy = MetricCondition(COLLISION_AT_FAULT, label="heavy")
+    heavy.mark_not_judged("heavy metrics off")
+    judged = MetricCondition(COLLISION_AT_FAULT, label="judged")
+    judged.judge([0.0, 0.05], [1.0, 1.0], 0.05)
+    assert judged.get_details().get("judged") is not False
+    scenario = _mock_scenario()
+    scenario._fail_conditions = [live, heavy, judged]
+    labels = [
+        _status_label("fail", i, c) for i, c in enumerate(scenario._fail_conditions)
+    ]
+    before = [
+        ConditionStatus(
+            label=label,
+            satisfied=i == 0,
+            message="ego collided" if i == 0 else "judged after the run",
+            condition_type="X",
+            role="fail",
+            details={},
+        )
+        for i, label in enumerate(labels)
+    ]
+    result = ScenarioResult(
+        passed=False,
+        message="ego collided",
+        elapsed_seconds=0.05,
+        condition_statuses=list(before),
+    )
+
+    after = _metrics_not_judged(
+        scenario, MagicMock(), result, RuntimeError("worker died")
+    )
+
+    assert after is result and not after.passed
+    assert [s.label for s in after.condition_statuses] == labels
+    statuses = after.condition_statuses
+    assert statuses[0] is before[0]
+    assert statuses[1].message == "not judged: heavy metrics off"
+    assert statuses[1].details["reason"] == "heavy metrics off"
+    assert statuses[2].message == "not judged: RuntimeError: worker died"
+    assert statuses[2].details["judged"] is False
+    assert statuses[2].details["reason"] == "RuntimeError: worker died"
+    assert "ng_seconds" not in statuses[2].details
+    assert not statuses[2].satisfied
