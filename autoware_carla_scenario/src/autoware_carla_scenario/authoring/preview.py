@@ -19,8 +19,10 @@ Nothing here is specific to the browser: ``python -m
 autoware_carla_scenario.authoring.preview DOC.yaml -o DIR`` runs the same
 preview natively, on mini-carla: it prints the :class:`PreviewResult` as the
 only line on stdout (the run's logs go to stderr) and exits non-zero when the
-run left no result.  Each preview replaces ``DIR/run``, so what it reports is
-its own run's, never a previous one's.
+run left no result.  Each preview replaces the ``DIR/run`` a previous preview
+left (and refuses a ``DIR/run`` it did not make), so what it reports is its
+own run's, never a previous one's.  Two previews running at once into the
+same ``DIR`` are not supported.
 """
 
 from __future__ import annotations
@@ -43,11 +45,16 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PREVIEW_POLICY",
+    "RUN_MARKER",
     "PreviewResult",
     "main",
     "preview_overrides",
     "run_preview",
 ]
+
+#: The file a preview writes into the ``run/`` it creates: what marks a
+#: ``run/`` as one a later preview may remove.
+RUN_MARKER = ".autoware_carla_scenario_preview"
 
 #: The ego's policy in a preview: the STL driver, loaded into this process.
 PREVIEW_POLICY = "stl_driver.policy:EgoPolicy"
@@ -187,21 +194,40 @@ def _run_scenario(argv: list[str]) -> int:
 
 
 def _clear(path: Path) -> None:
-    """Remove *path* -- a previous run's outputs -- if it exists.
+    """Remove *path*, a previous preview's ``run/``, and create it afresh.
 
-    A symbolic link is unlinked, not followed: nothing outside *path* goes.
+    Only a directory holding :data:`RUN_MARKER` (a regular file) is removed:
+    anything else at *path* -- a directory a preview did not make, a file, a
+    symbolic link, which is never followed -- is refused, untouched.
+
+    Raises:
+        FileExistsError: *path* is there and is not a preview's ``run/``.
     """
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    elif path.exists():
+    marker = path / RUN_MARKER
+    if path.is_symlink() or path.exists():
+        if (
+            path.is_symlink()
+            or not path.is_dir()
+            or marker.is_symlink()
+            or not marker.is_file()
+        ):
+            raise FileExistsError(
+                f"{path} is not a previous preview's run directory (no "
+                f"{RUN_MARKER}): refusing to replace it; choose another output "
+                "directory or remove it"
+            )
         shutil.rmtree(path)
+    path.mkdir(parents=True)
+    marker.write_text("", encoding="utf-8")
 
 
 def _outputs(run_dir: Path, exit_status: int) -> PreviewResult:
     from ..run_outputs import RECORDING_SUFFIX, TRAJECTORY_SUFFIX  # noqa: PLC0415
 
     files = sorted(
-        str(p.relative_to(run_dir)) for p in run_dir.rglob("*") if p.is_file()
+        str(p.relative_to(run_dir))
+        for p in run_dir.rglob("*")
+        if p.is_file() and p != run_dir / RUN_MARKER
     )
     recordings = sorted(run_dir.rglob(f"*{RECORDING_SUFFIX}"))
     trajectories = sorted(run_dir.rglob(f"*{TRAJECTORY_SUFFIX}"))
@@ -234,8 +260,11 @@ def run_preview(
         document: The scenario.
         run_dir: The run's output directory; its ``conf/`` holds the Hydra
             config written for the document, its ``run/`` the run's outputs.
-            A previous run's ``run/`` is removed first, so the result reports
-            only what this run wrote.
+            The ``run/`` a previous preview left is removed first, so the
+            result reports only what this run wrote; a ``run/`` no preview
+            made is refused (:class:`FileExistsError`), never removed. Two
+            previews running at once into the same *run_dir* are not
+            supported.
         backend: ``server.backend``: ``in_process`` (Pyodide) or
             ``mini_carla``.
         xodr_path: The OpenDRIVE map to run on, instead of the map group's.
@@ -244,8 +273,8 @@ def run_preview(
     """
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
-    _register(document, run_dir / "conf")
     _clear(run_dir / "run")
+    _register(document, run_dir / "conf")
     status = _run_scenario(
         preview_overrides(
             document,
@@ -288,15 +317,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         os.environ[CARLA_REF_ENV] = ref
     # Hydra's console handler writes to the sys.stdout it finds when the run
     # configures logging: the redirected one, so stderr.
-    with contextlib.redirect_stdout(sys.stderr):
-        result = run_preview(
-            load_document(args.document),
-            Path(args.output),
-            backend=args.backend,
-            xodr_path=args.xodr,
-            lanelet2_path=args.osm,
-            extra=args.overrides,
-        )
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            result = run_preview(
+                load_document(args.document),
+                Path(args.output),
+                backend=args.backend,
+                xodr_path=args.xodr,
+                lanelet2_path=args.osm,
+                extra=args.overrides,
+            )
+    except FileExistsError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
     print(result.to_json())  # noqa: T201
     # A scenario that fails is a result; a run that left none is an error.
     return 0 if result.result is not None else 1
