@@ -4,6 +4,11 @@
   "sha256": "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b",
   "version": "4.9.3"
  },
+ "autoware-carla-scenario-rerun": {
+  "file": "autoware_carla_scenario_rerun-0.4.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "7101a1667e4c307269cb2d820d447532a378c16af921e1e1869eba105cac24e1",
+  "version": "0.4.0"
+ },
  "carla-driver-interface": {
   "file": "carla_driver_interface-2.9.0-py3-none-any.whl",
   "sha256": "c7e263a5fe604494ea75810d44ed0b6e7bda9c5a9b63347e772234bfbfdd4936",
