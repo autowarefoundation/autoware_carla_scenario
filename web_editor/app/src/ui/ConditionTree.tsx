@@ -43,11 +43,10 @@ export function ConditionEditor(props: {
   node: ConditionNode;
   doc: ScenarioDocument;
   onChange: (node: ConditionNode | null) => void;
-  /** Live truth values from the preview, by node id. */
+  /** Whether each node held at the end of the preview's last run, by node id. */
   live?: Record<string, boolean>;
   highlight?: string | null;
   depth?: number;
-  unsupported?: string[];
 }) {
   const { node, doc, onChange } = props;
   const spec = conditionSpec(node.type);
@@ -75,7 +74,11 @@ export function ConditionEditor(props: {
         {liveValue !== undefined ? (
           <span
             class={`truth ${liveValue ? "true" : "false"}`}
-            title={liveValue ? "holds" : "does not hold"}
+            title={
+              liveValue
+                ? "held at the end of the preview's run"
+                : "did not hold at the end of the preview's run"
+            }
           />
         ) : null}
         <ConditionTypeSelect
@@ -89,14 +92,6 @@ export function ConditionEditor(props: {
             onChange({ ...node, type, params: fresh.params, children: keep });
           }}
         />
-        {props.unsupported?.includes(node.type) ? (
-          <span
-            class="badge warn"
-            title="The browser preview does not simulate this condition: it never holds there."
-          >
-            not previewed
-          </span>
-        ) : null}
         <span class="spacer" />
         <details class="menu">
           <summary title="More">⋯</summary>
@@ -143,7 +138,6 @@ export function ConditionEditor(props: {
               doc={doc}
               live={props.live}
               highlight={props.highlight}
-              unsupported={props.unsupported}
               depth={depth + 1}
               onChange={(child) => setChild(i, child)}
             />

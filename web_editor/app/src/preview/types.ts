@@ -1,130 +1,76 @@
-// The WASM preview's contract (web_editor/DESIGN.md, "WASM API").
+// What a preview run hands back: the framework's own result
+// (autoware_carla_scenario.authoring.preview.PreviewResult, written by the
+// worker's Python) and the run's Rerun recording.
 
-import type { LaneletMap } from "../map/osm";
-import type { ScenarioDocument } from "../model/doc";
-
-/** `acs_preview.Preview`, as wasm-bindgen exports it. */
-export interface PreviewEngine {
-  map_geometry(): string;
-  load(inputJson: string): void;
-  step(n: number): string;
-  reset(): void;
-  free?(): void;
+/** One verdict condition as the run's result reports it. */
+export interface ConditionStatus {
+  /** `pass[0](sticky:p_e7301403)`: the role, the index, the type and the node id. */
+  label: string;
+  satisfied: boolean;
+  message: string;
+  role: "pass" | "fail" | string;
+  condition_type?: string;
 }
 
-export interface PreviewLanelet {
-  centerline: [number, number][];
-  left: [number, number][];
-  right: [number, number][];
-  successors: number[];
-  left_lanelet: number | null;
-  right_lanelet: number | null;
-  speed_limit_mps: number | null;
-  subtype: string;
-  turn_direction: "left" | "right" | "straight" | null;
+/** `<scenario>_result.json`, as far as the editor reads it. */
+export interface RunResultFile {
+  passed: boolean;
+  message: string;
+  elapsed_seconds?: number;
+  condition_statuses?: ConditionStatus[];
 }
 
-export interface PreviewInput {
-  document: ScenarioDocument;
-  lanelets: Record<string, PreviewLanelet>;
-  dt?: number;
-  seed?: number;
+/** `PreviewResult.to_json()`: where the run's outputs are, and what it decided. */
+export interface PreviewResult {
+  run_dir: string;
+  recording: string | null;
+  trajectory: string | null;
+  result: RunResultFile | null;
+  exit_status: number;
+  files: string[];
 }
 
-export interface FrameActor {
-  id: string;
-  kind: string;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  speed: number;
-  length: number;
-  width: number;
-  spawned: boolean;
-}
-
-export interface FrameLight {
-  id: number;
-  x: number;
-  y: number;
-  state: "Red" | "Yellow" | "Green" | "Off" | string;
-}
-
-export type ActionState = "waiting" | "running" | "done" | "skipped";
-
-export interface Verdict {
-  result: "pass" | "fail";
-  reason: string;
-  t: number;
-}
-
-export interface Frame {
-  t: number;
-  tick: number;
-  actors: FrameActor[];
-  lights: FrameLight[];
-  actions: Record<string, ActionState>;
+/** A finished run, as the editor shows it. */
+export interface PreviewOutcome {
+  /** `null` when the run ended without a verdict (it could not run). */
+  passed: boolean | null;
+  message: string;
+  /** Scenario time at the verdict, s. */
+  elapsed: number | null;
+  /** Whether each of the document's condition nodes held at the end, by node id. */
   conditions: Record<string, boolean>;
-  verdict: Verdict | null;
-  ego_plan: [number, number][];
-  stl: Record<string, number>;
-  unsupported: string[];
-  warnings: string[];
+  statuses: ConditionStatus[];
+  /** The run's `.rrd`, for Rerun's web viewer. */
+  recording: Uint8Array | null;
+  /** The end of the run's log, for when it went wrong. */
+  log: string;
 }
 
-export const DEFAULT_DT = 0.05;
+/** The document node a status label names (`...(sticky:p_e7301403)`), if any. */
+export function conditionId(label: string): string | null {
+  const m = /\(([^():]+):([^():]+)\)$/.exec(label);
+  return m ? m[2] : null;
+}
 
-/** The lanelets as PreviewInput takes them: every lanelet of the map. */
-export function previewLanelets(map: LaneletMap): Record<string, PreviewLanelet> {
-  const out: Record<string, PreviewLanelet> = {};
-  for (const l of Object.values(map.lanelets)) {
-    out[String(l.id)] = {
-      centerline: l.centerline,
-      left: l.left,
-      right: l.right,
-      successors: l.successors,
-      left_lanelet: l.left_lanelet,
-      right_lanelet: l.right_lanelet,
-      speed_limit_mps: l.speed_limit_mps,
-      subtype: l.subtype,
-      turn_direction: l.turn_direction,
-    };
+export function outcomeOf(
+  result: PreviewResult,
+  recording: Uint8Array | null,
+  log = "",
+): PreviewOutcome {
+  const file = result.result;
+  const statuses = file?.condition_statuses ?? [];
+  const conditions: Record<string, boolean> = {};
+  for (const s of statuses) {
+    const id = conditionId(s.label);
+    if (id) conditions[id] = s.satisfied;
   }
-  return out;
-}
-
-export function buildPreviewInput(
-  document: ScenarioDocument,
-  map: LaneletMap,
-  options: { dt?: number; seed?: number } = {},
-): PreviewInput {
   return {
-    document,
-    lanelets: previewLanelets(map),
-    dt: options.dt ?? DEFAULT_DT,
-    seed: options.seed ?? 0,
+    passed: file ? file.passed : null,
+    message: file?.message ?? `the run ended with status ${result.exit_status} and no result`,
+    elapsed: typeof file?.elapsed_seconds === "number" ? file.elapsed_seconds : null,
+    conditions,
+    statuses,
+    recording,
+    log,
   };
-}
-
-export function emptyFrame(): Frame {
-  return {
-    t: 0,
-    tick: 0,
-    actors: [],
-    lights: [],
-    actions: {},
-    conditions: {},
-    verdict: null,
-    ego_plan: [],
-    stl: {},
-    unsupported: [],
-    warnings: [],
-  };
-}
-
-/** A frame from the engine, with every key present. */
-export function normaliseFrame(json: string): Frame {
-  const f = JSON.parse(json) as Partial<Frame>;
-  return { ...emptyFrame(), ...f } as Frame;
 }

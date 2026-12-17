@@ -32,9 +32,12 @@ To run it from a checkout instead:
 ```bash
 cd web_editor/app
 npm ci
-npm run build:wasm   # the preview engine (Rust -> WebAssembly), once
 npm run dev          # http://localhost:5173
 ```
+
+The preview needs its Python bundle (below) at `public/wheels/`:
+`uv run web_editor/pyodide/bundle.py --wheels DIR -o web_editor/app/public/wheels`
+writes it (`web_editor/DESIGN.md` lists the wheels it takes).
 
 `web_editor/DESIGN.md` describes how it is put together.
 
@@ -144,34 +147,38 @@ does not have. Each problem links to the part to fix.
 
 ## The preview
 
-**▶ Preview** (or `P`) runs the draft in the browser and draws it on the map:
-the road users as oriented boxes in their entity's colour, the traffic lights,
-the ego's planned path, and a PASS / FAIL banner when a verdict is reached.
-While it runs, the arrangement shows each action's state (*waiting*,
-*running*, *done*, *skipped*) and each condition's truth, and the side panel
-lists the verdict conditions and the ego's per-rule STL robustness. Play,
-pause (Space), step, restart, scrub, and run at 0.25× to 8×. Editing the
-document while the preview is open reloads it.
+**▶ Preview** (or `P`) opens the preview; **▶ Run** (or `R`) runs the draft in
+the browser. The run is the **framework itself**, not a model of it: a Web
+Worker runs `autoware_carla_scenario` in [Pyodide](https://pyodide.org)
+(CPython compiled to WebAssembly) on mini-carla in-process
+(`server.backend=in_process`), with the STL driver as the ego
+(`autoware_carla_scenario.authoring.preview`). When it ends, the pane shows
+the verdict (PASS / FAIL and why), every condition's final status (each
+linked to its card), and the run's [Rerun](https://rerun.io) recording in
+Rerun's web viewer: scrub it, follow the actors, read the plans and
+signals. **Download .rrd** saves the recording for the desktop viewer
+(`rerun file.rrd`). Editing the document marks the shown run *edited since
+this run*; run it again to see the change.
 
-The preview's backend is fixed, and it is **not CARLA**: mini-carla's
-kinematic world with the STL driver as the ego, compiled to WebAssembly
-(`web_editor/preview/`). So:
+The first run downloads the bundle (Pyodide, the framework and every wheel
+its run installs, about 65 MB, from this site: nothing is fetched from
+elsewhere) and takes a minute; later runs in the same tab reuse it.
+
+The preview's backend is fixed, and it is **not CARLA**: mini-carla, a
+kinematic simulator that speaks CARLA's client API. So:
 
 - The ego is always driven by the STL driver, along the lanelet route from its
   spawn to its goal, whatever `driven_by` says (Autoware does not run in a
-  browser). NPCs follow their lane at their target speed.
-- Only the common actions and conditions are simulated (speed, lane change,
-  spawn and despawn, walking, signals, distances, TTC, positions, timing,
-  action states, ...). Anything else is listed under **Not simulated in the
-  browser**, marked *not previewed* on its card: such an action is skipped and
-  such a condition never holds in the preview.
-- A spawn found by a constraint search is previewed on the lanelet id the
-  document stores; a sweep is not expanded.
-- There are no sensors, no physics beyond the kinematic model, no traffic
-  manager, no weather.
+  browser).
+- What mini-carla does not model, the preview does not either: no sensors,
+  no rendering, no physics beyond its kinematic model, no weather. An action
+  that needs a service a browser cannot reach (the smart pedestrian's motion
+  service, for one) cannot run in the preview.
+- The run uses the maps loaded in the editor and the document as stored; a
+  sweep is not expanded.
 
-The preview is a sketch to check the story of a scenario; the CARLA run is
-the result.
+The preview is a check of the story of a scenario; the CARLA run is the
+result.
 
 <a id="save-draft-vs-export-wheelhouse"></a>
 

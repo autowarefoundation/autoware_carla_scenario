@@ -1588,7 +1588,7 @@ With `rerun.enabled=true`:
   the converter refuses: that conversion fails, as any other does (below).
 - A number that was NaN or infinity is written as `null`
   ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
-  null"). `autoware-carla-scenario-rerun` 0.3 reads a null only in an
+  null"). `autoware-carla-scenario-rerun` 0.4 reads a null only in an
   actor's state (`actors`) and a control input (`control`), drawn as NaN; a
   null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
   traffic light's `location`), a traffic light's `boxes` or `stops`, a
@@ -1630,14 +1630,14 @@ run is refused before anything starts (exit code 2, as a missing converter
 is), naming `rerun.strict` and the types:
 
 ```text
-rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+rerun.strict is set, but autoware-carla-scenario-rerun 0.4.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 ```
 
 The check is of record types only: a converter lists the record types it
 knows, not the fields. So a converter that knows every record type but not a
 field added to one later (`collision.start_frame`) passes the check, and a strict conversion of a log holding that field still
 fails, as any other failed conversion does (above). `autoware-carla-scenario-rerun`
-0.3, the version the `rerun` extra installs, knows neither the `run` and
+0.4, the version the `rerun` extra installs, knows neither the `run` and
 `sensors` records nor `collision.start_frame`: with it, `rerun.strict=true` is refused, and
 `rerun.strict=false` (the default) converts every log, skipping what the
 converter does not know with a warning. `python -m autoware_carla_scenario.rerun
@@ -1700,7 +1700,7 @@ A run judged on a `MetricCondition` writes the metrics it computed once it was
 over into its trajectory log, as `metric` records
 ([Metrics](metrics.md#how-metrics-are-computed),
 [Trajectory Log](trajectory_log.md)), and the converter
-(`autoware-carla-scenario-rerun` 0.3, which the `rerun` extra pins) draws
+(`autoware-carla-scenario-rerun` 0.4, which the `rerun` extra pins) draws
 them itself when it converts the log, on the recording's `frame` and
 `sim_time` timelines:
 

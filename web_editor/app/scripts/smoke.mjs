@@ -1,5 +1,6 @@
 // Smoke test of the built site in Chromium (Playwright): open the editor,
-// wait for the sample map, open the preview, play it, and take screenshots.
+// wait for the sample map, open the preview (a run of the framework in
+// Pyodide, shown in Rerun's viewer), and take screenshots.
 //
 //   npm run build && npm run smoke -- [out-dir]
 //
@@ -23,6 +24,9 @@ mkdirSync(out, { recursive: true });
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".whl": "application/zip",
+  ".zip": "application/zip",
   ".css": "text/css",
   ".wasm": "application/wasm",
   ".json": "application/json",
@@ -58,26 +62,35 @@ const browser = await chromium.launch();
 const errors = [];
 try {
   for (const theme of ["light", "dark"]) {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1, colorScheme: theme });
+    const page = await browser.newPage({
+      viewport: { width: 1600, height: 1000 },
+      deviceScaleFactor: 1,
+      colorScheme: theme,
+    });
     page.on("pageerror", (e) => errors.push(`${theme}: ${e.message}`));
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(`${theme} console: ${m.text()}`);
     });
     await page.goto(`http://127.0.0.1:${port}${BASE}`);
     await page.waitForSelector(".tl-grid", { timeout: 30000 });
-    await page.waitForFunction(() => !document.querySelector(".map-status"), null, { timeout: 60000 });
+    await page.waitForFunction(() => !document.querySelector(".map-status"), null, {
+      timeout: 60000,
+    });
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(out, `editor-${theme}.png`) });
     if (theme === "dark") break;
 
     // Select the cut-in card, then the PASS condition.
-    await page.click(".card");
+    await page.click(".card:has-text('Cut in')");
     await page.waitForSelector(".cond");
     await page.screenshot({ path: join(out, "editor-action.png") });
 
     // Add an environment action, then undo it.
     const cards = await page.locator(".card").count();
-    await page.locator(".tl-head", { hasText: "Environment" }).locator("select").selectOption("traffic_signal");
+    await page
+      .locator(".tl-head", { hasText: "Environment" })
+      .locator("select")
+      .selectOption("traffic_signal");
     await page.waitForFunction((n) => document.querySelectorAll(".card").length === n + 1, cards);
     await page.keyboard.press("Escape");
     await page.click("button[title^='Undo']");
@@ -89,14 +102,20 @@ try {
     await page.waitForSelector(".pick-banner");
     const box = await page.locator(".map-panel canvas").boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    const picked = await page.locator(".toast").textContent({ timeout: 5000 }).catch(() => null);
+    const picked = await page
+      .locator(".toast")
+      .textContent({ timeout: 5000 })
+      .catch(() => null);
     console.log(`pick: ${picked}`);
     if (!picked?.includes("Picked lanelet")) errors.push(`picking a lanelet failed: ${picked}`);
     await page.screenshot({ path: join(out, "editor-entity.png") });
     await page.click("button[title^='Undo']");
 
     // Download the YAML.
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click("button:has-text('Download YAML')")]);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click("button:has-text('Download YAML')"),
+    ]);
     const yamlPath = join(out, download.suggestedFilename());
     await download.saveAs(yamlPath);
     console.log(`downloaded ${yamlPath}`);
@@ -106,32 +125,30 @@ try {
     await page.waitForSelector(".issues");
     await page.screenshot({ path: join(out, "editor-validate.png") });
 
+    // The preview runs the framework in Pyodide: it needs the wheel bundle
+    // in dist/wheels/ (PREVIEW_WHEELS when building the site).
     await page.click("button:has-text('Preview')");
     await page.waitForSelector(".preview-stage");
-    const ready = await page
-      .waitForFunction(
-        () => {
-          const play = [...document.querySelectorAll(".preview-controls button")].find((b) => b.textContent?.includes("Play"));
-          return (play && !play.disabled) || document.querySelector(".preview-message.error");
-        },
-        null,
-        { timeout: 120000 },
-      )
+    const ran = await page
+      .waitForSelector(".verdict-banner, .preview-message.error", { timeout: 600000 })
       .then(() => true)
       .catch(() => false);
-    const message = await page.locator(".preview-message").textContent().catch(() => null);
-    if (!ready || (await page.locator(".preview-message.error").count())) {
-      errors.push(`preview did not start: ${message}`);
+    const failed = await page.locator(".preview-message.error").count();
+    if (!ran || failed) {
+      const message = await page
+        .locator(".preview-message")
+        .textContent()
+        .catch(() => null);
+      errors.push(`the preview did not run: ${message}`);
       await page.screenshot({ path: join(out, "preview-error.png") });
     } else {
-      await page.selectOption(".preview-controls select", "8");
-      await page.click(".preview-controls button.primary");
-      await page
-        .waitForSelector(".verdict-banner", { timeout: 60000 })
-        .catch(() => errors.push("no verdict within 60 s at 8x"));
-      await page.waitForTimeout(300);
-      const verdict = await page.locator(".verdict-banner").textContent().catch(() => null);
+      const verdict = await page.locator(".verdict-banner").textContent();
       console.log(`verdict: ${verdict}`);
+      // Rerun's viewer draws into a canvas of its own.
+      await page
+        .waitForSelector(".rerun-view canvas", { timeout: 120000 })
+        .catch(() => errors.push("Rerun's viewer did not start"));
+      await page.waitForTimeout(3000);
       await page.screenshot({ path: join(out, "preview.png") });
     }
     await page.close();

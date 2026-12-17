@@ -32,7 +32,7 @@ jobs:
   rust:
     # The core (stl_driver/core) and the binding (stl_driver/python): format,
     # lints, the Rust suite (unit, golden, behavioural, closed loop), and the
-    # core's wasm32 build, which the web editor's preview relies on.
+    # core's wasm32 build (it builds for wasm32-unknown-unknown as it is).
     name: rust
     runs-on: ubuntu-24.04
     defaults:

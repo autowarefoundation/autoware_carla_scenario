@@ -8,8 +8,7 @@
       "test/**/*.ts",
       "test/**/*.tsx",
       "scripts/**/*.mjs",
-      "!src/generated",
-      "!src/wasm"
+      "!src/generated"
     ]
   },
   "formatter": {

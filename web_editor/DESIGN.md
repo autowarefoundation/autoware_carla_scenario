@@ -4,17 +4,18 @@ The Scenario Editor is a **static web application** served from GitHub Pages
 (next to the documentation, at `<site>/editor/`). There is no server: drafts
 live in the browser, the scenario is exported as the Scenario IR YAML
 (`ScenarioDocument`, `autoware_carla_scenario.authoring.models`), and a
-**preview** runs the scenario in the browser on WebAssembly.
+**preview** runs the scenario in the browser: the framework itself, on
+Pyodide.
 
 It replaces the server-rendered editor (`scenario-editor`, removed) and the
 Scenario Result Viewer (`viewer`, removed; it was the UI that launched runs).
 
-## Preview: the framework itself, on Pyodide (replacing `acs-preview`)
+## Preview: the framework itself, on Pyodide
 
-The preview's code must be the code that runs a scenario for real. The Rust
-`acs-preview` below re-implements the framework (its interpreter, the STL
-driver's rules), so it is being replaced (#3570). The preview runs the
-framework itself:
+The preview's code must be the code that runs a scenario for real. It
+replaced `acs-preview` (#3570), a Rust crate built to WebAssembly that
+re-implemented the framework (a ScenarioDocument interpreter, a port of the
+STL driver's rules). The preview runs the framework itself:
 
 - **A Web Worker runs Pyodide** and, in it, `autoware_carla_scenario` as
   published, with its own dependencies built for Pyodide:
@@ -36,31 +37,109 @@ framework itself:
   versions, and the worker installs only from there: no request leaves the
   site at run time, and a published editor keeps working whatever PyPI
   serves later. The same Pyodide wheels are also published to PyPI with
-  each package's release.
+  each package's release. Pyodide's own core and packages are bundled too
+  (decided: self-contained), from the same release the wheels are built
+  for, so the site depends on no CDN either.
 - **The same, not bit for bit.** Emscripten's libm rounds differently from
   glibc's, so a run in the browser and a native run agree to a tolerance,
   not to the bit. CI runs a set of scenarios both ways (Pyodide and native
   mini-carla) and compares them within that tolerance.
 
-Until that lands, the sections below describe `acs-preview` as it is.
+### How a run goes
+
+1. `app/src/preview/worker.ts` (a module Web Worker) fetches
+   `<base>/wheels/bundle.json`, imports `<base>/wheels/pyodide.mjs` and
+   starts Pyodide with `indexURL` there: Pyodide reads the bundle's
+   `pyodide-lock.json`, and `loadPackage(bundle.json's roots)` installs the
+   closure from the same directory (no micropip). It writes
+   `app/src/preview/python/boot.py` into the in-memory file system and
+   calls its `setup()`; this is done once per tab.
+2. Each run writes the document (YAML) and the map loaded in the editor
+   (`.xodr`, and the `.osm`, inflated) into `/preview/`, and calls
+   `boot.run()`, which calls
+   `autoware_carla_scenario.authoring.preview.run_preview(...,
+   backend="in_process")`. That registers the document as an exported
+   package registers it, writes its Hydra config, and runs it with
+   `examples.run` as `scenario` does, with these overrides:
+   `ego.entity=carla_driver`, `driver.policy=stl_driver.policy:EgoPolicy`,
+   `driver.transport=direct` (the policy called in-process, no gRPC
+   server), no cameras, `rerun.enabled=true`, `typecheck=off`.
+3. The worker returns the run's `<scenario>_result.json` and its `.rrd`;
+   the Preview pane shows the verdict and the final condition statuses
+   (linked to the document's nodes by the node id in each status label,
+   `fail[0](collision:<node id>)`), and the recording in
+   `@rerun-io/web-viewer`.
+
+The same `boot.py` runs under Node (`pyodide/run.mjs`), which is how CI
+runs a document in Pyodide.
+
+What Pyodide changes, and how the framework copes:
+
+- **No threads.** `RerunConverter` converts each log as it is submitted
+  where no thread starts (`rerun.py`'s `_InlineExecutor` on emscripten).
+- **No gRPC.** grpcio has no Pyodide build; carla-driver-interface 2.9.0
+  does not require it there, and the direct transport calls no gRPC. But
+  its `service`, `inprocess` and `contract` modules, and the framework's
+  `driver/egodriver_client.py`, still import `grpc`. TEMPORARY: the worker
+  stands `python/grpc_stub.py` in for it (the base classes, `StatusCode`,
+  `RpcError`, the generated stubs' helpers; anything that would open a
+  channel raises). Remove it once those modules import without grpcio.
+- **orjson** is Pyodide's own 3.11 (the framework's `orjson` requirement
+  has an emscripten marker).
+- A run takes about 30 s for the starter scenario after a 7-9 s load, in a
+  wasm heap of about 460 MB (under Node 22; in Chromium the whole preview,
+  load included, took 46 s).
+
+### The bundle (`pyodide/bundle.py`)
+
+`uv run web_editor/pyodide/bundle.py --wheels DIR ... -o OUT` writes one
+directory, served as `<site>/editor/wheels/`:
+
+```
+OUT/
+  pyodide.mjs pyodide.asm.mjs pyodide.asm.wasm python_stdlib.zip package.json
+                       Pyodide's core, from its release (pinned, SHA-256 checked)
+  *.whl                the run's whole closure
+  pyodide-lock.json    Pyodide's lock format, listing only those wheels
+  bundle.json          the roots the worker installs; where each wheel came from
+```
+
+Sources, first match wins: the local wheels (`--wheels`: the framework's
+`uv build` wheel, `stl_driver`'s Pyodide wheel from
+`stl_driver/pyodide/build.sh`, and any Pyodide wheel PyPI lacks for the
+version the framework asks for); Pyodide's own packages (numpy, scipy, pydantic, lxml, shapely, ...);
+PyPI, pinned by `pyodide/pins.json` (`--update` resolves again). A
+pure-Python project published only as an sdist is built with `uv build`.
+`--require SPEC` holds a package to a version (CI holds the native run's).
+The starter's closure is about 53 packages, 63 MiB; the Rerun web viewer
+adds about 51 MB of wasm (16 MB gzipped) to the app.
+
+### Checked against a native run
+
+`.github/workflows/web-editor.yml`'s `preview` job builds the bundle, runs
+the starter document in Pyodide under Node and natively on mini-carla
+(`python -m autoware_carla_scenario.authoring.preview`), and compares the
+two with `pyodide/compare.py`: the result and the trajectory log must
+agree, after renaming the simulator's ids and frames (each server numbers
+from its own start), dropping what names the machine (paths, episode,
+wall-clock timings), comparing a tick's actors as a multiset, and floats
+within a relative 1e-12 (libm's last bits, times counted from another
+start).
 
 ## Layout of this directory
 
 ```
 web_editor/
   DESIGN.md            this file
-  preview/             Rust crate `acs-preview`, built to WebAssembly
-                       (mini-carla's world: the `mini-carla` library of
-                       hakuturu583/typesafe_carla, a Cargo dependency)
-    src/stl/           the STL driver, ported (no torch: sampling search)
-    src/scenario/      the ScenarioDocument interpreter
-    src/lib.rs         the wasm-bindgen API (below)
-    build.sh           cargo build --target wasm32-unknown-unknown + wasm-bindgen
-                       -> ../app/src/wasm/ (generated, git-ignored)
   app/                 TypeScript SPA (Vite), no framework server
     src/generated/editor_schema.json   generated by `scenario-document schema`
+    src/preview/       the preview: worker.ts (Pyodide), client.ts, controller.ts
+      python/          boot.py and grpc_stub.py, which the worker runs
     public/maps/       (build time) the sample map copied from /data
+    public/wheels/     (local only, git-ignored) a bundle for `npm run dev`
     dist/              (build time) the site; copied to docs/editor/ for Pages
+  pyodide/             the preview's bundle: bundle.py, pins.json, run.mjs
+                       (a run under Node), compare.py (against a native run)
 ```
 
 The framework itself stays the authority on what a document means:
@@ -70,7 +149,7 @@ The framework itself stays the authority on what a document means:
 
 ## Coordinates
 
-Everything the preview and the map view draw is in **CARLA world
+Everything the map view draws is in **CARLA world
 coordinates** (left-handed, x≈East, y≈South, yaw in degrees, clockwise seen
 from above). The Lanelet2 `.osm` is read in the browser:
 
@@ -91,120 +170,3 @@ offset is (0, 0).
 Test vectors (nishishinjuku, from the framework):
 `mgrs_offset = (81655.730002272, 50137.430248167366)`;
 lanelet 183 s=0 → see `web_editor/app/test/coord_vectors.json`.
-
-## WASM API (`acs_preview`, wasm-bindgen)
-
-```ts
-export class Preview {
-  /** Parse an OpenDRIVE map (mini-carla's reader). Throws on a bad map. */
-  constructor(xodr_text: string);
-  /** Road geometry for drawing: JSON MapGeometry. */
-  map_geometry(): string;
-  /** Load a scenario: JSON PreviewInput (below). Throws a message on error.
-   *  Resets the simulation to t=0. */
-  load(input_json: string): void;
-  /** Advance `n` ticks (dt from the input, default 0.05 s); returns the
-   *  last Frame as JSON. Stops advancing once a verdict is reached. */
-  step(n: number): string;
-  /** Back to t=0 with the same input. */
-  reset(): void;
-}
-```
-
-### PreviewInput
-
-```jsonc
-{
-  "document": { /* ScenarioDocument as JSON, verbatim (model_dump(mode="json")) */ },
-  "lanelets": {            // every lanelet of the map, CARLA coordinates
-    "183": {
-      "centerline": [[x, y], ...],
-      "left": [[x, y], ...], "right": [[x, y], ...],   // bounds
-      "successors": [184, ...],
-      "left_lanelet": 182 | null, "right_lanelet": 184 | null, // same-direction neighbours
-      "speed_limit_mps": 16.7 | null,
-      "subtype": "road" | "crosswalk" | ...,
-      "turn_direction": "left" | "right" | "straight" | null,
-      // optional: the Lanelet2 traffic light regulatory elements of the
-      // lanelet (what `traffic_signal`'s lanelet2_traffic_light_ids name)
-      // and their stop line
-      "traffic_light_ids": [1415, ...],
-      "stop_line": [[x, y], [x, y]] | null
-    }
-  },
-  "dt": 0.05,              // optional
-  "seed": 0                // optional
-}
-```
-
-### Frame
-
-```jsonc
-{
-  "t": 1.25, "tick": 25,
-  "actors": [{ "id": "ego", "kind": "ego", "x": 0, "y": 0, "z": 0, "yaw": 0,
-               "speed": 3.2, "length": 4.5, "width": 1.9, "spawned": true }],
-  "lights": [{ "id": 12, "x": 0, "y": 0, "state": "Red" | "Yellow" | "Green" | "Off" }],
-  "actions":    { "<action id>": "waiting" | "running" | "done" | "skipped" },
-  "conditions": { "<condition node id>": true | false },   // every node, trigger trees too
-  "verdict": null | { "result": "pass" | "fail", "reason": "<node id or 'timeout'>", "t": 12.3 },
-  "ego_plan": [[x, y], ...],          // the STL driver's chosen plan
-  "stl": { "speed_limit": 0.4, ... }, // per-rule robustness of the chosen plan
-  "unsupported": ["area_distance", ...], // types the preview does not simulate
-  "warnings": ["..."],
-  "action_states": { "<action id>": "standbyState" | "startTransition" | "runningState"
-                                    | "endTransition" | "completeState" }
-}
-```
-
-`ego_plan` is empty and `stl` is `{}` until the ego has planned; `stl` also
-holds `"emergency": 1` while the fallback stop is driving.
-
-### MapGeometry
-
-```jsonc
-{
-  "bounds": { "min_x": -300.5, "min_y": -420.1, "max_x": 310.2, "max_y": 120.9 },
-  "lanes": [{
-    "id": 12,                    // the lane's index in the OpenDRIVE network
-    "road": "40",                // its road's OpenDRIVE id
-    "kind": "driving",           // OpenDRIVE lane type, lower case
-    "junction": "3" | null,      // its road's junction
-    "center": [[x, y], ...],     // every 2 m, the direction of travel
-    "left": [[x, y], ...],       // the edges left and right of it
-    "right": [[x, y], ...]
-  }],
-  "lights": [{ "id": 12, "x": 0, "y": 0, "yaw": 90 }]   // Frame.lights' ids
-}
-```
-
-### What the preview simulates
-
-The backend is fixed: mini-carla's kinematic world, the STL driver as the
-ego (whatever `driven_by` says), and an interpreter that covers the common
-primitives. Anything else is listed in `unsupported` and treated as never
-holding (a condition) or skipped (an action); the editor shows that.
-
-- Entities: spawn at `(lanelet_id, s, t)` of `spawn` (the stored lanelet id
-  of a constraint search; a derived `s` uses its stored `value`), heading
-  along the lanelet, `initial_speed_kmh`. `enabled: false` entities and
-  `hidden` spawns are left out. Pedestrians are walkers.
-- Ego: drives the lanelet route from its spawn to `goal` (shortest path
-  over successors and same-direction neighbours) with the STL driver.
-- NPCs: follow their lanelet (first successor onward) at their current
-  target speed with a pure-pursuit controller.
-- Actions (`trigger` tree, `once`; `phase` and `advance_conditions` ignored):
-  `set_speed`, `follow_speed` (as set_speed), `lane_change`, `spawn`,
-  `despawn`, `walk_straight`, `traffic_signal` (the targeted lights' state),
-  `adversarial_brake` (decelerate to stop), `set_relative_speed`.
-- Conditions: `all`, `any`, `not`, `sticky`, `persistent`, `elapsed_time`,
-  `timeout`, `collision`, `entity_distance`, `distance`, `speed`,
-  `standstill`, `acceleration`, `relative_speed`, `ttc`, `time_headway`,
-  `entity_lane_position`, `entity_lane_of`, `entity_existence`,
-  `route_progress`, `action_state`, `always_true`. The full lists, and the
-  types knowingly left out, are in `preview/src/scenario/primitives.rs`.
-- Verdict: as the framework's runner (`scenario_runner.py`) decides it, after
-  each tick: the first of `assertions.pass` to fire (answer anything but
-  pending -- *any one* of them, not all) passes the run; otherwise the first
-  of `assertions.fail` to fire fails it; otherwise reaching
-  `timeout_seconds` fails it (reason `timeout`).

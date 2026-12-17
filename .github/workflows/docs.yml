@@ -44,6 +44,7 @@ on:
       - "autoware_carla_scenario/overrides/**"
       - ".github/actions/build-docs/**"
       - ".github/actions/setup-web-editor/**"
+      - ".github/actions/build-preview-bundle/**"
       - "web_editor/**"
       - "data/nishishinjuku.osm"
       - "data/nishishinjuku_carla.xodr"
@@ -130,11 +131,24 @@ jobs:
         with:
           install-dev-deps: "true"
 
+      # The Scenario Editor's preview runs the framework in Pyodide from
+      # this bundle. TEMPORARY: until PyPI has a Pyodide wheel of every
+      # version the framework asks for (#3570; typesafe-carla 0.15.1 has
+      # none), a failure here publishes the editor without a preview rather
+      # than no docs.
+      - name: Build the Scenario Editor's preview bundle
+        id: bundle
+        continue-on-error: true
+        uses: ./.github/actions/build-preview-bundle
+        with:
+          output: ${{ runner.temp }}/preview-wheels
+
       # Builds once to fail early, before mike's own build below.
       - name: Build carla-scenario documentation
         uses: ./.github/actions/build-docs
         with:
           package-dir: autoware_carla_scenario
+          preview-wheels: ${{ steps.bundle.outcome == 'success' && steps.bundle.outputs.bundle || '' }}
 
       - name: Deploy to GitHub Pages with mike
         env:

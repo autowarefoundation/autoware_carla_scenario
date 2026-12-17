@@ -14,7 +14,7 @@ functions here and hands them to the Rust core, which evaluates and optimises
 them: editing this file changes how the car drives, with no Rust to rebuild.
 
 The core carries the same rules built in (``core/src/rules.rs``) for the
-callers that have no Python -- the browser preview, the Rust tests -- and
+callers that have no Python -- the Rust tests -- and
 ``tests/test_binding.py`` checks that the two say the same thing, formula for
 formula. An edit here that is meant to stay is made there too; one that is
 an experiment fails that test as a reminder, and drives as edited.

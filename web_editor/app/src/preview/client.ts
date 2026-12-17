@@ -1,65 +1,65 @@
 // The main thread's handle on the preview worker.
 
-import type { ScenarioDocument } from "../model/doc";
-import { type Frame, normaliseFrame, type PreviewLanelet } from "./types";
+import { outcomeOf, type PreviewOutcome } from "./types";
 import type { WorkerRequest, WorkerResponse } from "./worker";
 
-type Pending = { resolve: (v: string | null) => void; reject: (e: Error) => void };
-
-// Distributive Omit, so each request keeps its own fields.
-type Request = WorkerRequest extends infer R
-  ? R extends WorkerRequest
-    ? Omit<R, "id">
-    : never
-  : never;
+/** Where the site serves the preview's bundle: `wheels/` beside index.html. */
+export function wheelsUrl(base: string = document.baseURI): string {
+  return new URL("wheels/", base).href;
+}
 
 export class PreviewClient {
   private worker: Worker;
   private nextId = 1;
-  private pending = new Map<number, Pending>();
 
-  constructor() {
+  constructor(private readonly wheels: string = wheelsUrl()) {
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
-      const p = this.pending.get(ev.data.id);
-      if (!p) return;
-      this.pending.delete(ev.data.id);
-      if (ev.data.type === "ok") p.resolve(ev.data.result);
-      else p.reject(new Error(ev.data.message));
-    };
-    this.worker.onerror = (ev) => {
-      for (const p of this.pending.values())
-        p.reject(new Error(ev.message || "preview worker failed"));
-      this.pending.clear();
-    };
   }
 
-  private call(req: Request): Promise<string | null> {
+  /** Run *document* (its YAML) on the map; *progress* hears what it is doing. */
+  run(
+    document: string,
+    map: { osm: ArrayBuffer; xodr: string },
+    progress: (message: string) => void = () => {},
+  ): Promise<PreviewOutcome> {
     const id = this.nextId++;
+    const w = this.worker;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ ...req, id });
+      const done = () => {
+        w.removeEventListener("message", onMessage);
+        w.removeEventListener("error", onError);
+      };
+      const onMessage = (ev: MessageEvent<WorkerResponse>) => {
+        const m = ev.data;
+        if (m.id !== id) return;
+        if (m.type === "progress") {
+          progress(m.message);
+          return;
+        }
+        done();
+        if (m.type === "ok") resolve(outcomeOf(m.result, m.recording, m.log));
+        else reject(new Error(m.message));
+      };
+      const onError = (ev: ErrorEvent) => {
+        done();
+        reject(new Error(ev.message || "the preview worker failed"));
+      };
+      w.addEventListener("message", onMessage);
+      w.addEventListener("error", onError);
+      // A copy of the .osm: the editor keeps its own.
+      const osm = map.osm.slice(0);
+      w.postMessage(
+        {
+          type: "run",
+          id,
+          wheels: this.wheels,
+          document,
+          osm,
+          xodr: map.xodr,
+        } satisfies WorkerRequest,
+        [osm],
+      );
     });
-  }
-
-  async init(xodr: string, lanelets: Record<string, PreviewLanelet>): Promise<void> {
-    await this.call({ type: "init", xodr, lanelets });
-  }
-
-  async load(document: ScenarioDocument, dt: number, seed = 0): Promise<Frame> {
-    return normaliseFrame((await this.call({ type: "load", document, dt, seed }))!);
-  }
-
-  async step(n: number): Promise<Frame> {
-    return normaliseFrame((await this.call({ type: "step", n }))!);
-  }
-
-  async seek(tick: number): Promise<Frame> {
-    return normaliseFrame((await this.call({ type: "seek", tick }))!);
-  }
-
-  async geometry(): Promise<string> {
-    return (await this.call({ type: "geometry" })) ?? "{}";
   }
 
   dispose(): void {

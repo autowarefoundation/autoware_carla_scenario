@@ -259,7 +259,7 @@ jobs:
         package-dir: autoware_carla_scenario
         config-file: mkdocs.ci.yml
         strict: "true"
-        # The Web Editor workflow builds the editor (and its wasm) on the
+        # The Web Editor workflow builds the editor (and its preview) on the
         # pull requests that touch it; the Docs workflow builds it for Pages.
         build-editor: "false"
 

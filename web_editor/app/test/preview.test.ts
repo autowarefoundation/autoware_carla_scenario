@@ -1,66 +1,71 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { mgrsOffset, xodrGeoReference } from "../src/map/coords";
-import { parseLaneletMap } from "../src/map/osm";
-import { loadDocumentYaml } from "../src/model/yaml";
-import { buildPreviewInput, normaliseFrame } from "../src/preview/types";
-import { MockPreview } from "./support/mockPreview";
+import { wheelsUrl } from "../src/preview/client";
+import { conditionId, outcomeOf, type PreviewResult } from "../src/preview/types";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const data = join(here, "..", "..", "..", "data");
-const xodr = readFileSync(join(data, "nishishinjuku_carla.xodr"), "utf8");
-const map = parseLaneletMap(
-  readFileSync(join(data, "nishishinjuku.osm"), "utf8"),
-  mgrsOffset(xodrGeoReference(xodr)),
-);
-const starter = loadDocumentYaml(readFileSync(join(here, "fixtures", "starter.yaml"), "utf8"));
+// The shape of a run's PreviewResult (autoware_carla_scenario.authoring.preview),
+// trimmed from the starter scenario's run in Pyodide.
+const run: PreviewResult = {
+  run_dir: "/preview/run/run",
+  recording: "/preview/run/run/DeclarativeScenario.rrd",
+  trajectory: "/preview/run/run/DeclarativeScenario.trajectory.jsonl",
+  exit_status: 1,
+  files: ["DeclarativeScenario.rrd", "DeclarativeScenario_result.json"],
+  result: {
+    passed: false,
+    message: "Ego vehicle collided with 'vehicle.mini.cooper' at 15.65s",
+    elapsed_seconds: 15.650000000000096,
+    condition_statuses: [
+      {
+        label: "pass[0](sticky:p_e7301403)",
+        satisfied: false,
+        message: "not yet satisfied",
+        role: "pass",
+      },
+      {
+        label: "fail[0](collision:p_25f71907)",
+        satisfied: true,
+        message: "Ego vehicle collided with 'vehicle.mini.cooper' at 15.65s",
+        role: "fail",
+      },
+      { label: "fail[2](document_timeout)", satisfied: false, message: "", role: "fail" },
+    ],
+  },
+};
 
-describe("PreviewInput", () => {
-  const input = buildPreviewInput(starter, map);
+describe("a preview run's outcome", () => {
+  it("reads the node id out of a status label", () => {
+    expect(conditionId("pass[0](sticky:p_e7301403)")).toBe("p_e7301403");
+    expect(conditionId("fail[2](document_timeout)")).toBeNull();
+    expect(conditionId("ego_existence")).toBeNull();
+  });
 
-  it("carries the document verbatim and every lanelet by string id", () => {
-    expect(input.document).toBe(starter);
-    expect(Object.keys(input.lanelets).length).toBe(Object.keys(map.lanelets).length);
-    const l = input.lanelets["183"];
-    expect(l.centerline.length).toBeGreaterThan(1);
-    expect(l.left.length).toBeGreaterThan(1);
-    expect(l.right.length).toBeGreaterThan(1);
-    expect(Array.isArray(l.successors)).toBe(true);
-    expect(["road", "crosswalk"]).toContain(l.subtype);
-    expect(Object.keys(l).sort()).toEqual(
-      [
-        "centerline",
-        "left",
-        "left_lanelet",
-        "right",
-        "right_lanelet",
-        "speed_limit_mps",
-        "subtype",
-        "successors",
-        "turn_direction",
-      ].sort(),
+  it("carries the verdict, the conditions by node and the recording", () => {
+    const rrd = new Uint8Array([1, 2, 3]);
+    const o = outcomeOf(run, rrd, "log");
+    expect(o.passed).toBe(false);
+    expect(o.elapsed).toBeCloseTo(15.65);
+    expect(o.message).toContain("collided");
+    expect(o.conditions).toEqual({ p_e7301403: false, p_25f71907: true });
+    expect(o.statuses).toHaveLength(3);
+    expect(o.recording).toBe(rrd);
+    expect(o.log).toBe("log");
+  });
+
+  it("has no verdict when the run wrote no result", () => {
+    const o = outcomeOf({ ...run, result: null, recording: null }, null);
+    expect(o.passed).toBeNull();
+    expect(o.message).toContain("status 1");
+    expect(o.conditions).toEqual({});
+  });
+});
+
+describe("the bundle's URL", () => {
+  it("is wheels/ beside the page, under a versioned sub-path too", () => {
+    expect(wheelsUrl("https://example.org/acs/dev/editor/index.html")).toBe(
+      "https://example.org/acs/dev/editor/wheels/",
     );
-    expect(input.dt).toBe(0.05);
-  });
-
-  it("round-trips through JSON as the engine reads it", () => {
-    const json = JSON.stringify(input);
-    expect(JSON.parse(json).document.entities[0].id).toBe("ego");
-    expect(json.length).toBeLessThan(30e6);
-  });
-
-  it("drives an engine with the Preview interface", () => {
-    const engine = new MockPreview(xodr);
-    engine.load(JSON.stringify(input));
-    const f0 = normaliseFrame(engine.step(0));
-    expect(f0.t).toBe(0);
-    const f1 = normaliseFrame(engine.step(20));
-    expect(f1.tick).toBe(20);
-    expect(f1.t).toBeCloseTo(1.0);
-    expect(f1.actors.map((a) => a.id)).toEqual(["ego", "npc1"]);
-    engine.reset();
-    expect(normaliseFrame(engine.step(0)).tick).toBe(0);
+    expect(wheelsUrl("https://example.org/acs/dev/editor/")).toBe(
+      "https://example.org/acs/dev/editor/wheels/",
+    );
   });
 });

@@ -255,6 +255,24 @@ def test_submit_returns_at_once_and_wait_waits_for_every_log(tmp_path: Path) -> 
     }
 
 
+def test_where_no_thread_starts_each_log_converts_as_it_is_submitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pyodide (#3570) cannot start a thread: the conversions run in the
+    # caller's, as each log is submitted, and wait() reports them as before.
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    fake = _FakeConverter(fail=("S-1.trajectory.jsonl",))
+    logs = [tmp_path / f"S-{k}.trajectory.jsonl" for k in range(2)]
+    with RerunConverter(converter=fake) as converter:
+        converter.submit(logs[0], "S-0")
+        assert [Path(c[0]).name for c in fake.calls] == ["S-0.trajectory.jsonl"]
+        converter.submit(logs[1], "S-1")
+        conversions = converter.wait()
+    assert fake.threads == [threading.current_thread().name] * 2
+    assert [c.ok for c in conversions] == [True, False]
+    assert conversions[1].error == "ValueError: cannot read S-1.trajectory.jsonl"
+
+
 def test_conversions_run_off_the_calling_thread_in_the_order_the_runs_ended(
     tmp_path: Path,
 ) -> None:

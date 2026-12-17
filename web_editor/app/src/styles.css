@@ -434,43 +434,6 @@ code {
   margin-top: 4px;
   color: var(--accent);
 }
-.card.state-running {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.card.state-done {
-  background: color-mix(in srgb, var(--good) 8%, var(--panel));
-}
-.card.state-skipped {
-  opacity: 0.6;
-}
-.state-badge {
-  margin-left: auto;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  padding: 1px 6px;
-  border-radius: 10px;
-  background: var(--panel-2);
-  color: var(--muted);
-}
-.state-badge.state-running {
-  background: var(--accent);
-  color: #fff;
-}
-.state-badge.state-done {
-  background: var(--good);
-  color: #fff;
-}
-.state-badge.state-skipped {
-  background: var(--warn);
-  color: #fff;
-}
-.state-line.state-running {
-  color: var(--accent);
-}
-.state-line.state-done {
-  color: var(--good);
-}
 
 .chip {
   border-radius: 14px;
@@ -819,15 +782,6 @@ code {
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
-.scrubber {
-  flex: 1;
-  min-width: 120px;
-  accent-color: var(--accent);
-}
-.time {
-  font-variant-numeric: tabular-nums;
-  min-width: 90px;
-}
 .preview-canvas {
   position: relative;
   flex: 1;
@@ -852,6 +806,20 @@ code {
 .verdict-banner.fail {
   background: var(--fail);
 }
+.verdict-banner.error {
+  background: var(--bad);
+}
+.rerun-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.run-log {
+  max-height: 240px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
 .preview-message {
   position: absolute;
   left: 50%;
@@ -867,67 +835,12 @@ code {
 .preview-message.error {
   color: var(--bad);
 }
-.preview-stale {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  background: var(--panel);
-  border-radius: 4px;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-}
 .preview-status {
   padding: 10px 12px;
   width: 100%;
 }
 .preview-status h4 {
   margin: 12px 0 6px;
-}
-.bars {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.bar-row {
-  display: grid;
-  grid-template-columns: 120px 1fr 48px;
-  gap: 6px;
-  align-items: center;
-  font-size: 11.5px;
-}
-.bar-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bar-track {
-  position: relative;
-  height: 10px;
-  background: var(--panel-2);
-  border-radius: 5px;
-}
-.bar-axis {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--muted);
-}
-.bar {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-radius: 5px;
-}
-.bar.ok {
-  background: var(--good);
-}
-.bar.bad {
-  background: var(--bad);
-}
-.bar-value {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .status-list {
   list-style: none;
