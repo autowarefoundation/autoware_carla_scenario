@@ -434,6 +434,13 @@ on the speed it has the ego at *now* and a pull towards where it has it (`speed_
 `speed_preview_s`, `stop_distance_m`); `RoutingAction` in `follow` mode drives timed
 trajectories with it. Those keys are ignored, with a warning, for `pid`.
 
+A policy that plans on its own clock and re-plans from the measured state every
+step -- stl_driver, say -- is best tracked with `time_indexed`. `pid` aims about
+half a second ahead of the plan (the eight-point forward average and
+`delay_compensation_time`), and against such a policy that lead is added again
+at every re-plan, so the vehicle accelerates harder than any plan asked for
+(stl_driver/README.md).
+
 ### Autoware's lateral chain: `driver.lateral`
 
 `driver.lateral.controller: mpc` steers the plan the way the X2 does behind an
