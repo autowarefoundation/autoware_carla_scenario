@@ -1,0 +1,270 @@
+"""Run a Scenario IR document as the web Scenario Editor's preview does.
+
+The editor's preview (``web_editor/DESIGN.md``, #3570) runs the framework
+itself in the browser, on Pyodide: this module is what its worker calls.  It
+does what an exported scenario package and the ``scenario`` command do
+together, in this interpreter and on a document it is given:
+
+- registers the document's scenario (:class:`~..declarative.DeclarativeScenario`
+  on the document), the document, and the Hydra config ``scenario-document
+  compile`` prints for it, as the package's ``register()`` would;
+- runs ``scenario`` on it (:func:`~..examples.run.main`) with the ego driven
+  by the STL driver (``stl_driver.policy``, reached directly in this
+  process), on the given simulator backend -- ``in_process`` in the browser,
+  ``mini_carla`` for the same run natively (CI compares the two) -- with a
+  Rerun recording of the run (``rerun.enabled=true``);
+- returns where the run's outputs are and what it decided.
+
+Nothing here is specific to the browser: ``python -m
+autoware_carla_scenario.authoring.preview DOC.yaml -o DIR`` runs the same
+preview natively, on mini-carla.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional, Sequence
+
+from .models import ScenarioDocument
+
+if TYPE_CHECKING:
+    from ..coordinate import GroundProjectionConfig, Lanelet2Pose
+    from ..scenario_base import BaseScenario, EgoConfig
+
+__all__ = [
+    "PREVIEW_POLICY",
+    "PreviewResult",
+    "main",
+    "preview_overrides",
+    "run_preview",
+]
+
+#: The ego's policy in a preview: the STL driver, loaded into this process.
+PREVIEW_POLICY = "stl_driver.policy:EgoPolicy"
+
+
+@dataclass
+class PreviewResult:
+    """What a preview run left, and what it decided."""
+
+    #: The run's output directory (``hydra.run.dir``).
+    run_dir: str
+    #: The run's Rerun recording, when it wrote one.
+    recording: Optional[str]
+    #: The trajectory log the recording was converted from.
+    trajectory: Optional[str]
+    #: The run's result (``<scenario>_result.json``: ``passed``,
+    #: ``message``, ``condition_statuses``...), as written; ``None`` when the
+    #: run wrote none.
+    result: Optional[dict[str, Any]]
+    #: The exit status ``scenario`` ended with (0: it ran and passed).
+    exit_status: int
+    #: Every file the run wrote, relative to :attr:`run_dir`.
+    files: list[str] = field(default_factory=list)
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), sort_keys=True)
+
+
+def preview_overrides(
+    document: ScenarioDocument,
+    run_dir: Path,
+    *,
+    backend: str,
+    xodr_path: Optional[str] = None,
+    lanelet2_path: Optional[str] = None,
+    extra: Sequence[str] = (),
+) -> list[str]:
+    """The ``scenario`` command line a preview of *document* runs.
+
+    *xodr_path* and *lanelet2_path* replace the map files the document's map
+    group names (the editor's map, written into the interpreter's file
+    system); *extra* goes last, so it wins.
+    """
+    from .hydra_config import run_map_group  # noqa: PLC0415
+
+    overrides = [
+        f"scenario={document.id}",
+        f"map={run_map_group(document)}",
+        "server=mini_carla",
+        f"server.backend={backend}",
+        "ego.entity=carla_driver",
+        f"driver.policy={PREVIEW_POLICY}",
+        "driver.transport=direct",
+        # mini-carla renders nothing, and the STL driver reads no camera.
+        "driver.cameras=[]",
+        "driver.send_renderer_data=false",
+        # The plan is tracked on its own clock (stl_driver/README.md).
+        "driver.control.longitudinal_controller=time_indexed",
+        "rerun.enabled=true",
+        # No type check: a document's scenario is the framework's own
+        # DeclarativeScenario, and ty is not installed everywhere (Pyodide).
+        "typecheck=off",
+        f"hydra.run.dir={run_dir}",
+    ]
+    if xodr_path is not None:
+        overrides.append(f"map.xodr_path={xodr_path}")
+    if lanelet2_path is not None:
+        overrides.append(f"map.lanelet2_path={lanelet2_path}")
+    overrides.extend(extra)
+    return overrides
+
+
+def _register(document: ScenarioDocument, conf_dir: Path) -> None:
+    """Register *document*'s scenario as an exported package's ``register()`` does."""
+    from .. import (  # noqa: PLC0415
+        register_conf_dir,
+        register_scenario_builder,
+        register_scenario_document,
+    )
+    from .hydra_config import (  # noqa: PLC0415
+        dump_map_group_config,
+        dump_scenario_config,
+        run_map_group,
+    )
+
+    scenarios = conf_dir / "scenario"
+    scenarios.mkdir(parents=True, exist_ok=True)
+    (scenarios / f"{document.id}.yaml").write_text(
+        dump_scenario_config(document), encoding="utf-8"
+    )
+    map_config = dump_map_group_config(document)
+    if map_config is not None:
+        maps = conf_dir / "map"
+        maps.mkdir(parents=True, exist_ok=True)
+        (maps / f"{run_map_group(document)}.yaml").write_text(
+            map_config, encoding="utf-8"
+        )
+
+    def build(
+        ego: "EgoConfig",
+        scenario_dict: dict[str, Any],
+        spawn_pose: "Lanelet2Pose",
+        ground_projection: "GroundProjectionConfig",
+    ) -> "BaseScenario":
+        from ..declarative import (  # noqa: PLC0415
+            DeclarativeScenario,
+            DeclarativeScenarioConfig,
+        )
+
+        return DeclarativeScenario(
+            ego,
+            spawn_pose=spawn_pose,
+            config=DeclarativeScenarioConfig(**scenario_dict),
+            ground_projection=ground_projection,
+            document=document.model_copy(deep=True),
+        )
+
+    register_scenario_builder(document.id, build)
+    register_scenario_document(document.id, lambda: document)
+    register_conf_dir(conf_dir)
+
+
+def _run_scenario(argv: list[str]) -> int:
+    """``scenario`` on *argv*, in this interpreter; its exit status."""
+    from ..examples import run  # noqa: PLC0415
+
+    saved = sys.argv
+    sys.argv = ["scenario", *argv]
+    try:
+        run.main()
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (0 if code is None else 1)
+    finally:
+        sys.argv = saved
+    return 0
+
+
+def _outputs(run_dir: Path, exit_status: int) -> PreviewResult:
+    from ..run_outputs import RECORDING_SUFFIX, TRAJECTORY_SUFFIX  # noqa: PLC0415
+
+    files = sorted(
+        str(p.relative_to(run_dir)) for p in run_dir.rglob("*") if p.is_file()
+    )
+    recordings = sorted(run_dir.rglob(f"*{RECORDING_SUFFIX}"))
+    trajectories = sorted(run_dir.rglob(f"*{TRAJECTORY_SUFFIX}"))
+    result: Optional[dict[str, Any]] = None
+    results = sorted(run_dir.rglob("*_result.json"))
+    if results:
+        result = json.loads(results[-1].read_text(encoding="utf-8"))
+    return PreviewResult(
+        run_dir=str(run_dir),
+        recording=str(recordings[-1]) if recordings else None,
+        trajectory=str(trajectories[-1]) if trajectories else None,
+        result=result,
+        exit_status=exit_status,
+        files=files,
+    )
+
+
+def run_preview(
+    document: ScenarioDocument,
+    run_dir: Path,
+    *,
+    backend: str = "in_process",
+    xodr_path: Optional[str] = None,
+    lanelet2_path: Optional[str] = None,
+    extra: Sequence[str] = (),
+) -> PreviewResult:
+    """Run *document* as the editor's preview does, writing into *run_dir*.
+
+    Args:
+        document: The scenario.
+        run_dir: The run's output directory; its ``conf/`` holds the Hydra
+            config written for the document.
+        backend: ``server.backend``: ``in_process`` (Pyodide) or
+            ``mini_carla``.
+        xodr_path: The OpenDRIVE map to run on, instead of the map group's.
+        lanelet2_path: The Lanelet2 map to run on, instead of the group's.
+        extra: More ``key=value`` overrides, applied last.
+    """
+    run_dir = Path(run_dir).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _register(document, run_dir / "conf")
+    status = _run_scenario(
+        preview_overrides(
+            document,
+            run_dir / "run",
+            backend=backend,
+            xodr_path=xodr_path,
+            lanelet2_path=lanelet2_path,
+            extra=extra,
+        )
+    )
+    return _outputs(run_dir / "run", status)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m autoware_carla_scenario.authoring.preview``: one preview run,
+    its :class:`PreviewResult` printed as a JSON line."""
+    from .persistence import load_document  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("document", help="the Scenario IR document (YAML)")
+    parser.add_argument("-o", "--output", required=True, help="the run directory")
+    parser.add_argument(
+        "--backend", default="mini_carla", choices=("mini_carla", "in_process")
+    )
+    parser.add_argument("--xodr", default=None, help="the OpenDRIVE map to run on")
+    parser.add_argument("--osm", default=None, help="the Lanelet2 map to run on")
+    parser.add_argument("overrides", nargs="*", help="more key=value overrides")
+    args = parser.parse_args(argv)
+    result = run_preview(
+        load_document(args.document),
+        Path(args.output),
+        backend=args.backend,
+        xodr_path=args.xodr,
+        lanelet2_path=args.osm,
+        extra=args.overrides,
+    )
+    print(result.to_json())  # noqa: T201
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
