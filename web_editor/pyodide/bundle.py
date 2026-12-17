@@ -17,7 +17,8 @@ script writes everything that worker loads into one directory, served as
   1. the local wheels (``--wheels DIR``, repeatable): the framework's own
      wheel, ``stl_driver``'s Pyodide wheel, and any Pyodide wheel PyPI
      does not have for the version the framework asks for;
-     ``typesafe_carla`` (1.1.0 on), ``openodd_py`` (0.49.0 on),
+     ``typesafe_carla`` (1.2.0 on: built as ue58-dev, the client a
+     native run on mini-carla uses), ``openodd_py`` (0.49.0 on),
      ``simple_lanelet2`` (1.5.0 on) and ``autoware_carla_scenario_rerun``
      (0.4.0 on) come from PyPI;
   2. Pyodide's own packages (numpy, pydantic, lxml, scipy, ...), from the
@@ -612,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="SPEC",
         help="hold a package of the closure to SPEC (repeatable), e.g. "
-        "typesafe-carla==1.1.0 to match a native run's",
+        "typesafe-carla==1.2.0 to match a native run's",
     )
     parser.add_argument(
         "--update",
