@@ -2,16 +2,20 @@
 
 The STL driver's decision path in pure Rust: the policy step of
 `stl_driver.policy.EgoPolicy`, from what the runtime reports to the planned
-trajectory, without torch, STLCG++ or numpy. It is phase 1 of moving the
-driver to Rust; a PyO3 binding and the web editor's preview build on it next.
+trajectory, without torch, STLCG++ or numpy. Phase 1 of moving the driver to
+Rust wrote it next to the torch implementation; since phase 2 it *is* the
+driver: the Python package calls it through the PyO3 binding in
+[`../python`](../python) (`stl_driver._core`), and the torch modules are gone.
 
 - Dependencies: `serde` and `serde_json` only. Stable Rust, edition 2021.
 - No threads, no filesystem, no wall clock in the decision path: the time
   budget reads an injected [`Clock`](src/optimizer.rs), so the crate builds
   for `wasm32-unknown-unknown` as it is.
-- The Python package (`stl_driver/src`) is unchanged and remains the
-  reference: `tests/gen_golden.py` runs it to write the fixtures the Rust
-  tests compare against.
+- The fixtures in `tests/fixtures/` were written by the torch implementation,
+  which was the reference until phase 2. `tests/gen_golden.py` needs that
+  package to run again: check out commit `1c11d55` (the last one with it) to
+  regenerate them. The "What differs from Python" section below compares
+  against that implementation.
 
 ```bash
 cd stl_driver
@@ -20,6 +24,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release                          # unit, golden, behavioural, closed loop
 cargo test --release -- --ignored bench       # median policy step time
 cargo build --target wasm32-unknown-unknown --release
+# at commit 1c11d55, with the torch package:
 uv run python core/tests/gen_golden.py        # rewrite every fixture (~4 min)
 uv run python core/tests/gen_golden.py policy # or only the ones named
 ```
@@ -197,8 +202,9 @@ road with a red light turning green and a lead vehicle (no collision, stops
 before the line, progresses after green). `tests/bench.rs` times the step.
 
 Benchmark (this machine, release): **median 3.9 ms, p95 4.2 ms per policy
-step** over 200 closed-loop steps, against 73 ms for the Python policy and
-the 100 ms control period.
+step** over 200 closed-loop steps, against 73 ms for the torch policy it
+replaced and the 100 ms control period. Through the Python binding a whole
+`EgoPolicy.drive` takes a median 6.8 ms (`tests/test_latency.py`).
 
 ## What differs from Python
 

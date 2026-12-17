@@ -4,8 +4,9 @@ members = [
 ]
 # The STL policy, a simulated ego for tuning scenarios (stl_driver/README.md).
 # A project of its own, with its own lock, rather than a member: a virtual root
-# syncs every member, so a member's torch would reach every `uv sync` and
-# `uv run`. Add it to the framework's environment when wanted:
+# syncs every member, and this one is built by maturin from Rust, so every
+# `uv sync` and `uv run` would need a Rust toolchain to build it. Add it to the
+# framework's environment when wanted:
 # `uv run --with-editable ./stl_driver ...`.
 exclude = [
     "stl_driver",
