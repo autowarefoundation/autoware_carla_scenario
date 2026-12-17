@@ -191,13 +191,12 @@ the hard rules over the fallback window, then the best objective; the
 continuity margin; torch's Adam on `-objective` with the temperature
 sharpening over the refinement steps; every iterate scored and the best
 kept; the imminent hard violation excused when braking cannot help). The
-optimizer fixture feeds the Rust Sobol seeds to the Python optimizer, so
-the two searches are compared step for step.
+optimizer fixture feeds the same Sobol seeds, in float64, to the Python
+optimizer, so the two searches are compared step for step.
 
 Behavioural tests from the Python suite are ported as Rust integration
 tests (`tests/behaviour_*.rs`): they assert on driving -- speed profiles,
-where a plan stops, which indicator lights -- and pass on the Rust Sobol
-sequence as they do on torch's. `tests/closed_loop.rs` drives a straight
+where a plan stops, which indicator lights -- on the same Sobol points as torch's. `tests/closed_loop.rs` drives a straight
 road with a red light turning green and a lead vehicle (no collision, stops
 before the line, progresses after green). `tests/bench.rs` times the step.
 
@@ -208,15 +207,16 @@ replaced and the 100 ms control period. Through the Python binding a whole
 
 ## What differs from Python
 
-- **Sobol sequence.** torch's `SobolEngine(scramble=True, seed=...)` is
-  replaced by `sobol::draw`: Joe-Kuo direction numbers, 30 bits, a random
-  lower-triangular linear matrix scramble plus a digital shift drawn from
-  SplitMix64 seeded by `optimizer.seed`, Gray-code order. It is a valid
-  scrambled Sobol sequence (tests check determinism, the unit box and
-  stratification per dimension and per pair), but not torch's numbers, so
-  the 64 sampled plans -- and therefore the plan chosen on a given step --
-  differ from Python's. The golden test of the search uses the Rust seeds on
-  both sides; `gen_golden.py` holds a Python transcription of `draw`.
+- **Sobol sequence.** None: `sobol::draw` is torch's
+  `SobolEngine(6, scramble=True, seed=...)` bit for bit -- torch's scramble
+  (shift, then a lower-triangular matrix per dimension) from torch's
+  generator (MT19937 on the seed's low 32 bits, `randint(2)` as `% 2`),
+  checked against torch's points (`tests/data/torch_sobol.json`). It was a
+  different, equally well stratified sequence once, and the policy cruised
+  an empty 8 m/s road at 5.47 m/s instead of 6.48 (#3569): which 64 plans
+  the sampling stage proposes decides whether one beats the carried plan by
+  the continuity margin. torch's policy drew them in float32, this core in
+  float64.
 - **Precision.** Everything runs in `f64`; the deployed Python policy runs
   the rollout and search in float32. Hence the float32 tolerance on policy
   steps.
