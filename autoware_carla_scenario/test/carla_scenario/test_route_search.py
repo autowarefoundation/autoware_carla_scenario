@@ -475,6 +475,45 @@ class TestJunctions:
         assert match.end_s == pytest.approx(20.0)
         assert match.length == pytest.approx(out.end)
 
+    @pytest.mark.parametrize(
+        ("arrow", "has_arrow", "no_arrow"),
+        [
+            # A right-turn arrow: only the right turn from W has an arrow for it.
+            ("right", {rm.J[("W", "S")]}, {rm.J[("W", "N")], rm.J[("W", "E")]}),
+            # Straight on is "up"; a joined value names each way it shows.
+            ("up_left", {rm.J[("W", "N")], rm.J[("W", "E")]}, {rm.J[("W", "S")]}),
+            # No arrow bulb at all: every signalised way is one without.
+            (None, set(), {rm.J[("W", "N")], rm.J[("W", "E")], rm.J[("W", "S")]}),
+        ],
+    )
+    def test_a_traffic_light_with_an_arrow_for_the_turn(
+        self, arrow: str | None, has_arrow: set[int], no_arrow: set[int]
+    ) -> None:
+        lanelet_map = rm.crossroads(arrow=arrow)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+
+        def ways(value: str) -> set[int]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(traffic_light="yes", traffic_light_arrow=value),
+                    _lane(length={"max": 20}),
+                ],
+            )
+            return {m.segments[1].lanelet_ids[0] for m in matches}
+
+        assert ways("yes") == has_arrow
+        assert ways("no") == no_arrow
+
+    def test_an_arrow_for_the_turn_is_read(self) -> None:
+        spec = parse_route_search({"segments": [_junction(traffic_light_arrow="yes")]})
+        junction = spec.segments[0]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.traffic_light_arrow == "yes"
+        with pytest.raises(ValueError, match="traffic_light_arrow"):
+            parse_route_search({"segments": [_junction(traffic_light_arrow="maybe")]})
+
     def test_unsignalised_left_turns_are_all_found(self, road: tuple[Any, Any]) -> None:
         matches = _find(
             road,
@@ -1133,6 +1172,28 @@ def nishishinjuku() -> tuple[Any, Any]:
 
 
 class TestNishishinjuku:
+    def test_right_turns_with_and_without_an_arrow_for_them(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        def ways(value: str) -> set[tuple[int, ...]]:
+            matches = _find(
+                nishishinjuku,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(
+                        turn="right", traffic_light="yes", traffic_light_arrow=value
+                    ),
+                    _lane(length={"min": 20, "max": 40}),
+                ],
+                max_matches=200,
+            )
+            return {m.segments[1].lanelet_ids for m in matches}
+
+        # The map has right-turn arrows at some of its signals and not others.
+        with_arrow, without = ways("yes"), ways("no")
+        assert with_arrow and without
+        assert not with_arrow & without
+
     def test_a_signalised_right_turn_with_crossing_traffic(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:

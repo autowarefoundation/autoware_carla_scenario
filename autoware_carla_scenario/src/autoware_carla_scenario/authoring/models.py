@@ -1495,6 +1495,7 @@ class JunctionSegment(_Node):
     kind: Literal["junction"] = "junction"
     turn: Literal["any", "left", "right", "straight"] = "any"
     traffic_light: Tristate = "any"
+    traffic_light_arrow: Tristate = "any"
     crossing_from_left: Tristate = "any"
     crossing_from_right: Tristate = "any"
     crossing_from_opposite: Tristate = "any"
@@ -1509,6 +1510,7 @@ class JunctionSegment(_Node):
 
     _yes_no = field_validator(
         "traffic_light",
+        "traffic_light_arrow",
         "crossing_from_left",
         "crossing_from_right",
         "crossing_from_opposite",
@@ -1529,6 +1531,7 @@ class JunctionSegment(_Node):
             parts.append(f"length {_range_text(self.length, 'm')}")
         for name, label in (
             ("traffic_light", "traffic light"),
+            ("traffic_light_arrow", "arrow for the turn"),
             ("crossing_from_left", "crossing from left"),
             ("crossing_from_right", "crossing from right"),
             ("crossing_from_opposite", "crossing from opposite"),
