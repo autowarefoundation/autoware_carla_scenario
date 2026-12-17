@@ -3614,7 +3614,7 @@ ego comes to them (#3528):</p>
 <td><code>ds</code></td>
 <td>float</td>
 <td><code>0.0</code></td>
-<td>Metres along the route from the anchor.</td>
+<td>Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default <code>ego_spawn_s</code> of 0, a stop left at the defaults (<code>anchor: null</code>, <code>ds: 0</code>) is at the spawn and is refused.</td>
 </tr>
 <tr>
 <td><code>offset</code></td>
@@ -3638,8 +3638,13 @@ ego comes to them (#3528):</p>
   it is re-routed to the next stop, or its goal -- a Routing card on the ego
   named <code>ego_stop_&lt;i&gt;_depart</code>, which an <code>action_state</code> condition can wait on
   (a road user overtaking the bus as it pulls out, say).</li>
-<li>The stops must lie in order along the route ahead of the goal; a run whose
-  stops do not is refused, naming their route s. With no goal
+<li>The stops must lie in order along the route, ahead of the ego's spawn
+  (<code>ego_spawn_s</code>, or the spawn an expansion wrote) and before its goal; a
+  stop at the spawn or behind it, like one out of order, is refused, naming
+  each stop's anchor and <code>ds</code> with its route s, and the spawn's and the
+  goal's route s (#3544). With the default <code>ego_spawn_s</code> of 0, the ego
+  spawns at the route's start, so a stop left at <code>anchor: null</code>, <code>ds: 0</code> is
+  at the spawn and refused: give it a <code>ds</code> that puts it ahead. With no goal
   (<code>ego_goal: false</code> and none of its own) there is nothing to route on to:
   the ego is not stopped, with a warning.</li>
 <li>The ego stops because it is routed there, so its driver must stop at its
@@ -5267,7 +5272,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 09:33:37 UTC"><span class="timeago" datetime="2026-12-17T09:33:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 09:33:37 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 09:37:34 UTC"><span class="timeago" datetime="2026-12-17T09:37:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 09:37:34 UTC">2026-12-17</span>
   </span>
 
     
