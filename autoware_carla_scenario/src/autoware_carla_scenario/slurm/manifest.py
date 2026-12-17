@@ -291,12 +291,22 @@ def _link_exclusive(path: Path, fd: int, tmp: str, text: str) -> bool:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS) as stream:
             stream.write(text)
+        link = getattr(os, "link", None)
         try:
-            os.link(tmp, path)
+            if link is None:  # a platform without hard links
+                raise OSError(errno.ENOSYS, "no os.link on this platform")
+            link(tmp, path)
         except FileExistsError:
             return os.stat(tmp).st_nlink == 2
         except OSError as exc:
-            if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+            # EMLINK: Emscripten's (Pyodide's) link(), which never links.
+            if exc.errno not in (
+                errno.EPERM,
+                errno.ENOTSUP,
+                errno.EOPNOTSUPP,
+                errno.EMLINK,
+                errno.ENOSYS,
+            ):
                 raise
             try:
                 created = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
