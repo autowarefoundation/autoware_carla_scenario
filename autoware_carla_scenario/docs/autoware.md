@@ -303,8 +303,17 @@ What happens:
     over.
 
 Every scenario of a batch uses the same launcher: set `autoware.launcher` on
-the command line, not in a scenario's config (a batch whose scenarios disagree
-on it is refused).
+the command line, not in a scenario's config. The `scenario` command refuses
+a batch whose scenarios' `autoware.launcher` groups differ in any setting (an
+`env` entry included), whatever their `ego.entity`, with `Error: batch
+scenarios must share autoware.launcher` -- a local batch, and a
+`launcher=slurm` or `launcher=flyte` one before it is submitted. That is the
+command's own check: `check_batch_configs` (and a SLURM or Flyte task, which
+runs the cases of a manifest as recorded) validates each case's launcher
+settings alone, without comparing them. Whichever launchers a batch's cases
+end up with, its queue prepares the launcher of each of its Autoware cases
+before CARLA starts, its logs in the batch's directory, and closes it when the
+batch ends, whether or not the first case is an Autoware one (#3574).
 
 A stack that exits during a scenario ends it: the result's message says
 `The Autoware stack exited with code <n>`.
@@ -858,7 +867,9 @@ queue = ScenarioQueue(map_name="Town10HD_Opt", autoware_launcher=launcher)
 #   AutowareEgoEntity(config, bridge=..., launcher=launcher)
 ```
 
-The queue prepares the launcher when it starts and closes it when it stops;
+The queue prepares the launcher when it starts and closes it when it stops
+(scenarios whose egos start their stacks with other launchers list those as
+`autoware_launchers=[...]`, which the queue prepares and closes too);
 `AutowareEgoEntity` starts and stops a stack per scenario. Any object with
 `prepare` / `start` / `poll` / `stop` / `close`
 (`autoware_carla_scenario.autoware_stack.AutowareLauncher`) can stand in for

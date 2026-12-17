@@ -5,7 +5,16 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Union,
+)
 
 from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
@@ -169,6 +178,9 @@ class ScenarioQueue:
     _traffic_backend: Optional[TrafficBackend]
     _odd: OddDefinition
     _autoware_launcher: Optional["AutowareLauncher"]
+    #: Every launcher the queue prepares, log-stems and closes: *autoware_launcher*
+    #: and *autoware_launchers*, each once (by identity), in that order.
+    _autoware_launchers: List["AutowareLauncher"]
     #: Whether each Autoware stack's log is named after its case's file stem.
     _stack_logs_by_stem: bool
     _backends: Optional["BackendPreparer"]
@@ -231,6 +243,7 @@ class ScenarioQueue:
         traffic_backend: Optional[TrafficBackend] = None,
         odd: Union[str, OddDefinition, None] = None,
         autoware_launcher: Optional["AutowareLauncher"] = None,
+        autoware_launchers: Sequence["AutowareLauncher"] = (),
         map_source: Optional[str] = None,
         rerun: Optional[RerunConverter] = None,
         t4: Optional[T4Recorder] = None,
@@ -330,6 +343,13 @@ class ScenarioQueue:
                 CARLA server is started, and its stacks' logs go to
                 *output_dir*.  The egos are handed the same launcher; *None*
                 when Autoware is not the framework's to start.
+            autoware_launchers: The other launchers the queue's Autoware egos
+                start their stacks with, when they do not all share
+                *autoware_launcher* -- a batch whose first case is not an
+                Autoware one, or whose cases' ``autoware.launcher`` settings
+                differ (#3574).  Each is prepared, told each case's stem and
+                closed as *autoware_launcher* is, once however often it is
+                listed.
             map_source: Where the map came from (the run's ``map.source`` or
                 ``map.directory``), which each run's trajectory log names
                 beside the files it read.
@@ -511,6 +531,14 @@ class ScenarioQueue:
         # Resolved now, so a misspelt ODD fails before CARLA starts.
         self._odd = resolve_odd(odd)
         self._autoware_launcher = autoware_launcher
+        self._autoware_launchers = []
+        for each in (autoware_launcher, *autoware_launchers):
+            # By identity: a launcher is not hashable, nor equal to another
+            # built from the same settings in any useful way.
+            if each is not None and not any(
+                each is known for known in self._autoware_launchers
+            ):
+                self._autoware_launchers.append(each)
         self._stack_logs_by_stem = stack_logs_by_stem
         self._map_source = map_source
         self._map_pack = map_pack
@@ -723,8 +751,11 @@ class ScenarioQueue:
                 run_stem = ""
                 if file_stem is not None:
                     run_stem = file_stem
-                if self._stack_logs_by_stem and self._autoware_launcher is not None:
-                    _use_log_stem(self._autoware_launcher, file_stem)
+                if self._stack_logs_by_stem:
+                    # Each launcher: whichever the case's ego starts its stack
+                    # with names the log after the case (#3574).
+                    for launcher in self._autoware_launchers:
+                        _use_log_stem(launcher, file_stem)
                 last_error: Optional[Exception] = None
                 last_message = ""
                 # The Rerun recording of the last attempt that raised, which
@@ -1004,11 +1035,12 @@ class ScenarioQueue:
             # model takes longer than CARLA to come up.
             preparer: BackendPreparer = self._backends
             preparer.prepare_scenarios(self._scenarios, log_dir=self._output_dir)
-        if self._autoware_launcher is not None:
-            # First: a workspace that has to be built takes far longer than
-            # CARLA to start, and one that cannot run a scenario at all is
-            # better refused before anything else starts.
-            self._autoware_launcher.prepare(log_dir=self._output_dir)
+        # First: a workspace that has to be built takes far longer than CARLA
+        # to start, and one that cannot run a scenario at all is better
+        # refused before anything else starts -- every case's launcher, not
+        # only the first case's (#3574).
+        for launcher in self._autoware_launchers:
+            launcher.prepare(log_dir=self._output_dir)
         self._start_world()
         # Here, not in _start_world(): a restart mid-run_all() clears it in
         # the attempt it comes before.
@@ -1233,8 +1265,7 @@ class ScenarioQueue:
         # that loads no lanelet map would read this one's (run_carla_map).
         MapManager.reset()
         try:
-            if self._autoware_launcher is not None:
-                self._autoware_launcher.close()
+            self._close_launchers()
         finally:
             # Even when the launcher's close() raises, against its contract.
             try:
@@ -1243,6 +1274,22 @@ class ScenarioQueue:
             finally:
                 if self._owns_server:
                     self._server.stop()
+
+    def _close_launchers(self) -> None:
+        """Close every Autoware launcher, the others too when one's
+        ``close()`` raises against its contract; the first error is raised
+        once they all are."""
+        error: Optional[Exception] = None
+        for launcher in self._autoware_launchers:
+            try:
+                launcher.close()
+            except Exception as exc:
+                if error is None:
+                    error = exc
+                else:
+                    logger.exception("Closing an Autoware launcher failed")
+        if error is not None:
+            raise error
 
     # ------------------------------------------------------------------
     # pytest fixture factory

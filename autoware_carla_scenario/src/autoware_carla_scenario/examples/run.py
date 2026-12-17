@@ -45,7 +45,7 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -2942,6 +2942,7 @@ def _batch_queue(
     output_dir: Path,
     extra_server_args: list[str] | None = None,
     rerun: RerunConverter | None = None,
+    case_configs: Sequence[DictConfig] = (),
 ) -> ScenarioQueue:
     """The queue a batch runs its cases in, on one CARLA, from its first config.
 
@@ -2959,6 +2960,13 @@ def _batch_queue(
     *rerun* converts each case's trajectory log as the case ends
     (:func:`build_rerun_converter`); the first config's ``t4`` writes each
     case as a T4 dataset (:func:`build_t4_recorder`).
+
+    *case_configs* are the configs of the cases the queue runs: the queue
+    prepares, names the logs of and closes the Autoware launcher of each
+    (:func:`build_autoware_launcher`, which hands each case's ego the same
+    one), besides the first config's -- a first case that is not an Autoware
+    one has none, and a case whose ``autoware.launcher`` differs has another
+    (#3574).
     """
     cooldown = _cooldown_seconds(first_cfg)
     max_retries = cooldown_max_retries(first_cfg)
@@ -2980,6 +2988,12 @@ def _batch_queue(
         traffic_backend=build_traffic_backend(first_cfg),
         odd=_odd_spec(first_cfg),
         autoware_launcher=build_autoware_launcher(first_cfg),
+        # Deduplicated by the queue: the launchers are cached by settings.
+        autoware_launchers=[
+            launcher
+            for launcher in map(build_autoware_launcher, case_configs)
+            if launcher is not None
+        ],
         server_extra_args=[*server_extra_args(first_cfg), *(extra_server_args or [])],
         map_source=_map_source(first_cfg, map_paths),
         rerun=rerun,
@@ -4323,7 +4337,9 @@ def run_batch(
         [[f"scenario={name}", *case] for name, case in cases],
         configs,
     )
-    queue = _batch_queue(first_cfg, map_paths, output_dir, rerun=rerun)
+    queue = _batch_queue(
+        first_cfg, map_paths, output_dir, rerun=rerun, case_configs=configs
+    )
 
     for cfg, scenario, stem in zip(configs, scenarios, run_stems):
         # The runner's own fail-safe, each scenario's own: without it the
