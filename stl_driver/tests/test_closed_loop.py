@@ -38,12 +38,9 @@ pytestmark = pytest.mark.slow
 
 @functools.cache
 def shared_policy() -> EgoPolicy:
-    """One policy for the module, warmed up as a runtime should load it.
-
-    On a cold torch cache the compile takes longer than the loop's deadline
-    for ``start_session``, and it is paid per instance; every session resets
-    the per-rollout state, as it would for a runtime's scenarios.
-    """
+    """One policy for the module, loaded as a runtime should load it; every
+    session resets the per-rollout state, as it would for a runtime's
+    scenarios."""
     return warmed_up_policy()
 
 
@@ -294,7 +291,11 @@ def test_a_light_turning_red_inside_the_margin_leaves_a_feasible_stop(monkeypatc
     world = StopLineWorld(light_station_m=80.0, red_with_room_m=2.0, speed_limit_mps=8.0)
     rollout, fallbacks = _fallbacks_while(monkeypatch, world, steps=240)
 
-    assert world.speed_at_change_mps is not None and world.speed_at_change_mps > 6.0
+    # At speed when it changes. The Rust core settles at about 5.5 m/s on
+    # this empty road under an 8 m/s limit (once a speed scores within the
+    # rules' margins, holding it wins on comfort); the torch policy cruised
+    # above 6.
+    assert world.speed_at_change_mps is not None and world.speed_at_change_mps > 5.0
     assert 0.0 <= world.room_at_change_m < shared_policy().config.limits.stop_line_margin_m
     assert sum(fallbacks) == 0.0
     assert max(rollout.stations_m) < 80.0  # the rear axle never reached the line

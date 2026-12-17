@@ -2,8 +2,9 @@
 """The command line refuses out-of-range numbers before it warms anything up.
 
 A bad ``--steps`` used to surface as an ``IndexError`` from the metrics, and
-only after the minute-long torch warm-up; these tests pin the argparse error
-that replaces it, and that valid values still reach the code that uses them.
+only after the policy had been built and warmed up; these tests pin the
+argparse error that replaces it, and that valid values still reach the code
+that uses them.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from stl_driver import cli, policy
 
 
 class _FakePolicy:
-    """Stands in for EgoPolicy: records construction and warm-up, compiles nothing."""
+    """Stands in for EgoPolicy: records construction and warm-up, plans nothing."""
 
     instances: list[_FakePolicy] = []
 
@@ -178,3 +179,27 @@ def test_serve_refuses_settings_that_are_not_an_object(
     with pytest.raises(SystemExit, match="must hold a JSON object"):
         cli.main(["serve", "--settings", str(settings)])
     assert fake_policy.instances == []
+
+
+def test_explain_prints_every_rule(capsys: pytest.CaptureFixture[str]) -> None:
+    from stl_driver.config import STLDriverConfig
+    from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
+
+    assert cli.main(["explain"]) == 0
+    out = capsys.readouterr().out
+    config = STLDriverConfig()
+    for build in (build_rules, build_signalling_rules, build_passing_rules):
+        for rule in build(config):
+            assert rule.name in out
+    assert "□(clearance > 0)" in out
+
+
+@pytest.mark.slow
+def test_demo_closes_the_loop(tmp_path: Any) -> None:
+    import json
+
+    metrics = tmp_path / "metrics.json"
+    assert cli.main(["demo", "--steps", "60", "--metrics-json", str(metrics)]) == 0
+    written = json.loads(metrics.read_text())
+    assert written["steps"] == 60
+    assert written["metrics"]["distance_travelled_m"] > 1.0
