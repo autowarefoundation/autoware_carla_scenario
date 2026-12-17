@@ -18,6 +18,9 @@ Free of heavy imports.
 
 from __future__ import annotations
 
+import errno
+import os
+import stat
 from pathlib import Path
 from typing import Any, Optional
 
@@ -75,6 +78,45 @@ def _recorded_at_stem(directory: Path, entry: dict[str, Any]) -> bool:
     return _recorded_at(directory, str(stem))
 
 
+def _read_summary_text(path: Path) -> str:
+    """The text of the batch summary at *path*, read only when it is a
+    regular file (#3593).
+
+    Anything else is not read: opening a FIFO with no writer blocks, and
+    ``scenario-gate`` hung on one.  It raises ``OSError``, so
+    :func:`_summary_cases` reports it as a summary that cannot be read, as it
+    does a corrupt one: a FIFO, a socket or a device as ``not a regular
+    file``, a directory as ``Path.read_text()`` refused it (``Is a
+    directory``).  A symbolic link to a regular file is followed, as the gate
+    always has followed it: the summary is the batch's to name, unlike a
+    case's own files (``run_results.case_paths.own_file()``), and what it
+    names is opened only when it is a regular file, which cannot block.
+
+    The path is looked at before it is opened, so a FIFO there is never
+    opened; and it is opened without blocking and looked at again, so one
+    put there in between is not read either.
+
+    Raises:
+        OSError: *path* cannot be read, or is no regular file.
+        ValueError: It is not UTF-8.
+    """
+    mode = path.stat().st_mode
+    if stat.S_ISDIR(mode):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+    if not stat.S_ISREG(mode):
+        raise OSError("not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        # O_NONBLOCK changes nothing for a regular file; cleared anyway.
+        os.set_blocking(fd, True)
+        with open(fd, encoding="utf-8", closefd=False) as file:
+            return file.read()
+    finally:
+        os.close(fd)
+
+
 def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     """The names of a local batch's errored cases (``"error": true`` in its
     ``batch_results.json``), which raised and so, but for one that raised
@@ -88,12 +130,14 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     before it raised, and that record is judged, as a SLURM batch's is.  A
     pending case is counted whatever is at its stem: the batch never
     finished it.  A summary with an entry that is no JSON object cannot be
-    read, as ``batch_resume.read_resumed_batch()`` refuses it too."""
+    read, as ``batch_resume.read_resumed_batch()`` refuses it too; so can
+    one that is no regular file (a FIFO, say), which is not opened
+    (:func:`_read_summary_text`, #3593)."""
     path = directory / BATCH_RESULTS
     unrecorded: list[str] = []
     unreadable: Optional[str] = None
     try:
-        entries = loads_json(path.read_text(encoding="utf-8"))
+        entries = loads_json(_read_summary_text(path))
     except (OSError, RecursionError, ValueError) as exc:
         unreadable = f"{path}: the batch summary cannot be read ({exc})"
         return unrecorded, 0, unreadable
