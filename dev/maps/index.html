@@ -3232,6 +3232,17 @@ route search) is refused as an invalid sweep, saying the scenario names no
 Lanelet2 map and that converting its OpenDRIVE needs roadgen.</p>
 <p>Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
 same roads: a scenario written for one does not run on the other by its ids.</p>
+<p>The OpenDRIVE needs no usable <code>&lt;geoReference&gt;</code>: hand-written maps and
+RoadRunner exports often have none, or an empty one. The converted map is then
+anchored at latitude 0, longitude 0 (<code>MapManager.geo_origin</code> is <code>(0, 0, 0)</code>).
+It is read from its local tags, so it lines up with the OpenDRIVE whatever the
+origin: the origin only feeds the check of its nodes' lat/lon against those
+tags. With no geoReference, or an empty one, roadgen writes the lat/lon about
+(0, 0) too, and the two agree. With one that is present but not readable (a
+PROJ string without <code>+lat_0</code>, say), roadgen writes them where that string puts
+them, and the run warns that they disagree -- the map is still read in the
+right place. A Lanelet2 map given with <code>map.lanelet2_path</code> still needs a
+readable geoReference: without one, the run is refused.</p>
 <h2 id="in-the-library">In the library<a class="headerlink" href="#in-the-library" title="Permanent link">&para;</a></h2>
 <h3 id="selecting-a-published-map">Selecting a published map<a class="headerlink" href="#selecting-a-published-map" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt
@@ -3417,7 +3428,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 07:25:28 UTC"><span class="timeago" datetime="2026-12-17T07:25:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 07:25:28 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 07:52:02 UTC"><span class="timeago" datetime="2026-12-17T07:52:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 07:52:02 UTC">2026-12-17</span>
   </span>
 
     
