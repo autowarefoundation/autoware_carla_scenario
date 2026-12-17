@@ -684,7 +684,7 @@ the run cannot place (no route, a lane that is not there) is said with a
 warning and the zone is not placed; the run goes on. The validator refuses a
 `route_pose` that is not one `lane` vertex, or has an `offset` or a `yaw`,
 checks its anchor against the route search as `route_vertices` are, and
-refuses a card with neither a lanelet nor a route pose. Without `route_pose`
+refuses a card with neither a lanelet nor a route pose (lanelet 0). Without `route_pose`
 the card is placed on its lanelet as before.
 
 ### Braking and accelerating targets

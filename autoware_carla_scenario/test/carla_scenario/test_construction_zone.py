@@ -1222,7 +1222,7 @@ def test_a_zone_card_without_a_route_pose_keeps_its_lanelet() -> None:
 @pytest.mark.parametrize(
     ("params", "says"),
     [
-        ({"route_pose": None}, "needs a lane"),
+        ({"route_pose": None}, "Lanelet is required"),
         ({"route_pose": "roadside ds=10 anchor=start"}, "one lane route vertex"),
         ({"route_pose": "lane ds=1\nlane ds=2"}, "one lane route vertex"),
         ({"route_pose": "lane ds=10 offset=1 anchor=start"}, "takes ds, d_lane"),

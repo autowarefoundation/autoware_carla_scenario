@@ -2484,7 +2484,6 @@ register_action_spec(
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                required=False,
                 help=(
                     "The lane the zone is on is measured from this lanelet's "
                     "start. Not needed with a route pose."
@@ -2684,7 +2683,6 @@ register_action_spec(
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                required=False,
                 help=(
                     "The approach is measured from this lanelet's start. Not "
                     "needed with a route pose."

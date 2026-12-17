@@ -1542,24 +1542,25 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
 _ZONE_TYPES = ("construction_zone", "urban_construction_zone")
 
 
+def _zone_on_route(holder: object) -> bool:
+    """Whether *holder* is a construction zone card placed by a route pose,
+    which takes the place of its lanelet (then 0)."""
+    if not isinstance(holder, ActionNode) or holder.type not in _ZONE_TYPES:
+        return False
+    route = holder.params.get("route_pose")
+    return bool(route) and not _is_blank(route)
+
+
 def _check_zone_place(out: _Collector, path: str, node: ActionNode) -> None:
-    """A construction zone is on a lane: a lanelet (above 0) or a route pose,
-    and that pose one ``lane`` vertex without an offset or a yaw, as
+    """A construction zone's route pose is one ``lane`` vertex without an
+    offset or a yaw, as
     :class:`~..actions.construction_zone.ConstructionZoneAction` takes it
-    (whether the route search has its anchor is checked with the route)."""
-    if not _has_place(node):
-        out.error(
-            f"{path}.lanelet_id",
-            "A construction zone needs a lane: give it a lanelet or a route "
-            "pose (a lane route vertex such as 'lane anchor=start ds=60').",
-            node.id,
-        )
-        return
-    route = node.params.get("route_pose")
-    if not route or _is_blank(route):
+    (whether the route search has its anchor is checked with the route; a
+    zone with neither a route pose nor a lanelet, by its lanelet slot)."""
+    if not _zone_on_route(node):
         return
     try:
-        rows = parse_route_vertices(route)
+        rows = parse_route_vertices(node.params.get("route_pose"))
     except ValueError:
         return  # already reported against the field
     if len(rows) != 1 or rows[0].get("kind") != "lane":
@@ -4197,6 +4198,8 @@ def _check_required_lanelets(out: _Collector, document: ScenarioDocument) -> Non
         raw = _with_default(field_spec, holder.params.get(slot.field))
         if _is_blank(raw) or not _coercible_int(raw) or int(str(raw).strip()) > 0:
             continue
+        if _zone_on_route(holder):
+            continue  # its lane is where its route pose lands
         out.error(
             slot.key,
             f"{field_spec.label} is required: pick a lanelet ({spec.title}).",
