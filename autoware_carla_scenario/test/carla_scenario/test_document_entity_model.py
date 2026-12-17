@@ -20,6 +20,8 @@ from pydantic import ValidationError
 
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.models import (
+    ConditionNode,
+    DocumentParameter,
     Entity,
     EntitySize,
     ModelChoice,
@@ -31,7 +33,11 @@ from autoware_carla_scenario.authoring.parameters import (
     resolve_document,
 )
 from autoware_carla_scenario.authoring.persistence import DraftStore
-from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.authoring.validator import (
+    _draw_points,
+    validate_document,
+)
+from autoware_carla_scenario.sweeper.distributions import NormalDistribution
 from autoware_carla_scenario.editor.app import create_app
 
 #: A pedestrian crossing and a vehicle oncoming, each of a category the
@@ -317,6 +323,75 @@ def test_a_truncated_normal_is_checked_at_its_bounds() -> None:
     ]
     assert len(errors) == 1
     assert "vehicle_category=3 (drawn)" in errors[0].message
+
+
+def test_a_relation_keeps_a_draw_point_that_is_no_whole_number() -> None:
+    # The midpoint 0.5 fails the relation and the ends are whole numbers: the
+    # next interior point the relation keeps is checked.
+    document = _document()
+    _drawn(document, "walker_category", {"type": "uniform", "low": 0, "high": 1})
+    assert document.sweep is not None
+    document.sweep.relations.append("walker_category < 0.5")
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=0.25 (drawn)" in errors[0].message
+
+
+def test_an_unbounded_normal_is_checked_around_its_mean() -> None:
+    document = _document()
+    document.parameters[0].min = None
+    document.parameters[0].max = None
+    _drawn(document, "walker_category", {"type": "normal", "mean": 0, "std": 1})
+    errors = [
+        e
+        for e in validate_document(document).errors
+        if e.path == "entities[1].vehicle_type.by"
+    ]
+    assert len(errors) == 1
+    assert "walker_category=-3 (drawn)" in errors[0].message
+
+
+def test_a_normal_bounded_on_one_side_is_checked_inside_its_draws() -> None:
+    distribution = NormalDistribution(mean=0.0, std=1.0, low=5.0)
+    parameter = DocumentParameter(name="p", default=5.0)
+    points = _draw_points(distribution, parameter, lambda value: True)
+    assert points[0] == 5.0
+    assert points[-1] == 8.0
+    assert all(5.0 <= v <= 8.0 for v in points)
+    assert any(v != int(v) for v in points)
+
+
+def test_a_warning_at_a_path_hides_no_draw_points_error_there() -> None:
+    # At the default the tolerance is only too small (a warning); a draw
+    # makes it negative (an error), at the same path.
+    document = _document()
+    document.parameters.append(
+        DocumentParameter(name="tolerance", default=0, min=-1, max=1)
+    )
+    _drawn(document, "tolerance", {"type": "uniform", "low": -1, "high": 0})
+    document.assertions.pass_conditions.append(
+        ConditionNode(
+            id="at_ten",
+            type="route_progress",
+            params={
+                "value": 10.0,
+                "anchor": "start",
+                "rule": "equal_to",
+                "tolerance": "${tolerance}",
+            },
+        )
+    )
+    issues = [
+        i
+        for i in validate_document(document).issues
+        if i.path == "assertions.pass[1].tolerance"
+    ]
+    assert [i.severity for i in issues] == ["warning", "error"]
+    assert "tolerance=-1 (drawn)" in issues[1].message
 
 
 def test_the_egos_model_is_not_chosen_by_a_parameter() -> None:

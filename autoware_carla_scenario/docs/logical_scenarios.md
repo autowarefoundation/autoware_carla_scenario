@@ -1536,11 +1536,13 @@ evaluated, and its concrete scenario validated, at **draw points**, the other
 parameters at their defaults (where the relations hold): the ends of the
 range it is drawn from (`low` and `high`; on a side a `normal` leaves
 unbounded, the parameter's `min` or `max`, or else three standard deviations
-from the `mean`) and a point between them that is no whole number (the
-midpoint, unless that is one). An error there names the draw
-(`entities[1].vehicle_type.by: At walker_category=0.2 (drawn): ... no index of
-the choices`), once per field: a model choice's `by` reading a drawn
-parameter rounds it (`${round(walker_category)}`).
+past the `mean`, or past the other bound where it lies beyond the mean) and a
+point between them that is no whole number (the midpoint, unless that is one
+or the relations drop it: then the next such point the relations keep). An
+error there names the draw (`entities[1].vehicle_type.by: At
+walker_category=0.2 (drawn): ... no index of the choices`), once per field: a
+model choice's `by` reading a drawn parameter rounds it
+(`${round(walker_category)}`).
 
 ## Matching semantics
 

@@ -11,6 +11,7 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 import keyword
 import math
 import re
@@ -3007,29 +3008,49 @@ class _GridPoint:
     drawn: bool = False
 
 
-def _draw_points(distribution: Any, parameter: Any) -> list[float]:
+def _draw_points(
+    distribution: Any, parameter: Any, keeps: Callable[[float], bool]
+) -> list[float]:
     """The values the validator checks a drawn parameter at (#3549): the
     ends of the range its ``uniform`` or ``normal`` draws from -- a normal's
     bound, or on a side it leaves unbounded the parameter's ``min``/``max``,
-    or else three standard deviations from the mean -- and a point between
-    them that is no whole number (the midpoint where it is not), so an
-    expression that needs a whole number (a model choice's ``by``) is
-    caught unrounded.  Values outside the parameter's range, already an
-    error at the constraint, are left out."""
+    or else three standard deviations past the mean or the other bound --
+    and a point between them that is no whole number (the midpoint where it
+    is not), so an expression that needs a whole number (a model choice's
+    ``by``) is caught unrounded.  Only values *keeps* keeps (the relations
+    hold at) are returned, an interior point tried in turn until one is
+    kept; values outside the parameter's range, already an error at the
+    constraint, are left out."""
     low, high = distribution.low, distribution.high
     mean = getattr(distribution, "mean", None)
     if mean is not None:
         spread = 3.0 * distribution.std
         if not math.isfinite(low):
-            low = parameter.min if parameter.min is not None else mean - spread
+            low = (
+                parameter.min if parameter.min is not None else min(high, mean) - spread
+            )
         if not math.isfinite(high):
-            high = parameter.max if parameter.max is not None else mean + spread
-    ends = [v for v in (low, high) if math.isfinite(v)]
-    values = list(dict.fromkeys(ends))
-    if len(values) == 2 and low < high and math.isfinite(high - low):
-        inside = [low + (high - low) * f for f in (0.5, 0.25, 0.75, 0.381966)]
-        values.insert(1, next((v for v in inside if v != math.floor(v)), inside[0]))
-    return [v for v in values if _in_range(parameter, v)]
+            high = (
+                parameter.max if parameter.max is not None else max(low, mean) + spread
+            )
+
+    def kept(value: float) -> bool:
+        return math.isfinite(value) and _in_range(parameter, value) and keeps(value)
+
+    values = [v for v in dict.fromkeys((low, high)) if kept(v)]
+    if low < high and math.isfinite(high - low):
+        inside = [
+            low + (high - low) * f
+            for f in (0.5, 0.25, 0.75, 0.381966, 0.618034, 0.1, 0.9)
+        ]
+        inside = [v for v in inside if kept(v)]
+        whole = [v for v in inside if v == math.floor(v)]
+        interior = next((v for v in inside if v not in whole), None)
+        if interior is None and inside:
+            interior = inside[0]
+        if interior is not None:
+            values.insert(min(1, len(values)), interior)
+    return values
 
 
 def _check_document_sweep(
@@ -3253,12 +3274,19 @@ def _check_document_sweep(
             continue
         parameter = document.parameter(name)
         assert parameter is not None  # noqa: S101 -- declared, checked above
-        for value in _draw_points(distribution, parameter):
+
+        def keeps(value: float, name: str = name) -> bool:
             point = {**defaults, name: value}
-            if all(relation.holds(point) for relation in relations):
-                points.append(
-                    _GridPoint(f"At {name}={value:g} (drawn)", point, drawn=True)
+            return all(relation.holds(point) for relation in relations)
+
+        for value in _draw_points(distribution, parameter, keeps):
+            points.append(
+                _GridPoint(
+                    f"At {name}={value:g} (drawn)",
+                    {**defaults, name: value},
+                    drawn=True,
                 )
+            )
     return points, sweep_reads
 
 
@@ -3460,7 +3488,8 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
         # value differs at each (#3549).
         checked = [p for p in points if not p.drawn][:_CONCRETE_POINTS]
         checked += [p for p in points if p.drawn]
-        errored = {issue.path for issue in out.issues}
+        # Only errors: a warning at a path hides no error there.
+        errored = {i.path for i in out.issues if i.severity == "error"}
         for point in checked:
             if point.drawn:
                 sink = _Collector()
@@ -3471,7 +3500,7 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
                         out.issues.append(issue)
             else:
                 concrete = _resolved(out, document, point.values, point.label)
-                errored.update(issue.path for issue in out.issues)
+                errored.update(i.path for i in out.issues if i.severity == "error")
             if concrete is None:
                 continue
             for issue in _validate_concrete(concrete).errors:
