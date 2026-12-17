@@ -1750,6 +1750,61 @@ class TestUnrecordedCases:
         assert "batch summary cannot be read" in err
         assert "warning" not in err
 
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+    def test_a_summary_that_is_a_fifo_is_unreadable_not_a_hang(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # #3593: reading a FIFO with no writer blocked scenario-gate forever.
+        # It is not opened: it cannot be read, as a corrupt summary cannot.
+        # main() runs in a thread, so a regression fails here, not hangs.
+        import threading
+
+        self._three_passed(tmp_path)
+        summary = tmp_path / "batch_results.json"
+        os.mkfifo(summary)
+        codes: list[int] = []
+        thread = threading.Thread(
+            target=lambda: codes.append(main([str(tmp_path), "--allow-unrecorded"])),
+            daemon=True,
+        )
+        thread.start()
+        thread.join(timeout=30)
+        if thread.is_alive():
+            # Let the blocked reader through (a writer opens, then closes:
+            # the reader sees EOF), so the thread ends with the test.
+            os.close(os.open(summary, os.O_WRONLY | os.O_NONBLOCK))
+            thread.join(timeout=30)
+            pytest.fail(f"scenario-gate blocked reading the FIFO {summary}")
+        assert codes == [EXIT_ERROR]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        (err,) = captured.err.strip().splitlines()
+        assert f"{summary}: the batch summary cannot be read (not a regular file)" in (
+            err
+        )
+
+    def test_a_summary_linked_to_a_regular_file_is_read_as_before(
+        self, tmp_path: Path
+    ) -> None:
+        # #3593: a symbolic link to a regular summary is still followed, as
+        # the gate always followed it: only a file that is no regular one is
+        # refused.
+        from autoware_carla_scenario.batch_report import write_batch_result_json
+        from autoware_carla_scenario.conditions import ScenarioResult
+
+        batch = tmp_path / "batch"
+        self._three_passed(batch)
+        names = [f"left_turn-{i}" for i in range(10)]
+        done = [ScenarioResult(passed=True, message="", elapsed_seconds=1.0)] * 3
+        write_batch_result_json(names, done, tmp_path / "elsewhere", pending=True)
+        (batch / "batch_results.json").symlink_to(
+            tmp_path / "elsewhere" / "batch_results.json"
+        )
+        (line,) = unrecorded_cases(batch)
+        assert "7 of 10 case(s)" in line
+        assert main([str(batch)]) == EXIT_ERROR
+        assert main([str(batch), "--allow-unrecorded"]) == EXIT_PASSED
+
     def test_a_summary_with_pending_cases_is_refused(self, tmp_path: Path) -> None:
         # A batch that died on its 4th case: the 3 it passed, and the 7 it
         # never finished, pending (#1831).
