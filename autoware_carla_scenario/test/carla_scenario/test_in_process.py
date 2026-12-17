@@ -229,6 +229,67 @@ def test_a_map_named_after_start_is_served_at_once(
     ]
 
 
+def test_start_serves_the_maps_directory_too(
+    simulator: FakeSimulator, tmp_path: Path
+) -> None:
+    # As a mini-carla the run starts is given them (#3598).
+    maps_dir = tmp_path / "maps"
+    maps_dir.mkdir()
+    (maps_dir / "Extra.xodr").write_text("<OpenDRIVE/>")
+    (maps_dir / "Nishi.xodr").write_text("<OpenDRIVE/>")  # served over it
+    (maps_dir / "notes.txt").write_text("not a map")
+    manager = CarlaServerManager(
+        backend=BACKEND_IN_PROCESS, mini_carla_maps_dir=str(maps_dir)
+    )
+    manager.serve_map("Nishi", str(_XODR))
+    manager.start()
+    try:
+        assert sorted(simulator.served) == [
+            ("Extra", str((maps_dir / "Extra.xodr").resolve())),
+            ("Nishi", str(_XODR.resolve())),
+        ]
+        # Started again: nothing is served again.
+        manager.start()
+        assert len(simulator.served) == 2
+        # A map of the directory served under its name replaces it.
+        manager.serve_map("Extra", str(_XODR))
+        assert simulator.served[-1] == ("Extra", str(_XODR.resolve()))
+    finally:
+        manager.stop()
+
+
+def test_a_missing_maps_directory_is_refused(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(ValueError, match="mini_carla_maps_dir must be a directory"):
+        CarlaServerManager(backend=BACKEND_IN_PROCESS, mini_carla_maps_dir=str(missing))
+    # Whatever the host: it is read in this interpreter.
+    with pytest.raises(ValueError, match="mini_carla_maps_dir must be a directory"):
+        CarlaServerManager(
+            host="192.0.2.1",
+            backend=BACKEND_IN_PROCESS,
+            mini_carla_maps_dir=str(missing),
+        )
+    for host in (None, "192.0.2.1"):
+        server: dict[str, object] = {
+            "backend": BACKEND_IN_PROCESS,
+            "mini_carla_maps_dir": str(missing),
+        }
+        if host is not None:
+            server["host"] = host
+        cfg = OmegaConf.create({"server": server})
+        with pytest.raises(ValueError, match="server.mini_carla_maps_dir must be"):
+            run._check_mini_carla_maps_dir(cfg)
+    cfg = OmegaConf.create(
+        {
+            "server": {
+                "backend": BACKEND_IN_PROCESS,
+                "mini_carla_maps_dir": str(tmp_path),
+            }
+        }
+    )
+    run._check_mini_carla_maps_dir(cfg)
+
+
 def test_stop_closes_it_once(simulator: FakeSimulator) -> None:
     manager = CarlaServerManager(backend=BACKEND_IN_PROCESS)
     manager.stop()  # never started: nothing to close

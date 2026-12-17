@@ -94,9 +94,9 @@ class ServerConfig:
     #: given the run's map, and never launched.
     backend: str = "carla"
 
-    #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
-    #: simulator offers as maps as well as the run's own; *None*: only the
-    #: run's map and the built-in ``GridTown``.
+    #: With ``backend: mini_carla`` or ``in_process``, a directory of
+    #: ``<Name>.xodr`` files the simulator offers as maps as well as the
+    #: run's own; *None*: only the run's map and the built-in ``GridTown``.
     mini_carla_maps_dir: str | None = None
 
     #: Cooldown (seconds) between consecutive scenario runs.  Gives the

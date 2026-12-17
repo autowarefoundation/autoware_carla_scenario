@@ -128,7 +128,8 @@ the server's backend (a `server_backend` naming another one is refused with a
 server:` -- is given the map at once, since mini-carla reads its maps
 directory each time it lists or loads a map; `serve_map` links it there.
 
-`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name. It is
+`server.mini_carla_maps_dir` offers more `<Name>.xodr` maps by name (a map
+the run serves wins over one of the directory of the same name). It is
 checked on the machine that runs mini-carla: one that is not an existing
 directory there is refused before mini-carla starts, with a `ValueError`
 naming the key and the resolved path -- up front for a run or a local batch,
@@ -184,7 +185,9 @@ class InProcessSimulator(Protocol):
 ```
 
 The run gives it the maps it would give a mini-carla it starts (see
-[Maps](#maps)) with `serve_map(name, xodr_path)`, the path being one on the
+[Maps](#maps)) -- its own, and those of `server.mini_carla_maps_dir`, which
+is checked as for a local mini-carla, whatever `server.host` -- with
+`serve_map(name, xodr_path)`, the path being one on the
 interpreter's file system (Pyodide's virtual one), and calls `close()` when
 it ends (a batch keeps it for all its cases). None registered, or more than
 one, is an error naming the group. typesafe_carla registers its simulator
