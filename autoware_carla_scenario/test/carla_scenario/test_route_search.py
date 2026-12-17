@@ -243,6 +243,8 @@ class TestParsing:
             ("max_matches", 2.5, r"^max_matches must be a whole number"),
             ("max_matches", False, r"^max_matches must be a whole number"),
             ("seed", 7.5, r"^seed must be a whole number"),
+            ("ego_spawn_d_lane", 0.5, r"^ego_spawn_d_lane must be a whole number"),
+            ("ego_spawn_d_lane", True, r"^ego_spawn_d_lane must be a whole number"),
         ],
     )
     def test_a_malformed_ego_or_count_names_its_field(
@@ -255,6 +257,23 @@ class TestParsing:
         # The authoring model refuses what the run would.
         with pytest.raises(ValueError, match=field):
             RouteSearch.model_validate(search)
+
+    def test_the_ego_may_spawn_lanes_across_from_the_route(self) -> None:
+        """#3515: an ego that must change lanes to follow the route."""
+        assert parse_route_search({"segments": [_lane()]}).ego_spawn_d_lane == 0
+        for d_lane in (1, -2):
+            search = {"segments": [_lane()], "ego_spawn_d_lane": d_lane}
+            assert parse_route_search(search).ego_spawn_d_lane == d_lane
+            # The document keeps it, and hands it to the search.
+            sweep = RouteSearch.model_validate(search).to_sweep_dict()
+            assert sweep["ego_spawn_d_lane"] == d_lane
+        # On the route (the default), the search is written as it was.
+        assert (
+            "ego_spawn_d_lane"
+            not in RouteSearch.model_validate(
+                {"segments": [_lane()], "ego_spawn_d_lane": 0}
+            ).to_sweep_dict()
+        )
 
     @pytest.mark.parametrize("field", ["match_index", "max_matches", "seed"])
     @pytest.mark.parametrize("blank", ["", "  "])

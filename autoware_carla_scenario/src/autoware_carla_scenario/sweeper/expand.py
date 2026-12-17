@@ -1918,7 +1918,11 @@ def expand_route(
         frame = RouteFrame(match, lanelet_map, routing_graph)
         try:
             (spawn_id, spawn_s), goal = ego_placement(
-                frame, spec.ego_spawn_s, spec.ego_goal, spec.ego_goal_margin
+                frame,
+                spec.ego_spawn_s,
+                spec.ego_goal,
+                spec.ego_goal_margin,
+                d_lane=spec.ego_spawn_d_lane,
             )
         except ValueError:
             logger.warning(

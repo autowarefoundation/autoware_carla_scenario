@@ -512,6 +512,10 @@ class RouteSearchSpec:
         segments: The pattern, in driving order.
         ego_spawn_s: Where the ego spawns, in metres along the route from its
             start.
+        ego_spawn_d_lane: How many same-direction lanes across from the route
+            the ego spawns (``+1`` left, ``-1`` right; ``0`` on the route), as
+            a ``lane`` route vertex's ``d_lane``: an ego that must change
+            lanes to follow the route to its goal.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
@@ -523,6 +527,7 @@ class RouteSearchSpec:
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
     ego_spawn_s: float = 0.0
+    ego_spawn_d_lane: int = 0
     ego_goal: bool = True
     ego_goal_margin: float = 0.0
     match_index: int = 0
@@ -538,6 +543,7 @@ class RouteSearchSpec:
 _SEARCH_KEYS = {
     "segments",
     "ego_spawn_s",
+    "ego_spawn_d_lane",
     "ego_goal",
     "ego_goal_margin",
     "match_index",
@@ -583,6 +589,8 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
+        ego_spawn_d_lane=_search_number("ego_spawn_d_lane", raw.get("ego_spawn_d_lane"))
+        or 0,
         # Strictly: "false" hands over no goal, "ture" is refused (#1756).
         ego_goal=True if goal is None else check_flag("ego_goal", goal),
         ego_goal_margin=margin,

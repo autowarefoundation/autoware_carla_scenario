@@ -158,6 +158,7 @@ assertions:
 |-----|------|---------|---------|
 | `segments` | list | -- (required, >= 1) | The pattern, in driving order. Each item is a lane or a junction segment, told apart by `kind`. |
 | `ego_spawn_s` | float >= 0 | `0.0` | The ego spawns this far along the route (route s). Must lie on the route. |
+| `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` left, `-1` right), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
 | `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
@@ -207,6 +208,35 @@ as when absent. Any value not in the table is refused, showing it -- `false`,
 match every segment (`segments[0].shape must be one of [...], got False`). A
 path's `approach` and `turn` and a segment's `kind` have no default: null is
 refused the same way.
+
+### An ego that changes lanes
+
+A match is a chain of lanelets with no lane change, and the ego's goal is on
+it. To ask for a drive in which the ego must change lanes -- into the right
+lane before a right turn, say -- spawn it beside the route:
+
+```yaml
+route:
+  segments:
+    - {kind: lane, length: {min: 60}, lanes_left: {min: 1}}   # a lane to the left
+    - {kind: junction, turn: right}
+    - {kind: lane, length: {max: 40}}
+  ego_spawn_s: 5.0
+  ego_spawn_d_lane: 1        # one lane to the left of the route
+```
+
+* The spawn is `ego_spawn_s` along the route, then `ego_spawn_d_lane` lanes
+  across, by the rule a `lane` route vertex's `d_lane` follows (routing-graph
+  neighbours or the lane found beside by position, at the point abreast).
+* The goal stays on the route, so the ego changes lanes to reach it. A match
+  on which the spawn has no such lane, or from which the routing graph has no
+  route to the goal (lane changes included -- a solid line refuses one), is a
+  match the ego cannot be placed on: an expansion skips it, an unexpanded run
+  fails naming it.
+* Route s, anchors and `route_progress` are measured on the route as ever:
+  the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
+* Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
+  search finds only roads that have it.
 
 ### Route vertices (`path_source: route`)
 

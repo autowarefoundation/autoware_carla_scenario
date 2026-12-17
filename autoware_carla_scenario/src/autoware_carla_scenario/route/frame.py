@@ -388,15 +388,24 @@ class RouteFrame:
 
 
 def ego_placement(
-    frame: RouteFrame, spawn_s: float, goal: bool, goal_margin: float
+    frame: RouteFrame,
+    spawn_s: float,
+    goal: bool,
+    goal_margin: float,
+    *,
+    d_lane: int = 0,
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
-    The spawn is *spawn_s* metres along the route, the goal *goal_margin*
-    before its end.
+    The spawn is *spawn_s* metres along the route, then *d_lane* same-direction
+    lanes across (``+1`` left, ``-1`` right), as a ``lane`` route vertex's
+    ``d_lane`` is; the goal *goal_margin* before the route's end. A spawn
+    across the lanes must still reach the goal: the routing graph must have a
+    route (lane changes included) from the one to the other.
 
     Raises:
-        ValueError: If the spawn is not on the route, or not before the goal.
+        ValueError: If the spawn is not on the route, not before the goal, has
+            no lane *d_lane* across, or cannot reach the goal from there.
     """
     # Every comparison with a NaN is false: without this, a NaN spawn_s
     # passes both checks below and locate() puts it on the last lanelet.
@@ -412,6 +421,11 @@ def ego_placement(
             f"({frame.length:.1f} m)"
         )
     spawn = frame.locate(spawn_s)
+    if d_lane:
+        # Imported here: positions imports this module.
+        from .positions import _shift  # noqa: PLC0415
+
+        spawn = _shift(frame, spawn[0], spawn[1], d_lane)
     if not goal:
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
@@ -422,4 +436,11 @@ def ego_placement(
             f"spawn ({spawn_s:g} m)"
         )
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
+    if d_lane and goal_at is not None:
+        layer = frame.map.laneletLayer
+        if frame.graph.getRoute(layer[spawn[0]], layer[goal_at[0]]) is None:
+            raise ValueError(
+                f"the ego's spawn {d_lane:+d} lane(s) across (lanelet {spawn[0]}) "
+                f"has no route to the goal (lanelet {goal_at[0]})"
+            )
     return spawn, goal_at

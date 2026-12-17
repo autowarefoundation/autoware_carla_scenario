@@ -581,7 +581,11 @@ class DeclarativeScenario(BaseScenario):
             self._case_count = len(matches)
             placed_on = RouteFrame(match, lanelet_map, routing_graph)
             (spawn_id, spawn_s), goal = ego_placement(
-                placed_on, spec.ego_spawn_s, spec.ego_goal, spec.ego_goal_margin
+                placed_on,
+                spec.ego_spawn_s,
+                spec.ego_goal,
+                spec.ego_goal_margin,
+                d_lane=spec.ego_spawn_d_lane,
             )
             placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned
