@@ -10,13 +10,11 @@ attribute; a run warns once per blueprint that has not
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
 import typesafe_carla.carla as carla
-from fastapi.testclient import TestClient
 
 from autoware_carla_scenario import EgoConfig, Lanelet2Pose
 from autoware_carla_scenario.authoring.models import (
@@ -24,10 +22,8 @@ from autoware_carla_scenario.authoring.models import (
     ScenarioDocument,
     color_attribute,
 )
-from autoware_carla_scenario.authoring.persistence import DraftStore
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.declarative import DeclarativeScenario
-from autoware_carla_scenario.editor.app import create_app
 from autoware_carla_scenario.entity import _spawn as spawn_module
 from autoware_carla_scenario.entity._spawn import (
     COLOR_ATTRIBUTE,
@@ -265,47 +261,3 @@ class TestTheRun:
 
 
 # -- the editor ---------------------------------------------------------------
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(draft_dir=tmp_path / "drafts", export_dir=tmp_path / "packages"),
-        base_url="http://127.0.0.1",
-    )
-
-
-@pytest.fixture
-def draft_id(client: TestClient) -> str:
-    response = client.post(
-        "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
-    )
-    return response.headers["location"].rsplit("/", 1)[-1]
-
-
-def _stored(tmp_path: Path, draft_id: str) -> ScenarioDocument:
-    draft = DraftStore(tmp_path / "drafts").get(draft_id)
-    assert draft is not None
-    return draft.document
-
-
-class TestTheEditor:
-    def test_the_entity_card_sets_and_clears_the_colour(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        body = client.get(f"/draft/{draft_id}/inspector/npc1").text
-        assert 'name="color"' in body
-        assert '<option value="dark_grey">' in body
-        client.post(f"/draft/{draft_id}/entity/npc1", data={"color": " dark_grey "})
-        assert _stored(tmp_path, draft_id).entity("npc1").color == "dark_grey"  # type: ignore[union-attr]
-        body = client.get(f"/draft/{draft_id}/inspector/npc1").text
-        assert 'value="dark_grey"' in body
-        client.post(f"/draft/{draft_id}/entity/npc1", data={"color": ""})
-        assert _stored(tmp_path, draft_id).entity("npc1").color is None  # type: ignore[union-attr]
-
-    def test_a_malformed_colour_is_stored_and_reported(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        client.post(f"/draft/{draft_id}/entity/npc1", data={"color": "mauve"})
-        report = validate_document(_stored(tmp_path, draft_id))
-        assert any(e.path == "entities[1].color" for e in report.errors)

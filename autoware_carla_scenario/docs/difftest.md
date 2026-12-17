@@ -57,8 +57,8 @@ given after the sides -- the same for both -- and `server.backend=mini_carla`
 `scenario=` (a glob runs as a batch) and whatever sweeps or fixes them
 (`'seed=range(0,8)'`, `++sweep....`, `map=...`). A side's runs are written to
 `{workdir}/{side}/runs`, its install and run logged to `{workdir}/{side}.log`;
-`--workdir` defaults to a new temporary directory, kept for a look at the runs
-([the viewer](usage.md#viewer-scenario-result-viewer) reads them). The runs
+`--workdir` defaults to a new temporary directory, kept for a look at the runs.
+The runs
 start in `--cwd` (the current directory by default), where relative paths in
 the configs resolve; a `--cwd` that is not a directory is refused, with exit
 2, before anything is installed. So is a side under `{workdir}/{side}` of a
@@ -71,8 +71,7 @@ difftest cannot either: a scenario that needs sensors runs in CARLA.
 
 ## Pairing the cases
 
-The cases of the two sides pair up by what they ran, as the
-[viewer's comparison](usage.md#comparing-runs) pairs them: the scenario and
+The cases of the two sides pair up by what they ran: the scenario and
 the case's own overrides -- a batch case's (its route match, its parameters),
 a multirun job's beyond those every job shares -- not by position: a route
 case's place among the matches (`scenario.route.index`) and their number

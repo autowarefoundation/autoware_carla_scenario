@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from ..platform_dependency import missing_dependency
 from ..utils.vehicles import WHEEL_UNIT_SCALES, wheel_unit_scale
 from .base import EgoObservation
 from .geometry import Pose, Trajectory
@@ -592,7 +593,12 @@ def encode_frame_jpeg(
     Returns:
         The encoded bytes, or ``None`` if the encoder failed.
     """
-    import cv2  # noqa: PLC0415
+    try:
+        import cv2  # noqa: PLC0415
+    except ImportError as exc:
+        raise missing_dependency(
+            "opencv-python-headless", "JPEG-encoding a driver camera image", "cv2"
+        ) from exc
 
     success, buffer = cv2.imencode(
         ".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)]

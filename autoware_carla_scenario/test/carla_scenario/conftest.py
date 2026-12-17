@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import os
 import socket
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, TypeVar
 
 import pytest
 
@@ -100,6 +103,51 @@ def umask_022() -> Iterator[None]:
         yield
     finally:
         os.umask(previous)
+
+
+_T = TypeVar("_T")
+
+
+def _release_fifos(root: Path) -> None:
+    """Open each FIFO under *root* for writing, without blocking, and close
+    it: a reader blocked opening one returns, and reads its end of file."""
+    for path in root.rglob("*"):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:  # Not a FIFO, or no reader is waiting on it.
+            continue
+        os.close(fd)
+
+
+@pytest.fixture
+def promptly(tmp_path: Path) -> Callable[..., Any]:
+    """Call ``function(*args)`` and return what it returns, failing the test
+    if it has not returned within 30 seconds rather than hanging it: a FIFO
+    under ``tmp_path`` blocks whoever opens it to read until a writer comes
+    (#3591).  A call still blocked is released (each FIFO under ``tmp_path``
+    opened for writing) before the test fails."""
+
+    def call(function: Callable[..., _T], *args: Any) -> _T:
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["value"] = function(*args)
+            except BaseException as exc:  # Re-raised in the test's thread.
+                box["error"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(30.0)
+        if thread.is_alive():
+            _release_fifos(tmp_path)
+            thread.join(5.0)
+            pytest.fail(f"{function.__name__} blocked (on a FIFO?)")
+        if "error" in box:
+            raise box["error"]
+        return box["value"]  # type: ignore[no-any-return]
+
+    return call
 
 
 @pytest.fixture

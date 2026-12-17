@@ -193,8 +193,8 @@ def stale_reason(layout: BatchLayout, case: int, record: CaseOutcome) -> str | N
 
 def _stale(layout: BatchLayout, index: int) -> str | None:
     """Why case *index*'s outcome is stale (:func:`stale_reason`), if it is,
-    for the viewer (``ui.cases``); ``None`` too when the batch's records
-    cannot be read, which must not break the page: a submission record whose
+    for ``run_results.cases``; ``None`` too when the batch's records
+    cannot be read, which must not break the reader: a submission record whose
     ``chunks`` hold a number or ``null`` raises a :class:`TypeError`
     (``SubmissionRecord.task_of``), which would break the session list of
     every session (#2285)."""

@@ -58,10 +58,9 @@ On the machine you run `scenario` on (a SLURM submit host):
    batch is refused until 600 s (`SBATCH_IN_FLIGHT_SECONDS`) after it was
    made, saying that its sbatch timed out and to check `squeue --me`; after
    that a `resubmit` is taken -- one that would run the cases a still-queued
-   job also runs, so check `squeue --me` first. `status` and the viewer show
+   job also runs, so check `squeue --me` first. `status` shows
    such a submission as `no job id: sbatch timed out at <time>; the job may
-   exist all the same: check squeue --me`, its cases `unknown` in the viewer
-   (not `missing`), and `wait` says it has no job id to follow and where to
+   exist all the same: check squeue --me`, and `wait` says it has no job id to follow and where to
    look for the job (and, within those 600 s, that a `resubmit` is refused);
    `collect` reports each of its cases as `task <n> of submission <i> never
    started` with the same note, never `job None`, and (within those 600 s)
@@ -174,9 +173,9 @@ Before the command, `--own-files` (`scenario-slurm --own-files collect
 outputs/...`) reads none of the batch's records -- its manifest, submission
 records, task statuses and case outcomes -- through a symbolic link, the
 record's own or a directory's between it and the batch directory
-(`slurm/results/`, say): one reached through a link is taken as missing. The
-results viewer runs `resubmit`, `collect` and `cancel` with it, as its SLURM
-panel shows no such record; without it, links are followed.
+(`slurm/results/`, say): one reached through a link is taken as missing:
+for a tool that runs `scenario-slurm` on batch directories other users can
+write. Without it, links are followed.
 
 A task that raised, every failed attempt of a case and a native crash in a
 task leave a [crash report](crash_reports.md) in the batch's `crash_reports/`,
@@ -213,8 +212,8 @@ always is readable; `rerun_recording` and `failure` may be missing. It did not
 pass, and `collect` reports it as `ERROR` naming its file; a `rerun_error` the
 task recorded for it is kept in `batch_results.json`, beside the
 `rerun_recording` the record names (one that names none has no recording to
-fail, and the error is left out). `status`, `wait` and the
-viewer count it as not passed: the results pages show it as an error.
+fail, and the error is left out). `status` and `wait`
+count it as not passed.
 An outcome is stale when the last submission that gave the case was to run
 it again and its task stopped (`failed` or `cancelled`) before it removed it,
 so the one there names an earlier submission: a task removes an earlier
@@ -223,8 +222,8 @@ runs the case, but one stopped before that -- or one of an earlier version,
 which removed it only before the case ran -- leaves it. Only an earlier
 submission's outcome is removed as the task starts: one naming the task's own
 submission or a later one (a `--force` resubmit running beside it) is kept.
-`collect` reports a stale outcome as `ERROR` saying so, `status` and the
-viewer count it as without a result (#2247), and `scenario-gate` counts it as
+`collect` reports a stale outcome as `ERROR` saying so, `status` counts it
+as without a result (#2247), and `scenario-gate` counts it as
 unrecorded whatever gate record is at its stem (#2418, [gate](gate.md)).
 `resubmit` submits again the cases with no outcome, no verdict or a stale
 one and those that raised on every attempt (`ERROR`); `--failed` adds the ones that ran and
@@ -245,8 +244,7 @@ the summary's verdict even when `batch_results.json` cannot be written, and
 writes `slurm/collected.json` after its hints, so the verdict is not lost
 (#1740).
 
-Two resubmits of one batch may run at once -- from two viewer tabs, or from
-the viewer and `scenario-slurm resubmit`. Each submission's record,
+Two resubmits of one batch may run at once -- from two shells, say. Each submission's record,
 `slurm/submissions/<k>.json`, is created exclusively before sbatch runs,
 which reserves its index `k`: a submitter that finds `k` taken takes the next
 one, so no record is written over and no job id lost. The record is
@@ -267,24 +265,17 @@ has returned; on one whose sbatch timed out, that the job may exist (check
 it says the record is stale. `status` asks `squeue` nothing about a
 submission with no job id either: it never reads as a job that ended, but as
 `no job id yet (sbatch in flight)`, as one whose sbatch timed out (above), or
-as a stale record; the viewer shows its cases pending, unknown or missing
-respectively.
+as a stale record.
 A record that cannot be read
 (empty, or not a JSON object) refuses a resubmit for as long after the file
 was last modified, then is ignored with a warning. The other readers skip
 such a record with a warning naming it: `status` lists it as unreadable,
 `cancel` says it skipped it (cancel its job with `scancel` if it had one),
-`collect` counts its cases as not submitted by it, and the viewer's batch page
-shows the batch with a note on that submission.
+and `collect` counts its cases as not submitted by it.
 `collect` can be run any number of times.
 
 `sacct` is not needed: the batch is followed through `squeue` and the files the
 tasks write.
-
-The result viewer does the same from its pages: its run panel submits a
-batch with `launcher=slurm`, and a SLURM batch's page shows its cases, jobs
-and tasks as they run and resubmits, collects or cancels it
-([Running through SLURM](usage.md#running-through-slurm)).
 
 ## Configuration
 
@@ -398,7 +389,7 @@ or `launcher.python`) and its environment:
    from another shell runs the cases as they were submitted;
 3. `launcher.setup` runs, in the directory the batch was submitted from
    (`launcher.remote_cwd` with it), whichever directory `sbatch` ran in -- a
-   resubmit from the batch's directory or the viewer included -- so a
+   resubmit from the batch's directory included -- so a
    relative `source .venv/bin/activate` finds the batch's venv; and with
    `set +u`, so a script that reads an unset variable
    (`source /opt/ros/humble/setup.bash`, colcon's, Lmod's) does not end the

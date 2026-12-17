@@ -47,7 +47,7 @@ autoware_carla_scenario/
 │   │   ├── sensor/                   # CameraSensorBase + CARLA RGB camera
 │   │   ├── sweeper/                  # Lanelet-constraint sweeper logic
 │   │   ├── tools/                    # detect-no-3d-model CLI
-│   │   ├── ui/                       # Result viewer (FastAPI + scanner + runner + sweep resolver)
+│   │   ├── run_results/              # How a session's run outputs are named and matched (difftest, sweeper)
 │   │   ├── utils/                    # Stop-line / traffic-light helpers
 │   │   ├── constants.py, entity_role.py
 │   │   ├── pytest_fixtures.py        # CarlaScenarioFixture

@@ -322,13 +322,12 @@ def test_a_retried_case_keeps_none_of_the_failed_attempts_outputs(
 
     The first attempt wrote its coverage file and trajectory log, then raised
     before its result; the retry failed.  The coverage merge, which reads
-    every coverage file, must read the retry's alone, as the viewer and the
-    sweeper's verdict do.
+    every coverage file, must read the retry's alone, as the sweeper's verdict
+    does.
     """
     from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
         _read_verdict,
     )
-    from autoware_carla_scenario.ui import results, scanner
 
     date, time = "2026-11-04", "10-00-00"
     session = tmp_path / "multirun" / date / time
@@ -365,16 +364,6 @@ def test_a_retried_case_keeps_none_of_the_failed_attempts_outputs(
     assert (session / "1" / "notes.txt").read_text() == "mine"
     assert len(list(session.glob("*/*_coverage.json"))) == 2  # one per case
 
-    # Job 0, whose directory held nothing before: the viewer reads the retry.
-    scanner.clear_cache()
-    try:
-        items = scanner.load_session(tmp_path, "multirun", date, time)
-        loaded = results.load_results(tmp_path, "multirun", date, time, metrics=False)
-    finally:
-        scanner.clear_cache()
-    assert (items[0].passed, items[0].message) == (False, "App"), items
-    assert (loaded[0].passed, loaded[0].message) == (False, "App"), loaded
-
 
 @pytest.mark.parametrize(
     ("content", "verdict"),
@@ -396,7 +385,7 @@ def test_read_verdict_takes_only_a_boolean_passed(
     """A result without a boolean ``passed`` is no verdict, so the case fails.
 
     ``"passed": "false"`` is truthy and a missing key used to read as a pass
-    (#1711); the viewer and the gate read both as not passed.
+    (#1711); the gate reads both as not passed.
     """
     from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
         _read_verdict,
@@ -1571,12 +1560,6 @@ def test_lanelet_sweeper_writes_its_plan_before_the_first_job(
     assert _markers(session) == {}
     assert unrecorded_cases(session) == []
     assert batch_read_errors(session) == []
-    # The viewer lists the sweep's jobs, not the plan beside them.
-    from autoware_carla_scenario.ui import scanner
-
-    summary = scanner._scan_multirun_session(session, "d", "t")
-    assert summary is not None
-    assert (summary.passed_count, summary.total_count) == (2, 2)
 
 
 def test_a_sweep_refused_before_it_runs_leaves_no_plan(tmp_path: Path) -> None:
@@ -1710,7 +1693,7 @@ def test_a_job_resumed_into_its_directory_replaces_the_earlier_runs_outputs(
     record, result and coverage file is resumed at that job into the same
     ``hydra.sweep.dir``.  The job replaces the earlier run: the gate judges
     one run a job (2 of 2, not 2 of 3), the coverage merge reads one file a
-    job, and the viewer and the sweeper's verdict read the same result."""
+    job, and the sweeper's verdict reads the same result."""
     import json
 
     from autoware_carla_scenario.gate.errored import write_case_unfinished
@@ -1721,7 +1704,7 @@ def test_a_job_resumed_into_its_directory_replaces_the_earlier_runs_outputs(
     from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
         _read_verdict,
     )
-    from autoware_carla_scenario.ui.case_paths import last_result_path, result_path
+    from autoware_carla_scenario.run_results.case_paths import last_result_path
 
     _gate_template(tmp_path)
     passing = read_gate_record(tmp_path / "gate_pass.json")
@@ -1771,7 +1754,7 @@ def test_a_job_resumed_into_its_directory_replaces_the_earlier_runs_outputs(
     out = capsys.readouterr().out
     assert "2 of 2 run(s) passed" in out, out
     assert len(list(session.glob("*/*_coverage.json"))) == 2  # one per job
-    assert result_path(job) == last_result_path(job) == job / "App_result.json"
+    assert last_result_path(job) == job / "App_result.json"
     assert _read_verdict(job) is True
 
 
@@ -1815,15 +1798,13 @@ def test_a_rerun_with_fewer_jobs_removes_the_earlier_sweeps_other_jobs(
     """#3427: an earlier sweep of 3 jobs, jobs 1 and 2 failing, is rerun
     into the same ``hydra.sweep.dir`` and now expands to one job, which
     passes.  The earlier sweep's jobs 1 and 2 are no jobs of the rerun: they
-    go, so that the gate judges 1 run, the coverage merge reads one file and
-    the viewer shows 1/1."""
+    go, so that the gate judges 1 run and the coverage merge reads one file."""
     import json
 
     from autoware_carla_scenario.gate.evaluate import main
     from autoware_carla_scenario.gate.record import read_gate_record
     from autoware_carla_scenario.gate.record import write_gate_record
     from autoware_carla_scenario.gate.sweep_plan import write_sweep_plan
-    from autoware_carla_scenario.ui import scanner
 
     _gate_template(tmp_path)
     record = read_gate_record(tmp_path / "gate_pass.json")
@@ -1869,9 +1850,6 @@ def test_a_rerun_with_fewer_jobs_removes_the_earlier_sweeps_other_jobs(
     out = capsys.readouterr().out
     assert "1 of 1 run(s) passed" in out, out
     assert len(list(session.glob("*/*_coverage.json"))) == 1
-    summary = scanner._scan_multirun_session(session, "d", "t")
-    assert summary is not None
-    assert (summary.passed_count, summary.total_count) == (1, 1)
 
 
 def test_an_unplanned_job_directory_keeps_files_that_are_no_run(

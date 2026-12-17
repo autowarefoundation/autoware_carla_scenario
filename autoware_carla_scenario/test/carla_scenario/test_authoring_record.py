@@ -7,8 +7,6 @@ and a run's ``param_overrides``.
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,8 +16,6 @@ from autoware_carla_scenario.authoring import validator
 from autoware_carla_scenario.authoring.compiler import coerce_params
 from autoware_carla_scenario.authoring.models import ActionNode
 from autoware_carla_scenario.authoring.registry import FieldSpec, field_holders
-from autoware_carla_scenario.editor.app import create_app
-from autoware_carla_scenario.editor.forms import field_present, parse_params
 
 POINT = FieldSpec(
     name="point",
@@ -71,49 +67,6 @@ def test_its_fields_are_walked_as_top_level_ones_are() -> None:
     held = list(field_holders((POINT,), {"point": {"x": 1.0, "y": 2.0}}))
     assert [spec.name for spec, _holder in held] == ["x", "y"]
     assert list(field_holders((POINT,), {"point": None})) == []
-
-
-def _render(point: Any, tmp_path: Path) -> dict[str, str]:
-    """The record's controls as the form posts them: every input."""
-    env = create_app(draft_dir=tmp_path).state.templates.env
-    html = env.from_string(
-        '{% import "partials/fields.html" as f %}{{ f.control(spec, point, none) }}'
-    ).render(spec=POINT, point=point)
-    form: dict[str, str] = {}
-    for tag in re.findall(r"<input[^>]*>", html):
-        name = re.search(r'name="([^"]+)"', tag)
-        value = re.search(r'value="([^"]*)"', tag)
-        if name:
-            form[name.group(1)] = value.group(1) if value else ""
-    return form
-
-
-def test_the_controls_post_what_they_show(tmp_path: Path) -> None:
-    form = _render({"x": 2.3, "y": -0.4}, tmp_path)
-    assert form == {"point.__record": "1", "point.x": "2.3", "point.y": "-0.4"}
-    assert field_present(POINT, form)
-    assert parse_params((POINT,), form) == {"point": {"x": 2.3, "y": -0.4}}
-
-
-def test_an_unset_record_posts_back_unset(tmp_path: Path) -> None:
-    """Its fields show blank, not their ``0.0`` defaults, which would post
-    the origin as a record and save a form posted unchanged."""
-    form = _render(None, tmp_path)
-    assert form == {"point.__record": "1", "point.x": "", "point.y": ""}
-    assert parse_params((POINT,), form) == {"point": None}
-
-
-def test_blank_controls_post_no_record() -> None:
-    form = {"point.__record": "1", "point.x": "", "point.y": " "}
-    assert parse_params((POINT,), form) == {"point": None}
-    # A form without the record keeps the default.
-    assert not field_present(POINT, {})
-    assert parse_params((POINT,), {}) == {"point": None}
-
-
-def test_a_control_that_does_not_parse_says_which() -> None:
-    with pytest.raises(ValueError, match="Point: Forward"):
-        parse_params((POINT,), {"point.__record": "1", "point.x": "front"})
 
 
 def test_an_override_reaches_one_field_of_the_record() -> None:

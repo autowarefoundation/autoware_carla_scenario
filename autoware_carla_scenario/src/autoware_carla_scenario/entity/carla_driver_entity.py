@@ -50,7 +50,6 @@ from ..driver.base import (
     EgoObservation,
 )
 from ..driver.control import ControlConfig, TrajectoryFollower
-from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
 from ..ego_route import EgoRoute
@@ -212,9 +211,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # That stack plans from a mission, and the mission needs a goal.
             self.requires_goal = True
         self._config = config or DriverClientConfig()
-        self._client = (
-            client if client is not None else EgoDriverGrpcClient(self._config)
-        )
+        if client is None:
+            # Imported here: the gRPC client needs grpcio, which a platform
+            # without it (Pyodide) lacks; it then fails naming what needed it.
+            from ..driver.egodriver_client import EgoDriverGrpcClient  # noqa: PLC0415
+
+            client = EgoDriverGrpcClient(self._config)
+        self._client = client
         self._follower = TrajectoryFollower(control_config)
         #: Autoware's lateral chain, when ``driver.lateral.controller`` is ``mpc``.
         self._lateral: Optional["AutowareLateralChain"] = None

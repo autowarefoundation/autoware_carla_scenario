@@ -39,7 +39,6 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from functools import partial
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, cast
 
@@ -477,7 +476,14 @@ class NpcCollisionMonitor:
                 present.discard(actor.id)
                 continue
             parent = actor.id
-            sensor.listen(partial(self._on_sensor_data, parent))
+            # typesafe_carla passes the measurement's own class (a
+            # CollisionEvent), but types a listener Callable[[SensorData],
+            # object] for every sensor.
+            sensor.listen(
+                lambda data, parent=parent: self._on_sensor_data(
+                    parent, cast("carla.CollisionEvent", data)
+                )
+            )
             self._sensed[parent] = _Sensed(sensor, name)
         for gone in [i for i in self._sensed if i not in present]:
             _release(self._sensed.pop(gone).sensor)

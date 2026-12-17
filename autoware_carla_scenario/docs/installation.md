@@ -137,35 +137,14 @@ check `server.host` and `server.port` when the message appears.
 
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
-dependency of the package (`typesafe-carla==0.15.1`, from PyPI, Linux
-x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. The
-static check writes ty stubs of its API ([Static Check](typecheck.md)). It
-pulls in `typesafe-carla-toolchain`, the Codon compiler typesafe_carla is
-built with. The official
-`carla` wheels are not used, and no extra has to be requested.
-
-The released wheel on PyPI carries its CPython package prebuilt
-(`typesafe_carla/carla/_prebuilt`), one build that serves every Python 3.10+,
-so `uv sync` (or `pip install`) is the whole installation: nothing is
-compiled, no C compiler is needed, and nothing is fetched beyond the install
-itself.
-
-Only where no matching prebuilt package exists -- typesafe_carla installed
-from a source checkout or an sdist, edited Codon sources, or a
-`typesafe-carla-toolchain` release other than the one the wheel was built
-with -- does the first `import typesafe_carla.carla` build it instead. That
-build takes 15 to 50 minutes and about 14 GB of RAM, needs a C compiler
-(`cc`), and lands in `~/.cache/typesafe_carla/pycarla`.
-
-```bash
-uv run typesafe-codon pycarla
-```
-
-runs it ahead of time, and reports that there is nothing to build when the
-prebuilt package applies. Set `TYPESAFE_CARLA_PYCARLA_DIR` to put the build
-elsewhere (a directory set this way is used in preference to the prebuilt
-package), and `TYPESAFE_CARLA_PYCARLA_BUILD=0` to make a missing build an
-`ImportError` instead of starting one.
+dependency of the package (`typesafe-carla==1.3.0`, from PyPI, Linux
+x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. It
+is a fully annotated Python package (`py.typed`) over a native library (a C
+ABI over LibCarla) that the wheel carries, one wheel for every Python 3.10+:
+`uv sync` (or `pip install`) is the whole installation, nothing is compiled
+and no C compiler is needed. The static check reads its annotations
+([Static Check](typecheck.md)). The official `carla` wheels are not used, and
+no extra has to be requested.
 
 ### Package Manager
 
@@ -205,15 +184,15 @@ converter separately when you need to generate a map.
     uv sync
     ```
 
-    The CARLA client arrives with its CPython package prebuilt; nothing more
-    to build (see [CARLA client](#carla-client)).
+    The CARLA client arrives with its native library; nothing more to
+    build (see [CARLA client](#carla-client)).
 
 !!! note
     The Lanelet2 binding comes from
     [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2)
     as a prebuilt wheel, so `uv sync` needs no apt packages and no C++
-    toolchain on any host, and the CARLA client's prebuilt CPython package
-    means no `cc` either.
+    toolchain on any host, and the CARLA client's wheel carries its native
+    library, so no `cc` either.
 
 ### From a Wheel
 
@@ -238,9 +217,7 @@ package, or by loading a `.env` file (the package depends on
 is loaded, wherever the package is installed, and an exported variable wins
 over the file. These commands load it: `scenario` (the runner) and
 `scenario-setup`, before they parse their options, so `--help` shows the
-defaults it sets; `viewer` takes only the file's `VIEWER_*` variables, so the
-scenario and SLURM runs it starts in its base path load that directory's own
-`.env` for the rest. Python code loads it when it imports
+defaults it sets. Python code loads it when it imports
 `autoware_carla_scenario.server`. In a
 checkout of this repository that is a `.env` at its root (copy
 `autoware_carla_scenario/.env.example` there), found from anywhere inside it.
@@ -255,7 +232,6 @@ trust. The most common variables:
 | `NISHISHINJUKU_MAP_PATH` | when overwriting the built-in `.xodr` | Path inside the CARLA install where the original `.xodr` lives. |
 | `NISHISHINJUKU_XODR_PATH` | outside a checkout | Override the default OpenDRIVE file resolved in `conf/map/nishishinjuku.yaml`. |
 | `NISHISHINJUKU_LANELET2_PATH` | outside a checkout | Override the default Lanelet2 `.osm` path (`data/nishishinjuku.osm`, relative to the current directory). |
-| `VIEWER_BASE_PATH`, `VIEWER_HOST`, `VIEWER_PORT`, `VIEWER_CACHE_DIR`, `VIEWER_RERUN_WEB_VIEWER`, `VIEWER_RERUN_MAP_DIR` | optional | `viewer` web-app overrides (`viewer --help` for the flags that win over them). |
 
 See the [Usage Guide](usage.md) and [Architecture](architecture.md) for
 the full list.
@@ -274,10 +250,10 @@ requires a CARLA server: a live one, or one to launch (`scenario-setup`, or
 
 The package's runtime dependencies (declared in `pyproject.toml`):
 
-- `typesafe-carla==0.15.1` (Linux x86_64 and aarch64) — the CARLA client and its Codon
-  library; pulls in `typesafe-carla-toolchain`. Pinned to one release, the
+- `typesafe-carla==1.3.0` (Linux x86_64 and aarch64) — the CARLA client, a
+  typed Python package over its native library. Pinned to one release, the
   version of `mini-carla`, below
-- `mini-carla==0.15.1` (Linux x86_64 and aarch64) — the rendering-free
+- `mini-carla==1.3.0` (Linux x86_64 and aarch64) — the rendering-free
   simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
   released with typesafe-carla under the same version. A dependency rather
   than an extra, so an installation that requests no extras (rosdep's
@@ -291,19 +267,18 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 - `pytest>=9.0.1`
 - `mypy>=1.19.0` — the static check's None check (`scenario-check`)
 - `python-dotenv>=1.2.2`
-- `simple-lanelet2>=1.2.3` — the Lanelet2 binding, plus the Autoware
+- `simple-lanelet2>=1.5` — the Lanelet2 binding, plus the Autoware
   regulatory-element extensions, as a single wheel
 - `tqdm>=4.67.1`
 - `hydra-core>=1.3.2`, `omegaconf>=2.3.0`
-- `fastapi>=0.115.0`, `starlette>=0.37.2`, `uvicorn[standard]>=0.34.0`,
-  `jinja2>=3.1.0` — result viewer and Scenario Editor
-- `python-multipart>=0.0.9` — reads the Scenario Editor's form posts
+- `jinja2>=3.1.0` — renders the scaffold's and an exported Scenario
+  Package's templates
 - `pyyaml>=6.0`, `pydantic>=2.0.0`
-- `openodd-py>=0.47.1` — ASAM OpenODD: the ODD model, the sampler and
+- `openodd-py>=0.49` — ASAM OpenODD: the ODD model, the sampler and
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
-- `carla-driver-interface>=2.7.0,<3`, `grpcio>=1.60`,
+- `carla-driver-interface>=2.9.0,<3`, `grpcio>=1.60`,
   `protobuf>=4.25.0,<8` — the gRPC contract to an external driver policy
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written

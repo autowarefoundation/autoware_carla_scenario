@@ -9,8 +9,7 @@ import pytest
 from carla_driver_interface.protocol import CarlaRendererData
 
 from stl_driver.config import STLDriverConfig
-from stl_driver.frenet import shift_route
-from stl_driver.perception import lateral_offset_m, velocity_limit_mps
+from stl_driver.policy import _velocity_limit_mps
 from tests.fake_world import FakeWorld
 from tests.test_closed_loop import shared_policy
 
@@ -48,23 +47,13 @@ def test_the_paced_progress_target_holds_the_speed_and_ramps_from_rest():
 
 
 def test_the_requests_are_read_by_presence():
+    """0 is a velocity limit (stand still); unset is none."""
     data = CarlaRendererData()
-    assert velocity_limit_mps(None) is None
-    assert velocity_limit_mps(data) is None
+    assert _velocity_limit_mps(data) is None
     data.velocity_limit_mps = 0.0
-    assert velocity_limit_mps(data) == 0.0
-    assert lateral_offset_m(data) == 0.0
-    data.lateral_offset_m = -1.5
-    assert lateral_offset_m(data) == pytest.approx(-1.5)
-
-
-def test_a_shifted_route_moves_to_the_left_of_travel():
-    route = np.array([[0.0, 0.0, 0.5], [10.0, 0.0, 0.5], [20.0, 0.0, 0.5]])
-    shifted = shift_route(route, 1.5)
-    assert np.allclose(shifted[:, 1], 1.5)
-    assert np.allclose(shifted[:, 0], route[:, 0])
-    assert np.allclose(shifted[:, 2], 0.5)
-    assert np.allclose(shift_route(route, 0.0), route)
+    assert _velocity_limit_mps(data) == 0.0
+    data.velocity_limit_mps = float("inf")
+    assert _velocity_limit_mps(data) is None
 
 
 class _Requesting(FakeWorld):

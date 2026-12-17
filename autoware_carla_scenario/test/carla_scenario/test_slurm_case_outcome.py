@@ -12,8 +12,8 @@ named twice.  Each is compared with what the readers of a batch made of the
 outcome when it was read as a ``dict`` (the oracles below): the verdict, the
 result ``collect`` reports (each of its properties, the error it raises),
 what ``collect`` prints and writes byte for byte, what ``status``, ``wait``
-(``submit.follow``), ``unfinished_cases``, the gate, the viewer's batch
-status and its cases read.
+(``submit.follow``), ``unfinished_cases``, the gate and the batch's cases
+(``run_results.cases``) read.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from autoware_carla_scenario.nesting import NestedTooDeep, loads_json
 from autoware_carla_scenario.batch_report import print_summary
 from autoware_carla_scenario.failure import Failure, FailureCategory
 from autoware_carla_scenario.json_finite import finite_json
@@ -773,43 +774,11 @@ def test_the_gate_s_unrecorded_cases(tmp_path: Path, name: str, content: bytes) 
 
 
 @pytest.mark.parametrize(("name", "content"), _CONTENTS, ids=_IDS)
-def test_the_viewer_s_batch_status(tmp_path: Path, name: str, content: bytes) -> None:
-    from autoware_carla_scenario.ui import slurm_launch
-
-    layout = _batch(tmp_path, content)
-    old = _old_record(content)
-    status = slurm_launch.batch_status(layout.batch_dir)
-    assert status is not None
-    case = status["cases"][1]
-    if old is None:
-        assert (case["state"], case["message"]) == ("missing", "never submitted")
-        return
-    recorded = old.get("result")
-    result = recorded if isinstance(recorded, dict) else {}
-    errored = bool(old.get("errored"))
-    passed = not errored and _old_verdict(old) is True
-    _same(
-        case,
-        {
-            "index": 1,
-            "label": "s#2",
-            "stem": "stem1",
-            "overrides": [],
-            "state": "errored" if errored else "passed" if passed else "failed",
-            "message": result.get("message", ""),
-            "elapsed_seconds": result.get("elapsed_seconds"),
-            "host": old.get("host"),
-            "job_id": old.get("job_id"),
-        },
-    )
-
-
-@pytest.mark.parametrize(("name", "content"), _CONTENTS, ids=_IDS)
-def test_the_viewer_s_cases(tmp_path: Path, name: str, content: bytes) -> None:
-    """ui.cases reads the outcome itself, and its verdict as a batch's
+def test_the_batch_s_cases(tmp_path: Path, name: str, content: bytes) -> None:
+    """run_results.cases reads the outcome itself, and its verdict as a batch's
     other readers do: one without a ``result`` object is no verdict, an
     error, not pending (#3428)."""
-    from autoware_carla_scenario.ui.cases import _slurm_entries
+    from autoware_carla_scenario.run_results.cases import _slurm_entries
 
     layout = _batch(tmp_path, content)
     old = _old_record(content)
@@ -886,16 +855,15 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     (some ten thousand levels on Python 3.12, a thousand on 3.10, which
     counts the calls on the stack with them), and is an outcome that cannot
     be read where it does not, as one that is not JSON is (#2963)."""
-    from autoware_carla_scenario.ui import slurm_launch
-    from autoware_carla_scenario.ui.cases import _slurm_entries
+    from autoware_carla_scenario.run_results.cases import _slurm_entries
 
     content = _deep_content(where, depth)
     layout = _batch(tmp_path, content)
     old: Any = None
     try:
-        old = json.loads(content.decode("utf-8"))
+        old = loads_json(content.decode("utf-8"))
         readable = True
-    except RecursionError:
+    except (RecursionError, NestedTooDeep):  # past the limit (#3570)
         readable = False
     if not readable:
         # Too deep for json.loads() to read: an outcome that cannot be
@@ -905,11 +873,9 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
         cli._status(layout)
         unfinished_cases(layout)
         assert not isinstance(slurm_unrecorded(layout.batch_dir), str)
-        slurm_launch.batch_status(layout.batch_dir)
         if old is None:
-            # The viewer's session reader skips a document too deep to
-            # read, as any unreadable one, rather than failing the page
-            # (#2543).
+            # The session reader skips a document too deep to read, as any
+            # unreadable one (#2543).
             entries = _slurm_entries(layout.batch_dir)
             assert entries is None or entries[1].get("passed") is not True
         else:
@@ -932,9 +898,6 @@ def test_an_outcome_nested_deep_is_read_as_json_loads_reads_it(
     )
     assert unfinished_cases(layout, failed=True) == []
     assert slurm_unrecorded(layout.batch_dir) == ([], 3)
-    status = slurm_launch.batch_status(layout.batch_dir)
-    assert status is not None
-    assert status["cases"][1]["state"] == "passed"
     entries = _slurm_entries(layout.batch_dir)
     assert entries is not None
     assert _compact(entries[1]) == _compact(

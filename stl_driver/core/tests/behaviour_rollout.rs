@@ -1,0 +1,792 @@
+//! `tests/test_rollout.py`, ported: the kinematics mean what they say, and
+//! the model is differentiable the way the optimizer needs (through
+//! `Dual<6>` here, where Python used autograd). What the port leaves out,
+//! and why, is listed in the crate's README.
+
+#![allow(clippy::needless_range_loop)]
+
+mod common;
+
+use common::scenario::{curved_route, straight_route, Scenario};
+use stl_driver_core::optimizer::accel_params;
+use stl_driver_core::real::Dual;
+use stl_driver_core::rollout::{
+    knot_step_limit, plan_xy, rollout, Params, RolloutInputs, N_PARAMS,
+};
+use stl_driver_core::rules::build_rules;
+use stl_driver_core::ruleset::RuleSet;
+use stl_driver_core::signals::{col, saturate, Signal, DRIVING_COLUMNS};
+use stl_driver_core::stl::{Eval, Formula};
+use stl_driver_core::StlDriverConfig;
+
+fn config() -> StlDriverConfig {
+    StlDriverConfig::default()
+}
+
+fn rules(config: &StlDriverConfig) -> RuleSet {
+    RuleSet::new(build_rules(config).unwrap(), &DRIVING_COLUMNS).unwrap()
+}
+
+const HOLD: Params = [0.0; N_PARAMS];
+
+fn constant_accel(accel: f64, accel0: f64) -> Params {
+    let config = config();
+    accel_params(accel, &config.limits, accel0, &config.horizon)
+}
+
+fn run(params: &Params, scenario: &Scenario) -> Signal<f64> {
+    rollout(params, &scenario.inputs(&config()), &config())
+}
+
+fn max_abs(v: &[f64]) -> f64 {
+    v.iter().map(|x| x.abs()).fold(0.0, f64::max)
+}
+
+fn min(v: &[f64]) -> f64 {
+    v.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+/// `d score / d params` at `params`.
+fn gradient(
+    params: &Params,
+    score: impl Fn(&Signal<Dual<N_PARAMS>>) -> Dual<N_PARAMS>,
+    inputs: &RolloutInputs,
+) -> [f64; N_PARAMS] {
+    let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(params[i], i));
+    score(&rollout(&dual, inputs, &config())).d
+}
+
+fn formula(rules: &RuleSet, name: &str) -> Formula {
+    rules
+        .rules()
+        .iter()
+        .find(|r| r.name == name)
+        .unwrap()
+        .formula
+        .clone()
+}
+
+// -- shape and kinematics -------------------------------------------------------
+
+#[test]
+fn the_signal_has_the_shape_the_rules_expect() {
+    let signal = run(&HOLD, &Scenario::default());
+    assert_eq!(signal.rows(), config().horizon.n_steps);
+    assert_eq!(signal.row(0).len(), DRIVING_COLUMNS.len());
+    assert!(signal.to_rows().iter().flatten().all(|v| v.is_finite()));
+}
+
+#[test]
+fn holding_speed_keeps_the_speed() {
+    let signal = run(&HOLD, &Scenario::at(7.0));
+    assert!(signal
+        .column(col::SPEED)
+        .iter()
+        .all(|s| (s - 7.0).abs() <= 1e-3));
+}
+
+#[test]
+fn acceleration_ramps_in_from_the_measured_value() {
+    let signal = run(&constant_accel(1.0, 0.0), &Scenario::at(2.0));
+    let expected = |t: f64| {
+        if t <= 1.0 {
+            2.0 + t * t / 2.0
+        } else {
+            2.0 + 0.5 + (t - 1.0)
+        }
+    };
+    let dt = config().horizon.step_s;
+    for index in [9, 19, 39] {
+        let t = (index + 1) as f64 * dt;
+        assert!(
+            (signal.get(index, col::SPEED) - expected(t)).abs() <= 0.06,
+            "at {t}"
+        );
+    }
+}
+
+#[test]
+fn the_opening_jerk_is_bounded() {
+    let config = config();
+    let signal = run(
+        &constant_accel(config.limits.max_accel_mps2 * 0.95, 0.0),
+        &Scenario::at(0.0),
+    );
+    assert!(max_abs(&signal.column(col::JERK)) < config.limits.max_jerk_mps3);
+}
+
+#[test]
+fn no_plan_can_force_a_jerk_violation_across_the_envelope() {
+    // The Python test sweeps the readings `_plausible_acceleration` passes
+    // on; the plan envelope is what that confines them to.
+    let config = config();
+    let limits = &config.limits;
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let hardest: Params = [3.0, 3.0, 3.0, 3.0, 0.0, 0.0];
+    for k in 0..17 {
+        let accel0 = lowest + (highest - lowest) * k as f64 / 16.0;
+        let scenario = Scenario {
+            accel0_mps2: accel0,
+            ..Scenario::at(4.0)
+        };
+        for params in [hardest, hardest.map(|p| -p)] {
+            let jerk = run(&params, &scenario).column(col::JERK);
+            assert!(max_abs(&jerk) <= limits.max_jerk_mps3, "accel0 {accel0}");
+        }
+    }
+    assert!(knot_step_limit(limits, &config.horizon) < limits.max_jerk_mps3);
+}
+
+#[test]
+fn a_standstill_is_reported_as_a_standstill() {
+    let signal = run(&constant_accel(0.0, 0.0), &Scenario::at(0.0));
+    assert!(max_abs(&signal.column(col::SPEED)) < 1e-5);
+    assert!(max_abs(&signal.column(col::ACCEL)) < 1e-4);
+    assert!(max_abs(&signal.column(col::JERK)) < 1e-3);
+}
+
+#[test]
+fn the_speed_floor_stops_the_vehicle_rather_than_reversing_it() {
+    let signal = run(&constant_accel(-4.0, 0.0), &Scenario::at(0.5));
+    let station = signal.column(col::PROGRESS_SLACK);
+    assert!(station.windows(2).all(|w| w[1] - w[0] >= -1e-4));
+    let n = station.len();
+    assert!((station[n - 1] - station[n - 10]).abs() < 0.05);
+}
+
+#[test]
+fn braking_to_a_stop_is_not_reported_as_reversing() {
+    let config = config();
+    let signal = run(&constant_accel(-4.0, 0.0), &Scenario::at(0.5));
+    assert!(min(&signal.column(col::SPEED)) >= 0.0);
+    let per_rule = rules(&config).per_rule(&signal, Eval::Exact);
+    assert!(per_rule.iter().find(|(n, _)| n == "no_reverse").unwrap().1 > 0.0);
+}
+
+#[test]
+fn no_lateral_input_stays_on_the_centreline_of_a_straight_route() {
+    let config = config();
+    let inputs = Scenario::default().inputs(&config);
+    let signal = rollout(&HOLD, &inputs, &config);
+    assert!(max_abs(&signal.column(col::LATERAL_OFFSET)) <= 1e-5);
+    let (positions, heading) = plan_xy(&HOLD, &inputs, &config);
+    assert!(positions.iter().all(|p| p[1].abs() <= 1e-4));
+    assert!(max_abs(&heading) <= 1e-4);
+}
+
+#[test]
+fn a_plan_that_stops_in_a_bend_keeps_the_path_heading() {
+    let config = config();
+    let radius = 15.0;
+    let inputs = Scenario {
+        route: curved_route(radius, std::f64::consts::FRAC_PI_2),
+        accel0_mps2: -3.0,
+        ..Scenario::at(4.0)
+    }
+    .inputs(&config);
+    let params = constant_accel(-3.9, -3.0);
+    let (positions, heading) = plan_xy(&params, &inputs, &config);
+    let speed = rollout(&params, &inputs, &config).column(col::SPEED);
+    let at_rest: Vec<usize> = (0..speed.len()).filter(|i| speed[*i] == 0.0).collect();
+    assert!(
+        at_rest.len() > config.horizon.n_steps / 2,
+        "the plan should stop early"
+    );
+    let first = at_rest[0];
+    let road = positions[first][0].atan2(radius - positions[first][1]);
+    assert!(
+        road > 5f64.to_radians(),
+        "the stop should be well into the bend"
+    );
+    let tolerance = 2.5f64.to_radians();
+    for i in &at_rest {
+        assert!((heading[*i] - road).abs() < tolerance);
+        assert_eq!(heading[*i], heading[first]);
+    }
+    assert!((heading[first] - heading[first - 1]).abs() < tolerance);
+}
+
+#[test]
+fn a_plan_entirely_at_rest_points_along_the_route() {
+    let config = config();
+    let yaw = 30f64.to_radians();
+    let route: Vec<[f64; 2]> = (0..151)
+        .map(|i| [2.0 * i as f64 * yaw.cos(), 2.0 * i as f64 * yaw.sin()])
+        .collect();
+    let inputs = Scenario {
+        route,
+        ..Scenario::at(0.0)
+    }
+    .inputs(&config);
+    let (positions, heading) = plan_xy(&constant_accel(-2.0, 0.0), &inputs, &config);
+    assert!(positions
+        .iter()
+        .all(|p| (p[0] - positions[0][0]).abs() < 1e-8 && (p[1] - positions[0][1]).abs() < 1e-8));
+    assert!(heading.iter().all(|h| (h - yaw).abs() <= 1e-4));
+}
+
+#[test]
+fn the_signal_has_no_nan_gradient_at_rest() {
+    // Python checks the heading of `plan_xy`, which autograd differentiates;
+    // here `plan_xy` is a float-only output, so the gradient checked is the
+    // signal's, which runs through the same at-rest branches.
+    let config = config();
+    for (speed0, accel) in [(0.0, -2.0), (4.0, -3.9)] {
+        let inputs = Scenario {
+            route: curved_route(15.0, std::f64::consts::FRAC_PI_2),
+            ..Scenario::at(speed0)
+        }
+        .inputs(&config);
+        let params = constant_accel(accel, 0.0);
+        let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(params[i], i));
+        let signal = rollout(&dual, &inputs, &config);
+        for t in 0..signal.rows() {
+            for c in 0..DRIVING_COLUMNS.len() {
+                let x = signal.get(t, c);
+                assert!(
+                    x.v.is_finite() && x.d.iter().all(|d| d.is_finite()),
+                    "row {t} column {c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_plan_starts_from_the_measured_lateral_offset() {
+    let signal = run(
+        &HOLD,
+        &Scenario {
+            offset0_m: Some(0.6),
+            ..Scenario::default()
+        },
+    );
+    assert!((signal.get(0, col::LATERAL_OFFSET) - 0.6).abs() <= 0.05);
+}
+
+#[test]
+fn a_curve_produces_lateral_acceleration() {
+    let straight = run(&HOLD, &Scenario::default());
+    assert!(max_abs(&straight.column(col::LATERAL_ACCEL)) < 0.05);
+    let curved = run(
+        &HOLD,
+        &Scenario {
+            route: curved_route(40.0, 1.2),
+            ..Scenario::at(8.0)
+        },
+    );
+    let peak = max_abs(&curved.column(col::LATERAL_ACCEL));
+    assert!((peak - 1.6).abs() <= 0.25 * 1.6, "{peak}");
+}
+
+#[test]
+fn lateral_acceleration_stays_finite_at_a_standstill() {
+    let signal = run(
+        &constant_accel(0.0, 0.0),
+        &Scenario {
+            route: curved_route(20.0, 1.2),
+            ..Scenario::at(0.0)
+        },
+    );
+    let lateral = signal.column(col::LATERAL_ACCEL);
+    assert!(lateral.iter().all(|a| a.is_finite()));
+    assert!(max_abs(&lateral) < 1.0);
+}
+
+// -- environment columns ----------------------------------------------------------
+
+#[test]
+fn clearance_saturates_when_the_road_is_empty() {
+    let signal = run(&HOLD, &Scenario::default());
+    let cap = config().limits.saturation_m;
+    assert!(signal
+        .column(col::CLEARANCE)
+        .iter()
+        .all(|c| (c - cap).abs() <= 1e-6));
+}
+
+#[test]
+fn clearance_falls_as_the_plan_approaches_an_obstacle() {
+    let clearance = run(&HOLD, &Scenario::at(6.0).obstacle(25.0)).column(col::CLEARANCE);
+    assert!(clearance[0] > *clearance.last().unwrap());
+    assert!(min(&clearance) < 5.0);
+}
+
+#[test]
+fn clearance_accounts_for_the_rear_axle_origin() {
+    let config = config();
+    let scenario = Scenario {
+        actors: vec![(10.0, 0.0, 1.0)],
+        ..Scenario::at(0.0)
+    };
+    let signal = run(&constant_accel(0.0, 0.0), &scenario);
+    let (offsets, radius) = config.ego_footprint();
+    let front = offsets.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let expected = 10.0 - front - radius - 1.0 - config.limits.collision_margin_m;
+    let got = signal.get(0, col::CLEARANCE);
+    assert!(
+        (got - expected).abs() <= 1e-3 * expected.abs(),
+        "{got} vs {expected}"
+    );
+}
+
+#[test]
+fn clearance_is_exact_in_dense_traffic() {
+    let config = config();
+    // Twenty discs spread over 60 m x 12 m (a fixed LCG; Python used torch's
+    // generator).
+    let mut state = 3u64;
+    let mut uniform = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let actors: Vec<(f64, f64, f64)> = (0..20)
+        .map(|_| (uniform() * 60.0, uniform() * 12.0 - 6.0, 1.4))
+        .collect();
+    let inputs = Scenario {
+        actors: actors.clone(),
+        ..Scenario::at(5.0)
+    }
+    .inputs(&config);
+    let signal = rollout(&HOLD, &inputs, &config);
+    let (positions, heading) = plan_xy(&HOLD, &inputs, &config);
+    let (offsets, radius) = config.ego_footprint();
+    for (t, p) in positions.iter().enumerate() {
+        let mut exact = f64::INFINITY;
+        for o in &offsets {
+            let e = [p[0] + o * heading[t].cos(), p[1] + o * heading[t].sin()];
+            for (x, y, r) in &actors {
+                exact = exact.min(
+                    ((e[0] - x).powi(2) + (e[1] - y).powi(2)).sqrt()
+                        - radius
+                        - r
+                        - config.limits.collision_margin_m,
+                );
+            }
+        }
+        let got = signal.get(t, col::CLEARANCE);
+        assert!(
+            (got - exact).abs() <= 1e-3 + 2e-3 * exact.abs(),
+            "row {t}: {got} vs {exact}"
+        );
+    }
+}
+
+#[test]
+fn headway_saturates_with_no_lead_vehicle() {
+    let signal = run(&HOLD, &Scenario::default());
+    let cap = config().limits.saturation_m;
+    assert!(signal
+        .column(col::HEADWAY_SLACK)
+        .iter()
+        .all(|c| (c - cap).abs() <= 1e-6));
+}
+
+fn rss_distance(speed: f64, lead_speed: f64, config: &StlDriverConfig) -> f64 {
+    let l = &config.limits;
+    let rho = l.rss_response_s;
+    let required = speed * rho
+        + 0.5 * l.rss_response_accel_mps2 * rho * rho
+        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.rss_brake_mps2)
+        - lead_speed.powi(2) / (2.0 * l.rss_lead_brake_mps2);
+    required.max(l.standstill_gap_m)
+}
+
+fn ego_front_m(config: &StlDriverConfig) -> f64 {
+    config.limits.ego_rear_axle_to_centre_m + config.limits.ego_length_m / 2.0
+}
+
+#[test]
+fn headway_tightens_as_we_close_on_a_lead() {
+    let config = config();
+    let slack = run(
+        &HOLD,
+        &Scenario {
+            lead_station_m: 30.0,
+            ..Scenario::at(8.0)
+        },
+    )
+    .column(col::HEADWAY_SLACK);
+    assert!(slack[0] > *slack.last().unwrap());
+    let expected = 30.0 - ego_front_m(&config) - rss_distance(8.0, 0.0, &config);
+    assert!((slack[0] - expected).abs() <= 1.0);
+}
+
+#[test]
+fn the_config_reports_the_front_bumper() {
+    let config = config();
+    assert!((config.limits.ego_front_m() - ego_front_m(&config)).abs() < 1e-12);
+    assert!((ego_front_m(&config) - 3.75).abs() < 1e-12);
+}
+
+#[test]
+fn headway_is_measured_from_the_front_bumper() {
+    let config = config();
+    let limits = &config.limits;
+    let front = ego_front_m(&config);
+    let slack = run(
+        &constant_accel(0.0, 0.0),
+        &Scenario {
+            lead_station_m: front + 0.5,
+            ..Scenario::at(0.0)
+        },
+    )
+    .column(col::HEADWAY_SLACK);
+    assert!((slack[0] - (0.5 - limits.standstill_gap_m)).abs() <= 1e-3);
+    assert!(slack.iter().all(|s| *s < 0.0));
+    let speed = 8.0;
+    let required = rss_distance(speed, speed, &config);
+    let slack0 = run(
+        &HOLD,
+        &Scenario {
+            lead_station_m: front + required,
+            lead_speed_mps: speed,
+            ..Scenario::at(speed)
+        },
+    )
+    .get(0, col::HEADWAY_SLACK);
+    assert!((slack0 + speed * config.horizon.step_s).abs() <= 0.05);
+}
+
+#[test]
+fn a_lead_at_our_own_speed_needs_far_less_room_than_a_stopped_one() {
+    let config = config();
+    assert!(rss_distance(8.0, 8.0, &config) < rss_distance(8.0, 0.0, &config) - 3.0);
+    let moving = run(
+        &HOLD,
+        &Scenario {
+            lead_station_m: 20.0,
+            lead_speed_mps: 8.0,
+            ..Scenario::at(8.0)
+        },
+    );
+    let halted = run(
+        &HOLD,
+        &Scenario {
+            lead_station_m: 20.0,
+            lead_speed_mps: 0.0,
+            ..Scenario::at(8.0)
+        },
+    );
+    assert!(moving.get(0, col::HEADWAY_SLACK) > halted.get(0, col::HEADWAY_SLACK));
+}
+
+#[test]
+fn a_stopped_lead_still_demands_the_full_stopping_distance() {
+    let config = config();
+    assert!((rss_distance(2.0, 12.0, &config) - config.limits.standstill_gap_m).abs() < 1e-12);
+    assert!(rss_distance(10.0, 0.0, &config) > 100.0 / (2.0 * config.limits.rss_brake_mps2));
+}
+
+#[test]
+fn the_light_gate_carries_the_configured_magnitude() {
+    let gate = config().limits.gate_magnitude_m;
+    let off = run(
+        &HOLD,
+        &Scenario {
+            light_active: false,
+            ..Scenario::default()
+        },
+    );
+    let on = run(
+        &HOLD,
+        &Scenario {
+            light_active: true,
+            ..Scenario::default()
+        },
+    );
+    assert!(off.column(col::LIGHT_GATE).iter().all(|g| *g == -gate));
+    assert!(on.column(col::LIGHT_GATE).iter().all(|g| *g == gate));
+}
+
+#[test]
+fn route_slack_measures_distance_to_the_published_end() {
+    let signal = run(
+        &HOLD,
+        &Scenario {
+            route: straight_route(24.0, 2.0),
+            ..Scenario::at(6.0)
+        },
+    );
+    assert!(signal.get(signal.rows() - 1, col::ROUTE_SLACK).abs() <= 0.3);
+}
+
+#[test]
+fn saturation_is_near_transparent_at_the_scales_the_rules_use() {
+    let cap = config().limits.saturation_m;
+    for value in [0.1, 0.5, 1.0, 3.0, 5.0] {
+        for sign in [1.0, -1.0] {
+            let s: f64 = saturate(sign * value, cap);
+            assert!((s - sign * value).abs() <= 0.003 * value);
+        }
+    }
+    assert!(saturate(1e6, cap) <= cap);
+    assert!(saturate(-1e6, cap) >= -cap);
+}
+
+#[test]
+fn speed_headroom_tracks_the_posted_limit() {
+    let scale = config().limits.speed_headroom_scale_mps;
+    let headroom = |speed: f64, limit: f64| {
+        run(
+            &HOLD,
+            &Scenario {
+                speed_limit_mps: Some(limit),
+                ..Scenario::at(speed)
+            },
+        )
+        .get(0, col::SPEED_HEADROOM)
+    };
+    assert!((headroom(11.5, 10.0) + 1.5).abs() <= 0.05);
+    assert!((headroom(9.8, 10.0) - 0.2).abs() <= 0.05);
+    assert!(headroom(4.0, 10.0) <= scale + 1e-6);
+    assert!((headroom(4.0, 10.0) - scale).abs() <= 0.02);
+    assert!(headroom(9.0, 10.0) < headroom(8.0, 10.0));
+}
+
+// -- differentiability ------------------------------------------------------------
+
+#[test]
+fn the_rollout_gradient_matches_finite_differences() {
+    // `gradcheck` on a short horizon, in double precision: every column.
+    let mut config = config();
+    config.horizon.n_steps = 8;
+    let inputs = Scenario::at(5.0).inputs(&config);
+    let params: Params = [0.0; N_PARAMS];
+    let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(params[i], i));
+    let analytic = rollout(&dual, &inputs, &config);
+    let eps = 1e-6;
+    for i in 0..N_PARAMS {
+        let mut up = params;
+        up[i] += eps;
+        let mut down = params;
+        down[i] -= eps;
+        let (hi, lo) = (
+            rollout(&up, &inputs, &config),
+            rollout(&down, &inputs, &config),
+        );
+        for t in 0..analytic.rows() {
+            for c in 0..DRIVING_COLUMNS.len() {
+                let numeric = (hi.get(t, c) - lo.get(t, c)) / (2.0 * eps);
+                let got = analytic.get(t, c).d[i];
+                assert!(
+                    (got - numeric).abs() <= 1e-4 + 1e-3 * numeric.abs(),
+                    "d{}/dp{i} at {t}: {got} vs {numeric}",
+                    DRIVING_COLUMNS[c]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_lateral_gradient_survives_the_station_lookup() {
+    let config = config();
+    let inputs = Scenario {
+        route: curved_route(50.0, 1.2),
+        ..Scenario::at(7.0)
+    }
+    .inputs(&config);
+    let rules = rules(&config);
+    let params: Params = [0.1, -0.2, 0.05, 0.0, 0.3, -0.4];
+    let analytic = gradient(&params, |s| rules.objective(s, Eval::Softmax(4.0)), &inputs);
+    let score = |p: &Params| rules.objective(&rollout(p, &inputs, &config), Eval::Softmax(4.0));
+    let step = 1e-3;
+    for i in 0..N_PARAMS {
+        let mut up = params;
+        up[i] += step;
+        let mut down = params;
+        down[i] -= step;
+        let numeric = (score(&up) - score(&down)) / (2.0 * step);
+        assert!(
+            (analytic[i] - numeric).abs() <= 2e-2 + 5e-2 * numeric.abs(),
+            "p{i}: {} vs {numeric}",
+            analytic[i]
+        );
+    }
+    assert!(max_abs(&analytic[4..]) > 1e-3);
+}
+
+#[test]
+fn the_longitudinal_gradient_points_the_right_way() {
+    let config = config();
+    let inputs = Scenario::at(9.0).obstacle(43.0).inputs(&config);
+    let rules = rules(&config);
+    let clearance = rollout(&HOLD, &inputs, &config).column(col::CLEARANCE);
+    assert!(0.0 < min(&clearance) && min(&clearance) < 2.0);
+    let g = gradient(&HOLD, |s| rules.objective(s, Eval::Softmax(4.0)), &inputs);
+    assert!(g[..4].iter().sum::<f64>() < 0.0);
+}
+
+#[test]
+fn gradients_cannot_escape_an_already_colliding_plan() {
+    let config = config();
+    let rules = rules(&config);
+    let collision_free = formula(&rules, "collision_free");
+    let pull = |inputs: &RolloutInputs| -> f64 {
+        gradient(
+            &HOLD,
+            |s| collision_free.robustness(s, Eval::Softmax(4.0)),
+            inputs,
+        )[..4]
+            .iter()
+            .map(|g| g.abs())
+            .sum()
+    };
+    let colliding = Scenario::at(9.0).obstacle(18.0).inputs(&config);
+    assert!(min(&rollout(&HOLD, &colliding, &config).column(col::CLEARANCE)) < 0.0);
+    let near_miss = Scenario::at(9.0).obstacle(43.0).inputs(&config);
+    assert!(pull(&near_miss) > 10.0 * pull(&colliding));
+}
+
+#[test]
+fn gradients_flow_from_every_rule_to_the_parameters() {
+    let config = config();
+    let rules = rules(&config);
+    let common = Scenario {
+        route: curved_route(60.0, 1.2),
+        actors: vec![(30.0, 1.0, 1.4)],
+        lead_station_m: 45.0,
+        published_length_m: Some(70.0),
+        ..Scenario::at(7.0)
+    };
+    let scenarios = [
+        Scenario {
+            stop_station_m: 50.0,
+            light_active: true,
+            ..common.clone()
+        },
+        Scenario {
+            light_active: false,
+            ..common.clone()
+        },
+        Scenario {
+            speed0_mps: config.limits.default_speed_limit_mps - 0.2,
+            ..common.clone()
+        },
+        Scenario {
+            route_end_station_m: Some(30.0),
+            ..common.clone()
+        },
+    ];
+    let params: Params = [0.2, -0.1, 0.1, 0.0, 0.2, -0.1];
+    let mut dead: Vec<&str> = rules.names();
+    for scenario in &scenarios {
+        let inputs = scenario.inputs(&config);
+        for rule in rules.rules() {
+            let g = gradient(
+                &params,
+                |s| rule.formula.robustness(s, Eval::Softmax(4.0)),
+                &inputs,
+            );
+            if max_abs(&g) > 1e-9 {
+                dead.retain(|n| *n != rule.name);
+            }
+        }
+    }
+    assert!(
+        dead.is_empty(),
+        "rules with no gradient to the plan in any scenario: {dead:?}"
+    );
+}
+
+#[test]
+fn a_vacuous_rule_contributes_no_gradient() {
+    let config = config();
+    let rules = rules(&config);
+    let stop_on_red = formula(&rules, "stop_on_red");
+    let inputs = Scenario {
+        light_active: false,
+        ..Scenario::at(7.0)
+    }
+    .inputs(&config);
+    let g = gradient(
+        &HOLD,
+        |s| stop_on_red.robustness(s, Eval::Softmax(4.0)),
+        &inputs,
+    );
+    assert!(max_abs(&g) < 1e-9);
+}
+
+#[test]
+fn rollout_is_deterministic() {
+    let params: Params = [0.3, -0.2, 0.1, 0.4, 0.2, -0.3];
+    assert_eq!(
+        run(&params, &Scenario::default()),
+        run(&params, &Scenario::default())
+    );
+}
+
+#[test]
+fn the_dual_rollout_agrees_with_the_float_one() {
+    // The Rust counterpart of `test_vmap_matches_a_python_loop`: the search
+    // scores with `f64` and refines with `Dual`, which must be one model.
+    let config = config();
+    let inputs = Scenario::at(6.0).obstacle(30.0).inputs(&config);
+    let params: Params = [0.3, -0.2, 0.1, 0.4, 0.2, -0.3];
+    let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(params[i], i));
+    assert_eq!(
+        rollout(&dual, &inputs, &config).values(),
+        rollout(&params, &inputs, &config)
+    );
+}
+
+#[test]
+fn the_route_table_covers_any_plan_the_optimizer_can_produce() {
+    let config = config();
+    let inputs = Scenario::at(config.limits.default_speed_limit_mps).inputs(&config);
+    let signal = rollout(
+        &constant_accel(config.limits.max_accel_mps2 * 0.999, 0.0),
+        &inputs,
+        &config,
+    );
+    let travelled = signal
+        .column(col::PROGRESS_SLACK)
+        .iter()
+        .map(|s| s + inputs.progress_target_m)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let table_length = (inputs.route_xy.len() - 1) as f64 * inputs.route_ds;
+    assert!(inputs.station0_m + travelled < table_length);
+}
+
+#[test]
+fn a_batch_of_random_parameters_never_produces_nans() {
+    let config = config();
+    let rules = rules(&config);
+    let inputs = Scenario {
+        lead_station_m: 25.0,
+        stop_station_m: 30.0,
+        light_active: true,
+        ..Scenario::at(6.0).obstacle(20.0)
+    }
+    .inputs(&config);
+    let mut state = 0u64;
+    for _ in 0..64 {
+        let params: Params = std::array::from_fn(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 / (1u64 << 53) as f64) * 6.0 - 3.0
+        });
+        let g = gradient(&params, |s| rules.objective(s, Eval::Softmax(2.0)), &inputs);
+        assert!(g.iter().all(|x| x.is_finite()));
+        assert!(rules
+            .objective(&rollout(&params, &inputs, &config), Eval::Exact)
+            .is_finite());
+    }
+}
+
+#[test]
+fn the_stopping_distance_is_one_formula_for_floats_and_duals() {
+    let config = config();
+    for speed in [0.0, 3.0, 8.0, 15.0] {
+        let d: Dual<1> = config.limits.stopping_distance(Dual::var(speed, 0));
+        assert_eq!(d.v, config.limits.stopping_distance(speed));
+        assert_eq!(
+            config.limits.stopping_distance(speed),
+            config.limits.stopping_distance_m(speed)
+        );
+    }
+}

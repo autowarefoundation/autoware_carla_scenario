@@ -143,8 +143,8 @@ def _old_follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int
         elif sbatch_in_flight(submission):
             print(  # noqa: T201
                 f"Error: submission {index} of this batch is being submitted "
-                "(sbatch has not returned yet), by another resubmit or the "
-                "viewer; try again once it has: "
+                "(sbatch has not returned yet), by another resubmit; try "
+                "again once it has: "
                 f"scenario-slurm wait {layout.batch_dir}",
                 file=sys.stderr,
             )

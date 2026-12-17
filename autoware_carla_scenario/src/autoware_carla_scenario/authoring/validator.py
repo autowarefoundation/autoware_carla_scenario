@@ -4464,8 +4464,6 @@ def signal_controller_nodes(
 
     Conditions are reached wherever they are written -- a trigger, a nested
     composition, an assertion -- because a phase name is just as wrong in each.
-    The editor renames a controller or a phase through the same walk
-    (editor.service), so a rename reaches every card this check reads.
     """
     found: "list[tuple[str, Any]]" = []
 

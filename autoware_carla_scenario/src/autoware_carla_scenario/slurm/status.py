@@ -122,7 +122,7 @@ def busy_reason(layout: BatchLayout, below: int | None = None) -> str | None:
         return (
             f"submission(s) {', '.join([str(i) for i in in_flight])} of this batch "
             "are being submitted (sbatch has not returned yet), by another "
-            "resubmit or the viewer; try again once it has, or pass --force. "
+            "resubmit; try again once it has, or pass --force. "
             "A record left by a submitter that died is ignored "
             f"{SBATCH_IN_FLIGHT_SECONDS:.0f} s after it was made"
         )

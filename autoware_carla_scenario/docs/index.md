@@ -21,8 +21,9 @@ This package provides a framework for creating and running automated scenario te
   retry and ground projection
 - Coordinate transforms between Lanelet2, OpenDRIVE, and CARLA world
 - Lanelet-based constraint sweeping via a Hydra `lanelet_constraint`
-  sweeper plugin (also resolvable without CARLA from the viewer)
-- Web UI (FastAPI + Uvicorn) for browsing results and triggering runs
+  sweeper plugin (also resolvable without CARLA with `scenario-expand`)
+- A static web [Scenario Editor](scenario_editor.md) for authoring scenarios,
+  with `scenario-document` to validate and export them as packages
 - A trajectory log of every run (actors, lights, map, plan, conditions,
   verdict; JSON Schema published), which a Rerun recording is made from to
   see the run ([Seeing a run](usage.md#seeing-a-run)), beside CARLA's native

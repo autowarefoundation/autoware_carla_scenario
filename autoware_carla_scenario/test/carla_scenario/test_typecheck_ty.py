@@ -32,7 +32,6 @@ from autoware_carla_scenario.typecheck import (
     typecheck_scenario,
 )
 from autoware_carla_scenario.typecheck import check, mypy_pass
-from autoware_carla_scenario.typecheck.carla_stubs import carla_stub_root
 from autoware_carla_scenario.typecheck.driver import Driver
 from autoware_carla_scenario.typecheck.mypy_pass import (
     COPY_DIR,
@@ -94,6 +93,10 @@ _MUTANTS = {
     "carla_optional_unguarded": _helper(
         "    def _probe(self, world: carla.World, at: carla.Location) -> carla.Transform:\n"
         "        return world.get_map().get_waypoint(at, project_to_road=False).transform\n"
+    ),
+    "carla_compat_shortcut": _helper(
+        "    def _probe(self, actor: carla.Actor) -> None:\n"
+        "        actor.apply_control(carla.VehicleControl())\n"
     ),
     "always_false_comparison": _helper(
         "    def _probe(self, speed: float) -> bool:\n" '        return speed == "3"\n'
@@ -358,7 +361,7 @@ def test_a_replayed_driver_finding_names_this_checks_driver(
         driver.write_text('x: int = 1\nok = x == "s"\n')
         return [
             (f.code, f.path, f.line)
-            for f in mypy_findings([driver], stub_root=None, cwd=scratch, timeout=300)
+            for f in mypy_findings([driver], cwd=scratch, timeout=300)
         ]
 
     expected = [("comparison-overlap", check.DRIVER_MODULE, 2)]
@@ -454,7 +457,7 @@ def test_mypy_findings_raises_when_mypy_did_not_check(
 ) -> None:
     _fake_mypy(monkeypatch, returncode, stdout, stderr)
     with pytest.raises(MypyFailed, match=rf"exit status {returncode}\b"):
-        mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+        mypy_findings([tmp_path / "x.py"], cwd=tmp_path, timeout=5)
 
 
 def test_mypy_findings_trims_mypy_output(
@@ -462,25 +465,10 @@ def test_mypy_findings_trims_mypy_output(
 ) -> None:
     _fake_mypy(monkeypatch, 2, "".join(f"x.py: error: line {i}\n" for i in range(50)))
     with pytest.raises(MypyFailed) as info:
-        mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+        mypy_findings([tmp_path / "x.py"], cwd=tmp_path, timeout=5)
     assert "line 0" in str(info.value)
     assert "line 49" not in str(info.value)
     assert "more lines" in str(info.value)
-
-
-def test_mypy_failed_shows_the_cause_before_the_stub_errors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # mypy reports valid-type errors on the CARLA stubs on every run; 150 of
-    # them must not crowd out why it stopped.
-    stubs = tmp_path / "stubs"
-    noise = "".join(
-        f"{stubs}/carla/__init__.pyi:{i}:5: error: Invalid type  [valid-type]\n"
-        for i in range(150)
-    )
-    _fake_mypy(monkeypatch, 2, noise + "x.py: error: Source file found twice\n")
-    with pytest.raises(MypyFailed, match="Source file found twice"):
-        mypy_findings([tmp_path / "x.py"], stub_root=stubs, cwd=tmp_path, timeout=5)
 
 
 @pytest.mark.parametrize(
@@ -506,36 +494,46 @@ def test_mypy_findings_reads_a_mypy_that_checked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _fake_mypy(monkeypatch, returncode, stdout)
-    found = mypy_findings([tmp_path / "x.py"], stub_root=None, cwd=tmp_path, timeout=5)
+    found = mypy_findings([tmp_path / "x.py"], cwd=tmp_path, timeout=5)
     assert len(found) == kept
 
 
 # ---------------------------------------------------------------------------
-# The CARLA stubs
+# The CARLA API: typesafe_carla's own annotations
 # ---------------------------------------------------------------------------
 
 
-def _carla_stub(tmp_path: Path) -> str:
-    root = carla_stub_root(tmp_path)
-    assert root is not None
-    return (root / "typesafe_carla-stubs" / "carla" / "__init__.pyi").read_text()
+@pytest.mark.parametrize(
+    ("name", "rule"),
+    [
+        ("carla_method_typo", "missing-attribute"),
+        ("carla_argument_type", "invalid-argument-type"),
+        ("carla_optional_unguarded", "missing-union-attribute"),
+        # A compatibility shortcut is an error, not ty's warning.
+        ("carla_compat_shortcut", "deprecated"),
+    ],
+)
+def test_a_carla_mistake_is_reported_by_its_rule(
+    name: str, rule: str, scenario_copy: Any
+) -> None:
+    old, new = _MUTANTS[name]
+    result = typecheck_scenario(
+        scenario_copy(old, new), configs.IntersectionPassingConfig
+    )
+    assert any(f"[{rule}]" in d.message for d in result.diagnostics), _errors(result)
 
 
-def test_the_carla_stubs_are_strict(tmp_path: Path) -> None:
-    stub = _carla_stub(tmp_path)
-    # No catch-all: a misspelled CARLA name is an error, not Any.
-    assert "def __getattr__" not in stub
-    assert "class World" in stub
-    assert "def get_map(self" in stub
-
-
-def test_the_actor_stub_has_the_compat_shortcuts(tmp_path: Path) -> None:
-    # typesafe_carla's Actor holds its subclasses' common methods; code calls
-    # them on an Actor the world returns, so the stub has them too.
-    stub = _carla_stub(tmp_path)
-    actor = stub[stub.index("\nclass Actor:") :]
-    actor = actor[: actor.index("\nclass ", 1)]
-    assert "def apply_control(self" in actor
+def test_the_narrowed_actor_passes(scenario_copy: Any) -> None:
+    result = typecheck_scenario(
+        scenario_copy(
+            *_helper(
+                "    def _probe(self, actor: carla.Actor) -> None:\n"
+                "        actor.as_vehicle().apply_control(carla.VehicleControl())\n"
+            )
+        ),
+        configs.IntersectionPassingConfig,
+    )
+    assert result.ok, _errors(result)
 
 
 # ---------------------------------------------------------------------------

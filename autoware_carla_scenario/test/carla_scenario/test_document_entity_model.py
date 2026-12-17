@@ -10,12 +10,10 @@ case by a parameter (``{by: ${...}, choices: [...]}``), and a
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from autoware_carla_scenario.authoring.compiler import compile_document
@@ -32,13 +30,11 @@ from autoware_carla_scenario.authoring.parameters import (
     choose_model,
     resolve_document,
 )
-from autoware_carla_scenario.authoring.persistence import DraftStore
 from autoware_carla_scenario.authoring.validator import (
     _draw_points,
     validate_document,
 )
 from autoware_carla_scenario.sweeper.distributions import NormalDistribution
-from autoware_carla_scenario.editor.app import create_app
 
 #: A pedestrian crossing and a vehicle oncoming, each of a category the
 #: sweep enumerates: 0 an adult, 1 a child; 0 a car, 1 a bus.
@@ -407,26 +403,3 @@ def test_the_egos_model_is_not_chosen_by_a_parameter() -> None:
 
 
 # -- the editor ----------------------------------------------------------------
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(draft_dir=tmp_path / "drafts", export_dir=tmp_path / "packages"),
-        base_url="http://127.0.0.1",
-    )
-
-
-def test_the_editor_shows_a_choice_and_its_form_leaves_it(
-    client: TestClient, tmp_path: Path
-) -> None:
-    store = DraftStore(tmp_path / "drafts")
-    draft = store.create(_document())
-    body = client.get(f"/draft/{draft.id}/inspector/walker").text
-    assert "auto:adult | auto:child by ${walker_category}" in body
-    client.post(f"/draft/{draft.id}/entity/walker", data={"title": "Crossing"})
-    stored = store.get(draft.id)
-    assert stored is not None
-    walker = _entity(stored.document, "walker")
-    assert walker.title == "Crossing"
-    assert isinstance(walker.vehicle_type, ModelChoice)

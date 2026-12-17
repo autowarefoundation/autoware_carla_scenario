@@ -239,7 +239,8 @@ def test_an_expression_parsed_shallow_but_evaluated_deep_is_refused() -> None:
     # Parsed with room to spare, then evaluated where the stack is nearly
     # used up: evaluate_expression() refuses it rather than raising a bare
     # RecursionError.
-    parsed = parse_expression("+" * 300 + "1")
+    # Within the explicit limit (MAX_EXPRESSION_DEPTH, #3570).
+    parsed = parse_expression("+" * 150 + "1")
     limit = sys.getrecursionlimit()
 
     def depth() -> int:

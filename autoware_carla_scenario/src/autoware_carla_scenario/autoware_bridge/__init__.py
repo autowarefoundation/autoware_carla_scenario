@@ -26,6 +26,8 @@ Usage::
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .base import (
     AutowareBridge,
     AutowareBridgeConfig,
@@ -34,7 +36,9 @@ from .base import (
     Vector3,
 )
 from .fake import FakeAutowareBridge
-from .grpc_server import GrpcAutowareBridgeServer
+
+if TYPE_CHECKING:
+    from .grpc_server import GrpcAutowareBridgeServer
 
 __all__ = [
     "AutowareBridge",
@@ -45,3 +49,17 @@ __all__ = [
     "Quaternion",
     "Vector3",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """Import the gRPC server on first use (PEP 562).
+
+    The gRPC transport needs ``grpcio``, which is not installed where it cannot
+    be (Pyodide); importing this package must work without it.
+    """
+    if name == "GrpcAutowareBridgeServer":
+        from .grpc_server import GrpcAutowareBridgeServer  # noqa: PLC0415
+
+        globals()[name] = GrpcAutowareBridgeServer
+        return GrpcAutowareBridgeServer
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

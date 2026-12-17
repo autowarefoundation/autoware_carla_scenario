@@ -1,0 +1,313 @@
+"""``scenario-document``: what the framework does with a Scenario IR document.
+
+The web Scenario Editor (``docs/scenario_editor.md``) saves a scenario as the
+Scenario IR's YAML (:class:`~.models.ScenarioDocument`) and checks it only
+as far as its schema says.  The framework stays the authority on what a
+document means:
+
+``scenario-document validate DOC.yaml``
+    Runs the validator every run and every export runs
+    (:func:`~.validator.validate_document`) and prints what it found.  Exit
+    status 1 when the document cannot be read or has an error, 0 otherwise
+    (warnings included).
+
+``scenario-document export DOC.yaml [-o DIR | -o ARCHIVE.zip]``
+    Exports the document as a reproducible Scenario Package and the
+    wheelhouse built from its lockfile
+    (:func:`~.package_export.export_package`), as the server-rendered editor's
+    *Export* did.  Into a directory, both are written side by side
+    (``<package>/`` and ``<package>_wheelhouse/``); into a ``.zip``, only the
+    wheelhouse is kept, zipped under its own directory -- what the old editor
+    handed back for download.  A map named by a source or a directory is
+    written into the package as a map group of its own, as every export does.
+
+``scenario-document compile DOC.yaml``
+    Prints the Hydra scenario config the document runs as, and its own map
+    group when it has one.
+
+``scenario-document schema [-o PATH]``
+    Writes the schema the web editor generates its forms from
+    (:func:`~.editor_schema.editor_schema`), as JSON.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Optional, Sequence
+
+from pydantic import ValidationError
+
+from ..atomic_file import write_text_atomically
+from .models import ScenarioDocument
+
+__all__ = ["main"]
+
+
+class _DocumentError(Exception):
+    """A document that cannot be read as a :class:`ScenarioDocument`."""
+
+
+def _load(path: str) -> ScenarioDocument:
+    """The document at *path*, a draft wrapper (``{document: ...}``) too.
+
+    Raises:
+        _DocumentError: It cannot be read, is not YAML, or is no document.
+    """
+    import yaml  # type: ignore[import-untyped]  # noqa: PLC0415
+
+    from .persistence import load_document  # noqa: PLC0415
+
+    try:
+        return load_document(path)
+    except FileNotFoundError:
+        raise _DocumentError(f"{path}: no such file") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _DocumentError(f"{path}: cannot be read: {exc}") from None
+    except yaml.YAMLError as exc:
+        raise _DocumentError(f"{path}: not a YAML document: {exc}") from None
+    except ValidationError as exc:
+        raise _DocumentError(f"{path}: not a scenario document:\n{exc}") from None
+    except (ValueError, RecursionError) as exc:
+        raise _DocumentError(f"{path}: {exc}") from None
+
+
+def _validate(args: argparse.Namespace) -> int:
+    from .validator import validate_document  # noqa: PLC0415
+
+    try:
+        document = _load(args.document)
+    except _DocumentError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    report = validate_document(document)
+    for issue in report.issues:
+        where = issue.path or "(document)"
+        print(f"{issue.severity}: {where}: {issue.message}")  # noqa: T201
+    print(f"{args.document}: {report.summary()}")  # noqa: T201
+    return 0 if report.ok else 1
+
+
+def _zip_directory(source: Path, archive: Path) -> None:
+    """Zip *source* to *archive*, the directory itself as its one root.
+
+    Stored, not deflated: the payload is wheels, which are deflated zips
+    already.  Written under a name of its own and renamed in, so that a
+    reader never sees half an archive.
+    """
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    partial = archive.with_name(f".{archive.name}.partial")
+    try:
+        with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for path in sorted(source.rglob("*")):
+                if path.is_file():
+                    bundle.write(path, source.name / path.relative_to(source))
+        partial.replace(archive)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _export(args: argparse.Namespace) -> int:
+    from .package_export import PackageExportError, export_package  # noqa: PLC0415
+
+    try:
+        document = _load(args.document)
+    except _DocumentError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    output = Path(args.output).expanduser()
+    to_archive = output.suffix == ".zip"
+    if to_archive and output.exists() and not args.force:
+        print(  # noqa: T201
+            f"Error: {output} already exists; pass --force to replace it.",
+            file=sys.stderr,
+        )
+        return 1
+    options = {
+        "dev_mode": args.dev_mode,
+        "verify": args.verify,
+        "run_tests": args.run_tests,
+    }
+    build_dir = (
+        Path(tempfile.mkdtemp(prefix="scenario-export-")) if to_archive else None
+    )
+    try:
+        try:
+            result = export_package(
+                document,
+                build_dir if build_dir is not None else output,
+                force=args.force,
+                **options,
+            )
+        except PackageExportError as exc:
+            print(f"Error: the export failed: {exc}", file=sys.stderr)  # noqa: T201
+            if exc.log:
+                print(exc.log, file=sys.stderr)  # noqa: T201
+            return 1
+        if args.verbose and result.log:
+            print(result.log, file=sys.stderr)  # noqa: T201
+        for warning in result.warnings:
+            print(f"warning: {warning}", file=sys.stderr)  # noqa: T201
+        if result.tests_run and not result.tested:
+            print(  # noqa: T201
+                "warning: the package's own tests failed (the dependency graph "
+                "is what an export guarantees; see --verbose for the log)",
+                file=sys.stderr,
+            )
+        if result.wheelhouse is None:
+            print(  # noqa: T201
+                "Error: the export produced no wheelhouse, so there is nothing "
+                "that can be installed without uv and a network.",
+                file=sys.stderr,
+            )
+            return 1
+        if to_archive:
+            _zip_directory(result.wheelhouse.root, output)
+            print(f"Wrote {output}")  # noqa: T201
+        else:
+            print(f"Wrote {result.root}")  # noqa: T201
+            print(f"Wrote {result.wheelhouse.root}")  # noqa: T201
+        wheelhouse = result.wheelhouse
+        print(  # noqa: T201
+            f"Install with: pip install --no-index --find-links <wheelhouse> "
+            f"{wheelhouse.distribution}=={wheelhouse.version} "
+            f"(Python {', '.join(wheelhouse.python_tags)})"
+        )
+        return 0
+    finally:
+        if build_dir is not None:
+            shutil.rmtree(build_dir, ignore_errors=True)
+
+
+def _compile(args: argparse.Namespace) -> int:
+    from .hydra_config import (  # noqa: PLC0415
+        dump_map_group_config,
+        dump_scenario_config,
+        run_map_group,
+    )
+    from .validator import validate_document  # noqa: PLC0415
+
+    try:
+        document = _load(args.document)
+    except _DocumentError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    report = validate_document(document)
+    if not report.ok:
+        for issue in report.errors:
+            print(f"error: {issue.path}: {issue.message}", file=sys.stderr)  # noqa: T201
+        return 1
+    print(f"# conf/scenario/{document.id}.yaml")  # noqa: T201
+    print(dump_scenario_config(document), end="")  # noqa: T201
+    map_config = dump_map_group_config(document)
+    if map_config is not None:
+        print(f"\n# conf/map/{run_map_group(document)}.yaml")  # noqa: T201
+        print(map_config, end="")  # noqa: T201
+    return 0
+
+
+def _schema(args: argparse.Namespace) -> int:
+    from .editor_schema import dump_editor_schema  # noqa: PLC0415
+
+    text = dump_editor_schema()
+    if args.output in (None, "-"):
+        sys.stdout.write(text)
+        return 0
+    path = Path(args.output).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomically(path, text)
+    print(f"Wrote {path}", file=sys.stderr)  # noqa: T201
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The ``scenario-document`` argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="scenario-document",
+        description="Validate, export or compile a Scenario IR document (the "
+        "web Scenario Editor's YAML), or write the editor's schema "
+        "(docs/scenario_editor.md).",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    document_help = "the scenario document (YAML)"
+
+    validate = commands.add_parser(
+        "validate", help="run the framework's validator on a document"
+    )
+    validate.add_argument("document", help=document_help)
+    validate.set_defaults(handler=_validate)
+
+    export = commands.add_parser(
+        "export",
+        help="export a document as a Scenario Package and its wheelhouse",
+    )
+    export.add_argument("document", help=document_help)
+    export.add_argument(
+        "-o",
+        "--output",
+        default=".",
+        help="a directory to write the package and its wheelhouse into "
+        "(default: the current directory), or a .zip to write the wheelhouse "
+        "to as an archive",
+    )
+    export.add_argument(
+        "--dev-mode",
+        action="store_true",
+        help="allow a local-path dependency on the framework (not portable; "
+        "the manifest says so)",
+    )
+    export.add_argument(
+        "--no-verify",
+        dest="verify",
+        action="store_false",
+        help="do not run `uv sync --locked` against the generated lockfile",
+    )
+    export.add_argument(
+        "--no-tests",
+        dest="run_tests",
+        action="store_false",
+        help="do not run the generated package's own tests",
+    )
+    export.add_argument(
+        "--force",
+        action="store_true",
+        help="replace what an earlier export left at the output",
+    )
+    export.add_argument(
+        "-v", "--verbose", action="store_true", help="print the tools' log"
+    )
+    export.set_defaults(handler=_export)
+
+    compile_ = commands.add_parser(
+        "compile", help="print the Hydra config a document runs as"
+    )
+    compile_.add_argument("document", help=document_help)
+    compile_.set_defaults(handler=_compile)
+
+    schema = commands.add_parser(
+        "schema", help="write the web Scenario Editor's schema as JSON"
+    )
+    schema.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="the file to write (default: standard output)",
+    )
+    schema.set_defaults(handler=_schema)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Entry point of ``scenario-document``."""
+    args = build_parser().parse_args(argv)
+    handler = args.handler
+    status: int = handler(args)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

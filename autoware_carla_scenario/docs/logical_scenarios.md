@@ -1337,6 +1337,10 @@ trigonometry `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`,
 comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.
+An expression of more than 200 operators and brackets is refused as nested
+too deep, told before it is parsed: parsing and walking it recurse, which
+overflows the stack under Pyodide instead of raising (#3570). The sweep's
+relations and derived terms have the same limit.
 A `${...}` that is a dotted key or a resolver (`${map.no_3d_model_lanelet_ids}`,
 `${oc.env:HOME}`) is a Hydra interpolation and left alone. A text that is a
 valid expression is never a key, so a decimal subtracted without spaces is

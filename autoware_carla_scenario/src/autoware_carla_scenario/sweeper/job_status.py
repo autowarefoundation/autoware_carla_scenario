@@ -28,12 +28,13 @@ from pathlib import Path
 from typing import Optional
 
 from ..gate.errored import (
+    marker_mtime,
     remove_case_errored,
     write_case_errored,
     write_case_unfinished,
 )
 from ..run_outputs import remove_run_outputs, run_output_paths, run_output_stems
-from ..ui.case_paths import job_index
+from ..run_results.case_paths import job_index
 
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
@@ -361,8 +362,8 @@ def _remove_unplanned_job(directory: Path, job_log: Optional[str]) -> None:
             empty.rmdir()
         except OSError:
             logger.warning(
-                "Kept %s: it holds files that are no run's output; the viewer "
-                "lists it as a job without a result.",
+                "Kept %s: it holds files that are no run's output; it reads as "
+                "a job without a result.",
                 directory,
             )
             return
@@ -394,7 +395,8 @@ def _write_unfinished_marker(
         marker = write_case_unfinished(
             job_dir[0], overrides=list(batch), attempt=attempt
         )
-        return marker.stat().st_mtime
+        # As the gate and difftest read the marker's time (#3591).
+        return marker_mtime(marker)
     except OSError as exc:
         logger.warning(
             "Cannot write the unfinished-job marker in %s (%s).", job_dir[0], exc

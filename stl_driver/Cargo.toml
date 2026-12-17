@@ -1,0 +1,23 @@
+# The Rust side of the STL driver: a cargo workspace next to the Python
+# project (`pyproject.toml`). `core` is the whole decision step; the PyO3
+# binding joins it as a second member.
+[workspace]
+members = ["core", "python"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+# The golden and closed-loop tests run whole searches; unoptimised they are slow.
+[profile.test]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2

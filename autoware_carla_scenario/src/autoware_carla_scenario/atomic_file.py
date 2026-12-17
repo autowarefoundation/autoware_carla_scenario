@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -62,17 +63,34 @@ def _scratch(path: str) -> str:
     return name
 
 
-def _replace(name: str, path: str) -> None:
+def _replace(name: str, path: str, follow_symlinks: bool = True) -> None:
     """Give the scratch file *name* the permission bits of *path* (resolved),
-    if it exists, and rename it over *path*."""
-    try:
-        shutil.copymode(path, name)
-    except FileNotFoundError:
-        pass  # A new file: it keeps the mode _scratch() made.
+    if it exists, and rename it over *path*.  Without *follow_symlinks*,
+    only those of a regular file at *path* itself: the scratch file keeps
+    the mode _scratch() made in place of a link, a FIFO or a device."""
+    if follow_symlinks:
+        try:
+            shutil.copymode(path, name)
+        except FileNotFoundError:
+            pass  # A new file: it keeps the mode _scratch() made.
+    else:
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISREG(st.st_mode):
+                os.chmod(name, stat.S_IMODE(st.st_mode))
     os.replace(name, path)
 
 
-def write_text_atomically(path: Path, text: str, *, errors: str = "strict") -> None:
+def write_text_atomically(
+    path: Path,
+    text: str,
+    *,
+    errors: str = "strict",
+    follow_symlinks: bool = True,
+) -> None:
     """Replace *path* with a file holding *text* (UTF-8), in one rename.
 
     *errors* is how what UTF-8 cannot encode (a lone surrogate) is written,
@@ -82,13 +100,16 @@ def write_text_atomically(path: Path, text: str, *, errors: str = "strict") -> N
     The scratch file is removed when the write fails (an exception, or
     Ctrl-C, before the rename), so nothing that looks for the file finds one
     half written.  A symlink is written through, and the file keeps its mode
-    (a new one gets ``write_text``'s, ``0o666`` less the umask).
+    (a new one gets ``write_text``'s, ``0o666`` less the umask).  Without
+    *follow_symlinks*, whatever is at *path* itself is replaced instead -- a
+    symbolic link, a FIFO -- by a regular file (``gate.errored``'s marker,
+    whose readers do not follow a link, #3591).
     """
-    target = os.path.realpath(path)
+    target = os.path.realpath(path) if follow_symlinks else os.path.abspath(path)
     name = _scratch(target)
     try:
         Path(name).write_text(text, encoding="utf-8", errors=errors)
-        _replace(name, target)
+        _replace(name, target, follow_symlinks)
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise

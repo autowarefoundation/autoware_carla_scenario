@@ -497,7 +497,9 @@ whose route is not equal to the one registered before it
 A route can be given in Autoware's `map` frame instead, as a `MapRoute`, which
 the runner places on the run's map once the run is over, while the map is
 still loaded -- a route that cannot be placed (a lanelet the map does not
-have) fails the run with `MetricEvaluationError`:
+have) fails the run with `MetricEvaluationError` (a run that had passed so
+far; one that had already failed stays failed, its metric conditions not
+judged -- [How metrics are computed](#how-metrics-are-computed)):
 
 - `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
   in), at least two and not all one point. Not timed.
@@ -874,13 +876,15 @@ number or null, included -- or does not answer in
 time) fails that run the same way, and takes the pool down with it: the next
 run starts fresh workers rather than reuse a dead one, as does a run that
 finds a pooled worker has exited. When one of the workers cannot be started,
-those that did are stopped.
+those that did are stopped. A run that had already failed -- a collision, a
+timeout -- stays failed rather than fail with `CommonRoadWorkerError`, its
+metric conditions not judged ([How metrics are computed](#how-metrics-are-computed)).
 
 The metrics are evaluated once the run is over, outside the run's
 simulated-time limits, so a worker is given wall-clock time instead: one that
 has not answered a frame (all the metrics due on it) within
 `request_timeout_s`, 120 s by default, is killed and the run fails with
-`CommonRoadWorkerError`, rather than hold up the batch after it forever. The
+`CommonRoadWorkerError` (as above, unless it had already failed), rather than hold up the batch after it forever. The
 timeout covers sending the frame too (a worker that stops reading blocks a
 frame larger than the pipe's buffer), and a worker that closes its output
 without answering is given what is left of it to exit (at least 0.1 s and at
@@ -1012,9 +1016,11 @@ closest to the threshold under `=`; `null`
 when it is not finite, a CriMe BTN of infinity say: the result files are
 strict JSON, which has no `NaN` or `Infinity`, and any value of a result that
 is not finite is written as `null`). A metric condition the run was not
-judged on -- its metric is heavy and the heavy metrics are off, or the run
-recorded no frame -- neither fails nor passes it, and its status says so: the
-message `not judged: heavy metrics off` (or `not judged: no frame recorded`),
+judged on -- its metric is heavy and the heavy metrics are off, the run
+recorded no frame, or judging the metrics of a run that had already failed
+raised (below) -- neither fails nor passes it, and its status says so: the
+message `not judged: heavy metrics off` (or `not judged: no frame recorded`,
+or `not judged: ` and the error, `not judged: CommonRoadWorkerError: ...`),
 and `"judged": false` and the `reason` in its details. In the
 [Scenario Editor](scenario_editor.md) it is the **Metric** card, under World,
 with its **Max NG seconds**.
@@ -1046,11 +1052,19 @@ one that raises in every frame evaluated (a map whose `get_waypoint` raises,
 say) fails the run with `MetricEvaluationError`
 (`autoware_carla_scenario.metric_batch`), as a CommonRoad metric failing in
 every frame does with `CommonRoadWorkerError` (below): a fail condition on it
-would otherwise pass without having judged anything. Then each metric
-condition judges its metric's series; a run that recorded no frame judges
-none of them (each is `not judged: no frame recorded`). The metrics, and each metric condition's NG frames,
-go into the run's trajectory log (`metric` and `condition` records) and so
-into its Rerun recording ([Metrics in the recording](usage.md#metrics-in-the-recording)).
+would otherwise pass without having judged anything. That is the run's error
+only when it had passed so far, as a pass nothing judged cannot be trusted
+(a queue retries it, `server.cooldown_max_retries`). A run that had already
+failed -- a fail condition such as a collision, a timeout, an ego that gave
+up -- stays failed, as a metric can only fail a run: the error is logged
+with its traceback, each metric condition is `not judged: ` and the error,
+and the failure is written, not retried, nor turned into an error a gate
+refuses its set for (#3585). Then each metric condition judges its metric's
+series; a run that recorded no frame judges none of them (each is
+`not judged: no frame recorded`). The metrics, and each metric condition's NG
+frames, go into the run's trajectory log (`metric` and `condition` records)
+and so into its Rerun recording
+([Metrics in the recording](usage.md#metrics-in-the-recording)).
 
 To read an AlpaSim metric off a live world yourself -- in a probe, a test --
 `read_metric(key, world)` returns its value in the frame, or `None`; a

@@ -1,5 +1,45 @@
 # Migrating
 
+## To 32.0.0: the viewer and the server-rendered editor are removed
+
+The result viewer (`viewer`, `autoware_carla_scenario.ui`) and the
+server-rendered Scenario Editor (`scenario-editor`,
+`autoware_carla_scenario.editor`) are gone, with the FastAPI, Starlette,
+Uvicorn and python-multipart dependencies they needed. Nothing in the
+framework started either, and the variables only they read (`VIEWER_*`,
+and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
+`_MAP_VIEWER`) do nothing now.
+
+- **Authoring scenarios**: the [Scenario Editor](scenario_editor.md) is now a
+  static web app, served with the documentation at `/editor/`; nothing has
+  to be installed or started to use it. It opens and saves the same Scenario
+  IR YAML as before, so drafts and the `document.yaml` of an exported package
+  open in it unchanged.
+- **Checking and exporting a document**: the framework stays the authority on
+  what a document means. `scenario-document validate DOC.yaml` runs the
+  validator (exit status 1 on an error), `scenario-document export DOC.yaml
+  -o DIR` writes the Scenario Package and its wheelhouse as the old editor's
+  *Export* did (`-o NAME.zip` writes the wheelhouse as the archive the old
+  editor handed back), and `scenario-document compile DOC.yaml` prints the
+  Hydra config the document runs as
+  ([Usage](usage.md#scenario-document-scenario-documents)).
+- **Looking at results**: read a run's `*_result.json` and watch its Rerun
+  recording ([Seeing a run](usage.md#seeing-a-run)); judge a set of runs with
+  `scenario-gate` and merge their coverage with `scenario-coverage`. A SLURM
+  batch is followed, collected, resubmitted and cancelled with
+  `scenario-slurm` ([SLURM](slurm.md)), a Flyte batch with `scenario-flyte`.
+  `scenario-expand` resolves a sweep without CARLA, as the viewer's run panel
+  did.
+- **Code importing the viewer's helpers**: what the difftest and the sweeper
+  still need moved to `autoware_carla_scenario.run_results` (`case_paths`,
+  `cases`, `comparison`: a session's case files, a batch's stamp, a case's
+  outcome and key) and `autoware_carla_scenario.hydra_override`
+  (`quote_value`, which was `ui.slurm_options._quote`). The rest -- the
+  scanner, the runner, the sweep resolver, the result models, the drive
+  metrics, the SLURM panel's helpers, `slurm.queue.availability` and
+  `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
+  `serve_cli.add_bind_arguments` -- is removed with them.
+
 ## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
 
 The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's at
@@ -470,9 +510,8 @@ Python, where `SpeedCondition` still defaults to
 ## The viewer and the editor bind 127.0.0.1 by default
 
 `viewer` and `scenario-editor` now take command-line options (`--help`,
-`--host`, `--port`, and the directories they serve; see
-[usage](usage.md#viewer-scenario-result-viewer) and
-[the editor's configuration](scenario_editor.md#configuration)). They used to
+`--host`, `--port`, and the directories they serve). Both were removed in
+32.0.0 ([above](#to-3200-the-viewer-and-the-server-rendered-editor-are-removed)). They used to
 ignore every argument and bind `0.0.0.0`; both now bind `127.0.0.1`, because
 neither has authentication and the viewer's API starts scenario runs and SLURM
 submissions.

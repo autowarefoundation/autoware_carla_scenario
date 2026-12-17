@@ -35,7 +35,7 @@ Each run writes `outputs/YYYY-MM-DD/HH-MM-SS/` (sweeps: `multirun/`). The full l
 - `{ScenarioName}.trajectory.jsonl` — the run tick by tick, with the map, plan, conditions and verdict (`docs/trajectory_log.md`); convertible to a Rerun recording to watch the run (`docs/usage.md`, "Seeing a run")
 - `batch_results.json` — the summary of a batch (`scenario='<name>/*'`)
 
-`uv run viewer` (http://localhost:9000) browses the same results: sessions, each case's condition tree, and a re-run button.
+`uv run scenario-gate <dir>` judges a sweep's runs from their records, and `uv run scenario-coverage <dir>` merges their coverage (`docs/gate.md`, `docs/coverage.md`).
 
 ## Log Analysis
 
