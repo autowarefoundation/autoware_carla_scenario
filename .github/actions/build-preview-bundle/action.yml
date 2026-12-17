@@ -44,7 +44,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        local="${RUNNER_TEMP}/preview-wheels"
+        # Not the bundle's output (the inputs' own directory: bundle.py
+        # empties its output first, and refuses one that holds them).
+        local="${RUNNER_TEMP}/preview-bundle-inputs"
         mkdir -p "${local}"
         stl_driver/pyodide/build.sh "${local}"
         uv build --wheel --package autoware-carla-scenario -o "${local}"
