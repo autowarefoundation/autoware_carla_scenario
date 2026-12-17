@@ -806,6 +806,8 @@ def test_two_versions_of_a_package_on_mini_carla(
 ) -> None:
     if shutil.which("uv") is None:
         pytest.skip("uv is not installed")
+    from mini_carla import free_port  # noqa: PLC0415
+
     config = (
         package_repo / "src/my_scenario_package/conf/scenario/reach_goal/default.yaml"
     )
@@ -818,6 +820,8 @@ def test_two_versions_of_a_package_on_mini_carla(
         f"map.xodr_path={_REPO / 'data' / 'nishishinjuku_carla.xodr'}",
         "ego.vehicle_type=vehicle.lincoln.mkz",
         "seed=1",
+        # Not the default 2000, which another test may use meanwhile (#3560).
+        f"server.port={free_port()}",
     ]
     workdir = tmp_path / "work"
     code = cli.main(
