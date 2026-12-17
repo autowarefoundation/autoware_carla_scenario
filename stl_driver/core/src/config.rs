@@ -515,6 +515,62 @@ impl Default for OptimizerConfig {
     }
 }
 
+impl OptimizerConfig {
+    /// The counts that must be at least one; every other count may be zero.
+    pub const AT_LEAST_ONE: [&'static str; 3] = ["n_samples", "n_refine_seeds", "torch_threads"];
+
+    pub fn validate(&self) -> Result<(), Error> {
+        for (name, value) in [
+            ("n_samples", self.n_samples),
+            ("n_refine_seeds", self.n_refine_seeds),
+            ("torch_threads", self.torch_threads),
+        ] {
+            if value < 1 {
+                return Err(Error::new(format!(
+                    "{name} must be at least 1, got {value}"
+                )));
+            }
+        }
+        // Zero is a legitimate "off": no gradient movement, no emergency
+        // window beyond the rows the fallback always judges, no preference
+        // for the previous plan.
+        for (name, value) in [
+            ("learning_rate", self.learning_rate),
+            ("fallback_window_s", self.fallback_window_s),
+            ("continuity_margin", self.continuity_margin),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(Error::new(format!(
+                    "{name} must be finite and not negative, got {}",
+                    py_float(value)
+                )));
+            }
+        }
+        // Inverse temperatures: a negative one would turn the soft minimum
+        // into a soft maximum.
+        for (name, value) in [
+            ("temperature_start", self.temperature_start),
+            ("temperature_end", self.temperature_end),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(Error::new(format!(
+                    "{name} must be positive, got {}",
+                    py_float(value)
+                )));
+            }
+        }
+        if let Some(budget) = self.time_budget_s {
+            if !budget.is_finite() || budget <= 0.0 {
+                return Err(Error::new(format!(
+                    "time_budget_s must be positive or None, got {}",
+                    py_float(budget)
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Everything the policy needs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -642,10 +698,25 @@ impl StlDriverConfig {
     /// Every `__post_init__` check of `config.py`, `signalling.py` and
     /// `passing.py`.
     pub fn validate(&self) -> Result<(), Error> {
-        self.horizon.validate()?;
-        self.limits.validate()?;
-        self.signalling.validate()?;
-        self.passing.validate()?;
+        for (_, check) in self.section_checks() {
+            check?;
+        }
+        self.validate_own()
+    }
+
+    /// Each section's own checks, by the name of the section.
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 5] {
+        [
+            ("horizon", self.horizon.validate()),
+            ("limits", self.limits.validate()),
+            ("optimizer", self.optimizer.validate()),
+            ("signalling", self.signalling.validate()),
+            ("passing", self.passing.validate()),
+        ]
+    }
+
+    /// The checks of the top-level fields.
+    fn validate_own(&self) -> Result<(), Error> {
         if !self.cruise_speed_mps.is_finite() || self.cruise_speed_mps <= 0.0 {
             return Err(Error::new(format!(
                 "cruise_speed_mps must be positive, got {}",
@@ -683,9 +754,29 @@ pub fn config_from_value(
     let current = serde_json::to_value(base).expect("the config serializes");
     let merged = replaced(&current, mapping, "config")?;
     let config: StlDriverConfig =
-        serde_json::from_value(merged).map_err(|e| Error::new(format!("config: {e}")))?;
-    config.validate()?;
+        serde_json::from_value(merged.clone()).map_err(|e| Error::new(format!("config: {e}")))?;
+    // A section's own check names the field, not where it sits in the
+    // mapping: prefix the path, as the type errors carry it.
+    for (section, check) in config.section_checks() {
+        check.map_err(|e| placed(e, &merged[section], &format!("config.{section}")))?;
+    }
+    config
+        .validate_own()
+        .map_err(|e| placed(e, &merged, "config"))?;
     Ok(config)
+}
+
+/// `error`, from the checks of the struct `fields` serializes, with `place`
+/// in front: `config.limits.max_accel_mps2 must be ...` where the message
+/// starts with a field's name, else `config.signalling: need ...`.
+fn placed(error: Error, fields: &Value, place: &str) -> Error {
+    let message = error.message();
+    let first = message.split(' ').next().unwrap_or_default();
+    if fields.get(first).is_some() {
+        Error::new(format!("{place}.{message}"))
+    } else {
+        Error::new(format!("{place}: {message}"))
+    }
 }
 
 fn kind(value: &Value) -> &'static str {
@@ -779,47 +870,163 @@ fn replaced(settings: &Value, mapping: &Value, place: &str) -> Result<Value, Err
     Ok(Value::Object(out))
 }
 
+/// The number a value stands for, where it is one: a JSON number, `"nan"`,
+/// `"inf"` or `"-inf"` (`jsonf`), or an integer JSON cannot carry exactly,
+/// written `"int:<digits>"` (the Python package writes one outside
+/// -2**63 .. 2**64 - 1 so).
+enum Numeric {
+    Whole(i128),
+    Float(f64),
+    /// An integer too large even for `i128`, by its digits.
+    Huge(String),
+}
+
+fn numeric(value: &Value) -> Option<Numeric> {
+    match value {
+        Value::Number(n) => Some(if let Some(i) = n.as_i64() {
+            Numeric::Whole(i128::from(i))
+        } else if let Some(u) = n.as_u64() {
+            Numeric::Whole(i128::from(u))
+        } else {
+            Numeric::Float(n.as_f64()?)
+        }),
+        Value::String(text) => match text.as_str() {
+            "nan" => Some(Numeric::Float(f64::NAN)),
+            "inf" => Some(Numeric::Float(f64::INFINITY)),
+            "-inf" => Some(Numeric::Float(f64::NEG_INFINITY)),
+            other => {
+                let digits = other.strip_prefix("int:")?;
+                let body = digits.strip_prefix('-').unwrap_or(digits);
+                if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                Some(match digits.parse::<i128>() {
+                    Ok(i) => Numeric::Whole(i),
+                    Err(_) => Numeric::Huge(digits.to_string()),
+                })
+            }
+        },
+        _ => None,
+    }
+}
+
+/// A whole-number setting: every count is unsigned, and so is the seed,
+/// which takes what torch's seeding took, -2**63 .. 2**64 - 1, a negative one
+/// as the unsigned number with its bits (as torch reads it).
+fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, Error> {
+    let name = place.rsplit('.').next().unwrap_or(place);
+    let whole = match number {
+        Numeric::Whole(i) => Ok(i),
+        Numeric::Huge(digits) => Err(digits),
+        Numeric::Float(f) if !f.is_finite() => {
+            return Err(Error::new(format!(
+                "{place} must be a finite number, got {}",
+                py_float(f)
+            )));
+        }
+        Numeric::Float(f) if f.fract() != 0.0 => {
+            return Err(Error::new(format!(
+                "{place} must be a whole number, got {}",
+                py_repr(value)
+            )));
+        }
+        // Exact: a whole f64 at or beyond 2**64 is still a whole number.
+        Numeric::Float(f) if f.abs() < 1e38 => Ok(f as i128),
+        Numeric::Float(f) => Err(format!("{f:.0}")),
+    };
+    let (low, high) = if name == "seed" {
+        (-(1_i128 << 63), (1_i128 << 64) - 1)
+    } else {
+        (0, (1_i128 << 64) - 1)
+    };
+    match whole {
+        Ok(i) if (low..=high).contains(&i) => Ok(if i < 0 {
+            Value::from(i as i64 as u64)
+        } else {
+            Value::from(i as u64)
+        }),
+        Ok(i) if i < 0 => Err(Error::new(if name == "seed" {
+            format!("{place} must be from -2**63 to 2**64 - 1, got {i}")
+        } else if name == "n_steps" {
+            format!("{place} must be positive, got {i}")
+        } else if OptimizerConfig::AT_LEAST_ONE.contains(&name) {
+            format!("{place} must be at least 1, got {i}")
+        } else {
+            format!("{place} must not be negative, got {i}")
+        })),
+        too_large => {
+            let shown = match too_large {
+                Ok(i) => i.to_string(),
+                Err(digits) => digits,
+            };
+            Err(Error::new(if name == "seed" {
+                format!("{place} must be from -2**63 to 2**64 - 1, got {shown}")
+            } else {
+                format!("{place} must be at most 2**64 - 1, got {shown}")
+            }))
+        }
+    }
+}
+
+/// The settings that take `None` as well as a number.
+const OPTIONAL: [&str; 1] = [".optimizer.time_budget_s"];
+
 fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> {
     if current.is_object() {
         return replaced(current, value, place);
     }
+    // The one field that may hold `None` is `optimizer.time_budget_s`, a
+    // float or `None`: typed by that, not by what it holds now.
+    if value.is_null() && (current.is_null() || OPTIONAL.iter().any(|o| place.ends_with(o))) {
+        return Ok(Value::Null);
+    }
+    let expected = if current.is_null() {
+        "float"
+    } else {
+        kind(current)
+    };
     if current.is_boolean() || value.is_boolean() {
         if !(current.is_boolean() && value.is_boolean()) {
             return Err(Error::new(format!(
-                "{place} must be {}, got {}",
-                kind(current),
+                "{place} must be {expected}, got {}",
                 py_repr(value)
             )));
         }
         return Ok(value.clone());
     }
-    if let Value::Number(n) = current {
-        // JSON has no NaN or infinity: a Python float that is not finite
-        // arrives as `"nan"`, `"inf"` or `"-inf"` (`jsonf`), and is refused
-        // by the checks below as Python refuses the float itself.
-        if n.is_f64() && matches!(value.as_str(), Some("nan" | "inf" | "-inf")) {
-            return Ok(value.clone());
+    if current.is_string() {
+        if !value.is_string() {
+            return Err(Error::new(format!(
+                "{place} must be str, got {}",
+                py_repr(value)
+            )));
         }
-        let Some(number) = value.as_f64() else {
+        return Ok(value.clone());
+    }
+    if current.is_number() || current.is_null() {
+        let Some(number) = numeric(value) else {
             return Err(Error::new(format!(
                 "{place} must be a number, got {}",
                 py_repr(value)
             )));
         };
-        if !n.is_f64() {
-            // A whole-number setting.
-            if number.fract() != 0.0 || !number.is_finite() {
+        if let Value::Number(n) = current {
+            if !n.is_f64() {
+                return whole_setting(number, value, place);
+            }
+        }
+        // A float setting. One that is not finite travels as text
+        // (`jsonf`) and is refused, or not, by the checks.
+        return Ok(match number {
+            Numeric::Whole(i) => Value::from(i as f64),
+            Numeric::Float(f) if f.is_finite() => Value::from(f),
+            Numeric::Float(_) => value.clone(),
+            Numeric::Huge(digits) => {
                 return Err(Error::new(format!(
-                    "{place} must be a whole number, got {}",
-                    py_repr(value)
+                    "{place} must be a finite number, got {digits}"
                 )));
             }
-            if number < 0.0 {
-                return Ok(Value::from(number as i64));
-            }
-            return Ok(Value::from(number as u64));
-        }
-        return Ok(Value::from(number));
+        });
     }
     Ok(value.clone())
 }
@@ -896,12 +1103,20 @@ mod tests {
         let config =
             config_from_value(&json!({"optimizer": {"time_budget_s": 0.05}}), None).unwrap();
         assert_eq!(config.optimizer.time_budget_s, Some(0.05));
-        // Once set, it must stay a number, as in Python.
+        // And back to `None`, which its type takes.
         let again = config_from_value(
             &json!({"optimizer": {"time_budget_s": null}}),
             Some(&config),
+        )
+        .unwrap();
+        assert_eq!(again.optimizer.time_budget_s, None);
+        let error = config_from_value(&json!({"optimizer": {"time_budget_s": "0.05"}}), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("config.optimizer.time_budget_s must be a number"),
+            "{error}"
         );
-        assert!(again.is_err());
     }
 
     #[test]
@@ -921,7 +1136,7 @@ mod tests {
             ),
             (
                 json!({"horizon": {"n_steps": "inf"}}),
-                "n_steps must be a number",
+                "config.horizon.n_steps must be a finite number, got inf",
             ),
             (
                 json!({"cruise_speed_mps": "fast"}),
@@ -938,6 +1153,69 @@ mod tests {
         let text = serde_json::to_string(&config).unwrap();
         let back: StlDriverConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back.limits.route_ends_within_m, f64::INFINITY);
+    }
+
+    #[test]
+    fn the_optimizer_checks_its_ranges_by_name() {
+        let cases = [
+            (
+                json!({"optimizer": {"n_samples": 0}}),
+                "config.optimizer.n_samples must be at least 1, got 0",
+            ),
+            (
+                json!({"optimizer": {"torch_threads": -3}}),
+                "config.optimizer.torch_threads must be at least 1, got -3",
+            ),
+            (
+                json!({"optimizer": {"n_refine_steps": -1}}),
+                "config.optimizer.n_refine_steps must not be negative, got -1",
+            ),
+            (
+                json!({"optimizer": {"learning_rate": "nan"}}),
+                "config.optimizer.learning_rate must be finite and not negative, got nan",
+            ),
+            (
+                json!({"optimizer": {"temperature_end": 0.0}}),
+                "config.optimizer.temperature_end must be positive, got 0.0",
+            ),
+            (
+                json!({"optimizer": {"time_budget_s": 0.0}}),
+                "config.optimizer.time_budget_s must be positive or None, got 0.0",
+            ),
+            (
+                json!({"optimizer": {"device": 7}}),
+                "config.optimizer.device must be str, got 7",
+            ),
+            (
+                json!({"optimizer": {"seed": "int:18446744073709551616"}}),
+                "config.optimizer.seed must be from -2**63 to 2**64 - 1",
+            ),
+            (
+                json!({"optimizer": {"seed": "int:-9223372036854775809"}}),
+                "config.optimizer.seed must be from -2**63 to 2**64 - 1",
+            ),
+            (
+                json!({"optimizer": {"seed": 1e300}}),
+                "config.optimizer.seed must be from -2**63 to 2**64 - 1",
+            ),
+            (
+                json!({"cruise_speed_mps": "int:1".to_string() + &"0".repeat(400)}),
+                "config.cruise_speed_mps must be a finite number",
+            ),
+            (
+                json!({"signalling": {"off_deg": 170.0}}),
+                "config.signalling: need 0 < off_deg",
+            ),
+        ];
+        for (mapping, message) in cases {
+            let error = config_from_value(&mapping, None).unwrap_err().to_string();
+            assert!(error.contains(message), "{error} lacks {message}");
+        }
+        // A negative seed is the unsigned number with its bits, as torch read it.
+        let config = config_from_value(&json!({"optimizer": {"seed": -1}}), None).unwrap();
+        assert_eq!(config.optimizer.seed, u64::MAX);
+        let config = config_from_value(&json!({"optimizer": {"seed": 7.0}}), None).unwrap();
+        assert_eq!(config.optimizer.seed, 7);
     }
 
     #[test]

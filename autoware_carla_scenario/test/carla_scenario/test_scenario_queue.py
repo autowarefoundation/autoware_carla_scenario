@@ -1935,6 +1935,8 @@ class _DyingServer:
         self.start_failures = start_failures
         self.host = "localhost"
         self.port = 2000
+        # The queue serves the map as the server's backend has it (#3555).
+        self.backend = "carla"
         self.started = 0
 
     def start(self) -> None:

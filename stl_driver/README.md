@@ -265,8 +265,17 @@ From the repository root:
 uv run --with-editable ./stl_driver scenario scenario=cut_in/left map=town10hd_opt \
   ego.spawn_lanelet_id=324 scenario.npc_lanelet_id=446 \
   ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
-  driver.transport=direct
+  driver.transport=direct driver.control.longitudinal_controller=time_indexed
 ```
+
+Track the plan with the `time_indexed` longitudinal controller, which reads
+the plan on its own clock. The default `pid` is Autoware's: its target speed
+is a forward moving average over the next eight plan points, plus a 0.17 s
+delay compensation, so it aims about half a second ahead of the plan. Against a
+planner that re-plans from the measured speed every step, as this one does,
+that lead is added on every step: pulling out of a turn with plans inside
+0.78 m/s^2, `pid` drove the vehicle to 1.05 m/s^2, where `time_indexed` kept it
+within 0.86 m/s^2. Stops at a stop line or at a route's end held either way.
 
 `warmed_up_policy` runs one step while the policy loads, so a broken
 installation shows up before the run starts. There is nothing to compile any
@@ -297,7 +306,13 @@ It holds the policy's keyword arguments, so the same file serves both ways: as
 `stl-driver serve --settings <file>` (JSON) to one served elsewhere
 (`--cruise-speed`, given too, wins). In Python, `EgoPolicy(config=...)` takes
 the mapping, and `config_from_mapping` builds the config from it. A key that is
-no setting, or a value of the wrong kind, is refused by name.
+no setting, a value of the wrong kind (a field that defaults to `null`, such as
+`optimizer.time_budget_s`, takes a number or `null`; a string field such as
+`optimizer.device` only a string), a number that does not convert (`inf` for
+an integer), or one out of its range (an `n_samples` below 1, a negative
+`n_reported_candidates`, a NaN) is refused by name. The torch implementation's
+`optimizer.torch_threads`, `compile_search` and `device` are still read, and
+checked, so that an old settings file loads, but nothing uses them.
 
 Without a simulator, against carla_driver_interface's fake straight road:
 

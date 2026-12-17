@@ -61,14 +61,18 @@ _SECTIONS: dict[str, str | None] = {
 
 
 def _jsonable(value: Any) -> Any:
-    """``value`` with every float JSON cannot hold written as the core reads
-    it: ``"nan"``, ``"inf"``, ``"-inf"``."""
+    """``value`` with every number JSON cannot carry written as the core reads
+    it: ``"nan"``, ``"inf"``, ``"-inf"``, and ``"int:<digits>"``."""
     if isinstance(value, Mapping):
         return {key: _jsonable(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return [_jsonable(item) for item in value]
     if isinstance(value, float) and not math.isfinite(value):
         return "nan" if math.isnan(value) else ("inf" if value > 0.0 else "-inf")
+    # The core reads integers from -2**63 to 2**64 - 1 exactly; one outside
+    # that travels as its digits, so it is refused by name, not by the parser.
+    if isinstance(value, int) and not isinstance(value, bool) and not -(2**63) <= value < 2**64:
+        return f"int:{value}"
     return value
 
 
