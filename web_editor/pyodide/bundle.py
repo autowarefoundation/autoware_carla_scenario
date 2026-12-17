@@ -585,15 +585,47 @@ def _lock_entry(cand: Candidate, path: Path, depends: Iterable[str]) -> dict:
     }
 
 
-def _check_output(out: Path, wheels: list[Path]) -> None:
-    """Refuse an output directory that is, or holds, a ``--wheels`` one: the
-    bundle empties its output first, which would delete its own inputs."""
+def _check_output(
+    out: Path, wheels: list[Path], pyodide_dist: Path | None, pins: Path
+) -> None:
+    """Refuse an output the bundle cannot empty without deleting its inputs.
+
+    The bundle empties its output first (``shutil.rmtree``), before it copies
+    Pyodide's core and packages out of ``--pyodide-dist``, reads the cache or
+    writes the pins.  So the output must not be, or hold: a ``--wheels``
+    directory, ``--pyodide-dist``, ``--pins``, this script's own directory
+    (``pins.json`` is only rewritten with ``--update``), the download cache
+    or the home directory.  Nor may it lie inside ``--pyodide-dist`` or the
+    cache, whose whole tree the bundle reads (a ``--wheels`` directory is
+    only read at its top, and the default output is beside this script).
+    A symbolic link is refused too: ``rmtree`` would not empty it.
+    """
+    if out.is_symlink():
+        raise SystemExit(
+            f"the output {out} is a symbolic link: name the directory it points "
+            "to (the bundle empties its output first)"
+        )
     root = out.resolve()
-    for directory in wheels:
-        held = directory.resolve()
-        if held == root or root in held.parents:
+    held: list[tuple[str, Path]] = [("--wheels directory", d) for d in wheels]
+    held += [
+        ("--pins file", pins),
+        ("directory of bundle.py", HERE),
+        ("home directory", Path.home()),
+    ]
+    inside: list[tuple[str, Path]] = [("download cache", CACHE)]
+    if pyodide_dist is not None:
+        inside.append(("--pyodide-dist directory", pyodide_dist))
+    for what, path in held + inside:
+        resolved = path.resolve()
+        if resolved == root or root in resolved.parents:
             raise SystemExit(
-                f"the output {out} holds the --wheels directory {directory}: "
+                f"the output {out} holds the {what} {path}: "
+                "writing the bundle there would delete its inputs first"
+            )
+    for what, path in inside:
+        if path.resolve() in root.parents:
+            raise SystemExit(
+                f"the output {out} lies inside the {what} {path}: "
                 "writing the bundle there would delete its inputs first"
             )
 
@@ -634,7 +666,8 @@ def main(argv: list[str] | None = None) -> int:
         help="resolve the newest PyPI versions again and rewrite the pins",
     )
     args = parser.parse_args(argv)
-    _check_output(args.output, args.wheels)
+    # Before anything is downloaded, read or deleted.
+    _check_output(args.output, args.wheels, args.pyodide_dist, args.pins)
 
     dist = _pyodide_dist(args.pyodide_dist)
     target, pyodide, pyodide_lock = _pyodide_packages(dist)
