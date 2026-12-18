@@ -342,13 +342,13 @@ def test_a_road_user_whose_position_is_not_finite_is_left_out(
 
 @pytest.mark.parametrize("bad", _NON_FINITE)
 @pytest.mark.parametrize("reading", ["yaw", "velocity", "acceleration", "extent"])
-def test_a_road_user_with_a_reading_that_is_not_finite_is_left_out(
+def test_a_placed_road_user_with_a_reading_that_is_not_finite_is_sent(
     bad: float, reading: str
 ) -> None:
-    """A heading, a velocity, an acceleration or a box that is not finite
-    would fail the frame in the worker just the same: the road user is left
-    out, the others sent (#3633).  A box of -inf is a degenerate one, 0.1 m,
-    as any box under that is."""
+    """A road user placed near the ego whose heading, velocity, acceleration
+    or box is not finite is sent as it is read, for the worker to fail the
+    frame with (#2342): leaving it out would read the frame as safer than it
+    is.  A box of -inf is a degenerate one, 0.1 m, as any box under that is."""
     ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
     near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
     readings: dict[str, dict[str, Any]] = {
@@ -362,16 +362,18 @@ def test_a_road_user_with_a_reading_that_is_not_finite_is_left_out(
     unreadable = _Actor(3, (8.0, 0.0, 0.0), yaw, **kwargs)
     frame = cr_frame.read_frame(_World([ego, unreadable, near]), 100.0)  # type: ignore[arg-type]
     assert frame is not None
-    degenerate = reading == "extent" and bad < 0.0
-    assert [o["id"] for o in frame.others] == ([3, 2] if degenerate else [2])
-    if degenerate:
-        assert frame.others[0]["length"] == 0.1
-    assert all(
-        math.isfinite(value)
-        for other in frame.others
-        for value in other.values()
-        if isinstance(value, float)
-    )
+    assert [o["id"] for o in frame.others] == [3, 2]
+    field, expected = {
+        "yaw": ("yaw", -bad),
+        "velocity": ("vx", bad),
+        "acceleration": ("ay", -bad),
+        "extent": ("length", max(2.0 * bad, 0.1)),
+    }[reading]
+    sent = frame.others[0][field]
+    if math.isnan(expected):
+        assert math.isnan(sent)
+    else:
+        assert sent == expected
 
 
 def test_an_ego_whose_position_is_not_finite_is_sent_as_read() -> None:
