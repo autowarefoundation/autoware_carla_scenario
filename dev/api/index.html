@@ -4204,6 +4204,11 @@ loaded maps from <code>MapManager</code> instead.</p>
 <td>Install the scenario-writing skills into Claude Code or Codex, in the Git repository holding the working directory, and start the agent; needs the <code>agent</code> extra. See <a href="../coding_agents/">Writing Scenarios with a Coding Agent</a>.</td>
 </tr>
 <tr>
+<td><code>scenario-editor-mcp</code></td>
+<td><code>autoware_carla_scenario.agent.editor_bridge:main</code></td>
+<td>The MCP server (stdio) that connects a coding agent to the web Scenario Editor open in a browser, relaying its tool calls to the page over a WebSocket on 127.0.0.1; <code>scenario-agent --editor</code> starts it; needs the <code>agent</code> extra. See <a href="../coding_agents/#with-the-web-scenario-editor">Writing Scenarios with a Coding Agent</a>.</td>
+</tr>
+<tr>
 <td><code>scenario-hils</code></td>
 <td><code>autoware_carla_scenario.hils.cli:main</code></td>
 <td>Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the <code>hils</code> extra. See <a href="../hils/">HILS Bridge</a>.</td>
@@ -4282,7 +4287,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 22:27:10 UTC"><span class="timeago" datetime="2026-12-17T22:27:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 22:27:10 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 03:08:54 UTC"><span class="timeago" datetime="2026-12-18T03:08:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 03:08:54 UTC">2026-12-18</span>
   </span>
 
     

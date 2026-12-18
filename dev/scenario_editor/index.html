@@ -1323,6 +1323,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#edit-with-a-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Edit with a coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#validate-and-export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2582,6 +2593,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#edit-with-a-coding-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Edit with a coding agent
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#validate-and-export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2809,6 +2831,24 @@ kinematic simulator that speaks CARLA's client API. So:</p>
 </ul>
 <p>The preview is a check of the story of a scenario; the CARLA run is the
 result.</p>
+<h2 id="edit-with-a-coding-agent">Edit with a coding agent<a class="headerlink" href="#edit-with-a-coding-agent" title="Permanent link">&para;</a></h2>
+<p><strong>Edit with…</strong> (top bar) connects a coding agent in a terminal on your
+computer, Claude Code or Codex, to the scenario open in the editor:</p>
+<ol>
+<li>Pick the agent. The dialog shows a command to paste into a terminal
+   (<code>uvx --from 'autoware-carla-scenario[agent]==&lt;version&gt;' scenario-agent
+   &lt;agent&gt; --editor 'ws://127.0.0.1:&lt;port&gt;/#&lt;token&gt;'</code>).</li>
+<li>The page connects as soon as the agent starts. The top bar shows the
+   connection and the tool the agent is running.</li>
+</ol>
+<p>The agent then reads and writes the document, validates it, runs the preview
+and asks about the map. Each of its changes shows at once, is one undo step,
+and is announced in a toast that names what changed. Until you clear them,
+the timeline marks the entities, actions and conditions it changed
+(<strong>✎ changed</strong>). <strong>✎ Changes</strong> in the top bar lists what changed (click one
+to select it) and shows the document's YAML diff, before and after.</p>
+<p>How it works, and what the agent can do:
+<a href="../coding_agents/#with-the-web-scenario-editor">Writing Scenarios with a Coding Agent</a>.</p>
 <p><a id="save-draft-vs-export-wheelhouse"></a></p>
 <h2 id="validate-and-export">Validate and export<a class="headerlink" href="#validate-and-export" title="Permanent link">&para;</a></h2>
 <p>The framework is the authority on what a document means. Download the YAML and
@@ -2872,7 +2912,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 00:42:23 UTC"><span class="timeago" datetime="2026-12-18T00:42:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 00:42:23 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 03:08:54 UTC"><span class="timeago" datetime="2026-12-18T03:08:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 03:08:54 UTC">2026-12-18</span>
   </span>
 
     
