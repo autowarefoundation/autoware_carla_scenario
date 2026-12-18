@@ -745,19 +745,25 @@ def test_a_side_imports_its_install_not_the_working_directorys(tmp_path: Path) -
     assert done.stdout.strip() == "install ['--multirun', 'a=b']"
 
 
-@pytest.mark.parametrize("name", ["dt (fork)", "runs,v2", "bob's", "a=b", "x y"])
+@pytest.mark.parametrize(
+    "name", ["dt (fork)", "runs,v2", "bob's", "a=b", "x y", "${now:%H}", "a\\${b"]
+)
 def test_the_runs_directory_reaches_hydra_as_it_is(tmp_path: Path, name: str) -> None:
-    # A `--workdir` Hydra's override grammar would misread (#3237).
+    # A `--workdir` Hydra's override grammar would misread (#3237), or whose
+    # `${` OmegaConf would interpolate (#3665).
     from hydra.core.override_parser.overrides_parser import OverridesParser
+    from omegaconf import OmegaConf
 
     runs = tmp_path / name / "main" / "runs"
     command = run_command([], runs)
     dirs = [arg for arg in command if arg.startswith("hydra.")]
     parsed = OverridesParser.create().parse_overrides(dirs)
-    assert [(o.key_or_group, o.value()) for o in parsed] == [
-        ("hydra.sweep.dir", str(runs)),
-        ("hydra.run.dir", str(runs)),
-    ]
+    cfg = OmegaConf.create()
+    for override in parsed:
+        OmegaConf.update(cfg, override.key_or_group, override.value(), force_add=True)
+    assert OmegaConf.to_container(cfg, resolve=True) == {
+        "hydra": {"sweep": {"dir": str(runs)}, "run": {"dir": str(runs)}}
+    }
 
 
 def _git(directory: Path, *args: str) -> None:

@@ -24,16 +24,24 @@ _NOT_A_STRING = re.compile(
 )
 #: A run of backslashes a quote ends.
 _BEFORE_QUOTE = re.compile(r"(\\*)'")
+#: A run of backslashes an OmegaConf interpolation's ``${`` ends.
+_BEFORE_INTERPOLATION = re.compile(r"(\\*)\$\{")
 
 
 def quote_value(value: str) -> str:
-    """*value* as a Hydra override's value that Hydra reads back as exactly
-    this string: as it is when plain, else single-quoted.
+    """*value* as a Hydra override's value that the config Hydra composes
+    holds as exactly this string: as it is when plain, else single-quoted.
 
     In a quoted value Hydra un-escapes only what the grammar's
     ``QUOTED_VALUE`` needs (``_unescape_quoted_string``): a quote is ``\\'``,
     and a run of backslashes is doubled when a quote or the end of the value
     follows it; every other backslash is itself (``a\\b`` is ``a\\b``).
+
+    OmegaConf then reads the string Hydra gives as a config value, and
+    resolves each ``${`` in it as an interpolation, quoted or not (#3665):
+    so a ``${`` is written ``\\${``, and a run of backslashes before it is
+    doubled (OmegaConf's ``\\\\${`` is a backslash and an interpolation).
+    Every other backslash or ``$`` is itself to OmegaConf too.
     """
     if _SIMPLE.fullmatch(value) and not _NOT_A_STRING.fullmatch(value):
         return value
@@ -42,7 +50,10 @@ def quote_value(value: str) -> str:
 
 def quote_value_always(value: str) -> str:
     """*value* single-quoted, as :func:`quote_value` quotes it."""
-    body = _BEFORE_QUOTE.sub(lambda m: m[1] * 2 + "\\'", value)
+    # OmegaConf's escapes first, then Hydra's: the backslashes the first adds
+    # come before a `$`, which the second leaves as they are.
+    body = _BEFORE_INTERPOLATION.sub(lambda m: m[1] * 2 + "\\${", value)
+    body = _BEFORE_QUOTE.sub(lambda m: m[1] * 2 + "\\'", body)
     # The run of backslashes that ends the value, doubled: what
     # `re.sub(r"(\\+)\Z", ...)` would.
     trailing = len(body) - len(body.rstrip("\\"))

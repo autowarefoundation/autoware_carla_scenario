@@ -58,19 +58,37 @@ def test_the_run_drives_the_ego_with_the_stl_driver_and_records_it(
 
 
 def _override_values(overrides: list[str]) -> dict[str, Any]:
-    """What Hydra reads each of *overrides* as: its key and its value."""
+    """What the config Hydra composes holds for each of *overrides*: its key
+    and its value, as Hydra parses it and OmegaConf resolves it."""
     from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
         OverridesParser,
     )
+    from omegaconf import OmegaConf  # noqa: PLC0415
 
     parsed = OverridesParser.create().parse_overrides(overrides)
-    return {o.key_or_group: o.value() for o in parsed}
+    values: dict[str, Any] = {}
+    for o in parsed:
+        cfg = OmegaConf.create({"value": None})
+        OmegaConf.update(cfg, "value", o.value(), merge=True)
+        values[o.key_or_group] = cfg.value  # resolved as it is read
+    return values
 
 
 #: Directory and file names to pass through Hydra's override grammar: all but
 #: the space break the parse unquoted, or (the comma) make the value a sweep
-#: (#3663); the space, which Hydra takes as it is, checks quoting keeps it.
-AWKWARD_NAMES = ["O'Neil", "a,b", "x=y", "a#b", "Map (copy)", "two words", "~me"]
+#: (#3663); the space, which Hydra takes as it is, checks quoting keeps it;
+#: a `${`, which OmegaConf would interpolate, checks it is escaped (#3665).
+AWKWARD_NAMES = [
+    "O'Neil",
+    "a,b",
+    "x=y",
+    "a#b",
+    "Map (copy)",
+    "two words",
+    "~me",
+    "${oc.env:HOME}",
+    "a\\${b",
+]
 
 
 @pytest.mark.parametrize("name", AWKWARD_NAMES)
@@ -114,8 +132,8 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     # would start mini-carla, is skipped.
     monkeypatch.setattr(run, "_hydra_case", fake_case)
     tmp_path = tmp_path.resolve()
-    out = tmp_path / "O'Neil, (copy) #1"
-    xodr = str(tmp_path / "Map (copy)" / "a#b.xodr")
+    out = tmp_path / "O'Neil, (copy) #1 ${now:%H}"
+    xodr = str(tmp_path / "Map (copy)" / "a#b ${oc.env:HOME}.xodr")
     osm = str(tmp_path / "x=y" / "a.osm")
     doc = new_document()
     # Hydra's logging configured with dictConfig would replace the root
