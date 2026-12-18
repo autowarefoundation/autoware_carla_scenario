@@ -395,6 +395,10 @@ export function App() {
   const mapDialogOpen = useSelector(app, (s) => s.mapDialogOpen);
   const theme = useSelector(app, (s) => s.theme);
   const [dragging, setDragging] = useState(false);
+  // The preview opens below the timeline: bring it into view.
+  useEffect(() => {
+    if (previewOpen) document.querySelector(".preview-pane")?.scrollIntoView({ block: "start" });
+  }, [previewOpen]);
   const depth = useRef(0);
 
   useEffect(() => {
