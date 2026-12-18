@@ -2288,6 +2288,17 @@ def test_a_route_with_a_lane_change_is_grouped_by_the_lanes_side_by_side() -> No
     assert _abreast_groups([2, 3], graph, lanelet_map) == [[2], [3]]
 
 
+def test_a_lane_change_at_the_start_of_the_route_starts_on_the_route_lane() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _from_the_route_lane
+
+    # The ego starts on 1, beside its route's 2: the road ahead is 2's lane,
+    # so the policy sees itself a lane off its route and changes lanes itself.
+    assert _from_the_route_lane([[1, 2], [3]]) == [[2], [3]]
+    # A lane change further on still moves across.
+    assert _from_the_route_lane([[4], [1, 2], [3]]) == [[4], [1, 2], [3]]
+    assert _from_the_route_lane([]) == []
+
+
 def test_the_route_line_moves_across_a_lane_change_rather_than_jumping_back() -> None:
     from autoware_carla_scenario.entity.carla_driver_entity import _across
 

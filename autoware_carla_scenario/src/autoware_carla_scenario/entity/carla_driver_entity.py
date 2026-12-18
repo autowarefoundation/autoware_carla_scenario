@@ -1516,7 +1516,8 @@ def _route_line(
     try:
         mm = MapManager.get_instance()
         points: List[Tuple[float, float, float]] = []
-        for group in _abreast_groups(lanelet_ids, mm.routing_graph, mm.lanelet_map):
+        groups = _abreast_groups(lanelet_ids, mm.routing_graph, mm.lanelet_map)
+        for group in _from_the_route_lane(groups):
             for px, py, pz in _across(group, mm.lanelet_map):
                 x, y = map_xy_to_carla(px, py, mm.mgrs_offset)
                 # The local frame is CARLA's with y flipped (to_local_vector).
@@ -1567,6 +1568,20 @@ def _abreast_groups(
                 groups[-1].append(int(lanelet_id))
                 continue
         groups.append([int(lanelet_id)])
+    return groups
+
+
+def _from_the_route_lane(groups: List[List[int]]) -> List[List[int]]:
+    """*groups* (:func:`_abreast_groups`) with a lane change at the start of
+    the route dropped onto its last lane: an ego that starts beside its route
+    (``route.ego_spawn_d_lane``) is shown the road ahead on the route's own
+    lane from the start, so the policy sees itself a lane off it and changes
+    lanes as a driver does -- signalling first (the STL driver lights the
+    indicator and holds the move for ``Signalling.lane_change_lead_s``). A
+    line that drifts across over the lanelets' length could not be told from
+    a bend. Lane changes further on still move across (:func:`_across`)."""
+    if groups and len(groups[0]) > 1:
+        return [groups[0][-1:], *groups[1:]]
     return groups
 
 

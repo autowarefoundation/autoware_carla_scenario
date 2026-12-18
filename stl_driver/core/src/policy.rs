@@ -83,6 +83,10 @@ pub struct StepInput {
     /// `None` drives lateral offsets as asked.
     #[serde(default)]
     pub road_extents: Option<RoadExtents>,
+    /// How far along the route ahead the next junction starts, m, when a
+    /// map can say (0 inside one); `None` when unknown or none is near.
+    #[serde(default, with = "crate::jsonf::opt")]
+    pub junction_ahead_m: Option<f64>,
 }
 
 /// One step's output (`DriveResult`).
@@ -132,6 +136,9 @@ pub struct Memory {
     pub road_unreadable: bool,
     /// The turn indicator last shown.
     pub indicator: TurnIndicator,
+    /// When it was switched to that, us; `None` before the first step.
+    #[serde(default)]
+    pub indicator_since_us: Option<i64>,
     /// What the passing rules read of the past.
     pub passing_history: PassingHistory,
     /// Where, in the local frame, the ego began going round a stopped
@@ -334,48 +341,75 @@ impl StlDriver {
             });
         };
 
-        // Read off the route as published: a side shift is not a turn.
-        let (indicator, indicator_scalars) = self.indicator(route);
-
         let velocity_limit = input.velocity_limit_mps.filter(|v| v.is_finite());
         let offset = if input.lateral_offset_m.is_finite() {
             input.lateral_offset_m
         } else {
             0.0
         };
+        // Where the ego is on the route as published.
+        let published = self.locate_ego(route, velocity_limit).ok();
+        let ego_offset = published.as_ref().map(|f| f.2);
         let mut offset_here = offset;
         let mut pass_scalars = Scalars::default();
-        let mut route: Vec<[f64; 3]> = route.clone();
+        let mut shifted: Option<Vec<[f64; 3]>> = None;
         let mut unshifted: Option<Frame> = None;
+        let mut passing = false;
         if offset != 0.0 {
             let asked = vec![offset; route.len()];
             let offsets = self.offsets_on_road(
-                &route,
+                route,
                 &anchor,
                 &asked,
                 road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
             );
             offset_here = offsets[0];
-            route = shift_route(&route, &offsets);
-        } else {
-            let mut passed = None;
-            if let Ok(frame) = self.locate_ego(&route, velocity_limit) {
-                let (p, scalars) = self.pass_offsets(&route, &anchor, input, &frame);
-                passed = p;
-                pass_scalars = scalars;
-                unshifted = Some(frame);
-            }
-            if let Some(passed) = passed {
-                unshifted = None;
-                let offsets = self.offsets_on_road(
-                    &route,
-                    &anchor,
-                    &passed,
-                    road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
-                );
-                route = shift_route(&route, &offsets);
+            shifted = Some(shift_route(route, &offsets));
+        } else if let Some(frame) = published.clone() {
+            let (passed, scalars) = self.pass_offsets(route, &anchor, input, &frame);
+            pass_scalars = scalars;
+            match passed {
+                Some(passed) => {
+                    passing = true;
+                    let offsets = self.offsets_on_road(
+                        route,
+                        &anchor,
+                        &passed,
+                        road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+                    );
+                    shifted = Some(shift_route(route, &offsets));
+                }
+                None => unshifted = Some(frame),
             }
         }
+
+        // How far the ego has to move across to where it is asked to drive:
+        // a lane change, unless it is going round a stopped vehicle.
+        let lane_change_m = match ego_offset {
+            Some(here) if !passing => offset_here - here,
+            _ => 0.0,
+        };
+        // Read off the route as published: a side shift is not a turn.
+        // Where the next junction starts: as the map says, else at the stop
+        // line of a light that governs the ego.
+        let junction_entry_m = input
+            .junction_ahead_m
+            .or(input.traffic_light.map(|light| light.distance_m))
+            .filter(|m| m.is_finite() && *m >= 0.0);
+        let (indicator, mut indicator_scalars) =
+            self.indicator(route, lane_change_m, junction_entry_m, input.time_now_us);
+        if let Some(m) = input.junction_ahead_m.filter(|m| m.is_finite()) {
+            indicator_scalars.set("junction_ahead_m", m);
+        }
+        if let Some(here) = ego_offset.filter(|_| self.holds_lane(lane_change_m, input.time_now_us))
+        {
+            // Not across before the indicator has been lit for
+            // `lane_change_lead_s`: keep to where the ego is meanwhile.
+            shifted = Some(shift_route(route, &vec![here; route.len()]));
+            unshifted = None;
+            indicator_scalars.set("lane_change_held", 1.0);
+        }
+        let route: Vec<[f64; 3]> = shifted.unwrap_or_else(|| route.clone());
 
         let frame = match unshifted {
             Some(f) => Ok(f),
@@ -454,19 +488,60 @@ impl StlDriver {
     }
 
     /// The turn-indicator command, chosen by the signalling rules, and what
-    /// to report about it (`_indicator`).
-    fn indicator(&mut self, route: &[[f64; 3]]) -> (TurnIndicator, Scalars) {
+    /// to report about it (`_indicator`). `lane_change_m` is how far the ego
+    /// has to move across, positive to the left.
+    fn indicator(
+        &mut self,
+        route: &[[f64; 3]],
+        lane_change_m: f64,
+        junction_entry_m: Option<f64>,
+        time_now_us: i64,
+    ) -> (TurnIndicator, Scalars) {
         let lit = self.memory.indicator;
         let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
-        let (wanted, scores) =
-            choose_indicator(&self.signalling_rules, &xy, lit, &self.config.signalling);
+        let (wanted, scores) = choose_indicator(
+            &self.signalling_rules,
+            &xy,
+            lit,
+            lane_change_m,
+            junction_entry_m,
+            &self.config.signalling,
+        );
+        if wanted != lit || self.memory.indicator_since_us.is_none() {
+            self.memory.indicator_since_us = Some(time_now_us);
+        }
         self.memory.indicator = wanted;
         let mut scalars = Scalars::default();
         scalars.set("turn_indicator", wanted as i32 as f64);
         for (candidate, score) in scores {
             scalars.set(format!("stl_signal_{}", candidate.lower_name()), score);
         }
+        if lane_change_m.abs() >= self.config.signalling.lane_change_settled_m {
+            scalars.set("lane_change_m", lane_change_m);
+        }
         (indicator_command(wanted, lit), scalars)
+    }
+
+    /// Whether a lane change of `lane_change_m` has to wait: it is one to
+    /// signal (`Signalling::lane_change_min_m`) and its side's indicator has
+    /// not been lit for `Signalling::lane_change_lead_s` yet.
+    fn holds_lane(&self, lane_change_m: f64, time_now_us: i64) -> bool {
+        let signalling = &self.config.signalling;
+        if lane_change_m.abs() < signalling.lane_change_min_m {
+            return false;
+        }
+        let side = if lane_change_m > 0.0 {
+            TurnIndicator::EnableLeft
+        } else {
+            TurnIndicator::EnableRight
+        };
+        let lit_s = match self.memory.indicator_since_us {
+            Some(since) if self.memory.indicator == side => {
+                (time_now_us - since) as f64 / 1_000_000.0
+            }
+            _ => return true,
+        };
+        lit_s < signalling.lane_change_lead_s
     }
 
     /// The shift round a stopped vehicle when the passing rules call for one

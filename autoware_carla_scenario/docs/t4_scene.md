@@ -134,6 +134,12 @@ error (exit 2) before anything is written, and so is a `--lanelet2` or
 `--xodr` that is not a file (unless `--no-map`, which reads neither). Ctrl-C prints
 `scenario-t4scene: interrupted` and exits 130.
 
+Under a directory, only regular files (or links to them) are logs: a
+`*.trajectory.jsonl` that is a FIFO, a socket, a directory or a dangling
+link is left out with a warning naming it, rather than blocking the command
+until something writes to it (#3604). A log named on the command line that
+is no regular file fails, naming it, without being opened.
+
 A log whose last line is cut off -- a run killed while it wrote its last
 tick -- is converted without that line, with a warning; a line that is not
 JSON before the last, or a record that cannot be used, fails the log with

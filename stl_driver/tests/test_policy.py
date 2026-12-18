@@ -10,13 +10,16 @@ suite would notice.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
+import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from carla_driver_interface.driver import DriveContext, SessionState
+from carla_driver_interface.driver import DriveContext, SessionState, TurnIndicator
 from carla_driver_interface.geometry import Pose, Trajectory
 from carla_driver_interface.protocol import (
     AABB,
@@ -804,3 +807,92 @@ def test_a_rule_that_does_not_fit_the_horizon_is_refused_at_construction():
     late = Rule("late", Always(column("speed", Col.SPEED) > 0.0, interval=[0, 400]), 1.0, 1.0)
     with pytest.raises(ValueError, match="late"):
         EgoPolicy(rules=RuleSet([late]))
+
+
+# ---------------------------------------------------------------------------
+# Signalling at the usual traffic-law timings
+# ---------------------------------------------------------------------------
+
+
+def _across_a_junction() -> np.ndarray:
+    """45 m straight, then a right turn on a 12 m radius: across a wide
+    junction whose lanes run straight for 20 m before they bend."""
+    straight = [[float(x), 0.0, 0.0] for x in range(0, 45, 2)]
+    arc = [
+        [45.0 + 12.0 * math.sin(a), -12.0 + 12.0 * math.cos(a), 0.0]
+        for a in np.linspace(0.0, math.pi / 2, 20)
+    ]
+    out = [[57.0, -12.0 - float(d), 0.0] for d in range(2, 40, 2)]
+    return np.array(straight + arc + out)
+
+
+class _JunctionMap:
+    """A Lanelet2 map set as ``ctx.map`` is: its file, one junction lanelet
+    from x = 25 m (the junction's entry) on, round the corner."""
+
+    format = "lanelet2"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
+        return np.full(n, 5.0), np.full(n, 5.0)
+
+
+def _junction_osm(path: Path) -> Path:
+    nodes = {1: (25.0, 2.0), 2: (60.0, 2.0), 3: (60.0, -50.0), 4: (25.0, -2.0), 5: (54.0, -50.0)}
+    xml = ['<?xml version="1.0"?>', '<osm version="0.6">']
+    for i, (x, y) in nodes.items():
+        xml.append(
+            f'<node id="{i}" lat="0" lon="0">'
+            f'<tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+        )
+    xml.append('<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/></way>')
+    xml.append('<way id="11"><nd ref="4"/><nd ref="5"/></way>')
+    xml.append(
+        '<relation id="20"><member type="way" ref="10" role="left"/>'
+        '<member type="way" ref="11" role="right"/>'
+        '<tag k="type" v="lanelet"/><tag k="subtype" v="road"/>'
+        '<tag k="turn_direction" v="right"/></relation>'
+    )
+    xml.append("</osm>")
+    path.write_text("\n".join(xml))
+    return path
+
+
+def test_a_turn_across_a_wide_junction_is_signalled_from_30_m_before_its_entry(tmp_path):
+    route = _across_a_junction()
+    # Without a map the start of the bend, 45 m on, is all there is to go by.
+    blind = EgoPolicy()
+    assert (
+        blind.drive(context(route=route, uuid="blind")).turn_indicator == TurnIndicator.NO_COMMAND
+    )
+    seeing = EgoPolicy()
+    ctx = dataclasses.replace(
+        context(route=route, uuid="seeing"), map=_JunctionMap(_junction_osm(tmp_path / "map.osm"))
+    )
+    assert seeing.drive(ctx).turn_indicator == TurnIndicator.ENABLE_RIGHT
+
+
+def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
+    from stl_driver.policy import _Junctions
+
+    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()[:, :2]
+    assert junctions.entry_ahead_m(route) == pytest.approx(24.0)
+    assert junctions.entry_ahead_m(route[13:]) == 0.0
+    assert junctions.entry_ahead_m(np.array([[0.0, 10.0], [20.0, 10.0]])) is None
+
+
+def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):
+    # The route one lane to the left: signal, and keep to the lane meanwhile.
+    beside = straight_route() + np.array([0.0, 3.5, 0.0])
+    uuid = fresh(policy, "beside")
+    first = policy.drive(context(route=beside, uuid=uuid))
+    assert first.turn_indicator == TurnIndicator.ENABLE_LEFT
+    assert first.debug_scalars["lane_change_held"] == 1.0
+    assert abs(first.trajectory_in_rig.poses[-1].position[1]) < 0.3
+    later = policy.drive(context(route=beside, uuid=uuid, time_now_us=TIME_NOW_US + 3_100_000))
+    assert "lane_change_held" not in later.debug_scalars
+    assert later.trajectory_in_rig.poses[-1].position[1] > 1.5
