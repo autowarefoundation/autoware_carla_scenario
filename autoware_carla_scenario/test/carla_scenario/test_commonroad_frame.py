@@ -10,6 +10,7 @@ radius, and the order the others come in.
 
 from __future__ import annotations
 
+import logging
 import math
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -319,13 +320,13 @@ _NON_FINITE = [math.nan, math.inf, -math.inf]
 
 
 @pytest.mark.parametrize("bad", _NON_FINITE)
-@pytest.mark.parametrize("axis", [0, 1, 2])
-def test_a_road_user_whose_position_is_not_finite_is_left_out(
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_road_user_whose_x_or_y_is_not_finite_is_left_out(
     bad: float, axis: int
 ) -> None:
-    """A position that cannot be read is within no radius of the ego and on
-    no level of road: the road user is left out, and the others are sent, so
-    that the worker does not fail the whole frame for it (#3633)."""
+    """A position in the plane that cannot be read is within no radius of
+    the ego: the road user is left out, and the others are sent, so that the
+    worker does not fail the whole frame for it (#3633)."""
     ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
     near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
     far = _Actor(3, (5000.0, 0.0, 0.0), 0.0)
@@ -340,13 +341,71 @@ def test_a_road_user_whose_position_is_not_finite_is_left_out(
     assert [o["id"] for o in frame.others] == [2, 5]
 
 
+@pytest.mark.parametrize(
+    ("z", "sent"),
+    [
+        # Not sent, and a NaN height reads as the ego's level: leaving it out
+        # would understate how critical the frame is.
+        (math.nan, True),
+        # Above every level of road: on another level than the ego's.
+        (math.inf, False),
+        # Under the map: hidden.
+        (-math.inf, False),
+    ],
+)
+def test_a_road_user_whose_z_is_not_finite_is_filtered_as_any_other(
+    z: float, sent: bool
+) -> None:
+    ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
+    near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
+    unreadable = _Actor(4, (5.0, 0.0, z), 0.0)
+    frame = cr_frame.read_frame(_World([ego, near, unreadable]), 100.0)  # type: ignore[arg-type]
+    assert frame is not None
+    assert [o["id"] for o in frame.others] == ([2, 4] if sent else [2])
+    assert all(
+        math.isfinite(value)
+        for other in frame.others
+        for value in other.values()
+        if isinstance(value, float)
+    )
+
+
+def test_an_unplaceable_road_user_is_warned_about_once(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cr_frame, "_warned_unplaceable", set())
+    ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
+    world = _World([ego, _Actor(4, (math.nan, 0.0, 0.0), 0.0)])
+    with caplog.at_level(logging.DEBUG, logger=cr_frame.__name__):
+        for _ in range(3):
+            cr_frame.read_frame(world, 100.0)  # type: ignore[arg-type]
+        cr_frame.read_frame(  # type: ignore[arg-type]
+            _World([ego, _Actor(6, (0.0, math.inf, 0.0), 0.0)]), 100.0
+        )
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2
+    assert "road user 4 " in warnings[0] and "road user 6 " in warnings[1]
+
+
+def test_the_unplaceable_warnings_stay_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warned: set[int] = set()
+    monkeypatch.setattr(cr_frame, "_warned_unplaceable", warned)
+    for actor_id in range(cr_frame._WARNED_UNPLACEABLE_MAX + 10):
+        cr_frame._log_unplaceable(actor_id)
+    assert len(warned) <= cr_frame._WARNED_UNPLACEABLE_MAX
+
+
 @pytest.mark.parametrize("bad", _NON_FINITE)
-@pytest.mark.parametrize("reading", ["yaw", "velocity", "acceleration", "extent"])
+@pytest.mark.parametrize(
+    "reading", ["yaw", "velocity", "acceleration", "yaw_rate", "extent"]
+)
 def test_a_placed_road_user_with_a_reading_that_is_not_finite_is_sent(
     bad: float, reading: str
 ) -> None:
-    """A road user placed near the ego whose heading, velocity, acceleration
-    or box is not finite is sent as it is read, for the worker to fail the
+    """A road user placed near the ego whose heading, velocity, acceleration,
+    yaw rate or box is not finite is sent as it is read, for the worker to fail the
     frame with (#2342): leaving it out would read the frame as safer than it
     is.  A box of -inf is a degenerate one, 0.1 m, as any box under that is."""
     ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
@@ -355,6 +414,7 @@ def test_a_placed_road_user_with_a_reading_that_is_not_finite_is_sent(
         "yaw": {"yaw": bad},
         "velocity": {"velocity": (bad, 0.0)},
         "acceleration": {"acceleration": (0.0, bad)},
+        "yaw_rate": {"yaw_rate": bad},
         "extent": {"extent": (bad, 0.9)},
     }
     kwargs = readings[reading]
@@ -367,6 +427,7 @@ def test_a_placed_road_user_with_a_reading_that_is_not_finite_is_sent(
         "yaw": ("yaw", -bad),
         "velocity": ("vx", bad),
         "acceleration": ("ay", -bad),
+        "yaw_rate": ("yaw_rate", -bad),
         "extent": ("length", max(2.0 * bad, 0.1)),
     }[reading]
     sent = frame.others[0][field]

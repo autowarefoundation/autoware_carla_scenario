@@ -611,12 +611,17 @@ folds them. CommonRoad's scenario is planar, so the road users on another
 level of road than the ego's -- more than 1 m above or below its box, and
 higher or lower than a 10 % grade climbs over the distance between them, so a
 lead on the same road up a slope stays in -- are left out of it, as they are
-of the collisions. A road user whose position is NaN or
-infinite cannot be placed, so it is left out as well and the frame is read
-against the others. A road user placed within `radius_m` whose heading,
-velocity, acceleration or box is NaN or infinite, or an ego that cannot be
-read, fails the frame's measures instead: leaving it out would understate how
-critical the frame is.
+of the collisions. A road user whose `x` or `y` is NaN or
+infinite cannot be placed, so it is left out as well (with a warning the first
+time for each actor) and the frame is read against the others. Its height is
+not sent: one whose `z` is NaN reads as on the ego's level and is sent, one
+whose `z` is infinite is hidden or on another level. A road user placed within
+`radius_m` whose heading, velocity, acceleration, yaw rate or box is NaN or
+infinite, or an ego whose sent readings are not finite, fails the frame's
+measures instead: leaving it out would understate how critical the frame is.
+An acceleration or a yaw rate that cannot be read at all is zero, and a box of
+`-inf` is clamped to 0.1 m as any degenerate box is, so neither fails the
+frame; the box's height (`extent.z`) is not sent.
 
 | Key | Unit | Reads | Folds with |
 |---|---|---|---|

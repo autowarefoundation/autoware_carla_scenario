@@ -8,13 +8,19 @@ kind, in the CommonRoad frame of the map.  That frame is the OpenDRIVE's
 left-handed, so ``y``, the yaw and the yaw rate change sign
 (:func:`to_commonroad`).
 
-A road user whose position is not finite (NaN or infinite) cannot be placed,
-so it is within no radius of the ego and is left out of the frame (#3633):
-otherwise the worker would fail the frame for it (#2342), leaving every
-measure unread for an actor that may be anywhere.  A road user placed near the
-ego whose heading, velocity, acceleration or box is not finite is sent as it
-is read, and so is the ego: the worker fails the frame (#2342), as leaving out
-a road user it cannot read would understate how critical the frame is.
+A road user whose ``x`` or ``y`` is not finite (NaN or infinite) cannot be
+placed in the plane, so it is within no radius of the ego and is left out of
+the frame (#3633): otherwise the worker would fail the frame for it (#2342),
+leaving every measure unread for an actor that may be anywhere.  Its height
+is not sent: one whose ``z`` is NaN reads as on the ego's level and is sent,
+one whose ``z`` is infinite is hidden or on another level.  A road user placed
+near the ego whose heading, velocity, acceleration, yaw rate or box is not
+finite is sent as it is read, and so is the ego: the worker fails the frame
+(#2342), as leaving out a road user it cannot read would understate how
+critical the frame is.  An acceleration or a yaw rate that cannot be read at
+all is zero, and a box of ``-inf`` is a degenerate one, 0.1 m, as any box
+under that is, so neither fails the frame; the box's height (``extent.z``) is
+not sent.
 """
 
 from __future__ import annotations
@@ -40,6 +46,29 @@ if TYPE_CHECKING:
 __all__ = ["Frame", "read_frame", "to_commonroad"]
 
 logger = logging.getLogger(__name__)
+
+#: The ids of the road users already warned about as unplaceable, so that each
+#: is warned about once (later at debug level); cleared when it reaches
+#: :data:`_WARNED_UNPLACEABLE_MAX`, to stay bounded.
+_warned_unplaceable: set[int] = set()
+_WARNED_UNPLACEABLE_MAX = 1024
+
+
+def _log_unplaceable(actor_id: int) -> None:
+    """Log that the road user *actor_id* is left out as unplaceable: a
+    warning the first time, debug after."""
+    if actor_id in _warned_unplaceable:
+        logger.debug("road user %s left out: its x or y is not finite", actor_id)
+        return
+    if len(_warned_unplaceable) >= _WARNED_UNPLACEABLE_MAX:
+        _warned_unplaceable.clear()
+    _warned_unplaceable.add(actor_id)
+    logger.warning(
+        "road user %s left out of the CommonRoad frame: its x or y is not "
+        "finite (warned once per actor)",
+        actor_id,
+    )
+
 
 #: One road user, as the worker's ``Actor`` reads it.
 ActorState = dict[str, Any]
@@ -191,11 +220,10 @@ def _road_users_near(
             continue
         transform = actor.get_transform()
         location = transform.location
-        # A position that cannot be read is nowhere near the ego (#3633).
-        if not all(
-            math.isfinite(float(c)) for c in (location.x, location.y, location.z)
-        ):
-            logger.debug("road user %s left out: its position is not finite", actor.id)
+        # A position in the plane that cannot be read is nowhere near the ego
+        # (#3633).  Its height is not sent; a NaN one reads as the ego's level.
+        if not (math.isfinite(float(location.x)) and math.isfinite(float(location.y))):
+            _log_unplaceable(int(actor.id))
             continue
         # A road user parked under the map (hidden) is out of the scene.
         if location.z < HIDDEN_BELOW_M:
