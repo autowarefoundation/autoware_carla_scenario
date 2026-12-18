@@ -21,7 +21,9 @@ extra still resolves and adds nothing.
   before. `driver.lanelet2_path` and `driver.t4_scene` no longer need it set;
   they refuse only `false`.
 - **A map that cannot be converted** now fails the run that uses the
-  default, with the error and `driver.map_dir=false` named.
+  default, with the error and `driver.map_dir=false` named. Where roadgen is
+  not installed (Pyodide, the editor's preview), the default writes no map,
+  as before, and says so once.
 
 ## To 32.0.0: the viewer and the server-rendered editor are removed
 

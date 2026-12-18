@@ -22,8 +22,10 @@ then the entity is not initialized, so the runner holds the scenario clock.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import logging
 import math
+import sys
 import uuid
 from pathlib import Path
 from typing import (
@@ -100,6 +102,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+#: Whether :meth:`CarlaDriverEntity._no_roadgen_for_the_default_map` has said,
+#: in this process, that the default map is skipped.
+_WARNED_NO_ROADGEN = False
 
 #: The lane width a lateral shift moves by where the map gives none, m.
 _LANE_WIDTH_M: float = 3.5
@@ -832,6 +838,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         With T4Scenes, the run's Lanelet2 map they reference goes into the set
         too, as its ``t4`` format.
 
+        Unset, on a platform roadgen is not a dependency on (Pyodide, the
+        editor's preview), it writes none either, saying so once per process.
+
         Raises:
             RuntimeError: The map could not be written to the default
                 directory: the error, naming ``driver.map_dir=false`` to run
@@ -842,6 +851,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return ""
         if self._config.map_dir is not None:
             return self._export_map(directory)
+        if self._no_roadgen_for_the_default_map():
+            return ""
         try:
             return self._export_map(directory)
         except Exception as exc:
@@ -851,6 +862,27 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 "driver.map_dir to another directory, or driver.map_dir=false "
                 "to run without a map (the policy then gets no traffic lights)"
             ) from exc
+
+    def _no_roadgen_for_the_default_map(self) -> bool:
+        """Whether the default map is skipped: roadgen, which converts it, is
+        not installed, and nothing asks for a map (no ``lanelet2_path``, no
+        ``t4_scene``), as on Pyodide, where it is no dependency (#3621)."""
+        config = self._config
+        if config.lanelet2_path is not None or config.t4_scene:
+            return False
+        if importlib.util.find_spec("roadgen") is not None:
+            return False
+        global _WARNED_NO_ROADGEN
+        if not _WARNED_NO_ROADGEN:
+            _WARNED_NO_ROADGEN = True
+            # Expected where roadgen has no build; a broken install elsewhere.
+            log = logger.info if sys.platform == "emscripten" else logger.warning
+            log(
+                "roadgen is not installed, so the driver policy gets no map and "
+                "no traffic lights (driver.map_dir is unset); install roadgen, "
+                "or set driver.map_dir=false to say so"
+            )
+        return True
 
     def _export_map(self, map_dir: str) -> str:
         """Write the map set under *map_dir*; its id (:meth:`_write_map`)."""

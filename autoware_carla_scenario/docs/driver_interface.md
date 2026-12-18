@@ -874,7 +874,9 @@ The default directory is per user and kept between runs, so a map is converted o
 (a few seconds to a minute, by its size) and later runs reuse its set (about a second).
 A map that cannot be written there fails the run, naming the error and
 `driver.map_dir=false`, which runs without a map; so does one that cannot be written
-to a directory `driver.map_dir` names. Before 34.0.0 the default, `null`, wrote no map
+to a directory `driver.map_dir` names. Where roadgen is not installed -- it is no
+dependency on Pyodide, where the Scenario Editor's preview runs -- an unset
+`driver.map_dir` writes no map, as before, and says so once. Before 34.0.0 the default, `null`, wrote no map
 ([Migrating](migration.md)). The map id and the lights ride in `renderer_data`, so
 `driver.send_renderer_data=false` sends neither, whatever `driver.map_dir` is.
 

@@ -816,6 +816,41 @@ def test_a_false_map_dir_writes_no_map(tmp_path: Path) -> None:
     assert entity._write_map() == ""  # noqa: SLF001
 
 
+def test_without_roadgen_the_default_map_is_skipped_once_said(
+    opendrive: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Where roadgen is no dependency (Pyodide, the editor's preview), an unset
+    driver.map_dir writes no map, as before, and says so once."""
+    from autoware_carla_scenario.driver import hdmap_files
+    from autoware_carla_scenario.entity import carla_driver_entity
+    from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
+
+    monkeypatch.setitem(sys.modules, "roadgen", None)  # importing it now fails
+    monkeypatch.setattr(carla_driver_entity, "_WARNED_NO_ROADGEN", False)
+    monkeypatch.setattr(hdmap_files, "default_map_dir", lambda: tmp_path / "cache")
+    for _ in range(2):
+        entity = CarlaDriverEntity(DriverClientConfig(), client=MagicMock())
+        entity._map = SimpleNamespace(  # noqa: SLF001
+            name="Carla/Maps/Town", to_opendrive=lambda: opendrive
+        )
+        with caplog.at_level("INFO"):
+            assert entity._write_map() == ""  # noqa: SLF001
+    said = [r for r in caplog.records if "roadgen is not installed" in r.message]
+    assert len(said) == 1
+    assert not (tmp_path / "cache").exists()
+
+    # A directory the run names still needs roadgen.
+    named = CarlaDriverEntity(
+        DriverClientConfig(map_dir=str(tmp_path / "named")), client=MagicMock()
+    )
+    named._map = entity._map  # noqa: SLF001
+    with pytest.raises(ImportError, match="needs roadgen"):
+        named._write_map()  # noqa: SLF001
+
+
 def test_a_map_the_default_directory_cannot_take_fails_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
