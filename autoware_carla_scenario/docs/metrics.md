@@ -611,7 +611,10 @@ folds them. CommonRoad's scenario is planar, so the road users on another
 level of road than the ego's -- more than 1 m above or below its box, and
 higher or lower than a 10 % grade climbs over the distance between them, so a
 lead on the same road up a slope stays in -- are left out of it, as they are
-of the collisions.
+of the collisions. A road user any of whose readings (its
+position, heading, velocity, acceleration or box) is NaN or infinite is left
+out as well, so that the frame is read against the others; an ego that cannot
+be read fails the frame's measures.
 
 | Key | Unit | Reads | Folds with |
 |---|---|---|---|

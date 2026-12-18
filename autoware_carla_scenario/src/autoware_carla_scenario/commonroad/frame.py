@@ -7,12 +7,19 @@ kind, in the CommonRoad frame of the map.  That frame is the OpenDRIVE's
 (roadgen writes the scenario in it): right-handed, where CARLA's is
 left-handed, so ``y``, the yaw and the yaw rate change sign
 (:func:`to_commonroad`).
+
+A road user any of whose readings is not finite (a NaN or an infinite
+position, heading, velocity, acceleration or box) is left out of the frame:
+the worker fails a frame with one (#2342), which would leave every measure of
+the frame unread for the sake of one actor (#3633).  The ego is sent as it is
+read: a frame whose ego cannot be read fails in the worker.
 """
 
 from __future__ import annotations
 
+import logging
 import math
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..constants import EGO_ROLE_NAME
@@ -29,6 +36,8 @@ if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 __all__ = ["Frame", "read_frame", "to_commonroad"]
+
+logger = logging.getLogger(__name__)
 
 #: One road user, as the worker's ``Actor`` reads it.
 ActorState = dict[str, Any]
@@ -131,6 +140,12 @@ class _RoadUser:
         self.kinematics = kinematics
 
 
+def _is_finite(kinematics: _Kinematics) -> bool:
+    """Whether every field of *kinematics* is finite (neither NaN nor
+    infinite)."""
+    return all(math.isfinite(value) for value in astuple(kinematics))
+
+
 def _road_user(actor: "carla.Actor") -> _RoadUser:
     """*actor* as a road user; its id is CARLA's, which is positive, as
     CommonRoad's must be."""
@@ -180,11 +195,19 @@ def _road_users_near(
             continue
         transform = actor.get_transform()
         location = transform.location
+        # A position that cannot be read is nowhere near the ego (#3633).
+        if not all(
+            math.isfinite(float(c)) for c in (location.x, location.y, location.z)
+        ):
+            logger.debug("road user %s left out: its position is not finite", actor.id)
+            continue
         # A road user parked under the map (hidden) is out of the scene.
         if location.z < HIDDEN_BELOW_M:
             continue
         planar = math.hypot(location.x - centre.x, location.y - centre.y)
-        if planar > radius_m:
+        # Written so that a NaN distance (an ego whose position cannot be
+        # read) leaves the road user out.
+        if not planar <= radius_m:
             continue
         if on_another_level(ego_span, actor_vertical_span(actor, transform), planar):
             continue
@@ -196,14 +219,21 @@ def _read_road_users(
     world: "carla.World", radius_m: float
 ) -> Optional[tuple[_RoadUser, list[_RoadUser]]]:
     """The ego and the road users within *radius_m* of it
-    (:func:`_road_users_near`), typed; ``None`` without an ego."""
+    (:func:`_road_users_near`) whose readings are all finite, typed; ``None``
+    without an ego."""
     ego = find_actor_in_world(world, EGO_ROLE_NAME)
     if ego is None:
         return None
     ego_user = _road_user(ego)
-    others: list[_RoadUser] = [
-        _road_user(actor) for actor in _road_users_near(world, ego, radius_m)
-    ]
+    others: list[_RoadUser] = []
+    for actor in _road_users_near(world, ego, radius_m):
+        user = _road_user(actor)
+        # One unreadable road user would fail every measure of the frame in
+        # the worker; it is left out instead (#3633).
+        if not _is_finite(user.kinematics):
+            logger.debug("road user %s left out: a reading is not finite", actor.id)
+            continue
+        others.append(user)
     return ego_user, others
 
 

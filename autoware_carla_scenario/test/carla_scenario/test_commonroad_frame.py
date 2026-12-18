@@ -313,3 +313,76 @@ def test_alone(radius: float) -> None:
     ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
     frame = cr_frame.read_frame(_World([ego]), radius)  # type: ignore[arg-type]
     assert frame is not None and frame.others == []
+
+
+_NON_FINITE = [math.nan, math.inf, -math.inf]
+
+
+@pytest.mark.parametrize("bad", _NON_FINITE)
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_road_user_whose_position_is_not_finite_is_left_out(
+    bad: float, axis: int
+) -> None:
+    """A position that cannot be read is within no radius of the ego and on
+    no level of road: the road user is left out, and the others are sent, so
+    that the worker does not fail the whole frame for it (#3633)."""
+    ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
+    near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
+    far = _Actor(3, (5000.0, 0.0, 0.0), 0.0)
+    position = [5.0, 0.0, 0.0]
+    position[axis] = bad
+    unreadable = _Actor(4, (position[0], position[1], position[2]), 0.0)
+    after = _Actor(5, (-5.0, 0.0, 0.0), 0.0)
+    frame = cr_frame.read_frame(  # type: ignore[arg-type]
+        _World([ego, near, far, unreadable, after]), 100.0
+    )
+    assert frame is not None
+    assert [o["id"] for o in frame.others] == [2, 5]
+
+
+@pytest.mark.parametrize("bad", _NON_FINITE)
+@pytest.mark.parametrize("reading", ["yaw", "velocity", "acceleration", "extent"])
+def test_a_road_user_with_a_reading_that_is_not_finite_is_left_out(
+    bad: float, reading: str
+) -> None:
+    """A heading, a velocity, an acceleration or a box that is not finite
+    would fail the frame in the worker just the same: the road user is left
+    out, the others sent (#3633).  A box of -inf is a degenerate one, 0.1 m,
+    as any box under that is."""
+    ego = _Actor(1, (0.0, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)})
+    near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
+    readings: dict[str, dict[str, Any]] = {
+        "yaw": {"yaw": bad},
+        "velocity": {"velocity": (bad, 0.0)},
+        "acceleration": {"acceleration": (0.0, bad)},
+        "extent": {"extent": (bad, 0.9)},
+    }
+    kwargs = readings[reading]
+    yaw = kwargs.pop("yaw", 0.0)
+    unreadable = _Actor(3, (8.0, 0.0, 0.0), yaw, **kwargs)
+    frame = cr_frame.read_frame(_World([ego, unreadable, near]), 100.0)  # type: ignore[arg-type]
+    assert frame is not None
+    degenerate = reading == "extent" and bad < 0.0
+    assert [o["id"] for o in frame.others] == ([3, 2] if degenerate else [2])
+    if degenerate:
+        assert frame.others[0]["length"] == 0.1
+    assert all(
+        math.isfinite(value)
+        for other in frame.others
+        for value in other.values()
+        if isinstance(value, float)
+    )
+
+
+def test_an_ego_whose_position_is_not_finite_is_sent_as_read() -> None:
+    """The ego is sent as it is read, for the worker to fail the frame with
+    (#2342); no road user is within a radius of a position that cannot be
+    read."""
+    ego = _Actor(
+        1, (math.nan, 0.0, 0.0), 0.0, attributes={"role_name": str(EGO_ROLE_NAME)}
+    )
+    near = _Actor(2, (5.0, 0.0, 0.0), 0.0)
+    frame = cr_frame.read_frame(_World([ego, near]), 100.0)  # type: ignore[arg-type]
+    assert frame is not None
+    assert math.isnan(frame.ego["x"])
+    assert frame.others == []
