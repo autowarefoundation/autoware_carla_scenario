@@ -64,6 +64,7 @@ from .ego_base_link import clear_ego_base_link
 from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
 from .signals.registry import clear_signal_controllers
+from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
 from .seed import check_seed, set_run_seed
 from .server import CarlaServerManager
@@ -1163,20 +1164,33 @@ class _ScenarioClock:
 MIN_TICK_RATE_HZ: float = 1e-9
 
 
-def check_max_tick_rate(rate: Optional[float]) -> None:
-    """Refuse a positive ``max_tick_rate_hz`` below :data:`MIN_TICK_RATE_HZ`,
-    whose interval time.sleep() cannot wait out.
+def check_max_tick_rate(rate: Optional[float]) -> Optional[float]:
+    """*rate* as ``max_tick_rate_hz``, checked: a finite number, and a positive
+    one at least :data:`MIN_TICK_RATE_HZ`, whose interval time.sleep() can
+    wait out.
 
-    *None*, as a rate of 0 or less, leaves the run uncapped, as before.
+    *None*, as a rate of 0 or less, leaves the run uncapped, as before.  A
+    bool (``True`` is no 1 Hz cap), a string or anything else that is not a
+    number is refused as
+    :func:`~autoware_carla_scenario.number_settings.number_setting` refuses
+    it, and so are a NaN and an infinity, which used to run uncapped (#3660),
+    as ``server.max_tick_rate_hz`` refuses them.
+
+    Returns:
+        *None*, or *rate* as a ``float``.
 
     Raises:
         ValueError: naming the key.
     """
-    if rate is not None and 0.0 < rate < MIN_TICK_RATE_HZ:
+    if rate is None:
+        return None
+    number = finite_number_setting("max_tick_rate_hz", rate)
+    if 0.0 < number < MIN_TICK_RATE_HZ:
         raise ValueError(
             f"max_tick_rate_hz must be at least 1e-9 Hz (one tick every 1e9 s), "
             f"got {shown(rate)}"
         )
+    return number
 
 
 class ScenarioRunner:
@@ -1291,8 +1305,9 @@ class ScenarioRunner:
                 world, or *None* to step as fast as the server allows.  Slow
                 that down to the rate of the slowest client reading the
                 simulation: a client that cannot service every tick sees the
-                world jump, not step.  A positive rate is at least
-                :data:`MIN_TICK_RATE_HZ` (:func:`check_max_tick_rate`).
+                world jump, not step.  The rate is a finite number, and a
+                positive one is at least :data:`MIN_TICK_RATE_HZ`
+                (:func:`check_max_tick_rate`).
             traffic_backend: What drives the vehicles the scenario did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*,
                 which is what every scenario written before the backend seam
@@ -1317,15 +1332,15 @@ class ScenarioRunner:
             ValueError: *world_reset* is not ``"reload"`` or ``"soft"``, or
                 *reload_every* is no whole number (a bool included) or is
                 negative, or *timeout_seconds* is not positive and finite,
-                or *max_tick_rate_hz* is positive but below
-                :data:`MIN_TICK_RATE_HZ`.
+                or *max_tick_rate_hz* is not a finite number, or is positive
+                but below :data:`MIN_TICK_RATE_HZ`.
         """
         check_world_reset(world_reset, reload_every)
         # Refused now, not once a run has set the world up and spawned the
         # ego, where the default timeout is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
         # Refused now, not as an OverflowError at the second tick (time.sleep).
-        check_max_tick_rate(max_tick_rate_hz)
+        max_tick_rate_hz = check_max_tick_rate(max_tick_rate_hz)
         self._world_reset = world_reset
         self._reload_every = reload_every
         self._soft_resets = 0

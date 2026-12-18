@@ -320,7 +320,8 @@ class ScenarioQueue:
             max_tick_rate_hz: Upper bound on how fast the runner steps the
                 world, or *None* to step as fast as the server allows.  Cap it
                 to the rate of the slowest client reading the simulation.  A
-                positive rate is at least 1e-9 Hz (``check_max_tick_rate()``).
+                rate is a finite number, and a positive one is at least
+                1e-9 Hz (``check_max_tick_rate()``).
             cooldown_max_retries: Maximum number of retries when a scenario run
                 fails (e.g. due to CARLA communication errors).  After each
                 failed attempt a cooldown wait is inserted before the next
@@ -422,7 +423,8 @@ class ScenarioQueue:
                 *overwrite_xodr* is set without both *xodr_path* and
                 *map_name*, or *server_backend* is unknown, or is given with a
                 *server* whose backend is another one, or
-                *max_tick_rate_hz* is positive but below 1e-9 Hz,
+                *max_tick_rate_hz* is not a finite number, or is positive but
+                below 1e-9 Hz,
                 or *server* is given with a *host* or *port* that is neither
                 the default nor the server's, or *traffic_backend* cannot
                 write under *output_dir*
@@ -434,7 +436,7 @@ class ScenarioQueue:
         check_run_timeout(timeout_seconds, key="timeout_seconds")
         # And a tick rate whose interval time.sleep() cannot wait out, which
         # raised an OverflowError at each case's second tick.
-        check_max_tick_rate(max_tick_rate_hz)
+        max_tick_rate_hz = check_max_tick_rate(max_tick_rate_hz)
         # And the cooldown: an infinite one made every retry an OverflowError,
         # and 1.5 retries a TypeError, inside run_all() (#2936).
         cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)
