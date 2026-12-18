@@ -400,6 +400,11 @@ The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
 one of an actor's disc centres has to be within `lead_capture_half_width_m`
 of the route.
+An actor whose heading could not be read lays its discs along a stand-in
+heading, so which of them reach the lane would depend on how the map lies
+(#3651).  It is in the lane instead when its centre is within
+`lead_capture_half_width_m` plus half its square's side: the circle that
+covers it at any heading reaches the lane, wherever its discs could be.
 It is chosen once, at t = 0, and followed over the horizon, so a car
 overtaking from behind is never adopted half way through it.  "Ahead" starts
 at the middle of the ego's body rather than at its bumper, and it is the
