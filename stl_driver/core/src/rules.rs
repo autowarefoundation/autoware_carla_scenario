@@ -1,6 +1,7 @@
-//! **The driving specification** (`rules.py`): ten formulas that say what the
-//! vehicle may and may not do, ten that say when it signals a turn or a lane
-//! change, and three that say when it goes round a stopped vehicle. Built
+//! **The driving specification** (`rules.py`): ten formulas (eleven with the
+//! turn speed cap) that say what the vehicle may and may not do, ten that say
+//! when it signals a turn or a lane change, and three that say when it goes
+//! round a stopped vehicle. Built
 //! from the config, in Python's order, with Python's weights, margins, hard
 //! flags and descriptions; `docs/RULES.md` explains why each is phrased as it is.
 //!
@@ -54,7 +55,7 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
         gt(col::OBSTRUCTION, limits.liveness_clearance_m),
     ]);
 
-    let rules = vec![
+    let mut rules = vec![
         // -- legality --------------------------------------------------------
         // Against a limit no lower than the speed reference
         // (`rollout::speed_reference`), a comfortable slow-down to it: the
@@ -188,6 +189,25 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
             "Cover a reasonable distance over the planning horizon.".into(),
         ),
     ];
+    // -- a law's cap, kept to whatever else it costs ------------------------
+    // Only with one to keep to: the turn speed cap is off by default. Its
+    // priority, not its weight, keeps the plan to it; the small margin keeps
+    // the objective from paying to stay further under it.
+    if config.turning.speed_mps.is_some() {
+        rules.push(
+            Rule::new(
+                "speed_zone",
+                always(gt(col::ZONE_HEADROOM, 0.0), None),
+                1.0,
+                0.05,
+                false,
+                "Keep under a hard speed zone's limit (a turn through a junction under \
+                 turning.speed_mps), or slow towards it at limits.pace_accel_mps2."
+                    .into(),
+            )
+            .with_priority(1),
+        );
+    }
     validate_rules(&rules, horizon.n_steps)?;
     Ok(rules)
 }
@@ -222,14 +242,8 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
     ];
     let still_across = |lit: usize, across: usize| and(vec![gt(lit, 0.0), gt(across, 0.0)]);
     let turn = |swing: usize, degrees: f64| eventually(gt(swing, degrees), ahead);
-    let rule = |name: String, formula, description: String| Rule {
-        name,
-        formula,
-        weight: 1.0,
-        margin: 1.0,
-        hard: false,
-        description,
-        unbounded_penalty: false,
+    let rule = |name: String, formula, description: String| {
+        Rule::new(&name, formula, 1.0, 1.0, false, description)
     };
     let mut rules = Vec::new();
     // -- signal before turning: from `turn_lead_m` before the turn starts,

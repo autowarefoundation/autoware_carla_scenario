@@ -29,6 +29,9 @@ comfort          □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lat_accel| < 2.5)
 makes_progress   (□ clear) ⇒ ◇[0,4s] (progress_slack > 0)
 ```
 
+With the turn speed cap set (`turning.speed_mps`), an eleventh,
+`speed_zone □ (zone_headroom > 0)`, keeps to it.
+
 `uv run stl-driver explain` prints the live specification with its bounds.
 [`docs/RULES.md`](docs/RULES.md) explains why each rule is phrased the way it
 is.

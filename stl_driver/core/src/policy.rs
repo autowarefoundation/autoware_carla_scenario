@@ -20,16 +20,16 @@ use crate::passing::{
     choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassingHistory,
 };
 use crate::perception::{
-    actors_in_rig, forecast_actors, light_requires_stop, pad_actor_discs, read_traffic_light,
-    standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
+    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy, speed_reference, Params, RolloutInputs};
+use crate::rollout::{plan_xy, speed_reference, ActorRole, Params, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
 use crate::signals::{col, DRIVING_COLUMNS};
-use crate::turning::{turn_zone, JunctionSpan};
+use crate::turning::{turn_span, turn_zone, JunctionSpan};
 use crate::Error;
 
 /// The longest interval the acceleration anchor is rate-limited over: a
@@ -165,8 +165,7 @@ pub struct Memory {
     /// The box being gone round, local frame: `(centre, heading, length,
     /// width)`.
     pub passed_box: Option<(P2, P2, f64, f64)>,
-    /// Whether the ego is making a turn `turning.speed_mps` caps
-    /// ([`turn_zone`]).
+    /// Whether the ego is making a turn through a junction ([`turn_span`]).
     #[serde(default)]
     pub turning: bool,
 }
@@ -792,11 +791,18 @@ impl StlDriver {
                 }
             }
         }
+        let following = coming_from_behind(&centres, &radii, table, *station0, config);
+        let roles = excused
+            .iter()
+            .zip(following)
+            .map(|(excused, following)| match (following, *excused > 0.5) {
+                (true, _) => ActorRole::Follower,
+                (false, true) => ActorRole::Aside,
+                (false, false) => ActorRole::Obstacle,
+            })
+            .collect();
         let gate = config.limits.gate_magnitude_m;
-        let speed_zones: Vec<_> =
-            turn_zone(config, input.junction(), table, &mut self.memory.turning)
-                .into_iter()
-                .collect();
+        let turn = turn_span(config, input.junction(), table, &mut self.memory.turning);
         let mut inputs = RolloutInputs {
             route_xy: table.xy.clone(),
             route_tangent: table.tangent.clone(),
@@ -822,9 +828,10 @@ impl StlDriver {
                 None => config.progress_target_m(target_speed, speed_mps),
                 Some(_) => config.paced_progress_target_m(target_speed, speed_mps),
             },
-            actor_excused: Some(excused),
+            actor_role: roles,
             route_end_station_m: Some(route_end_station_m(table, *station0, config)),
-            speed_zones,
+            speed_zones: turn_zone(config, turn).into_iter().collect(),
+            turning_m: turn,
             speed_reference_mps: Vec::new(),
         };
         if !inputs.speed_zones.is_empty() {

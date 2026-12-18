@@ -5,6 +5,8 @@
 mod common;
 
 use common::World;
+use stl_driver_core::geometry::Pose;
+use stl_driver_core::perception::Actor;
 use stl_driver_core::{StlDriver, StlDriverConfig};
 
 #[test]
@@ -186,4 +188,146 @@ fn slows_down_for_a_turn_seen_late() {
             "from {v0} m/s, {entry_x} m out: turned at {inside} m/s"
         );
     }
+}
+
+/// What [`turn_with_a_cyclist`] saw.
+struct CyclistRun {
+    /// The ego's speed at each step.
+    speeds: Vec<f64>,
+    /// Whether the cyclist was behind the ego's centre then.
+    behind: Vec<bool>,
+    /// The peak speed with the ego's front in the junction.
+    inside_peak: f64,
+    /// How far the cyclist's rear was past the ego's front as the ego's
+    /// front entered the junction.
+    cyclist_ahead_at_entry: Option<f64>,
+    /// The least distance between the two centres.
+    nearest: f64,
+    fallbacks: usize,
+    final_x: f64,
+}
+
+/// The turn of [`slows_down_for_a_turn_through_a_junction`] capped at
+/// `cap`, from 40 m short of the junction at 6 m/s, with or without a
+/// cyclist coming up from behind on the inside: 1.8 m left of the lane's
+/// centre, 12 m behind the ego's centre, 1.5 m/s faster, riding straight on
+/// through the junction -- across the ego's path as it turns.
+fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
+    let mut config = StlDriverConfig::default();
+    config.turning.speed_mps = Some(cap);
+    let limits = config.limits.clone();
+    let (front, rear_axle_to_centre) = (limits.ego_front_m(), limits.ego_rear_axle_to_centre_m);
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.x = 20.0;
+    world.speed = 6.0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    let (entry_x, exit_x) = (60.0, 80.0);
+    let (cyclist_y, cyclist_speed, cyclist_size) = (1.8, 7.5, [1.5, 0.7]);
+    let mut cyclist_x = world.x + rear_axle_to_centre - 12.0;
+    let mut run = CyclistRun {
+        speeds: Vec::new(),
+        behind: Vec::new(),
+        inside_peak: 0.0,
+        cyclist_ahead_at_entry: None,
+        nearest: f64::INFINITY,
+        fallbacks: 0,
+        final_x: 0.0,
+    };
+    for _ in 0..300 {
+        let mut input = world.input();
+        let (here, heading) = turn_route(world.x, true);
+        let (sin, cos) = heading.sin_cos();
+        let to_rig = |p: [f64; 2]| {
+            let (dx, dy) = (p[0] - here[0], p[1] - here[1]);
+            [cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_rig(turn_route(world.x + i as f64 * 2.0, true).0);
+                [r[0], r[1], 0.0]
+            })
+            .collect();
+        if world.x < exit_x {
+            input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
+            input.junction_exit_m = Some(exit_x - world.x);
+        }
+        if cyclist {
+            // The anchor is the straight-line pose `world.input` gives: put
+            // the cyclist where the rig frame has it, as seen from there.
+            let rig = to_rig([cyclist_x, cyclist_y]);
+            input.actors = vec![Actor {
+                pose: Pose::from_xyz_yaw(world.x + rig[0], rig[1], 0.0, -heading),
+                velocity_mps: [cos * cyclist_speed, -sin * cyclist_speed, 0.0],
+                size_m: cyclist_size,
+            }];
+        }
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
+        world.advance(&output);
+        cyclist_x += cyclist_speed * dt;
+
+        let (p, h) = turn_route(world.x, true);
+        let centre = [
+            p[0] + h.cos() * rear_axle_to_centre,
+            p[1] + h.sin() * rear_axle_to_centre,
+        ];
+        if cyclist {
+            run.nearest = run
+                .nearest
+                .min((cyclist_x - centre[0]).hypot(cyclist_y - centre[1]));
+        }
+        run.speeds.push(world.speed);
+        run.behind.push(cyclist && cyclist_x < centre[0]);
+        if world.x + front >= entry_x && world.x <= exit_x {
+            run.inside_peak = run.inside_peak.max(world.speed);
+            run.cyclist_ahead_at_entry
+                .get_or_insert((cyclist_x - cyclist_size[0] / 2.0) - (world.x + front));
+        }
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// With the cyclist of [`turn_with_a_cyclist`] coming up from behind, the
+/// ego does not run from it -- never faster than on the same road without
+/// it while the cyclist is behind it -- keeps to the cap, and lets the
+/// cyclist go by before it turns across its path. (Before the follower was
+/// left to keep its own gap, the ego sped off ahead of it, far over the
+/// cap.)
+#[test]
+fn yields_to_a_cyclist_coming_up_on_the_inside_of_a_turn() {
+    let cap = 2.78;
+    let alone = turn_with_a_cyclist(cap, false);
+    let run = turn_with_a_cyclist(cap, true);
+    let fled = (0..run.speeds.len())
+        .filter(|i| run.behind[*i])
+        .map(|i| run.speeds[i] - alone.speeds[i])
+        .fold(f64::NEG_INFINITY, f64::max);
+    // Not to the hundredth: a different search on another road.
+    assert!(fled <= 0.2, "ran {fled} m/s faster from the cyclist");
+    assert!(
+        run.inside_peak <= cap + 0.05,
+        "turned at {} m/s",
+        run.inside_peak
+    );
+    let ahead = run
+        .cyclist_ahead_at_entry
+        .expect("never entered the junction");
+    assert!(
+        ahead > 0.0,
+        "turned in with the cyclist {ahead} m from passing"
+    );
+    assert!(
+        run.nearest > 1.5,
+        "came within {} m of the cyclist",
+        run.nearest
+    );
+    assert_eq!(run.fallbacks, 0, "needed the emergency plan");
+    assert!(run.final_x > 90.0, "stuck at {}", run.final_x);
 }

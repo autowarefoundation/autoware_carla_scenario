@@ -33,6 +33,13 @@ pub struct Rule {
     /// objective treats a violation (see [`RuleSet::objective`]).
     #[serde(default)]
     pub hard: bool,
+    /// Where the optimizer ranks the rule ahead of the objective, highest
+    /// first: among plans that do not satisfy the whole specification, one
+    /// keeping the rules of a priority comes before one that does not, and
+    /// between two that do not, the one breaking them least
+    /// ([`RuleSet::scores`]). 0, the default, is the objective's alone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub priority: u8,
     /// One line, surfaced by `stl-driver explain`.
     #[serde(default)]
     pub description: String,
@@ -57,6 +64,7 @@ impl Rule {
             weight,
             margin,
             hard,
+            priority: 0,
             description,
             unbounded_penalty: false,
         }
@@ -69,6 +77,15 @@ impl Rule {
             ..self
         }
     }
+
+    /// The rule at `priority` ([`Rule::priority`]).
+    pub fn with_priority(self, priority: u8) -> Rule {
+        Rule { priority, ..self }
+    }
+}
+
+fn is_zero(priority: &u8) -> bool {
+    *priority == 0
 }
 
 /// Catch the mistakes that would otherwise surface as strange behaviour
@@ -125,6 +142,20 @@ pub fn validate_rules(rules: &[Rule], n_steps: usize) -> Result<(), Error> {
 pub struct RuleSet {
     rules: Vec<Rule>,
     schema: Vec<String>,
+    /// The rules' priorities above 0, highest first.
+    priorities: Vec<u8>,
+}
+
+/// A plan's exact scores ([`RuleSet::scores`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scores {
+    /// The objective.
+    pub merit: f64,
+    /// The specification's robustness.
+    pub robustness: f64,
+    /// For each of [`Rule::priority`]'s levels above 0, highest first, the
+    /// least robustness of its rules, or 0 where they all hold.
+    pub priorities: Vec<f64>,
 }
 
 impl RuleSet {
@@ -145,9 +176,17 @@ impl RuleSet {
                 Ok(Rule { formula, ..r })
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        let mut priorities: Vec<u8> = resolved
+            .iter()
+            .map(|r| r.priority)
+            .filter(|p| *p > 0)
+            .collect();
+        priorities.sort_unstable_by(|a, b| b.cmp(a));
+        priorities.dedup();
         Ok(RuleSet {
             rules: resolved,
             schema: schema.iter().map(|s| s.to_string()).collect(),
+            priorities,
         })
     }
 
@@ -232,14 +271,27 @@ impl RuleSet {
     /// Both exact scores -- the objective and the robustness -- from one
     /// evaluation of the rules (`merit_and_robustness`).
     pub fn merit_and_robustness(&self, signal: &Signal<f64>) -> (f64, f64) {
-        let mut total = 0.0;
-        let mut worst = f64::INFINITY;
+        let s = self.scores(signal);
+        (s.merit, s.robustness)
+    }
+
+    /// Every exact score the optimizer ranks plans by, from one evaluation
+    /// of the rules.
+    pub fn scores(&self, signal: &Signal<f64>) -> Scores {
+        let mut scores = Scores {
+            merit: 0.0,
+            robustness: f64::INFINITY,
+            priorities: vec![0.0; self.priorities.len()],
+        };
         for rule in &self.rules {
             let r = rule.formula.robustness(signal, Eval::Exact);
-            worst = worst.min(r);
-            total += saturated(r, rule) * rule.weight;
+            scores.robustness = scores.robustness.min(r);
+            scores.merit += saturated(r, rule) * rule.weight;
+            if let Some(level) = self.priorities.iter().position(|p| *p == rule.priority) {
+                scores.priorities[level] = scores.priorities[level].min(r);
+            }
         }
-        (total, worst)
+        scores
     }
 
     /// Name of the most-violated rule, or `None` if all are satisfied. Ties

@@ -41,10 +41,14 @@ replaces the optimizer's.  That fired on 0.6% of steps, measured before the
 ranking below was added.  Where no plan satisfies every rule, one that keeps
 the `hard` rules over those 1.2 s is now ranked above the rest before the
 objective decides, so the emergency plan is summoned only when no plan the
-search found avoids the breach.  Everywhere else the best plan found is
+search found avoids the breach.  A rule with a `priority` is ranked higher
+still, after satisfying every rule and before the `hard` rules: a plan keeping
+it comes before one that does not, and between two that do not, the one
+breaking it least -- so no other rule can buy its breach.  `speed_zone`
+(below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
-Every rule is an STL formula over a signal of fourteen columns, sampled at
+Every rule is an STL formula over a signal of fifteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -66,6 +70,7 @@ Rule("collision_free", Always(clearance > 0.0), weight=10.0, margin=0.5, hard=Tr
 | `margin` | how much slack is *enough*; the objective saturates around it |
 | `hard` | whether a violation abandons the plan for an emergency stop |
 | `unbounded_penalty` | a soft rule whose violation is scored as a hard rule's is (below) |
+| `priority` | above 0, ranks keeping the rule ahead of the objective (see above) |
 
 `margin` is what lets the search trade off.  A safety rule satisfied with room
 to spare stops competing with the liveness rules, so the vehicle does not buy
@@ -169,14 +174,26 @@ no more than the zones leave (`progress_margin_m` less than speeding up at
 `limits.pace_accel_mps2` and never over them covers), so the plan is not
 drawn up against one.
 
-A zone, a hard one especially, may need more braking than the comfortable
-reference.  The reference does not slow down to a zone comfortably; the
-zone's braking curve is the target.  Where the vehicle is above the curve
+For `speed_limit`, a zone, a hard one especially, may need more braking
+than the comfortable reference.  The reference does not slow down to a zone
+comfortably; the zone's braking curve is the target.  Where the vehicle is above the curve
 already -- a zone seen late, or a vehicle that lagged -- the reference is
 held to braking as hard as meeting the zone's speed at its start needs,
 `(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking (as hard
 as the envelope allows once inside the zone).  Slowing down at the
 comfortable rate there, the plan reached a turn's 2.5 m/s cap at over 5 m/s.
+
+A hard zone is also a rule of its own, `speed_zone`, with a `priority`: as a
+term of the objective alone other rules could outbid it -- a road user closing
+from behind, or plain progress, used to buy a pass through a turn well over
+its cap.  It reads `zone_headroom`, the hard zones' limit as this rule holds
+it (the tolerance under their speed, which is the tracking's and not the
+plan's) less the planned speed; where the ego is over that already, the speed
+of the plan braking at `limits.pace_accel_mps2` as soon as its jerk allows
+stands in for the limit, so slowing at least that fast keeps to it.  A plan
+that settles at the zone's limit is added to the sampled ones while a hard
+zone binds, since few random plans hold a speed exactly.  The rule is there
+only with `turning.speed_mps` set.
 
 Traffic law in several countries has a vehicle turn at an intersection slowly
 enough to stop at once (often read as about 10 km/h). With
@@ -318,6 +335,24 @@ follower is on.  The two models are therefore chosen per vehicle.  A
 *prediction* that leaves the table is extrapolated along its first or last
 segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
+
+**Road users coming up from behind keep their own gap.** A road user moving
+on along the route that is not yet clear ahead of the ego -- behind it,
+beside it, or still within reach of its front (a `Follower`,
+`perception::coming_from_behind`) -- answers for its own gap to the ego, as
+the follower does in traffic law: the ego only ever moves forward, and
+speeding up to stay ahead of it is never the answer. Its discs count for this
+rule (and for what obstructs the ego) only once, along the plan, it is clear
+ahead of the ego's front, so that the ego must not then run into it; or where
+the ego moves across into its path -- sideways towards it by more than half a
+lane's half-width, or while turning through a junction (as the turn speed cap
+finds the turn, `turning::turn_span`, capped or not) with it beside the ego's
+path, its centre out past the ego's side when first seen.  There the ego
+turns across the path of whatever rides straight on beside it -- a cyclist on
+the inside of a turn, the classic left hook (right hook where traffic drives
+on the right) -- so it yields: it stays out of the junction until that road
+user has gone by.  One following right behind it follows it through the turn
+and is not waited for.
 
 The margin is half a metre, which saturates by about a metre and a half of
 clearance -- as much air as any plan needs to be judged safe.  At 2.0 the

@@ -81,6 +81,9 @@ class Col(IntEnum):
     OBSTRUCTION = 12
     #: Room left to stop at the end of a route that ends, m.
     ROUTE_END_SLACK = 13
+    #: The hard speed zones' limit less the planned speed, saturated below it
+    #: like `SPEED_HEADROOM`; the saturation where none applies, m/s.
+    ZONE_HEADROOM = 14
 
 
 class SCol(IntEnum):
@@ -343,7 +346,9 @@ class Rule:
 
     ``weight`` is its pull in the objective the search ascends; ``margin`` how
     much slack is enough (the objective saturates the rule around it); ``hard``
-    whether a violation may summon the emergency plan; ``unbounded_penalty``
+    whether a violation may summon the emergency plan; ``priority``, above 0,
+    ranks plans keeping the rule (or breaking it least) ahead of the objective
+    (``core/src/ruleset.rs``'s ``Rule::priority``); ``unbounded_penalty``
     whether a violation is scored as a hard rule's is -- linearly, without
     limit -- although the rule is soft.
     """
@@ -356,6 +361,7 @@ class Rule:
     #: One line, surfaced by ``stl-driver explain``.
     description: str = ""
     unbounded_penalty: bool = False
+    priority: int = 0
 
     def to_ast(self) -> dict[str, Any]:
         """The rule as the core reads it (``core/src/ruleset.rs``'s ``Rule``)."""
@@ -365,6 +371,7 @@ class Rule:
             "weight": float(self.weight),
             "margin": float(self.margin),
             "hard": bool(self.hard),
+            **({"priority": int(self.priority)} if self.priority else {}),
             "description": self.description,
             "unbounded_penalty": bool(self.unbounded_penalty),
         }
