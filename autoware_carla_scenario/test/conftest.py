@@ -109,6 +109,19 @@ def _map_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
         yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _driver_map_dir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keep the map sets a driver policy is given by default (``driver.map_dir``
+    unset, #3621) out of the user's own cache: one directory for every xdist
+    worker of a run, as :func:`_map_cache`'s."""
+    from autoware_carla_scenario.driver import hdmap_files  # noqa: PLC0415
+
+    root = tmp_path_factory.getbasetemp().parent / "driver_maps"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(hdmap_files, "default_map_dir", lambda: root)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _openodd_cache_restored(monkeypatch: pytest.MonkeyPatch) -> None:
     """Put ``$OPENODD_CACHE`` back as it was after every test.

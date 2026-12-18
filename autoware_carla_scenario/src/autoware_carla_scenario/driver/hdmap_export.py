@@ -4,7 +4,8 @@ alpasim's services read a scene's vector map from its artifact, never off the
 wire; this is the CARLA counterpart. :class:`CarlaDriverEntity` takes the
 world's OpenDRIVE (``carla.Map.to_opendrive()``), has roadgen convert it into
 whatever format the policy reads, and writes the result under
-``<map_dir>/<map_id>/`` (``driver.map_dir``). Each policy step then carries only
+``<map_dir>/<map_id>/`` (``driver.map_dir``; unset, the user cache's
+:func:`default_map_dir`). Each policy step then carries only
 what changes -- the traffic lights -- which ``carla_driver_interface.hdmap``
 resolves against these files.
 
@@ -22,8 +23,9 @@ element on or ahead of its stop point. A set whose every format
 is given that way is written without roadgen, its IR and read trace empty too:
 every set has the same shape, so any reader of these files opens it.
 
-Needs roadgen (the ``map`` extra, ``autoware-carla-scenario[map]``), imported
-only when a map is converted: a policy reading the files does not need it.
+Needs roadgen, a dependency of the package on Linux (x86_64 and aarch64, where
+the CARLA client is), imported only when a map is converted: a policy reading
+the files does not need it.
 """
 
 from __future__ import annotations
@@ -59,10 +61,17 @@ from .hdmap_files import (
     READ_TRACE_FILE,
     SOURCE_FILE,
     converted_by_another_roadgen,
+    default_map_dir,
     map_id_for,
 )
 
-__all__ = ["MANIFEST_FILE", "MAP_FORMATS", "export_map", "map_id_for"]
+__all__ = [
+    "MANIFEST_FILE",
+    "MAP_FORMATS",
+    "default_map_dir",
+    "export_map",
+    "map_id_for",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -409,8 +418,9 @@ def _import_roadgen(converted: Iterable[str]) -> Any:
         import roadgen  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover - depends on the install
         raise ImportError(
-            f"converting the map to {sorted(converted)} needs roadgen: install the "
-            "`map` extra (autoware-carla-scenario[map])"
+            f"converting the map to {sorted(converted)} needs roadgen, a "
+            "dependency of autoware-carla-scenario on Linux x86_64 and aarch64, "
+            "which is not installed here (pip install roadgen)"
         ) from exc
     return roadgen
 

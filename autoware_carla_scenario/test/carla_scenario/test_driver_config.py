@@ -20,7 +20,11 @@ from autoware_carla_scenario.carla_release import (
     default_max_steer_angle_deg,
     default_steer_exponent,
 )
+from autoware_carla_scenario.driver import hdmap_files
 from autoware_carla_scenario.driver.base import DriverCameraConfig, DriverClientConfig
+from autoware_carla_scenario.driver.hdmap_files import (
+    default_map_dir as _real_default_map_dir,
+)
 from autoware_carla_scenario.driver.control import ControlConfig
 
 
@@ -579,10 +583,10 @@ def test_vision_pilot_preset_keeps_the_other_driver_defaults() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"t4_scene": True},
+        {"t4_scene": True, "map_dir": False},
         {"t4_scene": True, "map_dir": "/maps", "send_renderer_data": False},
     ],
-    ids=["no map_dir", "no renderer data"],
+    ids=["no map", "no renderer data"],
 )
 def test_t4_scenes_need_the_map_set_and_renderer_data(overrides: dict) -> None:
     with pytest.raises(ValueError, match="driver.t4_scene"):
@@ -593,6 +597,8 @@ def test_t4_scenes_are_off_by_default_and_reach_three_seconds_back() -> None:
     config = DriverClientConfig()
     assert config.t4_scene is False and config.t4_scene_history_s == 3.0
     assert DriverClientConfig(t4_scene=True, map_dir="/maps").t4_scene
+    # The default map directory serves (#3621).
+    assert DriverClientConfig(t4_scene=True).t4_scene
     with pytest.raises(ValueError, match="t4_scene_history_s"):
         DriverClientConfig(t4_scene_history_s=-1.0)
 
@@ -1212,23 +1218,126 @@ def test_a_driver_address_that_is_no_address_is_refused(address: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("key", ["policy", "map_dir"])
 @pytest.mark.parametrize(
     ("value", "shown"), [("", "''"), ("  ", "'  '"), (False, "False"), (0, "0")]
 )
-def test_a_policy_or_map_dir_that_is_no_name_is_refused(
-    key: str, value: Any, shown: str
-) -> None:
+def test_a_policy_that_is_no_name_is_refused(value: Any, shown: str) -> None:
     with pytest.raises(
         ValueError,
-        match=rf"^driver\.{key} must be a non-empty string, or null, got {shown}$",
+        match=rf"^driver\.policy must be a non-empty string, or null, got {shown}$",
     ):
-        DriverClientConfig.from_mapping({key: value})
+        DriverClientConfig.from_mapping({"policy": value})
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"), [("", "''"), ("  ", "'  '"), (True, "True"), (0, "0")]
+)
+def test_a_map_dir_that_is_no_name_is_refused(value: Any, shown: str) -> None:
+    """false is no map (#3621); true names no directory."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^driver\.map_dir must be a non-empty string, or null, or false "
+            rf"\(no map\), got {shown}$"
+        ),
+    ):
+        DriverClientConfig.from_mapping({"map_dir": value})
 
 
 @pytest.mark.parametrize("key", ["policy", "map_dir"])
 def test_a_null_policy_or_map_dir_keeps_its_meaning(key: str) -> None:
     assert getattr(DriverClientConfig.from_mapping({key: None}), key) is None
+
+
+# ---------------------------------------------------------------------------
+# map_dir: the user cache by default, false for no map (#3621)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def _user_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default map directory as a run finds it: the suite's conftest
+    replaces it with a temporary one, and this module bound the real one when
+    it was imported, before any fixture ran."""
+    monkeypatch.setattr(hdmap_files, "default_map_dir", _real_default_map_dir)
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_writes_the_map_to_the_user_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    for config in (DriverClientConfig(), DriverClientConfig.from_mapping({})):
+        assert config.map_dir is None
+        assert config.map_directory == str(
+            tmp_path / "autoware_carla_scenario" / "driver_maps"
+        )
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_falls_back_to_the_home_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert DriverClientConfig().map_directory == str(
+        tmp_path / ".cache" / "autoware_carla_scenario" / "driver_maps"
+    )
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_with_no_cache_directory_says_how_to_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.driver import hdmap_files
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(hdmap_files, "user_cache_dir", no_home)
+    with pytest.raises(ValueError, match=r"driver\.map_dir=false for no map"):
+        DriverClientConfig().map_directory
+
+
+@pytest.mark.parametrize("value", [False, "false", "False", " FALSE "])
+def test_a_false_map_dir_writes_no_map(value: Any) -> None:
+    config = DriverClientConfig.from_mapping({"map_dir": value})
+    assert config.map_dir is False
+    assert config.map_directory is None
+
+
+def test_a_named_map_dir_is_where_the_map_goes() -> None:
+    config = DriverClientConfig.from_mapping({"map_dir": "/shared/maps"})
+    assert config.map_directory == "/shared/maps"
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_the_shipped_default_writes_the_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """driver/default.yaml leaves map_dir null: the policy gets the map."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    shipped = yaml.safe_load(
+        (_CONF / "driver" / "default.yaml").read_text(encoding="utf-8")
+    )["driver"]
+    assert shipped["map_dir"] is None
+    assert DriverClientConfig.from_mapping(
+        {"map_dir": shipped["map_dir"]}
+    ).map_directory
+
+
+@pytest.mark.parametrize("override", ["driver.map_dir=false", "driver.map_dir='false'"])
+def test_a_hydra_override_turns_the_map_off(override: str) -> None:
+    """driver.map_dir=false, on the command line, is no map, as the public
+    structured schema reads it too."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario import DriverConfig
+
+    driver = _composed([override]).driver
+    assert DriverClientConfig.from_mapping(driver).map_directory is None
+    merged = OmegaConf.merge(OmegaConf.structured(DriverConfig), {"map_dir": False})
+    assert merged.map_dir is False
 
 
 @pytest.mark.parametrize(

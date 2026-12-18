@@ -623,7 +623,8 @@ another's `auto` build uses it rather than build again.
   uses `--mem` only to schedule, so set it, and `array_parallelism`, to what
   the node has.
 - **Shared state.** The tasks share the map caches (`~/autoware_data/maps`), the
-  map files a driver policy reads (`driver.map_dir`) and the batch's output
+  map files a driver policy reads (`driver.map_dir`, by default under the
+  user's `~/.cache`) and the batch's output
   directory, so these must be on a file system every node sees. Map files,
   and the OpenDRIVE a run captures from the loaded world on a map's first run,
   are written atomically, so tasks that fill a cache at once do not break it.

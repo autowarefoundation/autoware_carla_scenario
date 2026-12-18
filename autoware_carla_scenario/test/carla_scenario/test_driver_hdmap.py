@@ -701,9 +701,11 @@ def test_a_projector_that_is_a_git_lfs_pointer_is_refused(
     assert not maps.exists()
 
 
-def test_a_given_lanelet2_map_needs_map_dir() -> None:
-    with pytest.raises(ValueError, match="map_dir"):
-        DriverClientConfig(lanelet2_path="/maps/lanelet2_map.osm")
+def test_a_given_lanelet2_map_needs_a_map() -> None:
+    with pytest.raises(ValueError, match="map_dir, which is false"):
+        DriverClientConfig(lanelet2_path="/maps/lanelet2_map.osm", map_dir=False)
+    # The default directory serves (#3621).
+    assert DriverClientConfig(lanelet2_path="/maps/lanelet2_map.osm").map_dir is None
 
 
 def test_another_lanelet2_file_gets_another_set(
@@ -775,6 +777,76 @@ def test_the_entity_writes_the_worlds_map(opendrive: str, tmp_path: Path) -> Non
     map_id = entity._write_map()  # noqa: SLF001
     assert map_id == map_id_for("Carla/Maps/Town", opendrive)
     assert (tmp_path / map_id / MANIFEST_FILE).is_file()
+
+
+def test_the_entity_writes_the_worlds_map_by_default(
+    opendrive: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """driver.map_dir unset: the map goes to the default directory, and its id
+    and the lights reach the policy (#3621)."""
+    from autoware_carla_scenario.driver import hdmap_files
+    from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
+
+    monkeypatch.setattr(hdmap_files, "default_map_dir", lambda: tmp_path / "cache")
+    entity = CarlaDriverEntity(DriverClientConfig(), client=MagicMock())
+    entity._map = SimpleNamespace(  # noqa: SLF001
+        name="Carla/Maps/Town", to_opendrive=lambda: opendrive
+    )
+    map_id = entity._write_map()  # noqa: SLF001
+    assert map_id == map_id_for("Carla/Maps/Town", opendrive)
+    assert (tmp_path / "cache" / map_id / MANIFEST_FILE).is_file()
+    # A later run reuses the set as it is.
+    assert entity._write_map() == map_id  # noqa: SLF001
+
+    builder = RendererDataBuilder(
+        _world(actors=[_carla_light("943")]), _ego(), DriverClientConfig(), map_id
+    )
+    message = carla_driver_pb2.CarlaRendererData()
+    message.ParseFromString(builder.build(1_000, Pose.identity()))
+    assert message.map_id == map_id and len(message.traffic_lights) == 1
+
+
+def test_a_false_map_dir_writes_no_map(tmp_path: Path) -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
+
+    entity = CarlaDriverEntity(DriverClientConfig(map_dir=False), client=MagicMock())
+    entity._map = SimpleNamespace(  # noqa: SLF001
+        name="Carla/Maps/Town", to_opendrive=lambda: "not read"
+    )
+    assert entity._write_map() == ""  # noqa: SLF001
+
+
+def test_a_map_the_default_directory_cannot_take_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused, naming how to run without a map, rather than the policy
+    silently getting none."""
+    from autoware_carla_scenario.driver import hdmap_files
+    from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
+
+    monkeypatch.setattr(hdmap_files, "default_map_dir", lambda: tmp_path / "cache")
+    entity = CarlaDriverEntity(DriverClientConfig(), client=MagicMock())
+    entity._map = SimpleNamespace(  # noqa: SLF001
+        name="Carla/Maps/Town", to_opendrive=lambda: "<not-opendrive/>"
+    )
+    with pytest.raises(RuntimeError, match=r"driver\.map_dir=false") as caught:
+        entity._write_map()  # noqa: SLF001
+    assert str(tmp_path / "cache") in str(caught.value)
+    assert caught.value.__cause__ is not None
+
+
+def test_a_map_a_named_directory_cannot_take_raises_as_it_is(tmp_path: Path) -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
+
+    entity = CarlaDriverEntity(
+        DriverClientConfig(map_dir=str(tmp_path)), client=MagicMock()
+    )
+    entity._map = SimpleNamespace(  # noqa: SLF001
+        name="Carla/Maps/Town", to_opendrive=lambda: "<not-opendrive/>"
+    )
+    with pytest.raises(ValueError, match="not OpenDRIVE") as caught:
+        entity._write_map()  # noqa: SLF001
+    assert "driver.map_dir" not in str(caught.value)
 
 
 def test_the_entity_writes_a_given_lanelet2_map(

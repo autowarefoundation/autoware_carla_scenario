@@ -1,5 +1,28 @@
 # Migrating
 
+## To 33.0.0: the driver policy gets the map by default
+
+`driver.map_dir` unset (`null`, the default) used to write no map, so a
+driver policy (`ego.entity=carla_driver`) got no `map_id` and no traffic
+lights in `CarlaRendererData` unless the run named a directory. It now writes
+the world's map to the user's cache,
+`$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps` (or
+`~/.cache/autoware_carla_scenario/driver_maps`), and sends the lights; a
+policy the run serves (`driver.policy`) is given that directory as its
+`map_dir` unless it names its own ([The map, as files](driver_interface.md#the-map-as-files)).
+A policy that reads the lights now sees them, so it may stop at red lights
+it used to drive through. roadgen, which writes the map, is now a dependency
+of the package (on Linux x86_64 and aarch64, as the CARLA client); the `map`
+extra still resolves and adds nothing.
+
+- **Keeping the old behaviour**: set `driver.map_dir: false` (or
+  `driver.map_dir=false` on the command line): no map, no lights.
+- **A directory of your own**: `driver.map_dir: /shared/maps` works as
+  before. `driver.lanelet2_path` and `driver.t4_scene` no longer need it set;
+  they refuse only `false`.
+- **A map that cannot be converted** now fails the run that uses the
+  default, with the error and `driver.map_dir=false` named.
+
 ## To 32.0.0: the viewer and the server-rendered editor are removed
 
 The result viewer (`viewer`, `autoware_carla_scenario.ui`) and the

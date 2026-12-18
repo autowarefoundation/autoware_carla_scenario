@@ -196,6 +196,8 @@ def _entity(
 ) -> Tuple[CarlaDriverEntity, _FakeDriverClient]:
     """Return an entity wired to a fake client, with the ego actor already 'spawned'."""
     config_overrides.setdefault("send_renderer_data", False)
+    # The fake world's OpenDRIVE is no map to write.
+    config_overrides.setdefault("map_dir", False)
     config = DriverClientConfig(
         cameras=cameras, rear_axle_offset_m=-1.4, **config_overrides
     )

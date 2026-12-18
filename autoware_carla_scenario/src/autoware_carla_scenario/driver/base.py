@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +30,7 @@ from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
 from .actor_visibility import ActorSensorConfig
 from .geometry import Pose, Trajectory
+from . import hdmap_files
 from .hdmap_files import MAP_FORMATS
 
 
@@ -599,13 +600,16 @@ class DriverClientConfig:
     """Seed handed to the policy in ``start_session``; ``None`` hands it the run's
     seed (:mod:`~autoware_carla_scenario.seed`)."""
 
-    map_dir: Optional[str] = None
+    map_dir: Union[str, bool, None] = None
     """Where the world's map is written at scenario start, as ``<map_dir>/<map_id>/``.
 
     A policy reads it from its own copy of the directory, by the ``map_id`` every
     ``CarlaRendererData`` carries, and resolves ``CarlaRendererData.traffic_lights``
-    against it (``carla_driver_interface.hdmap``).  ``None`` writes no map and sends
-    no lights.  Needs roadgen (the ``map`` extra) and :attr:`send_renderer_data`.
+    against it (``carla_driver_interface.hdmap``).  ``None``, the default, writes
+    it to the user's cache (:func:`~.hdmap_files.default_map_dir`,
+    ``~/.cache/autoware_carla_scenario/driver_maps``), where later runs reuse
+    it; ``False`` writes no map and sends no lights (#3621).  Needs
+    :attr:`send_renderer_data`.  :attr:`map_directory` is where it goes.
     """
 
     map_formats: Tuple[str, ...] = ("lanelet2",)
@@ -712,15 +716,17 @@ class DriverClientConfig:
                 "driver.actor_sensors, which is empty; add a sensor, or set "
                 "actor_occlusion=false"
             )
-        if self.lanelet2_path is not None and self.map_dir is None:
+        if self.lanelet2_path is not None and self.map_dir is False:
             raise ValueError(
                 "driver.lanelet2_path is written into the map set under "
-                "driver.map_dir, which is unset; set map_dir too"
+                "driver.map_dir, which is false (no map); leave map_dir unset "
+                "for the default directory, or name one"
             )
-        if self.t4_scene and (self.map_dir is None or not self.send_renderer_data):
+        if self.t4_scene and (self.map_dir is False or not self.send_renderer_data):
             raise ValueError(
                 "driver.t4_scene rides in renderer_data and references its map in "
-                "the map set: it needs driver.send_renderer_data and driver.map_dir"
+                "the map set: it needs driver.send_renderer_data and a map "
+                "(driver.map_dir unset, or a directory; not false)"
             )
         if self.t4_scene_goal not in ("scenario", "road_ahead"):
             raise ValueError(
@@ -741,6 +747,29 @@ class DriverClientConfig:
             # True, which the session would be handed as 1.
             check_seed("driver.random_seed", seed)
         self._check_numbers()
+
+    @property
+    def map_directory(self) -> Optional[str]:
+        """Where the map sets are written: :attr:`map_dir` when it names a
+        directory, :func:`~.hdmap_files.default_map_dir` when it is unset, and
+        ``None`` (no map) when it is ``False``.
+
+        Raises:
+            ValueError: :attr:`map_dir` unset, with no home directory and no
+                absolute ``XDG_CACHE_HOME`` to put the default one in.
+        """
+        if self.map_dir is False:
+            return None
+        if isinstance(self.map_dir, str):
+            return self.map_dir
+        try:
+            return str(hdmap_files.default_map_dir())
+        except RuntimeError as exc:
+            raise ValueError(
+                "driver.map_dir is unset, and its default directory, in the user "
+                f"cache, has no place: {exc}; set XDG_CACHE_HOME or "
+                "driver.map_dir, or driver.map_dir=false for no map"
+            ) from exc
 
     @property
     def t4_scene_history_rows(self) -> int:
@@ -796,20 +825,27 @@ class DriverClientConfig:
                 "unix:///path/policy.sock); leave it out for the default "
                 f"localhost:50051, got {self.address!r}"
             )
-        # Null keeps its meaning (no policy served, no map written); an
-        # empty string or false is no name: policy '' failed at session
-        # start, map_dir '' wrote the map set into the working directory and
-        # map_dir false reached the export (#2241).
+        # Null keeps its meaning (no policy served; the map in the user
+        # cache); an empty string is no name: policy '' failed at session
+        # start, map_dir '' wrote the map set into the working directory
+        # (#2241).  map_dir false is no map (#3621); true is refused, as it
+        # names no directory and the default is null.
+        map_dir = self.map_dir
+        if isinstance(map_dir, str) and map_dir.strip().lower() == "false":
+            # A quoted 'false', as the switches read it, not a directory.
+            map_dir = False
+            object.__setattr__(self, "map_dir", False)
         for key, optional in (
             ("policy", self.policy),
             ("policy_settings", self.policy_settings),
-            ("map_dir", self.map_dir),
+            ("map_dir", None if map_dir is False else map_dir),
         ):
             if optional is not None and (
                 not isinstance(optional, str) or not optional.strip()
             ):
+                also = ", or false (no map)" if key == "map_dir" else ""
                 raise ValueError(
-                    f"driver.{key} must be a non-empty string, or null, "
+                    f"driver.{key} must be a non-empty string, or null{also}, "
                     f"got {optional!r}"
                 )
         self._check_map_formats()
