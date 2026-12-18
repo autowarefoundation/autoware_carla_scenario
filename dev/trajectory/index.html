@@ -3385,15 +3385,29 @@ final speed held exactly would carry to the point. The change to the trimmed
 speed is spread over 0.5 s (half the time left at most; at the limit rate
 for a final speed not reached yet). 1 % over a 4 s steady state absorbs
 0.04 s; at 40 km/h it is 0.4 km/h, inside Euro NCAP's speed tolerance.</p>
+<p><strong>Lead time.</strong> <code>lead_time_s</code> (seconds, default 0) has the entity arrive
+that long <strong>before</strong> its partner reaches its point (negative: <strong>after</strong> it).
+It is a time, not a distance: every tick the entity's own time of arrival is
+the partner's -- its distance left over its measured speed -- less the lead,
+so a partner that slows down is still led (or followed) by the same number
+of seconds. The steady state then begins once the entity's own time of
+arrival is <code>steady_state_time_s</code>. A standing partner still has no time of
+arrival, so the pace is left as it is until it moves. When the lead is
+longer than the partner's time left (a partner that sped up, or a card
+triggered late), the entity is already due: it goes as fast as its limits
+allow (towards its final speed, when it has one), late, warned about once.
+With a negative lead the partner's time of arrival turns negative once it is
+past its point, and the entity arrives <code>-lead_time_s</code> after it.</p>
 <p><strong>End.</strong> Over when the entity reaches its point: within <code>tolerance_m</code> of it
 along its path, or past it. The routing run goes on at the pace it was left
 at (the final speed, say), until its own end. It is also over, with a
 warning, when the partner reaches its point (within <code>partner_tolerance_m</code>, or
 past it) before the steady state and before the entity arrives -- they did
-not arrive together -- and when the run cannot be retimed (a timed run). A
-point the limits cannot meet (too far for the time, too near even waiting at
-a standstill, a ramp that does not fit) is flown at the limits, best effort,
-and warned about once the plan has been short for a second. An entity no
+not arrive together; with a negative <code>lead_time_s</code>, once the entity is due
+too, <code>-lead_time_s</code> later -- and when the run cannot be retimed (a timed
+run). A point the limits cannot meet (too far for the time, too near even
+waiting at a standstill, a ramp that does not fit) is flown at the limits,
+best effort, and warned about once the plan has been short for a second. An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.</p>
 <p><strong>The points.</strong> <code>meet=MeetingPoint.POSITIONS</code> (default): <code>position</code> (the
@@ -4049,7 +4063,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 05:06:22 UTC"><span class="timeago" datetime="2026-12-13T05:06:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 05:06:22 UTC">2026-12-13</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 03:58:56 UTC"><span class="timeago" datetime="2026-12-18T03:58:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 03:58:56 UTC">2026-12-18</span>
   </span>
 
     
