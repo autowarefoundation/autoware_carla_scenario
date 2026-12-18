@@ -108,10 +108,10 @@ export const previewStore = createStore<PreviewState>({
 // --- Toasts -------------------------------------------------------------------
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function toast(text: string, level: "info" | "error" = "info"): void {
+export function toast(text: string, level: "info" | "error" = "info", ms?: number): void {
   app.set({ toast: { text, level } });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => app.set({ toast: null }), level === "error" ? 7000 : 3500);
+  toastTimer = setTimeout(() => app.set({ toast: null }), ms ?? (level === "error" ? 7000 : 3500));
 }
 
 // --- Editing with undo ----------------------------------------------------------
@@ -137,6 +137,16 @@ export function edit(fn: (doc: ScenarioDocument) => void, coalesce?: string): vo
     past: merge ? past : [...past.slice(-HISTORY + 1), doc],
     future: [],
   });
+  scheduleSave();
+}
+
+/** Replace the whole document (a coding agent's edit, #3635): one undo step. */
+export function replaceDocument(next: ScenarioDocument): void {
+  const { doc, past } = app.get();
+  if (!doc) return;
+  syncLayout(next);
+  lastCoalesce = null;
+  app.set({ doc: next, past: [...past.slice(-HISTORY + 1), doc], future: [] });
   scheduleSave();
 }
 
