@@ -401,10 +401,15 @@ a parallel road does not become our lead just because it points the same way;
 one of an actor's disc centres has to be within `lead_capture_half_width_m`
 of the route.
 An actor whose heading could not be read lays its discs along a stand-in
-heading, so which of them reach the lane would depend on how the map lies
-(#3651).  It is in the lane instead when its centre is within
-`lead_capture_half_width_m` plus half its square's side: the circle that
-covers it at any heading reaches the lane, wherever its discs could be.
+heading, so which of them come within that half width would depend on how the
+map lies (#3651).  It is in the lane instead when the circle that covers it at
+any heading -- half its square's side `s` in radius -- reaches within
+`lead_capture_half_width_m` of the route: when its centre is within about
+`lead_capture_half_width_m + s/2` of it, wherever its discs could be.
+For a typical car (3.9 × 1.8 m, `s` ≈ 4.3 m) that is out to about 3.85 m, so
+one centred in the adjacent lane is followed too.  Since #3652 such an actor
+is never passed either, so one stopped there holds the ego until its heading
+can be read again.
 It is chosen once, at t = 0, and followed over the horizon, so a car
 overtaking from behind is never adopted half way through it.  "Ahead" starts
 at the middle of the ego's body rather than at its bumper, and it is the

@@ -182,7 +182,8 @@ pub struct Actor {
     pub size_m: [f64; 2],
     /// `true` when the runtime's orientation could not be read: `pose`
     /// carries a stand-in, and the passing rules never take it for one that
-    /// lies along the lane.
+    /// lies along the lane. `size_m` is then the square `policy._actor` sends
+    /// to cover the actor at any heading, so `min(l, w)` is its side.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heading_unknown: bool,
 }
