@@ -268,9 +268,11 @@ pack = [
 # (omry/agent-skill-installer), which installs the scenario-writing skills
 # shipped in `agent/skills/` into Claude Code or Codex, each skill and its
 # discoverability block in the agent's own layout. 0.x, so the range stops at
-# the next minor.
+# the next minor. websockets: `scenario-agent --editor`'s bridge to the web
+# Scenario Editor (agent/editor_bridge.py) listens for the page with it.
 agent = [
     "agent-skill-installer>=0.5.0,<0.6",
+    "websockets>=14",
 ]
 # The Rerun viewer the recordings are opened with (`rerun X.rrd`): the
 # converter's own `viewer` extra, which pins the Rerun minor version its
@@ -332,6 +334,7 @@ scenario-document = "autoware_carla_scenario.authoring.document_cli:main"
 # Install the scenario-writing skills into Claude Code or Codex and start it
 # (the `agent` extra; docs/coding_agents.md).
 scenario-agent = "autoware_carla_scenario.agent.cli:main"
+scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
 # Stream the run's ego to ECUs under test (the `hils` extra; docs/hils.md).
 scenario-hils = "autoware_carla_scenario.hils.cli:main"
 # Write runs' trajectory logs as T4Scenes, tier4/T4Scene's format (docs/t4_scene.md).
