@@ -964,6 +964,15 @@ def test_a_driver_distance_at_its_documented_zero_is_kept() -> None:
         ({"accel_lowpass_gain": 1.5}, r"^accel_lowpass_gain must be in \[0, 1\]"),
         ({"lpf_vel_error_gain": -0.1}, r"^lpf_vel_error_gain must be in \[0, 1\]"),
         ({"lpf_acc_error_gain": 2}, r"^lpf_acc_error_gain must be in \[0, 1\]"),
+        ({"lpf_pitch_gain": 1.1}, r"^lpf_pitch_gain must be in \[0, 1\]"),
+        (
+            {"min_pitch_rad": 0.2},
+            r"^min_pitch_rad must be at most max_pitch_rad, got 0\.2 and 0\.1 rad$",
+        ),
+        (
+            {"max_pitch_deg": -10.0},
+            r"^min_pitch_rad must be at most max_pitch_deg",
+        ),
         ({"max_steer_rate": 0.0}, r"^max_steer_rate must be positive, got 0\.0$"),
         ({"max_steer_rate": -1.0}, r"^max_steer_rate must be positive"),
         ({"lookahead_gain_s": -1.0}, r"^lookahead_gain_s must not be negative"),
@@ -976,6 +985,13 @@ def test_control_mapping_refuses_pedals_gains_and_rates_out_of_range(
     1 and a steering rate limit of 0 are refused (#2277)."""
     with pytest.raises(ValueError, match=message):
         ControlConfig.from_mapping(mapping)
+
+
+def test_control_mapping_takes_the_pitch_limits_in_degrees() -> None:
+    config = ControlConfig.from_mapping({"max_pitch_deg": 3.0, "min_pitch_deg": -3.0})
+    assert config.max_pitch_rad == pytest.approx(math.radians(3.0))
+    assert config.min_pitch_rad == pytest.approx(math.radians(-3.0))
+    assert ControlConfig().enable_slope_compensation
 
 
 def test_control_mapping_keeps_the_ends_of_the_pedal_and_gain_ranges() -> None:

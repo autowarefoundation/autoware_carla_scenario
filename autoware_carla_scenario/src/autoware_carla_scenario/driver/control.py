@@ -16,7 +16,8 @@ service; here it is filled the way Autoware fills it behind an end-to-end planne
   :func:`plan_velocities`).
 * **Vehicle interface**: the controller's acceleration is turned into pedals by the
   vehicle's powertrain model (:class:`~..utils.powertrain.ChaosPowertrain`), as
-  Autoware's ``raw_vehicle_cmd_converter`` turns it with its accel and brake maps.
+  Autoware's ``raw_vehicle_cmd_converter`` turns it with its accel and brake maps,
+  after Autoware's slope compensation where the caller gives the vehicle's pitch.
 
 ``ControlConfig.longitudinal_controller = "time_indexed"`` keeps the tracker this module
 had before: the plan read on its own clock (where the plan has the vehicle *now*), which
@@ -106,6 +107,8 @@ _MIN_RUNNING_DISTANCE: float = 0.01
 _SMOOTH_STOP_WEAK_HOLD_S: float = 0.5
 #: ``std::numeric_limits<double>::epsilon()``, where Autoware compares with it.
 _DOUBLE_EPSILON: float = 2.220446049250313e-16
+#: m/s², the gravity ``applySlopeCompensation`` takes.
+_GRAVITY_MPS2: float = 9.80665
 
 #: A non-finite plan or measurement is logged the first time, then once in this many
 #: (as the HILS entity logs the non-finite command fields it drops).
@@ -410,6 +413,24 @@ class ControlConfig:
     """Low-pass gain on the vehicle's acceleration, estimated from its speed, per
     control step (``autoware_twist2accel``'s ``accel_lowpass_gain``)."""
 
+    # -- Slope compensation (both controllers) ------------------------------------
+    enable_slope_compensation: bool = True
+    """Add what gravity takes off the vehicle on a grade, ``g sin(pitch)``, to the
+    acceleration asked of the vehicle interface, whose powertrain model knows a flat
+    road only (Autoware's ``applySlopeCompensation``, its ``raw_pitch`` source).
+    Only where the caller passes the vehicle's pitch to :meth:`TrajectoryFollower.step`.
+    Without it a grade is felt in full whenever the plan is anchored on the measured
+    speed: the plan follows the vehicle, so no tracking error builds up to undo it."""
+
+    lpf_pitch_gain: float = 0.95
+    """Low-pass gain on the measured pitch, per control step."""
+
+    max_pitch_rad: float = 0.1
+    """rad: the most uphill pitch compensated (the vehicle's nose up)."""
+
+    min_pitch_rad: float = -0.1
+    """rad: the most downhill pitch compensated (the vehicle's nose down)."""
+
     # -- Longitudinal "time_indexed" ----------------------------------------------
     # The plan is tracked in time: where the plan has the vehicle now, how fast and
     # how hard it is speeding up there, with a PI on what the vehicle misses of that,
@@ -487,7 +508,8 @@ class ControlConfig:
         So must ``max_steer_rate`` (a rate limit of 0 would steer not at all;
         a large one barely limits).  The pedal values (``stop_brake``,
         ``throttle_deadband``) and the low-pass gains (``lpf_vel_error_gain``,
-        ``lpf_acc_error_gain``, ``accel_lowpass_gain``) are in [0, 1], and
+        ``lpf_acc_error_gain``, ``accel_lowpass_gain``, ``lpf_pitch_gain``) are in
+        [0, 1], ``min_pitch_rad`` is at most ``max_pitch_rad``, and
         ``lookahead_gain_s`` is not negative (#2277).
 
         Each error starts with the key it is for, the ``*_deg`` alias when the
@@ -580,6 +602,7 @@ class ControlConfig:
             "lpf_vel_error_gain",
             "lpf_acc_error_gain",
             "accel_lowpass_gain",
+            "lpf_pitch_gain",
         ):
             value = getattr(config, name)
             if not 0.0 <= value <= 1.0:
@@ -592,6 +615,11 @@ class ControlConfig:
             raise ValueError(
                 "lookahead_gain_s must not be negative, got "
                 f"{config.lookahead_gain_s!r}"
+            )
+        if config.min_pitch_rad > config.max_pitch_rad:
+            raise ValueError(
+                f"{keys['min_pitch_rad']} must be at most {keys['max_pitch_rad']}, "
+                f"got {config.min_pitch_rad!r} and {config.max_pitch_rad!r} rad"
             )
         if config.max_lookahead_m < config.min_lookahead_m:
             raise ValueError(
@@ -1217,6 +1245,8 @@ class TrajectoryFollower:
     _previous_speed: Optional[float]
     _acceleration: float
     _stop_distance: float
+    # The low-passed pitch slope compensation reads; None before the first.
+    _pitch_rad: Optional[float]
 
     # The plan the speeds were put on (told apart by its length, its first and last
     # times and its first point), and those speeds.
@@ -1381,6 +1411,7 @@ class TrajectoryFollower:
         self._previous_speed = None
         self._acceleration = 0.0
         self._stop_distance = 0.0
+        self._pitch_rad = None
         self._has_profile = False
         self._profile_key = (0, 0, 0, 0.0, 0.0)
         self._velocities = []
@@ -1406,6 +1437,7 @@ class TrajectoryFollower:
         gear: int = 0,
         plan_velocities_mps: Optional[List[float]] = None,
         plan_accelerations_mps2: Optional[List[float]] = None,
+        pitch_rad: Optional[float] = None,
     ) -> VehicleCommand:
         """Return the command that tracks *plan_in_local* from the current pose.
 
@@ -1428,6 +1460,9 @@ class TrajectoryFollower:
                 on the plan from its poses and times (:func:`plan_velocities`).
             plan_accelerations_mps2: With *plan_velocities_mps*, the plan's own
                 accelerations; ``None`` takes the change of speed between points.
+            pitch_rad: The vehicle's measured pitch, positive nose up (uphill), for
+                the slope compensation (:attr:`ControlConfig.enable_slope_compensation`);
+                ``None`` compensates no slope.  A non-finite one is not read.
 
         Raises:
             RuntimeError: If no :attr:`powertrain` has been set.
@@ -1490,6 +1525,10 @@ class TrajectoryFollower:
         if yaw_rate_rps is not None and not math.isfinite(yaw_rate_rps):
             self._refuse_non_finite("yaw rate")
             yaw_rate_rps = None
+        if pitch_rad is not None and not math.isfinite(pitch_rad):
+            self._refuse_non_finite("pitch")
+            pitch_rad = None
+        self._filter_pitch(pitch_rad)
         if time_indexed:
             self._last_plan = plan_in_local
             command = self._step_time_indexed(
@@ -1576,6 +1615,7 @@ class TrajectoryFollower:
         acceleration, target_speed = self._pid_longitudinal(
             plan_in_rig, current_speed_mps, dt_s
         )
+        acceleration = self._slope_compensated(acceleration)
         throttle, brake = self._pedals(acceleration, current_speed_mps, gear)
         return VehicleCommand(
             throttle=throttle,
@@ -1731,6 +1771,28 @@ class TrajectoryFollower:
             self._yaw_rate_trim,
         )
         return self._yaw_rate_trim
+
+    def _filter_pitch(self, pitch_rad: Optional[float]) -> None:
+        """Low-pass the measured *pitch_rad* (``lpf_pitch_gain``), starting from the
+        first; ``None`` keeps the last."""
+        if pitch_rad is None:
+            return
+        previous = self._pitch_rad
+        if previous is None:
+            self._pitch_rad = pitch_rad
+            return
+        gain = self._config.lpf_pitch_gain
+        self._pitch_rad = gain * previous + (1.0 - gain) * pitch_rad
+
+    def _slope_compensated(self, acceleration: float) -> float:
+        """``applySlopeCompensation``: *acceleration* plus what gravity takes off the
+        vehicle at its (low-passed, clamped) pitch, forward."""
+        config = self._config
+        pitch = self._pitch_rad
+        if not config.enable_slope_compensation or pitch is None:
+            return acceleration
+        pitch = min(max(pitch, config.min_pitch_rad), config.max_pitch_rad)
+        return acceleration + _GRAVITY_MPS2 * math.sin(pitch)
 
     def _pedals(
         self, acceleration: float, current_speed_mps: float, gear: int
@@ -2076,8 +2138,8 @@ class TrajectoryFollower:
         stop_dist: float,
         dt: float,
     ) -> Tuple[float, float]:
-        """``calcCtrlCmd``: ``(acceleration, speed)`` to command, without slope
-        compensation (the plan carries no pitch the follower could use)."""
+        """``calcCtrlCmd``: ``(acceleration, speed)`` to command, before the slope
+        compensation (:meth:`_slope_compensated`, applied by the caller)."""
         config = self._config
         target = trajectory[target_index]
         if self._state == STOPPED:
@@ -2363,6 +2425,7 @@ class TrajectoryFollower:
         asked, target_speed = self._time_indexed_longitudinal(
             plan_in_rig, now_us, current_speed_mps, dt_s
         )
+        asked = self._slope_compensated(asked)
         throttle, brake = self._pedals(asked, current_speed_mps, gear)
 
         return VehicleCommand(
