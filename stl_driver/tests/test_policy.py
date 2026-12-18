@@ -30,7 +30,7 @@ from carla_driver_interface.protocol import Pose as PoseProto
 from carla_driver_interface.protocol import Quat as QuatProto
 
 from stl_driver.config import Limits, STLDriverConfig
-from stl_driver.policy import EgoPolicy
+from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy
 from tests.conftest import curved_route, straight_route
 
 TIME_NOW_US = 1_700_000_000_000_000
@@ -834,14 +834,14 @@ def scene_with_a_broken_actor(field: str, value: float) -> CarlaRendererData:
     return data
 
 
-@pytest.mark.parametrize("field", ["position", "quat_xyzw", "velocity_mps", "size_m"])
-@pytest.mark.parametrize(
-    "value",
-    # 1e39 is finite as a float64 but beyond float32's range: the protocol's
-    # fields are float32, so it reads back infinite.
-    [float("nan"), float("inf"), float("-inf"), 1e39],
-)
-def test_an_actor_with_a_non_finite_reading_is_dropped(policy, caplog, field, value):
+#: 1e39 is finite as a float64 but beyond float32's range: the protocol's
+#: fields are float32, so it reads back infinite.
+NON_FINITE = [float("nan"), float("inf"), float("-inf"), 1e39]
+
+
+@pytest.mark.parametrize("field", ["position", "quat_xyzw"])
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_pose_is_dropped(policy, caplog, field, value):
     """It used to be written as a bare NaN/Infinity token the core refused,
     failing the whole step; the rest of the scene is planned as without it."""
     expected = policy.drive(
@@ -850,7 +850,7 @@ def test_an_actor_with_a_non_finite_reading_is_dropped(policy, caplog, field, va
         )
     )
     with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
-        policy._dropped_actors = type(policy._dropped_actors)()
+        policy._actor_readings = type(policy._actor_readings)()
         actual = policy.drive(
             context(
                 route=straight_route(),
@@ -860,8 +860,69 @@ def test_an_actor_with_a_non_finite_reading_is_dropped(policy, caplog, field, va
         )
     assert_same_plan(actual, expected)
     assert actual.debug_scalars["n_actor_discs"] == expected.debug_scalars["n_actor_discs"]
-    assert "'broken'" in caplog.text
+    assert "'broken' (vehicle.tesla.model3) dropped" in caplog.text
     assert field in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("field", "substitute", "logged"),
+    [
+        # The broken actor is a copy of the stopped car: zero velocity.
+        ("velocity_mps", 0.0, "read as zero"),
+        # `_set_actor_reading` breaks the width, size_y.
+        ("size_m", FALLBACK_ACTOR_SIZE_M[1], "read as [4.5, 2.2]"),
+    ],
+)
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_velocity_or_size_is_kept(
+    policy, caplog, field, substitute, logged, value
+):
+    """Its position is known, so it stays an obstacle: a parked car with a
+    broken velocity reading must not vanish from in front of the ego."""
+    expected = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=scene_with_a_broken_actor(field, substitute),
+            uuid=fresh(policy, "kept"),
+        )
+    )
+    without = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=stopped_car_ahead(30.0),
+            uuid=fresh(policy, "kept"),
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._actor_readings = type(policy._actor_readings)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor(field, value),
+                uuid=fresh(policy, "kept"),
+            )
+        )
+    assert_same_plan(actual, expected)
+    assert actual.debug_scalars["n_actor_discs"] > without.debug_scalars["n_actor_discs"]
+    assert f"'broken' (vehicle.tesla.model3) {field}" in caplog.text
+    assert logged in caplog.text
+
+
+def test_a_non_finite_velocity_is_read_as_zero_and_a_size_component_as_the_fallback():
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("velocity_mps", float("nan"))
+    broken = data.actors[1]
+    broken.dynamic_state.linear_velocity.x = 3.0
+    broken.aabb.size_x = float("inf")
+    notes: list[str] = []
+    converted = _actor(broken, notes)
+    assert converted is not None
+    # One bad component leaves the direction unknown: the whole vector is zero.
+    assert converted["velocity_mps"] == [0.0, 0.0, 0.0]
+    # A finite component is kept as reported.
+    assert converted["size_m"] == [FALLBACK_ACTOR_SIZE_M[0], 2.0]
+    assert len(notes) == 2
 
 
 def test_a_float32_reading_just_inside_its_range_is_kept():
@@ -869,17 +930,21 @@ def test_a_float32_reading_just_inside_its_range_is_kept():
     from stl_driver.policy import _actor
 
     data = scene_with_a_broken_actor("velocity_mps", 3.0e38)
-    assert isinstance(_actor(data.actors[1]), dict)
+    notes: list[str] = []
+    converted = _actor(data.actors[1], notes)
+    assert converted is not None
+    assert converted["velocity_mps"][1] == pytest.approx(3.0e38, rel=1e-6)
+    assert notes == []
 
 
-def test_dropped_actors_are_warned_of_at_a_limited_rate(policy, caplog, monkeypatch):
+def test_non_finite_actor_readings_are_warned_of_at_a_limited_rate(policy, caplog, monkeypatch):
     """A broken actor arrives every step; the log says so once in a while,
     with how many were dropped in between."""
     from stl_driver import policy as policy_module
 
     clock = [1000.0]
     monkeypatch.setattr(policy_module.time, "monotonic", lambda: clock[0])
-    policy._dropped_actors = type(policy._dropped_actors)()
+    policy._actor_readings = type(policy._actor_readings)()
     uuid = fresh(policy, "rate")
     data = scene_with_a_broken_actor("position", float("nan"))
     with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
@@ -887,11 +952,12 @@ def test_dropped_actors_are_warned_of_at_a_limited_rate(policy, caplog, monkeypa
             policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
             clock[0] += 0.1
         assert len([r for r in caplog.records if "non-finite" in r.getMessage()]) == 1
-        clock[0] += policy_module.DROPPED_ACTOR_WARNING_INTERVAL_S
+        clock[0] += policy_module.ACTOR_READING_WARNING_INTERVAL_S
         policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
     warnings = [r.getMessage() for r in caplog.records if "non-finite" in r.getMessage()]
     assert len(warnings) == 2
-    assert warnings[1].startswith("dropped 5 actor")
+    assert warnings[0].startswith("1 actor(s) with a non-finite reading")
+    assert warnings[1].startswith("5 actor(s) with a non-finite reading")
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])

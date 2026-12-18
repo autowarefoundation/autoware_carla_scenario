@@ -403,3 +403,21 @@ def test_an_actor_with_a_non_finite_reading_does_not_end_the_rollout():
     closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
     assert closest > 3.0
     assert rollout.speeds[-10:].mean() < 1.5
+
+
+def test_a_parked_car_with_a_non_finite_velocity_and_size_is_still_stopped_behind():
+    """Its position is known, so it is not dropped: a zero velocity and a
+    fallback size keep it an obstacle the ego stops for (#3626)."""
+
+    class BrokenReadingsWorld(ObstacleWorld):
+        def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+            data = super().environment(pose, now_us)
+            data.actors[0].dynamic_state.linear_velocity.y = float("nan")
+            data.actors[0].aabb.size_x = float("inf")
+            return data
+
+    world = BrokenReadingsWorld(obstacle_station_m=35.0)
+    rollout = run_rollout(world, steps=220)
+    closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
+    assert closest > 3.0
+    assert rollout.speeds[-10:].mean() < 1.5

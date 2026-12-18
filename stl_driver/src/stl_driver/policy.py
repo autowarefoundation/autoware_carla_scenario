@@ -46,10 +46,16 @@ __all__ = ["EgoPolicy", "warmed_up_policy"]
 
 logger = logging.getLogger(__name__)
 
-#: Seconds between two warnings of actors dropped for a non-finite reading.
-#: A runtime that sends one such actor usually sends it every step (10 Hz),
-#: so the warning says how many were dropped since the last one instead.
-DROPPED_ACTOR_WARNING_INTERVAL_S = 10.0
+#: Seconds between two warnings of actors with a non-finite reading. A
+#: runtime that sends one such actor usually sends it every step (10 Hz), so
+#: a warning counts those since the previous warning instead.
+ACTOR_READING_WARNING_INTERVAL_S = 10.0
+
+#: ``(length, width)`` in metres read for an actor's size component that is
+#: not finite: a large car, longer and wider than the ego the core models
+#: (4.7 x 2.0 m), so an actor of unknown size is kept clear of rather than
+#: driven into. A finite component is kept as reported.
+FALLBACK_ACTOR_SIZE_M = (5.0, 2.2)
 
 
 class _RoadQuery:
@@ -156,7 +162,7 @@ class EgoPolicy(BaseDriver):
         # concurrent gRPC handler threads plan in parallel.
         self._rollouts: OrderedDict[str, _core.Driver] = OrderedDict()
         self._rollouts_lock = threading.Lock()
-        self._dropped_actors = _DroppedActorLog()
+        self._actor_readings = _ActorReadingLog()
 
     def _new_driver(self) -> _core.Driver:
         """A core driver for one session, with this policy's config and rules."""
@@ -254,10 +260,10 @@ class EgoPolicy(BaseDriver):
             state = session.latest_dynamic_state()
             accel_mps2 = float(state.linear_acceleration.x) if state is not None else None
 
-        dropped: list[str] = []
-        step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, dropped)
-        if dropped:
-            self._dropped_actors.record(dropped)
+        notes: list[str] = []
+        step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
+        if notes:
+            self._actor_readings.record(notes)
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare
@@ -278,32 +284,33 @@ def _number(value: Any) -> float:
     return float(value)
 
 
-class _DroppedActorLog:
-    """Warns of actors dropped for a non-finite reading, at most once every
-    :data:`DROPPED_ACTOR_WARNING_INTERVAL_S`, counting those in between."""
+class _ActorReadingLog:
+    """Warns of actors with a non-finite reading -- dropped, or read with a
+    substitute -- at most once every :data:`ACTOR_READING_WARNING_INTERVAL_S`,
+    counting those in between."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._last_warning_s: float | None = None
         self._unreported = 0
 
-    def record(self, dropped: list[str]) -> None:
+    def record(self, notes: list[str]) -> None:
         now_s = time.monotonic()
         with self._lock:
-            self._unreported += len(dropped)
+            self._unreported += len(notes)
             if (
                 self._last_warning_s is not None
-                and now_s - self._last_warning_s < DROPPED_ACTOR_WARNING_INTERVAL_S
+                and now_s - self._last_warning_s < ACTOR_READING_WARNING_INTERVAL_S
             ):
                 return
             count, self._unreported = self._unreported, 0
             self._last_warning_s = now_s
         logger.warning(
-            "dropped %d actor reading(s) with a non-finite value since the last warning "
-            "(at most one warning every %.0f s), the planner does not see them; this step: %s",
+            "%d actor(s) with a non-finite reading, counted over the steps since the "
+            "previous such warning (at most one every %.0f s); this step: %s",
             count,
-            DROPPED_ACTOR_WARNING_INTERVAL_S,
-            "; ".join(dropped),
+            ACTOR_READING_WARNING_INTERVAL_S,
+            "; ".join(notes),
         )
 
 
@@ -313,7 +320,7 @@ def _step_input(
     anchor: Pose | None,
     speed_mps: float,
     accel_mps2: float | None,
-    dropped_actors: list[str] | None = None,
+    actor_notes: list[str] | None = None,
 ) -> dict[str, Any]:
     """What the core's step reads (``StepInput``, ``core/README.md``), from a
     ``DriveContext`` and the session snapshot.
@@ -321,7 +328,8 @@ def _step_input(
     A route waypoint or an anchor that is not finite is refused with a
     ``ValueError`` naming it: there is no plan to make without them, and
     dropping or moving a waypoint would silently change the route. An actor
-    that is not finite is left out, described in ``dropped_actors``.
+    with a non-finite reading is dropped or read with a substitute
+    (:func:`_actor`), described in ``actor_notes``.
     """
     data = ctx.renderer_data
     route = route.reshape(-1, 3) if route.size else route.reshape(0, 3)
@@ -355,15 +363,8 @@ def _step_input(
         "accel_mps2": None if accel_mps2 is None else _text_if_not_finite(accel_mps2),
     }
     if data is not None:
-        actors = []
-        for actor in data.actors:
-            converted = _actor(actor)
-            if isinstance(converted, str):
-                if dropped_actors is not None:
-                    dropped_actors.append(converted)
-            else:
-                actors.append(converted)
-        step["actors"] = actors
+        converted = (_actor(actor, actor_notes) for actor in data.actors)
+        step["actors"] = [actor for actor in converted if actor is not None]
         step["traffic_light"] = {
             "state": TrafficLightState.Name(data.ego_traffic_light).removeprefix(
                 "TRAFFIC_LIGHT_STATE_"
@@ -400,9 +401,15 @@ def _velocity_limit_mps(data: CarlaRendererData) -> float | None:
     return value if math.isfinite(value) else None
 
 
-def _actor(actor: Any) -> dict[str, Any] | str:
-    """An actor as the core reads it, or, should a reading not be finite,
-    why it is left out.
+def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
+    """An actor as the core reads it, or ``None`` when it cannot be placed.
+
+    Only a non-finite position or quaternion drops the actor: without them
+    there is nowhere to put it. A non-finite velocity is read as zero -- the
+    whole vector, since one bad component leaves its direction unknown -- and
+    a non-finite size component as :data:`FALLBACK_ACTOR_SIZE_M`'s, so a
+    parked car with a broken reading is still an obstacle. Each drop or
+    substitution is described in ``notes``.
 
     The readings are the protocol's ``float`` (float32) fields, so a value
     the runtime set beyond float32's range already reads back infinite here.
@@ -413,14 +420,28 @@ def _actor(actor: Any) -> dict[str, Any] | str:
     quat_xyzw = [pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w]
     velocity_mps = [velocity.x, velocity.y, velocity.z]
     size_m = [actor.aabb.size_x, actor.aabb.size_y]
-    for field, values in (
-        ("position", position),
-        ("quat_xyzw", quat_xyzw),
-        ("velocity_mps", velocity_mps),
-        ("size_m", size_m),
-    ):
-        if not all(math.isfinite(value) for value in values):
-            return f"actor {actor.track_id!r} ({actor.type_id}) {field} {values}"
+    name = f"actor {actor.track_id!r} ({actor.type_id})"
+
+    def finite(values: list[float]) -> bool:
+        return all(math.isfinite(value) for value in values)
+
+    for field, values in (("position", position), ("quat_xyzw", quat_xyzw)):
+        if not finite(values):
+            if notes is not None:
+                notes.append(f"{name} dropped: {field} {values}")
+            return None
+    if not finite(velocity_mps):
+        if notes is not None:
+            notes.append(f"{name} velocity_mps {velocity_mps} read as zero")
+        velocity_mps = [0.0, 0.0, 0.0]
+    if not finite(size_m):
+        substitute = [
+            value if math.isfinite(value) else fallback
+            for value, fallback in zip(size_m, FALLBACK_ACTOR_SIZE_M, strict=True)
+        ]
+        if notes is not None:
+            notes.append(f"{name} size_m {size_m} read as {substitute}")
+        size_m = substitute
     return {
         "pose": {"position": position, "quat_xyzw": quat_xyzw},
         "velocity_mps": velocity_mps,
