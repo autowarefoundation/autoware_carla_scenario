@@ -114,8 +114,8 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Describe lanelets of the scenario's map: length, speed limit, "
             "turn direction, successors and predecessors, left and right "
-            "neighbours, and the centerline's first and last points (map "
-            "coordinates, m)."
+            "neighbours, and the centerline's first and last points (CARLA "
+            "world coordinates, m, as the document's positions)."
         ),
         "inputSchema": {
             "type": "object",
@@ -133,7 +133,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "find_lanelets",
         "description": (
             "Find the lanelets of the scenario's map at a point, or within a "
-            "radius of it (map coordinates, m), nearest first."
+            "radius of it (CARLA world coordinates, m), nearest first."
         ),
         "inputSchema": {
             "type": "object",

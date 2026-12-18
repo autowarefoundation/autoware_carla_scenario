@@ -22,6 +22,7 @@ The package provides these CLI commands:
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
 | [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), or write the editor's schema |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
+| [`scenario-editor-mcp`](coding_agents.md#with-the-web-scenario-editor) | argparse | The MCP server (stdio) that connects a coding agent to the web Scenario Editor; `scenario-agent --editor` starts it; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra |
 | [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |

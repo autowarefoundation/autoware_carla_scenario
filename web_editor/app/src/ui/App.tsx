@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { agentStore, restorePairing } from "../agent/bridge";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import {
@@ -19,6 +20,7 @@ import {
   undo,
 } from "../state/app";
 import { useSelector } from "../state/createStore";
+import { AgentButton, AgentDialog } from "./Agent";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
@@ -144,6 +146,7 @@ function Header() {
       >
         Share
       </button>
+      <AgentButton />
       <button
         type="button"
         class={previewOpen ? "primary" : "accent"}
@@ -394,7 +397,10 @@ export function App() {
   const draftsOpen = useSelector(app, (s) => s.draftsOpen);
   const mapDialogOpen = useSelector(app, (s) => s.mapDialogOpen);
   const theme = useSelector(app, (s) => s.theme);
+  const agentDialogOpen = useSelector(agentStore, (s) => s.dialogOpen);
   const [dragging, setDragging] = useState(false);
+  // A pairing this tab made before a reload: the agent may still be there.
+  useEffect(restorePairing, []);
   // The preview opens below the timeline: bring it into view.
   useEffect(() => {
     if (previewOpen) document.querySelector(".preview-pane")?.scrollIntoView({ block: "start" });
@@ -441,7 +447,10 @@ export function App() {
         void preview.run();
       } else if (e.key === "Escape") {
         if (app.get().picking) app.set({ picking: null });
-        else app.set({ draftsOpen: false, mapDialogOpen: false });
+        else {
+          app.set({ draftsOpen: false, mapDialogOpen: false });
+          agentStore.set({ dialogOpen: false });
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -493,6 +502,7 @@ export function App() {
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
+      {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}
       <Toast />
     </div>

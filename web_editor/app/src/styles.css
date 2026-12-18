@@ -1007,3 +1007,36 @@ code {
     grid-auto-rows: minmax(400px, auto);
   }
 }
+
+/* --- Edit with a coding agent (src/ui/Agent.tsx) ------------------------------- */
+.agent-button.waiting {
+  color: var(--muted);
+}
+.agent-button.connected {
+  color: var(--good, #2f9e44);
+  border-color: currentColor;
+}
+.command {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 4px 0 10px;
+}
+.command code {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+.agent-status.connected {
+  color: var(--good, #2f9e44);
+  font-weight: 600;
+}
+.agent-status.waiting {
+  color: var(--muted);
+}

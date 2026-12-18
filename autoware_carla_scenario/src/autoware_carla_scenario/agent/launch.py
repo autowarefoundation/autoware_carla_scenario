@@ -67,10 +67,12 @@ def launch_command(
     Codex through ``-c mcp_servers.<name>.*`` overrides (TOML values, which
     JSON strings and arrays of them are).
     """
-    command = [agent.name]
+    command = [agent.name] if prompt is None else [agent.name, prompt]
     if editor_server:
         program, *args = editor_server
         if agent.name == "claude":
+            # Last: --mcp-config takes every argument up to the next option,
+            # so a prompt after it would be read as another config.
             config = {"mcpServers": {EDITOR_SERVER: {"command": program, "args": args}}}
             command += ["--mcp-config", json.dumps(config)]
         else:
@@ -80,4 +82,4 @@ def launch_command(
                 "-c",
                 f"mcp_servers.{EDITOR_SERVER}.args={json.dumps(args)}",
             ]
-    return command if prompt is None else [*command, prompt]
+    return command

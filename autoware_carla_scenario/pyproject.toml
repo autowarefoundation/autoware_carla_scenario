@@ -334,6 +334,8 @@ scenario-document = "autoware_carla_scenario.authoring.document_cli:main"
 # Install the scenario-writing skills into Claude Code or Codex and start it
 # (the `agent` extra; docs/coding_agents.md).
 scenario-agent = "autoware_carla_scenario.agent.cli:main"
+# The MCP server that connects a coding agent to the web Scenario Editor
+# (scenario-agent --editor starts it; docs/coding_agents.md).
 scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
 # Stream the run's ego to ECUs under test (the `hils` extra; docs/hils.md).
 scenario-hils = "autoware_carla_scenario.hils.cli:main"

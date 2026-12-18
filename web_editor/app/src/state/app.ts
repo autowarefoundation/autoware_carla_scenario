@@ -140,6 +140,16 @@ export function edit(fn: (doc: ScenarioDocument) => void, coalesce?: string): vo
   scheduleSave();
 }
 
+/** Replace the whole document (a coding agent's edit, #3635): one undo step. */
+export function replaceDocument(next: ScenarioDocument): void {
+  const { doc, past } = app.get();
+  if (!doc) return;
+  syncLayout(next);
+  lastCoalesce = null;
+  app.set({ doc: next, past: [...past.slice(-HISTORY + 1), doc], future: [] });
+  scheduleSave();
+}
+
 export function undo(): void {
   const { doc, past, future } = app.get();
   if (!doc || past.length === 0) return;
