@@ -649,14 +649,15 @@ happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
 "Blocks" is anything that would hold the ego up on its route: its box
 reaches across the ego's side, or -- though the boxes clear -- beside it
 `collision_free` could not hold, or perception takes it for a vehicle to
-follow (a disc's centre within `lead_capture_half_width_m`).  Either way
+follow (the same per-disc test as lead capture: a disc's centre within
+`lead_capture_half_width_m`).  Either way
 the ego would otherwise queue behind it for ever.
 
 The shift is sized by the clearance `collision_free` judges a plan by, not
 by the boxes alone: the ego's centreline keeps the larger of
 `ego_disc_radius + obstacle_disc_reach + collision_margin_m + 0.05 m`
-(the obstacle's discs as perception lays them out, at any disc count and at
-its angle to the route) and `ego_half_width + obstacle_half_width +
+(the obstacle's discs as perception lays them out -- at the disc count it
+shares across every actor in view -- and at its angle to the route) and `ego_half_width + obstacle_half_width +
 side_margin_m` from the obstacle's centre.  So `side_margin_m` (0.6 m) is
 the least edge-to-edge gap of a pass -- set it to 1.0 for a metre -- and the
 shifted route never leaves the ego beside the obstacle with every plan
@@ -671,7 +672,9 @@ When a pass stalls -- the ego and its plan standing still for longer than
 view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
 `max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
 an opposite lane included) allow, until a plan gets by; it keeps that width
-until the pass ends.
+until the pass ends, and starts again from none when the obstacle changes.
+This is a last resort: the pass commits only a few metres before the
+obstacle, so no plan ramp could be short enough on its own.
 
 ## Two evaluations, deliberately different
 
