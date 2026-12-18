@@ -632,19 +632,19 @@ arrival, so the pace is left as it is until it moves. When the lead is
 longer than the partner's time left (a partner that sped up, or a card
 triggered late), the entity is already due: it goes as fast as its limits
 allow (towards its final speed, when it has one), late, warned about once.
-With a negative lead the partner reaching its point does not end the run:
-its distance left turns negative there, and the entity arrives
-`-lead_time_s` after it.
+With a negative lead the partner's time of arrival turns negative once it is
+past its point, and the entity arrives `-lead_time_s` after it.
 
 **End.** Over when the entity reaches its point: within `tolerance_m` of it
 along its path, or past it. The routing run goes on at the pace it was left
 at (the final speed, say), until its own end. It is also over, with a
 warning, when the partner reaches its point (within `partner_tolerance_m`, or
 past it) before the steady state and before the entity arrives -- they did
-not arrive together; not with a negative `lead_time_s` -- and when the run cannot be retimed (a timed run). A
-point the limits cannot meet (too far for the time, too near even waiting at
-a standstill, a ramp that does not fit) is flown at the limits, best effort,
-and warned about once the plan has been short for a second. An entity no
+not arrive together; with a negative `lead_time_s`, once the entity is due
+too, `-lead_time_s` later -- and when the run cannot be retimed (a timed
+run). A point the limits cannot meet (too far for the time, too near even
+waiting at a standstill, a ramp that does not fit) is flown at the limits,
+best effort, and warned about once the plan has been short for a second. An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 

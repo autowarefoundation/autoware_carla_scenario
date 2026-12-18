@@ -616,9 +616,26 @@ class TestClosedLoop:
         with caplog.at_level(logging.WARNING):
             run = _loop(route, sync, car.actor, _partner(), 15.0)
         assert caplog.text.count("as soon as its limits allow") == 1
+        # Due already is due now, never a negative time.
+        assert "in the -" not in caplog.text
         # 2 m/s^2 up to 12 m/s: 36 m in 6 s, the last 64 m in 5.33 s.
         assert run.entity_at == pytest.approx(6.0 + 64.0 / 12.0, abs=2 * _DT)
         assert sync.state is ActionState.COMPLETE
+
+    def test_a_negative_lead_missed_ends_once_the_entity_is_due(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Due 2 s after the partner (at 15 s), too slow to make it: over at
+        # 17 s, not as the partner arrives.
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(lead_time_s=-2.0, max_speed_ms=4.0)
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(), 17.5)
+        assert run.entity_at is None
+        assert sync.state is ActionState.COMPLETE
+        assert "did not arrive together" in caplog.text
+        assert "reached its point at t=15.00 s" in caplog.text
+        assert "2.00 s later" in caplog.text
 
     @pytest.mark.parametrize("mode", [RoutingMode.POSITION, RoutingMode.FOLLOW])
     def test_a_partner_that_slows_before_the_steady_state_is_followed(
