@@ -389,6 +389,56 @@ fn a_vehicle_level_with_our_back_half_is_not_the_lead() {
         .all(|s| s.is_infinite()));
 }
 
+/// An actor whose heading could not be read, as `policy._actor` sends it: the
+/// identity as a stand-in heading and a square as wide as its diagonal, at
+/// `(x, y)` along and across the route, with the map turned `map_yaw` from
+/// the local frame.
+fn forecast_heading_unknown(x: f64, y: f64, map_yaw: f64) -> ActorForecast {
+    let side = 4.5_f64.hypot(2.0);
+    let anchor = Pose::from_xyz_yaw(0.0, 0.0, 0.0, map_yaw);
+    let local = anchor.transform_point([x, y, 0.0]);
+    let unknown = Actor {
+        pose: Pose::from_xyz_yaw(local[0], local[1], 0.0, 0.0),
+        velocity_mps: [0.0; 3],
+        size_m: [side, side],
+        heading_unknown: true,
+    };
+    forecast_actors(&[unknown], &anchor, &table(), 0.0, &config(), None)
+}
+
+#[test]
+fn an_actor_of_unknown_heading_overlapping_the_lane_is_the_lead_however_the_map_lies() {
+    // Its square reaches into the lane, but its stand-in heading may lay its
+    // disc centres along the road, all of them beside it (#3651).
+    let side = 4.5_f64.hypot(2.0);
+    for offset in [1.8, 2.4, 3.0, -3.0] {
+        for map_yaw in [0.0, std::f64::consts::FRAC_PI_2] {
+            let f = forecast_heading_unknown(15.0, offset, map_yaw);
+            assert!(
+                f.lead_station_m.iter().all(|s| s.is_finite()),
+                "offset {offset}, map yaw {map_yaw}: {:?}",
+                f.lead_station_m
+            );
+            close(f.lead_station_m[0], 15.0 - side / 2.0, 1e-3);
+        }
+    }
+}
+
+#[test]
+fn an_actor_of_unknown_heading_wholly_beside_the_lane_is_not_the_lead() {
+    let reach = config().limits.lead_capture_half_width_m + 4.5_f64.hypot(2.0) / 2.0;
+    for offset in [reach + 0.05, -(reach + 0.05), reach + 3.0] {
+        for map_yaw in [0.0, std::f64::consts::FRAC_PI_2] {
+            let f = forecast_heading_unknown(15.0, offset, map_yaw);
+            assert!(
+                f.lead_station_m.iter().all(|s| s.is_infinite()),
+                "offset {offset}, map yaw {map_yaw}: {:?}",
+                f.lead_station_m
+            );
+        }
+    }
+}
+
 #[test]
 fn an_empty_scene_is_handled() {
     let f = forecast(&[]);

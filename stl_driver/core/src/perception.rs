@@ -182,7 +182,8 @@ pub struct Actor {
     pub size_m: [f64; 2],
     /// `true` when the runtime's orientation could not be read: `pose`
     /// carries a stand-in, and the passing rules never take it for one that
-    /// lies along the lane.
+    /// lies along the lane. `size_m` is then the square `policy._actor` sends
+    /// to cover the actor at any heading, so `min(l, w)` is its side.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heading_unknown: bool,
 }
@@ -250,6 +251,35 @@ struct Boxes {
     centres_now: Vec<P2>,
     headings_now: Vec<P2>,
     disc_offsets: Vec<Vec<f64>>,
+    heading_unknown: Vec<bool>,
+}
+
+impl Boxes {
+    /// Whether actor `a`, centred at `centre` and pointing along `heading`,
+    /// is in our lane: one of its disc centres within `half_width` of the
+    /// route. An actor whose heading is unknown has its discs laid along a
+    /// stand-in, so which of them reach the lane would depend on how the map
+    /// lies (#3651). It is in the lane instead when the circle inscribed in
+    /// its square -- whose diameter is the actor's diagonal, so the circle
+    /// covers it at any heading -- reaches within `half_width`: wherever its
+    /// discs could lie, whatever its real heading.
+    fn in_lane(
+        &self,
+        a: usize,
+        centre: P2,
+        heading: P2,
+        table: &RouteTable,
+        half_width: f64,
+    ) -> bool {
+        if self.heading_unknown[a] {
+            let radius = self.lengths[a].min(self.widths[a]) / 2.0;
+            return table.project(centre).1.abs() < half_width + radius;
+        }
+        self.disc_offsets[a].iter().any(|o| {
+            let p = [centre[0] + o * heading[0], centre[1] + o * heading[1]];
+            table.project(p).1.abs() < half_width
+        })
+    }
 }
 
 /// Predict other actors over the horizon, in the rig frame
@@ -288,23 +318,22 @@ pub fn forecast_actors(
     }
     let sizes: Vec<[f64; 2]> = actors.iter().map(|a| a.size_m).collect();
 
-    let (mut discs, mut radii, boxes) =
+    let (mut discs, mut radii, mut boxes) =
         disc_forecast(&centres, &velocities, &yaws, &sizes, table, config);
+    boxes.heading_unknown = actors.iter().map(|a| a.heading_unknown).collect();
     let offsets: Vec<Vec<f64>> = discs
         .iter()
         .map(|row| row.iter().map(|p| table.project(*p).1).collect())
         .collect();
     let along = along_route_speeds(&centres, &velocities, table);
-    let per_actor = radii.len() / actors.len();
-    let in_lane: Vec<Vec<bool>> = offsets
+    let half_width = config.limits.lead_capture_half_width_m;
+    let in_lane: Vec<Vec<bool>> = boxes
+        .centres
         .iter()
-        .map(|row| {
+        .zip(&boxes.headings)
+        .map(|(row, heads)| {
             (0..actors.len())
-                .map(|a| {
-                    row[a * per_actor..(a + 1) * per_actor]
-                        .iter()
-                        .any(|d| d.abs() < config.limits.lead_capture_half_width_m)
-                })
+                .map(|a| boxes.in_lane(a, row[a], heads[a], table, half_width))
                 .collect()
         })
         .collect();
@@ -391,6 +420,7 @@ fn disc_forecast(
         centres_now: centres.to_vec(),
         headings_now: yaws.iter().map(|y| [y.cos(), y.sin()]).collect(),
         disc_offsets,
+        heading_unknown: vec![false; centres.len()],
     };
     (discs, radii, boxes)
 }
@@ -536,12 +566,13 @@ fn lead_station(
             boxes.lengths[a],
             boxes.widths[a],
         );
-        let c = boxes.centres_now[a];
-        let h = boxes.headings_now[a];
-        let in_lane_now = boxes.disc_offsets[a].iter().any(|o| {
-            let p = [c[0] + o * h[0], c[1] + o * h[1]];
-            table.project(p).1.abs() < limits.lead_capture_half_width_m
-        });
+        let in_lane_now = boxes.in_lane(
+            a,
+            boxes.centres_now[a],
+            boxes.headings_now[a],
+            table,
+            limits.lead_capture_half_width_m,
+        );
         let ahead = front > station0_m + limits.ego_rear_axle_to_centre_m && in_lane_now;
         // `argmin` over the candidates' rears: the first of equal ones.
         if ahead && followed.is_none_or(|(_, r)| rear < r) {
