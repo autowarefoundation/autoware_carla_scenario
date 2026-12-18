@@ -23,6 +23,7 @@ from autoware_carla_scenario.authoring.persistence import dump_document_yaml
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.examples.run import client_environment
+from autoware_carla_scenario.hydra_override import quote_value
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -48,12 +49,79 @@ def test_the_run_drives_the_ego_with_the_stl_driver_and_records_it(
     # The STL driver sees the other road users through the renderer data.
     assert not any(o.startswith("driver.send_renderer_data") for o in overrides)
     assert "rerun.enabled=true" in overrides
-    assert f"hydra.run.dir={tmp_path}" in overrides
+    assert f"hydra.run.dir={quote_value(str(tmp_path))}" in overrides
     assert overrides[-3:] == [
         "map.xodr_path=/maps/a.xodr",
         "map.lanelet2_path=/maps/a.osm",
         "seed=3",
     ]
+
+
+def _override_values(overrides: list[str]) -> dict[str, Any]:
+    """What Hydra reads each of *overrides* as: its key and its value."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    parsed = OverridesParser.create().parse_overrides(overrides)
+    return {o.key_or_group: o.value() for o in parsed}
+
+
+#: Directory and file names Hydra's override grammar does not take unquoted:
+#: each breaks the parse, or (the comma) makes the value a sweep (#3663).
+AWKWARD_NAMES = ["O'Neil", "a,b", "x=y", "a#b", "Map (copy)", "two words", "~me"]
+
+
+@pytest.mark.parametrize("name", AWKWARD_NAMES)
+def test_the_run_directory_and_map_paths_reach_hydra_as_they_are(
+    tmp_path: Path, name: str
+) -> None:
+    run_dir = tmp_path / name / "run"
+    xodr = f"/maps/{name}/a.xodr"
+    osm = f"/maps/{name}/a.osm"
+    values = _override_values(
+        preview.preview_overrides(
+            new_document(),
+            run_dir,
+            backend="mini_carla",
+            xodr_path=xodr,
+            lanelet2_path=osm,
+        )
+    )
+    assert values["hydra.run.dir"] == str(run_dir)
+    assert values["map.xodr_path"] == xodr
+    assert values["map.lanelet2_path"] == osm
+
+
+def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hydra.core.hydra_config import HydraConfig  # noqa: PLC0415
+
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    seen: dict[str, Any] = {}
+
+    def fake_case(cfg: Any, marker_dir: Optional[Path]) -> None:
+        seen["run_dir"] = HydraConfig.get().run.dir
+        seen["xodr"] = cfg.map.xodr_path
+        seen["osm"] = cfg.map.lanelet2_path
+
+    # Hydra parses the overrides and composes the config; the case, which
+    # would start mini-carla, is skipped.
+    monkeypatch.setattr(run, "_hydra_case", fake_case)
+    tmp_path = tmp_path.resolve()
+    out = tmp_path / "O'Neil, (copy) #1"
+    xodr = str(tmp_path / "Map (copy)" / "a#b.xodr")
+    osm = str(tmp_path / "x=y" / "a.osm")
+    doc = new_document()
+    try:
+        result = preview.run_preview(doc, out, xodr_path=xodr, lanelet2_path=osm)
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(out / "conf")
+    assert result.exit_status == 0
+    assert seen == {"run_dir": str(out / "run"), "xodr": xodr, "osm": osm}
 
 
 def test_the_policy_is_the_stl_drivers() -> None:
@@ -127,9 +195,7 @@ def _run_twice(
     runs: list[bool] = [True, False]
 
     def fake_run(argv: list[str]) -> int:
-        run_dir = Path(
-            next(a for a in argv if a.startswith("hydra.run.dir=")).split("=", 1)[1]
-        )
+        run_dir = Path(_override_values(argv)["hydra.run.dir"])
         if not runs.pop(0):
             return 1
         run_dir.mkdir(parents=True, exist_ok=True)

@@ -37,6 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
+from ..hydra_override import quote_value
 from .models import ScenarioDocument
 
 if TYPE_CHECKING:
@@ -124,12 +125,14 @@ def preview_overrides(
         # No type check: a document's scenario is the framework's own
         # DeclarativeScenario, and ty is not installed everywhere (Pyodide).
         "typecheck=off",
-        f"hydra.run.dir={run_dir}",
+        # Paths quoted: an apostrophe, a `#` or a `(` breaks Hydra's parse,
+        # and a comma makes the value a sweep (#3663).
+        f"hydra.run.dir={quote_value(str(run_dir))}",
     ]
     if xodr_path is not None:
-        overrides.append(f"map.xodr_path={xodr_path}")
+        overrides.append(f"map.xodr_path={quote_value(str(xodr_path))}")
     if lanelet2_path is not None:
-        overrides.append(f"map.lanelet2_path={lanelet2_path}")
+        overrides.append(f"map.lanelet2_path={quote_value(str(lanelet2_path))}")
     overrides.extend(extra)
     return overrides
 
