@@ -52,6 +52,7 @@ __all__ = [
     "CREEP_THROTTLE",
     "ChaosPowertrain",
     "DEFAULT_ROAD_FRICTION",
+    "GRAVITY_MPS2",
     "follow_wheel_grip",
     "note_wheel_friction_change",
 ]
@@ -76,7 +77,7 @@ CREEP_THROTTLE: float = 0.01
 _TORQUE_SAMPLES: int = 20
 
 #: Standard gravity, m/s².
-_GRAVITY: float = 9.81
+GRAVITY_MPS2: float = 9.81
 
 #: Which wheels a ``differential_type`` drives, by wheel index (front pair first):
 #: CARLA passes UE's ``EVehicleDifferential`` through as is.
@@ -216,7 +217,7 @@ class ChaosPowertrain:
         }[driven]
         radius = float(wheels[0].wheel_radius) / 100.0  # CARLA reports centimetres
         mass = float(physics.mass)
-        load = mass * _GRAVITY / len(wheels)
+        load = mass * GRAVITY_MPS2 / len(wheels)
         grip = (
             _TRACTION_SCALING
             * road_friction

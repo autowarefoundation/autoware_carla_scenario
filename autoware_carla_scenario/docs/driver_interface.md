@@ -261,7 +261,8 @@ What the controller divides by -- `wheelbase_m`,
 `min_lookahead_m`. So must `max_steer_rate` (a steering rate limit of 0 would
 not steer at all; a large one barely limits). The pedal values `stop_brake` and
 `throttle_deadband` (0: no floor) and the low-pass gains `lpf_vel_error_gain`,
-`lpf_acc_error_gain` and `accel_lowpass_gain` are in [0, 1], and
+`lpf_acc_error_gain`, `accel_lowpass_gain` and `lpf_pitch_gain` are in [0, 1],
+`min_pitch_deg` (or `_rad`) is at most `max_pitch_deg`, and
 `lookahead_gain_s` is not negative. A value out of these bounds is refused
 before the run starts, naming its key (`driver.control.steer_exponent must be positive, got
 0.0`), not once the ego first steers.
@@ -380,8 +381,15 @@ behind an end-to-end planner:
 
 What differs from Autoware, because CARLA or the plan has no counterpart:
 
-- The plan carries no pitch, so there is no slope compensation; CARLA's towns are
-  flat where the scenarios drive.
+- Slope compensation (`enable_slope_compensation`, on) reads the vehicle's pitch
+  off CARLA every tick, for every vehicle the follower drives (Autoware's
+  `raw_pitch` source, low-passed by `lpf_pitch_gain` from the first one read,
+  clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's -0.1..0.1 rad), and adds
+  `g sin(pitch)` to the acceleration asked of the vehicle interface, with either
+  longitudinal controller: the powertrain model knows a flat road only. A policy
+  that plans from the ego's measured speed wipes the tracking error a grade makes
+  at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
+  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why).
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.
