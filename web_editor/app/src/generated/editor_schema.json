@@ -5888,6 +5888,21 @@
           "maximum": null
         },
         {
+          "name": "lead_time_s",
+          "label": "Ahead of the partner by",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "s",
+          "help": "Arrive this long before the partner reaches its point (negative: after it), timed from the partner's progress every tick. 0: together.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "tolerance_m",
           "label": "Arrived within",
           "kind": "number",

@@ -1964,6 +1964,7 @@ def build_arrive_together_action(
         final_speed_factor=params["final_speed_factor"],
         steady_state_time_s=params["steady_state_time_s"],
         steady_state_distance_m=params["steady_state_distance_m"],
+        lead_time_s=params["lead_time_s"],
         tolerance_m=params["tolerance_m"],
         partner_tolerance_m=params["partner_tolerance_m"],
         max_acceleration_mps2=params["max_acceleration_mps2"],
