@@ -30,7 +30,7 @@ use stl_driver_core::geometry::Pose;
 use stl_driver_core::optimizer::{build_seeds, Optimizer};
 use stl_driver_core::passing::{
     choose_pass, find_stopped_obstacle, is_parked, pass_offsets, pass_shift, Obstacle,
-    PassingHistory, VehicleBox,
+    PassGeometry, PassingHistory, VehicleBox,
 };
 use stl_driver_core::perception::{
     footprint_discs, forecast_actors, light_requires_stop, pad_actor_discs, read_traffic_light,
@@ -798,9 +798,8 @@ fn indicators_are_pythons() {
 fn passing_is_pythons() {
     let fixture = load("passing");
     let config = StlDriverConfig::default();
-    let limits = &config.limits;
-    let half = limits.ego_width_m / 2.0;
     let passing = &config.passing;
+    let geometry = PassGeometry::new(&config);
     for case in fixture["obstacles"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
@@ -823,15 +822,7 @@ fn passing_is_pythons() {
             })
             .collect();
         let station0 = num(&case["station0_m"]);
-        let obstacle = find_stopped_obstacle(
-            &actors,
-            &table,
-            station0,
-            limits.ego_front_m(),
-            limits.ego_rear_m(),
-            half,
-            passing,
-        );
+        let obstacle = find_stopped_obstacle(&actors, &table, station0, &geometry, passing);
         if case["obstacle"].is_null() {
             assert!(obstacle.is_none(), "{name}: {obstacle:?}");
             continue;
@@ -845,12 +836,12 @@ fn passing_is_pythons() {
             name,
         );
         assert_eq!(
-            is_parked(&obstacle, half, passing),
+            is_parked(&obstacle, &geometry, passing),
             case["parked"].as_bool().unwrap(),
             "{name}"
         );
         close(
-            pass_shift(&obstacle, half, passing),
+            pass_shift(&obstacle, &geometry, 0.0, passing),
             num(&case["shift"]),
             F64,
             &format!("{name} shift"),
@@ -859,9 +850,8 @@ fn passing_is_pythons() {
             &vecf(&case["waypoint_stations"]),
             -2.0,
             &obstacle,
-            half,
-            limits.ego_front_m(),
-            limits.ego_rear_m(),
+            &geometry,
+            0.0,
             passing,
         );
         close_all(

@@ -17,7 +17,10 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::StlDriverConfig;
 use crate::frenet::{RouteTable, P2};
+use crate::perception::{disc_layout, discs_in_lane, shared_disc_count};
+use crate::rollout::abreast_gap_m;
 use crate::ruleset::RuleSet;
 use crate::signals::Signal;
 use crate::Error;
@@ -47,7 +50,9 @@ pub struct Passing {
     /// still lies along the lane and can be parked, deg.
     #[serde(with = "crate::jsonf::num")]
     pub aligned_deg: f64,
-    /// Room kept between the ego's side and the vehicle it passes, m.
+    /// Room kept between the ego's side and the side of what it passes, m:
+    /// the least edge-to-edge gap of a pass. The shift keeps more when
+    /// `collision_free` needs more ([`PassClearance::centre_gap_m`]).
     #[serde(with = "crate::jsonf::num")]
     pub side_margin_m: f64,
     /// Largest shift asked for, m: about a lane.
@@ -161,6 +166,9 @@ pub struct Obstacle {
     pub offset_m: f64,
     /// Half its extent across the route, m.
     pub half_width_m: f64,
+    /// How far across the route its discs (`collision_free`'s, as
+    /// perception lays them out) reach from its centre, m.
+    pub disc_reach_m: f64,
     /// Its box in the rig frame.
     pub centre_xy: P2,
     pub heading_xy: P2,
@@ -193,16 +201,23 @@ pub(crate) fn corners(centre: P2, heading: P2, length: f64, width: f64) -> [P2; 
 }
 
 /// The nearest stopped vehicle in our corridor, ahead or still alongside
-/// (`find_stopped_obstacle`).
+/// (`find_stopped_obstacle`): one whose box reaches across the ego's side,
+/// or that holds up an ego driving the route all the same -- beside it
+/// `collision_free` could not hold, or perception follows it as a lead (a
+/// disc's centre within `lead_capture_half_width_m`) -- so the ego would
+/// queue behind it for ever.
 pub fn find_stopped_obstacle(
     actors: &[VehicleBox],
     table: &RouteTable,
     station0_m: f64,
-    ego_front_m: f64,
-    ego_rear_m: f64,
-    ego_half_width_m: f64,
+    geometry: &PassGeometry,
     passing: &Passing,
 ) -> Option<Obstacle> {
+    // Laid out as perception lays out every actor in view.
+    let n_discs = shared_disc_count(
+        actors.iter().map(|a| [a.length_m, a.width_m]),
+        geometry.footprint_max_inflation_m,
+    );
     let mut best: Option<Obstacle> = None;
     for a in actors {
         if a.speed_mps > passing.stopped_speed_mps {
@@ -212,13 +227,18 @@ pub fn find_stopped_obstacle(
             .iter()
             .map(|c| table.project(*c))
             .collect();
-        let (centre_s, centre_offset) = table.project(a.centre);
-        let (ahead_s, _) = table.project([a.centre[0] + a.heading[0], a.centre[1] + a.heading[1]]);
         let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
         let front = projected
             .iter()
             .map(|p| p.0)
             .fold(f64::NEG_INFINITY, f64::max);
+        if front < station0_m - geometry.ego_rear_m
+            || rear > station0_m + geometry.ego_front_m + passing.reach_m
+            || best.is_some_and(|b| rear >= b.rear_m)
+        {
+            continue;
+        }
+        let (centre_s, centre_offset) = table.project(a.centre);
         let near_edge = projected
             .iter()
             .map(|p| p.1.abs())
@@ -229,13 +249,36 @@ pub fn find_stopped_obstacle(
             .map(|p| p.1)
             .fold(f64::NEG_INFINITY, f64::max);
         let straddles = low < 0.0 && 0.0 < high;
-        if !straddles && near_edge >= ego_half_width_m {
+        let (disc_offsets, disc_radius) = disc_layout(a.length_m, a.width_m, n_discs);
+        let disc_reach = disc_offsets
+            .iter()
+            .map(|o| {
+                let p = [
+                    a.centre[0] + o * a.heading[0],
+                    a.centre[1] + o * a.heading[1],
+                ];
+                (table.project(p).1 - centre_offset).abs()
+            })
+            .fold(0.0, f64::max)
+            + disc_radius;
+        let blocks = straddles
+            || near_edge < geometry.ego_half_width_m
+            || centre_offset.abs() < geometry.disc_gap_m(disc_reach)
+            || discs_in_lane(
+                a.centre,
+                a.heading,
+                a.length_m,
+                a.width_m,
+                &disc_offsets,
+                a.heading_unknown,
+                table,
+                geometry.lead_capture_half_width_m,
+            );
+        if !blocks {
             continue;
         }
-        if front < station0_m - ego_rear_m || rear > station0_m + ego_front_m + passing.reach_m {
-            continue;
-        }
-        let candidate = Obstacle {
+        let (ahead_s, _) = table.project([a.centre[0] + a.heading[0], a.centre[1] + a.heading[1]]);
+        best = Some(Obstacle {
             rear_m: rear,
             front_m: front,
             offset_m: centre_offset,
@@ -243,6 +286,7 @@ pub fn find_stopped_obstacle(
                 .iter()
                 .map(|p| (p.1 - centre_offset).abs())
                 .fold(f64::NEG_INFINITY, f64::max),
+            disc_reach_m: disc_reach,
             centre_xy: a.centre,
             heading_xy: a.heading,
             length_m: a.length_m,
@@ -255,10 +299,7 @@ pub fn find_stopped_obstacle(
             } else {
                 (ahead_s - centre_s).abs().min(1.0)
             },
-        };
-        if best.is_none_or(|b| candidate.rear_m < b.rear_m) {
-            best = Some(candidate);
-        }
+        });
     }
     best
 }
@@ -363,44 +404,115 @@ pub fn choose_pass(
     (go > stay, (stay, go))
 }
 
+/// Room the shift keeps beyond what `collision_free` needs, m: without it a
+/// pass sized exactly to the rule's boundary leaves the plan no robustness
+/// to make progress with.
+pub const CLEARANCE_EPSILON_M: f64 = 0.05;
+
+/// How long a pass has to have stood still before it widens its shift, s:
+/// the passing rules have already waited `Passing::wait_s` to commit to it.
+pub(crate) const STALL_WAIT_S: f64 = 1.0;
+
+/// How fast a stalled pass widens its shift, m/s.
+pub(crate) const STALL_WIDEN_MPS: f64 = 0.5;
+
+/// The ego as passing sees it, from the config alone: its box, and the
+/// discs `collision_free` judges it by (`rollout::clearance`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassGeometry {
+    /// Half the ego's width, m.
+    pub ego_half_width_m: f64,
+    /// Rig origin to the front and to the rear bumper, m.
+    pub ego_front_m: f64,
+    pub ego_rear_m: f64,
+    /// How far ahead of and behind the rig origin the ego's discs reach,
+    /// `collision_margin_m` included, and never short of its bumpers, m
+    /// (`Limits::clear_ahead_m`, `Limits::clear_behind_m`).
+    pub ego_ahead_m: f64,
+    pub ego_behind_m: f64,
+    /// Radius of the ego's discs, which sit on its centreline, m.
+    pub ego_disc_radius_m: f64,
+    pub collision_margin_m: f64,
+    pub footprint_max_inflation_m: f64,
+    pub lead_capture_half_width_m: f64,
+}
+
+impl PassGeometry {
+    pub fn new(config: &StlDriverConfig) -> PassGeometry {
+        let limits = &config.limits;
+        let (offsets, radius) = config.ego_footprint();
+        PassGeometry {
+            ego_half_width_m: limits.ego_width_m / 2.0,
+            ego_front_m: limits.ego_front_m(),
+            ego_rear_m: limits.ego_rear_m(),
+            ego_ahead_m: limits
+                .ego_front_m()
+                .max(limits.clear_ahead_m(&offsets, radius)),
+            ego_behind_m: limits
+                .ego_rear_m()
+                .max(limits.clear_behind_m(&offsets, radius)),
+            ego_disc_radius_m: radius,
+            collision_margin_m: limits.collision_margin_m,
+            footprint_max_inflation_m: limits.footprint_max_inflation_m,
+            lead_capture_half_width_m: limits.lead_capture_half_width_m,
+        }
+    }
+
+    /// How far apart across the route the ego's centreline and the centre of
+    /// an actor whose discs reach `reach_m` across must be, abreast, for
+    /// `collision_free` to hold.
+    fn disc_gap_m(&self, reach_m: f64) -> f64 {
+        abreast_gap_m(self.ego_disc_radius_m, reach_m, self.collision_margin_m)
+    }
+}
+
 /// How far sideways to go round `obstacle`, positive left, unclipped
-/// (`pass_shift`).
-pub fn pass_shift(obstacle: &Obstacle, ego_half_width_m: f64, passing: &Passing) -> f64 {
-    let clearance = ego_half_width_m + passing.side_margin_m;
+/// (`pass_shift`): the ego's centreline keeps from its centre the larger of
+/// what `collision_free` needs, with `CLEARANCE_EPSILON_M` to spare, and
+/// `side_margin_m` between the two boxes' sides -- the least edge-to-edge
+/// gap of a pass -- and `widen_m` more (a stalled pass's widening).
+pub fn pass_shift(
+    obstacle: &Obstacle,
+    geometry: &PassGeometry,
+    widen_m: f64,
+    passing: &Passing,
+) -> f64 {
+    let boxes = geometry.ego_half_width_m + obstacle.half_width_m + passing.side_margin_m;
+    let discs = geometry.disc_gap_m(obstacle.disc_reach_m) + CLEARANCE_EPSILON_M;
+    let gap = boxes.max(discs) + widen_m;
     if obstacle.offset_m >= 0.0 {
         // Parked on the left: go round it on the right.
-        return (obstacle.offset_m - obstacle.half_width_m - clearance).min(0.0);
+        return (obstacle.offset_m - gap).min(0.0);
     }
-    (obstacle.offset_m + obstacle.half_width_m + clearance).max(0.0)
+    (obstacle.offset_m + gap).max(0.0)
 }
 
 /// Whether `obstacle` is parked: off the centre of the lane, along it, and
 /// passable within the largest shift (`is_parked`).
-pub fn is_parked(obstacle: &Obstacle, ego_half_width_m: f64, passing: &Passing) -> bool {
+pub fn is_parked(obstacle: &Obstacle, geometry: &PassGeometry, passing: &Passing) -> bool {
     obstacle.aside() >= passing.aside_m
         && obstacle.alignment.abs() >= passing.aligned_deg.to_radians().cos()
-        && pass_shift(obstacle, ego_half_width_m, passing).abs() <= passing.max_shift_m
+        && pass_shift(obstacle, geometry, 0.0, passing).abs() <= passing.max_shift_m
 }
 
 /// The lateral offset at each route waypoint that takes the ego round
 /// `obstacle`, positive left (`pass_offsets`): taken on from `ramp_from_m`
-/// to where the ego's front reaches its rear (over at least 3 m), and given
-/// back over `taper_m` once its front has cleared the ego's rear.
+/// to where the ego's discs reach its rear (over at least 3 m), and given
+/// back over `taper_m` once its front has cleared them.
 pub fn pass_offsets(
     waypoint_stations_m: &[f64],
     ramp_from_m: f64,
     obstacle: &Obstacle,
-    ego_half_width_m: f64,
-    ego_front_m: f64,
-    ego_rear_m: f64,
+    geometry: &PassGeometry,
+    widen_m: f64,
     passing: &Passing,
 ) -> Vec<f64> {
-    let shift = pass_shift(obstacle, ego_half_width_m, passing)
+    let shift = pass_shift(obstacle, geometry, widen_m, passing)
         .clamp(-passing.max_shift_m, passing.max_shift_m);
-    let full_from = obstacle.rear_m - ego_front_m;
+    let full_from = obstacle.rear_m - geometry.ego_ahead_m;
     let ramp_on_from = ramp_from_m.max(full_from - passing.taper_m);
     let ramp_length = (full_from - ramp_on_from).max(3.0);
-    let full_to = obstacle.front_m + ego_rear_m;
+    let full_to = obstacle.front_m + geometry.ego_behind_m;
     waypoint_stations_m
         .iter()
         .map(|s| {

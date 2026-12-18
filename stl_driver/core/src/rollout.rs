@@ -956,6 +956,19 @@ fn clearance<R: Real>(
     (clearance, obstruction)
 }
 
+/// How far apart across the route the ego's centreline and the centre of
+/// an actor whose discs reach `actor_reach_m` across from it (their offset
+/// across plus radius) must be for [`clearance`] to hold beside each other:
+/// its `distance - ego radius - actor radius - collision_margin_m` with the
+/// nearest pair abreast.
+pub(crate) fn abreast_gap_m(
+    ego_disc_radius: f64,
+    actor_reach_m: f64,
+    collision_margin_m: f64,
+) -> f64 {
+    ego_disc_radius + actor_reach_m + collision_margin_m
+}
+
 /// Gap to the lead vehicle beyond the RSS safe longitudinal distance,
 /// bumper to bumper (`_headway_slack`); exactly `cap` with no lead.
 fn headway_slack<R: Real>(

@@ -36,9 +36,16 @@ pub const SAME_STOP_LINE_M: f64 = 3.0;
 /// decides whether a vehicle in an adjacent lane reads as a collision, so `n`
 /// is the smallest that keeps it within `max_inflation_m` (at most 16).
 pub fn footprint_discs(length_m: f64, width_m: f64, max_inflation_m: f64) -> (Vec<f64>, f64) {
+    let n = disc_count(length_m.max(0.5), width_m.max(0.5), max_inflation_m);
+    disc_layout(length_m, width_m, n)
+}
+
+/// `n` discs along a box, each side floored at 0.5 m (`disc_layout`): their
+/// offsets along the body from its centre, and their shared radius, which
+/// reaches the corners.
+pub fn disc_layout(length_m: f64, width_m: f64, n: usize) -> (Vec<f64>, f64) {
     let length = length_m.max(0.5);
     let width = width_m.max(0.5);
-    let n = disc_count(length, width, max_inflation_m);
     let spacing = length / n as f64;
     let offsets = (0..n)
         .map(|i| (i as f64 + 0.5) * spacing - length / 2.0)
@@ -47,6 +54,45 @@ pub fn footprint_discs(length_m: f64, width_m: f64, max_inflation_m: f64) -> (Ve
     (offsets, radius)
 }
 
+/// How many discs every actor in view is laid out with (`disc_forecast`):
+/// as many as the one that needs most ([`footprint_discs`]).
+pub(crate) fn shared_disc_count(
+    sizes: impl IntoIterator<Item = [f64; 2]>,
+    max_inflation_m: f64,
+) -> usize {
+    sizes
+        .into_iter()
+        .map(|s| disc_count(s[0].max(0.5), s[1].max(0.5), max_inflation_m))
+        .max()
+        .unwrap_or(1)
+}
+
+/// Whether an actor is in our lane ([`Boxes::in_lane`], `lead_capture_half_width_m`):
+/// one of its discs' centres, `disc_offsets` along `heading` from `centre`,
+/// within `half_width` of the route; for one whose heading is unknown, the
+/// circle inscribed in its square (`length` x `width`, floored at 0.5 m).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discs_in_lane(
+    centre: P2,
+    heading: P2,
+    length: f64,
+    width: f64,
+    disc_offsets: &[f64],
+    heading_unknown: bool,
+    table: &RouteTable,
+    half_width: f64,
+) -> bool {
+    if heading_unknown {
+        let radius = length.max(0.5).min(width.max(0.5)) / 2.0;
+        return table.project(centre).1.abs() < half_width + radius;
+    }
+    disc_offsets.iter().any(|o| {
+        let p = [centre[0] + o * heading[0], centre[1] + o * heading[1]];
+        table.project(p).1.abs() < half_width
+    })
+}
+
+/// How many discs [`footprint_discs`] covers a box with.
 fn disc_count(length: f64, width: f64, max_inflation_m: f64) -> usize {
     let half_width = width / 2.0;
     let limit = half_width + max_inflation_m.max(1e-3);
@@ -271,14 +317,16 @@ impl Boxes {
         table: &RouteTable,
         half_width: f64,
     ) -> bool {
-        if self.heading_unknown[a] {
-            let radius = self.lengths[a].min(self.widths[a]) / 2.0;
-            return table.project(centre).1.abs() < half_width + radius;
-        }
-        self.disc_offsets[a].iter().any(|o| {
-            let p = [centre[0] + o * heading[0], centre[1] + o * heading[1]];
-            table.project(p).1.abs() < half_width
-        })
+        discs_in_lane(
+            centre,
+            heading,
+            self.lengths[a],
+            self.widths[a],
+            &self.disc_offsets[a],
+            self.heading_unknown[a],
+            table,
+            half_width,
+        )
     }
 }
 
@@ -372,27 +420,15 @@ fn disc_forecast(
         .collect();
     let lengths: Vec<f64> = sizes.iter().map(|s| s[0].max(0.5)).collect();
     let widths: Vec<f64> = sizes.iter().map(|s| s[1].max(0.5)).collect();
-    let tolerance = config.limits.footprint_max_inflation_m;
-    let n_discs = lengths
+    let n_discs = shared_disc_count(
+        sizes.iter().copied(),
+        config.limits.footprint_max_inflation_m,
+    );
+    let (disc_offsets, actor_radii): (Vec<Vec<f64>>, Vec<f64>) = lengths
         .iter()
         .zip(&widths)
-        .map(|(l, w)| disc_count(*l, *w, tolerance))
-        .max()
-        .unwrap_or(1);
-    let disc_offsets: Vec<Vec<f64>> = lengths
-        .iter()
-        .map(|l| {
-            let spacing = l / n_discs as f64;
-            (0..n_discs)
-                .map(|i| (i as f64 + 0.5) * spacing - l / 2.0)
-                .collect()
-        })
-        .collect();
-    let actor_radii: Vec<f64> = lengths
-        .iter()
-        .zip(&widths)
-        .map(|(l, w)| (l / n_discs as f64 / 2.0).hypot(w / 2.0))
-        .collect();
+        .map(|(l, w)| disc_layout(*l, *w, n_discs))
+        .unzip();
 
     let (predicted, headings) = predict_centres(centres, velocities, yaws, table, &times, config);
     let discs: Vec<Vec<P2>> = predicted

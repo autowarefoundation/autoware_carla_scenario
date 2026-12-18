@@ -349,6 +349,12 @@ impl Limits {
         offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.collision_margin_m
     }
 
+    /// How far behind the rig origin a disc's near edge must be for no ego
+    /// disc to reach it within the collision margin.
+    pub fn clear_behind_m(&self, offsets: &[f64], radius: f64) -> f64 {
+        offsets.iter().map(|o| -o).fold(0.0f64, f64::max) + radius + self.collision_margin_m
+    }
+
     /// Distance from the rig origin back to the rear bumper.
     pub fn ego_rear_m(&self) -> f64 {
         self.ego_length_m - self.ego_front_m()
