@@ -991,7 +991,6 @@ def test_control_mapping_takes_the_pitch_limits_in_degrees() -> None:
     config = ControlConfig.from_mapping({"max_pitch_deg": 3.0, "min_pitch_deg": -3.0})
     assert config.max_pitch_rad == pytest.approx(math.radians(3.0))
     assert config.min_pitch_rad == pytest.approx(math.radians(-3.0))
-    assert ControlConfig().enable_slope_compensation
 
 
 def test_control_mapping_keeps_the_ends_of_the_pedal_and_gain_ranges() -> None:

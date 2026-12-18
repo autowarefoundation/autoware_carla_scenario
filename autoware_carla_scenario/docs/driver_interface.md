@@ -381,17 +381,15 @@ behind an end-to-end planner:
 
 What differs from Autoware, because CARLA or the plan has no counterpart:
 
-- Slope compensation (`enable_slope_compensation`, on) reads the ego's pitch off
-  CARLA (Autoware's `raw_pitch` source, low-passed by `lpf_pitch_gain` from the
-  first one read, clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's
-  -0.1..0.1 rad), and adds `g sin(pitch)` to the acceleration asked of the
-  vehicle interface, with either longitudinal controller: the powertrain model
-  knows a flat road only. A policy that plans from the ego's measured speed wipes
-  the tracking error a grade makes at every new plan, so without it the grade is
-  felt in full -- 0.29 m/s² more than the plan down a 1.7 degree slope.
-  `lpf_pitch_gain` is 0.8 rather than Autoware's 0.95: CARLA's pitch is exact, and
-  at 20 Hz 0.95 lags about 1 s, long enough to carry a kerb's climb onto the
-  downhill past it.
+- Slope compensation (`enable_slope_compensation`, on) reads the vehicle's pitch
+  off CARLA every tick, for every vehicle the follower drives (Autoware's
+  `raw_pitch` source, low-passed by `lpf_pitch_gain` from the first one read,
+  clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's -0.1..0.1 rad), and adds
+  `g sin(pitch)` to the acceleration asked of the vehicle interface, with either
+  longitudinal controller: the powertrain model knows a flat road only. A policy
+  that plans from the ego's measured speed wipes the tracking error a grade makes
+  at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
+  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why).
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.

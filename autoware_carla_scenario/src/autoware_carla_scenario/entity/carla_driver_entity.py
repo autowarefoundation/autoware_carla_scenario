@@ -1394,16 +1394,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         # CARLA steers positive right; the rig frame is positive left.
         return -self._follower.steer_angle(steer, speed_mps)
 
-    @staticmethod
-    def _measured_pitch(actor: "carla.Actor") -> Optional[float]:
-        """The ego's pitch, rad, positive nose up (CARLA's), for the follower's
-        slope compensation; ``None`` where the actor reports none."""
-        try:
-            pitch = math.radians(float(actor.get_transform().rotation.pitch))
-        except Exception:  # noqa: BLE001 - a carried or fake actor has no transform
-            return None
-        return pitch if math.isfinite(pitch) else None
-
     def _apply_control(
         self, actor: "carla.Actor", observation: EgoObservation, steer: float
     ) -> None:
@@ -1435,6 +1425,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 accelerations = published.accelerations
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
+        self._follower.follow_pitch(actor)
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1445,7 +1436,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             gear=int(actor.get_control().gear),
             plan_velocities_mps=velocities,
             plan_accelerations_mps2=accelerations,
-            pitch_rad=self._measured_pitch(actor),
         )
         if chain is not None:
             angle = chain.step(now_us, observation.pose, observation.speed_mps, steer)

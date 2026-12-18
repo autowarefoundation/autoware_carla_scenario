@@ -17,7 +17,7 @@ service; here it is filled the way Autoware fills it behind an end-to-end planne
 * **Vehicle interface**: the controller's acceleration is turned into pedals by the
   vehicle's powertrain model (:class:`~..utils.powertrain.ChaosPowertrain`), as
   Autoware's ``raw_vehicle_cmd_converter`` turns it with its accel and brake maps,
-  after Autoware's slope compensation where the caller gives the vehicle's pitch.
+  after Autoware's slope compensation on the vehicle's pitch.
 
 ``ControlConfig.longitudinal_controller = "time_indexed"`` keeps the tracker this module
 had before: the plan read on its own clock (where the plan has the vehicle *now*), which
@@ -49,7 +49,7 @@ from ..carla_release import (
     default_steer_exponent,
     server_is_mini_carla,
 )
-from ..utils.powertrain import ChaosPowertrain, follow_wheel_grip
+from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
 from .geometry import Pose, Trajectory
 
 if TYPE_CHECKING:
@@ -107,8 +107,6 @@ _MIN_RUNNING_DISTANCE: float = 0.01
 _SMOOTH_STOP_WEAK_HOLD_S: float = 0.5
 #: ``std::numeric_limits<double>::epsilon()``, where Autoware compares with it.
 _DOUBLE_EPSILON: float = 2.220446049250313e-16
-#: m/s², the gravity ``applySlopeCompensation`` takes.
-_GRAVITY_MPS2: float = 9.80665
 
 #: A non-finite plan or measurement is logged the first time, then once in this many
 #: (as the HILS entity logs the non-finite command fields it drops).
@@ -418,7 +416,7 @@ class ControlConfig:
     """Add what gravity takes off the vehicle on a grade, ``g sin(pitch)``, to the
     acceleration asked of the vehicle interface, whose powertrain model knows a flat
     road only (Autoware's ``applySlopeCompensation``, its ``raw_pitch`` source).
-    Only where the caller passes the vehicle's pitch to :meth:`TrajectoryFollower.step`.
+    Only where the vehicle's pitch is read (:meth:`TrajectoryFollower.follow_pitch`).
     Without it a grade is felt in full whenever the plan is anchored on the measured
     speed: the plan follows the vehicle, so no tracking error builds up to undo it."""
 
@@ -1327,6 +1325,28 @@ class TrajectoryFollower:
         if powertrain is not None:
             self.powertrain = follow_wheel_grip(powertrain, actor)
 
+    def follow_pitch(self, actor: "carla.Actor") -> None:
+        """Read the pitch of *actor*, the vehicle this follower drives, for the
+        slope compensation (:attr:`ControlConfig.enable_slope_compensation`): a
+        follower asks every tick.  Nothing where the actor reports none."""
+        try:
+            pitch = math.radians(float(actor.get_transform().rotation.pitch))
+        except Exception:  # noqa: BLE001 - a fake actor has no transform
+            return
+        self.observe_pitch(pitch)
+
+    def observe_pitch(self, pitch_rad: float) -> None:
+        """Take *pitch_rad*, the vehicle's measured pitch, positive nose up
+        (uphill), low-passed by ``lpf_pitch_gain`` from the first one taken.  A
+        non-finite one is refused: the last one stands."""
+        if not math.isfinite(pitch_rad):
+            self._refuse_non_finite("pitch")
+        elif self._pitch_rad is None:
+            self._pitch_rad = pitch_rad
+        else:
+            gain = self._config.lpf_pitch_gain
+            self._pitch_rad = gain * self._pitch_rad + (1.0 - gain) * pitch_rad
+
     def follow_steering(self, actor: "carla.Actor") -> None:
         """Steer *actor*, the vehicle this follower drives, by its own steering
         response (:class:`VehicleSteering`) on mini-carla
@@ -1440,7 +1460,6 @@ class TrajectoryFollower:
         gear: int = 0,
         plan_velocities_mps: Optional[List[float]] = None,
         plan_accelerations_mps2: Optional[List[float]] = None,
-        pitch_rad: Optional[float] = None,
     ) -> VehicleCommand:
         """Return the command that tracks *plan_in_local* from the current pose.
 
@@ -1463,9 +1482,6 @@ class TrajectoryFollower:
                 on the plan from its poses and times (:func:`plan_velocities`).
             plan_accelerations_mps2: With *plan_velocities_mps*, the plan's own
                 accelerations; ``None`` takes the change of speed between points.
-            pitch_rad: The vehicle's measured pitch, positive nose up (uphill), for
-                the slope compensation (:attr:`ControlConfig.enable_slope_compensation`);
-                ``None`` compensates no slope.  A non-finite one is not read.
 
         Raises:
             RuntimeError: If no :attr:`powertrain` has been set.
@@ -1528,10 +1544,6 @@ class TrajectoryFollower:
         if yaw_rate_rps is not None and not math.isfinite(yaw_rate_rps):
             self._refuse_non_finite("yaw rate")
             yaw_rate_rps = None
-        if pitch_rad is not None and not math.isfinite(pitch_rad):
-            self._refuse_non_finite("pitch")
-            pitch_rad = None
-        self._filter_pitch(pitch_rad)
         if time_indexed:
             self._last_plan = plan_in_local
             command = self._step_time_indexed(
@@ -1775,18 +1787,6 @@ class TrajectoryFollower:
         )
         return self._yaw_rate_trim
 
-    def _filter_pitch(self, pitch_rad: Optional[float]) -> None:
-        """Low-pass the measured *pitch_rad* (``lpf_pitch_gain``), starting from the
-        first; ``None`` keeps the last."""
-        if pitch_rad is None:
-            return
-        previous = self._pitch_rad
-        if previous is None:
-            self._pitch_rad = pitch_rad
-            return
-        gain = self._config.lpf_pitch_gain
-        self._pitch_rad = gain * previous + (1.0 - gain) * pitch_rad
-
     def _slope_compensated(self, acceleration: float) -> float:
         """``applySlopeCompensation``: *acceleration* plus what gravity takes off the
         vehicle at its (low-passed, clamped) pitch, forward."""
@@ -1795,7 +1795,7 @@ class TrajectoryFollower:
         if not config.enable_slope_compensation or pitch is None:
             return acceleration
         pitch = min(max(pitch, config.min_pitch_rad), config.max_pitch_rad)
-        return acceleration + _GRAVITY_MPS2 * math.sin(pitch)
+        return acceleration + GRAVITY_MPS2 * math.sin(pitch)
 
     def _pedals(
         self, acceleration: float, current_speed_mps: float, gear: int

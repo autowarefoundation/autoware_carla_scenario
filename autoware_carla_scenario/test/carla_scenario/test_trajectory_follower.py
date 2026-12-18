@@ -24,7 +24,7 @@ from autoware_carla_scenario.driver.control import (
     steer_command,
 )
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
-from autoware_carla_scenario.utils.powertrain import CREEP_THROTTLE
+from autoware_carla_scenario.utils.powertrain import CREEP_THROTTLE, GRAVITY_MPS2
 
 from ._vehicle_physics import mkz_powertrain
 
@@ -1379,6 +1379,11 @@ def _anchored_plan(x_m: float, speed_mps: float, now_us: int) -> Trajectory:
     return plan
 
 
+def _grade(pitch_rad: float) -> float:
+    """What gravity pulls along a road pitched *pitch_rad*, m/s²."""
+    return GRAVITY_MPS2 * math.sin(pitch_rad)
+
+
 def _settled_acceleration(config: ControlConfig, pitch_rad: float) -> float:
     """Drive 4 s from 2 m/s on a road pitched *pitch_rad* (positive uphill), on
     plans re-made every 0.1 s from the measured state, and return the vehicle's
@@ -1397,6 +1402,7 @@ def _settled_acceleration(config: ControlConfig, pitch_rad: float) -> float:
         now_us = tick * 50_000
         if tick % 2 == 0:
             plan = _anchored_plan(x_m, speed, now_us)
+        follower.observe_pitch(pitch_rad)
         command = follower.step(
             plan,
             Pose.from_xyz_yaw(x_m, 0.0, 0.0, 0.0),
@@ -1404,11 +1410,10 @@ def _settled_acceleration(config: ControlConfig, pitch_rad: float) -> float:
             _DT_S,
             now_us=now_us,
             gear=1,
-            pitch_rad=pitch_rad,
         )
         acceleration = powertrain.acceleration(
             speed, command.throttle, command.brake, 1
-        ) - 9.80665 * math.sin(pitch_rad)
+        ) - _grade(pitch_rad)
         speed = max(0.0, speed + acceleration * _DT_S)
         x_m += speed * _DT_S
         speeds.append(speed)
@@ -1422,13 +1427,13 @@ def test_a_grade_is_not_added_to_the_plans_acceleration(controller: str) -> None
     up as on the flat; uncompensated, faster by the grade's 0.29 m/s² -- the
     tracking error the grade makes is wiped by every new plan.  time_indexed, the
     flat's is the plan's own, and the grade's took it past 1 m/s²."""
-    config = ControlConfig(longitudinal_controller=controller, throttle_deadband=0.25)
+    config = dataclasses.replace(_TIMED, longitudinal_controller=controller)
     flat = _settled_acceleration(config, 0.0)
     compensated = _settled_acceleration(config, _DOWNHILL_RAD)
     uncompensated = _settled_acceleration(
         dataclasses.replace(config, enable_slope_compensation=False), _DOWNHILL_RAD
     )
-    grade = -9.80665 * math.sin(_DOWNHILL_RAD)
+    grade = -_grade(_DOWNHILL_RAD)
     assert compensated == pytest.approx(flat, abs=0.03)
     assert uncompensated == pytest.approx(flat + grade, abs=0.05)
     # Uphill too: the compensation does not cost the plan its acceleration.
@@ -1440,24 +1445,24 @@ def test_a_grade_is_not_added_to_the_plans_acceleration(controller: str) -> None
         assert uncompensated > 1.0
 
 
+def _pitched(follower: TrajectoryFollower, pitch_rad: float) -> TrajectoryFollower:
+    follower.observe_pitch(pitch_rad)
+    return follower
+
+
 def test_the_slope_compensation_adds_what_gravity_takes_off() -> None:
     """Uphill, the vehicle interface is asked for ``g sin(pitch)`` more; downhill,
     less; nothing without a pitch, or with the compensation off."""
     plan = _accelerating(8.0, 0.5)
     flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
-    uphill = _timed().step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.05)
-    downhill = _timed().step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=-0.05)
-    assert uphill.acceleration_mps2 == pytest.approx(flat + 9.80665 * math.sin(0.05))
-    assert downhill.acceleration_mps2 == pytest.approx(flat - 9.80665 * math.sin(0.05))
+    uphill = _pitched(_timed(), 0.05).step(plan, Pose.identity(), 8.0, _DT_S)
+    downhill = _pitched(_timed(), -0.05).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert uphill.acceleration_mps2 == pytest.approx(flat + _grade(0.05))
+    assert downhill.acceleration_mps2 == pytest.approx(flat - _grade(0.05))
     assert uphill.throttle > downhill.throttle
-    off = TrajectoryFollower(
-        ControlConfig(
-            longitudinal_controller="time_indexed", enable_slope_compensation=False
-        ),
-        mkz_powertrain(),
-    )
-    assert off.step(
-        plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.05
+    off = _timed(dataclasses.replace(_TIMED, enable_slope_compensation=False))
+    assert _pitched(off, 0.05).step(
+        plan, Pose.identity(), 8.0, _DT_S
     ).acceleration_mps2 == pytest.approx(flat)
 
 
@@ -1467,17 +1472,15 @@ def test_the_compensated_pitch_is_low_passed_and_clamped() -> None:
     plan = _accelerating(8.0, 0.0)
     follower = _timed()
     flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
-    first = follower.step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.0)
+    first = _pitched(follower, 0.0).step(plan, Pose.identity(), 8.0, _DT_S)
     assert first.acceleration_mps2 == pytest.approx(flat)
-    spike = follower.step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.4)
+    spike = _pitched(follower, 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
     gain = ControlConfig().lpf_pitch_gain
     assert spike.acceleration_mps2 == pytest.approx(
-        flat + 9.80665 * math.sin((1.0 - gain) * 0.4), abs=0.02
+        flat + _grade((1.0 - gain) * 0.4), abs=0.02
     )
-    steep = _timed().step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.4)
-    assert steep.acceleration_mps2 == pytest.approx(
-        flat + 9.80665 * math.sin(0.1), abs=0.02
-    )
+    steep = _pitched(_timed(), 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert steep.acceleration_mps2 == pytest.approx(flat + _grade(0.1), abs=0.02)
     # A non-finite pitch is not read: the last one stands.
-    held = follower.step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=math.nan)
+    held = _pitched(follower, math.nan).step(plan, Pose.identity(), 8.0, _DT_S)
     assert held.acceleration_mps2 == pytest.approx(spike.acceleration_mps2, abs=0.02)
