@@ -196,7 +196,8 @@ straight line along its velocity, so round any bend that path leaves the lane
 and both read `0` with nobody ahead (#3131). While the worker evaluates them,
 TTC\* -- the step they search up to -- and the paths of the ego braking at
 full and kicking down count the other road users alone, as WTTR's does:
-`Infinity` when the ego hits no one within the horizon. The ego leaving the
+`Infinity` when the ego hits no one within the horizon, its last step
+included, as for WTTR (CriMe's TTC\* alone stops a step short, #3634). The ego leaving the
 road is thus no collision for them at all: heading 5 to 30 degrees toward the
 edge of a straight road with nobody ahead, TTB read `0` (or near it) and now
 reads `Infinity`. Steering left or
