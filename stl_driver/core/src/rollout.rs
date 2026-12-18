@@ -100,6 +100,10 @@ pub struct RolloutInputs {
     /// (a turn through a junction, `turning.speed_mps`); usually none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speed_zones: Vec<SpeedZone>,
+    /// Per row, the speed `speed_limit` reads no lower a limit as
+    /// ([`speed_reference`]); empty for the limit alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_reference_mps: Vec<f64>,
     /// Where the ego turns through a junction, as `(from, to)` stations of
     /// its rear axle: its front in the junction until its rear axle is out
     /// (`turning::turn_span`); `None` for no turn.
@@ -476,6 +480,74 @@ pub fn plan_xy(
     (positions, headings)
 }
 
+/// Per row, how fast the vehicle may still be without breaking `speed_limit`
+/// while it slows down to a limit below its speed: a comfortable slow-down
+/// from the measured speed and acceleration to the scalar limit (the posted
+/// one, or a velocity limit), its acceleration changing at no more than the
+/// plan's jerk limit, and easing off to arrive at the limit rather than
+/// reach it at full braking. It brakes at `pace_accel_mps2`, or, for a stop
+/// request (a target of 0), at three fifths of the envelope's braking --
+/// stopped from 12 m/s within five seconds -- easing off at half the jerk
+/// limit, so that the vehicle comes to rest gently and is held there.
+///
+/// A speed zone is not slowed down to comfortably: its approach curve is
+/// the limit, and a vehicle above the curve (a zone seen late, or a vehicle
+/// that lags) is held only to braking as hard as meeting the zone's speed at
+/// its start needs, up to the envelope's braking; inside a zone, over its
+/// speed, as hard as the envelope allows. Never above the measured speed
+/// except while a measured positive acceleration ramps off: by at most
+/// `accel0^2 / (2 jerk)`, what no plan can avoid either.
+pub fn speed_reference(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let jerk = limits.plan_jerk_limit();
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let tolerance = limits.speed_tolerance_mps;
+    let stop = inputs.speed_limit_mps <= 0.0;
+    let (brake, ease_jerk) = if stop {
+        (-lowest * 0.6, 0.5 * jerk)
+    } else {
+        (limits.pace_accel_mps2, jerk)
+    };
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let mut station = inputs.station0_m;
+    let mut out = Vec::with_capacity(config.horizon.n_steps);
+    for _ in 0..config.horizon.n_steps {
+        // Braking that eases off to nothing at the limit: `a^2 / (2 jerk)`
+        // is the speed shed while the braking ramps down.
+        let excess = speed - inputs.speed_limit_mps;
+        let eased = if excess > 0.0 {
+            brake.min((2.0 * ease_jerk * excess).sqrt())
+        } else {
+            0.0
+        };
+        let mut needed: f64 = 0.0;
+        for zone in &inputs.speed_zones {
+            let zone_speed = zone.limit_m(zone.from_m, tolerance);
+            if station > zone.to_m || speed <= zone_speed {
+                continue;
+            }
+            let gap = zone.from_m - station;
+            needed = needed.max(if gap > 0.0 {
+                (speed * speed - zone_speed * zone_speed) / (2.0 * gap)
+            } else {
+                f64::INFINITY
+            });
+        }
+        let wanted = -eased.max(needed.min(-lowest));
+        accel += (wanted - accel).clamp(-jerk * dt, jerk * dt);
+        speed = (speed + accel * dt).max(0.0);
+        station += speed * dt;
+        out.push(speed);
+    }
+    out
+}
+
 /// Turn plan parameters into the `[T, D]` signal the rules read (`rollout`).
 pub fn rollout<R: Real>(
     params: &[R; N_PARAMS],
@@ -501,6 +573,15 @@ pub fn rollout<R: Real>(
     let demanded = inputs.progress_target_m.min(reachable);
     let scale = limits.speed_headroom_scale_mps;
     let tolerance = limits.speed_tolerance_mps;
+    // A target of 0 is a request to stop. `makes_progress` then asks for
+    // the distance the speed reference covers stopping comfortably and pays
+    // for nothing beyond it: asking for nothing, braking hard to the stop
+    // scored best; paying for surplus distance bought a creep inside
+    // `speed_limit`'s tolerance once stopped.
+    let stop_requested = inputs.speed_limit_mps <= 0.0;
+    let stopping_m = limits.pace_fraction
+        * inputs.speed_reference_mps.iter().sum::<f64>()
+        * config.horizon.step_s;
     // A hard zone is kept by a plan under its limit, or slowing at least as
     // the plan braking at `pace_accel_mps2` does (`docs/RULES.md`,
     // `speed_zone`).
@@ -542,10 +623,33 @@ pub fn rollout<R: Real>(
             cap,
         );
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
-        let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
+        let progress_slack = if stop_requested {
+            saturate(
+                (station - inputs.station0_m - stopping_m.min(reachable)).clamp_max(0.0),
+                cap,
+            )
+        } else {
+            saturate(station - inputs.station0_m - demanded, cap)
+        };
         // Capped above only: further under the limit than the tolerance is
-        // not more legal; below zero it reads its true magnitude.
-        let speed_headroom = headroom(-speed + inputs.limit_at(station, tolerance), scale);
+        // not more legal; below zero it reads its true magnitude. Read
+        // against no lower a limit than the speed reference: over a limit
+        // that dropped below the speed, a plan slowing down to it as
+        // comfortably as the reference does is not blamed for the speed it
+        // has not shed yet.
+        let limit = inputs.limit_at(station, tolerance);
+        let allowed = match inputs.speed_reference_mps.get(t) {
+            Some(reference) if *reference > limit.v() => R::cst(*reference),
+            _ => limit,
+        };
+        // Stopping, the tolerance shrinks with the reference to nothing at
+        // rest: a stopped vehicle is held stopped, not let creep.
+        let raw_headroom = if stop_requested {
+            -speed + allowed - (tolerance - allowed.v().clamp(0.0, tolerance))
+        } else {
+            -speed + allowed
+        };
+        let speed_headroom = headroom(raw_headroom, scale);
         let zone_headroom = match (&braking, inputs.hard_limit_at(station, tolerance)) {
             (Some(braking), Some(limit)) if braking[t] > limit.v() => {
                 headroom(-speed + braking[t], scale)

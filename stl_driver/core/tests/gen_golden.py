@@ -278,6 +278,7 @@ def rules_json(rules: tuple[Any, ...]) -> list[dict[str, Any]]:
             "hard": bool(r.hard),
             "description": r.description,
             "formula": formula_ast(r.formula),
+            "unbounded_penalty": bool(getattr(r, "unbounded_penalty", False)),
         }
         for r in rules
     ]

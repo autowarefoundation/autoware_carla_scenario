@@ -50,6 +50,11 @@ How a rule takes part
     Whether a violation may summon the emergency plan, and how the objective
     treats a violation.  See :meth:`RuleSet.objective`.
 
+``unbounded_penalty``
+    Score a soft rule's violation as a hard rule's is: linearly and without
+    limit, so that however deep the violation, the rule still pulls the plan
+    back.  It does not summon the emergency plan.
+
 ``priority``
     Above 0, where the search ranks the rule ahead of the objective: a plan
     keeping it (or breaking it least) comes first, after one satisfying every
@@ -143,9 +148,31 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
+            # Every row is judged, against a limit no lower than the speed
+            # reference there (the rollout's `speed_headroom`,
+            # `rollout::speed_reference`): a comfortable slow-down to the
+            # limit. Over a limit that just dropped below the speed, slowing
+            # down as the reference does is not a violation; slowing down
+            # less is. Judged from t = 0
+            # against the limit itself, the worst row was the first one
+            # whatever the plan did, so braking scored no better than holding
+            # the speed, and the search held it.
             Always(headroom > -limits.speed_tolerance_mps),
             weight=2.0,
             margin=1.0,
+            # Soft -- being over the limit is no emergency -- but a violation
+            # is scored without limit. Saturated like any soft rule's, the
+            # rule's pull died once the vehicle was a couple of m/s over:
+            # under a limit that dropped below its speed, or a stop request,
+            # `makes_progress` still paid for distance, and the vehicle sped
+            # up. All the rule ever asks for is less speed. Braking can still
+            # trade against safety -- less clearance to an actor behind or
+            # crossing -- but to a lower target it never asks for more
+            # braking than the reference's `pace_accel_mps2`, and braking
+            # harder earns it nothing; a stop request, and a speed zone the
+            # comfortable rate no longer reaches in time, ask for more
+            # (`rollout::speed_reference`, docs/RULES.md).
+            unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than
             # the tolerance above the cruise speed violates it too.

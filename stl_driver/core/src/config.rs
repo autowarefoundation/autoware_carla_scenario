@@ -198,7 +198,7 @@ pub struct Limits {
     pub progress_fraction: f64,
     /// Where the runtime sets the ego a velocity limit, `makes_progress` asks
     /// instead for this fraction of what holding that speed covers, reached
-    /// at `pace_accel_mps2`.
+    /// at `pace_accel_mps2` (or straight away from above it).
     #[serde(with = "crate::jsonf::num")]
     pub pace_fraction: f64,
     /// The acceleration that pace is reached at: inside `max_accel_mps2`, so
@@ -684,25 +684,28 @@ impl StlDriverConfig {
     }
 
     /// Distance `makes_progress` asks for under a velocity limit the runtime
-    /// set: `pace_fraction` of speeding up (or down) to the target at
-    /// `pace_accel_mps2` and holding it to the horizon's end.
+    /// set: `pace_fraction` of speeding up to the target at `pace_accel_mps2`
+    /// and holding it to the horizon's end. Above the target, of holding the
+    /// target: no more than `speed_limit` allows, which a slow-down from the
+    /// current speed would not be.
     pub fn paced_progress_target_m(&self, target_speed_mps: f64, current_speed_mps: f64) -> f64 {
         let l = &self.limits;
-        let v0 = current_speed_mps.max(0.0);
         let target = target_speed_mps.max(0.0);
+        let v0 = current_speed_mps.max(0.0).min(target);
         let duration = self.horizon.duration_s();
-        let ramp_s = duration.min((target - v0).abs() / l.pace_accel_mps2);
-        let sign = if target >= v0 { 1.0 } else { -1.0 };
-        let ramp_m = v0 * ramp_s + 0.5 * sign * l.pace_accel_mps2 * ramp_s.powi(2);
-        let end_speed = v0 + sign * l.pace_accel_mps2 * ramp_s;
+        let ramp_s = duration.min((target - v0) / l.pace_accel_mps2);
+        let ramp_m = v0 * ramp_s + 0.5 * l.pace_accel_mps2 * ramp_s.powi(2);
+        let end_speed = v0 + l.pace_accel_mps2 * ramp_s;
         l.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
     }
 
     /// Distance `makes_progress` asks the plan to cover: scaled by the speed
     /// we start from as well as the one we aim for, since a target from rest
-    /// is otherwise unreachable.
+    /// is otherwise unreachable. Above the target, the start counts as the
+    /// target: no more than `speed_limit` allows.
     pub fn progress_target_m(&self, target_speed_mps: f64, current_speed_mps: f64) -> f64 {
-        let average = 0.5 * (current_speed_mps.max(0.0) + target_speed_mps.max(0.0));
+        let target = target_speed_mps.max(0.0);
+        let average = 0.5 * (current_speed_mps.max(0.0).min(target) + target);
         self.limits.progress_fraction * average * self.horizon.duration_s()
     }
 
@@ -1081,6 +1084,34 @@ mod tests {
         assert_eq!(round_half_even(3.5), 4.0);
         assert_eq!(round_half_even(-2.5), -2.0);
         assert_eq!(round_half_even(2.4), 2.0);
+    }
+
+    #[test]
+    fn the_paced_progress_target_never_asks_for_more_than_the_target_allows() {
+        let config = StlDriverConfig::default();
+        let (fraction, duration) = (config.limits.pace_fraction, config.horizon.duration_s());
+        // Above the target: the target's own distance, not a slow-down's,
+        // which lies over the limit.
+        for (target, speed) in [(0.0, 12.0), (2.0, 6.6), (5.0, 10.0), (5.0, 5.0)] {
+            let demanded = config.paced_progress_target_m(target, speed);
+            assert!((demanded - fraction * target * duration).abs() < 1e-12);
+        }
+        // Below it, a pull-away at the pace.
+        let from_rest = config.paced_progress_target_m(19.44, 0.0);
+        let pull_away = 0.5 * config.limits.pace_accel_mps2 * duration * duration;
+        assert!((from_rest - fraction * pull_away).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_progress_target_never_asks_for_more_than_the_target_allows() {
+        let config = StlDriverConfig::default();
+        let scale = config.limits.progress_fraction * config.horizon.duration_s();
+        for (target, speed) in [(0.0, 12.0), (5.0, 12.0), (5.0, 5.0)] {
+            let demanded = config.progress_target_m(target, speed);
+            assert!((demanded - scale * target).abs() < 1e-12);
+        }
+        // Below it, the average of the two speeds.
+        assert!((config.progress_target_m(8.0, 2.0) - scale * 5.0).abs() < 1e-12);
     }
 
     #[test]

@@ -171,6 +171,42 @@ def test_the_target_speed_scalar_is_the_target_not_the_plan_s_mean(policy, poste
     assert np.isfinite(scalars["plan_mean_speed_mps"])
 
 
+def plan_speeds(result) -> np.ndarray:
+    """The plan's speed between successive points, m/s."""
+    plan = result.trajectory_in_rig
+    steps = np.linalg.norm(np.diff(plan.positions[:, :2], axis=0), axis=1)
+    return steps / (np.diff(np.asarray(plan.timestamps_us, dtype=np.float64)) / 1e6)
+
+
+@pytest.mark.parametrize(
+    ("posted_mps", "velocity_limit_mps"),
+    [(5.0, None), (20.0, 2.0), (20.0, 0.0)],
+    ids=["posted_limit", "velocity_limit", "stop_request"],
+)
+def test_a_target_below_the_current_speed_is_planned_down_to(posted_mps, velocity_limit_mps):
+    """At 12 m/s under a lower target the plan slows down (#3625).
+
+    `speed_limit` used to be judged from t = 0, whose speed no plan can
+    change, and saturated like any soft rule: the plan held 12 m/s throughout.
+    """
+    driver = EgoPolicy()
+    driver.on_session_start(session("over"))
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=posted_mps,
+    )
+    if velocity_limit_mps is not None:
+        data.velocity_limit_mps = velocity_limit_mps
+    result = driver.drive(
+        context(route=straight_route(), speed_mps=12.0, renderer_data=data, uuid="over")
+    )
+    speeds = plan_speeds(result)
+    assert result.debug_scalars["stl_fallback"] == 0.0
+    assert speeds.max() < 12.0 + 0.1
+    assert speeds[-1] < 8.0
+
+
 def test_alternatives_are_reported_for_inspection(policy):
     result = policy.drive(context(route=straight_route()))
     assert len(result.sampled_trajectories_in_rig) == (

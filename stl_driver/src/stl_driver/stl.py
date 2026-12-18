@@ -348,7 +348,9 @@ class Rule:
     much slack is enough (the objective saturates the rule around it); ``hard``
     whether a violation may summon the emergency plan; ``priority``, above 0,
     ranks plans keeping the rule (or breaking it least) ahead of the objective
-    (``core/src/ruleset.rs``'s ``Rule::priority``).
+    (``core/src/ruleset.rs``'s ``Rule::priority``); ``unbounded_penalty``
+    whether a violation is scored as a hard rule's is -- linearly, without
+    limit -- although the rule is soft.
     """
 
     name: str
@@ -358,6 +360,7 @@ class Rule:
     hard: bool = False
     #: One line, surfaced by ``stl-driver explain``.
     description: str = ""
+    unbounded_penalty: bool = False
     priority: int = 0
 
     def to_ast(self) -> dict[str, Any]:
@@ -370,6 +373,7 @@ class Rule:
             "hard": bool(self.hard),
             **({"priority": int(self.priority)} if self.priority else {}),
             "description": self.description,
+            "unbounded_penalty": bool(self.unbounded_penalty),
         }
 
 

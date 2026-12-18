@@ -313,11 +313,11 @@ class Limits:
     #: Where the runtime sets the ego a velocity limit (a scenario running a
     #: test at a speed), `makes_progress` asks instead for this fraction of
     #: what holding that speed covers -- reached from the current speed at
-    #: `pace_accel_mps2` -- so that the vehicle keeps to the speed it was set
-    #: rather than to half of it. With `speed_limit` above, it drives between
-    #: this fraction of the limit and the limit's tolerance over it, where
-    #: nothing else binds; when something does, `makes_progress` gives way as
-    #: it always does.
+    #: `pace_accel_mps2`, or straight away from above it -- so that the
+    #: vehicle keeps to the speed it was set rather than to half of it. With
+    #: `speed_limit` above, it drives between this fraction of the limit and
+    #: the limit's tolerance over it, where nothing else binds; when something
+    #: does, `makes_progress` gives way as it always does.
     pace_fraction: float = _default("limits", "pace_fraction")
     #: The acceleration that pace is reached at: inside `max_accel_mps2`, so
     #: that a pull-away to the speed set can keep `comfort`.
@@ -840,20 +840,25 @@ class STLDriverConfig:
     def paced_progress_target_m(self, target_speed_mps: float, current_speed_mps: float) -> float:
         """Distance `makes_progress` asks for under a velocity limit the runtime set.
 
-        `Limits.pace_fraction` of the distance covered by speeding up (or
-        down) from the current speed to the target at `Limits.pace_accel_mps2`
-        and holding it to the horizon's end -- so that at the target it is
-        that fraction of the target's own distance, and from rest a pull-away
-        `comfort` allows.
+        `Limits.pace_fraction` of the distance covered by speeding up from the
+        current speed to the target at `Limits.pace_accel_mps2` and holding it
+        to the horizon's end -- so that at the target it is that fraction of
+        the target's own distance, and from rest a pull-away `comfort` allows.
+
+        Above the target, that fraction of holding the target: no more than
+        `speed_limit` allows. It used to be the distance of slowing down from
+        the current speed at the same pace, which lies over the limit, so
+        `makes_progress` paid for every metre of it that the vehicle did not
+        shed and outbid `speed_limit` -- a velocity limit set below the
+        current speed, a stop request (0) included, was driven through.
         """
         limits = self.limits
-        v0 = max(0.0, float(current_speed_mps))
         target = max(0.0, float(target_speed_mps))
+        v0 = min(max(0.0, float(current_speed_mps)), target)
         duration = self.horizon.duration_s
-        ramp_s = min(duration, abs(target - v0) / limits.pace_accel_mps2)
-        sign = 1.0 if target >= v0 else -1.0
-        ramp_m = v0 * ramp_s + 0.5 * sign * limits.pace_accel_mps2 * ramp_s**2
-        end_speed = v0 + sign * limits.pace_accel_mps2 * ramp_s
+        ramp_s = min(duration, (target - v0) / limits.pace_accel_mps2)
+        ramp_m = v0 * ramp_s + 0.5 * limits.pace_accel_mps2 * ramp_s**2
+        end_speed = v0 + limits.pace_accel_mps2 * ramp_s
         return limits.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
 
     def progress_target_m(self, target_speed_mps: float, current_speed_mps: float) -> float:
@@ -866,8 +871,12 @@ class STLDriverConfig:
         by every plan and the specification would be asking for the
         impossible.  Averaging the two speeds is the distance a smooth
         acceleration from one to the other would cover.
+
+        Above the target, the start counts as the target, as in
+        :meth:`paced_progress_target_m`: no more than `speed_limit` allows.
         """
-        average = 0.5 * (max(0.0, current_speed_mps) + max(0.0, target_speed_mps))
+        target = max(0.0, float(target_speed_mps))
+        average = 0.5 * (min(max(0.0, float(current_speed_mps)), target) + target)
         return self.limits.progress_fraction * average * self.horizon.duration_s
 
 

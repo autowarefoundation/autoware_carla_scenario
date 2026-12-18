@@ -57,6 +57,11 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
 
     let mut rules = vec![
         // -- legality --------------------------------------------------------
+        // Against a limit no lower than the speed reference
+        // (`rollout::speed_reference`), a comfortable slow-down to it: the
+        // speed not yet shed is not blamed. Its violation is scored without
+        // limit, so a speed far over a limit that just dropped is still
+        // pulled down.
         Rule::new(
             "speed_limit",
             always(gt(col::SPEED_HEADROOM, -limits.speed_tolerance_mps), None),
@@ -68,7 +73,8 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                  fallback) -- by more than the tolerance.",
                 fmt_g(limits.default_speed_limit_mps)
             ),
-        ),
+        )
+        .with_unbounded_penalty(),
         // Guaranteed by the model today (the rollout floors the speed); kept
         // because it states the requirement.
         Rule::new(

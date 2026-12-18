@@ -16,7 +16,11 @@ driver: the Python package calls it through the PyO3 binding in
   since (turn lead and lane changes, #3613): their part of `rules.json` and
   `config.json` is what `rules.py` and `config.py` now build, and the
   signalling scores of the policy sequences that changed with them are the
-  core's. `tests/gen_golden.py` needs that
+  core's. The same goes for `speed_limit` (judged against no less than a
+  comfortable slow-down's speed, with an unbounded penalty) and the
+  progress targets (no more than the limit allows) since #3625: `rules.json`
+  follows them, and the driving scores and policy inputs that moved with
+  them are the core's. `tests/gen_golden.py` needs that
   package to run again: check out commit `1c11d55` (the last one with it) to
   regenerate them. The "What differs from Python" section below compares
   against that implementation.
