@@ -520,6 +520,22 @@ fn the_ego_pulls_away_from_beside_a_vehicle_stopped_in_the_next_lane() {
     assert!(scalar(&output, "plan_mean_speed_mps") > 0.5);
 }
 
+#[test]
+fn the_ego_drives_on_past_a_car_of_unknown_heading_wholly_beside_the_lane() {
+    // Followed whenever it could reach into the lane at some heading (#3651),
+    // but not when even its diagonal leaves it beside the lane.
+    let side = 3.9_f64.hypot(1.8);
+    let offset = config().limits.lead_capture_half_width_m + side / 2.0 + 0.3;
+    let car = Actor {
+        size_m: [side, side],
+        heading_unknown: true,
+        ..stopped_car(15.0, offset, 0.0)
+    };
+    let output = drive_for(car, false, 0.5);
+    // Captured as the lead, it would hold the plan to about 1 m/s.
+    assert!(scalar(&output, "plan_mean_speed_mps") > 2.0);
+}
+
 fn obstacle(
     rear_m: f64,
     front_m: f64,
