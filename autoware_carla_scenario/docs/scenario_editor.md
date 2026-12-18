@@ -206,7 +206,10 @@ computer, Claude Code or Codex, to the scenario open in the editor:
 
 The agent then reads and writes the document, validates it, runs the preview
 and asks about the map. Each of its changes shows at once, is one undo step,
-and is announced in a toast.
+and is announced in a toast that names what changed. Until you clear them,
+the timeline marks the entities, actions and conditions it changed
+(**✎ changed**). **✎ Changes** in the top bar lists what changed (click one
+to select it) and shows the document's YAML diff, before and after.
 
 How it works, and what the agent can do:
 [Writing Scenarios with a Coding Agent](coding_agents.md#with-the-web-scenario-editor).

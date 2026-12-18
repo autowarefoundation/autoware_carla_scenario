@@ -6,7 +6,8 @@
 
 import { toast } from "../state/app";
 import { createStore } from "../state/createStore";
-import { TOOLS, type Tool, type ToolArgs } from "./tools";
+import { changeStore, summarise } from "./changes";
+import { setAgentLabel, TOOLS, type Tool, type ToolArgs } from "./tools";
 
 export type AgentName = "claude" | "codex";
 
@@ -38,6 +39,11 @@ export const agentStore = createStore<AgentState>({
 });
 
 const KEY = "acs-editor.agent-pairing";
+
+setAgentLabel(() => {
+  const p = agentStore.get().pairing;
+  return p ? AGENT_LABELS[p.agent] : "The agent";
+});
 
 /** A new pairing: a free-looking port and a 128-bit token. */
 export function newPairing(
@@ -155,8 +161,13 @@ function attempt(p: Pairing): void {
     agentStore.set({ busy: String(message.tool) });
     const reply = await answer(message);
     agentStore.set({ busy: null });
-    if (message.tool === "set_scenario" && !reply.error)
-      toast(`${AGENT_LABELS[p.agent]} changed the scenario (Ctrl+Z undoes it).`);
+    const edit = changeStore.get().edit;
+    if (message.tool === "set_scenario" && !reply.error && edit)
+      toast(
+        `${AGENT_LABELS[p.agent]} changed ${summarise(edit.changes)}. Changes (top bar) shows the diff; Ctrl+Z undoes it.`,
+        "info",
+        8000,
+      );
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply));
   };
   ws.onclose = (event) => {

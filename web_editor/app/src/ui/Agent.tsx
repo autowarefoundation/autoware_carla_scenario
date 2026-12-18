@@ -12,8 +12,9 @@ import {
   localCommand,
   newPairing,
 } from "../agent/bridge";
+import { type Change, changeStore, hunks, lineDiff } from "../agent/changes";
 import { wheelsUrl } from "../preview/client";
-import { toast } from "../state/app";
+import { select, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
 
 /** The framework version the site's preview bundle holds: the release the
@@ -134,6 +135,95 @@ export function AgentDialog(props: {
       ) : (
         <p class="muted small">Pick the agent to get the command that starts it.</p>
       )}
+    </Dialog>
+  );
+}
+
+/** The top bar's button to the last agent edit's diff. */
+export function ChangesButton() {
+  const edit = useSelector(changeStore, (s) => s.edit);
+  if (!edit) return null;
+  return (
+    <button
+      type="button"
+      class="changes-button"
+      onClick={() => changeStore.set({ open: true })}
+      title={`What ${edit.agent} changed last`}
+    >
+      ✎ Changes ({edit.changes.length})
+    </button>
+  );
+}
+
+const WHAT: Record<Change["what"], string> = {
+  added: "added",
+  removed: "removed",
+  changed: "changed",
+};
+
+function selectChange(c: Change): void {
+  if (c.what === "removed") return;
+  if (c.kind === "scenario") select({ kind: "scenario" });
+  else select({ kind: c.kind, id: c.id });
+  changeStore.set({ open: false });
+}
+
+export function ChangesDialog(props: {
+  Dialog: (p: {
+    title: string;
+    onClose: () => void;
+    children: preact.ComponentChildren;
+    wide?: boolean;
+  }) => preact.JSX.Element;
+}) {
+  const edit = useSelector(changeStore, (s) => s.edit);
+  const close = () => changeStore.set({ open: false });
+  const { Dialog } = props;
+  if (!edit) return null;
+  const diff = hunks(lineDiff(edit.beforeYaml.split("\n"), edit.afterYaml.split("\n")));
+  return (
+    <Dialog title={`What ${edit.agent} changed`} onClose={close} wide>
+      {edit.changes.length === 0 ? (
+        <p class="muted small">The document is the same as before.</p>
+      ) : (
+        <ul class="change-list">
+          {edit.changes.map((c) => (
+            <li key={`${c.kind}-${c.id}`} class={`change ${c.what}`}>
+              <button
+                type="button"
+                class="link"
+                onClick={() => selectChange(c)}
+                disabled={c.what === "removed"}
+              >
+                <span class={`change-what ${c.what}`}>{WHAT[c.what]}</span> <b>{c.label}</b>{" "}
+                <span class="muted small">{c.kind}</span>
+              </button>
+              {c.fields.length ? <div class="muted small">{c.fields.join(", ")}</div> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      <pre class="yaml-diff">
+        {diff.map((l, i) =>
+          l === null ? (
+            <div class="gap" key={i}>
+              ⋯
+            </div>
+          ) : (
+            <div class={l.op === "+" ? "add" : l.op === "-" ? "del" : "ctx"} key={i}>
+              {l.op} {l.text}
+            </div>
+          ),
+        )}
+      </pre>
+      <div class="inline">
+        <button type="button" onClick={() => changeStore.set({ edit: null, open: false })}>
+          Clear the highlights
+        </button>
+        <span class="muted small">
+          The timeline marks what changed until then; Ctrl+Z undoes the edit.
+        </span>
+      </div>
     </Dialog>
   );
 }

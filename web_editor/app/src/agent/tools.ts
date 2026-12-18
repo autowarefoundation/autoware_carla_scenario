@@ -8,6 +8,13 @@ import type { Issue } from "../model/validate";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import { preview } from "../preview/controller";
 import { app, previewStore, replaceDocument, runValidation } from "../state/app";
+import { recordEdit, summarise } from "./changes";
+
+/** Who is editing, for the editor's notices (set by the bridge). */
+let agentLabel = () => "The agent";
+export function setAgentLabel(label: () => string): void {
+  agentLabel = label;
+}
 
 export type ToolArgs = Record<string, unknown>;
 export type Tool = (args: ToolArgs) => Promise<unknown>;
@@ -122,7 +129,8 @@ export const TOOLS: Record<string, Tool> = {
 
   async set_scenario(args) {
     if (typeof args.yaml !== "string") throw new Error("'yaml' must be the document, a string");
-    if (!app.get().doc) throw new Error("No scenario is open in the editor.");
+    const before = app.get().doc;
+    if (!before) throw new Error("No scenario is open in the editor.");
     let next: ReturnType<typeof loadDocumentYaml>;
     try {
       next = loadDocumentYaml(args.yaml);
@@ -130,7 +138,9 @@ export const TOOLS: Record<string, Tool> = {
       throw new Error(`The document does not parse: ${e instanceof Error ? e.message : e}`);
     }
     replaceDocument(next);
-    return { issues: issuesOf(runValidation()) };
+    const after = app.get().doc ?? next;
+    const edit = recordEdit(agentLabel(), before, after, dumpDocumentYaml);
+    return { changed: summarise(edit.changes), issues: issuesOf(runValidation()) };
   },
 
   async validate() {

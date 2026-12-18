@@ -108,10 +108,10 @@ export const previewStore = createStore<PreviewState>({
 // --- Toasts -------------------------------------------------------------------
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function toast(text: string, level: "info" | "error" = "info"): void {
+export function toast(text: string, level: "info" | "error" = "info", ms?: number): void {
   app.set({ toast: { text, level } });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => app.set({ toast: null }), level === "error" ? 7000 : 3500);
+  toastTimer = setTimeout(() => app.set({ toast: null }), ms ?? (level === "error" ? 7000 : 3500));
 }
 
 // --- Editing with undo ----------------------------------------------------------

@@ -1040,3 +1040,85 @@ code {
 .agent-status.waiting {
   color: var(--muted);
 }
+
+/* What a coding agent changed last (src/agent/changes.ts). */
+.agent-changed {
+  outline: 2px solid #f59f00;
+  outline-offset: 1px;
+  position: relative;
+}
+.card.agent-changed::after,
+.tl-head.agent-changed::after {
+  content: "✎ changed";
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: #f59f00;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.changes-button {
+  color: #e67700;
+  border-color: #f59f00;
+}
+.change-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+.change {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.change .link {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.change-what {
+  display: inline-block;
+  min-width: 62px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+}
+.change-what.changed {
+  background: #f59f00;
+}
+.change-what.added {
+  background: var(--good);
+}
+.change-what.removed {
+  background: #e03131;
+}
+.yaml-diff {
+  max-height: 46vh;
+  overflow: auto;
+  margin: 0 0 10px;
+  padding: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.yaml-diff > div {
+  padding: 0 10px;
+  white-space: pre;
+}
+.yaml-diff .add {
+  background: rgba(47, 158, 68, 0.16);
+}
+.yaml-diff .del {
+  background: rgba(224, 49, 49, 0.14);
+}
+.yaml-diff .gap {
+  color: var(--muted);
+}

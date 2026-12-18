@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { answer, bridgeUrl, launchCommand, localCommand, newPairing } from "../src/agent/bridge";
+import { changedPaths, diffDocuments, hunks, lineDiff, summarise } from "../src/agent/changes";
 import { describeLanelet, findLanelets, nearestOnLine } from "../src/agent/tools";
 import type { Lanelet, LaneletMap } from "../src/map/osm";
+import { template } from "../src/model/doc";
 
 const bytes = (fill: number) => (a: Uint8Array) => a.fill(fill);
 
@@ -110,5 +112,56 @@ describe("the map tools", () => {
       start: [0, 0],
       end: [10, 0],
     });
+  });
+});
+
+describe("what an agent's edit changed", () => {
+  const before = template("starter");
+  const after = structuredClone(before);
+  after.description = "NPC1 cuts in 5 m ahead.";
+  const cutIn = after.actions.find((a) => a.type === "lane_change") ?? after.actions[0];
+  cutIn.params = { ...cutIn.params, extra: 1 };
+  after.entities = after.entities.filter((e) => e.id !== after.entities[1].id);
+
+  it("names the scenario's fields, the changed action and the removed entity", () => {
+    const changes = diffDocuments(before, after);
+    expect(changes.find((c) => c.kind === "scenario")?.fields).toEqual(["description"]);
+    expect(changes.find((c) => c.id === cutIn.id)).toMatchObject({
+      what: "changed",
+      fields: ["params.extra"],
+    });
+    expect(changes.find((c) => c.kind === "entity")?.what).toBe("removed");
+    expect(summarise(changes)).toContain("Scenario (description)");
+  });
+
+  it("finds no change in the same document", () => {
+    expect(diffDocuments(before, structuredClone(before))).toEqual([]);
+    expect(summarise([])).toBe("nothing changed");
+  });
+
+  it("diffs lines, and keeps only the context around a change", () => {
+    const d = lineDiff(
+      ["a", "b", "c", "d", "e", "f", "g", "h", "i"],
+      ["a", "b", "c", "d", "X", "f", "g", "h", "i"],
+    );
+    expect(d.filter((l) => l.op !== " ")).toEqual([
+      { op: "-", text: "e" },
+      { op: "+", text: "X" },
+    ]);
+    const h = hunks(d, 1);
+    expect(h[0]).toBeNull();
+    expect(h.filter((l) => l !== null).map((l) => `${l?.op}${l?.text}`)).toEqual([
+      " d",
+      "-e",
+      "+X",
+      " f",
+    ]);
+    expect(h[h.length - 1]).toBeNull();
+  });
+
+  it("goes down only to the depth asked", () => {
+    expect(
+      changedPaths({ a: { b: { c: { d: 1 } } } }, { a: { b: { c: { d: 2 } } } }, "", 2),
+    ).toEqual(["a.b"]);
   });
 });
