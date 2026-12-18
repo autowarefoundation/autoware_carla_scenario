@@ -18,6 +18,8 @@ class Controller {
 
   /** Open: run the document unless the outcome shown is of it already. */
   async open(): Promise<void> {
+    // A run already going (one a coding agent asked for) is the one to show.
+    if (previewStore.get().status === "running") return;
     const { doc, map } = app.get();
     if (
       previewStore.get().outcome &&

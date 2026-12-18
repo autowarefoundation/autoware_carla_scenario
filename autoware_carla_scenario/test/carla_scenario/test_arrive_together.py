@@ -537,6 +537,8 @@ class TestConstruction:
             ({"final_speed_ms": True}, "final_speed_ms"),
             ({"partner_reference": (1.0, math.inf)}, "partner_reference y"),
             ({"actor_reference": (1.0, 2.0, 3.0)}, "actor_reference"),
+            ({"lead_time_s": math.nan}, "lead_time_s"),
+            ({"lead_time_s": True}, "lead_time_s"),
         ],
     )
     def test_inconsistent_or_out_of_range_is_refused(
@@ -563,6 +565,77 @@ class TestClosedLoop:
         # The run goes on, at the pace it was left at.
         assert route.state is ActionState.RUNNING
         assert run.paces[-1][1] == pytest.approx(run.paces[-40][1])
+
+    @pytest.mark.parametrize("lead", [2.0, 0.0, -2.0])
+    def test_it_arrives_a_lead_time_before_a_steady_partner(
+        self, car: _Entity, lead: float
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(lead_time_s=lead)
+        run = _loop(route, sync, car.actor, _partner(), 20.0)
+        assert run.partner_at == pytest.approx(15.0, abs=_DT)
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(15.0 - lead, abs=1.5 * _DT)
+        assert sync.state is ActionState.COMPLETE
+
+    @pytest.mark.parametrize("lead", [2.0, -2.0])
+    def test_a_lead_time_follows_a_partner_that_slows(
+        self, car: _Entity, lead: float
+    ) -> None:
+        # The lead is kept in time, not in distance: the partner, slowed
+        # from 10 to 7 m/s, arrives later, and the entity that much later.
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(lead_time_s=lead)
+        run = _loop(
+            route,
+            sync,
+            car.actor,
+            _partner(),
+            25.0,
+            lambda t: 10.0 if t < 4.0 else 7.0,
+        )
+        partner_at = 4.0 + 110.0 / 7.0
+        assert run.partner_at == pytest.approx(partner_at, abs=_DT)
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(partner_at - lead, abs=2.5 * _DT)
+        assert sync.state is ActionState.COMPLETE
+
+    def test_a_lead_time_with_a_steady_state(self, car: _Entity) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_ms=8.0, steady_state_time_s=3.5, lead_time_s=2.0)
+        run = _loop(route, sync, car.actor, _partner(), 16.0)
+        assert run.entity_at == pytest.approx(13.0, abs=_DT)
+        steady = [pace for t, pace in run.paces if 13.0 - 3.4 <= t <= 13.0]
+        assert steady and all(pace == pytest.approx(8.0, rel=0.02) for pace in steady)
+
+    def test_a_lead_longer_than_the_partner_needs_is_flown_at_the_limits(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(lead_time_s=20.0, max_speed_ms=12.0)
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(), 15.0)
+        assert caplog.text.count("as soon as its limits allow") == 1
+        # Due already is due now, never a negative time.
+        assert "in the -" not in caplog.text
+        # 2 m/s^2 up to 12 m/s: 36 m in 6 s, the last 64 m in 5.33 s.
+        assert run.entity_at == pytest.approx(6.0 + 64.0 / 12.0, abs=2 * _DT)
+        assert sync.state is ActionState.COMPLETE
+
+    def test_a_negative_lead_missed_ends_once_the_entity_is_due(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Due 2 s after the partner (at 15 s), too slow to make it: over at
+        # 17 s, not as the partner arrives.
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(lead_time_s=-2.0, max_speed_ms=4.0)
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(), 17.5)
+        assert run.entity_at is None
+        assert sync.state is ActionState.COMPLETE
+        assert "did not arrive together" in caplog.text
+        assert "reached its point at t=15.00 s" in caplog.text
+        assert "2.00 s later" in caplog.text
 
     @pytest.mark.parametrize("mode", [RoutingMode.POSITION, RoutingMode.FOLLOW])
     def test_a_partner_that_slows_before_the_steady_state_is_followed(
@@ -1256,6 +1329,7 @@ class TestSpec:
             "final_speed_ms",
             "steady_state_time_s",
             "steady_state_distance_m",
+            "lead_time_s",
             "tolerance_m",
             "partner_tolerance_m",
             "max_acceleration_mps2",
@@ -1265,6 +1339,17 @@ class TestSpec:
         assert {o.value for o in spec.fields[1].options} == {
             m.value for m in MeetingPoint
         }
+
+    def test_a_lead_time_builds_and_takes_an_expression(self) -> None:
+        built = _built(_document({**_CROSSING, "lead_time_s": -1.5}))
+        assert built._lead_time == -1.5
+        assert _built(_document(_CROSSING))._lead_time == 0.0
+        errors, _warnings = _issues(
+            _document({**_CROSSING, "lead_time_s": "${0.5 * 2}"})
+        )
+        assert not [e for e in errors if "lead_time_s" in e]
+        errors, _warnings = _issues(_document({**_CROSSING, "lead_time_s": "soon"}))
+        assert [e for e in errors if "lead_time_s" in e]
 
     def test_it_builds_where_the_paths_cross(self) -> None:
         document = _document(

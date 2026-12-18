@@ -45,6 +45,7 @@ def test_hdmap_export_re_exports_the_same_objects() -> None:
     assert hdmap_export.__all__ == [
         "MANIFEST_FILE",
         "MAP_FORMATS",
+        "default_map_dir",
         "export_map",
         "map_id_for",
     ]

@@ -29,6 +29,7 @@ use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
 use crate::signals::{col, DRIVING_COLUMNS};
+use crate::turning::{turn_zone, JunctionSpan};
 use crate::Error;
 
 /// The longest interval the acceleration anchor is rate-limited over: a
@@ -87,6 +88,23 @@ pub struct StepInput {
     /// map can say (0 inside one); `None` when unknown or none is near.
     #[serde(default, with = "crate::jsonf::opt")]
     pub junction_ahead_m: Option<f64>,
+    /// How far along the route ahead that junction ends, m, when a map can
+    /// say; `None` when unknown.
+    #[serde(default, with = "crate::jsonf::opt")]
+    pub junction_exit_m: Option<f64>,
+}
+
+impl StepInput {
+    /// The junction ahead, when the map says where it starts and ends.
+    pub fn junction(&self) -> Option<JunctionSpan> {
+        let entry_m = self
+            .junction_ahead_m
+            .filter(|m| m.is_finite() && *m >= 0.0)?;
+        let exit_m = self
+            .junction_exit_m
+            .filter(|m| m.is_finite() && *m >= entry_m)?;
+        Some(JunctionSpan { entry_m, exit_m })
+    }
 }
 
 /// One step's output (`DriveResult`).
@@ -147,6 +165,10 @@ pub struct Memory {
     /// The box being gone round, local frame: `(centre, heading, length,
     /// width)`.
     pub passed_box: Option<(P2, P2, f64, f64)>,
+    /// Whether the ego is making a turn `turning.speed_mps` caps
+    /// ([`turn_zone`]).
+    #[serde(default)]
+    pub turning: bool,
 }
 
 impl StepTrace {
@@ -398,8 +420,13 @@ impl StlDriver {
             .filter(|m| m.is_finite() && *m >= 0.0);
         let (indicator, mut indicator_scalars) =
             self.indicator(route, lane_change_m, junction_entry_m, input.time_now_us);
-        if let Some(m) = input.junction_ahead_m.filter(|m| m.is_finite()) {
-            indicator_scalars.set("junction_ahead_m", m);
+        for (name, value) in [
+            ("junction_ahead_m", input.junction_ahead_m),
+            ("junction_exit_m", input.junction_exit_m),
+        ] {
+            if let Some(v) = value.filter(|v| v.is_finite()) {
+                indicator_scalars.set(name, v);
+            }
         }
         if let Some(here) = ego_offset.filter(|_| self.holds_lane(lane_change_m, input.time_now_us))
         {
@@ -766,7 +793,11 @@ impl StlDriver {
             }
         }
         let gate = config.limits.gate_magnitude_m;
-        RolloutInputs {
+        let speed_zones: Vec<_> =
+            turn_zone(config, input.junction(), table, &mut self.memory.turning)
+                .into_iter()
+                .collect();
+        let mut inputs = RolloutInputs {
             route_xy: table.xy.clone(),
             route_tangent: table.tangent.clone(),
             route_curvature: table.curvature.clone(),
@@ -793,7 +824,15 @@ impl StlDriver {
             },
             actor_excused: Some(excused),
             route_end_station_m: Some(route_end_station_m(table, *station0, config)),
+            speed_zones,
+        };
+        if !inputs.speed_zones.is_empty() {
+            inputs.progress_target_m =
+                config.zoned_progress_target_m(inputs.progress_target_m, speed_mps, |ahead_m| {
+                    inputs.limit_at(*station0 + ahead_m, config.limits.speed_tolerance_mps)
+                });
         }
+        inputs
     }
 
     fn to_trajectory(
@@ -847,6 +886,12 @@ impl StlDriver {
         let signal = &solution.signal;
         let rows = signal.rows().max(1) as f64;
         s.set("target_speed_mps", inputs.speed_limit_mps);
+        if !inputs.speed_zones.is_empty() {
+            s.set(
+                "zone_speed_limit_mps",
+                inputs.limit_at(inputs.station0_m, self.config.limits.speed_tolerance_mps),
+            );
+        }
         s.set(
             "plan_mean_speed_mps",
             signal.column(col::SPEED).iter().sum::<f64>() / rows,

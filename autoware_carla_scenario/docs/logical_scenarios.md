@@ -854,7 +854,10 @@ still arrives within half a tick of the ego, so the noise in the ego's
 measured speed does not brake a launched target back; the speed held through
 the steady state is then trimmed (by at most 1 %, gently) to take up what
 is left of that half tick, so the target arrives with the ego to well under
-a millisecond.
+a millisecond. `lead_time_s` (seconds, default 0; negative: after) has the
+target arrive that long before the ego, in time rather than distance (see
+[trajectory.md](trajectory.md)) -- a cyclist at the conflict point 1 s before
+the turning ego, however fast the ego approaches.
 
 The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
 ...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which

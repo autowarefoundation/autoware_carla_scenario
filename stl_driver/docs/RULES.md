@@ -129,6 +129,30 @@ braking scored no better than holding the speed; and saturated, the rule's
 pull died a couple of m/s over the target while `makes_progress` still paid
 for distance.  The vehicle sped up instead of slowing down (#3625).
 
+**Speed zones; turning at a junction.** A speed zone lowers the target over
+a stretch of the route, row by row where the plan reaches it: to the zone's
+speed from its start to its end, and before its start to the speed from
+which braking at the zone's rate reaches that at the start -- a braking
+curve, so the plan starts slowing early enough. A hard zone is held
+`speed_tolerance_mps` under its speed (no lower than half of it), so the
+overshoot this rule allows still keeps to it. `makes_progress` then asks for
+no more than the zones leave (`progress_margin_m` less than speeding up at
+`limits.pace_accel_mps2` and never over them covers), so the plan is not
+drawn up against one.
+
+Traffic law in several countries has a vehicle turn at an intersection slowly
+enough to stop at once (often read as about 10 km/h). With
+`turning.speed_mps` set (off by default), a turn through a junction on the
+route is a hard zone at that speed, braked into at `limits.pace_accel_mps2`,
+from where the ego's front enters the junction until its rear axle leaves it.
+Where the junction starts and ends comes from the Lanelet2 map (its lanelets
+with a `turn_direction`): without a map there is no zone. The junction is a
+turn when the route's heading swings by at least `signalling.on_deg` (the
+swing that lights an indicator) between its entry and its exit, and stays
+one while the ego is in it, though what is left of the swing shrinks; one
+the route goes straight through is not capped. The debug scalar
+`zone_speed_limit_mps` is the limit at the ego while a zone is ahead.
+
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
 □ (speed > -0.05)
@@ -483,7 +507,7 @@ from 30 m before the start; it is `-gate_deg` when no turn starts that close.
 A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
 starts at the entry of the junction it is made in: the first lanelet with a
 `turn_direction` tag the route enters, when the policy has a Lanelet2 map
-(`ctx.map`, the runtime's `driver.map_dir`), or the stop line of a traffic
+(`ctx.map`: the runtime lends it by default, `driver.map_dir`), or the stop line of a traffic
 light that governs the ego.  Without either, the route says nothing about
 junctions, and the turn starts where the route has swung `turn_start_deg`
 (3°) towards it -- where the turning lane begins to bend, which across a wide

@@ -27,7 +27,7 @@ from carla_driver_interface.protocol import (
     pack_renderer_data,
 )
 
-from autoware_carla_scenario.driver import egodriver_client
+from autoware_carla_scenario.driver import egodriver_client, hdmap_files
 from autoware_carla_scenario.driver.base import (
     DRIVER_TRANSPORTS,
     DriverClientConfig,
@@ -144,6 +144,8 @@ def _session(transport: str, spec: str) -> List[Any]:
         transport=transport,
         cameras=(),
         timeout_s=10.0,
+        # The renderer data names a map no set is written for.
+        map_dir=False,
     )
     client = EgoDriverGrpcClient(config)
     answers: List[Any] = []
@@ -326,13 +328,31 @@ def test_a_policy_keeps_the_map_dir_it_names(
     assert policies["records"].map_dir == "/its/own"
 
 
-def test_no_map_dir_leaves_the_policy_without_one(
+def test_a_false_map_dir_leaves_the_policy_without_one(
     policies: Dict[str, BaseDriver],
 ) -> None:
     egodriver_client._open_channel(
-        DriverClientConfig(policy="records", transport="direct", cameras=())
+        DriverClientConfig(
+            policy="records", transport="direct", cameras=(), map_dir=False
+        )
     )[0].close()
     assert policies["records"].map_dir is None
+
+
+@pytest.mark.parametrize("transport", ["tcp", "direct"])
+def test_an_unset_map_dir_lends_the_policy_the_default_one(
+    policies: Dict[str, BaseDriver],
+    transport: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The map is passed by default (#3621): the policy reads the user cache's
+    map sets, where the run writes them."""
+    monkeypatch.setattr(hdmap_files, "default_map_dir", lambda: tmp_path / "maps")
+    egodriver_client._open_channel(
+        DriverClientConfig(policy="records", transport=transport, cameras=())
+    )[0].close()
+    assert policies["records"].map_dir == str(tmp_path / "maps")
 
 
 def test_direct_keeps_one_policy_for_every_scenario(

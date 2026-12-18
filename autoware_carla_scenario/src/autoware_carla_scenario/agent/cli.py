@@ -175,6 +175,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"The skill the request invokes (default: {DEFAULT_SKILL}).",
     )
     parser.add_argument(
+        "--editor",
+        metavar="URL",
+        help=(
+            "Connect the agent to the web Scenario Editor: the "
+            "ws://127.0.0.1:<port>/#<token> URL its Edit with... dialog shows. "
+            "Outside a Git repository the agent starts without the skills."
+        ),
+    )
+    parser.add_argument(
         "--install-only",
         action="store_true",
         help="Install the skills and exit without starting the agent.",
@@ -208,8 +217,23 @@ def _main(argv: Sequence[str] | None) -> int:
     if args.skill not in skills:
         return _error(f"unknown skill {args.skill!r}; choose from: {', '.join(skills)}")
 
+    editor_server: list[str] | None = None
+    if args.editor is not None:
+        from .editor_bridge import parse_editor_url  # noqa: PLC0415
+
+        try:
+            parse_editor_url(args.editor)
+        except ValueError as error:
+            return _error(f"--editor: {error}")
+        editor_server = [
+            sys.executable,
+            "-m",
+            "autoware_carla_scenario.agent.editor_bridge",
+            args.editor,
+        ]
+
     repository = find_repository_root(Path.cwd())
-    if repository is None:
+    if repository is None and editor_server is None:
         return _error(
             "run it inside a Git repository (this framework's checkout or a "
             "scenario package's): the skills are installed into its root"
@@ -222,26 +246,39 @@ def _main(argv: Sequence[str] | None) -> int:
             f"`{agent.name}` is not on PATH; install it first ({agent.install_hint})."
         )
 
-    try:
-        from agent_skill_installer import InstallerError
-    except ImportError:
-        return _error(
-            "agent-skill-installer is not installed: install the `agent` extra "
-            "(`uv pip install 'autoware-carla-scenario[agent]'`)"
-        )
-    try:
-        for line in install([agent], repository):
-            print(f"scenario-agent: installed {line}")
-    except InstallerError as error:
-        return _error(f"installing the skills failed: {error}")
+    if repository is None:
+        # --editor outside a repository: the agent edits the page's document
+        # through the bridge, with no files of its own to hold skills.
+        print("scenario-agent: not in a Git repository: starting without the skills")
+    else:
+        try:
+            from agent_skill_installer import InstallerError
+        except ImportError:
+            return _error(
+                "agent-skill-installer is not installed: install the `agent` extra "
+                "(`uv pip install 'autoware-carla-scenario[agent]'`)"
+            )
+        try:
+            for line in install([agent], repository):
+                print(f"scenario-agent: installed {line}")
+        except InstallerError as error:
+            return _error(f"installing the skills failed: {error}")
     if executable is None or args.install_only:
         return 0
 
-    command = launch_command(agent, first_prompt(agent, args.skill, args.request))
+    # With the editor the request is about the page's document, which the
+    # editor's tools edit: it goes to the agent as it is, not to a skill
+    # (write-scenario writes a scenario package's files).
+    if editor_server is None:
+        prompt = first_prompt(agent, args.skill, args.request)
+    else:
+        prompt = " ".join(args.request).strip() or None
+    command = launch_command(agent, prompt, editor_server)
     # Absolute before the chdir: found through a relative PATH entry, the
     # path names the agent only from the directory it was looked up in.
     executable = os.path.abspath(executable)
-    os.chdir(repository)
+    if repository is not None:
+        os.chdir(repository)
     # Hand the terminal over to the agent: its session replaces this process.
     os.execv(executable, command)
 

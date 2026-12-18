@@ -193,6 +193,27 @@ kinematic simulator that speaks CARLA's client API. So:
 The preview is a check of the story of a scenario; the CARLA run is the
 result.
 
+## Edit with a coding agent
+
+**Edit with…** (top bar) connects a coding agent in a terminal on your
+computer, Claude Code or Codex, to the scenario open in the editor:
+
+1. Pick the agent. The dialog shows a command to paste into a terminal
+   (`uvx --from 'autoware-carla-scenario[agent]==<version>' scenario-agent
+   <agent> --editor 'ws://127.0.0.1:<port>/#<token>'`).
+2. The page connects as soon as the agent starts. The top bar shows the
+   connection and the tool the agent is running.
+
+The agent then reads and writes the document, validates it, runs the preview
+and asks about the map. Each of its changes shows at once, is one undo step,
+and is announced in a toast that names what changed. Until you clear them,
+the timeline marks the entities, actions and conditions it changed
+(**✎ changed**). **✎ Changes** in the top bar lists what changed (click one
+to select it) and shows the document's YAML diff, before and after.
+
+How it works, and what the agent can do:
+[Writing Scenarios with a Coding Agent](coding_agents.md#with-the-web-scenario-editor).
+
 <a id="save-draft-vs-export-wheelhouse"></a>
 
 ## Validate and export

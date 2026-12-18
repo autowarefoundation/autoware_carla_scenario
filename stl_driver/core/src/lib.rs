@@ -35,6 +35,7 @@ pub mod signalling;
 pub mod signals;
 pub mod sobol;
 pub mod stl;
+pub mod turning;
 
 use std::fmt;
 

@@ -3,6 +3,7 @@
 // is "a set of actions nothing orders", not a time: the trigger under each
 // card decides when it fires (docs: the old editor's "What a step is").
 
+import { changeStore } from "../agent/changes";
 import { describeAction, describeCondition } from "../model/describe";
 import {
   type ActionNode,
@@ -27,6 +28,8 @@ export function Timeline() {
   const doc = useSelector(app, (s) => s.doc);
   const selection = useSelector(app, (s) => s.selection);
   const outcome = useSelector(previewStore, (s) => s.outcome);
+  // What a coding agent changed last (src/agent/changes.ts): marked.
+  const changed = useSelector(changeStore, (s) => s.edit?.ids) ?? EMPTY;
   if (!doc) return null;
   const tracks = [...actorOrder(doc), "@environment"];
   const byTrack = new Map<string, ActionNode[]>();
@@ -83,7 +86,7 @@ export function Timeline() {
           const actions = byTrack.get(track) ?? [];
           return [
             <div
-              class={`tl-head${selectedId === track ? " selected" : ""}`}
+              class={`tl-head${selectedId === track ? " selected" : ""}${changed.has(track) ? " agent-changed" : ""}`}
               key={`h-${track}`}
               style={{ "--track": color }}
               onClick={() => (entity ? select({ kind: "entity", id: entity.id }) : undefined)}
@@ -133,6 +136,7 @@ export function Timeline() {
                       action={a}
                       track={track}
                       selected={selectedId === a.id}
+                      changed={changed.has(a.id)}
                       conditions={conditions}
                     />
                   ))}
@@ -169,7 +173,7 @@ export function Timeline() {
                 <button
                   type="button"
                   key={c.id}
-                  class={`chip ${side}${selectedId && walkConditions(c).some((n) => n.id === selectedId) ? " selected" : ""}${live === true ? " live-true" : live === false ? " live-false" : ""}${isReason ? " reason" : ""}`}
+                  class={`chip ${side}${selectedId && walkConditions(c).some((n) => n.id === selectedId) ? " selected" : ""}${live === true ? " live-true" : live === false ? " live-false" : ""}${isReason ? " reason" : ""}${changed.has(c.id) ? " agent-changed" : ""}`}
                   onClick={() => select({ kind: "condition", id: c.id })}
                   title={conditionSpec(c.type)?.description || undefined}
                 >
@@ -186,11 +190,14 @@ export function Timeline() {
   );
 }
 
+const EMPTY: ReadonlySet<string> = new Set();
+
 function ActionCard(props: {
   doc: ScenarioDocument;
   action: ActionNode;
   track: string;
   selected: boolean;
+  changed: boolean;
   conditions: Record<string, boolean>;
 }) {
   const { doc, action } = props;
@@ -200,7 +207,7 @@ function ActionCard(props: {
   const deps = dependenciesOf(action);
   return (
     <div
-      class={`card ${spec?.visual_kind ?? "instant"}${props.selected ? " selected" : ""}${action.enabled === false ? " disabled" : ""}`}
+      class={`card ${spec?.visual_kind ?? "instant"}${props.selected ? " selected" : ""}${action.enabled === false ? " disabled" : ""}${props.changed ? " agent-changed" : ""}`}
       draggable
       onDragStart={(e) => {
         e.dataTransfer?.setData("text/plain", action.id);

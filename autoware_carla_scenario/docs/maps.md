@@ -475,7 +475,7 @@ ensure_xodr(resolve_map(uri), host="localhost", port=2000)
 A map is often an OpenDRIVE file and nothing else (`map.xodr_path` set,
 `map.lanelet2_path` null). A run then reads the Lanelet2 map roadgen converts
 that OpenDRIVE to -- the conversion a driver policy's map set uses
-(`driver.map_dir`, [Driver interface](driver_interface.md)) -- for everything
+(`driver.map_dir`, [Driver interface](driver_interface.md#the-map-as-files)) -- for everything
 the framework does on Lanelet2: the `MapManager`, spawn snapping, routes and
 the lanelet conditions. It is converted once, under the cache's
 `.derived/lanelet2_from_opendrive/<name>-<hash>/lanelet2_map.osm` (named by the
@@ -487,8 +487,9 @@ from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
 search and the `LaneletConstraintSweeper` pick their lanelets on the map the
 run then places vehicles on.
 
-The conversion needs roadgen, the `map` extra
-(`autoware-carla-scenario[map]`, roadgen 0.47.2 or later). Earlier versions
+The conversion needs roadgen 0.47.2 or later, a dependency of the package on
+Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
+and adds nothing). Earlier versions
 leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
 converted map's -- without its `ref_line` (before 0.47.1), and write a straight
 lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
