@@ -54,7 +54,8 @@ ACTOR_READING_WARNING_INTERVAL_S = 10.0
 #: ``(length, width)`` in metres read for an actor's size component that is
 #: not finite: a large car, longer and wider than the ego the core models
 #: (4.7 x 2.0 m), so an actor of unknown size is kept clear of rather than
-#: driven into. A finite component is kept as reported.
+#: driven into. A finite component is kept as reported. Being fixed, it
+#: can still undersize a truck or a bus whose size reading is broken.
 FALLBACK_ACTOR_SIZE_M = (5.0, 2.2)
 
 
@@ -306,7 +307,7 @@ class _ActorReadingLog:
             count, self._unreported = self._unreported, 0
             self._last_warning_s = now_s
         logger.warning(
-            "%d actor(s) with a non-finite reading, counted over the steps since the "
+            "%d non-finite actor reading(s), counted over the steps since the "
             "previous such warning (at most one every %.0f s); this step: %s",
             count,
             ACTOR_READING_WARNING_INTERVAL_S,
@@ -404,12 +405,18 @@ def _velocity_limit_mps(data: CarlaRendererData) -> float | None:
 def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     """An actor as the core reads it, or ``None`` when it cannot be placed.
 
-    Only a non-finite position or quaternion drops the actor: without them
-    there is nowhere to put it. A non-finite velocity is read as zero -- the
-    whole vector, since one bad component leaves its direction unknown -- and
-    a non-finite size component as :data:`FALLBACK_ACTOR_SIZE_M`'s, so a
-    parked car with a broken reading is still an obstacle. Each drop or
-    substitution is described in ``notes``.
+    Only a non-finite position drops the actor: without it there is nowhere
+    to put it. Anything else is substituted, so a parked car with a broken
+    reading is still an obstacle:
+
+    - a non-finite velocity is read as zero -- the whole vector, since one
+      bad component leaves its direction unknown;
+    - a non-finite size component as :data:`FALLBACK_ACTOR_SIZE_M`'s;
+    - a non-finite quaternion as the identity, with a footprint that covers
+      the actor at any heading: a square whose side is the diagonal of its
+      size (after any size fallback).
+
+    Each drop or substitution is described in ``notes``, one per reading.
 
     The readings are the protocol's ``float`` (float32) fields, so a value
     the runtime set beyond float32's range already reads back infinite here.
@@ -425,11 +432,10 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     def finite(values: list[float]) -> bool:
         return all(math.isfinite(value) for value in values)
 
-    for field, values in (("position", position), ("quat_xyzw", quat_xyzw)):
-        if not finite(values):
-            if notes is not None:
-                notes.append(f"{name} dropped: {field} {values}")
-            return None
+    if not finite(position):
+        if notes is not None:
+            notes.append(f"{name} dropped: position {position}")
+        return None
     if not finite(velocity_mps):
         if notes is not None:
             notes.append(f"{name} velocity_mps {velocity_mps} read as zero")
@@ -442,6 +448,15 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
         if notes is not None:
             notes.append(f"{name} size_m {size_m} read as {substitute}")
         size_m = substitute
+    if not finite(quat_xyzw):
+        side = math.hypot(size_m[0], size_m[1])
+        if notes is not None:
+            notes.append(
+                f"{name} quat_xyzw {quat_xyzw} read as the identity, "
+                f"size_m {size_m} as a {side:.2f} m square covering any heading"
+            )
+        quat_xyzw = [0.0, 0.0, 0.0, 1.0]
+        size_m = [side, side]
     return {
         "pose": {"position": position, "quat_xyzw": quat_xyzw},
         "velocity_mps": velocity_mps,

@@ -839,9 +839,8 @@ def scene_with_a_broken_actor(field: str, value: float) -> CarlaRendererData:
 NON_FINITE = [float("nan"), float("inf"), float("-inf"), 1e39]
 
 
-@pytest.mark.parametrize("field", ["position", "quat_xyzw"])
 @pytest.mark.parametrize("value", NON_FINITE)
-def test_an_actor_with_a_non_finite_pose_is_dropped(policy, caplog, field, value):
+def test_an_actor_with_a_non_finite_position_is_dropped(policy, caplog, value):
     """It used to be written as a bare NaN/Infinity token the core refused,
     failing the whole step; the rest of the scene is planned as without it."""
     expected = policy.drive(
@@ -854,14 +853,13 @@ def test_an_actor_with_a_non_finite_pose_is_dropped(policy, caplog, field, value
         actual = policy.drive(
             context(
                 route=straight_route(),
-                renderer_data=scene_with_a_broken_actor(field, value),
+                renderer_data=scene_with_a_broken_actor("position", value),
                 uuid=fresh(policy, "f"),
             )
         )
     assert_same_plan(actual, expected)
     assert actual.debug_scalars["n_actor_discs"] == expected.debug_scalars["n_actor_discs"]
-    assert "'broken' (vehicle.tesla.model3) dropped" in caplog.text
-    assert field in caplog.text
+    assert "'broken' (vehicle.tesla.model3) dropped: position" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -925,6 +923,62 @@ def test_a_non_finite_velocity_is_read_as_zero_and_a_size_component_as_the_fallb
     assert len(notes) == 2
 
 
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_quaternion_is_kept_with_any_heading(policy, caplog, value):
+    """Its position is known, so it stays an obstacle, as a square the
+    diagonal of its size wide: it covers the actor whatever way it faces."""
+    without = policy.drive(
+        context(
+            route=straight_route(), renderer_data=stopped_car_ahead(30.0), uuid=fresh(policy, "q")
+        )
+    )
+    intact = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=scene_with_a_broken_actor("quat_xyzw", 1.0),
+            uuid=fresh(policy, "q"),
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._actor_readings = type(policy._actor_readings)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor("quat_xyzw", value),
+                uuid=fresh(policy, "q"),
+            )
+        )
+    assert actual.debug_scalars["n_actor_discs"] > without.debug_scalars["n_actor_discs"]
+    # The square is larger than the box it stands in for: at least as many discs.
+    assert actual.debug_scalars["n_actor_discs"] >= intact.debug_scalars["n_actor_discs"]
+    assert "'broken' (vehicle.tesla.model3) quat_xyzw" in caplog.text
+    assert "read as the identity" in caplog.text
+
+
+@pytest.mark.parametrize("size_y", [2.0, float("nan")])
+def test_the_square_for_an_unknown_heading_covers_the_box_at_any_heading(size_y):
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("quat_xyzw", float("nan"))
+    broken = data.actors[1]
+    broken.aabb.size_y = size_y
+    notes: list[str] = []
+    converted = _actor(broken, notes)
+    assert converted is not None
+    assert converted["pose"]["quat_xyzw"] == [0.0, 0.0, 0.0, 1.0]
+    # Any size fallback comes first: the square is built from the size used.
+    length = 4.5
+    width = 2.0 if size_y == 2.0 else FALLBACK_ACTOR_SIZE_M[1]
+    side = converted["size_m"][0]
+    assert converted["size_m"] == [side, side]
+    assert side == pytest.approx(np.hypot(length, width))
+    corners = np.array([[sx * length / 2, sy * width / 2] for sx in (-1, 1) for sy in (-1, 1)])
+    for yaw in np.linspace(0.0, 2.0 * np.pi, 73):
+        rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+        assert np.all(np.abs(corners @ rotation.T) <= side / 2 + 1e-9)
+    assert len(notes) == (1 if size_y == 2.0 else 2)
+
+
 def test_a_float32_reading_just_inside_its_range_is_kept():
     """Only what is not finite is dropped, not what is merely large."""
     from stl_driver.policy import _actor
@@ -956,8 +1010,8 @@ def test_non_finite_actor_readings_are_warned_of_at_a_limited_rate(policy, caplo
         policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
     warnings = [r.getMessage() for r in caplog.records if "non-finite" in r.getMessage()]
     assert len(warnings) == 2
-    assert warnings[0].startswith("1 actor(s) with a non-finite reading")
-    assert warnings[1].startswith("5 actor(s) with a non-finite reading")
+    assert warnings[0].startswith("1 non-finite actor reading(s)")
+    assert warnings[1].startswith("5 non-finite actor reading(s)")
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])

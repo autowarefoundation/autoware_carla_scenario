@@ -148,9 +148,10 @@ lateral offset is driven as asked.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
-non-finite position or quaternion, reads a non-finite velocity as zero and a
-non-finite size component as a large car's (with a rate-limited warning),
-and refuses a non-finite route waypoint or anchor with a `ValueError` naming
+non-finite position, reads a non-finite velocity as zero, a non-finite size
+component as a large car's, and a non-finite quaternion as the identity with
+a square footprint the size's diagonal wide, which covers the actor at any
+heading (all with a rate-limited warning), and refuses a non-finite route waypoint or anchor with a `ValueError` naming
 it.
 
 ### `StepOutput` (JSON)
