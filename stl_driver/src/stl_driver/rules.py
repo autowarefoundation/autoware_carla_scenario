@@ -2,8 +2,8 @@
 """**The driving specification.** This is the file to edit.
 
 Ten formulas in Signal Temporal Logic that say what the vehicle may and may
-not do, six more (:func:`build_signalling_rules`) that say when it
-signals a turn, and three (:func:`build_passing_rules`) that say when it goes
+not do, ten more (:func:`build_signalling_rules`) that say when it
+signals a turn or a lane change, and three (:func:`build_passing_rules`) that say when it goes
 round a stopped vehicle.  Everything else in the package -- the rollout, the search, the gRPC
 plumbing -- exists so that these can be evaluated on a candidate plan and
 maximised.  Change the behaviour here, not in the planner.
@@ -67,6 +67,7 @@ from stl_driver.stl import (
     Eventually,
     Formula,
     Implies,
+    Or,
     PCol,
     Rule,
     RuleSet,
@@ -330,11 +331,16 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     """When to show the turn indicators.
 
     These read a different signal from the driving rules: the route ahead,
-    sampled every `Signalling.sample_m` metres from the ego
-    (:mod:`stl_driver.signalling`), so a window such as ``[0, last]`` counts
-    metres of route, not steps of plan. Each is judged at the ego's own point.
-    The policy evaluates the three things it can show -- nothing, left,
-    right -- against them and shows whichever satisfies them best.
+    sampled every `Signalling.sample_m` metres from the ego (:class:`SCol`),
+    so a window such as ``[0, last]`` counts metres of route, not steps of
+    plan. Each is judged at the ego's own point, where the signal also says how
+    far ahead a turn starts and whether the ego has to move across to where it
+    is asked to drive -- the usual traffic-law timings: the indicator from
+    `Signalling.turn_lead_m` (30 m) before a turn, and for
+    `Signalling.lane_change_lead_s` (3 s) before a lane change, which the
+    policy holds the move back for. The policy evaluates the three things it
+    can show -- nothing, left, right -- against them and shows whichever
+    satisfies them best.
 
     Replace it as :func:`build_rules` is replaced::
 
@@ -344,27 +350,52 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     ahead = [0, signalling.last]
 
     sides = {
-        "left": (SCol.LEFT_SWING, SCol.INDICATE_LEFT, SCol.LIT_LEFT),
-        "right": (SCol.RIGHT_SWING, SCol.INDICATE_RIGHT, SCol.LIT_RIGHT),
+        "left": (
+            SCol.LEFT_SWING,
+            SCol.INDICATE_LEFT,
+            SCol.LIT_LEFT,
+            SCol.LEFT_TURN_LEAD,
+            SCol.LEFT_LANE_CHANGE,
+            SCol.LEFT_ACROSS,
+        ),
+        "right": (
+            SCol.RIGHT_SWING,
+            SCol.INDICATE_RIGHT,
+            SCol.LIT_RIGHT,
+            SCol.RIGHT_TURN_LEAD,
+            SCol.RIGHT_LANE_CHANGE,
+            SCol.RIGHT_ACROSS,
+        ),
     }
     swing = {side: column(f"{side}_swing", cols[0]) for side, cols in sides.items()}
     indicate = {side: column(f"indicate_{side}", cols[1]) for side, cols in sides.items()}
     lit = {side: column(f"lit_{side}", cols[2]) for side, cols in sides.items()}
+    lead = {side: column(f"{side}_turn_lead", cols[3]) for side, cols in sides.items()}
+    change = {side: column(f"{side}_lane_change", cols[4]) for side, cols in sides.items()}
+    across = {side: column(f"{side}_across", cols[5]) for side, cols in sides.items()}
 
     def turn(side: str, degrees: float) -> Formula:
         return Eventually(swing[side] > degrees, interval=ahead)
+
+    def still_across(side: str) -> Formula:
+        return And(lit[side] > 0.0, across[side] > 0.0)
 
     def rule(name: str, formula: Formula, description: str) -> Rule:
         return Rule(name, formula, weight=1.0, margin=1.0, description=description)
 
     rules = (
         # -- signal before turning ----------------------------------------
+        # From `turn_lead_m` before the turn starts -- at a junction, about
+        # its entry -- and whenever the route swings `on_deg` within
+        # `lookahead_m`, which is where a turn whose start was not seen (the
+        # ego set down on it) is still caught.
         *(
             rule(
                 f"signal_{side}_turn",
-                Implies(turn(side, signalling.on_deg), indicate[side] > 0.0),
-                f"If the route swings {signalling.on_deg:g} deg or more to the {side}"
-                f" within {signalling.lookahead_m:g} m, show the {side} indicator.",
+                Implies(Or(turn(side, signalling.on_deg), lead[side] > 0.0), indicate[side] > 0.0),
+                f"If a {side} turn starts within {signalling.turn_lead_m:g} m, or the route swings"
+                f" {signalling.on_deg:g} deg or more to the {side} within"
+                f" {signalling.lookahead_m:g} m, show the {side} indicator.",
             )
             for side in sides
         ),
@@ -385,8 +416,37 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         *(
             rule(
                 f"no_needless_{side}",
-                Implies(indicate[side] > 0.0, turn(side, signalling.off_deg)),
-                f"Show the {side} indicator only while a {side} turn is ahead.",
+                Implies(
+                    indicate[side] > 0.0,
+                    Or(
+                        turn(side, signalling.off_deg),
+                        lead[side] > 0.0,
+                        change[side] > 0.0,
+                        still_across(side),
+                    ),
+                ),
+                f"Show the {side} indicator only while a {side} turn or lane change is ahead.",
+            )
+            for side in sides
+        ),
+        # -- signal a lane change, and keep it on until across -------------
+        # The policy holds the move back until the indicator has been lit for
+        # `lane_change_lead_s`; these say when it is lit.
+        *(
+            rule(
+                f"signal_{side}_lane_change",
+                Implies(change[side] > 0.0, indicate[side] > 0.0),
+                f"If the ego has to move {signalling.lane_change_min_m:g} m or more to the {side}"
+                f" to where it is asked to drive, show the {side} indicator.",
+            )
+            for side in sides
+        ),
+        *(
+            rule(
+                f"keep_{side}_lit_across",
+                Implies(still_across(side), indicate[side] > 0.0),
+                f"Once the {side} indicator is lit, keep it lit until the ego is within"
+                f" {signalling.lane_change_settled_m:g} m of where it is asked to drive.",
             )
             for side in sides
         ),
