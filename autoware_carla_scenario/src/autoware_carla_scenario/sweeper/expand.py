@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import math
 import random
 from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence, cast
 
@@ -103,6 +104,16 @@ if TYPE_CHECKING:
     from ..odd.sampler import OddDraws
 
 logger = logging.getLogger(__name__)
+
+
+def _rounded_within(value: float, distribution: Any) -> float:
+    """*value* rounded to 1e-9, as a drawn value's override writes it, or
+    *value* itself when rounding moves it out of *distribution*'s
+    ``[low, high]`` (#3658)."""
+    rounded = round(value, 9)
+    low = getattr(distribution, "low", -math.inf)
+    high = getattr(distribution, "high", math.inf)
+    return rounded if low <= rounded <= high else value
 
 
 def _relations_hold(solver: RelationSolver, values: Mapping[str, Any]) -> bool:
@@ -891,13 +902,16 @@ def _with_distribution_draws(
                 )
                 values.update(joint.draw(held, rng))
             # Rounded to 1e-9, which no scenario parameter resolves finer, so
-            # the override reads back as the value drawn -- unless the
-            # rounded values break a relation the drawn ones meet (a bound
-            # closer than 1e-9): those are written as drawn, which reads
-            # back exactly too (#3245).  An equality between drawn keys
-            # holds in Z3's exact arithmetic, not always in floats either
-            # way; it keeps the rounded values.
-            written = {k: round(v, 9) for k, v in values.items()}
+            # the override reads back as the value drawn -- unless rounding
+            # moves it out of its distribution's [low, high] (a bound finer
+            # than 1e-9, #3658), or the rounded values break a relation the
+            # drawn ones meet (a bound closer than 1e-9): those are written
+            # as drawn, which reads back exactly too (#3245).  An equality
+            # between drawn keys holds in Z3's exact arithmetic, not always
+            # in floats either way; it keeps the rounded values.
+            written = {
+                k: _rounded_within(v, distributions.get(k)) for k, v in values.items()
+            }
             if (
                 joint is not None
                 and not _relations_hold(joint, {**held, **written})
