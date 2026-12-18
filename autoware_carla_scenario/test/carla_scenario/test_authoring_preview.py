@@ -67,8 +67,9 @@ def _override_values(overrides: list[str]) -> dict[str, Any]:
     return {o.key_or_group: o.value() for o in parsed}
 
 
-#: Directory and file names Hydra's override grammar does not take unquoted:
-#: each breaks the parse, or (the comma) makes the value a sweep (#3663).
+#: Directory and file names to pass through Hydra's override grammar: all but
+#: the space break the parse unquoted, or (the comma) make the value a sweep
+#: (#3663); the space, which Hydra takes as it is, checks quoting keeps it.
 AWKWARD_NAMES = ["O'Neil", "a,b", "x=y", "a#b", "Map (copy)", "two words", "~me"]
 
 
@@ -115,11 +116,23 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     xodr = str(tmp_path / "Map (copy)" / "a#b.xodr")
     osm = str(tmp_path / "x=y" / "a.osm")
     doc = new_document()
+    # The run configures Hydra's job logging on the root logger (a console
+    # handler, a file handler open on run.log, level INFO): put back what was
+    # there, or the tests after this one on the worker log through them.
+    root = logging.getLogger()
+    saved = (list(root.handlers), root.level)
     try:
         result = preview.run_preview(doc, out, xodr_path=xodr, lanelet2_path=osm)
     finally:
         registry.unregister_scenario(doc.id)
         registry.unregister_conf_dir(out / "conf")
+        for handler in list(root.handlers):
+            if handler not in saved[0]:
+                root.removeHandler(handler)
+                handler.close()
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+    assert (root.handlers, root.level) == saved
     assert result.exit_status == 0
     assert seen == {"run_dir": str(out / "run"), "xodr": xodr, "osm": osm}
 
