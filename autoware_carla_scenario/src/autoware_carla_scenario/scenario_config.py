@@ -535,7 +535,8 @@ class DriverControlSpec:
     (``max_steer_angle_rad``, ``yaw_rate_trim_limit_rad``), not both: one
     angle set both ways is refused.  Each is ``None`` here, the controller's
     default (the server's full lock, 53 degrees on CARLA 1.0 and 56 on 0.10,
-    and 25 degrees), so that an override of either one works (#2241).
+    and 25 degrees; the pitch limits, ``max_pitch_*`` and ``min_pitch_*``, 0.1 and
+    -0.1 rad), so that an override of either one works (#2241).
     ``steer_exponent`` is ``None`` too, the server's (1 on CARLA 1.0, 2 on
     0.10; carla_release).
     """
@@ -614,6 +615,12 @@ class DriverControlSpec:
     ego_nearest_dist_threshold: float = 3.0
     ego_nearest_yaw_threshold: float = 1.046
     accel_lowpass_gain: float = 0.9
+    enable_slope_compensation: bool = True
+    lpf_pitch_gain: float = 0.8
+    max_pitch_deg: Optional[float] = None
+    max_pitch_rad: Optional[float] = None
+    min_pitch_deg: Optional[float] = None
+    min_pitch_rad: Optional[float] = None
     speed_kp: float = 1.0
     speed_ki: float = 0.1
     integral_limit: float = 3.0

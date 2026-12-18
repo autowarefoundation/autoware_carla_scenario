@@ -317,6 +317,7 @@ class FinalApproach:
             gear = 0
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
+        self._follower.follow_pitch(actor)
         command = self._follower.step(
             self._plan(elapsed),
             # The plan's frame is CARLA's with y flipped: right-handed; the

@@ -1425,6 +1425,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 accelerations = published.accelerations
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
+        self._follower.follow_pitch(actor)
         command = self._follower.step(
             plan,
             observation.pose,
