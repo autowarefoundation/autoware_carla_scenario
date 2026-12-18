@@ -7,7 +7,6 @@ import {
   setShownViewer,
   shownTime,
 } from "../src/preview/viewerTime";
-import { clampShare, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, shareAt } from "../src/state/layout";
 
 // The shape of a run's PreviewResult (autoware_carla_scenario.authoring.preview),
 // trimmed from the starter scenario's run in Pyodide.
@@ -123,24 +122,5 @@ describe("a recording converted again", () => {
   it("is at no time without a viewer", () => {
     setShownViewer(null);
     expect(shownTime()).toBeNull();
-  });
-});
-
-describe("the splitter between the timeline and the preview", () => {
-  it("keeps either pane from vanishing", () => {
-    expect(clampShare(0)).toBe(MIN_SHARE);
-    expect(clampShare(1)).toBe(MAX_SHARE);
-    expect(clampShare(Number.NaN)).toBe(DEFAULT_SHARE);
-    expect(clampShare(0.7)).toBe(0.7);
-  });
-
-  it("gives the timeline the column down to the pointer", () => {
-    expect(shareAt(500, 100, 800)).toBe(0.5);
-    expect(shareAt(880, 100, 800)).toBe(MAX_SHARE);
-    expect(shareAt(10, 100, 0)).toBe(DEFAULT_SHARE);
-  });
-
-  it("starts with the timeline larger than before (38%)", () => {
-    expect(DEFAULT_SHARE).toBeGreaterThan(0.38);
   });
 });

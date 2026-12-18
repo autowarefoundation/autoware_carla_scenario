@@ -1,4 +1,5 @@
 :root {
+  --topbar-h: 48px;
   --bg: #f6f7f9;
   --panel: #ffffff;
   --panel-2: #f1f3f6;
@@ -257,37 +258,36 @@ code {
   flex: 1;
   overflow: auto;
 }
-/* With the preview open, the splitter shares the column between the
-   timeline and the preview (--timeline-share, set from src/state/layout.ts). */
-.previewing .left {
-  gap: 0;
+/* With the preview open, the page scrolls: the timeline at its full height,
+   the preview a screen tall below it, and the top bar and the right column
+   (inspector, verdict) kept in view beside them. */
+.app.previewing {
+  height: auto;
+  min-height: 100%;
+}
+.previewing .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: var(--topbar-h);
+}
+.previewing .workspace {
+  align-items: start;
 }
 .previewing .timeline-pane {
-  flex: 0 0 calc((100% - 10px) * var(--timeline-share, 0.55));
+  flex: none;
+  overflow-x: auto;
 }
-.splitter {
-  flex: 0 0 10px;
-  cursor: row-resize;
-  touch-action: none;
-  position: relative;
+.previewing .preview-pane {
+  flex: none;
+  height: calc(100vh - var(--topbar-h) - 16px);
+  min-height: 560px;
+  scroll-margin-top: calc(var(--topbar-h) + 8px);
 }
-.splitter::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 3px;
-  width: 48px;
-  height: 4px;
-  margin-left: -24px;
-  border-radius: 2px;
-  background: var(--border);
-}
-.splitter:hover::after,
-.splitter:focus-visible::after {
-  background: var(--accent);
-}
-.splitter:focus-visible {
-  outline: none;
+.previewing .right {
+  position: sticky;
+  top: calc(var(--topbar-h) + 8px);
+  height: calc(100vh - var(--topbar-h) - 16px);
 }
 .preview-pane {
   flex: 1;
