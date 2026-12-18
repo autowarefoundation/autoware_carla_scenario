@@ -589,22 +589,36 @@ def test_the_unplaceable_warnings_stay_bounded(
     assert len(warned) <= metrics._WARNED_UNPLACEABLE_MAX
 
 
-def test_a_road_user_whose_box_cannot_be_read_is_no_collision() -> None:
-    """Placed, but turned NaN degrees: its box is nowhere, so it meets
-    nothing and the nearest is the road user that can be measured."""
-    world = _world(_car(2, (30.0, 0.0)), _car(3, (3.0, 0.0), yaw=math.nan))
+@pytest.mark.parametrize("last", [False, True])
+def test_a_placed_road_user_whose_box_cannot_be_read_reads_as_touching(
+    last: bool,
+) -> None:
+    """Placed, but turned NaN degrees: its box cannot be read, so it reads as
+    touching the ego -- a loud failure, not a silent pass -- whichever order
+    the road users come in."""
+    turned = _car(3, (0.5, 0.0), yaw=math.nan)
+    others = [_car(2, (30.0, 0.0))]
+    others.insert(1 if last else 0, turned)
+    world = _world(*others)
 
-    assert set(_collisions(world).values()) == {0.0}
-    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == pytest.approx(25.4)
-    alone = _world(_car(3, (3.0, 0.0), yaw=math.nan))
-    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, alone) is None
+    assert _read(COLLISION_ANY, world) == 1.0
+    assert _read(COLLISION_AT_FAULT, world) == 1.0
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == 0.0
 
 
-def test_an_ego_that_cannot_be_placed_meets_no_one() -> None:
-    world = _world(_car(2, (3.0, 0.0)), at=(math.nan, 0.0))
+@pytest.mark.parametrize(
+    ("at", "yaw"),
+    [((math.nan, 0.0), 0.0), ((0.0, math.inf), 0.0), ((0.0, 0.0), math.nan)],
+)
+def test_an_ego_that_cannot_be_read_reads_as_touching(
+    at: tuple[float, float], yaw: float
+) -> None:
+    """An ego whose position or heading is not finite fails loudly too: it
+    reads as touching every road user, however far."""
+    world = _world(_car(2, (30.0, 0.0)), at=at, yaw=yaw)
 
-    assert set(_collisions(world).values()) == {0.0}
-    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) is None
+    assert _read(COLLISION_ANY, world) == 1.0
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == 0.0
 
 
 # ---------------------------------------------------------------------------

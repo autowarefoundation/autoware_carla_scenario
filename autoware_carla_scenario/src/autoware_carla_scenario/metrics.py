@@ -585,24 +585,28 @@ class _Frame:
     def clearance(self, i: int) -> float:
         """How far apart the ego's circle and the *i*-th road user's are, with
         the height between them (:attr:`others_gap`); at most the distance
-        between their boxes, and ``0.0`` when they overlap.  ``inf`` when it
-        cannot be read (a box turned NaN degrees): such a road user meets
-        nothing and is never the nearest."""
+        between their boxes, and ``0.0`` when they overlap.  ``0.0`` too when
+        it cannot be read (a box turned NaN degrees, an ego whose position or
+        heading is not finite): read as touching, so such a frame fails
+        loudly rather than passing as clear, whatever order the road users
+        come in."""
         centre = self.others_centre[i]
         apart = math.hypot(
             centre[0] - self.ego_centre[0], centre[1] - self.ego_centre[1]
         )
         planar = max(apart - self.ego_radius - self.others_radius[i], 0.0)
         found = math.hypot(planar, self.others_gap[i])
-        return math.inf if math.isnan(found) else found
+        return 0.0 if math.isnan(found) else found
 
     def distance(self, i: int) -> float:
         """Metres between the ego's box and the *i*-th road user's: on the
         ground, and across the height between them when it is on another
-        level of road; ``0.0`` when they meet."""
-        return math.hypot(
+        level of road; ``0.0`` when they meet, or when it cannot be read
+        (as :meth:`clearance`)."""
+        found = math.hypot(
             box_distance(self.ego_box, self.others[i]), self.others_gap[i]
         )
+        return 0.0 if math.isnan(found) else found
 
 
 _NO_EGO = _Frame(0.0, 0.0, [], [], [], None, [])
@@ -1737,7 +1741,7 @@ def _offroad_or_collision_at_fault(world: "carla.World") -> Optional[float]:
 
 def _min_distance_to_obstacle_m(world: "carla.World") -> Optional[float]:
     """AlpaSim's ``MinDistanceToObstacleScorer``: box to box, ``None`` when
-    the ego is alone (or no road user's box can be measured); across the height between them too for a road user on
+    the ego is alone; across the height between them too for a road user on
     another level of road (:meth:`_Frame.distance`)."""
     frame = _frame(world)
     if not frame.has_ego or not frame.others:
@@ -1750,9 +1754,7 @@ def _min_distance_to_obstacle_m(world: "carla.World") -> Optional[float]:
         if frame.clearance(i) >= best:
             break
         best = min(best, frame.distance(i))
-    # None either when no road user's box can be measured (one turned NaN
-    # degrees, an ego whose own position is not finite).
-    return best if math.isfinite(best) else None
+    return best
 
 
 def _cell(point: Point) -> tuple[int, int]:
