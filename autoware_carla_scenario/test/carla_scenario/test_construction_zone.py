@@ -25,6 +25,8 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import spawn as prop_module
+from autoware_carla_scenario.actions.base import check_required_blueprints
+from autoware_carla_scenario.actions.construction_zone import DEFAULT_PROP_BLUEPRINTS
 from autoware_carla_scenario.adversity import construction as construction_module
 from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
@@ -59,6 +61,9 @@ SHORT = ConstructionSettings(
     buffer_zone_length=10.0,
     termination_zone_length=10.0,
 )
+#: The kinds of object SHORT's layout of 20 to 70 m places: signs and cones,
+#: no barrier (test_short_places_signs_and_cones).
+SHORT_KINDS = {CONE, SIGN}
 
 
 # -- the layout -------------------------------------------------------------------
@@ -905,11 +910,47 @@ def test_two_zones_of_one_label_each_own_their_props() -> None:
     assert all(name.startswith(second._prefix + "/") for name in standing)
 
 
-def test_a_missing_prop_is_skipped() -> None:
+def test_short_places_signs_and_cones() -> None:
+    placed = construction_layout(20.0, 70.0, 3.5, SHORT)
+    assert {item.kind for item in placed} == SHORT_KINDS
+
+
+def test_a_missing_prop_is_skipped(caplog: pytest.LogCaptureFixture) -> None:
     world = _World(props=("constructioncone",))
     action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
-    _run(action, world, [0.0])
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0])
     assert {p.blueprint for p in world.spawned} == {"static.prop.constructioncone"}
+    # Said once, naming only the props of the kinds the layout places.
+    (said,) = [r.getMessage() for r in caplog.records if "no prop" in r.getMessage()]
+    assert "'static.prop.warningconstruction'" in said
+    assert "streetbarrier" not in said
+
+
+def test_a_zone_needs_the_props_its_layout_places() -> None:
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
+    assert action.required_blueprints() == {
+        action.label: frozenset(DEFAULT_PROP_BLUEPRINTS[kind] for kind in SHORT_KINDS)
+    }
+    # On the route it may land where it has a warning zone: every kind counts.
+    on_route = ConstructionZoneAction(
+        0, 20.0, 70.0, SHORT, route_pose=RouteLanePose(ds=10.0, anchor="start")
+    )
+    assert on_route.required_blueprints() == {
+        on_route.label: frozenset(DEFAULT_PROP_BLUEPRINTS.values())
+    }
+
+
+def test_a_zone_with_none_of_its_props_is_refused_at_setup() -> None:
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
+    with pytest.raises(ValueError, match="cannot be run on this server") as raised:
+        check_required_blueprints([action], _World(props=()))  # type: ignore[arg-type]
+    message = str(raised.value)
+    assert action.label in message
+    for kind in SHORT_KINDS:
+        assert repr(DEFAULT_PROP_BLUEPRINTS[kind]) in message
+    # One of its kinds' props is enough: the rest are skipped when placed.
+    check_required_blueprints([action], _World(props=("constructioncone",)))  # type: ignore[arg-type]
 
 
 def test_an_urban_zone_is_placed_by_the_same_action() -> None:
