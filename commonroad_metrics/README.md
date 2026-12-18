@@ -197,12 +197,11 @@ and both read `0` with nobody ahead (#3131). While the worker evaluates them,
 TTC\* -- the step they search up to -- and the paths of the ego braking at
 full and kicking down count the other road users alone, as WTTR's does:
 `Infinity` when the ego hits no one within the horizon, its last step
-included, as for WTTR (CriMe's TTC\* alone stops a step short, #3634). The ego leaving the
-road is thus no collision for them at all: heading 5 to 30 degrees toward the
-edge of a straight road with nobody ahead, TTB read `0` (or near it) and now
-reads `Infinity`. Steering left or
-right, the rest of TTR, still counts the boundary: steering off the road is no
-evasion. Round a bend a straight steering path meets it sooner than a driver
+included, as for WTTR (CriMe's TTC\* alone stops a step short, #3634). The
+ego leaving the road is thus no collision for them at all: heading 5 to 30
+degrees toward the edge of a straight road with nobody ahead, TTB read `0` (or
+near it) and now reads `Infinity`. Steering left or right, the rest of TTR,
+still counts the boundary: steering off the road is no evasion. Round a bend a straight steering path meets it sooner than a driver
 steering round the bend would, which can only lower TTR, never below TTB. As
 for WTTR, a lead round a bend that the straight predictions part from before
 they touch reads `Infinity` while TTC, measured along the lane, is finite:

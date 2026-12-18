@@ -1030,6 +1030,7 @@ def _road_users_only_ttc_star() -> Iterator[None]:
     import commonroad_crime.measure.time.ttc_star as ttc_star
     import commonroad_crime.measure.time.ttm as ttm
     import commonroad_crime.utility.general as crime_general
+    import commonroad_dc.pycrcc as pycrcc
     from commonroad_crime.utility.simulation import Maneuver
 
     star, made_init, made_detect, made_compute = (
@@ -1072,11 +1073,29 @@ def _road_users_only_ttc_star() -> Iterator[None]:
         if value != math.inf:
             return value
         # CriMe's loop ends at len(state_list) - 1; check the steps after it,
-        # up to the trajectory's last, against the road users alone.
+        # up to the trajectory's last, with CriMe's own loop body: the ego's
+        # box at that step, against the road users at that same step.  (Not
+        # detect_collision: commonroad_dc places a one-state prediction at
+        # time index 1, whatever its step.)  self.collision_checker is the
+        # road users alone here, on purpose: TTC* is the step TTB and TTR
+        # search up to, and skips the boundary checker steering swaps in.
         trajectory = self.ego_vehicle.prediction.trajectory
+        half_length = 0.5 * self.ego_vehicle.obstacle_shape.length
+        half_width = 0.5 * self.ego_vehicle.obstacle_shape.width
         first = max(time_step, len(trajectory.state_list))
         for step in range(first, trajectory.final_state.time_step + 1):
-            if made_detect(self, [self.ego_vehicle.state_at_time(step)]):
+            state = self.ego_vehicle.state_at_time(step)
+            box = pycrcc.TimeVariantCollisionObject(step)
+            box.append_obstacle(
+                pycrcc.RectOBB(
+                    half_length,
+                    half_width,
+                    state.orientation,
+                    state.position[0],
+                    state.position[1],
+                )
+            )
+            if self.collision_checker.collide(box):
                 self.value = crime_general.int_round(
                     (step - time_step) * self.dt, str(self.dt)[::-1].find(".")
                 )
