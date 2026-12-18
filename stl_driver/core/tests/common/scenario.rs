@@ -117,9 +117,10 @@ impl Scenario {
             light_gate: if self.light_active { gate } else { -gate },
             speed_limit_mps: limit,
             progress_target_m: config.progress_target_m(target, self.speed0_mps),
-            actor_excused: None,
+            actor_role: Vec::new(),
             route_end_station_m: self.route_end_station_m,
             speed_zones: Vec::new(),
+            turning_m: None,
         }
     }
 }

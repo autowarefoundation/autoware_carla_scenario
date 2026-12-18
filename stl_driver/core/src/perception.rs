@@ -729,6 +729,39 @@ pub fn standing_aside(
         .collect()
 }
 
+/// `(A,)` whether a disc is a road user coming up from behind
+/// ([`crate::rollout::ActorRole::Follower`]): one moving on along the route
+/// and not yet clear ahead of the ego's front, or pushed out of the forecast
+/// for being behind the ego. Padding, and what stands still, are not.
+pub fn coming_from_behind(
+    centres: &[Vec<P2>],
+    radii: &[f64],
+    table: &RouteTable,
+    station0_m: f64,
+    config: &StlDriverConfig,
+) -> Vec<bool> {
+    let padding = [PADDING_DISTANCE_M, PADDING_DISTANCE_M];
+    let (offsets, ego_radius) = config.ego_footprint();
+    let clear_ahead = station0_m + config.limits.clear_ahead_m(&offsets, ego_radius);
+    (0..radii.len())
+        .map(|k| {
+            if radii[k] <= 0.0 {
+                return false;
+            }
+            let mut seen = centres.iter().map(|row| row[k]).filter(|p| *p != padding);
+            match (centres.first(), seen.next()) {
+                (Some(first), _) if first[k] == padding => true,
+                (_, Some(first)) => {
+                    let start = table.project(first).0;
+                    let end = seen.next_back().map_or(start, |p| table.project(p).0);
+                    start - radii[k] < clear_ahead && end - start > 0.5
+                }
+                _ => false,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

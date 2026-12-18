@@ -11,7 +11,7 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::optimizer::accel_params;
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    knot_step_limit, plan_xy, rollout, Params, RolloutInputs, N_PARAMS,
+    knot_step_limit, plan_xy, rollout, ActorRole, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -789,4 +789,88 @@ fn the_stopping_distance_is_one_formula_for_floats_and_duals() {
             config.limits.stopping_distance_m(speed)
         );
     }
+}
+
+// -- road users coming up from behind -------------------------------------
+
+/// A disc 1.8 m to the left of the rig, level with it, held there: closer
+/// than `collision_free` allows.
+fn beside_the_ego(offset0_m: Option<f64>, following: bool) -> RolloutInputs {
+    let scenario = Scenario {
+        actors: vec![(1.0, 1.8, 0.6)],
+        offset0_m,
+        ..Scenario::default()
+    };
+    let mut inputs = scenario.inputs(&config());
+    if following {
+        inputs.actor_role = vec![ActorRole::Follower];
+    }
+    inputs
+}
+
+fn least_clearance(params: &Params, inputs: &RolloutInputs) -> f64 {
+    min(&rollout(params, inputs, &config()).column(col::CLEARANCE))
+}
+
+#[test]
+fn a_road_user_coming_up_from_behind_keeps_its_own_gap() {
+    let cap = config().limits.saturation_m;
+    assert!(least_clearance(&HOLD, &beside_the_ego(None, false)) < 0.0);
+    let inputs = beside_the_ego(None, true);
+    let signal = rollout(&HOLD, &inputs, &config());
+    for column in [col::CLEARANCE, col::OBSTRUCTION] {
+        assert!((min(&signal.column(column)) - saturate(cap, cap)).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn moving_across_into_a_followers_path_is_the_egos_doing() {
+    // A disc keeping pace with the plan, 2.8 m to the left of where the
+    // ego starts, which is a metre off the centreline: right of it, the
+    // plan comes back towards the disc; left of it, away.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let clearance = |offset0: f64| {
+        let mut inputs = beside_the_ego(Some(offset0), true);
+        for (t, row) in inputs.actor_centres.iter_mut().enumerate() {
+            row[0] = [1.0 + 6.0 * (t + 1) as f64 * dt, offset0 + 2.8];
+        }
+        least_clearance(&HOLD, &inputs)
+    };
+    assert!(clearance(-1.0) < 0.0);
+    assert!(clearance(1.0) > 0.0);
+}
+
+#[test]
+fn turning_through_a_junction_the_ego_yields_to_what_comes_up_beside_it() {
+    let turn = Some((-10.0, 1000.0));
+    let mut inputs = beside_the_ego(None, true);
+    inputs.turning_m = turn;
+    assert!(least_clearance(&HOLD, &inputs) < 0.0);
+    // Not turning: still the follower's gap.
+    inputs.turning_m = None;
+    assert!(least_clearance(&HOLD, &inputs) > 0.0);
+    // Nor one following right behind: it follows the ego through the turn.
+    let mut inputs = Scenario {
+        actors: vec![(-4.0, 0.0, 0.6)],
+        ..Scenario::default()
+    }
+    .inputs(&config());
+    inputs.actor_role = vec![ActorRole::Follower];
+    inputs.turning_m = turn;
+    assert!(least_clearance(&HOLD, &inputs) > 0.0);
+}
+
+#[test]
+fn a_follower_counts_once_it_is_clear_ahead() {
+    // Level with the rig and 4 m/s faster than the plan, 1.8 m to the
+    // left: by the horizon's end it is well ahead.
+    let config = config();
+    let mut inputs = beside_the_ego(None, true);
+    let dt = config.horizon.step_s;
+    for (t, row) in inputs.actor_centres.iter_mut().enumerate() {
+        row[0][0] = 1.0 + 10.0 * (t + 1) as f64 * dt;
+    }
+    let free = least_clearance(&HOLD, &inputs);
+    assert!(free > 0.0 && free < config.limits.saturation_m - 1.0);
 }
