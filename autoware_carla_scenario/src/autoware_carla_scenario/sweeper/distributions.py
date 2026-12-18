@@ -353,7 +353,8 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
         ValueError: Naming the key, if *raw* is not a list, is empty, holds
             something that is no finite number (a boolean, a blank, a word),
             or holds a value twice -- or two values that its overrides would
-            write alike, rounded to 1e-9.
+            write alike, rounded to 1e-9, or a value with more than 9
+            decimals, which its override would write as another.
     """
     where = f"sweep.constraints.{key}.values"
     if (
@@ -370,8 +371,9 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
         raise ValueError(f"{where} is empty: list at least one value (each is a case)")
     # A case's override writes its value rounded to 1e-9
     # (:func:`.grid.number_text`): two values that round alike would be one
-    # case run twice (#2813).  Rounded values are distinct exactly when
-    # their override texts are.
+    # case run twice (#2813), and a value rounding changes would run a value
+    # the list does not hold (#3658).  Rounded values are distinct exactly
+    # when their override texts are.
     seen: dict[float, int] = {}
     for index, value in enumerate(values):
         rounded = round(value, 9)
@@ -384,6 +386,13 @@ def _values(key: str, raw: Any) -> ValuesDistribution:
                 f"({values[first]!r}) are the same value once rounded to 9 "
                 "decimals, as a case's override writes it; list values that "
                 "differ once rounded to 9 decimals"
+            )
+        if rounded != value:
+            raise ValueError(
+                f"{where}[{index}] ({value!r}) has more than 9 decimals: a "
+                f"case's override writes it rounded to 9 decimals, {rounded!r}, "
+                "which the list does not hold; list values of 9 decimals or "
+                "fewer (rescale the parameter for a finer step)"
             )
         seen[rounded] = index
     return ValuesDistribution(values=values)

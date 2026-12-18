@@ -948,12 +948,16 @@ sweep:
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
 | `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped. A document's parameter with a `min` or `max` needs the bound on that side, so its draws stay inside the range ([What the validator checks](logical_scenarios.md#what-the-validator-checks)) |
-| `values` | `values` (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
+| `values` | `values` (a list of distinct finite numbers, at least one, each of 9 decimals or fewer, as its override writes it, and no two that round alike to 1e-9) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a
 case drawn from the ODD, or the one case of a sweep with only distributions,
 which needs no map -- runs `sweep.samples` times, each with a value of its own
-for every distribution, written as an override (`scenario.stop_line_distance_m=1.734`).
+for every distribution, written as an override (`scenario.stop_line_distance_m=1.734`),
+rounded to 9 decimals, which no scenario parameter resolves finer. A value
+rounding would move out of its distribution's `[low, high]` (a bound of more
+than 9 decimals, #3658), or out of a relation the drawn values meet (#3245),
+is written unrounded instead (`2.0000000004056457`), which reads back exactly.
 Each value is drawn from a seed of its own, made of `sweep.seed` (else the
 run's `seed`, else the default seed), the scenario's name (`scenario.name`), the
 case's overrides (but a route case's `scenario.route.index` and
@@ -1169,7 +1173,9 @@ sweep:
 
 Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
-which their overrides would write as one), a `derived` that does not parse, is a
+which their overrides would write as one), a value of more than 9 decimals
+(`2e-10`, which its override would write as `0`, a value the list does not
+hold, #3658), a `derived` that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
 `[a-z0-9_]+` or with a name Hydra reads as something other than a string
 (`null`, `true`, `false`, `inf`, `nan`, a number such as `1`, `1e3` or
