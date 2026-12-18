@@ -31,6 +31,7 @@ __all__ = [
     "Passing",
     "STLDriverConfig",
     "Signalling",
+    "Turning",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -56,6 +57,7 @@ _SECTIONS: dict[str, str | None] = {
     "OptimizerConfig": "optimizer",
     "Signalling": "signalling",
     "Passing": "passing",
+    "Turning": "turning",
     "STLDriverConfig": None,
 }
 
@@ -102,7 +104,7 @@ def _refuse_non_numbers(values: Any, defaults: Any, place: str) -> None:
         if isinstance(default, Mapping):
             _refuse_non_numbers(value, default, where)
         elif (
-            # `None` is `optimizer.time_budget_s`, a float or None.
+            # A default of `None` is a float-or-None setting.
             (
                 default is None
                 or (isinstance(default, int | float) and not isinstance(default, bool))
@@ -746,6 +748,18 @@ class Passing:
 
 
 @dataclass(frozen=True)
+class Turning:
+    """The turn speed cap (``core/src/turning.rs``; ``docs/RULES.md``, ``speed_limit``)."""
+
+    #: The most a turn through a junction is taken at, m/s; ``None`` (the
+    #: default) for no cap.
+    speed_mps: float | None = _default("turning", "speed_mps")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -759,6 +773,8 @@ class STLDriverConfig:
     signalling: Signalling = field(default_factory=Signalling)
     #: When and how a stopped vehicle is passed (`stl_driver.passing`).
     passing: Passing = field(default_factory=Passing)
+    #: How slowly a turn through a junction is taken (off by default).
+    turning: Turning = field(default_factory=Turning)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.

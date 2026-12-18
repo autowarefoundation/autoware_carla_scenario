@@ -95,6 +95,7 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"limits": {"max_accel_mps2": -1.0}}, r"config.limits.max_accel_mps2 must be positive"),
         ({"horizon": {"n_steps": 0}}, r"config.horizon.n_steps must be positive"),
         ({"signalling": {"off_deg": 170.0}}, r"config.signalling: need 0 < off_deg"),
+        ({"turning": {"speed_mps": 0.0}}, r"config.turning.speed_mps must be positive or None"),
     ],
 )
 def test_a_mistake_is_refused_by_name(mapping, match):
@@ -121,6 +122,7 @@ NUMBER_TEXTS = ["nan", "inf", "-inf", "int:40", "5"]
         "optimizer.torch_threads",
         "passing.wait_s",
         "signalling.off_deg",
+        "turning.speed_mps",
     ],
 )
 def test_a_string_is_no_number(place, text):
@@ -257,3 +259,10 @@ def test_a_cruise_speed_that_is_no_number_is_refused(speed):
     message = f"cruise_speed_mps must be a number, got {speed!r}"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         EgoPolicy(cruise_speed_mps=speed)
+
+
+def test_the_turn_speed_cap_is_off_unless_set():
+    assert STLDriverConfig().turning.speed_mps is None
+    config = config_from_mapping({"turning": {"speed_mps": 2.78}})
+    assert config.turning.speed_mps == 2.78
+    assert config_from_mapping({"turning": {"speed_mps": None}}, config).turning.speed_mps is None

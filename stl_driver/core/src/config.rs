@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::passing::Passing;
 use crate::signalling::Signalling;
+use crate::turning::Turning;
 use crate::Error;
 
 /// The planning grid.
@@ -586,6 +587,8 @@ pub struct StlDriverConfig {
     pub signalling: Signalling,
     /// When and how a stopped vehicle is passed (`passing`).
     pub passing: Passing,
+    /// How slowly a turn through a junction is taken (`turning`).
+    pub turning: Turning,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -605,6 +608,7 @@ impl Default for StlDriverConfig {
             optimizer: OptimizerConfig::default(),
             signalling: Signalling::default(),
             passing: Passing::default(),
+            turning: Turning::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -695,6 +699,29 @@ impl StlDriverConfig {
         self.limits.progress_fraction * average * self.horizon.duration_s()
     }
 
+    /// Distance `makes_progress` asks for where speed zones lie ahead: no
+    /// more than `unzoned_m`, nor than a plan speeding up at
+    /// `pace_accel_mps2` from `current_speed_mps` and never over
+    /// `limit_at(distance ahead)` covers over the horizon, less
+    /// `progress_margin_m` (what `makes_progress` rewards past what it asks
+    /// for), so the plan is not drawn up against a zone.
+    pub fn zoned_progress_target_m(
+        &self,
+        unzoned_m: f64,
+        current_speed_mps: f64,
+        limit_at: impl Fn(f64) -> f64,
+    ) -> f64 {
+        let l = &self.limits;
+        let step = self.horizon.step_s;
+        let mut covered = 0.0;
+        let mut speed = current_speed_mps.max(0.0);
+        for _ in 0..self.horizon.n_steps {
+            speed = (speed + l.pace_accel_mps2 * step).min(limit_at(covered).max(0.0));
+            covered += speed * step;
+        }
+        unzoned_m.min((covered - l.progress_margin_m).max(0.0))
+    }
+
     /// Every `__post_init__` check of `config.py`, `signalling.py` and
     /// `passing.py`.
     pub fn validate(&self) -> Result<(), Error> {
@@ -705,13 +732,14 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 5] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 6] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
             ("optimizer", self.optimizer.validate()),
             ("signalling", self.signalling.validate()),
             ("passing", self.passing.validate()),
+            ("turning", self.turning.validate()),
         ]
     }
 
@@ -969,14 +997,14 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 }
 
 /// The settings that take `None` as well as a number.
-const OPTIONAL: [&str; 1] = [".optimizer.time_budget_s"];
+const OPTIONAL: [&str; 2] = [".optimizer.time_budget_s", ".turning.speed_mps"];
 
 fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> {
     if current.is_object() {
         return replaced(current, value, place);
     }
-    // The one field that may hold `None` is `optimizer.time_budget_s`, a
-    // float or `None`: typed by that, not by what it holds now.
+    // The fields that may hold `None` (`OPTIONAL`) are a float or `None`:
+    // typed by that, not by what they hold now.
     if value.is_null() && (current.is_null() || OPTIONAL.iter().any(|o| place.ends_with(o))) {
         return Ok(Value::Null);
     }
@@ -1116,6 +1144,23 @@ mod tests {
         assert!(
             error.contains("config.optimizer.time_budget_s must be a number"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn the_turn_speed_cap_is_off_unless_set() {
+        assert_eq!(StlDriverConfig::default().turning.speed_mps, None);
+        let config = config_from_value(&json!({"turning": {"speed_mps": 2.5}}), None).unwrap();
+        assert_eq!(config.turning.speed_mps, Some(2.5));
+        let again =
+            config_from_value(&json!({"turning": {"speed_mps": null}}), Some(&config)).unwrap();
+        assert_eq!(again.turning.speed_mps, None);
+        let error = config_from_value(&json!({"turning": {"speed_mps": -1.0}}), None)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "config.turning.speed_mps must be positive or None, got -1.0"
         );
     }
 

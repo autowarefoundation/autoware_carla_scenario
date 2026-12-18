@@ -293,9 +293,10 @@ cd stl_driver && uv run stl-driver serve --port 50051
 ### Settings
 
 Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the
-cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling` and
-`passing` it nests. A settings file changes the fields it names and keeps the
-rest -- the comfort bounds of a vehicle with passengers standing, say:
+cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling`,
+`passing` and `turning` it nests. A settings file changes the fields it names
+and keeps the rest -- the comfort bounds of a vehicle with passengers
+standing, say:
 
 ```json
 {"config": {"cruise_speed_mps": 11.1,
@@ -314,6 +315,10 @@ an integer), or one out of its range (an `n_samples` below 1, a negative
 `n_reported_candidates`, a NaN) is refused by name. The torch implementation's
 `optimizer.torch_threads`, `compile_search` and `device` are still read, and
 checked, so that an old settings file loads, but nothing uses them.
+
+`{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
+at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
+`speed_limit`).
 
 Without a simulator, against carla_driver_interface's fake straight road:
 
