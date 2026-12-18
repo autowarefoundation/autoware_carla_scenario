@@ -60,7 +60,8 @@ def lanelet2_from_opendrive(xodr_path: Path) -> Path:
     except ImportError as error:
         raise ImportError(
             f"the map has no Lanelet2 map, and converting its OpenDRIVE {xodr_path} "
-            f"to one needs roadgen: install the `map` extra (autoware-carla-scenario[map]), "
+            f"to one needs roadgen, a dependency of autoware-carla-scenario on "
+            f"Linux x86_64 and aarch64: install it (pip install 'roadgen>=0.47.2'), "
             f"or give map.lanelet2_path"
         ) from error
     path = root / map_id / MAP_FORMATS["lanelet2"]

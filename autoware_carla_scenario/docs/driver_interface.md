@@ -218,8 +218,9 @@ null) is refused as the config is read, naming the key
 `unix:///path/policy.sock`): `null` is refused too, naming the key, rather
 than dialled as `None`; leave it out for the default `localhost:50051`.
 `driver.policy`, `driver.policy_settings` and `driver.map_dir` are each a non-empty string or `null`
-(no policy served, no map written): an empty or blank string, `false` or a
-number is refused as the config is read, naming the key
+(no policy served; the map written to [the default directory](#the-map-as-files)),
+and `driver.map_dir` may also be `false` (no map written, no lights sent): an empty or
+blank string, `true` or a number is refused as the config is read, naming the key
 (`driver.policy must be a non-empty string, or null, got ''`).
 `driver.map_formats` is a list of format names (`[lanelet2, opendrive]`),
 each one of those [the map set](#the-map-as-files) is written in: a bare
@@ -647,7 +648,7 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
-| `map_id`, `traffic_lights[]` | With `driver.map_dir`: which map file set describes the world, and every light with its state and stop points |
+| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state and stop points |
 
 On a step where collecting the ground truth failed, the payload still carries the
 sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
@@ -838,9 +839,10 @@ server:
 ### The map, as files
 
 alpasim's services read a scene's map from its artifact, never off the wire; this is the
-CARLA counterpart. With `driver.map_dir` set (and the `map` extra installed), the world's
-OpenDRIVE is converted by [roadgen](https://pypi.org/project/roadgen/) at scenario start
-and written to `<map_dir>/<map_id>/`, in the formats `driver.map_formats` names
+CARLA counterpart. At scenario start the world's
+OpenDRIVE is converted by [roadgen](https://pypi.org/project/roadgen/) (a dependency of
+the package on Linux x86_64 and aarch64) and written to `<map_dir>/<map_id>/`, in the
+formats `driver.map_formats` names
 (Lanelet2 by default; `lanelet2`, `opendrive`, `osm`, `clipgt` and `commonroad`, a
 CommonRoad 2020a scenario), beside the OpenDRIVE source, roadgen's IR and its traces. `map_id`
 is `<map name>-<first 12 hex digits of the OpenDRIVE's SHA-256>` (with the SHA-256 of
@@ -860,6 +862,24 @@ neither replace nor put back (another run's set took its place meanwhile, or the
 killed) stays in `<map_dir>/.<map_id>.*/old`: later runs read its formats into the set
 they write, and never delete it.
 
+`driver.map_dir` is where the sets go:
+
+| `driver.map_dir` | Map set written to | Lights sent |
+| --- | --- | --- |
+| `null` (the default) | `$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps` (`~/.cache/...` without an absolute `XDG_CACHE_HOME`) | yes |
+| a directory, `/shared/maps` | that directory | yes |
+| `false` | nothing | no |
+
+The default directory is per user and kept between runs, so a map is converted once
+(a few seconds to a minute, by its size) and later runs reuse its set (about a second).
+A map that cannot be written there fails the run, naming the error and
+`driver.map_dir=false`, which runs without a map; so does one that cannot be written
+to a directory `driver.map_dir` names. Where roadgen is not installed -- it is no
+dependency on Pyodide, where the Scenario Editor's preview runs -- an unset
+`driver.map_dir` writes no map, as before, and says so once. Before 34.0.0 the default, `null`, wrote no map
+([Migrating](migration.md)). The map id and the lights ride in `renderer_data`, so
+`driver.send_renderer_data=false` sends neither, whatever `driver.map_dir` is.
+
 Each step then carries only what changes: every light's state, named by its OpenDRIVE
 signal id, with its stop points on OpenDRIVE lanes. A policy that sets `map_dir` (its
 own copy of the directory) gets the set opened as `ctx.map`, and `ctx.stop_lines()`
@@ -869,7 +889,7 @@ line strings:
 
 ```python
 class MyPolicy(BaseDriver):
-    map_dir = "/shared/maps"   # the runtime's driver.map_dir, as this process sees it
+    map_dir = "/shared/maps"   # the runtime's map directory, as this process sees it
 
     def drive(self, ctx):
         for stop in ctx.stop_lines():
@@ -877,16 +897,16 @@ class MyPolicy(BaseDriver):
 ```
 
 A policy the run serves itself (`driver.policy`) shares the run's file system, so
-the run gives it `driver.map_dir` when it names none of its own: set `map_dir` on
-the run, and the policy gets `ctx.map`.
+the run gives it its map directory -- `driver.map_dir`, or the default one when that
+is unset -- when it names none of its own: the policy gets `ctx.map` with no
+setting at all.
 
 To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
 with `driver.lanelet2_path`:
 
 ```yaml
 driver:
-  map_dir: /shared/maps
-  lanelet2_path: /path/to/lanelet2_map.osm
+  lanelet2_path: /path/to/lanelet2_map.osm   # into the default map directory
 ```
 
 The file is copied into the set as `lanelet2_map.osm`, as it is (with the

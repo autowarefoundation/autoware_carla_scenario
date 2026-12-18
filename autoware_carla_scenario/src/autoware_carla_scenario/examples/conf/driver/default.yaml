@@ -69,17 +69,19 @@ driver:
   # fields, e.g. {address: "0.0.0.0:50052", ready_timeout_ticks: 1200}; the
   # scenario then needs a goal (ego.goal_lanelet_id).
   bridge: null
-  # Write the world's map here at scenario start (<map_dir>/<map_id>/, via roadgen:
-  # the `map` extra); every traffic light is then sent with where to stop for it.
+  # Write the world's map here at scenario start (<map_dir>/<map_id>/, converted by
+  # roadgen); every traffic light is then sent with where to stop for it. null writes
+  # it to the user's cache ($XDG_CACHE_HOME or ~/.cache, autoware_carla_scenario/
+  # driver_maps), where later runs reuse it; false writes no map and sends no lights.
   map_dir: null
   map_formats: [lanelet2]
   # A local Lanelet2 .osm to write as the set's Lanelet2 map instead of the one
-  # roadgen converts (needs map_dir); null converts it with roadgen.
+  # roadgen converts (needs a map: map_dir not false); null converts it with roadgen.
   lanelet2_path: null
   # Every drive also carries the run so far as a tier4/T4Scene T4Scene, for a
   # policy that plans from scenes (carla_driver_interface's T4SceneDriver); its
-  # map goes into the map set as the `t4` format. Needs map_dir and
-  # send_renderer_data, and carla-driver-interface 2.6.0 or later
+  # map goes into the map set as the `t4` format. Needs a map (map_dir not false)
+  # and send_renderer_data, and carla-driver-interface 2.6.0 or later
   # (docs/t4_scene.md).
   t4_scene: false
   # How far back a scene reaches, the current row aside: a multiple of the

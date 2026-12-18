@@ -541,7 +541,7 @@ def _open_channel(config: DriverClientConfig) -> tuple[grpc.Channel, str]:
             config.address,
         )
     spec, settings = config.policy, config.policy_settings
-    _lend_map_dir(_policy(spec, settings), config.map_dir)
+    _lend_map_dir(_policy(spec, settings), config.map_directory)
     if config.transport == "direct":
         return _in_process_channel(spec, settings), f"policy {spec!r} (direct)"
     if config.transport == "unix":
@@ -588,12 +588,15 @@ _LENT_MAP_DIRS: dict[int, str] = {}
 
 
 def _lend_map_dir(policy: BaseDriver, map_dir: Optional[str]) -> None:
-    """Give a policy the run serves the run's ``driver.map_dir``, unless it names its own.
+    """Give a policy the run serves the run's map directory, unless it names its own.
 
-    It runs in this process, so the run's directory is its own copy: with it the
-    policy gets the map set opened as ``ctx.map``, as a policy served elsewhere
-    does by setting ``map_dir`` itself. A ``map_dir`` the policy set is kept; one
-    this run lent is replaced by the next run's.
+    *map_dir* is ``driver.map_dir`` resolved
+    (:attr:`~.DriverClientConfig.map_directory`: the user cache's when it is
+    unset, ``None`` when it is false). The policy runs in this process, so the
+    run's directory is its own copy: with it the policy gets the map set opened
+    as ``ctx.map``, as a policy served elsewhere does by setting ``map_dir``
+    itself. A ``map_dir`` the policy set is kept; one this run lent is replaced
+    by the next run's.
     """
     if map_dir is None:
         return

@@ -58,7 +58,6 @@ dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-testmon", specifier = ">=2.2.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "roadgen", specifier = ">=0.47.2" },
     { name = "ruff", specifier = "==0.7.4" },
     { name = "sumolib", specifier = ">=1.23" },
     { name = "t4-devkit", marker = "python_full_version < '3.13'", git = "https://github.com/tier4/t4-devkit?tag=v0.8.0" },
@@ -312,6 +311,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyxodr" },
     { name = "pyyaml" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "sentry-sdk" },
@@ -339,7 +339,7 @@ hils-setup = [
     { name = "hilspy" },
 ]
 map = [
-    { name = "roadgen" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 mini-carla = [
     { name = "mini-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
@@ -415,7 +415,8 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = ">=0.38.1,<0.39" },
     { name = "rerun-sdk", marker = "extra == 'rerun-lidar'", specifier = ">=0.38.1,<0.39" },
-    { name = "roadgen", marker = "extra == 'map'", specifier = ">=0.47.2" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = ">=0.47.2" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'map'", specifier = ">=0.47.2" },
     { name = "roadgen", marker = "extra == 'sumo'", specifier = ">=0.47.2" },
     { name = "scipy", specifier = ">=1.10" },
     { name = "sentry-sdk", specifier = ">=2.20,<4" },
