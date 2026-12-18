@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "33.1.2"
+version = "34.4.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -47,6 +47,22 @@ dependencies = [
     # own is cheap enough that `server.backend=mini_carla` should work out of
     # the box. Same version and platforms as typesafe-carla, above.
     "mini-carla==1.3.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    # roadgen (hakuturu583/hdmap_generator): converts the world's OpenDRIVE into
+    # the map files a driver policy reads (`driver.map_dir`, written by default
+    # since #3621 so a policy always sees the junctions and the lights), and
+    # into the derived Lanelet2 map, CommonRoad and SUMO networks. With the stop
+    # lines CARLA paints (0.33), each junction lanelet's `turn_direction`
+    # (0.34), the traffic-light regulatory elements on the lanelets through the
+    # junction with the stop line before them (0.35), and a stop sign's
+    # `traffic_sign` element (0.36) with its stop line drawn across the junction
+    # mouth when the OpenDRIVE has none, as CARLA writes a converted map's stop
+    # signs (0.47.1), straight lanelet bounds with a vertex every 2 m, which
+    # Autoware's path generator needs to place the ego on a straight lanelet
+    # (0.47.2), walkways open both ways (`one_way: no`, 0.41.2), as Autoware's
+    # maps have them, and CommonRoad (0.42.0); the same version as the `sumo`
+    # extra's. Its wheels are Linux x86_64 and aarch64 builds, where the CARLA
+    # client (above) is too; not on Pyodide (#3570).
+    "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     # maps/road_network_cache.py imports lxml at module level: it pickles
     # pyxodr's roads with each lxml element they hold stored by position.
@@ -180,21 +196,11 @@ sumo = [
     "traci>=1.23",
     "roadgen>=0.47.2",
 ]
-# Map files for a driver policy (`driver.map_dir`): roadgen converts the
-# world's OpenDRIVE into Lanelet2 and friends, with the stop lines CARLA
-# paints (0.33), each junction lanelet's `turn_direction` (0.34), the
-# traffic-light regulatory elements on the lanelets through the junction
-# with the stop line before them (0.35), and a stop sign's `traffic_sign`
-# element (0.36) with its stop line drawn across the junction mouth when the
-# OpenDRIVE has none, as CARLA writes a converted map's stop signs (0.47.1),
-# straight lanelet bounds with a vertex every 2 m, which Autoware's path
-# generator needs to place the ego on a straight lanelet (0.47.2),
-# and walkways open both ways (`one_way: no`, 0.41.2), as
-# Autoware's maps have them, and CommonRoad (`map_formats: [commonroad]`, and
-# the map the CommonRoad metrics measure on, 0.42.0); the same version as the
-# `sumo` extra's, so the two install together.
+# Kept for `autoware-carla-scenario[map]`, which installations and docs
+# written before roadgen became a core dependency (above) request: it repeats
+# the core requirement, so it adds nothing and still resolves.
 map = [
-    "roadgen>=0.47.2",
+    "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 # An ego driven by ROS 2 nodes over DDS (`ego.entity=ros2`, docs/ros2.md):
 # Cyclone DDS's Python binding, which speaks to rmw_cyclonedds_cpp nodes with
@@ -268,9 +274,11 @@ pack = [
 # (omry/agent-skill-installer), which installs the scenario-writing skills
 # shipped in `agent/skills/` into Claude Code or Codex, each skill and its
 # discoverability block in the agent's own layout. 0.x, so the range stops at
-# the next minor.
+# the next minor. websockets: `scenario-agent --editor`'s bridge to the web
+# Scenario Editor (agent/editor_bridge.py) listens for the page with it.
 agent = [
     "agent-skill-installer>=0.5.0,<0.6",
+    "websockets>=14",
 ]
 # The Rerun viewer the recordings are opened with (`rerun X.rrd`): the
 # converter's own `viewer` extra, which pins the Rerun minor version its
@@ -332,6 +340,9 @@ scenario-document = "autoware_carla_scenario.authoring.document_cli:main"
 # Install the scenario-writing skills into Claude Code or Codex and start it
 # (the `agent` extra; docs/coding_agents.md).
 scenario-agent = "autoware_carla_scenario.agent.cli:main"
+# The MCP server that connects a coding agent to the web Scenario Editor
+# (scenario-agent --editor starts it; docs/coding_agents.md).
+scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
 # Stream the run's ego to ECUs under test (the `hils` extra; docs/hils.md).
 scenario-hils = "autoware_carla_scenario.hils.cli:main"
 # Write runs' trajectory logs as T4Scenes, tier4/T4Scene's format (docs/t4_scene.md).

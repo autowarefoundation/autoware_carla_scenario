@@ -32,7 +32,7 @@ from carla_driver_interface.protocol import (
 from carla_driver_interface.protocol import Pose as PoseProto
 from carla_driver_interface.protocol import Quat as QuatProto
 
-from stl_driver.config import Limits, STLDriverConfig
+from stl_driver.config import Limits, STLDriverConfig, config_from_mapping
 from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy
 from tests.conftest import curved_route, straight_route
 
@@ -169,6 +169,42 @@ def test_the_target_speed_scalar_is_the_target_not_the_plan_s_mean(policy, poste
     assert scalars["target_speed_mps"] == pytest.approx(expected)
     assert scalars["target_speed_mps"] == pytest.approx(policy.config.target_speed_mps(posted_mps))
     assert np.isfinite(scalars["plan_mean_speed_mps"])
+
+
+def plan_speeds(result) -> np.ndarray:
+    """The plan's speed between successive points, m/s."""
+    plan = result.trajectory_in_rig
+    steps = np.linalg.norm(np.diff(plan.positions[:, :2], axis=0), axis=1)
+    return steps / (np.diff(np.asarray(plan.timestamps_us, dtype=np.float64)) / 1e6)
+
+
+@pytest.mark.parametrize(
+    ("posted_mps", "velocity_limit_mps"),
+    [(5.0, None), (20.0, 2.0), (20.0, 0.0)],
+    ids=["posted_limit", "velocity_limit", "stop_request"],
+)
+def test_a_target_below_the_current_speed_is_planned_down_to(posted_mps, velocity_limit_mps):
+    """At 12 m/s under a lower target the plan slows down (#3625).
+
+    `speed_limit` used to be judged from t = 0, whose speed no plan can
+    change, and saturated like any soft rule: the plan held 12 m/s throughout.
+    """
+    driver = EgoPolicy()
+    driver.on_session_start(session("over"))
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=posted_mps,
+    )
+    if velocity_limit_mps is not None:
+        data.velocity_limit_mps = velocity_limit_mps
+    result = driver.drive(
+        context(route=straight_route(), speed_mps=12.0, renderer_data=data, uuid="over")
+    )
+    speeds = plan_speeds(result)
+    assert result.debug_scalars["stl_fallback"] == 0.0
+    assert speeds.max() < 12.0 + 0.1
+    assert speeds[-1] < 8.0
 
 
 def test_alternatives_are_reported_for_inspection(policy):
@@ -1126,9 +1162,38 @@ def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
 
     junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
     route = _across_a_junction()[:, :2]
-    assert junctions.entry_ahead_m(route) == pytest.approx(24.0)
-    assert junctions.entry_ahead_m(route[13:]) == 0.0
-    assert junctions.entry_ahead_m(np.array([[0.0, 10.0], [20.0, 10.0]])) is None
+    assert junctions.span_ahead(route).entry_m == pytest.approx(24.0)
+    assert junctions.span_ahead(route[13:]).entry_m == 0.0
+    assert junctions.span_ahead(np.array([[0.0, 10.0], [20.0, 10.0]])) is None
+
+
+def test_the_junction_exit_is_read_off_the_map_along_the_route(tmp_path):
+    from stl_driver.policy import _Junctions
+
+    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()[:, :2]
+    assert junctions.span_ahead(route).exit_m > 90.0
+    straight = np.array([[30.0, 0.0], [40.0, 0.0], [70.0, 0.0], [80.0, 0.0]])
+    assert junctions.span_ahead(straight).exit_m == pytest.approx(40.0)
+
+
+def test_a_turn_through_a_junction_is_capped_only_when_asked(tmp_path):
+    road = _JunctionMap(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()
+    ctx = dataclasses.replace(context(route=route, uuid="free"), map=road)
+    free = EgoPolicy().drive(ctx)
+    assert "zone_speed_limit_mps" not in free.debug_scalars
+    # Braking gently, from 24 m before the entry.
+    capped_policy = EgoPolicy(
+        config=config_from_mapping(
+            {"turning": {"speed_mps": 2.5}, "limits": {"pace_accel_mps2": 0.5}}
+        )
+    )
+    ctx = dataclasses.replace(context(route=route, uuid="capped"), map=road)
+    capped = capped_policy.drive(ctx)
+    # The braking curve down to the cap is under the cruise speed here.
+    assert capped.debug_scalars["zone_speed_limit_mps"] < capped.debug_scalars["target_speed_mps"]
+    assert capped.debug_scalars["stl_rule_speed_limit"] < free.debug_scalars["stl_rule_speed_limit"]
 
 
 def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):

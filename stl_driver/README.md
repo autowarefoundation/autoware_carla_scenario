@@ -29,6 +29,9 @@ comfort          □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lat_accel| < 2.5)
 makes_progress   (□ clear) ⇒ ◇[0,4s] (progress_slack > 0)
 ```
 
+With the turn speed cap set (`turning.speed_mps`), an eleventh,
+`speed_zone □ (zone_headroom > 0)`, keeps to it.
+
 `uv run stl-driver explain` prints the live specification with its bounds.
 [`docs/RULES.md`](docs/RULES.md) explains why each rule is phrased the way it
 is.
@@ -243,16 +246,18 @@ speed needs more than 80 m of road ahead (four seconds at 20 m/s) wants a
 longer `driver.route_horizon_m`.
 
 The shift stays on the road when the policy has the map, as Autoware's side
-shift stays in its drivable area. Give the run a `driver.map_dir` (and, for a
-map of your own, `driver.lanelet2_path`). The policy then cuts the offset back,
+shift stays in its drivable area. The run writes the map by default (into the
+user's cache, or the directory `driver.map_dir` names; for a map of your own,
+`driver.lanelet2_path`). The policy then cuts the offset back,
 waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
 inside the road. The road here is every lanelet a vehicle drives on, whichever
 way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
 onto the oncoming lane is driven as asked. A drift towards a road edge, a
 bicycle lane or a walkway stops short of it. `debug_scalars` carries
 `lateral_offset_asked_m` and `lateral_offset_on_road_m`. Without a map, the
-offset is driven as asked. A policy loaded into the run's own process gets the
-run's `driver.map_dir` unless it names its own. `stl-driver serve --map-dir`
+offset is driven as asked (`driver.map_dir=false` runs without one). A policy
+loaded into the run's own process gets the run's map directory unless it names
+its own. `stl-driver serve --map-dir`
 gives one served elsewhere its copy.
 
 autoware_carla_scenario loads the policy into its own process
@@ -291,9 +296,10 @@ cd stl_driver && uv run stl-driver serve --port 50051
 ### Settings
 
 Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the
-cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling` and
-`passing` it nests. A settings file changes the fields it names and keeps the
-rest -- the comfort bounds of a vehicle with passengers standing, say:
+cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling`,
+`passing` and `turning` it nests. A settings file changes the fields it names
+and keeps the rest -- the comfort bounds of a vehicle with passengers
+standing, say:
 
 ```json
 {"config": {"cruise_speed_mps": 11.1,
@@ -312,6 +318,10 @@ an integer), or one out of its range (an `n_samples` below 1, a negative
 `n_reported_candidates`, a NaN) is refused by name. The torch implementation's
 `optimizer.torch_threads`, `compile_search` and `device` are still read, and
 checked, so that an old settings file loads, but nothing uses them.
+
+`{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
+at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
+`speed_limit`).
 
 Without a simulator, against carla_driver_interface's fake straight road:
 

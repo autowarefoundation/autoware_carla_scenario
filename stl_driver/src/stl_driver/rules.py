@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """**The driving specification.** This is the file to edit.
 
-Ten formulas in Signal Temporal Logic that say what the vehicle may and may
-not do, ten more (:func:`build_signalling_rules`) that say when it
-signals a turn or a lane change, and three (:func:`build_passing_rules`) that say when it goes
-round a stopped vehicle.  Everything else in the package -- the rollout, the search, the gRPC
-plumbing -- exists so that these can be evaluated on a candidate plan and
-maximised.  Change the behaviour here, not in the planner.
+Ten formulas in Signal Temporal Logic (eleven with the turn speed cap) that
+say what the vehicle may and may not do, ten more (:func:`build_signalling_rules`)
+that say when it signals a turn or a lane change, and three
+(:func:`build_passing_rules`) that say when it goes round a stopped vehicle.
+Everything else in the package -- the rollout, the search, the gRPC plumbing
+-- exists so that these can be evaluated on a candidate plan and maximised.
+Change the behaviour here, not in the planner.
 
 The file is deliberately nothing but the specification, written in the small
 STL language of :mod:`stl_driver.stl`. The policy builds its rules from the
@@ -48,6 +49,16 @@ How a rule takes part
 ``hard``
     Whether a violation may summon the emergency plan, and how the objective
     treats a violation.  See :meth:`RuleSet.objective`.
+
+``unbounded_penalty``
+    Score a soft rule's violation as a hard rule's is: linearly and without
+    limit, so that however deep the violation, the rule still pulls the plan
+    back.  It does not summon the emergency plan.
+
+``priority``
+    Above 0, where the search ranks the rule ahead of the objective: a plan
+    keeping it (or breaking it least) comes first, after one satisfying every
+    rule.
 
 Every rule reads the ``[T, D]`` signal described by :class:`stl_driver.stl.Col`,
 whose columns are all *slacks* -- quantities that should stay positive -- so
@@ -106,6 +117,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     headroom = column("speed_headroom", Col.SPEED_HEADROOM)
     obstruction = column("obstruction", Col.OBSTRUCTION)
     route_end = column("route_end_slack", Col.ROUTE_END_SLACK)
+    zone_headroom = column("zone_headroom", Col.ZONE_HEADROOM)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -136,9 +148,31 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
+            # Every row is judged, against a limit no lower than the speed
+            # reference there (the rollout's `speed_headroom`,
+            # `rollout::speed_reference`): a comfortable slow-down to the
+            # limit. Over a limit that just dropped below the speed, slowing
+            # down as the reference does is not a violation; slowing down
+            # less is. Judged from t = 0
+            # against the limit itself, the worst row was the first one
+            # whatever the plan did, so braking scored no better than holding
+            # the speed, and the search held it.
             Always(headroom > -limits.speed_tolerance_mps),
             weight=2.0,
             margin=1.0,
+            # Soft -- being over the limit is no emergency -- but a violation
+            # is scored without limit. Saturated like any soft rule's, the
+            # rule's pull died once the vehicle was a couple of m/s over:
+            # under a limit that dropped below its speed, or a stop request,
+            # `makes_progress` still paid for distance, and the vehicle sped
+            # up. All the rule ever asks for is less speed. Braking can still
+            # trade against safety -- less clearance to an actor behind or
+            # crossing -- but to a lower target it never asks for more
+            # braking than the reference's `pace_accel_mps2`, and braking
+            # harder earns it nothing; a stop request, and a speed zone the
+            # comfortable rate no longer reaches in time, ask for more
+            # (`rollout::speed_reference`, docs/RULES.md).
+            unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than
             # the tolerance above the cruise speed violates it too.
@@ -322,6 +356,25 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             description="Cover a reasonable distance over the planning horizon.",
         ),
     )
+    # -- a law's cap, kept to whatever else it costs ----------------------
+    # Only with one to keep to: the turn speed cap is off by default. Its
+    # priority ranks keeping it above everything but satisfying every rule
+    # (docs/RULES.md, `speed_zone`); the small margin keeps the objective from
+    # paying to stay further under it.
+    if config.turning.speed_mps is not None:
+        rules += (
+            Rule(
+                "speed_zone",
+                Always(zone_headroom > 0.0),
+                weight=1.0,
+                margin=0.05,
+                priority=1,
+                description=(
+                    "Keep under a hard speed zone's limit (a turn through a junction under"
+                    " turning.speed_mps), or slow towards it at limits.pace_accel_mps2."
+                ),
+            ),
+        )
 
     validate_rules(rules, horizon.n_steps)
     return rules

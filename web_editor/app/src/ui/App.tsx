@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { agentStore, restorePairing } from "../agent/bridge";
+import { changeStore } from "../agent/changes";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import {
@@ -19,6 +21,7 @@ import {
   undo,
 } from "../state/app";
 import { useSelector } from "../state/createStore";
+import { AgentButton, AgentDialog, ChangesButton, ChangesDialog } from "./Agent";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
@@ -144,6 +147,8 @@ function Header() {
       >
         Share
       </button>
+      <ChangesButton />
+      <AgentButton />
       <button
         type="button"
         class={previewOpen ? "primary" : "accent"}
@@ -394,7 +399,16 @@ export function App() {
   const draftsOpen = useSelector(app, (s) => s.draftsOpen);
   const mapDialogOpen = useSelector(app, (s) => s.mapDialogOpen);
   const theme = useSelector(app, (s) => s.theme);
+  const agentDialogOpen = useSelector(agentStore, (s) => s.dialogOpen);
+  const changesOpen = useSelector(changeStore, (s) => s.open);
+  // Undone back to before the agent's edit: nothing of it to mark any more.
+  useEffect(() => {
+    const edit = changeStore.get().edit;
+    if (edit && doc === edit.before) changeStore.set({ edit: null, open: false });
+  }, [doc]);
   const [dragging, setDragging] = useState(false);
+  // A pairing this tab made before a reload: the agent may still be there.
+  useEffect(restorePairing, []);
   // The preview opens below the timeline: bring it into view.
   useEffect(() => {
     if (previewOpen) document.querySelector(".preview-pane")?.scrollIntoView({ block: "start" });
@@ -441,7 +455,11 @@ export function App() {
         void preview.run();
       } else if (e.key === "Escape") {
         if (app.get().picking) app.set({ picking: null });
-        else app.set({ draftsOpen: false, mapDialogOpen: false });
+        else {
+          app.set({ draftsOpen: false, mapDialogOpen: false });
+          agentStore.set({ dialogOpen: false });
+          changeStore.set({ open: false });
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -493,6 +511,8 @@ export function App() {
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
+      {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
+      {changesOpen ? <ChangesDialog Dialog={Dialog} /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}
       <Toast />
     </div>

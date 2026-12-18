@@ -16,7 +16,11 @@ driver: the Python package calls it through the PyO3 binding in
   since (turn lead and lane changes, #3613): their part of `rules.json` and
   `config.json` is what `rules.py` and `config.py` now build, and the
   signalling scores of the policy sequences that changed with them are the
-  core's. `tests/gen_golden.py` needs that
+  core's. The same goes for `speed_limit` (judged against no less than a
+  comfortable slow-down's speed, with an unbounded penalty) and the
+  progress targets (no more than the limit allows) since #3625: `rules.json`
+  follows them, and the driving scores and policy inputs that moved with
+  them are the core's. `tests/gen_golden.py` needs that
   package to run again: check out commit `1c11d55` (the last one with it) to
   regenerate them. The "What differs from Python" section below compares
   against that implementation.
@@ -49,6 +53,7 @@ uv run python core/tests/gen_golden.py policy # or only the ones named
 | `perception` | `perception.py` | Actor forecast (discs, lead, Frenet prediction), traffic light, padding, `standing_aside` |
 | `signalling` | `signalling.py` | Turn indicator signal and choice |
 | `passing` | `passing.py` | Stopped-obstacle detection, passing signal, pass offsets |
+| `turning` | | The turn speed cap, a speed zone over a turn through a junction (`docs/RULES.md`) |
 | `road` | `road.py` | `offsets_on_road` behind a `RoadMap` trait |
 | `fallback` | `fallback.py` | Hold and emergency-brake plans |
 | `sobol` | `torch.quasirandom.SobolEngine` | Scrambled Sobol points (see "What differs") |
@@ -139,7 +144,8 @@ the rig frame, `anchor` rig-to-local, actors in the local frame.
   "velocity_limit_mps": null,
   "lateral_offset_m": 0.0,
   "road_extents": {"left_m": [1.75, 1.75], "right_m": [1.75, 1.75]},
-  "junction_ahead_m": 24.0
+  "junction_ahead_m": 24.0,
+  "junction_exit_m": 52.0
 }
 ```
 
@@ -152,7 +158,8 @@ no stop line applies. `road_extents` (one entry per route waypoint, what
 lateral offset is driven as asked. `junction_ahead_m` is how far along the
 route the next junction starts (0 inside one), as the policy reads it off a
 Lanelet2 map; without it a turn starts at a governing light's stop line, or
-where the route starts to swing.
+where the route starts to swing. `junction_exit_m` is where it ends, for the
+turn speed cap (`turning.speed_mps`; `docs/RULES.md`).
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
@@ -180,12 +187,14 @@ Python names and order: `stl_robustness`, `stl_fallback`,
 `stl_solve_seconds`, `stl_refine_steps`, `stl_vmap`, `current_speed_mps`,
 `route_length_m`, `n_actor_discs`, `n_actor_discs_dropped`, `n_actors`,
 `light_active`, `stl_rule_<rule>` for every rule, `target_speed_mps`,
+`zone_speed_limit_mps` (while a speed zone is ahead: the limit at the ego),
 `plan_mean_speed_mps`, `min_clearance_m`, `min_headway_slack_m`,
 `turn_indicator`, `stl_signal_<candidate>`, `passing`, `stl_pass_stay`,
 `stl_pass_go`, and where they apply `stl_no_route`, `stl_bad_route`,
 `stl_fallback_rule_<rule>`, `pass_shift_m`, `lane_change_m` (the move
-across still to make, when 0.5 m or more), `lane_change_held` and
-`junction_ahead_m` -- each set exactly when the Python policy sets it.
+across still to make, when 0.5 m or more), `lane_change_held`,
+`junction_ahead_m` and `junction_exit_m` -- each set exactly when the Python
+policy sets it.
 
 ## What matches Python, and how it is checked
 

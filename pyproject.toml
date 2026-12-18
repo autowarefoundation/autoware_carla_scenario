@@ -42,8 +42,6 @@ dev = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    # ...and the `map` extra (driver map files) and its tests.
-    "roadgen>=0.47.2",
     # ...and the `ros2` extra (the DDS ego) and its tests, where it has wheels.
     "cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'",
     # `test_driver_config.py` and others read YAML, and without these stubs
@@ -73,6 +71,7 @@ dev = [
     "ruff==0.7.4",
     # ...and the `agent` extra (`scenario-agent`) and its tests.
     "agent-skill-installer>=0.5.0,<0.6",
+    "websockets>=14",
 ]
 
 [tool.ruff]

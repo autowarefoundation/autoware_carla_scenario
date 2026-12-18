@@ -217,6 +217,8 @@ def _explain(args: argparse.Namespace) -> int:
         for rule in ruleset:
             if weights:
                 kind = "hard" if rule.hard else "soft"
+                if rule.unbounded_penalty and not rule.hard:
+                    kind += ", unbounded penalty"
                 print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
             else:
                 print(f"  {rule.name}")

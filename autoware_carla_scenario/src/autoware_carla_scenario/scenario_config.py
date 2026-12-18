@@ -726,22 +726,24 @@ class DriverConfig:
 
     #: Where the world's map is written at scenario start, as
     #: ``<map_dir>/<map_id>/``, for the policy to read from its own copy; every
-    #: light is then sent with where to stop for it.  ``null`` writes no map.
-    #: Needs roadgen (the ``map`` extra).
-    map_dir: str | None = None
+    #: light is then sent with where to stop for it.  ``null`` (the default)
+    #: writes it to the user's cache
+    #: (``~/.cache/autoware_carla_scenario/driver_maps``), ``false`` writes no
+    #: map and sends no lights.  See :attr:`DriverClientConfig.map_dir`.
+    map_dir: str | bool | None = None
 
     #: The formats to write, by roadgen exporter name.
     map_formats: list[str] = field(default_factory=lambda: ["lanelet2"])
 
     #: A local Lanelet2 (``.osm``) file written into the map set as it is,
     #: instead of the one roadgen converts from the world's OpenDRIVE.  ``null``
-    #: converts it with roadgen.  Needs ``map_dir``.  It carries no roadgen
+    #: converts it with roadgen.  Needs a map (``map_dir`` not false).  It carries no roadgen
     #: trace, so stop lines resolved against it name no lanelets.
     lanelet2_path: str | None = None
 
     #: Whether every drive also carries the run so far as a T4Scene, the scene
-    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs
-    #: :attr:`map_dir` and :attr:`send_renderer_data`.  See
+    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs a map
+    #: (:attr:`map_dir` not false) and :attr:`send_renderer_data`.  See
     #: :attr:`DriverClientConfig.t4_scene`.
     t4_scene: bool = False
 

@@ -27,9 +27,10 @@ from collections.abc import Mapping
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
+from carla_driver_interface import polyline
 from carla_driver_interface.driver import (
     BaseDriver,
     DriveContext,
@@ -150,9 +151,9 @@ class _Junctions:
             inside[i] = any(_in_polygon(x, y, self.outlines[k]) for k in near)
         return inside
 
-    def entry_ahead_m(self, route_local: np.ndarray) -> float | None:
-        """How far along ``route_local`` (``(N, 2)``, from the ego) the first
-        junction starts: 0 when the ego is in one, ``None`` when it meets none."""
+    def span_ahead(self, route_local: np.ndarray) -> _JunctionSpan | None:
+        """Where along ``route_local`` (``(N, 2)``, from the ego) the first
+        junction starts and ends; ``None`` when it meets none."""
         if len(route_local) < 2:
             return None
         inside = self.inside(route_local)
@@ -160,11 +161,21 @@ class _Junctions:
         if not len(hits):
             return None
         first = int(hits[0])
-        steps = np.hypot(*np.diff(route_local, axis=0).T)
-        stations = np.concatenate([[0.0], np.cumsum(steps)])
+        outside = np.flatnonzero(~inside[first:])
+        # The first point out again, or the route's last when it ends inside.
+        last = first + int(outside[0]) if len(outside) else len(route_local) - 1
+        stations = polyline.arc_lengths(route_local)
         # The entry lies between the last point outside and the first inside:
         # the earlier one, as the indicator should be on by then.
-        return float(stations[max(first - 1, 0)]) if first > 0 else 0.0
+        return _JunctionSpan(float(stations[max(first - 1, 0)]), float(stations[last]))
+
+
+class _JunctionSpan(NamedTuple):
+    """A junction ahead along the route: where it starts and ends, m from
+    the ego (``entry_m`` 0 inside it)."""
+
+    entry_m: float
+    exit_m: float
 
 
 def _osm_tags(element: ET.Element) -> dict[str, str]:
@@ -187,9 +198,11 @@ def _junctions_of(path: str) -> _Junctions:
     return _Junctions(Path(path))
 
 
-def _junction_ahead_m(ctx: DriveContext, route: np.ndarray, anchor: Pose | None) -> float | None:
-    """How far along the route the next junction starts, when ``ctx.map`` is a
-    Lanelet2 map that can say; ``None`` otherwise.
+def _junction_ahead(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> _JunctionSpan | None:
+    """The next junction along the route (:meth:`_Junctions.span_ahead`),
+    when ``ctx.map`` is a Lanelet2 map that can say; ``None`` otherwise.
 
     A map that cannot be read is logged once and then left alone: the
     signalling rules fall back to where the route starts to swing.
@@ -208,7 +221,7 @@ def _junction_ahead_m(ctx: DriveContext, route: np.ndarray, anchor: Pose | None)
             logger.warning("cannot read the junctions of %s", path, exc_info=True)
         return None
     local = anchor.transform_points(route.reshape(-1, 3))[:, :2]
-    return junctions.entry_ahead_m(local)
+    return junctions.span_ahead(local)
 
 
 #: Maps whose junctions could not be read, warned about once.
@@ -390,9 +403,10 @@ class EgoPolicy(BaseDriver):
         step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
         if notes:
             self._actor_readings.record(notes)
-        junction_m = _junction_ahead_m(ctx, route, anchor)
-        if junction_m is not None:
-            step_input["junction_ahead_m"] = junction_m
+        junction = _junction_ahead(ctx, route, anchor)
+        if junction is not None:
+            step_input["junction_ahead_m"] = junction.entry_m
+            step_input["junction_exit_m"] = junction.exit_m
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

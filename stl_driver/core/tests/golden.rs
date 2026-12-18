@@ -42,7 +42,7 @@ use stl_driver_core::ruleset::{Rule, RuleSet};
 use stl_driver_core::signalling::{
     choose_indicator, indicator_command, swing_ahead_deg, TurnIndicator, SIGNALLING_COLUMNS,
 };
-use stl_driver_core::signals::{Signal, DRIVING_COLUMNS};
+use stl_driver_core::signals::{col, Signal, DRIVING_COLUMNS};
 use stl_driver_core::sobol;
 use stl_driver_core::stl::{Eval, Formula};
 use stl_driver_core::{StlDriver, StlDriverConfig};
@@ -183,8 +183,18 @@ fn plan_rows(plan: &[PlanPoint]) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// The driving signal's rows, less the `zone_headroom` column the fixtures
+/// predate (no plan of theirs has a hard speed zone).
 fn signal_rows(s: &Signal<f64>) -> Vec<Vec<f64>> {
     s.to_rows()
+        .into_iter()
+        .map(|mut row| {
+            if row.len() == col::N_COLUMNS {
+                row.truncate(col::ZONE_HEADROOM);
+            }
+            row
+        })
+        .collect()
 }
 
 fn driving(config: &StlDriverConfig) -> RuleSet {
@@ -291,6 +301,11 @@ fn same_rules(rust: &[Rule], python: &Value, what: &str) {
         close(r.weight, num(&p["weight"]), F64, &format!("{name}.weight"));
         close(r.margin, num(&p["margin"]), F64, &format!("{name}.margin"));
         assert_eq!(r.hard, p["hard"].as_bool().unwrap(), "{name}.hard");
+        assert_eq!(
+            r.unbounded_penalty,
+            p["unbounded_penalty"].as_bool().unwrap(),
+            "{name}.unbounded_penalty"
+        );
         assert_eq!(
             r.description,
             p["description"].as_str().unwrap(),
@@ -1110,7 +1125,11 @@ fn compare_inputs(rust: &RolloutInputs, python: &Value, what: &str) {
     map.insert("actor_centres".into(), Value::Array(centres));
     let radii = map["actor_radii"].as_array().unwrap()[..n].to_vec();
     map.insert("actor_radii".into(), Value::Array(radii));
-    let excused = map["actor_excused"].as_array().unwrap()[..n].to_vec();
+    // The fixture predates the roles: `actor_excused` is 1 for a disc aside.
+    let roles = map.remove("actor_role").unwrap_or_default();
+    let excused = (0..n)
+        .map(|k| Value::from(f64::from(u8::from(roles.get(k) == Some(&"aside".into())))))
+        .collect();
     map.insert("actor_excused".into(), Value::Array(excused));
     for (key, expected) in python.as_object().unwrap() {
         same_value(&map[key], expected, F32, &format!("{what}.{key}"));

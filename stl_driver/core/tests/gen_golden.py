@@ -179,6 +179,7 @@ def gen_config() -> None:
         {"cruise_speed_mps": -1.0},
         {"passing": {"wait_s": -1.0}},
         {"limits": {"max_accel_mps2": True}},
+        {"turning": {"speed_mps": 0.0}},
     ]:
         try:
             config_from_mapping(mapping)
@@ -277,6 +278,7 @@ def rules_json(rules: tuple[Any, ...]) -> list[dict[str, Any]]:
             "hard": bool(r.hard),
             "description": r.description,
             "formula": formula_ast(r.formula),
+            "unbounded_penalty": bool(getattr(r, "unbounded_penalty", False)),
         }
         for r in rules
     ]

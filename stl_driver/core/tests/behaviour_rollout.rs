@@ -11,7 +11,7 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::optimizer::accel_params;
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    knot_step_limit, plan_xy, rollout, Params, RolloutInputs, N_PARAMS,
+    knot_step_limit, plan_xy, rollout, speed_reference, ActorRole, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -529,6 +529,8 @@ fn saturation_is_near_transparent_at_the_scales_the_rules_use() {
 #[test]
 fn speed_headroom_tracks_the_posted_limit() {
     let scale = config().limits.speed_headroom_scale_mps;
+    // The last row: any plan can be under the limit by then.
+    let last = config().horizon.n_steps - 1;
     let headroom = |speed: f64, limit: f64| {
         run(
             &HOLD,
@@ -537,13 +539,105 @@ fn speed_headroom_tracks_the_posted_limit() {
                 ..Scenario::at(speed)
             },
         )
-        .get(0, col::SPEED_HEADROOM)
+        .get(last, col::SPEED_HEADROOM)
     };
     assert!((headroom(11.5, 10.0) + 1.5).abs() <= 0.05);
     assert!((headroom(9.8, 10.0) - 0.2).abs() <= 0.05);
     assert!(headroom(4.0, 10.0) <= scale + 1e-6);
     assert!((headroom(4.0, 10.0) - scale).abs() <= 0.02);
     assert!(headroom(9.0, 10.0) < headroom(8.0, 10.0));
+}
+
+fn with_reference(scenario: &Scenario) -> RolloutInputs {
+    let cfg = config();
+    let mut inputs = scenario.inputs(&cfg);
+    inputs.speed_reference_mps = speed_reference(&inputs, &cfg);
+    inputs
+}
+
+/// The speed reference over a limit that just dropped below the speed: a
+/// comfortable slow-down, braking at no more than `pace_accel_mps2` with
+/// its acceleration changing no faster than the plan's jerk limit, that
+/// eases off to arrive at the limit.
+#[test]
+fn the_speed_reference_slows_down_comfortably_and_eases_into_the_limit() {
+    let cfg = config();
+    let limits = &cfg.limits;
+    let dt = cfg.horizon.step_s;
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.0),
+        ..Scenario::at(8.0)
+    };
+    let reference = speed_reference(&with_reference(&scenario), &cfg);
+    let mut speeds = vec![8.0];
+    speeds.extend(&reference);
+    let accel: Vec<f64> = speeds.windows(2).map(|w| (w[1] - w[0]) / dt).collect();
+    for a in &accel {
+        assert!(*a <= 1e-9 && *a >= -limits.pace_accel_mps2 - 1e-9, "{a}");
+    }
+    for w in accel.windows(2) {
+        assert!((w[1] - w[0]).abs() / dt <= limits.plan_jerk_limit() + 1e-6);
+    }
+    assert!(reference.last().unwrap() < &3.0, "slows down");
+    // From under the limit it is never above the speed now.
+    let under = Scenario {
+        speed_limit_mps: Some(10.0),
+        ..Scenario::at(8.0)
+    };
+    assert!(speed_reference(&with_reference(&under), &cfg)
+        .iter()
+        .all(|v| *v <= 8.0 + 1e-9));
+}
+
+/// Over a limit that just dropped below the speed, a row is judged against
+/// the speed reference where that is above the limit: slowing down as the
+/// reference does is not a violation, holding the speed is, and more so
+/// every row.
+#[test]
+fn speed_headroom_does_not_blame_a_comfortable_slow_down() {
+    let cfg = config();
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.0),
+        ..Scenario::at(12.0)
+    };
+    let inputs = with_reference(&scenario);
+    let reference = inputs.speed_reference_mps.clone();
+    let brake = rollout(&[-1e3, -1e3, -1e3, -1e3, 0.0, 0.0], &inputs, &cfg);
+    let hold = rollout(&HOLD, &inputs, &cfg);
+    for t in 0..cfg.horizon.n_steps {
+        let reachable = reference[t].max(2.0);
+        assert!(brake.get(t, col::SPEED_HEADROOM) >= -1e-9, "row {t}");
+        assert!(
+            (hold.get(t, col::SPEED_HEADROOM) - (reachable - hold.get(t, col::SPEED))).abs()
+                <= 1e-9,
+            "row {t}"
+        );
+    }
+    assert!(hold.get(0, col::SPEED_HEADROOM) > -0.1);
+    assert!(hold.get(cfg.horizon.n_steps - 1, col::SPEED_HEADROOM) < -5.0);
+}
+
+/// At or under the limit with no acceleration to ramp off, every row is
+/// judged against it, the first ones too: speeding up in the first second
+/// is a violation as much as later.
+#[test]
+fn speed_headroom_judges_every_row_from_under_the_limit() {
+    let cfg = config();
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.5),
+        ..Scenario::at(2.4)
+    };
+    let inputs = with_reference(&scenario);
+    assert!(inputs.speed_reference_mps.iter().all(|v| *v <= 2.4 + 1e-9));
+    let speed_up = rollout(&[3.0, 3.0, 0.0, 0.0, 0.0, 0.0], &inputs, &cfg);
+    let over: Vec<usize> = (0..cfg.horizon.n_steps)
+        .filter(|t| speed_up.get(*t, col::SPEED) > 2.5)
+        .collect();
+    assert!(over.first().is_some_and(|t| *t < cfg.horizon.index_at(1.0)));
+    for t in over {
+        let expected = 2.5 - speed_up.get(t, col::SPEED);
+        assert!((speed_up.get(t, col::SPEED_HEADROOM) - expected).abs() <= 1e-9);
+    }
 }
 
 // -- differentiability ------------------------------------------------------------
@@ -789,4 +883,88 @@ fn the_stopping_distance_is_one_formula_for_floats_and_duals() {
             config.limits.stopping_distance_m(speed)
         );
     }
+}
+
+// -- road users coming up from behind -------------------------------------
+
+/// A disc 1.8 m to the left of the rig, level with it, held there: closer
+/// than `collision_free` allows.
+fn beside_the_ego(offset0_m: Option<f64>, following: bool) -> RolloutInputs {
+    let scenario = Scenario {
+        actors: vec![(1.0, 1.8, 0.6)],
+        offset0_m,
+        ..Scenario::default()
+    };
+    let mut inputs = scenario.inputs(&config());
+    if following {
+        inputs.actor_role = vec![ActorRole::Follower];
+    }
+    inputs
+}
+
+fn least_clearance(params: &Params, inputs: &RolloutInputs) -> f64 {
+    min(&rollout(params, inputs, &config()).column(col::CLEARANCE))
+}
+
+#[test]
+fn a_road_user_coming_up_from_behind_keeps_its_own_gap() {
+    let cap = config().limits.saturation_m;
+    assert!(least_clearance(&HOLD, &beside_the_ego(None, false)) < 0.0);
+    let inputs = beside_the_ego(None, true);
+    let signal = rollout(&HOLD, &inputs, &config());
+    for column in [col::CLEARANCE, col::OBSTRUCTION] {
+        assert!((min(&signal.column(column)) - saturate(cap, cap)).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn moving_across_into_a_followers_path_is_the_egos_doing() {
+    // A disc keeping pace with the plan, 2.8 m to the left of where the
+    // ego starts, which is a metre off the centreline: right of it, the
+    // plan comes back towards the disc; left of it, away.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let clearance = |offset0: f64| {
+        let mut inputs = beside_the_ego(Some(offset0), true);
+        for (t, row) in inputs.actor_centres.iter_mut().enumerate() {
+            row[0] = [1.0 + 6.0 * (t + 1) as f64 * dt, offset0 + 2.8];
+        }
+        least_clearance(&HOLD, &inputs)
+    };
+    assert!(clearance(-1.0) < 0.0);
+    assert!(clearance(1.0) > 0.0);
+}
+
+#[test]
+fn turning_through_a_junction_the_ego_yields_to_what_comes_up_beside_it() {
+    let turn = Some((-10.0, 1000.0));
+    let mut inputs = beside_the_ego(None, true);
+    inputs.turning_m = turn;
+    assert!(least_clearance(&HOLD, &inputs) < 0.0);
+    // Not turning: still the follower's gap.
+    inputs.turning_m = None;
+    assert!(least_clearance(&HOLD, &inputs) > 0.0);
+    // Nor one following right behind: it follows the ego through the turn.
+    let mut inputs = Scenario {
+        actors: vec![(-4.0, 0.0, 0.6)],
+        ..Scenario::default()
+    }
+    .inputs(&config());
+    inputs.actor_role = vec![ActorRole::Follower];
+    inputs.turning_m = turn;
+    assert!(least_clearance(&HOLD, &inputs) > 0.0);
+}
+
+#[test]
+fn a_follower_counts_once_it_is_clear_ahead() {
+    // Level with the rig and 4 m/s faster than the plan, 1.8 m to the
+    // left: by the horizon's end it is well ahead.
+    let config = config();
+    let mut inputs = beside_the_ego(None, true);
+    let dt = config.horizon.step_s;
+    for (t, row) in inputs.actor_centres.iter_mut().enumerate() {
+        row[0][0] = 1.0 + 10.0 * (t + 1) as f64 * dt;
+    }
+    let free = least_clearance(&HOLD, &inputs);
+    assert!(free > 0.0 && free < config.limits.saturation_m - 1.0);
 }

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::passing::Passing;
 use crate::signalling::Signalling;
+use crate::turning::Turning;
 use crate::Error;
 
 /// The planning grid.
@@ -197,7 +198,7 @@ pub struct Limits {
     pub progress_fraction: f64,
     /// Where the runtime sets the ego a velocity limit, `makes_progress` asks
     /// instead for this fraction of what holding that speed covers, reached
-    /// at `pace_accel_mps2`.
+    /// at `pace_accel_mps2` (or straight away from above it).
     #[serde(with = "crate::jsonf::num")]
     pub pace_fraction: f64,
     /// The acceleration that pace is reached at: inside `max_accel_mps2`, so
@@ -337,6 +338,13 @@ impl Limits {
     /// Distance from the rig origin, at the rear axle, to the front bumper.
     pub fn ego_front_m(&self) -> f64 {
         self.ego_rear_axle_to_centre_m + self.ego_length_m / 2.0
+    }
+
+    /// How far ahead of the rig origin a disc's near edge must be for no
+    /// ego disc (`StlDriverConfig::ego_footprint`'s `offsets` and `radius`)
+    /// to reach it within the collision margin.
+    pub fn clear_ahead_m(&self, offsets: &[f64], radius: f64) -> f64 {
+        offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.collision_margin_m
     }
 
     /// Distance from the rig origin back to the rear bumper.
@@ -586,6 +594,8 @@ pub struct StlDriverConfig {
     pub signalling: Signalling,
     /// When and how a stopped vehicle is passed (`passing`).
     pub passing: Passing,
+    /// How slowly a turn through a junction is taken (`turning`).
+    pub turning: Turning,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -605,6 +615,7 @@ impl Default for StlDriverConfig {
             optimizer: OptimizerConfig::default(),
             signalling: Signalling::default(),
             passing: Passing::default(),
+            turning: Turning::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -673,26 +684,52 @@ impl StlDriverConfig {
     }
 
     /// Distance `makes_progress` asks for under a velocity limit the runtime
-    /// set: `pace_fraction` of speeding up (or down) to the target at
-    /// `pace_accel_mps2` and holding it to the horizon's end.
+    /// set: `pace_fraction` of speeding up to the target at `pace_accel_mps2`
+    /// and holding it to the horizon's end. Above the target, of holding the
+    /// target: no more than `speed_limit` allows, which a slow-down from the
+    /// current speed would not be.
     pub fn paced_progress_target_m(&self, target_speed_mps: f64, current_speed_mps: f64) -> f64 {
         let l = &self.limits;
-        let v0 = current_speed_mps.max(0.0);
         let target = target_speed_mps.max(0.0);
+        let v0 = current_speed_mps.max(0.0).min(target);
         let duration = self.horizon.duration_s();
-        let ramp_s = duration.min((target - v0).abs() / l.pace_accel_mps2);
-        let sign = if target >= v0 { 1.0 } else { -1.0 };
-        let ramp_m = v0 * ramp_s + 0.5 * sign * l.pace_accel_mps2 * ramp_s.powi(2);
-        let end_speed = v0 + sign * l.pace_accel_mps2 * ramp_s;
+        let ramp_s = duration.min((target - v0) / l.pace_accel_mps2);
+        let ramp_m = v0 * ramp_s + 0.5 * l.pace_accel_mps2 * ramp_s.powi(2);
+        let end_speed = v0 + l.pace_accel_mps2 * ramp_s;
         l.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
     }
 
     /// Distance `makes_progress` asks the plan to cover: scaled by the speed
     /// we start from as well as the one we aim for, since a target from rest
-    /// is otherwise unreachable.
+    /// is otherwise unreachable. Above the target, the start counts as the
+    /// target: no more than `speed_limit` allows.
     pub fn progress_target_m(&self, target_speed_mps: f64, current_speed_mps: f64) -> f64 {
-        let average = 0.5 * (current_speed_mps.max(0.0) + target_speed_mps.max(0.0));
+        let target = target_speed_mps.max(0.0);
+        let average = 0.5 * (current_speed_mps.max(0.0).min(target) + target);
         self.limits.progress_fraction * average * self.horizon.duration_s()
+    }
+
+    /// Distance `makes_progress` asks for where speed zones lie ahead: no
+    /// more than `unzoned_m`, nor than a plan speeding up at
+    /// `pace_accel_mps2` from `current_speed_mps` and never over
+    /// `limit_at(distance ahead)` covers over the horizon, less
+    /// `progress_margin_m` (what `makes_progress` rewards past what it asks
+    /// for), so the plan is not drawn up against a zone.
+    pub fn zoned_progress_target_m(
+        &self,
+        unzoned_m: f64,
+        current_speed_mps: f64,
+        limit_at: impl Fn(f64) -> f64,
+    ) -> f64 {
+        let l = &self.limits;
+        let step = self.horizon.step_s;
+        let mut covered = 0.0;
+        let mut speed = current_speed_mps.max(0.0);
+        for _ in 0..self.horizon.n_steps {
+            speed = (speed + l.pace_accel_mps2 * step).min(limit_at(covered).max(0.0));
+            covered += speed * step;
+        }
+        unzoned_m.min((covered - l.progress_margin_m).max(0.0))
     }
 
     /// Every `__post_init__` check of `config.py`, `signalling.py` and
@@ -705,13 +742,14 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 5] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 6] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
             ("optimizer", self.optimizer.validate()),
             ("signalling", self.signalling.validate()),
             ("passing", self.passing.validate()),
+            ("turning", self.turning.validate()),
         ]
     }
 
@@ -969,14 +1007,14 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 }
 
 /// The settings that take `None` as well as a number.
-const OPTIONAL: [&str; 1] = [".optimizer.time_budget_s"];
+const OPTIONAL: [&str; 2] = [".optimizer.time_budget_s", ".turning.speed_mps"];
 
 fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> {
     if current.is_object() {
         return replaced(current, value, place);
     }
-    // The one field that may hold `None` is `optimizer.time_budget_s`, a
-    // float or `None`: typed by that, not by what it holds now.
+    // The fields that may hold `None` (`OPTIONAL`) are a float or `None`:
+    // typed by that, not by what they hold now.
     if value.is_null() && (current.is_null() || OPTIONAL.iter().any(|o| place.ends_with(o))) {
         return Ok(Value::Null);
     }
@@ -1049,6 +1087,34 @@ mod tests {
     }
 
     #[test]
+    fn the_paced_progress_target_never_asks_for_more_than_the_target_allows() {
+        let config = StlDriverConfig::default();
+        let (fraction, duration) = (config.limits.pace_fraction, config.horizon.duration_s());
+        // Above the target: the target's own distance, not a slow-down's,
+        // which lies over the limit.
+        for (target, speed) in [(0.0, 12.0), (2.0, 6.6), (5.0, 10.0), (5.0, 5.0)] {
+            let demanded = config.paced_progress_target_m(target, speed);
+            assert!((demanded - fraction * target * duration).abs() < 1e-12);
+        }
+        // Below it, a pull-away at the pace.
+        let from_rest = config.paced_progress_target_m(19.44, 0.0);
+        let pull_away = 0.5 * config.limits.pace_accel_mps2 * duration * duration;
+        assert!((from_rest - fraction * pull_away).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_progress_target_never_asks_for_more_than_the_target_allows() {
+        let config = StlDriverConfig::default();
+        let scale = config.limits.progress_fraction * config.horizon.duration_s();
+        for (target, speed) in [(0.0, 12.0), (5.0, 12.0), (5.0, 5.0)] {
+            let demanded = config.progress_target_m(target, speed);
+            assert!((demanded - scale * target).abs() < 1e-12);
+        }
+        // Below it, the average of the two speeds.
+        assert!((config.progress_target_m(8.0, 2.0) - scale * 5.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn a_partial_mapping_changes_only_what_it_names() {
         let config = config_from_value(
             &json!({"cruise_speed_mps": 11, "limits": {"max_accel_mps2": 1.0},
@@ -1116,6 +1182,23 @@ mod tests {
         assert!(
             error.contains("config.optimizer.time_budget_s must be a number"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn the_turn_speed_cap_is_off_unless_set() {
+        assert_eq!(StlDriverConfig::default().turning.speed_mps, None);
+        let config = config_from_value(&json!({"turning": {"speed_mps": 2.5}}), None).unwrap();
+        assert_eq!(config.turning.speed_mps, Some(2.5));
+        let again =
+            config_from_value(&json!({"turning": {"speed_mps": null}}), Some(&config)).unwrap();
+        assert_eq!(again.turning.speed_mps, None);
+        let error = config_from_value(&json!({"turning": {"speed_mps": -1.0}}), None)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "config.turning.speed_mps must be positive or None, got -1.0"
         );
     }
 

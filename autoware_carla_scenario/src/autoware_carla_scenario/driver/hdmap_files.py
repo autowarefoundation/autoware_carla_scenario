@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
+
+from ..utils.cache_dir import user_cache_dir
 
 __all__ = [
     "IR_FILE",
@@ -20,6 +23,7 @@ __all__ = [
     "READ_TRACE_FILE",
     "SOURCE_FILE",
     "converted_by_another_roadgen",
+    "default_map_dir",
     "map_id_for",
 ]
 
@@ -48,6 +52,21 @@ MAP_FORMATS: Dict[str, str] = {
     # reading T4Scenes (``driver.t4_scene``); never converted by roadgen.
     "t4": "t4_map.pb",
 }
+
+
+def default_map_dir() -> Path:
+    """Where the map sets go when ``driver.map_dir`` is unset:
+    ``$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps``, or under
+    ``~/.cache`` without an absolute one (:func:`.user_cache_dir`).
+
+    Per user and kept between runs, so a map is converted once and every later
+    run reuses its set (:func:`.export_map`).
+
+    Raises:
+        RuntimeError: With no home directory and no absolute
+            ``XDG_CACHE_HOME`` (``Path.home()``'s error).
+    """
+    return user_cache_dir() / "autoware_carla_scenario" / "driver_maps"
 
 
 def map_id_for(

@@ -22,8 +22,10 @@ then the entity is not initialized, so the runner holds the scenario clock.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import logging
 import math
+import sys
 import uuid
 from pathlib import Path
 from typing import (
@@ -100,6 +102,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+#: Whether :meth:`CarlaDriverEntity._no_roadgen_for_the_default_map` has said,
+#: in this process, that the default map is skipped.
+_WARNED_NO_ROADGEN = False
 
 #: The lane width a lateral shift moves by where the map gives none, m.
 _LANE_WIDTH_M: float = 3.5
@@ -827,11 +833,60 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _write_map(self) -> str:
         """Write the world's map for the policy (``map_dir``); its id, or ``""``.
 
+        Unset, ``map_dir`` is the user cache's
+        (:attr:`~.DriverClientConfig.map_directory`); ``false`` writes none.
         With T4Scenes, the run's Lanelet2 map they reference goes into the set
         too, as its ``t4`` format.
+
+        Unset, on a platform roadgen is not a dependency on (Pyodide, the
+        editor's preview), it writes none either, saying so once per process.
+
+        Raises:
+            RuntimeError: The map could not be written to the default
+                directory: the error, naming ``driver.map_dir=false`` to run
+                without a map. One named by ``driver.map_dir`` raises as it is.
         """
-        if self._config.map_dir is None or self._map is None:
+        directory = self._config.map_directory
+        if directory is None or self._map is None:
             return ""
+        if self._config.map_dir is not None:
+            return self._export_map(directory)
+        if self._no_roadgen_for_the_default_map():
+            return ""
+        try:
+            return self._export_map(directory)
+        except Exception as exc:
+            raise RuntimeError(
+                f"could not write the map {self._map.name} for the driver policy "
+                f"to {directory}, driver.map_dir's default: {exc}. Set "
+                "driver.map_dir to another directory, or driver.map_dir=false "
+                "to run without a map (the policy then gets no traffic lights)"
+            ) from exc
+
+    def _no_roadgen_for_the_default_map(self) -> bool:
+        """Whether the default map is skipped: roadgen, which converts it, is
+        not installed, and nothing asks for a map (no ``lanelet2_path``, no
+        ``t4_scene``), as on Pyodide, where it is no dependency (#3621)."""
+        config = self._config
+        if config.lanelet2_path is not None or config.t4_scene:
+            return False
+        if importlib.util.find_spec("roadgen") is not None:
+            return False
+        global _WARNED_NO_ROADGEN
+        if not _WARNED_NO_ROADGEN:
+            _WARNED_NO_ROADGEN = True
+            # Expected where roadgen has no build; a broken install elsewhere.
+            log = logger.info if sys.platform == "emscripten" else logger.warning
+            log(
+                "roadgen is not installed, so the driver policy gets no map and "
+                "no traffic lights (driver.map_dir is unset); install roadgen, "
+                "or set driver.map_dir=false to say so"
+            )
+        return True
+
+    def _export_map(self, map_dir: str) -> str:
+        """Write the map set under *map_dir*; its id (:meth:`_write_map`)."""
+        assert self._map is not None
         from ..driver.hdmap_export import MAP_FORMATS, export_map  # noqa: PLC0415
 
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
@@ -840,18 +895,16 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             plain = export_map(
                 str(self._map.to_opendrive()),
                 str(self._map.name),
-                self._config.map_dir,
+                map_dir,
                 ("lanelet2",),
                 lanelet2_path=self._config.lanelet2_path,
             )
-            self._t4.use_map(
-                Path(self._config.map_dir) / plain / MAP_FORMATS["lanelet2"]
-            )
+            self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
         resource = None if self._t4 is None else self._t4.map_resource
         return export_map(
             str(self._map.to_opendrive()),
             str(self._map.name),
-            self._config.map_dir,
+            map_dir,
             self._config.map_formats,
             lanelet2_path=self._config.lanelet2_path,
             t4_map=(
