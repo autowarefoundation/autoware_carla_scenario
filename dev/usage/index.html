@@ -7552,7 +7552,10 @@ the package's own tests before it builds the wheelhouse
 (<a href="../scenario_editor/">Exporting</a>); <code>--no-verify</code> and <code>--no-tests</code> skip those
 checks, <code>--dev-mode</code> allows a local-path dependency on the framework (not
 portable; the manifest says so), <code>--force</code> replaces what an earlier export
-left at the output, and <code>-v</code> prints the tools' log. It needs <code>uv</code> and the
+left at the output, and <code>-v</code> prints the tools' log. A symlink at the package,
+the wheelhouse or the archive, dangling or not, counts as taken: without
+<code>--force</code> the export refuses it before locking anything, and with it the link
+itself is replaced, never what it points at. It needs <code>uv</code> and the
 network, as locking does.</p>
 <p><code>schema</code> writes <code>web_editor/app/src/generated/editor_schema.json</code> in this
 repository: the document's JSON Schema, every registered action, condition,
@@ -7763,7 +7766,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 11:54:44 UTC"><span class="timeago" datetime="2026-12-18T11:54:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 11:54:44 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 13:02:00 UTC"><span class="timeago" datetime="2026-12-18T13:02:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 13:02:00 UTC">2026-12-18</span>
   </span>
 
     
