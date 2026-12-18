@@ -64,7 +64,7 @@ fn speed_limit_reports_the_tightest_headroom() {
 
 #[test]
 fn speed_limit_is_violated_by_exceeding_the_tolerance() {
-    let s = signal_from_columns(&[("speed_headroom", spike(4.0, -2.0, 16))]);
+    let s = signal_from_columns(&[("speed_headroom", spike(4.0, -2.0, 6))]);
     approx(
         robustness("speed_limit", &s),
         -2.0 + config().limits.speed_tolerance_mps,
@@ -73,18 +73,13 @@ fn speed_limit_is_violated_by_exceeding_the_tolerance() {
 }
 
 #[test]
-fn speed_limit_is_judged_from_a_second_in() {
-    // Before the plan's first acceleration knot its speed is mostly the
-    // vehicle's own, which no plan can change.
-    let first = config().horizon.index_at(1.0);
-    let early = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, first - 1))]);
+fn speed_limit_is_judged_from_the_first_row() {
+    // What the plan inherits is taken out of `speed_headroom` itself
+    // (`rollout::slowest_speeds`), so every row counts: a limit that ends
+    // within the first second does not free the plan to speed up early.
+    let early = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, 0))]);
     approx(
         robustness("speed_limit", &early),
-        4.0 + config().limits.speed_tolerance_mps,
-    );
-    let judged = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, first))]);
-    approx(
-        robustness("speed_limit", &judged),
         -6.0 + config().limits.speed_tolerance_mps,
     );
 }

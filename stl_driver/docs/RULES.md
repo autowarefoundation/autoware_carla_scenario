@@ -94,20 +94,21 @@ A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
 zero, saturated above -- without summoning the emergency plan.  Only
 `speed_limit` has it: all it ever asks for is less speed.  That is not free
 of safety trades -- braking can shrink the clearance to an actor behind or
-crossing -- but the trade is small and bounded: the rule's robustness is a
-minimum taken from a second in, so only about the first second of braking
-changes it, however deep the violation.
+crossing -- but the trade is small and bounded: the rule measures a speed
+against no less than what the hardest braking reaches by then, so its
+violation is at most how much less the plan brakes than that, however deep
+the vehicle is over the limit.
 
 ## Legality
 
 ### `speed_limit` — soft (unbounded penalty), weight 2, margin 1.0
 ```
-□[1.0s, 4.0s] (speed_headroom > -0.5)
+□ (speed_headroom > -0.5)
 ```
 Never exceed the *target speed* by more than 0.5 m/s.  `speed_headroom` is
-`target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive),
-and the target is not the posted limit but the lower of the cruise speed and
-the posted limit: `min(cruise, posted)`, where the posted limit comes from
+`target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive;
+the target no lower than the slowest plan's speed, below), and the target is
+not the posted limit but the lower of the cruise speed and the posted limit: `min(cruise, posted)`, where the posted limit comes from
 CARLA when available and falls back to 13.9 m/s (50 km/h) when it does not
 (`STLDriverConfig.target_speed_mps`).  Despite its name the rule caps the
 speed at the target, so a speed more than 0.5 m/s above the cruise speed is
@@ -118,16 +119,21 @@ scenario's `set_speed` on it), the target is that limit, in place of both the
 cruise speed and the posted one -- the run chose the speed, and on a test track
 what is "posted" is the simulator's default.
 
-The rule is judged from a second in, for the reason `lane_keeping` is judged
-from half a second in: the plan's acceleration ramps from the measured one to
-its first knot, a second in, so until then its speed is mostly the speed the
-vehicle has now.  Its violation is scored without limit (`unbounded_penalty`).
-Both matter when the target drops below the current speed -- a lower posted
-limit, a lower velocity limit, a stop request (`velocity_limit_mps = 0`).
-Judged from t = 0, the worst row was the first one whatever the plan did, so
-braking scored no better than holding the speed; and saturated, the rule's
-pull died a couple of m/s over the target while `makes_progress` still paid
-for distance.  The vehicle sped up instead of slowing down (#3625).
+The limit a row is judged against is never lower than the speed of the
+slowest plan the model can make there (`rollout::slowest_speeds`: every
+acceleration knot braking as hard as the jerk limit and the envelope allow,
+from the measured acceleration).  At or under the limit that changes nothing,
+and every row counts, the first ones too.  Over a limit that just dropped
+below the current speed -- a lower posted limit, a lower velocity limit, a stop
+request (`velocity_limit_mps = 0`) -- the speed the plan inherits is not a
+violation; braking less than it could is.  Its violation is scored without
+limit (`unbounded_penalty`).  Both matter there.  Judged against the limit
+itself, the worst row was the first one whatever the plan did, so braking
+scored no better than holding the speed; and saturated, the rule's pull died a
+couple of m/s over the target while `makes_progress` still paid for distance.
+The vehicle sped up instead of slowing down (#3625).  The rule is not simply
+judged from a second in instead: the plan's first second would then go
+unjudged, and a speed zone ending within it would let the plan speed up early.
 
 **Speed zones; turning at a junction.** A speed zone lowers the target over
 a stretch of the route, row by row where the plan reaches it: to the zone's

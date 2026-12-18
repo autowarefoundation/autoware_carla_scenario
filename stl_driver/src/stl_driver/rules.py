@@ -141,17 +141,15 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
-            # Judged from a second in, for the reason `lane_keeping` is judged
-            # from half a second in. The plan's acceleration ramps from the
-            # measured one to its first knot, a second in, so until then its
-            # speed is mostly the speed the vehicle has now. Over a limit that
-            # just dropped, the worst row of an `Always` from t = 0 was the
-            # first one whatever the plan did: braking scored no better than
-            # holding the speed, and the search held it.
-            Always(
-                headroom > -limits.speed_tolerance_mps,
-                interval=[horizon.index_at(1.0), last],
-            ),
+            # Every row is judged, against a limit no lower than the speed of
+            # the slowest plan the model can make there (the rollout's
+            # `speed_headroom`, `rollout::slowest_speeds`): the speed the plan
+            # inherits -- over a limit that just dropped below it -- is not a
+            # violation; braking less than it could is. Judged from t = 0
+            # against the limit itself, the worst row was the first one
+            # whatever the plan did, so braking scored no better than holding
+            # the speed, and the search held it.
+            Always(headroom > -limits.speed_tolerance_mps),
             weight=2.0,
             margin=1.0,
             # Soft -- being over the limit is no emergency -- but a violation
@@ -161,9 +159,10 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # `makes_progress` still paid for distance, and the vehicle sped
             # up. All the rule ever asks for is less speed. Braking can still
             # trade against safety -- less clearance to an actor behind or
-            # crossing -- but only at a small, bounded rate: the robustness is
-            # a minimum from a second in, so only about the first second of
-            # braking changes it, however deep the violation.
+            # crossing -- but only at a small, bounded rate: measured against
+            # the slowest plan's speed, the violation is at most how much less
+            # the plan brakes than the hardest braking, however deep the
+            # vehicle is over the limit.
             unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than

@@ -11,7 +11,7 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::optimizer::accel_params;
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    knot_step_limit, plan_xy, rollout, Params, RolloutInputs, N_PARAMS,
+    knot_step_limit, plan_xy, rollout, slowest_speeds, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -529,6 +529,8 @@ fn saturation_is_near_transparent_at_the_scales_the_rules_use() {
 #[test]
 fn speed_headroom_tracks_the_posted_limit() {
     let scale = config().limits.speed_headroom_scale_mps;
+    // The last row: any plan can be under the limit by then.
+    let last = config().horizon.n_steps - 1;
     let headroom = |speed: f64, limit: f64| {
         run(
             &HOLD,
@@ -537,13 +539,70 @@ fn speed_headroom_tracks_the_posted_limit() {
                 ..Scenario::at(speed)
             },
         )
-        .get(0, col::SPEED_HEADROOM)
+        .get(last, col::SPEED_HEADROOM)
     };
     assert!((headroom(11.5, 10.0) + 1.5).abs() <= 0.05);
     assert!((headroom(9.8, 10.0) - 0.2).abs() <= 0.05);
     assert!(headroom(4.0, 10.0) <= scale + 1e-6);
     assert!((headroom(4.0, 10.0) - scale).abs() <= 0.02);
     assert!(headroom(9.0, 10.0) < headroom(8.0, 10.0));
+}
+
+/// Over a limit that just dropped below the speed, a row is judged against
+/// the slowest plan's speed there where that is above the limit: the speed
+/// the plan inherits is not a violation, braking less than it could is. Once
+/// the slowest plan is under the limit, the limit itself.
+#[test]
+fn speed_headroom_does_not_blame_the_speed_inherited() {
+    let cfg = config();
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.0),
+        ..Scenario::at(12.0)
+    };
+    let inputs = scenario.inputs(&cfg);
+    let slowest = slowest_speeds(&inputs, &cfg);
+    let brake = run(&[-1e3, -1e3, -1e3, -1e3, 0.0, 0.0], &scenario);
+    let hold = run(&HOLD, &scenario);
+    for t in 0..cfg.horizon.n_steps {
+        let reachable = slowest[t].max(2.0);
+        // The hardest braking is the slowest plan: never over what it reaches.
+        assert!(brake.get(t, col::SPEED_HEADROOM) >= -1e-9, "row {t}");
+        assert!(
+            (hold.get(t, col::SPEED_HEADROOM) - (reachable - hold.get(t, col::SPEED))).abs()
+                <= 1e-9,
+            "row {t}"
+        );
+    }
+    assert!(slowest[0] > 11.0, "the first row's speed is inherited");
+    assert!(
+        slowest[cfg.horizon.n_steps - 1] < 2.0,
+        "the limit is in reach"
+    );
+    assert!(hold.get(0, col::SPEED_HEADROOM) > -0.1);
+    assert!(hold.get(cfg.horizon.n_steps - 1, col::SPEED_HEADROOM) < -9.0);
+}
+
+/// At or under the limit, every row is judged against it, the first ones
+/// too: speeding up in the first second is a violation as much as later.
+#[test]
+fn speed_headroom_judges_every_row_from_under_the_limit() {
+    let cfg = config();
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.5),
+        ..Scenario::at(2.4)
+    };
+    let inputs = scenario.inputs(&cfg);
+    let slowest = slowest_speeds(&inputs, &cfg);
+    assert!(slowest.iter().all(|v| *v <= 2.4 + 1e-9));
+    let speed_up = run(&[3.0, 3.0, 0.0, 0.0, 0.0, 0.0], &scenario);
+    let over: Vec<usize> = (0..cfg.horizon.n_steps)
+        .filter(|t| speed_up.get(*t, col::SPEED) > 2.5)
+        .collect();
+    assert!(over.first().is_some_and(|t| *t < cfg.horizon.index_at(1.0)));
+    for t in over {
+        let expected = 2.5 - speed_up.get(t, col::SPEED);
+        assert!((speed_up.get(t, col::SPEED_HEADROOM) - expected).abs() <= 1e-9);
+    }
 }
 
 // -- differentiability ------------------------------------------------------------

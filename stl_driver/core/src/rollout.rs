@@ -380,6 +380,17 @@ pub fn plan_xy(
     (positions, headings)
 }
 
+/// The speed at each row of the slowest plan the model can make: every
+/// acceleration knot braking as hard as the jerk limit and the envelope let
+/// it, from the measured acceleration. No plan is slower at any row, so it is
+/// how far under its present speed the vehicle can be by then.
+pub fn slowest_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    // `tanh` of this is -1 exactly: each knot steps down by the whole limit.
+    let mut params = [0.0; N_PARAMS];
+    params[..N_KNOTS - 1].fill(-1e3);
+    kinematics(&params, inputs, config).speed
+}
+
 /// Turn plan parameters into the `[T, D]` signal the rules read (`rollout`).
 pub fn rollout<R: Real>(
     params: &[R; N_PARAMS],
@@ -390,6 +401,7 @@ pub fn rollout<R: Real>(
     let cap = limits.saturation_m;
     let state = kinematics(params, inputs, config);
     let n = state.station.len();
+    let slowest = slowest_speeds(inputs, config);
 
     let stopping = limits.stopping_distance(inputs.speed0_mps);
     let gap = limits.liveness_stop_gap_m;
@@ -436,8 +448,18 @@ pub fn rollout<R: Real>(
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
         let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
         // Capped above only: further under the limit than the tolerance is
-        // not more legal; below zero it reads its true magnitude.
-        let raw_headroom = -speed + inputs.limit_at(station, limits.speed_tolerance_mps);
+        // not more legal; below zero it reads its true magnitude. A limit
+        // lower than the slowest plan's speed at the row is out of reach, and
+        // read as that speed: the plan is not blamed for the speed it
+        // inherits (a limit that just dropped below it), only for braking
+        // less than it could.
+        let limit = inputs.limit_at(station, limits.speed_tolerance_mps);
+        let reachable = if slowest[t] > limit.v() {
+            R::cst(slowest[t])
+        } else {
+            limit
+        };
+        let raw_headroom = -speed + reachable;
         let speed_headroom = if raw_headroom.v() > 0.0 {
             (raw_headroom / scale).tanh() * scale
         } else {
