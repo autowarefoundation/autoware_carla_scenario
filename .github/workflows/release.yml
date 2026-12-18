@@ -321,6 +321,9 @@ jobs:
         uses: ./.github/actions/build-preview-bundle
         with:
           output: ${{ runner.temp }}/preview-bundle
+          # PyPI's and Pyodide's wheels by URL: each version of the site
+          # holds only the framework's and stl_driver's (#3675).
+          remote: "true"
 
       - name: Build carla-scenario documentation with PDF
         if: steps.version.outputs.release == 'true'
