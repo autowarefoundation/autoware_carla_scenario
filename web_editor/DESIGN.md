@@ -32,14 +32,21 @@ STL driver's rules). The preview runs the framework itself:
   `rerun.enabled=true` does natively, with the same converter, and the
   editor shows it in Rerun's web viewer (`@rerun-io/web-viewer`, the same
   minor version as the recording, which an `.rrd` requires).
-- **The wheels ship with the site.** The docs build puts every wheel the
-  worker installs under `<site>/editor/wheels/` with a lock of their
-  versions, and the worker installs only from there: no request leaves the
-  site at run time, and a published editor keeps working whatever PyPI
-  serves later. The same Pyodide wheels are also published to PyPI with
-  each package's release. Pyodide's own core and packages are bundled too
-  (decided: self-contained), from the same release the wheels are built
-  for, so the site depends on no CDN either.
+- **The site holds a lock, and only the wheels nobody else serves.** The
+  docs build puts the bundle's lock under `<site>/editor/wheels/`, with the
+  wheels only it has: the framework's and `stl_driver`'s. Every other wheel
+  is named by the URL it is published at -- PyPI's for the wheels
+  `pins.json` pins (our own Pyodide wheels among them, published to PyPI
+  with each package's release), Pyodide's CDN for Pyodide's core and
+  packages -- and installed from there, checked against the lock's SHA-256.
+  Both serve immutable files, so a published editor keeps installing the
+  same wheels. Rerun's viewer loads its wasm from the CDN that publishes its
+  npm package, in the version the app is built with. This was
+  self-contained at first; with every version of the docs holding a copy
+  (137 MiB a version), the site grew past what GitHub Pages serves (#3675).
+  The price: the preview needs `files.pythonhosted.org` and
+  `cdn.jsdelivr.net` to be reachable. `bundle.py` without `--remote` still
+  writes a self-contained bundle (the `preview` job runs one under Node).
 - **The same, not bit for bit.** Emscripten's libm rounds differently from
   glibc's, so a run in the browser and a native run agree to a tolerance,
   not to the bit. CI runs a set of scenarios both ways (Pyodide and native
@@ -48,10 +55,11 @@ STL driver's rules). The preview runs the framework itself:
 ### How a run goes
 
 1. `app/src/preview/worker.ts` (a module Web Worker) fetches
-   `<base>/wheels/bundle.json`, imports `<base>/wheels/pyodide.mjs` and
-   starts Pyodide with `indexURL` there: Pyodide reads the bundle's
-   `pyodide-lock.json`, and `loadPackage(bundle.json's roots)` installs the
-   closure from the same directory (no micropip). It writes
+   `<base>/wheels/bundle.json`, imports `pyodide.mjs` from its `index_url`
+   (Pyodide's CDN; the bundle itself when it names none) and starts Pyodide
+   with `indexURL` there and `lockFileURL` the bundle's `pyodide-lock.json`:
+   `loadPackage(bundle.json's roots)` installs the closure from the URLs the
+   lock names, a relative one from the bundle (no micropip). It writes
    `app/src/preview/python/boot.py` into the in-memory file system and
    calls its `setup()`; this is done once per tab.
 2. Each run writes the document (YAML) and the map loaded in the editor
@@ -93,7 +101,7 @@ What Pyodide changes, and how the framework copes:
 ### The bundle (`pyodide/bundle.py`)
 
 `uv run web_editor/pyodide/bundle.py --wheels DIR ... -o OUT` writes one
-directory, served as `<site>/editor/wheels/`:
+directory, served as `<site>/editor/wheels/`. Self-contained, it holds:
 
 ```
 OUT/
@@ -115,7 +123,17 @@ pure-Python project published only as an sdist is built with `uv build`.
 it does not override a pin, so a pinned version it rules out stops the run
 until `--update` pins the version it allows.
 The starter's closure is about 53 packages, 63 MiB; the Rerun web viewer
-adds about 51 MB of wasm (16 MB gzipped) to the app.
+adds about 51 MB of wasm (16 MB gzipped).
+
+With `--remote` (what the docs and release workflows build) the directory
+holds only `pyodide-lock.json`, `bundle.json` and the wheels nothing else
+serves (the local ones, and a wheel built from an sdist), about 3.5 MiB: the
+lock names Pyodide's packages by their URL on Pyodide's CDN
+(`PYODIDE_CDN`, the same release) and the pinned PyPI wheels by their URL on
+PyPI, and `bundle.json`'s `index_url` names the CDN for Pyodide's core. The
+bundle still downloads every file and checks its SHA-256; Pyodide checks it
+again as it installs it. `npm run build:site` leaves out the viewer's wasm,
+which a built site loads from the CDN (`app/src/preview/rerunViewer.ts`).
 
 ### Checked against a native run
 

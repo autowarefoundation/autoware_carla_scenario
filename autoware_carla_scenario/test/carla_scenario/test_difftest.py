@@ -298,6 +298,17 @@ def test_cases_with_one_key_are_numbered(tmp_path: Path) -> None:
     assert [c.key for c in load_runs(batch)] == ["demo/one#1", "demo/one#2"]
 
 
+def test_a_single_run_is_the_newest_run_of_its_directory(tmp_path: Path) -> None:
+    """#3671: a run of a class sorting first, after another class's run in
+    the same directory, is the run read."""
+    for stem, passed, at in (("Zeta", False, 100.0), ("Alpha", True, 200.0)):
+        for name in (f"{stem}_result.json", f"{stem}.trajectory.jsonl"):
+            (tmp_path / name).write_text(json.dumps({"passed": passed}))
+            os.utime(tmp_path / name, (at, at))
+    [case] = load_runs(tmp_path)
+    assert case.label == "Alpha" and case.outcome == "pass"
+
+
 def test_a_directory_without_runs_is_refused(tmp_path: Path) -> None:
     with pytest.raises(RunsError, match="holds no runs"):
         load_runs(tmp_path)
