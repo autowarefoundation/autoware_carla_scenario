@@ -7,6 +7,7 @@ export interface TimedViewer {
   get_current_time(recording_id: string, timeline: string): number;
   set_current_time(recording_id: string, timeline: string, time: number): void;
   set_playing(recording_id: string, value: boolean): void;
+  get_playing(recording_id: string): boolean;
   get_time_range(recording_id: string, timeline: string): { min: number; max: number } | null;
 }
 
@@ -72,4 +73,25 @@ export function playFromStart(viewer: TimedViewer, patienceMs = 10000): void {
     if (Date.now() < until) setTimeout(attempt, 100);
   };
   attempt();
+}
+
+/** Play the recording in a loop: when the playback reaches the end of the
+ *  timeline (the viewer then sits there, still playing), start it again from
+ *  the beginning. A paused viewer, at the end or not, is left alone.
+ *  Returns the function that stops looping. */
+export function loopPlayback(viewer: TimedViewer, everyMs = 200): () => void {
+  const timer = setInterval(() => {
+    try {
+      const id = viewer.get_active_recording_id();
+      const range = id ? viewer.get_time_range(id, TIMELINE) : null;
+      if (!id || !range || range.max <= range.min || !viewer.get_playing(id)) return;
+      if (viewer.get_current_time(id, TIMELINE) >= range.max) {
+        viewer.set_current_time(id, TIMELINE, range.min);
+        viewer.set_playing(id, true);
+      }
+    } catch {
+      /* the viewer is starting or gone */
+    }
+  }, everyMs);
+  return () => clearInterval(timer);
 }

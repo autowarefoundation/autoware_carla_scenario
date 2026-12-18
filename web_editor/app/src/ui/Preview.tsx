@@ -7,7 +7,7 @@ import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
 import { type ConditionStatus, conditionId, type PreviewOutcome } from "../preview/types";
-import { playFromStart, seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
+import { loopPlayback, playFromStart, seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
 import { app, previewStore, select } from "../state/app";
 import { useSelector } from "../state/createStore";
 
@@ -26,7 +26,9 @@ function RerunView(props: { recording: Uint8Array; viewTime?: number | null }) {
         const { WebViewer } = await import("@rerun-io/web-viewer");
         if (cancelled) return;
         const viewer = new WebViewer();
+        let unloop = () => {};
         stop = () => {
+          unloop();
           setShownViewer(null);
           viewer.stop();
         };
@@ -43,6 +45,7 @@ function RerunView(props: { recording: Uint8Array; viewTime?: number | null }) {
         // from its start.
         if (typeof props.viewTime === "number") seekWhenLoaded(viewer, props.viewTime);
         else playFromStart(viewer);
+        unloop = loopPlayback(viewer);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }

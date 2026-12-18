@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { wheelsUrl } from "../src/preview/client";
 import { conditionId, outcomeOf, type PreviewResult } from "../src/preview/types";
 import {
+  loopPlayback,
   playFromStart,
   seekWhenLoaded,
   setShownViewer,
@@ -93,6 +94,7 @@ describe("a recording converted again", () => {
         calls.push(`time ${timeline} ${t}`),
       set_playing: (_r: string, v: boolean) => calls.push(`playing ${v}`),
       get_time_range: () => ({ min: 0, max: 9 }),
+      get_playing: () => false,
     };
     seekWhenLoaded(viewer, 7.5, 2000);
     expect(calls).toEqual([]); // no recording yet
@@ -111,12 +113,46 @@ describe("a recording converted again", () => {
         calls.push(`time ${timeline} ${t}`),
       set_playing: (_r: string, v: boolean) => calls.push(`playing ${v}`),
       get_time_range: () => range,
+      get_playing: () => false,
     };
     playFromStart(viewer, 2000);
     expect(calls).toEqual([]); // the timeline has not arrived yet
     range = { min: 0, max: 5.65 };
     await new Promise((r) => setTimeout(r, 250));
     expect(calls).toEqual(["time sim_time 0", "playing true"]);
+  });
+
+  it("plays again from the start when the playback reaches the end, not when paused", async () => {
+    const calls: string[] = [];
+    let playing = false;
+    let time = 3;
+    const viewer = {
+      get_active_recording_id: () => "rec",
+      get_current_time: () => time,
+      set_current_time: (_r: string, _t: string, t: number) => {
+        time = t;
+        calls.push(`time ${t}`);
+      },
+      set_playing: (_r: string, v: boolean) => {
+        playing = v;
+        calls.push(`playing ${v}`);
+      },
+      get_playing: () => playing,
+      get_time_range: () => ({ min: 0, max: 5.65 }),
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 40));
+    const stop = loopPlayback(viewer, 10);
+    time = 5.65; // scrubbed to the end, paused
+    await tick();
+    expect(calls).toEqual([]);
+    time = 2;
+    playing = true; // playing mid-way
+    await tick();
+    expect(calls).toEqual([]);
+    time = 5.65; // the playback reached the end: the viewer sits there, playing
+    await tick();
+    expect(calls.slice(0, 2)).toEqual(["time 0", "playing true"]);
+    stop();
   });
 
   it("is at no time without a viewer", () => {
