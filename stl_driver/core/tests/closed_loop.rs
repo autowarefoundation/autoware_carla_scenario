@@ -103,61 +103,87 @@ fn turn_route(s: f64, turn: bool) -> ([f64; 2], f64) {
     }
 }
 
+/// A junction `entry_x` m ahead and 20 m long, the cap at 2.5 m/s, the ego
+/// starting at `v0`: the peak speed while its front is in the junction and
+/// its rear axle not yet out, the peak once 30 m past it, and how often it
+/// needed the emergency plan. The route turns through the junction when
+/// `turn`, and goes straight through it otherwise.
+fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
+    let mut config = StlDriverConfig::default();
+    config.turning.speed_mps = Some(2.5);
+    let front = config.limits.ego_front_m();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = v0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    let exit_x = entry_x + 20.0;
+    // `turn_route` turns at 60 m.
+    let shift = 60.0 - entry_x;
+    let mut inside_peak: f64 = 0.0;
+    let mut after_peak: f64 = 0.0;
+    let mut fallbacks = 0;
+    for _ in 0..300 {
+        // `world.x` is how far along the route the ego is.
+        let mut input = world.input();
+        let (here, heading) = turn_route(world.x + shift, turn);
+        let (sin, cos) = heading.sin_cos();
+        input.route = (0..80)
+            .map(|i| {
+                let (p, _) = turn_route(world.x + shift + i as f64 * 2.0, turn);
+                let (dx, dy) = (p[0] - here[0], p[1] - here[1]);
+                [cos * dx + sin * dy, -sin * dx + cos * dy, 0.0]
+            })
+            .collect();
+        if world.x < exit_x {
+            input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
+            input.junction_exit_m = Some(exit_x - world.x);
+        }
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        world.advance(&output);
+        if world.x + front >= entry_x && world.x <= exit_x {
+            inside_peak = inside_peak.max(world.speed);
+        }
+        if world.x > exit_x + 30.0 {
+            after_peak = after_peak.max(world.speed);
+        }
+    }
+    assert!(world.x > exit_x + 30.0, "stuck at {}", world.x);
+    (inside_peak, after_peak, fallbacks)
+}
+
 /// A junction from 60 m to 80 m ahead, the cap at 2.5 m/s: turning through
 /// it, the ego slows down before it, is at the cap by the time its front
 /// enters, holds it inside, and speeds up again once out. The same junction
 /// gone straight through is not slowed for.
 #[test]
 fn slows_down_for_a_turn_through_a_junction() {
-    let run = |turn: bool| {
-        let mut config = StlDriverConfig::default();
-        config.turning.speed_mps = Some(2.5);
-        let front = config.limits.ego_front_m();
-        let mut driver = StlDriver::new(config).unwrap();
-        let mut world = World::new();
-        world.speed = 7.0;
-        world.lead_x = None;
-        world.green_at_s = 0.0;
-        world.stop_line_x = 1e6;
-        let (entry_x, exit_x) = (60.0, 80.0);
-        let mut inside_peak: f64 = 0.0;
-        let mut after_peak: f64 = 0.0;
-        let mut fallbacks = 0;
-        for _ in 0..300 {
-            // `world.x` is how far along the route the ego is.
-            let mut input = world.input();
-            let (here, heading) = turn_route(world.x, turn);
-            let (sin, cos) = heading.sin_cos();
-            input.route = (0..80)
-                .map(|i| {
-                    let (p, _) = turn_route(world.x + i as f64 * 2.0, turn);
-                    let (dx, dy) = (p[0] - here[0], p[1] - here[1]);
-                    [cos * dx + sin * dy, -sin * dx + cos * dy, 0.0]
-                })
-                .collect();
-            if world.x < exit_x {
-                input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
-                input.junction_exit_m = Some(exit_x - world.x);
-            }
-            let output = driver.step(&input);
-            if output.scalar("stl_fallback") == Some(1.0) {
-                fallbacks += 1;
-            }
-            world.advance(&output);
-            if world.x + front >= entry_x && world.x <= exit_x {
-                inside_peak = inside_peak.max(world.speed);
-            }
-            if world.x > exit_x + 30.0 {
-                after_peak = after_peak.max(world.speed);
-            }
-        }
-        assert_eq!(fallbacks, 0, "needed the emergency plan");
-        assert!(world.x > exit_x + 30.0, "stuck at {}", world.x);
-        (inside_peak, after_peak)
-    };
-    let (inside, after) = run(true);
-    assert!(inside <= 2.5 + 0.1, "turned at {inside} m/s");
+    let (inside, after, fallbacks) = through_a_junction(true, 7.0, 60.0);
+    assert_eq!(fallbacks, 0, "needed the emergency plan");
+    assert!(inside <= 2.5, "turned at {inside} m/s");
     assert!(after > 5.0, "did not speed up again: {after} m/s");
-    let (straight, _) = run(false);
+    let (straight, _, _) = through_a_junction(false, 7.0, 60.0);
     assert!(straight > 5.0, "slowed for going straight: {straight} m/s");
+}
+
+/// A turn seen late -- faster and closer than a comfortable slow-down to the
+/// cap allows -- is still braked for, harder, to the cap: the hard zone is
+/// not given up on because its approach curve is out of comfortable reach.
+/// From 12 m/s 30 m out (26 m to the front's entry), even the envelope's
+/// braking, built up at the jerk limit, only just reaches the zone's 2 m/s
+/// at the entry; the bound there is a little looser.
+#[test]
+fn slows_down_for_a_turn_seen_late() {
+    for (v0, entry_x, bound) in [(13.9, 45.0, 2.5), (12.0, 30.0, 3.0)] {
+        let (inside, _, fallbacks) = through_a_junction(true, v0, entry_x);
+        assert_eq!(fallbacks, 0, "needed the emergency plan");
+        assert!(
+            inside <= bound,
+            "from {v0} m/s, {entry_x} m out: turned at {inside} m/s"
+        );
+    }
 }

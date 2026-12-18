@@ -94,11 +94,13 @@ A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
 zero, saturated above -- without summoning the emergency plan.  Only
 `speed_limit` has it: all it ever asks for is less speed.  That is not free
 of safety trades -- braking can shrink the clearance to an actor behind or
-crossing -- but the rule never asks for more braking than a comfortable
-slow-down: `limits.pace_accel_mps2` (1.5 m/s^2 by default), eased in and out
-at the plan's jerk limit (the speed reference, below).  A plan that slows
-down at least that fast meets it, and braking harder earns it nothing, so the
-rule never pays for braking beyond that rate at the cost of a safety rule.
+crossing -- but to a lower target it never asks for more braking than a
+comfortable slow-down: `limits.pace_accel_mps2` (1.5 m/s^2 by default), eased
+in and out at the plan's jerk limit (the speed reference, below).  A plan
+that slows down at least that fast meets it, and braking harder earns it
+nothing, so the rule never pays for braking beyond that rate at the cost of a
+safety rule.  Two cases ask for more: a stop request, and a speed zone ahead
+that the comfortable rate no longer reaches in time (below).
 
 ## Legality
 
@@ -123,10 +125,10 @@ what is "posted" is the simulator's default.
 
 The limit a row is judged against is never lower than the *speed
 reference* there (`rollout::speed_reference`, computed once a step): a
-comfortable slow-down from the measured speed and acceleration, braking at
-no more than `limits.pace_accel_mps2`, its acceleration changing no faster
-than the plan's jerk limit, and easing off to arrive at the limit (posted,
-or a zone's where the reference is) rather than at full braking.  From under
+comfortable slow-down from the measured speed and acceleration to the
+target, braking at no more than `limits.pace_accel_mps2`, its acceleration
+changing no faster than the plan's jerk limit, and easing off to arrive at
+the target rather than at full braking.  From under
 the limit with no positive measured acceleration the reference is never
 above the speed now, so it changes nothing and every row counts, the first
 ones too.  A positive measured acceleration has to ramp off first, and the
@@ -148,6 +150,14 @@ speed up early.  Nor is the reference the hardest braking the plan could
 make: asked to brake that hard right down to the limit, the vehicle stopped
 abruptly.
 
+A stop request is held to more.  The reference brakes at three fifths of the
+plan's envelope (about 2.4 m/s^2; stopped from 12 m/s within five seconds)
+and eases off at half the jerk limit, so it comes to rest gently.  The
+tolerance shrinks with the reference, to nothing at rest, and
+`makes_progress` asks for the distance the reference covers and pays for
+nothing beyond it.  A stopped vehicle is held stopped: with the full
+tolerance, and distance on offer, the plan crept on at about 0.3 m/s.
+
 **Speed zones; turning at a junction.** A speed zone lowers the target over
 a stretch of the route, row by row where the plan reaches it: to the zone's
 speed from its start to its end, and before its start to the speed from
@@ -158,6 +168,15 @@ overshoot this rule allows still keeps to it. `makes_progress` then asks for
 no more than the zones leave (`progress_margin_m` less than speeding up at
 `limits.pace_accel_mps2` and never over them covers), so the plan is not
 drawn up against one.
+
+A zone, a hard one especially, may need more braking than the comfortable
+reference.  The reference does not slow down to a zone comfortably; the
+zone's braking curve is the target.  Where the vehicle is above the curve
+already -- a zone seen late, or a vehicle that lagged -- the reference is
+held to braking as hard as meeting the zone's speed at its start needs,
+`(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking (as hard
+as the envelope allows once inside the zone).  Slowing down at the
+comfortable rate there, the plan reached a turn's 2.5 m/s cap at over 5 m/s.
 
 Traffic law in several countries has a vehicle turn at an intersection slowly
 enough to stop at once (often read as about 10 km/h). With

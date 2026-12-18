@@ -160,9 +160,11 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # `makes_progress` still paid for distance, and the vehicle sped
             # up. All the rule ever asks for is less speed. Braking can still
             # trade against safety -- less clearance to an actor behind or
-            # crossing -- but it never asks for more braking than the
-            # reference's `pace_accel_mps2`, and braking harder earns it
-            # nothing.
+            # crossing -- but to a lower target it never asks for more
+            # braking than the reference's `pace_accel_mps2`, and braking
+            # harder earns it nothing; a stop request, and a speed zone the
+            # comfortable rate no longer reaches in time, ask for more
+            # (`rollout::speed_reference`, docs/RULES.md).
             unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than

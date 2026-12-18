@@ -141,10 +141,10 @@ def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
     at_drop = speeds[100]
     assert at_drop > 11.0
     assert speeds[100:].max() < at_drop + 0.1
-    tolerance = STLDriverConfig().limits.speed_tolerance_mps
     if limit == 0.0:
-        # Stopped, to the rule's tolerance, within five seconds.
-        assert speeds[150:].max() < tolerance
+        # Stopped within five seconds, and held there: a stop request
+        # tolerates no speed, and pays for no distance.
+        assert speeds[150:].max() <= 0.05
     else:
         # Loose on purpose: above a low limit the ego settles about 1 m/s over
         # the tolerance, the balance with `makes_progress` tracked in #3631.
@@ -173,7 +173,7 @@ def test_a_stop_request_brakes_without_an_abrupt_stop():
     speeds = np.asarray(world.run(shared_policy(), 200).speeds)
     accel = np.diff(speeds) / 0.1
     jerk = np.diff(accel) / 0.1
-    assert speeds[150:].max() < STLDriverConfig().limits.speed_tolerance_mps
+    assert speeds[150:].max() <= 0.05
     assert np.abs(jerk[95:]).max() < 10.5
 
 
