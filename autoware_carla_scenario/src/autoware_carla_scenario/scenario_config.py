@@ -616,7 +616,7 @@ class DriverControlSpec:
     ego_nearest_yaw_threshold: float = 1.046
     accel_lowpass_gain: float = 0.9
     enable_slope_compensation: bool = True
-    lpf_pitch_gain: float = 0.95
+    lpf_pitch_gain: float = 0.8
     max_pitch_deg: Optional[float] = None
     max_pitch_rad: Optional[float] = None
     min_pitch_deg: Optional[float] = None

@@ -150,7 +150,7 @@ ros2:
     # clamped to [min_pitch, max_pitch] (degrees or radians, one of the two;
     # null is -0.1 and 0.1 rad, Autoware's).
     enable_slope_compensation: true
-    lpf_pitch_gain: 0.95
+    lpf_pitch_gain: 0.8
     max_pitch_deg: null
     max_pitch_rad: null
     min_pitch_deg: null

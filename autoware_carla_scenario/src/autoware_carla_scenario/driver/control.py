@@ -422,8 +422,11 @@ class ControlConfig:
     Without it a grade is felt in full whenever the plan is anchored on the measured
     speed: the plan follows the vehicle, so no tracking error builds up to undo it."""
 
-    lpf_pitch_gain: float = 0.95
-    """Low-pass gain on the measured pitch, per control step."""
+    lpf_pitch_gain: float = 0.8
+    """Low-pass gain on the measured pitch, per control step.  Autoware's 0.95 is for
+    a localization's noisy pitch at 33 Hz; CARLA's is exact, and at 20 Hz 0.95 would
+    lag about 1 s: a kerb climbed at a junction's exit would still be compensated
+    for on the downhill past it.  0.8 settles in about 0.2 s."""
 
     max_pitch_rad: float = 0.1
     """rad: the most uphill pitch compensated (the vehicle's nose up)."""

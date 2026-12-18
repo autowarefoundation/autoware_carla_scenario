@@ -389,6 +389,9 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   knows a flat road only. A policy that plans from the ego's measured speed wipes
   the tracking error a grade makes at every new plan, so without it the grade is
   felt in full -- 0.29 m/s² more than the plan down a 1.7 degree slope.
+  `lpf_pitch_gain` is 0.8 rather than Autoware's 0.95: CARLA's pitch is exact, and
+  at 20 Hz 0.95 lags about 1 s, long enough to carry a kerb's climb onto the
+  downhill past it.
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.

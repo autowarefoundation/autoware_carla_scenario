@@ -1470,9 +1470,9 @@ def test_the_compensated_pitch_is_low_passed_and_clamped() -> None:
     first = follower.step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.0)
     assert first.acceleration_mps2 == pytest.approx(flat)
     spike = follower.step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.4)
-    # 0.95 of 0 and 0.05 of 0.4.
+    gain = ControlConfig().lpf_pitch_gain
     assert spike.acceleration_mps2 == pytest.approx(
-        flat + 9.80665 * math.sin(0.02), abs=0.02
+        flat + 9.80665 * math.sin((1.0 - gain) * 0.4), abs=0.02
     )
     steep = _timed().step(plan, Pose.identity(), 8.0, _DT_S, pitch_rad=0.4)
     assert steep.acceleration_mps2 == pytest.approx(
