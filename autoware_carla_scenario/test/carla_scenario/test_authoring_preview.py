@@ -106,7 +106,7 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     def fake_case(cfg: Any, marker_dir: Optional[Path]) -> None:
         hydra = HydraConfig.get()
         seen["run_dir"] = hydra.run.dir
-        seen["logging"] = (hydra.job_logging.root, hydra.hydra_logging.root)
+        seen["logging"] = (hydra.job_logging["root"], hydra.hydra_logging["root"])
         seen["xodr"] = cfg.map.xodr_path
         seen["osm"] = cfg.map.lanelet2_path
 
