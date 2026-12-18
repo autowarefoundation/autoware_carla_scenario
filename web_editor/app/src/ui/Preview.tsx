@@ -7,7 +7,7 @@ import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
 import { type ConditionStatus, conditionId, type PreviewOutcome } from "../preview/types";
-import { seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
+import { playFromStart, seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
 import { app, previewStore, select } from "../state/app";
 import { useSelector } from "../state/createStore";
 
@@ -39,7 +39,10 @@ function RerunView(props: { recording: Uint8Array; viewTime?: number | null }) {
         if (cancelled) return;
         viewer.open_channel("preview").send_rrd(props.recording);
         setShownViewer(viewer);
+        // The same run converted again opens where it was; a new run plays
+        // from its start.
         if (typeof props.viewTime === "number") seekWhenLoaded(viewer, props.viewTime);
+        else playFromStart(viewer);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }

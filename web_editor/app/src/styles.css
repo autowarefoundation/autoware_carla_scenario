@@ -257,8 +257,37 @@ code {
   flex: 1;
   overflow: auto;
 }
+/* With the preview open, the splitter shares the column between the
+   timeline and the preview (--timeline-share, set from src/state/layout.ts). */
+.previewing .left {
+  gap: 0;
+}
 .previewing .timeline-pane {
-  flex: 0 0 38%;
+  flex: 0 0 calc((100% - 10px) * var(--timeline-share, 0.55));
+}
+.splitter {
+  flex: 0 0 10px;
+  cursor: row-resize;
+  touch-action: none;
+  position: relative;
+}
+.splitter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 48px;
+  height: 4px;
+  margin-left: -24px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.splitter:hover::after,
+.splitter:focus-visible::after {
+  background: var(--accent);
+}
+.splitter:focus-visible {
+  outline: none;
 }
 .preview-pane {
   flex: 1;

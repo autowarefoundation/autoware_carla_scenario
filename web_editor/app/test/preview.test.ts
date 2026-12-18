@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { wheelsUrl } from "../src/preview/client";
 import { conditionId, outcomeOf, type PreviewResult } from "../src/preview/types";
-import { seekWhenLoaded, setShownViewer, shownTime } from "../src/preview/viewerTime";
+import {
+  playFromStart,
+  seekWhenLoaded,
+  setShownViewer,
+  shownTime,
+} from "../src/preview/viewerTime";
+import { clampShare, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, shareAt } from "../src/state/layout";
 
 // The shape of a run's PreviewResult (autoware_carla_scenario.authoring.preview),
 // trimmed from the starter scenario's run in Pyodide.
@@ -87,6 +93,7 @@ describe("a recording converted again", () => {
       set_current_time: (_r: string, timeline: string, t: number) =>
         calls.push(`time ${timeline} ${t}`),
       set_playing: (_r: string, v: boolean) => calls.push(`playing ${v}`),
+      get_time_range: () => ({ min: 0, max: 9 }),
     };
     seekWhenLoaded(viewer, 7.5, 2000);
     expect(calls).toEqual([]); // no recording yet
@@ -95,8 +102,45 @@ describe("a recording converted again", () => {
     expect(calls).toEqual(["time sim_time 7.5", "playing false"]);
   });
 
+  it("plays a new run from its start, once its time range is known", async () => {
+    const calls: string[] = [];
+    let range: { min: number; max: number } | null = null;
+    const viewer = {
+      get_active_recording_id: () => "rec",
+      get_current_time: () => 5.65,
+      set_current_time: (_r: string, timeline: string, t: number) =>
+        calls.push(`time ${timeline} ${t}`),
+      set_playing: (_r: string, v: boolean) => calls.push(`playing ${v}`),
+      get_time_range: () => range,
+    };
+    playFromStart(viewer, 2000);
+    expect(calls).toEqual([]); // the timeline has not arrived yet
+    range = { min: 0, max: 5.65 };
+    await new Promise((r) => setTimeout(r, 250));
+    expect(calls).toEqual(["time sim_time 0", "playing true"]);
+  });
+
   it("is at no time without a viewer", () => {
     setShownViewer(null);
     expect(shownTime()).toBeNull();
+  });
+});
+
+describe("the splitter between the timeline and the preview", () => {
+  it("keeps either pane from vanishing", () => {
+    expect(clampShare(0)).toBe(MIN_SHARE);
+    expect(clampShare(1)).toBe(MAX_SHARE);
+    expect(clampShare(Number.NaN)).toBe(DEFAULT_SHARE);
+    expect(clampShare(0.7)).toBe(0.7);
+  });
+
+  it("gives the timeline the column down to the pointer", () => {
+    expect(shareAt(500, 100, 800)).toBe(0.5);
+    expect(shareAt(880, 100, 800)).toBe(MAX_SHARE);
+    expect(shareAt(10, 100, 0)).toBe(DEFAULT_SHARE);
+  });
+
+  it("starts with the timeline larger than before (38%)", () => {
+    expect(DEFAULT_SHARE).toBeGreaterThan(0.38);
   });
 });

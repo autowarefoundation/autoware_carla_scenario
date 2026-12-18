@@ -19,9 +19,11 @@ import {
   undo,
 } from "../state/app";
 import { useSelector } from "../state/createStore";
+import { loadShare, saveShare } from "../state/layout";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
+import { Splitter } from "./Splitter";
 import { Timeline } from "./Timeline";
 
 function download(name: string, text: string) {
@@ -395,6 +397,11 @@ export function App() {
   const mapDialogOpen = useSelector(app, (s) => s.mapDialogOpen);
   const theme = useSelector(app, (s) => s.theme);
   const [dragging, setDragging] = useState(false);
+  const [share, setShareState] = useState(loadShare);
+  const setShare = (next: number) => {
+    setShareState(next);
+    saveShare(next);
+  };
   const depth = useRef(0);
 
   useEffect(() => {
@@ -469,14 +476,17 @@ export function App() {
     >
       <Header />
       <main class="workspace">
-        <div class="left">
+        <div class="left" style={previewOpen ? { "--timeline-share": share } : undefined}>
           <div class="pane timeline-pane">
             <Timeline />
           </div>
           {previewOpen ? (
-            <div class="pane preview-pane">
-              <PreviewStage />
-            </div>
+            <>
+              <Splitter share={share} onChange={setShare} />
+              <div class="pane preview-pane">
+                <PreviewStage />
+              </div>
+            </>
           ) : null}
         </div>
         <div class="right">

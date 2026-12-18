@@ -157,8 +157,12 @@ Worker runs `autoware_carla_scenario` in [Pyodide](https://pyodide.org)
 (`autoware_carla_scenario.authoring.preview`). When it ends, the pane shows
 the verdict (PASS / FAIL and why), every condition's final status (each
 linked to its card), and the run's [Rerun](https://rerun.io) recording in
-Rerun's web viewer: scrub it, follow the actors, read the plans and
-signals. The traffic lights' labels (each light's id and state, and its stop
+Rerun's web viewer, playing from the run's start (the viewer itself would
+open a recording at its end): scrub it, follow the actors, read the plans
+and signals; its time bar's speed (`1.00x`) slows the playback down. The bar
+between the timeline and the preview resizes them (drag it, or focus it
+and use the arrow keys; a double click resets it), and the browser keeps
+the size. The traffic lights' labels (each light's id and state, and its stop
 lines' names) start hidden in the 3D view, where at a junction they cover
 the scene: **Light labels** shows them, or hides them again, keeping the
 viewer at its time (the run's log converted again,

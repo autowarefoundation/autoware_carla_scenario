@@ -7,6 +7,7 @@ export interface TimedViewer {
   get_current_time(recording_id: string, timeline: string): number;
   set_current_time(recording_id: string, timeline: string, time: number): void;
   set_playing(recording_id: string, value: boolean): void;
+  get_time_range(recording_id: string, timeline: string): { min: number; max: number } | null;
 }
 
 /** The timeline the recording opens on (the converter's time panel). */
@@ -41,6 +42,28 @@ export function seekWhenLoaded(viewer: TimedViewer, time: number, patienceMs = 5
       if (id) {
         viewer.set_current_time(id, TIMELINE, time);
         viewer.set_playing(id, false);
+        return;
+      }
+    } catch {
+      /* not ready yet */
+    }
+    if (Date.now() < until) setTimeout(attempt, 100);
+  };
+  attempt();
+}
+
+/** Play a new run's recording from its first moment, once it has arrived:
+ *  tries every 100 ms for *patienceMs*. The viewer opens a recording
+ *  following its end, so a run of a few seconds would show as finished. */
+export function playFromStart(viewer: TimedViewer, patienceMs = 10000): void {
+  const until = Date.now() + patienceMs;
+  const attempt = () => {
+    try {
+      const id = viewer.get_active_recording_id();
+      const range = id ? viewer.get_time_range(id, TIMELINE) : null;
+      if (id && range) {
+        viewer.set_current_time(id, TIMELINE, range.min);
+        viewer.set_playing(id, true);
         return;
       }
     } catch {
