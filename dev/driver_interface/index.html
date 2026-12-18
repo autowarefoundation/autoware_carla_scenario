@@ -3230,7 +3230,8 @@ What the controller divides by -- <code>wheelbase_m</code>,
 <code>min_lookahead_m</code>. So must <code>max_steer_rate</code> (a steering rate limit of 0 would
 not steer at all; a large one barely limits). The pedal values <code>stop_brake</code> and
 <code>throttle_deadband</code> (0: no floor) and the low-pass gains <code>lpf_vel_error_gain</code>,
-<code>lpf_acc_error_gain</code> and <code>accel_lowpass_gain</code> are in [0, 1], and
+<code>lpf_acc_error_gain</code>, <code>accel_lowpass_gain</code> and <code>lpf_pitch_gain</code> are in [0, 1],
+<code>min_pitch_deg</code> (or <code>_rad</code>) is at most <code>max_pitch_deg</code>, and
 <code>lookahead_gain_s</code> is not negative. A value out of these bounds is refused
 before the run starts, naming its key (<code>driver.control.steer_exponent must be positive, got
 0.0</code>), not once the ego first steers.</p>
@@ -3366,8 +3367,15 @@ behind an end-to-end planner:</p>
 </ul>
 <p>What differs from Autoware, because CARLA or the plan has no counterpart:</p>
 <ul>
-<li>The plan carries no pitch, so there is no slope compensation; CARLA's towns are
-  flat where the scenarios drive.</li>
+<li>Slope compensation (<code>enable_slope_compensation</code>, on) reads the vehicle's pitch
+  off CARLA every tick, for every vehicle the follower drives (Autoware's
+  <code>raw_pitch</code> source, low-passed by <code>lpf_pitch_gain</code> from the first one read,
+  clamped to <code>min_pitch_deg</code>..<code>max_pitch_deg</code>, Autoware's -0.1..0.1 rad), and adds
+  <code>g sin(pitch)</code> to the acceleration asked of the vehicle interface, with either
+  longitudinal controller: the powertrain model knows a flat road only. A policy
+  that plans from the ego's measured speed wipes the tracking error a grade makes
+  at every new plan, so without it the grade is felt in full. <code>lpf_pitch_gain</code> is
+  0.8 rather than Autoware's 0.95 (<code>ControlConfig.lpf_pitch_gain</code> says why).</li>
 <li>The follower has no steering angle feedback: the steering counts as converged, so
   <code>enable_keep_stopped_until_steer_convergence</code> holds only the first tick of a
   departure, as Autoware's first check does.</li>
@@ -4268,7 +4276,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 02:26:09 UTC"><span class="timeago" datetime="2026-12-18T02:26:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 02:26:09 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 09:01:24 UTC"><span class="timeago" datetime="2026-12-18T09:01:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 09:01:24 UTC">2026-12-18</span>
   </span>
 
     
