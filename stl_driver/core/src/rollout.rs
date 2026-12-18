@@ -251,6 +251,70 @@ pub fn knot_step_limit(limits: &Limits, horizon: &Horizon) -> f64 {
     limits.plan_jerk_limit() * spacing
 }
 
+/// Which accelerations a plan's parameters map to: the same parameters are
+/// a different plan in each, so a plan is its parameters *and* its envelope.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Envelope {
+    /// Within the comfort bounds (`Limits::plan_accel_envelope`), the
+    /// acceleration changing at no more than the plan's jerk limit, its knots
+    /// spread evenly over the horizon: every plan an ordinary step drives.
+    #[default]
+    Comfort,
+    /// Braking down to `Limits::emergency_decel_mps2`, reached within one
+    /// plan step as the emergency plan does ([`crate::fallback`]), and the
+    /// knots after it spread over the rest of the horizon at the plan's jerk
+    /// limit. What the optimizer searches when no comfortable plan keeps the
+    /// hard rules (`optimizer`): `comfort` is a soft rule, and breaking it is
+    /// the right price for keeping one that is hard.
+    Emergency,
+}
+
+/// An [`Envelope`] made concrete for a config: the accelerations a knot may
+/// take, the knots' times, and how far each interval may move the profile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvelopeBounds {
+    pub lowest: f64,
+    pub highest: f64,
+    pub times: [f64; N_KNOTS],
+    pub steps: [f64; N_KNOTS - 1],
+}
+
+impl Envelope {
+    pub fn bounds(self, limits: &Limits, horizon: &Horizon) -> EnvelopeBounds {
+        let (lowest, highest) = limits.plan_accel_envelope();
+        match self {
+            Envelope::Comfort => EnvelopeBounds {
+                lowest,
+                highest,
+                times: knot_times_s(horizon),
+                steps: [knot_step_limit(limits, horizon); N_KNOTS - 1],
+            },
+            Envelope::Emergency => {
+                let lowest = -limits.emergency_decel_mps2.max(-lowest);
+                let duration = horizon.duration_s();
+                // The first knot one plan step in (no later than the even
+                // spacing would put it), the rest evenly over what is left.
+                let first = horizon.step_s.min(duration / (N_KNOTS - 1) as f64);
+                let spacing = (duration - first) / (N_KNOTS - 2) as f64;
+                let mut times = [0.0; N_KNOTS];
+                for (i, t) in times.iter_mut().enumerate().skip(1) {
+                    *t = first + (i - 1) as f64 * spacing;
+                }
+                let mut steps = [limits.plan_jerk_limit() * spacing; N_KNOTS - 1];
+                // Anywhere in the envelope within the first step.
+                steps[0] = highest - lowest;
+                EnvelopeBounds {
+                    lowest,
+                    highest,
+                    times,
+                    steps,
+                }
+            }
+        }
+    }
+}
+
 /// `atanh`, kept off the asymptote where it is infinite.
 pub(crate) fn atanh_clamped(fraction: f64) -> f64 {
     fraction.clamp(-0.999, 0.999).atanh()
@@ -265,11 +329,19 @@ pub(crate) fn knot_params(
     accel0_mps2: f64,
     horizon: &Horizon,
 ) -> Params {
-    let step = knot_step_limit(limits, horizon);
-    let (lowest, highest) = limits.plan_accel_envelope();
+    knot_params_within(
+        knots,
+        &Envelope::Comfort.bounds(limits, horizon),
+        accel0_mps2,
+    )
+}
+
+/// [`knot_params`] in any envelope.
+pub fn knot_params_within(knots: [f64; 4], bounds: &EnvelopeBounds, accel0_mps2: f64) -> Params {
+    let (lowest, highest) = (bounds.lowest, bounds.highest);
     let mut current = accel0_mps2.clamp(lowest, highest);
     let mut logits = [0.0; N_PARAMS];
-    for (logit, knot) in logits.iter_mut().zip(knots) {
+    for ((logit, knot), step) in logits.iter_mut().zip(knots).zip(bounds.steps) {
         let delta = (knot.clamp(lowest, highest) - current).clamp(-step, step);
         current += delta;
         *logit = atanh_clamped(delta / step);
@@ -283,15 +355,14 @@ pub(crate) fn knot_params(
 fn map_params<R: Real>(
     params: &[R; N_PARAMS],
     accel0: f64,
-    config: &StlDriverConfig,
+    bounds: &EnvelopeBounds,
+    limits: &Limits,
 ) -> ([R; N_KNOTS], [R; 2]) {
-    let limits = &config.limits;
-    let step = knot_step_limit(limits, &config.horizon);
-    let (lowest, highest) = limits.plan_accel_envelope();
+    let (lowest, highest) = (bounds.lowest, bounds.highest);
     let mut knots = [R::cst(accel0); N_KNOTS];
     let mut sum = R::cst(accel0);
     for i in 0..4 {
-        sum += params[i].tanh() * step;
+        sum += params[i].tanh() * bounds.steps[i];
         knots[i + 1] = sum;
     }
     for k in knots.iter_mut() {
@@ -342,11 +413,22 @@ pub fn kinematics<R: Real>(
     inputs: &RolloutInputs,
     config: &StlDriverConfig,
 ) -> Kinematics<R> {
+    kinematics_within(params, inputs, config, Envelope::Comfort)
+}
+
+/// [`kinematics`] of a plan in `envelope`.
+pub fn kinematics_within<R: Real>(
+    params: &[R; N_PARAMS],
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    envelope: Envelope,
+) -> Kinematics<R> {
     let horizon = &config.horizon;
     let dt = horizon.step_s;
     let n = horizon.n_steps;
-    let (knots, offsets) = map_params(params, inputs.accel0_mps2, config);
-    let times = knot_times_s(horizon);
+    let bounds = envelope.bounds(&config.limits, horizon);
+    let (knots, offsets) = map_params(params, inputs.accel0_mps2, &bounds, &config.limits);
+    let times = bounds.times;
     let reference = 8.0f64.max(config.cruise_speed_mps * horizon.duration_s());
     let d0 = inputs.offset0_m;
     let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
@@ -439,7 +521,17 @@ pub fn plan_xy(
     inputs: &RolloutInputs,
     config: &StlDriverConfig,
 ) -> (Vec<P2>, Vec<f64>) {
-    let state = kinematics(params, inputs, config);
+    plan_xy_within(params, inputs, config, Envelope::Comfort)
+}
+
+/// [`plan_xy`] of a plan in `envelope`.
+pub fn plan_xy_within(
+    params: &Params,
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    envelope: Envelope,
+) -> (Vec<P2>, Vec<f64>) {
+    let state = kinematics_within(params, inputs, config, envelope);
     let mut positions = Vec::with_capacity(state.station.len());
     let mut tangents = Vec::with_capacity(state.station.len());
     for (s, d) in state.station.iter().zip(&state.offset) {
@@ -554,9 +646,21 @@ pub fn rollout<R: Real>(
     inputs: &RolloutInputs,
     config: &StlDriverConfig,
 ) -> Signal<R> {
+    rollout_within(params, inputs, config, Envelope::Comfort)
+}
+
+/// [`rollout`] of a plan in `envelope`: only what the parameters command
+/// differs -- every rule, `comfort` included, reads the signal as it would
+/// any other plan's.
+pub fn rollout_within<R: Real>(
+    params: &[R; N_PARAMS],
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    envelope: Envelope,
+) -> Signal<R> {
     let limits = &config.limits;
     let cap = limits.saturation_m;
-    let state = kinematics(params, inputs, config);
+    let state = kinematics_within(params, inputs, config, envelope);
     let n = state.station.len();
 
     let stopping = limits.stopping_distance(inputs.speed0_mps);

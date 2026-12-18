@@ -456,7 +456,11 @@ saturate as soon as the plan was inside the corridor.
 ```
 □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lateral_accel| < 2.5)
 ```
-All in SI units.  Only the emergency fallback exceeds these.
+All in SI units.  A plan keeps inside them unless no plan that does keeps
+the hard rules over the horizon: the search then tries plans braking down to
+`emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
+the hard rules for longer -- the rule is soft, so it is broken, and reported,
+rather than a hard one.  The emergency fallback exceeds them too.
 
 Lateral acceleration is the curvature the plan follows times the speed
 squared, read in the road's own frame rather than by differencing the planned

@@ -1168,9 +1168,12 @@ fn policy_steps_are_pythons() {
             let mut sorted = names.clone();
             sorted.sort();
             expected_names.sort();
-            // Which rule summoned the fallback is plan-dependent; the rest is not.
-            sorted.retain(|n| !n.starts_with("stl_fallback_rule_"));
-            expected_names.retain(|n| !n.starts_with("stl_fallback_rule_"));
+            // Which rule summoned the fallback, and whether the plan brakes
+            // beyond comfort instead, is plan-dependent; the rest is not.
+            let plan_dependent =
+                |n: &&str| n.starts_with("stl_fallback_rule_") || *n == "stl_beyond_comfort";
+            sorted.retain(|n| !plan_dependent(n));
+            expected_names.retain(|n| !plan_dependent(n));
             assert_eq!(sorted, expected_names, "{what}: scalar names");
             assert_eq!(
                 output.turn_indicator,

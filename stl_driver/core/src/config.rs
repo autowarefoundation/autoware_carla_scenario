@@ -177,7 +177,9 @@ pub struct Limits {
     pub max_jerk_mps3: f64,
     #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
-    /// Only the fallback plan may exceed `max_decel_mps2`.
+    /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
+    /// the search turns to when no comfortable one keeps the hard rules
+    /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
     #[serde(with = "crate::jsonf::num")]
     pub emergency_decel_mps2: f64,
     /// How far inside the comfort bounds a plan keeps itself.
@@ -481,7 +483,9 @@ pub struct OptimizerConfig {
     /// policy that re-randomised would make them irreproducible.
     pub seed: u64,
     /// How far into the horizon a hard-rule violation must fall to count as
-    /// imminent enough for the emergency plan.
+    /// imminent enough for the emergency plan, at the least: the window is
+    /// the longer of this and the time a comfortable stop from the current
+    /// speed takes ([`crate::optimizer::Optimizer::fallback_rows`]).
     #[serde(with = "crate::jsonf::num")]
     pub fallback_window_s: f64,
     /// How much better a different plan must be, in merit (the exact
@@ -540,8 +544,8 @@ impl OptimizerConfig {
             }
         }
         // Zero is a legitimate "off": no gradient movement, no emergency
-        // window beyond the rows the fallback always judges, no preference
-        // for the previous plan.
+        // window beyond the rows the fallback always judges and a
+        // comfortable stop's, no preference for the previous plan.
         for (name, value) in [
             ("learning_rate", self.learning_rate),
             ("fallback_window_s", self.fallback_window_s),

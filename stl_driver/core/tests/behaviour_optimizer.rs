@@ -11,7 +11,7 @@ use stl_driver_core::optimizer::{
     accel_params, Clock, Optimizer, PlanSolution, BRAKE_ROW, HOLD_ROW, WARM_START_ROW,
 };
 use stl_driver_core::perception::{read_traffic_light, LightObservation, LightState};
-use stl_driver_core::rollout::{rollout, RolloutInputs, N_PARAMS};
+use stl_driver_core::rollout::{rollout, Envelope, RolloutInputs, N_PARAMS};
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
 use stl_driver_core::signals::{col, signal_from_columns};
@@ -282,6 +282,95 @@ fn even_when_failing_it_prefers_slowing_down() {
     let (_, solution) = solve(&Scenario::at(11.0).obstacle(6.0));
     let speed = speeds(&solution);
     assert!(last(&speed) < speed[0]);
+}
+
+/// The comfort limit on braking of a bus: 2 m/s^2.
+fn gentle() -> StlDriverConfig {
+    let mut config = config();
+    config.limits.max_decel_mps2 = 2.0;
+    config
+}
+
+fn least(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn it_brakes_beyond_comfort_when_no_comfortable_plan_keeps_clear() {
+    // At 10 m/s a stop at 2 m/s^2 takes 25 m; the obstacle is 18 m ahead.
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let inputs = Scenario::at(10.0).obstacle(18.0).inputs(&config);
+    for params in optimizer.candidates(None, 0.0) {
+        let signal = rollout(&params, &inputs, &config);
+        assert!(optimizer.rules.hard_kept_rows(&signal).unwrap() < signal.rows());
+    }
+    let solution = optimizer.solve(&inputs, None, None);
+    assert_eq!(solution.envelope, Envelope::Emergency);
+    assert!(rule(&solution, "collision_free") >= 0.0);
+    assert!(rule(&solution, "comfort") < 0.0);
+    assert!(!solution.needs_fallback);
+    assert_eq!(solution.worst_rule.as_deref(), Some("comfort"));
+    assert!(least(&solution.signal.column(col::ACCEL)) < -config.limits.max_decel_mps2);
+}
+
+#[test]
+fn it_keeps_to_comfort_when_a_comfortable_plan_keeps_clear() {
+    let config = gentle();
+    for scenario in [Scenario::at(10.0).obstacle(45.0), Scenario::at(10.0)] {
+        let solution = optimizer_for(&config).solve(&scenario.inputs(&config), None, None);
+        assert_eq!(solution.envelope, Envelope::Comfort);
+        assert!(rule(&solution, "collision_free") >= 0.0);
+    }
+}
+
+#[test]
+fn a_plan_beyond_comfort_is_carried_on_in_its_own_envelope() {
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let inputs = Scenario::at(10.0).obstacle(18.0).inputs(&config);
+    let first = optimizer.solve(&inputs, None, None);
+    let again = optimizer.solve_from(&inputs, Some((&first.params, first.envelope)), None);
+    assert_eq!(again.envelope, Envelope::Emergency);
+    assert!(rule(&again, "collision_free") >= 0.0);
+}
+
+#[test]
+fn the_fallback_window_covers_a_comfortable_stop() {
+    let bus = optimizer_for(&gentle());
+    let window = |speed: f64| bus.fallback_rows(&Scenario::at(speed).inputs(&gentle()));
+    // `fallback_window_s` (1.2 s) at a crawl; the time a 2 m/s^2 stop takes
+    // above 2.4 m/s; never past the horizon.
+    assert_eq!(window(0.0), 12);
+    assert_eq!(window(5.0), 25);
+    assert_eq!(window(9.0), 40);
+    let at_four = optimizer();
+    assert_eq!(
+        at_four.fallback_rows(&Scenario::at(9.0).inputs(&config())),
+        22
+    );
+}
+
+#[test]
+fn an_unavoidable_violation_beyond_the_fixed_window_summons_the_emergency_stop() {
+    // A collision 1.2 s to 3 s out that no plan avoids at 2 m/s^2, nor at
+    // the emergency rate: a disc closing in at 6 m/s.
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let mut inputs = Scenario::at(10.0).obstacle(30.0).inputs(&config);
+    let dt = config.horizon.step_s;
+    for (i, row) in inputs.actor_centres.iter_mut().enumerate() {
+        row[0][0] = 30.0 - 6.0 * dt * (i + 1) as f64;
+    }
+    let solution = optimizer.solve(&inputs, None, None);
+    assert!(rule(&solution, "collision_free") < 0.0);
+    let kept = optimizer.rules.hard_kept_rows(&solution.signal).unwrap();
+    assert!(
+        kept >= config.horizon.rows_within(1.2),
+        "broken after {kept} rows"
+    );
+    assert!(solution.needs_fallback);
+    assert_eq!(solution.imminent_rule.as_deref(), Some("collision_free"));
 }
 
 #[test]

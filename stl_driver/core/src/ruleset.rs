@@ -321,6 +321,35 @@ impl RuleSet {
         worst.ok_or_else(|| Error::new("the specification has no hard rule"))
     }
 
+    /// How many opening rows of `signal` keep every hard rule: all of them
+    /// for a plan that keeps the hard rules throughout, fewer the sooner one
+    /// is broken, 0 when one is broken within the first two rows (the fewest
+    /// [`RuleSet::hard_window_robustness`] judges); `None` without a hard
+    /// rule. Hard rules are unbounded ([`validate_rules`]), so keeping them
+    /// over a prefix of the signal keeps them over every shorter one, and the
+    /// count is found by bisection.
+    pub fn hard_kept_rows(&self, signal: &Signal<f64>) -> Option<usize> {
+        let rows = signal.rows();
+        let keeps = |n: usize| self.hard_window_robustness(signal, n).map(|r| r >= 0.0);
+        if keeps(rows).ok()? {
+            return Some(rows);
+        }
+        if rows <= 2 || !keeps(2).ok()? {
+            return Some(0);
+        }
+        // Kept over `lo` rows, broken within `hi`.
+        let (mut lo, mut hi) = (2, rows);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if keeps(mid).ok()? {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(lo)
+    }
+
     /// The first hard rule violated within the opening `n_steps`, if any:
     /// what summons the emergency plan.
     pub fn imminent_hard_violation(&self, signal: &Signal<f64>, n_steps: usize) -> Option<String> {
