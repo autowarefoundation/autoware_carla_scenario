@@ -11,6 +11,9 @@ except where they differ by construction:
 - what names the machine or the moment: the environment record, file paths,
   the world's episode id, and the wall-clock timings (``inference_seconds``,
   ``stl_solve_seconds``);
+- what the policy reads off the driver's map, which Pyodide does not write
+  (no roadgen there, #3621): the junction ahead (``junction_ahead_m``,
+  ``junction_exit_m``);
 - actor ids and frame numbers: each server numbers its actors and frames
   from its own start (a launched mini-carla has loaded maps and ticked
   before the run).  Ids are renamed (an actor by its role, a traffic light
@@ -44,13 +47,16 @@ FLOAT_ABS_TOL = 1e-12
 RESULT_IGNORED = {"environment", "rerun_recording"}
 
 #: (record type, dotted path) of trajectory fields that name the machine or
-#: the moment.
+#: the moment, or that the policy reads off the driver's map, which a Pyodide
+#: run has none of (#3621).
 TRAJECTORY_IGNORED = {
     ("world", "episode"),
     ("map", "lanelet2.path"),
     ("map", "opendrive.path"),
     ("plan", "inference_seconds"),
     ("plan", "debug_scalars.stl_solve_seconds"),
+    ("plan", "debug_scalars.junction_ahead_m"),
+    ("plan", "debug_scalars.junction_exit_m"),
 }
 
 #: Fields holding a frame number.
