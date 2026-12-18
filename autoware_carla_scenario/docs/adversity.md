@@ -455,6 +455,17 @@ placed: a closure Autoware cannot see is one it drives into. At `end_time` the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.
 
+A kind of object whose prop the server does not have is skipped: a warning
+names the action and the blueprints missing, and the zone's other objects
+are placed. Only the blueprints of the kinds the layout places are looked
+for. A server with none of them, such as mini-carla, which has no
+`static.prop.*` blueprint ([mini-carla](mini_carla.md)), would leave the
+road empty, and the run would pass or fail on a scene without the zone it
+was written to test. Placing the zone raises a `ValueError` instead, naming
+the action and the blueprints, before any traffic is cleared or lane closed:
+the run errors and gets no verdict, as a run does whose route search matches
+nothing on the map. The scenario cannot be run on that server.
+
 `start_time` and `end_time` are scenario times, not times since the action's
 trigger. A zone whose `end_time` has passed when it would be placed -- its
 condition held only at or after `end_time` -- is never placed: no prop is

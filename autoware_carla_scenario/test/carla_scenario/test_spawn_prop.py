@@ -168,11 +168,25 @@ def test_what_cannot_be_added() -> None:
         SpawnAction(name="cone")
     with pytest.raises(ValueError):
         SpawnAction("npc1", name="cone", position=CarlaWorldPose(0.0, 0.0, 0.0))
-    assert not _add(
-        "x", CarlaWorldPose(0.0, 0.0, 0.0, 0.0), blueprint="static.prop.no_such"
-    ).apply(world)  # type: ignore[arg-type]
     # Relative to an entity that is not in the world: nowhere to stand.
     assert not _add("y", RelativeLanePose(ds=5.0, entity_ref="npc1")).apply(world)  # type: ignore[arg-type]
+    assert world.spawned == [] and prop_module.standing_props() == []
+
+
+def test_a_prop_the_server_does_not_have_cannot_be_run() -> None:
+    """Nothing would stand, and the run be judged on a scene without the
+    prop: it errors instead (mini-carla has no static.prop.*)."""
+    world = _World()
+    added = _add(
+        "x",
+        CarlaWorldPose(0.0, 0.0, 0.0, 0.0),
+        blueprint="static.prop.no_such",
+        label="the_cone",
+    )
+    with pytest.raises(ValueError, match="cannot be run on this server") as raised:
+        added.tick(world, 0.0)  # type: ignore[arg-type]
+    assert "the_cone" in str(raised.value)
+    assert "'static.prop.no_such'" in str(raised.value)
     assert world.spawned == [] and prop_module.standing_props() == []
 
 

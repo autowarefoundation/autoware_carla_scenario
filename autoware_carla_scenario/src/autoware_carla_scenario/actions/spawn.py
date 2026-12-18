@@ -105,6 +105,23 @@ def check_prop_blueprint(label: str, blueprint: object) -> None:
         )
 
 
+def _no_props_error(label: str, blueprints: Sequence[str]) -> ValueError:
+    """The error for an action that places props none of which the server
+    has: *blueprints*, the ones it asked for.
+
+    A run on a scene without them would be judged -- passed or failed -- on
+    a road without what it was written to test, so it errors instead, as a
+    run errors whose route search matches nothing on the map, or whose
+    vehicle has no blueprint on the server: it cannot be run here.
+    """
+    names = ", ".join(repr(name) for name in blueprints)
+    return ValueError(
+        f"{label}: this server has no prop {names}, so nothing it places "
+        "would stand; the scenario cannot be run on this server (mini-carla "
+        "has no static.prop.* blueprints)"
+    )
+
+
 #: Metres apart the places on along its lane a spawn whose place is taken
 #: tries.
 SHIFT_STEP_M: float = 2.0
@@ -307,7 +324,10 @@ class SpawnAction(BaseAction):
             non-finite or boolean *shift_max*, *speed*, *length* or *width*;
             a prop *blueprint* that is not one ``static.prop.*`` id (a glob,
             a vehicle, a walker); *lanes* that are not lanelet ids above 0
-            (a string, a boolean, a fraction) (#3298).
+            (a string, a boolean, a fraction) (#3298).  When it fires, for a
+            prop whose *blueprint* the server does not have: nothing would
+            stand, so the run errors rather than being judged on a scene
+            without it.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -524,6 +544,11 @@ class SpawnAction(BaseAction):
         point, read near a hint height
         (:func:`~..trajectory.resolve.road_height`), fetched once for them
         all.
+
+        Raises:
+            ValueError: A prop whose blueprint the server does not have: the
+                scenario cannot be run on it, and the run errors rather than
+                being judged on a scene without the prop.
         """
         if self._name:
             return self._add_prop(world, library, ground)
@@ -795,8 +820,7 @@ class SpawnAction(BaseAction):
         blueprints = world.get_blueprint_library() if library is None else library
         found = blueprints.filter(self._blueprint)
         if len(found) == 0:
-            logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
-            return False
+            raise _no_props_error(self.label, [self._blueprint])
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )

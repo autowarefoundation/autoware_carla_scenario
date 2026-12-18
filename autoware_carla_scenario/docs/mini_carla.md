@@ -148,7 +148,10 @@ for the details.
 - Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
   `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
   names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
-  `--legacy-blueprints`.
+  `--legacy-blueprints`. It has no props (`static.prop.*`): a scenario that
+  places one (a prop `SpawnAction`, or a construction zone none of whose
+  props are there) errors when it does, rather than being judged on an
+  empty road ([Construction zones](adversity.md#construction-zones)).
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
