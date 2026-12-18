@@ -96,7 +96,6 @@ def test_a_base_is_changed_rather_than_the_defaults():
         ({"horizon": {"n_steps": 0}}, r"config.horizon.n_steps must be positive"),
         ({"signalling": {"off_deg": 170.0}}, r"config.signalling: need 0 < off_deg"),
         ({"turning": {"speed_mps": 0.0}}, r"config.turning.speed_mps must be positive or None"),
-        ({"turning": {"min_angle_deg": 200.0}}, r"config.turning.min_angle_deg must be between"),
     ],
 )
 def test_a_mistake_is_refused_by_name(mapping, match):

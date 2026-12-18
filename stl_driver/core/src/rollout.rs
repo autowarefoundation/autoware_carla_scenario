@@ -18,7 +18,6 @@ use crate::frenet::P2;
 use crate::jsonf;
 use crate::real::Real;
 use crate::signals::{col, saturate, Signal};
-use crate::turning::TurnCap;
 
 /// Four longitudinal acceleration knots plus two lateral control offsets.
 /// Small on purpose: the optimizer explores this space by quasi-random
@@ -90,15 +89,73 @@ pub struct RolloutInputs {
     /// `None` reads as `+inf`.
     #[serde(default, with = "jsonf::opt")]
     pub route_end_station_m: Option<f64>,
-    /// A lower speed limit over a turn through a junction ahead
-    /// (`turning.speed_mps`); `None` for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_cap: Option<TurnCap>,
+    /// Stretches of the route with a lower limit than `speed_limit_mps`
+    /// (a turn through a junction, `turning.speed_mps`); usually none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_zones: Vec<SpeedZone>,
 }
 
 impl RolloutInputs {
     pub fn n_actor_discs(&self) -> usize {
         self.actor_radii.len()
+    }
+
+    /// The limit `speed_limit` holds the plan to at `station`: the lesser of
+    /// `speed_limit_mps` and every speed zone's there, a zone's as
+    /// [`SpeedZone::limit_m`] says with the rule's `tolerance_mps`. Generic so
+    /// the rollout keeps its gradient.
+    pub fn limit_at<R: Real>(&self, station: R, tolerance_mps: f64) -> R {
+        let mut limit = R::cst(self.speed_limit_mps);
+        for zone in &self.speed_zones {
+            // Checked in f64 first: the zone's curve is only built where it
+            // binds.
+            if zone.limit_m(station.v(), tolerance_mps) < limit.v() {
+                limit = zone.limit(station, tolerance_mps);
+            }
+        }
+        limit
+    }
+}
+
+/// A lower speed limit over a stretch of the route, in route-table stations:
+/// `speed_mps` from `from_m` to `to_m`, and before `from_m` the speed from
+/// which braking at `decel_mps2` reaches it at `from_m`, so a plan starts
+/// slowing early enough.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpeedZone {
+    pub from_m: f64,
+    pub to_m: f64,
+    pub speed_mps: f64,
+    pub decel_mps2: f64,
+    /// `speed_limit` lets a plan exceed a limit by its tolerance; a hard
+    /// zone is held that much under `speed_mps` (no lower than half of it),
+    /// so it is kept to.
+    pub hard: bool,
+}
+
+impl SpeedZone {
+    /// The zone's limit at `station`, with the rule's `tolerance_mps`;
+    /// meaningless past `to_m`, where [`SpeedZone::limit_m`] is `+inf`.
+    fn limit<R: Real>(&self, station: R, tolerance_mps: f64) -> R {
+        let speed = if self.hard {
+            (self.speed_mps - tolerance_mps).max(0.5 * self.speed_mps)
+        } else {
+            self.speed_mps
+        };
+        if station.v() >= self.from_m {
+            R::cst(speed)
+        } else {
+            ((-station + self.from_m) * (2.0 * self.decel_mps2) + speed * speed).sqrt()
+        }
+    }
+
+    /// [`SpeedZone::limit`] at `f64`, `+inf` past `to_m`.
+    pub fn limit_m(&self, station: f64, tolerance_mps: f64) -> f64 {
+        if station > self.to_m {
+            f64::INFINITY
+        } else {
+            self.limit(station, tolerance_mps)
+        }
     }
 }
 
@@ -380,12 +437,7 @@ pub fn rollout<R: Real>(
         let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
         // Capped above only: further under the limit than the tolerance is
         // not more legal; below zero it reads its true magnitude.
-        // A turn ahead lowers the limit where the plan reaches it.
-        let limit = match inputs.turn_cap.as_ref().and_then(|cap| cap.at(station)) {
-            Some(cap) if cap.v() < inputs.speed_limit_mps => cap,
-            _ => R::cst(inputs.speed_limit_mps),
-        };
-        let raw_headroom = -speed + limit;
+        let raw_headroom = -speed + inputs.limit_at(station, limits.speed_tolerance_mps);
         let speed_headroom = if raw_headroom.v() > 0.0 {
             (raw_headroom / scale).tanh() * scale
         } else {

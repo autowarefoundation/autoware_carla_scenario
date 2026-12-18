@@ -294,8 +294,9 @@ cd stl_driver && uv run stl-driver serve --port 50051
 
 Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the
 cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling`,
-`passing` and `turning` it nests. A settings file changes the fields it names and keeps the
-rest -- the comfort bounds of a vehicle with passengers standing, say:
+`passing` and `turning` it nests. A settings file changes the fields it names
+and keeps the rest -- the comfort bounds of a vehicle with passengers
+standing, say:
 
 ```json
 {"config": {"cruise_speed_mps": 11.1,
@@ -315,21 +316,9 @@ an integer), or one out of its range (an `n_samples` below 1, a negative
 `optimizer.torch_threads`, `compile_search` and `device` are still read, and
 checked, so that an old settings file loads, but nothing uses them.
 
-A turn through a junction is taken at whatever the cruise speed and the
-plan allow unless `turning.speed_mps` caps it -- a traffic-law "slowly
-enough to stop at once", 10 km/h here:
-
-```json
-{"config": {"turning": {"speed_mps": 2.78}}}
-```
-
-The ego then slows down before the junction, along a braking curve at
-`limits.pace_accel_mps2`, to be at or under the cap from where its front
-enters the junction until its rear axle leaves it, and speeds up again after.
-A junction it goes straight through is not slowed for (a turn swings the
-route by at least `turning.min_angle_deg`, 30 degrees). The junctions come
-from the map, so without one (`driver.map_dir=false`) there is no cap
-([docs/RULES.md](docs/RULES.md), `speed_limit`).
+`{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
+at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
+`speed_limit`).
 
 Without a simulator, against carla_driver_interface's fake straight road:
 

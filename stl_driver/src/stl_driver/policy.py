@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
+from carla_driver_interface import polyline
 from carla_driver_interface.driver import (
     BaseDriver,
     DriveContext,
@@ -152,8 +153,7 @@ class _Junctions:
 
     def span_ahead(self, route_local: np.ndarray) -> _JunctionSpan | None:
         """Where along ``route_local`` (``(N, 2)``, from the ego) the first
-        junction starts and ends, and how much the route swings through it;
-        ``None`` when it meets none."""
+        junction starts and ends; ``None`` when it meets none."""
         if len(route_local) < 2:
             return None
         inside = self.inside(route_local)
@@ -164,26 +164,18 @@ class _Junctions:
         outside = np.flatnonzero(~inside[first:])
         # The first point out again, or the route's last when it ends inside.
         last = first + int(outside[0]) if len(outside) else len(route_local) - 1
-        dx, dy = np.diff(route_local, axis=0).T
-        stations = np.concatenate([[0.0], np.cumsum(np.hypot(dx, dy))])
-        headings = np.arctan2(dy, dx)
-        # Heading of the route at the entry; inside, from the ego on.
-        start = headings[min(max(first - 1, 0), len(headings) - 1)]
-        end = headings[min(last, len(headings) - 1)]
-        turn = math.degrees(math.remainder(float(end - start), math.tau))
+        stations = polyline.arc_lengths(route_local)
         # The entry lies between the last point outside and the first inside:
         # the earlier one, as the indicator should be on by then.
-        return _JunctionSpan(float(stations[max(first - 1, 0)]), float(stations[last]), turn)
+        return _JunctionSpan(float(stations[max(first - 1, 0)]), float(stations[last]))
 
 
 class _JunctionSpan(NamedTuple):
     """A junction ahead along the route: where it starts and ends, m from
-    the ego (``entry_m`` 0 inside it), and how much the route swings from its
-    entry (the ego, inside) to its exit, degrees, positive left."""
+    the ego (``entry_m`` 0 inside it)."""
 
     entry_m: float
     exit_m: float
-    turn_deg: float
 
 
 def _osm_tags(element: ET.Element) -> dict[str, str]:
@@ -415,7 +407,6 @@ class EgoPolicy(BaseDriver):
         if junction is not None:
             step_input["junction_ahead_m"] = junction.entry_m
             step_input["junction_exit_m"] = junction.exit_m
-            step_input["junction_turn_deg"] = junction.turn_deg
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

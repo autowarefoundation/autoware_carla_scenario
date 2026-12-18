@@ -85,13 +85,31 @@ fn cruises_an_empty_road_on_torchs_points() {
     assert!(speeds.iter().all(|s| *s <= 8.0 + 1e-6), "over the limit");
 }
 
-/// A turn through a junction from 60 m to 80 m ahead, the cap at 2.5 m/s:
-/// the ego slows down before the junction, is at the cap by the time its
-/// front enters, holds it inside, and speeds up again once out. The same
-/// junction gone straight through is not slowed for.
+/// Where the route of [`slows_down_for_a_turn_through_a_junction`] is
+/// `s` m along, and its heading there: straight along x to 60 m, then, for a
+/// turn, a quarter circle left 20 m long and straight along y.
+fn turn_route(s: f64, turn: bool) -> ([f64; 2], f64) {
+    let radius = 20.0 / std::f64::consts::FRAC_PI_2;
+    if !turn || s <= 60.0 {
+        ([s, 0.0], 0.0)
+    } else if s <= 80.0 {
+        let a = (s - 60.0) / radius;
+        ([60.0 + radius * a.sin(), radius * (1.0 - a.cos())], a)
+    } else {
+        (
+            [60.0 + radius, radius + s - 80.0],
+            std::f64::consts::FRAC_PI_2,
+        )
+    }
+}
+
+/// A junction from 60 m to 80 m ahead, the cap at 2.5 m/s: turning through
+/// it, the ego slows down before it, is at the cap by the time its front
+/// enters, holds it inside, and speeds up again once out. The same junction
+/// gone straight through is not slowed for.
 #[test]
 fn slows_down_for_a_turn_through_a_junction() {
-    let run = |turn_deg: f64| {
+    let run = |turn: bool| {
         let mut config = StlDriverConfig::default();
         config.turning.speed_mps = Some(2.5);
         let front = config.limits.ego_front_m();
@@ -106,13 +124,20 @@ fn slows_down_for_a_turn_through_a_junction() {
         let mut after_peak: f64 = 0.0;
         let mut fallbacks = 0;
         for _ in 0..300 {
+            // `world.x` is how far along the route the ego is.
             let mut input = world.input();
+            let (here, heading) = turn_route(world.x, turn);
+            let (sin, cos) = heading.sin_cos();
+            input.route = (0..80)
+                .map(|i| {
+                    let (p, _) = turn_route(world.x + i as f64 * 2.0, turn);
+                    let (dx, dy) = (p[0] - here[0], p[1] - here[1]);
+                    [cos * dx + sin * dy, -sin * dx + cos * dy, 0.0]
+                })
+                .collect();
             if world.x < exit_x {
                 input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
                 input.junction_exit_m = Some(exit_x - world.x);
-                // What is left of the swing: all of it before the entry.
-                let left = ((exit_x - world.x) / (exit_x - entry_x)).min(1.0);
-                input.junction_turn_deg = Some(turn_deg * left);
             }
             let output = driver.step(&input);
             if output.scalar("stl_fallback") == Some(1.0) {
@@ -130,9 +155,9 @@ fn slows_down_for_a_turn_through_a_junction() {
         assert!(world.x > exit_x + 30.0, "stuck at {}", world.x);
         (inside_peak, after_peak)
     };
-    let (inside, after) = run(90.0);
+    let (inside, after) = run(true);
     assert!(inside <= 2.5 + 0.1, "turned at {inside} m/s");
     assert!(after > 5.0, "did not speed up again: {after} m/s");
-    let (straight, _) = run(0.0);
+    let (straight, _) = run(false);
     assert!(straight > 5.0, "slowed for going straight: {straight} m/s");
 }

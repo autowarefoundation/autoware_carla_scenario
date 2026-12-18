@@ -104,8 +104,7 @@ def _refuse_non_numbers(values: Any, defaults: Any, place: str) -> None:
         if isinstance(default, Mapping):
             _refuse_non_numbers(value, default, where)
         elif (
-            # `None` is `optimizer.time_budget_s` or `turning.speed_mps`, a
-            # float or None.
+            # A default of `None` is a float-or-None setting.
             (
                 default is None
                 or (isinstance(default, int | float) and not isinstance(default, bool))
@@ -750,27 +749,11 @@ class Passing:
 
 @dataclass(frozen=True)
 class Turning:
-    """How slowly a turn through a junction is taken (``core/src/turning.rs``).
-
-    Traffic law in several countries has a vehicle turn at an intersection
-    slowly enough to stop at once (often read as about 10 km/h). With
-    `speed_mps` set, a turn through a junction on the route caps the speed
-    `speed_limit` holds the plan to -- aiming `Limits.speed_tolerance_mps`
-    under it, the overshoot that rule allows -- from where the ego's front
-    enters the junction until its rear axle leaves it, and before the entry
-    along a braking curve at `Limits.pace_accel_mps2` down to it, so the ego
-    starts slowing early enough to be at the cap at the entry. A junction
-    the route goes straight through is not capped. The junctions come from
-    the map (``DriveContext.map``, a Lanelet2 map): without one there is no
-    cap.
-    """
+    """The turn speed cap (``core/src/turning.rs``; ``docs/RULES.md``, ``speed_limit``)."""
 
     #: The most a turn through a junction is taken at, m/s; ``None`` (the
     #: default) for no cap.
     speed_mps: float | None = _default("turning", "speed_mps")
-    #: How much the route has to swing between the junction's entry and its
-    #: exit to be a turn, degrees: less is going straight through.
-    min_angle_deg: float = _default("turning", "min_angle_deg")
 
     def __post_init__(self) -> None:
         _validate(self)

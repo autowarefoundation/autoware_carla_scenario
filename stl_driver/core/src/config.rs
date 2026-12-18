@@ -699,6 +699,29 @@ impl StlDriverConfig {
         self.limits.progress_fraction * average * self.horizon.duration_s()
     }
 
+    /// Distance `makes_progress` asks for where speed zones lie ahead: no
+    /// more than `unzoned_m`, nor than a plan speeding up at
+    /// `pace_accel_mps2` from `current_speed_mps` and never over
+    /// `limit_at(distance ahead)` covers over the horizon, less
+    /// `progress_margin_m` (what `makes_progress` rewards past what it asks
+    /// for), so the plan is not drawn up against a zone.
+    pub fn zoned_progress_target_m(
+        &self,
+        unzoned_m: f64,
+        current_speed_mps: f64,
+        limit_at: impl Fn(f64) -> f64,
+    ) -> f64 {
+        let l = &self.limits;
+        let step = self.horizon.step_s;
+        let mut covered = 0.0;
+        let mut speed = current_speed_mps.max(0.0);
+        for _ in 0..self.horizon.n_steps {
+            speed = (speed + l.pace_accel_mps2 * step).min(limit_at(covered).max(0.0));
+            covered += speed * step;
+        }
+        unzoned_m.min((covered - l.progress_margin_m).max(0.0))
+    }
+
     /// Every `__post_init__` check of `config.py`, `signalling.py` and
     /// `passing.py`.
     pub fn validate(&self) -> Result<(), Error> {
