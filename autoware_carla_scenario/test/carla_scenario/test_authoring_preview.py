@@ -104,7 +104,9 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     seen: dict[str, Any] = {}
 
     def fake_case(cfg: Any, marker_dir: Optional[Path]) -> None:
-        seen["run_dir"] = HydraConfig.get().run.dir
+        hydra = HydraConfig.get()
+        seen["run_dir"] = hydra.run.dir
+        seen["logging"] = (hydra.job_logging.root, hydra.hydra_logging.root)
         seen["xodr"] = cfg.map.xodr_path
         seen["osm"] = cfg.map.lanelet2_path
 
@@ -116,13 +118,21 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     xodr = str(tmp_path / "Map (copy)" / "a#b.xodr")
     osm = str(tmp_path / "x=y" / "a.osm")
     doc = new_document()
-    # The run configures Hydra's job logging on the root logger (a console
-    # handler, a file handler open on run.log, level INFO): put back what was
-    # there, or the tests after this one on the worker log through them.
+    # Hydra's logging configured with dictConfig would replace the root
+    # logger's handlers (a console handler, a file handler open on run.log,
+    # level INFO) and close every live handler, pytest's --log-file one too:
+    # none for this run. What the run still changes is put back after it, or
+    # the tests after this one on the worker would log through it.
     root = logging.getLogger()
     saved = (list(root.handlers), root.level)
     try:
-        result = preview.run_preview(doc, out, xodr_path=xodr, lanelet2_path=osm)
+        result = preview.run_preview(
+            doc,
+            out,
+            xodr_path=xodr,
+            lanelet2_path=osm,
+            extra=["hydra/job_logging=none", "hydra/hydra_logging=none"],
+        )
     finally:
         registry.unregister_scenario(doc.id)
         registry.unregister_conf_dir(out / "conf")
@@ -134,7 +144,12 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
         root.setLevel(saved[1])
     assert (root.handlers, root.level) == saved
     assert result.exit_status == 0
-    assert seen == {"run_dir": str(out / "run"), "xodr": xodr, "osm": osm}
+    assert seen == {
+        "run_dir": str(out / "run"),
+        "logging": (None, None),
+        "xodr": xodr,
+        "osm": osm,
+    }
 
 
 def test_the_policy_is_the_stl_drivers() -> None:
