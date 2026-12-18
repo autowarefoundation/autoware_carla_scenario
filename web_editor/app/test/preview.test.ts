@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { wheelsUrl } from "../src/preview/client";
 import { conditionId, outcomeOf, type PreviewResult } from "../src/preview/types";
+import { seekWhenLoaded, setShownViewer, shownTime } from "../src/preview/viewerTime";
 
 // The shape of a run's PreviewResult (autoware_carla_scenario.authoring.preview),
 // trimmed from the starter scenario's run in Pyodide.
@@ -67,5 +68,35 @@ describe("the bundle's URL", () => {
     expect(wheelsUrl("https://example.org/acs/dev/editor/")).toBe(
       "https://example.org/acs/dev/editor/wheels/",
     );
+  });
+});
+
+describe("a recording converted again", () => {
+  it("knows the run's log, to convert it with the lights' labels shown", () => {
+    const o = outcomeOf(run, new Uint8Array([1]));
+    expect(o.trajectory).toBe("/preview/run/run/DeclarativeScenario.trajectory.jsonl");
+    expect(o.viewTime).toBeUndefined();
+  });
+
+  it("opens at the time the viewer was at, paused", async () => {
+    const calls: string[] = [];
+    let id: string | null = null;
+    const viewer = {
+      get_active_recording_id: () => id,
+      get_current_time: () => 0,
+      set_current_time: (_r: string, timeline: string, t: number) =>
+        calls.push(`time ${timeline} ${t}`),
+      set_playing: (_r: string, v: boolean) => calls.push(`playing ${v}`),
+    };
+    seekWhenLoaded(viewer, 7.5, 2000);
+    expect(calls).toEqual([]); // no recording yet
+    id = "rec";
+    await new Promise((r) => setTimeout(r, 250));
+    expect(calls).toEqual(["time sim_time 7.5", "playing false"]);
+  });
+
+  it("is at no time without a viewer", () => {
+    setShownViewer(null);
+    expect(shownTime()).toBeNull();
   });
 });

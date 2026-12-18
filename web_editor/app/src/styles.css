@@ -782,6 +782,13 @@ code {
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.preview-controls .toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+}
 .preview-canvas {
   position: relative;
   flex: 1;
