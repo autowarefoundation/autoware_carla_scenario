@@ -694,3 +694,21 @@ fn a_horizon_that_is_empty_or_runs_backwards_is_rejected() {
         assert!(e.message().contains("must be positive"));
     }
 }
+
+#[test]
+fn hard_kept_rows_counts_the_rows_before_a_hard_rule_breaks() {
+    let rules = rules();
+    let kept = |clearance: Vec<f64>| {
+        rules.hard_kept_rows(&signal_from_columns(&[("clearance", clearance)]))
+    };
+    assert_eq!(kept(constant(8.0)), Some(t()));
+    assert_eq!(kept(spike(8.0, -0.1, 25)), Some(25));
+    assert_eq!(kept(spike(8.0, -0.1, t() - 1)), Some(t() - 1));
+    assert_eq!(kept(spike(8.0, -0.1, 3)), Some(3));
+    // Within the first two rows, the fewest any window judges.
+    assert_eq!(kept(spike(8.0, -0.1, 1)), Some(0));
+    assert_eq!(kept(spike(8.0, -0.1, 0)), Some(0));
+    // A soft rule broken changes nothing.
+    let signal = signal_from_columns(&[("headway_slack", constant(-3.0))]);
+    assert_eq!(rules.hard_kept_rows(&signal), Some(t()));
+}

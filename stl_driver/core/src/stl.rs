@@ -216,6 +216,18 @@ impl Formula {
         out
     }
 
+    /// Whether the formula reads each row on its own: it holds no temporal
+    /// operator, so its trace at a row depends on that row alone.
+    pub fn is_pointwise(&self) -> bool {
+        let mut pointwise = true;
+        self.walk(&mut |f| {
+            if matches!(f, Formula::Always { .. } | Formula::Eventually { .. }) {
+                pointwise = false;
+            }
+        });
+        pointwise
+    }
+
     fn walk(&self, visit: &mut dyn FnMut(&Formula)) {
         visit(self);
         match self {

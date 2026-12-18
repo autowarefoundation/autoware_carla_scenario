@@ -248,6 +248,11 @@ def _number(value: Any) -> float:
     return float(value)
 
 
+def _plan_dependent(name: str) -> bool:
+    """Which rule summoned the fallback, and whether the plan brakes beyond comfort."""
+    return name.startswith("stl_fallback_rule_") or name == "stl_beyond_comfort"
+
+
 def test_steps_through_the_binding_match_the_golden_fixtures():
     """`core/tests/golden.rs`'s `policy_steps_are_pythons`, through `_core`."""
     fixture = json.loads((FIXTURES / "policy.json").read_text())
@@ -259,10 +264,8 @@ def test_steps_through_the_binding_match_the_golden_fixtures():
             scalars = {name: _number(value) for name, value in output["debug_scalars"].items()}
             for name, expected in step["scalars"].items():
                 _close(scalars[name], _number(expected), f"{what} {name}")
-            names = sorted(n for n in scalars if not n.startswith("stl_fallback_rule_"))
-            expected_names = sorted(
-                n for n in step["scalar_names"] if not n.startswith("stl_fallback_rule_")
-            )
+            names = sorted(n for n in scalars if not _plan_dependent(n))
+            expected_names = sorted(n for n in step["scalar_names"] if not _plan_dependent(n))
             assert names == expected_names, what
             assert output["turn_indicator"] == step["turn_indicator"], what
             assert len(output["trajectory"]) >= 2, what
@@ -292,6 +295,32 @@ def test_a_driver_carries_its_memory_and_forgets_it_on_reset():
     assert json.loads(other.memory()) == carried
     driver.reset()
     assert json.loads(driver.memory())["warm_start"] is None
+
+
+def test_a_plan_braking_beyond_comfort_is_carried_with_its_envelope():
+    """No plan braking at the comfort limit stops short of a stopped car
+    18 m ahead at 10 m/s, so the policy brakes harder than comfort allows,
+    says so, and carries the plan on in the envelope it was found in."""
+    gentle = config_from_mapping({"limits": {"max_decel_mps2": 2.0}})
+    driver = _core.Driver(config_to_json(gentle))
+    step = json.loads(_input(speed_mps=10.0))
+    step["actors"] = [
+        {
+            "pose": {"position": [18.0, 0.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
+            "velocity_mps": [0.0, 0.0, 0.0],
+            "size_m": [4.5, 2.0],
+        }
+    ]
+    scalars = json.loads(driver.step(json.dumps(step)))["debug_scalars"]
+    assert scalars["stl_beyond_comfort"] == 1.0
+    assert scalars["stl_fallback"] == 0.0
+    assert scalars["stl_rule_collision_free"] >= 0.0
+    assert scalars["stl_rule_comfort"] < 0.0
+    assert json.loads(driver.memory())["warm_start"]["envelope"] == "emergency"
+    # On an open road it keeps to comfort, and says nothing about it.
+    scalars = json.loads(driver.step(_input(speed_mps=10.0, time_now_us=100_000)))["debug_scalars"]
+    assert "stl_beyond_comfort" not in scalars
+    assert json.loads(driver.memory())["warm_start"]["envelope"] == "comfort"
 
 
 def test_bad_step_input_is_a_value_error():

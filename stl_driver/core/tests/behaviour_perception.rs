@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::comfort::rollout;
 use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::frenet::RouteTable;
 use stl_driver_core::geometry::Pose;
@@ -10,7 +11,7 @@ use stl_driver_core::perception::{
     coming_from_behind, footprint_discs, forecast_actors, pad_actor_discs, read_traffic_light,
     Actor, ActorForecast, LightObservation, LightState, SAME_STOP_LINE_M,
 };
-use stl_driver_core::rollout::{rollout, N_PARAMS};
+use stl_driver_core::rollout::N_PARAMS;
 use stl_driver_core::signals::col;
 use stl_driver_core::StlDriverConfig;
 

@@ -56,7 +56,10 @@ pub fn disc_layout(length_m: f64, width_m: f64, n: usize) -> (Vec<f64>, f64) {
 
 /// How many discs every actor in view is laid out with (`disc_forecast`):
 /// as many as the one that needs most ([`footprint_discs`]).
-pub(crate) fn shared_disc_count(sizes: impl IntoIterator<Item = [f64; 2]>, max_inflation_m: f64) -> usize {
+pub(crate) fn shared_disc_count(
+    sizes: impl IntoIterator<Item = [f64; 2]>,
+    max_inflation_m: f64,
+) -> usize {
     sizes
         .into_iter()
         .map(|s| disc_count(s[0].max(0.5), s[1].max(0.5), max_inflation_m))

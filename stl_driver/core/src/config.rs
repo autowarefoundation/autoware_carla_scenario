@@ -177,7 +177,9 @@ pub struct Limits {
     pub max_jerk_mps3: f64,
     #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
-    /// Only the fallback plan may exceed `max_decel_mps2`.
+    /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
+    /// the search turns to when no comfortable one keeps the hard rules
+    /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
     #[serde(with = "crate::jsonf::num")]
     pub emergency_decel_mps2: f64,
     /// How far inside the comfort bounds a plan keeps itself.
@@ -370,6 +372,17 @@ impl Limits {
         (brake, brake / (2.0 * self.plan_jerk_limit()))
     }
 
+    /// How long a stop a plan can make takes from `speed_mps`: `v / b` at
+    /// the braking rate, plus the ramp coefficient of
+    /// [`Limits::stopping_terms`] for the braking to build up; 0 at rest.
+    pub fn stopping_time_s(&self, speed_mps: f64) -> f64 {
+        if speed_mps <= 0.0 {
+            return 0.0;
+        }
+        let (brake, ramp) = self.stopping_terms();
+        speed_mps / brake + ramp
+    }
+
     /// `v^2 / 2b + v * b / 2j` at `speed`, unfloored, generic so the rollout
     /// keeps its gradient: the one place the formula is written.
     pub fn stopping_distance<R: crate::real::Real>(&self, speed: R) -> R {
@@ -487,7 +500,10 @@ pub struct OptimizerConfig {
     /// policy that re-randomised would make them irreproducible.
     pub seed: u64,
     /// How far into the horizon a hard-rule violation must fall to count as
-    /// imminent enough for the emergency plan.
+    /// imminent enough for the emergency plan, at the least: the window is
+    /// the longer of this and the time a comfortable stop from the current
+    /// speed takes ([`Limits::stopping_time_s`],
+    /// [`crate::optimizer::Optimizer::fallback_rows`]).
     #[serde(with = "crate::jsonf::num")]
     pub fallback_window_s: f64,
     /// How much better a different plan must be, in merit (the exact
@@ -546,8 +562,8 @@ impl OptimizerConfig {
             }
         }
         // Zero is a legitimate "off": no gradient movement, no emergency
-        // window beyond the rows the fallback always judges, no preference
-        // for the previous plan.
+        // window beyond the rows the fallback always judges and a
+        // comfortable stop's, no preference for the previous plan.
         for (name, value) in [
             ("learning_rate", self.learning_rate),
             ("fallback_window_s", self.fallback_window_s),

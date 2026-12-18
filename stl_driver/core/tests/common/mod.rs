@@ -2,6 +2,7 @@
 //! along the local x axis, a light with a stop line, and a lead vehicle.
 #![allow(dead_code)]
 
+pub mod comfort;
 pub mod scenario;
 
 use stl_driver_core::geometry::Pose;
