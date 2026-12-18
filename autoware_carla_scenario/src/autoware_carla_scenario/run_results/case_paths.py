@@ -2,7 +2,7 @@
 
 The files one case leaves (:class:`CaseFiles`); the stems of the cases in a
 directory, in the order a runner hands them out (:func:`stem_order`), and the
-one case of a directory that holds one run, whose result
+one case of a directory that holds one run, its last, whose result
 :func:`last_result_path` finds; what a batch's reads are kept by
 (:func:`batch_stamp`) and whether its summary is current; the job index a
 multirun job directory's name holds (:func:`job_index`, the one rule every
@@ -169,26 +169,55 @@ def _stems_in(directory: Path) -> list[str]:
     return sorted(stems, key=stem_order)
 
 
-def last_result_path(directory: Path) -> Optional[Path]:
-    """The ``_result.json`` of the last run in *directory*: the last stem in
-    :func:`stem_order` (``X-1`` after ``X``, ``X-10`` after ``X-2``), which is
-    the newest, since a run takes the first stem no earlier run has taken
-    (``scenario_runner._run_file_stem``). ``None`` when that run left no
-    result, even if an earlier one did: an earlier run's verdict is not the
-    last run's."""
-    stems = _stems_in(directory)
-    if not stems:
+def _written(directory: Path, stem: str) -> int:
+    """When the run of *stem* in *directory* last wrote its result or its
+    trajectory log, whichever is newer (ns); ``-1`` when neither is its own
+    file. The trajectory log counts too: a run that crashed before writing
+    its result is still the newer run (#3671)."""
+    newest = -1
+    for suffix in (_RESULT, _TRAJECTORY):
+        path = directory / f"{stem}{suffix}"
+        if own_file(path):
+            newest = max(newest, _stat(path)[0])
+    return newest
+
+
+def _last_stem(directory: Path) -> Optional[str]:
+    """The stem of the last run in *directory*. Of one scenario class's
+    stems, the last in :func:`stem_order` (``X-1`` after ``X``, ``X-10``
+    after ``X-2``), which is the newest, since a run takes the first stem no
+    earlier run has taken (``scenario_runner._run_file_stem``), whatever the
+    files' times say. Across classes (a directory several jobs share) the
+    stem order says nothing of which ran last, so of each class's last stem
+    the one whose run wrote last (:func:`_written`) is taken, ties going to
+    the later in :func:`stem_order` (#3671)."""
+    last: dict[str, str] = {}
+    for stem in _stems_in(directory):  # a class's later stems come later
+        last[stem_order(stem)[0]] = stem
+    if not last:
         return None
-    path = directory / f"{stems[-1]}{_RESULT}"
+    return max(
+        last.values(), key=lambda stem: (_written(directory, stem), stem_order(stem))
+    )
+
+
+def last_result_path(directory: Path) -> Optional[Path]:
+    """The ``_result.json`` of the last run in *directory*
+    (:func:`_last_stem`). ``None`` when that run left no result, even if an
+    earlier one did: an earlier run's verdict is not the last run's."""
+    stem = _last_stem(directory)
+    if stem is None:
+        return None
+    path = directory / f"{stem}{_RESULT}"
     return path if own_file(path) else None
 
 
 def _only_case(directory: Path) -> CaseFiles | None:
     """The case of a directory that holds one run (a multirun job, a single
-    run): its last run, in :func:`stem_order`, the one :func:`last_result_path`
+    run): its last run (:func:`_last_stem`), the one :func:`last_result_path`
     reads (#2416)."""
-    stems = _stems_in(directory)
-    return CaseFiles(directory, stems[-1]) if stems else None
+    stem = _last_stem(directory)
+    return CaseFiles(directory, stem) if stem is not None else None
 
 
 def _shared_overrides(jobs: list[list[str]]) -> set[str]:
