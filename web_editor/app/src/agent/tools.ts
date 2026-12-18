@@ -96,6 +96,18 @@ export function findLanelets(map: LaneletMap, x: number, y: number, radius: numb
   return hits.sort((a, b) => a.distance_m - b.distance_m).slice(0, 50);
 }
 
+/** Scroll the preview pane (the Rerun viewer) into view, once it is drawn. */
+function showPreview(): void {
+  if (typeof document === "undefined") return;
+  setTimeout(
+    () =>
+      document
+        .querySelector(".preview-pane")
+        ?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    100,
+  );
+}
+
 export const TOOLS: Record<string, Tool> = {
   async get_scenario() {
     const { doc, map, selection } = app.get();
@@ -129,7 +141,11 @@ export const TOOLS: Record<string, Tool> = {
   async run_preview() {
     if (!app.get().doc) throw new Error("No scenario is open in the editor.");
     if (!app.get().previewOpen) app.set({ previewOpen: true });
-    await preview.run();
+    const running = preview.run();
+    showPreview();
+    await running;
+    // The replay: bring the Rerun viewer into view once the run is in it.
+    showPreview();
     const { status, outcome, message } = previewStore.get();
     if (status !== "ready" || !outcome) throw new Error(message ?? "The preview did not run.");
     return {
