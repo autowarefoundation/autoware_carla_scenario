@@ -36,6 +36,10 @@ pub struct Rule {
     /// One line, surfaced by `stl-driver explain`.
     #[serde(default)]
     pub description: String,
+    /// Score a violation as a hard rule's is -- linearly, without limit --
+    /// without making the rule hard (see [`RuleSet::objective`]).
+    #[serde(default)]
+    pub unbounded_penalty: bool,
 }
 
 impl Rule {
@@ -54,6 +58,15 @@ impl Rule {
             margin,
             hard,
             description,
+            unbounded_penalty: false,
+        }
+    }
+
+    /// The same rule, its violation scored linearly and without limit.
+    pub fn with_unbounded_penalty(self) -> Rule {
+        Rule {
+            unbounded_penalty: true,
+            ..self
         }
     }
 }
@@ -197,12 +210,16 @@ impl RuleSet {
 
     /// What the optimizer ascends: a weighted, saturated sum.
     ///
-    /// `margin * tanh(rho / margin)` per rule, so the gradient never dies
-    /// outright. A **soft** rule saturates in both directions: its influence
-    /// is bounded either way. A **hard** rule saturates only above (the
-    /// minimum of `rho` and its saturation): rewards for surplus safety level
-    /// off, but the penalty for violating one grows without limit, so a
-    /// collision always dominates however much progress is on offer.
+    /// `margin * tanh(rho / margin)` per rule. A **soft** rule saturates in
+    /// both directions: its influence is bounded either way, and so is its
+    /// gradient -- a violation more than a couple of margins deep reads as
+    /// flat, and the rule stops pulling the plan back. A **hard** rule, and a
+    /// soft one with `unbounded_penalty`, saturates only above (the minimum of
+    /// `rho` and its saturation): rewards for surplus level off, but the
+    /// penalty for a violation grows without limit and its gradient never
+    /// dies, so a collision always dominates however much progress is on
+    /// offer, and a speed far over the limit is pulled down however far over
+    /// it is.
     pub fn objective<R: Real>(&self, signal: &Signal<R>, eval: Eval) -> R {
         let mut total = R::cst(0.0);
         for rule in &self.rules {
@@ -271,7 +288,7 @@ fn saturated<R: Real>(robustness: R, rule: &Rule) -> R {
         return robustness;
     }
     let s = (robustness / rule.margin).tanh() * rule.margin;
-    if rule.hard && robustness.v() < s.v() {
+    if (rule.hard || rule.unbounded_penalty) && robustness.v() < s.v() {
         // Keep violations linear and unbounded; saturate rewards.
         robustness
     } else {

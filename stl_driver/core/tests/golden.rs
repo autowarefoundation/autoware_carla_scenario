@@ -292,6 +292,11 @@ fn same_rules(rust: &[Rule], python: &Value, what: &str) {
         close(r.margin, num(&p["margin"]), F64, &format!("{name}.margin"));
         assert_eq!(r.hard, p["hard"].as_bool().unwrap(), "{name}.hard");
         assert_eq!(
+            r.unbounded_penalty,
+            p["unbounded_penalty"].as_bool().unwrap(),
+            "{name}.unbounded_penalty"
+        );
+        assert_eq!(
             r.description,
             p["description"].as_str().unwrap(),
             "{name}.description"

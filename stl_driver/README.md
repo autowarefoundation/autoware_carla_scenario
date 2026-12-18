@@ -17,7 +17,7 @@ heuristics and thresholds.  They are ten formulas in
 test, and change:
 
 ```
-speed_limit      □ (speed_headroom > -0.5)
+speed_limit      □[1s,4s] (speed_headroom > -0.5)
 no_reverse       □ (speed > -0.05)
 stop_on_red      □ ((light_gate > 0) ⇒ (stop_slack > 0))
 stop_at_route_end □ (route_end_slack > 0)

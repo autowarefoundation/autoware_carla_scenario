@@ -41,9 +41,13 @@ def test_the_paced_progress_target_holds_the_speed_and_ramps_from_rest():
     assert from_rest == pytest.approx(
         limits.pace_fraction * 0.5 * limits.pace_accel_mps2 * duration**2
     )
-    # Slowing to a lower limit asks for no more than the slowing covers.
-    slowing = config.paced_progress_target_m(5.0, 10.0)
-    assert slowing < limits.pace_fraction * 10.0 * duration
+    # Above a lower limit it asks for no more than the limit allows: the
+    # distance of a slow-down from the current speed lies over the limit, and
+    # demanding it drove a stop request through (#3625).
+    for target, speed in [(5.0, 10.0), (2.0, 12.0), (0.0, 12.0)]:
+        assert config.paced_progress_target_m(target, speed) == pytest.approx(
+            limits.pace_fraction * target * duration
+        )
 
 
 def test_the_requests_are_read_by_presence():
@@ -90,3 +94,66 @@ def test_it_drives_the_lateral_offset_asked_for():
     )
     rollout = world.run(shared_policy(), 120)
     assert np.asarray(rollout.route_errors_m[-20:]) == pytest.approx(1.5, abs=0.1)
+
+
+class _Dropping(FakeWorld):
+    """Publishes ``before`` in ``field`` until ``drop_s``, then ``after``."""
+
+    def __init__(self, *args, field: str, before: float, after: float, drop_s: float, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.field = field
+        self.before = before
+        self.after = after
+        self.drop_us = drop_s * 1e6
+
+    def environment(self, pose, now_us):
+        data = super().environment(pose, now_us)
+        setattr(data, self.field, self.after if now_us >= self.drop_us else self.before)
+        return data
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("limit", [0.0, 2.0])
+def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
+    """From 12 m/s, a velocity limit of 2 or a stop request (0) slows it (#3625).
+
+    It used to speed up instead: the saturated `speed_limit` stopped pulling a
+    couple of m/s over, while `makes_progress` still paid for distance.
+    """
+    world = _Dropping(
+        _straight(2000.0),
+        speed_limit_mps=20.0,
+        horizon_m=200.0,
+        field="velocity_limit_mps",
+        before=12.0,
+        after=limit,
+        drop_s=10.0,
+    )
+    speeds = world.run(shared_policy(), 250).speeds
+    at_drop = speeds[100]
+    assert at_drop > 11.0
+    assert speeds[100:].max() < at_drop + 0.1
+    tolerance = STLDriverConfig().limits.speed_tolerance_mps
+    if limit == 0.0:
+        # Stopped, to the rule's tolerance, within five seconds.
+        assert speeds[150:].max() < tolerance
+    else:
+        assert speeds[150:].max() < limit + 2.0
+
+
+@pytest.mark.slow
+def test_a_posted_limit_dropped_below_the_speed_slows_the_ego():
+    world = _Dropping(
+        _straight(2000.0),
+        speed_limit_mps=13.9,
+        horizon_m=200.0,
+        field="speed_limit_mps",
+        before=13.9,
+        after=4.0,
+        drop_s=10.0,
+    )
+    speeds = world.run(shared_policy(), 200).speeds
+    at_drop = speeds[100]
+    assert at_drop > 6.0
+    assert speeds[100:].max() < at_drop + 0.1
+    assert speeds[150:].max() < 4.0 + STLDriverConfig().limits.speed_tolerance_mps

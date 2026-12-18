@@ -56,9 +56,15 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
 
     let rules = vec![
         // -- legality --------------------------------------------------------
+        // Judged from a second in, where the first acceleration knot is: the
+        // speed before it is inherited. Its violation is scored without limit,
+        // so a speed far over a limit that just dropped is still pulled down.
         Rule::new(
             "speed_limit",
-            always(gt(col::SPEED_HEADROOM, -limits.speed_tolerance_mps), None),
+            always(
+                gt(col::SPEED_HEADROOM, -limits.speed_tolerance_mps),
+                Some(Interval(horizon.index_at(1.0), Some(last))),
+            ),
             2.0,
             1.0,
             false,
@@ -67,7 +73,8 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                  fallback) -- by more than the tolerance.",
                 fmt_g(limits.default_speed_limit_mps)
             ),
-        ),
+        )
+        .with_unbounded_penalty(),
         // Guaranteed by the model today (the rollout floors the speed); kept
         // because it states the requirement.
         Rule::new(
@@ -223,6 +230,7 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
         margin: 1.0,
         hard: false,
         description,
+        unbounded_penalty: false,
     };
     let mut rules = Vec::new();
     // -- signal before turning: from `turn_lead_m` before the turn starts,

@@ -65,6 +65,7 @@ Rule("collision_free", Always(clearance > 0.0), weight=10.0, margin=0.5, hard=Tr
 | `weight` | its pull in the objective the optimizer ascends |
 | `margin` | how much slack is *enough*; the objective saturates around it |
 | `hard` | whether a violation abandons the plan for an emergency stop |
+| `unbounded_penalty` | a soft rule whose violation is scored as a hard rule's is (below) |
 
 `margin` is what lets the search trade off.  A safety rule satisfied with room
 to spare stops competing with the liveness rules, so the vehicle does not buy
@@ -87,11 +88,18 @@ penalty for violating one grows without limit.  That asymmetry is the safety
 argument, and it is load-bearing: with an unbounded progress reward, a plan
 that clips an obstacle at good speed outscores one that stops safely.
 
+The price of a bounded penalty is a bounded gradient: a soft rule violated by
+more than a couple of margins reads as flat, and stops pulling the plan back.
+A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
+zero, saturated above -- without summoning the emergency plan.  Only
+`speed_limit` has it: all it ever asks for is less speed, so its penalty can
+grow without being traded against a safety rule.
+
 ## Legality
 
-### `speed_limit` — soft, weight 2, margin 1.0
+### `speed_limit` — soft (unbounded penalty), weight 2, margin 1.0
 ```
-□ (speed_headroom > -0.5)
+□[1.0s, 4.0s] (speed_headroom > -0.5)
 ```
 Never exceed the *target speed* by more than 0.5 m/s.  `speed_headroom` is
 `target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive),
@@ -106,6 +114,17 @@ When the runtime sets the ego a velocity limit (`velocity_limit_mps`: a
 scenario's `set_speed` on it), the target is that limit, in place of both the
 cruise speed and the posted one -- the run chose the speed, and on a test track
 what is "posted" is the simulator's default.
+
+The rule is judged from a second in, for the reason `lane_keeping` is judged
+from half a second in: the plan's acceleration ramps from the measured one to
+its first knot, a second in, so until then its speed is mostly the speed the
+vehicle has now.  Its violation is scored without limit (`unbounded_penalty`).
+Both matter when the target drops below the current speed -- a lower posted
+limit, a lower velocity limit, a stop request (`velocity_limit_mps = 0`).
+Judged from t = 0, the worst row was the first one whatever the plan did, so
+braking scored no better than holding the speed; and saturated, the rule's
+pull died a couple of m/s over the target while `makes_progress` still paid
+for distance.  The vehicle sped up instead of slowing down (#3625).
 
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
@@ -363,7 +382,10 @@ average of the current and target speeds would cover.
 Under a velocity limit the runtime set, it asks instead for `pace_fraction`
 (0.98) of what reaching that speed at `pace_accel_mps2` (1.5 m/s²) and holding
 it would cover (`STLDriverConfig.paced_progress_target_m`): a run that sets a
-test speed means it to be driven, not half of it.  Half was a floor on effort,
+test speed means it to be driven, not half of it.  Above the limit it asks
+for that fraction of holding the limit, no more than `speed_limit` allows; the
+distance of slowing down at the pace lies over the limit, and asking for it
+paid the vehicle to keep its speed under a limit set below it.  Half was a floor on effort,
 and with `speed_limit` saturated and nothing else paying for speed, the
 vehicle settled wherever that floor was met -- 13.5 m/s under a 19.4 m/s
 limit.  Paced, it holds 98-100 % of the limit; the gate below still lets it

@@ -343,7 +343,9 @@ class Rule:
 
     ``weight`` is its pull in the objective the search ascends; ``margin`` how
     much slack is enough (the objective saturates the rule around it); ``hard``
-    whether a violation may summon the emergency plan.
+    whether a violation may summon the emergency plan; ``unbounded_penalty``
+    whether a violation is scored as a hard rule's is -- linearly, without
+    limit -- although the rule is soft.
     """
 
     name: str
@@ -353,6 +355,7 @@ class Rule:
     hard: bool = False
     #: One line, surfaced by ``stl-driver explain``.
     description: str = ""
+    unbounded_penalty: bool = False
 
     def to_ast(self) -> dict[str, Any]:
         """The rule as the core reads it (``core/src/ruleset.rs``'s ``Rule``)."""
@@ -363,6 +366,7 @@ class Rule:
             "margin": float(self.margin),
             "hard": bool(self.hard),
             "description": self.description,
+            "unbounded_penalty": bool(self.unbounded_penalty),
         }
 
 

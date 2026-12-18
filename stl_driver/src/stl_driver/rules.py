@@ -49,6 +49,11 @@ How a rule takes part
     Whether a violation may summon the emergency plan, and how the objective
     treats a violation.  See :meth:`RuleSet.objective`.
 
+``unbounded_penalty``
+    Score a soft rule's violation as a hard rule's is: linearly and without
+    limit, so that however deep the violation, the rule still pulls the plan
+    back.  It does not summon the emergency plan.
+
 Every rule reads the ``[T, D]`` signal described by :class:`stl_driver.stl.Col`,
 whose columns are all *slacks* -- quantities that should stay positive -- so
 each rule compares against the constant ``0``.  Speed limits, stop-line
@@ -136,9 +141,27 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
-            Always(headroom > -limits.speed_tolerance_mps),
+            # Judged from a second in, for the reason `lane_keeping` is judged
+            # from half a second in. The plan's acceleration ramps from the
+            # measured one to its first knot, a second in, so until then its
+            # speed is mostly the speed the vehicle has now. Over a limit that
+            # just dropped, the worst row of an `Always` from t = 0 was the
+            # first one whatever the plan did: braking scored no better than
+            # holding the speed, and the search held it.
+            Always(
+                headroom > -limits.speed_tolerance_mps,
+                interval=[horizon.index_at(1.0), last],
+            ),
             weight=2.0,
             margin=1.0,
+            # Soft -- being over the limit is no emergency -- but a violation
+            # is scored without limit. Saturated like any soft rule's, the
+            # rule's pull died once the vehicle was a couple of m/s over:
+            # under a limit that dropped below its speed, or a stop request,
+            # `makes_progress` still paid for distance, and the vehicle sped
+            # up. All the rule ever asks for is less speed, so its penalty
+            # can go unbounded without being traded against a safety rule.
+            unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than
             # the tolerance above the cruise speed violates it too.

@@ -64,12 +64,29 @@ fn speed_limit_reports_the_tightest_headroom() {
 
 #[test]
 fn speed_limit_is_violated_by_exceeding_the_tolerance() {
-    let s = signal_from_columns(&[("speed_headroom", spike(4.0, -2.0, 6))]);
+    let s = signal_from_columns(&[("speed_headroom", spike(4.0, -2.0, 16))]);
     approx(
         robustness("speed_limit", &s),
         -2.0 + config().limits.speed_tolerance_mps,
     );
     assert!(robustness("speed_limit", &s) < 0.0);
+}
+
+#[test]
+fn speed_limit_is_judged_from_a_second_in() {
+    // Before the plan's first acceleration knot its speed is mostly the
+    // vehicle's own, which no plan can change.
+    let first = config().horizon.index_at(1.0);
+    let early = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, first - 1))]);
+    approx(
+        robustness("speed_limit", &early),
+        4.0 + config().limits.speed_tolerance_mps,
+    );
+    let judged = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, first))]);
+    approx(
+        robustness("speed_limit", &judged),
+        -6.0 + config().limits.speed_tolerance_mps,
+    );
 }
 
 #[test]
@@ -386,6 +403,45 @@ fn a_deep_soft_violation_is_bounded_in_influence() {
     let near = at(2.0) - at(4.0);
     let far = at(8.0) - at(10.0);
     assert!(far < 0.05 * near);
+}
+
+#[test]
+fn a_deep_speed_limit_violation_is_penalised_without_limit() {
+    // Soft, but every m/s over the target costs the rule's weight however far
+    // over it the plan is: saturated, the pull died a couple of m/s over, and
+    // `makes_progress` drove the vehicle faster under a limit that dropped.
+    let at = |h: f64| objective(&signal_from_columns(&[("speed_headroom", constant(h))]));
+    assert!(((at(-2.0) - at(-7.0)) - 10.0).abs() <= 1e-9);
+    assert!(((at(-7.0) - at(-12.0)) - 10.0).abs() <= 1e-9);
+    // Satisfied, it still saturates at the margin like any soft rule.
+    let speed_limit = build_rules(&config())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.name == "speed_limit")
+        .unwrap();
+    assert!(speed_limit.unbounded_penalty && !speed_limit.hard);
+    assert!(at(0.75) - at(0.0) < 2.0 * speed_limit.margin);
+}
+
+#[test]
+fn an_unbounded_penalty_keeps_a_soft_rule_linear_below_zero_only() {
+    let bounded = RuleSet::new(vec![rule(1.0, 1.0)], &DRIVING_COLUMNS).unwrap();
+    let unbounded = RuleSet::new(
+        vec![rule(1.0, 1.0).with_unbounded_penalty()],
+        &DRIVING_COLUMNS,
+    )
+    .unwrap();
+    let speed = |v: f64| signal_from_columns(&[("speed", constant(v))]);
+    for v in [-0.5, -3.0, -20.0] {
+        approx(unbounded.objective(&speed(v), Eval::Exact), v);
+        approx(unbounded.merit_and_robustness(&speed(v)).0, v);
+        approx(bounded.objective(&speed(v), Eval::Exact), v.tanh());
+    }
+    for v in [0.5, 3.0, 20.0] {
+        approx(unbounded.objective(&speed(v), Eval::Exact), v.tanh());
+    }
+    // And it is not hard: no emergency plan.
+    assert!(unbounded.hard_rules().is_empty());
 }
 
 #[test]
