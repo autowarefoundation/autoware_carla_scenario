@@ -29,40 +29,9 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "17e39ea42ab066b2d828a10d811e533a7ee4c37e72d8a378920e48abb541c456",
+   "sha256": "6363a6502f9fd50ca94cc9d187520e5b27c1c12ee02537f27fc8f4790e942f7a",
    "unvendored_tests": false,
    "version": "4.9.3"
-  },
-  "atomicwrites": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/atomicwrites-1.4.1-py2.py3-none-any.whl",
-   "imports": [
-    "atomicwrites"
-   ],
-   "install_dir": "site",
-   "name": "atomicwrites",
-   "package_type": "package",
-   "sha256": "18fdd95649db5939bbf2b214302282b6a00aba8b76265db459e95dbb32e22561",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.4.1"
-  },
-  "attrs": {
-   "depends": [
-    "six"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/attrs-26.1.0-py3-none-any.whl",
-   "imports": [
-    "attr",
-    "attrs"
-   ],
-   "install_dir": "site",
-   "name": "attrs",
-   "package_type": "package",
-   "sha256": "0506ebb8e46c83017941a7239eecb2f74420d332cf1f341bddc43a217ab0bb66",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "26.1.0"
   },
   "autoware-carla-scenario": {
    "depends": [
@@ -77,17 +46,15 @@
     "packaging",
     "protobuf",
     "pydantic",
-    "pytest",
     "python-dotenv",
     "pyxodr",
     "pyyaml",
     "scipy",
     "sentry-sdk",
     "simple-lanelet2",
-    "tqdm",
-    "z3-solver"
+    "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-34.7.1-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-34.7.2-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -95,9 +62,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "59469df5c89b146bdd26149bdf2bfc25c63b7227f1039b2f8f6787cd34a22512",
+   "sha256": "35726fdb628774ffaadd979c50329166829d787b316d5d19ac1f70e1d76bdade",
    "unvendored_tests": false,
-   "version": "34.7.1"
+   "version": "34.7.2"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -143,66 +110,6 @@
    "unvendored_tests": false,
    "version": "2026.4.22"
   },
-  "contourpy": {
-   "depends": [
-    "numpy"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/contourpy-1.3.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
-   "imports": [
-    "contourpy"
-   ],
-   "install_dir": "site",
-   "name": "contourpy",
-   "package_type": "package",
-   "sha256": "0ac15ebf9f820d2d1c3526388aa2818b631cb6c4aae1682efd6b4cc12c1f302c",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.3.3"
-  },
-  "cycler": {
-   "depends": [
-    "six"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/cycler-0.12.1-py3-none-any.whl",
-   "imports": [
-    "cycler"
-   ],
-   "install_dir": "site",
-   "name": "cycler",
-   "package_type": "package",
-   "sha256": "8ee450085f15b47f78b034d60059af6a3649e98fa5dde073363437742cc0b4ea",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "0.12.1"
-  },
-  "exceptiongroup": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/exceptiongroup-1.3.1-py3-none-any.whl",
-   "imports": [
-    "exceptiongroup"
-   ],
-   "install_dir": "site",
-   "name": "exceptiongroup",
-   "package_type": "package",
-   "sha256": "15c063c35d433d28df83fa51f897619583ad3d6b43a5c58e44737afb3fe46dfc",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.3.1"
-  },
-  "fonttools": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/fonttools-4.62.1-py3-none-any.whl",
-   "imports": [
-    "fontTools"
-   ],
-   "install_dir": "site",
-   "name": "fonttools",
-   "package_type": "package",
-   "sha256": "0d1516e073fd0a8d8e6d9af46417b6a26209a42518024a18f7085e72d2599605",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "4.62.1"
-  },
   "hydra-core": {
    "depends": [
     "antlr4-python3-runtime",
@@ -220,20 +127,6 @@
    "unvendored_tests": false,
    "version": "1.3.8"
   },
-  "iniconfig": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/iniconfig-2.3.0-py3-none-any.whl",
-   "imports": [
-    "iniconfig"
-   ],
-   "install_dir": "site",
-   "name": "iniconfig",
-   "package_type": "package",
-   "sha256": "7a5425ae2eda9988c8a841e386dd74f4ce6333bbba40e926cb7ad5153396c077",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "2.3.0"
-  },
   "jinja2": {
    "depends": [
     "markupsafe"
@@ -248,20 +141,6 @@
    "sha256": "9330ec9cf2241fb8fc352928ea5e72016bf82de1d3d3b71ffea52a093a3ebab8",
    "unvendored_tests": false,
    "version": "3.1.6"
-  },
-  "kiwisolver": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/kiwisolver-1.5.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
-   "imports": [
-    "kiwisolver"
-   ],
-   "install_dir": "site",
-   "name": "kiwisolver",
-   "package_type": "package",
-   "sha256": "47781998156721147c128a3c74547d5703e0e3cc454d8203e629339368308a93",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.5.0"
   },
   "lxml": {
    "depends": [],
@@ -289,46 +168,6 @@
    "tool": {},
    "unvendored_tests": false,
    "version": "3.0.3"
-  },
-  "matplotlib": {
-   "depends": [
-    "contourpy",
-    "cycler",
-    "fonttools",
-    "kiwisolver",
-    "numpy",
-    "packaging",
-    "pillow",
-    "pyparsing",
-    "python-dateutil",
-    "pytz"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/matplotlib-3.10.8-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
-   "imports": [
-    "matplotlib",
-    "mpl_toolkits",
-    "pylab"
-   ],
-   "install_dir": "site",
-   "name": "matplotlib",
-   "package_type": "package",
-   "sha256": "722857932f8f62eac64f8439af15c94d427f9fb945f9590cd242805c983d2d54",
-   "unvendored_tests": false,
-   "version": "3.10.8"
-  },
-  "more-itertools": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/more_itertools-11.0.1-py3-none-any.whl",
-   "imports": [
-    "more_itertools"
-   ],
-   "install_dir": "site",
-   "name": "more-itertools",
-   "package_type": "package",
-   "sha256": "f969b7b2dac6c78a527430279d5a56fc7ef61c2ccd2b4f0e817c3d79e3894ba0",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "11.0.1"
   },
   "numpy": {
    "depends": [],
@@ -412,20 +251,6 @@
    "unvendored_tests": false,
    "version": "12.2.0"
   },
-  "pluggy": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pluggy-1.6.0-py3-none-any.whl",
-   "imports": [
-    "pluggy"
-   ],
-   "install_dir": "site",
-   "name": "pluggy",
-   "package_type": "package",
-   "sha256": "d9d6b776793b43137ea724291c466154764491db5fe6a4d8197a84b0cf592c7d",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.6.0"
-  },
   "protobuf": {
    "depends": [],
    "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/protobuf-7.34.1-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
@@ -438,20 +263,6 @@
    "sha256": "3611ac20c08a353638c642da2a0cac78a595829ca2c6c5438b57fae9e91ed61c",
    "unvendored_tests": false,
    "version": "7.34.1"
-  },
-  "py": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/py-1.11.0-py2.py3-none-any.whl",
-   "imports": [
-    "py"
-   ],
-   "install_dir": "site",
-   "name": "py",
-   "package_type": "package",
-   "sha256": "6b0bb803b77d41978a0fb477125ae0a171c202f37c1cc025d40b4d10b2da488b",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.11.0"
   },
   "pydantic": {
    "depends": [
@@ -487,76 +298,6 @@
    "unvendored_tests": false,
    "version": "2.41.5"
   },
-  "pygments": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pygments-2.20.0-py3-none-any.whl",
-   "imports": [
-    "pygments"
-   ],
-   "install_dir": "site",
-   "name": "pygments",
-   "package_type": "package",
-   "sha256": "6e0fd0e83d3e725a668aa73110112ffe67e59feb4516eeff3a0b8c12a236462f",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "2.20.0"
-  },
-  "pyparsing": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyparsing-3.3.2-py3-none-any.whl",
-   "imports": [
-    "pyparsing"
-   ],
-   "install_dir": "site",
-   "name": "pyparsing",
-   "package_type": "package",
-   "sha256": "f0dd8225b5f8e945980b400bd465b4b90cb0498a2eede0d9dbea98372f6110c5",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "3.3.2"
-  },
-  "pytest": {
-   "depends": [
-    "atomicwrites",
-    "attrs",
-    "exceptiongroup",
-    "iniconfig",
-    "more-itertools",
-    "pluggy",
-    "py",
-    "pygments",
-    "setuptools",
-    "six"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pytest-9.0.2-py3-none-any.whl",
-   "imports": [
-    "_pytest",
-    "py",
-    "pytest"
-   ],
-   "install_dir": "site",
-   "name": "pytest",
-   "package_type": "package",
-   "sha256": "88b9f5fbf0e425844c0909772952a8c43d5aacbd33e5b9ef821bc6a4c7e53b82",
-   "unvendored_tests": false,
-   "version": "9.0.2"
-  },
-  "python-dateutil": {
-   "depends": [
-    "six"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
-   "imports": [
-    "dateutil"
-   ],
-   "install_dir": "site",
-   "name": "python-dateutil",
-   "package_type": "package",
-   "sha256": "9b13365edf9c188f570baf9c540bbb3029ada2a2dacb9694b3659941693ee9e5",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "2.9.0.post0"
-  },
   "python-dotenv": {
    "depends": [],
    "file_name": "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
@@ -570,24 +311,9 @@
    "unvendored_tests": false,
    "version": "1.2.4"
   },
-  "pytz": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pytz-2026.1.post1-py2.py3-none-any.whl",
-   "imports": [
-    "pytz"
-   ],
-   "install_dir": "site",
-   "name": "pytz",
-   "package_type": "package",
-   "sha256": "b8249d6450146e0b61e6d710dc02ebb35a904796c4c2f97fe87d4ac5872db36a",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "2026.1.post1"
-  },
   "pyxodr": {
    "depends": [
     "lxml",
-    "matplotlib",
     "numpy",
     "rich",
     "scipy",
@@ -662,23 +388,6 @@
    "unvendored_tests": false,
    "version": "3.1.0"
   },
-  "setuptools": {
-   "depends": [
-    "pyparsing"
-   ],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/setuptools-82.0.1-py3-none-any.whl",
-   "imports": [
-    "_distutils_hack",
-    "setuptools"
-   ],
-   "install_dir": "site",
-   "name": "setuptools",
-   "package_type": "package",
-   "sha256": "f411555185daefde67e99bec050782a5390ea62270ac6cddc2dab7bea70e53b1",
-   "tool": {},
-   "unvendored_tests": true,
-   "version": "82.0.1"
-  },
   "shapely": {
    "depends": [
     "numpy"
@@ -708,20 +417,6 @@
    "unvendored_tests": false,
    "version": "1.5.0"
   },
-  "six": {
-   "depends": [],
-   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/six-1.17.0-py2.py3-none-any.whl",
-   "imports": [
-    "six"
-   ],
-   "install_dir": "site",
-   "name": "six",
-   "package_type": "package",
-   "sha256": "228c50f73aa7addf2c2ccf2979c256802a59ab69cad8152b31b9443cc8140f42",
-   "tool": {},
-   "unvendored_tests": false,
-   "version": "1.17.0"
-  },
   "stl-driver": {
    "depends": [
     "carla-driver-interface",
@@ -734,7 +429,7 @@
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "f7ad4840f84d79bdef98c62249bdae861368e6b969bafe911855dced0943c696",
+   "sha256": "23a8340eb36ac0de499c5d6716101d1579a214903b86d7c041ce5cf9019fe835",
    "unvendored_tests": false,
    "version": "0.1.0"
   },
@@ -805,19 +500,6 @@
    "sha256": "86b7c1af060597b115bcde5e36798039ca50b221afe14aa03d3437ac09b02a75",
    "unvendored_tests": false,
    "version": "2.6.3"
-  },
-  "z3-solver": {
-   "depends": [],
-   "file_name": "https://files.pythonhosted.org/packages/be/0d/39cfeb73dafdc22000e5e915abe7d1e3f238710a32f0531b23b77f80608a/z3_solver-5.3.3.0-py3-none-pyemscripten_2026_0_wasm32.whl",
-   "imports": [
-    "z3"
-   ],
-   "install_dir": "site",
-   "name": "z3-solver",
-   "package_type": "package",
-   "sha256": "9381d9516345f53b21a8f4df243c5d608e9625aac658c3fb3975457bad260f60",
-   "unvendored_tests": false,
-   "version": "5.3.3.0"
   }
  }
 }
