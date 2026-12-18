@@ -5877,7 +5877,7 @@ def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
     # discards what a job returns, so the verdict is recorded for main().
     if not _is_multirun():
         sys.exit(0 if result.passed else 1)
-    case = " ".join(HydraConfig.get().overrides.task)
+    case = " ".join(_task_overrides())
     _multirun_ran.append(case)
     if not result.passed:
         _multirun_failed.append(case)
@@ -6008,10 +6008,17 @@ def _case_errored_dir() -> Path | None:
 
 
 def _task_overrides() -> list[str]:
-    """The overrides of the ``--multirun`` case running, as Hydra holds
-    them; none when they cannot be read."""
+    """The overrides of the ``--multirun`` case running, as given: the text
+    Hydra records (``.hydra/overrides.yaml``), which reruns the case; none
+    when they cannot be read.
+
+    Read unresolved: each item is a string node of Hydra's config, which
+    OmegaConf would resolve as it is read, turning the ``\\${`` that
+    :func:`~autoware_carla_scenario.hydra_override.quote_value` writes back
+    into an interpolation's ``${`` (#3668)."""
     try:
-        return [str(o) for o in HydraConfig.get().overrides.task]
+        task = OmegaConf.to_container(HydraConfig.get().overrides.task, resolve=False)
+        return [str(o) for o in task] if isinstance(task, list) else []
     except Exception:  # noqa: BLE001 - the marker is written anyway
         return []
 

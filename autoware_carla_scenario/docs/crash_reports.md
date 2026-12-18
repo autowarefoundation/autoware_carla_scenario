@@ -37,7 +37,8 @@ outputs/2026-11-22/10-15-00/crash_reports/20261122T011500Z-RuntimeError-1a2b3c4d
 UTF-8, and a path the locale could not decode keeps its original bytes), exports the
 environment variables that affect a run (`CARLA*`, `SCENARIO*`, `ROS_*`, ...;
 anything whose name looks like a secret is left out), and runs `scenario` with
-the case's own overrides. Run again, the case writes to an output directory of
+the case's own overrides, as its `.hydra/overrides.yaml` records them (an
+escaped `\${` stays escaped). Run again, the case writes to an output directory of
 its own. A SLURM case's runs locally, without the batch's `launcher=` and
 `launcher.*` overrides, and with `launcher=local` when the case's config
 selects SLURM (a launcher its scenario's config sets, which a single run

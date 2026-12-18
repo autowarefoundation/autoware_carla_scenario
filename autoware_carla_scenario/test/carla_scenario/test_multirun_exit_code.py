@@ -772,6 +772,47 @@ def test_only_hydras_basic_sweep_records_a_raise(
     assert bool(run._multirun_failed) is recorded
 
 
+def test_task_overrides_keep_an_escaped_interpolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3668: the overrides are read as given, ``\\${`` and all, as Hydra
+    records them, not resolved back into an interpolation's ``${``; and an
+    interpolation that cannot be resolved does not lose them all."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples import run
+
+    task = ["+note='a\\${b}c'", "+other=${missing}", "+verdict=fail"]
+    hydra_cfg = OmegaConf.create({"overrides": {"task": task}})
+
+    class FakeHydraConfig:
+        @staticmethod
+        def get() -> Any:
+            return hydra_cfg
+
+    monkeypatch.setattr(run, "HydraConfig", FakeHydraConfig)
+    assert run._task_overrides() == task
+
+
+def test_basic_sweeper_names_its_cases_with_their_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3668: a case whose override escapes an interpolation's ``${`` as
+    ``\\${`` (``hydra_override.quote_value``) is named, in the summary and
+    in its marker, with the escape that reruns it as it ran."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    note = "+note='a\\${b}c'"
+    proc = _run(_BASIC_APP, tmp_path, note, "+verdict=raise,fail")
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    summary = proc.stderr.split("Sweep failed:", 1)[1]
+    assert f"{note} +verdict=raise (errored: RuntimeError" in summary, output
+    assert f"{note} +verdict=fail\n" in summary, output
+    assert "${b}" not in summary.replace("\\${b}", ""), output
+    markers = _markers(tmp_path / "multirun")
+    assert markers["0"]["overrides"] == [note, "+verdict=raise"], output
+
+
 def test_a_single_run_that_raises_still_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
