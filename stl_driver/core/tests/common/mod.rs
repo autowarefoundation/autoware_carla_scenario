@@ -76,6 +76,8 @@ impl World {
             lateral_offset_m: 0.0,
             road_extents: None,
             junction_ahead_m: None,
+            junction_exit_m: None,
+            junction_turn_deg: None,
         }
     }
 

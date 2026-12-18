@@ -55,6 +55,8 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         lateral_offset_m: 0.0,
         road_extents: None,
         junction_ahead_m: None,
+        junction_exit_m: None,
+        junction_turn_deg: None,
     }
 }
 

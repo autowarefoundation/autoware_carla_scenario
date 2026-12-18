@@ -107,6 +107,23 @@ scenario's `set_speed` on it), the target is that limit, in place of both the
 cruise speed and the posted one -- the run chose the speed, and on a test track
 what is "posted" is the simulator's default.
 
+**Turning at a junction.** Traffic law in several countries has a vehicle
+turn at an intersection slowly enough to stop at once (often read as about
+10 km/h). With `turning.speed_mps` set (off by default), a turn through a
+junction on the route lowers the target where the plan reaches it, row by
+row: to the cap less `speed_tolerance_mps` (so the overshoot this rule
+allows still keeps to the cap) from where the ego's front enters the
+junction until its rear axle leaves it, and before the entry to the speed
+from which braking at `limits.pace_accel_mps2` reaches that at the entry --
+a braking curve, so the plan starts slowing early enough. Where the
+junction starts and ends comes from the Lanelet2 map (its lanelets with a
+`turn_direction`); a junction the route swings through by at least
+`turning.min_angle_deg` (30 degrees) between its entry and its exit is a
+turn, and stays one while the ego is in it; one it goes straight through is
+not capped. `makes_progress` then asks for no more than the cap leaves
+(`progress_margin_m` less than holding it covers), so the plan is not drawn
+up against the cap. Without a map there is no cap.
+
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
 □ (speed > -0.05)

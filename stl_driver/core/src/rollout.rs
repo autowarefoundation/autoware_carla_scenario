@@ -18,6 +18,7 @@ use crate::frenet::P2;
 use crate::jsonf;
 use crate::real::Real;
 use crate::signals::{col, saturate, Signal};
+use crate::turning::TurnCap;
 
 /// Four longitudinal acceleration knots plus two lateral control offsets.
 /// Small on purpose: the optimizer explores this space by quasi-random
@@ -89,6 +90,10 @@ pub struct RolloutInputs {
     /// `None` reads as `+inf`.
     #[serde(default, with = "jsonf::opt")]
     pub route_end_station_m: Option<f64>,
+    /// A lower speed limit over a turn through a junction ahead
+    /// (`turning.speed_mps`); `None` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_cap: Option<TurnCap>,
 }
 
 impl RolloutInputs {
@@ -375,7 +380,12 @@ pub fn rollout<R: Real>(
         let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
         // Capped above only: further under the limit than the tolerance is
         // not more legal; below zero it reads its true magnitude.
-        let raw_headroom = -speed + inputs.speed_limit_mps;
+        // A turn ahead lowers the limit where the plan reaches it.
+        let limit = match inputs.turn_cap.as_ref().and_then(|cap| cap.at(station)) {
+            Some(cap) if cap.v() < inputs.speed_limit_mps => cap,
+            _ => R::cst(inputs.speed_limit_mps),
+        };
+        let raw_headroom = -speed + limit;
         let speed_headroom = if raw_headroom.v() > 0.0 {
             (raw_headroom / scale).tanh() * scale
         } else {

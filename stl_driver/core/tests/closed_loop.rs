@@ -84,3 +84,55 @@ fn cruises_an_empty_road_on_torchs_points() {
     assert!(settled > 6.4, "settled at {settled} m/s");
     assert!(speeds.iter().all(|s| *s <= 8.0 + 1e-6), "over the limit");
 }
+
+/// A turn through a junction from 60 m to 80 m ahead, the cap at 2.5 m/s:
+/// the ego slows down before the junction, is at the cap by the time its
+/// front enters, holds it inside, and speeds up again once out. The same
+/// junction gone straight through is not slowed for.
+#[test]
+fn slows_down_for_a_turn_through_a_junction() {
+    let run = |turn_deg: f64| {
+        let mut config = StlDriverConfig::default();
+        config.turning.speed_mps = Some(2.5);
+        let front = config.limits.ego_front_m();
+        let mut driver = StlDriver::new(config).unwrap();
+        let mut world = World::new();
+        world.speed = 7.0;
+        world.lead_x = None;
+        world.green_at_s = 0.0;
+        world.stop_line_x = 1e6;
+        let (entry_x, exit_x) = (60.0, 80.0);
+        let mut inside_peak: f64 = 0.0;
+        let mut after_peak: f64 = 0.0;
+        let mut fallbacks = 0;
+        for _ in 0..300 {
+            let mut input = world.input();
+            if world.x < exit_x {
+                input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
+                input.junction_exit_m = Some(exit_x - world.x);
+                // What is left of the swing: all of it before the entry.
+                let left = ((exit_x - world.x) / (exit_x - entry_x)).min(1.0);
+                input.junction_turn_deg = Some(turn_deg * left);
+            }
+            let output = driver.step(&input);
+            if output.scalar("stl_fallback") == Some(1.0) {
+                fallbacks += 1;
+            }
+            world.advance(&output);
+            if world.x + front >= entry_x && world.x <= exit_x {
+                inside_peak = inside_peak.max(world.speed);
+            }
+            if world.x > exit_x + 30.0 {
+                after_peak = after_peak.max(world.speed);
+            }
+        }
+        assert_eq!(fallbacks, 0, "needed the emergency plan");
+        assert!(world.x > exit_x + 30.0, "stuck at {}", world.x);
+        (inside_peak, after_peak)
+    };
+    let (inside, after) = run(90.0);
+    assert!(inside <= 2.5 + 0.1, "turned at {inside} m/s");
+    assert!(after > 5.0, "did not speed up again: {after} m/s");
+    let (straight, _) = run(0.0);
+    assert!(straight > 5.0, "slowed for going straight: {straight} m/s");
+}

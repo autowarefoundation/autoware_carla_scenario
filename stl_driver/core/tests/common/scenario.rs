@@ -119,6 +119,7 @@ impl Scenario {
             progress_target_m: config.progress_target_m(target, self.speed0_mps),
             actor_excused: None,
             route_end_station_m: self.route_end_station_m,
+            turn_cap: None,
         }
     }
 }
