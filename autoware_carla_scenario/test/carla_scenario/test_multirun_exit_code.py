@@ -1441,7 +1441,7 @@ def test_an_earlier_runs_verdict_does_not_stand_for_a_crash(tmp_path: Path) -> N
     cleaned) leaves the crashed job crashed, retried and marked."""
     session = tmp_path / "multirun"
     (session / "shared").mkdir(parents=True)
-    # The last stem in stem order: the one the sweeper reads.
+    # The last stem in stem order, an earlier run's.
     (session / "shared" / "Zzz_result.json").write_text('{"passed": true}')
     proc = _run(
         _SWEEPER_APP,
@@ -1475,6 +1475,28 @@ def test_read_verdict_reads_no_result_older_than_the_attempt(tmp_path: Path) -> 
     assert _read_verdict(tmp_path, 100.0) is True
     assert _read_verdict(tmp_path, 99.0) is True
     assert _read_verdict(tmp_path, 100.5) is None
+
+
+def test_read_verdict_reads_the_newest_run_of_a_shared_directory(
+    tmp_path: Path,
+) -> None:
+    """#3671: a job of a class that sorts first, run after another class's
+    job in the directory they share, reads its own verdict, not the other's
+    -- with *since* (the late-verdict check) too."""
+    import os
+
+    from autoware_carla_scenario.sweeper.lanelet_constraint_sweeper import (
+        _read_verdict,
+    )
+
+    for name in ("ZetaScenario_result.json", "ZetaScenario.trajectory.jsonl"):
+        (tmp_path / name).write_text('{"passed": false}')
+        os.utime(tmp_path / name, (100.0, 100.0))
+    for name in ("AlphaScenario_result.json", "AlphaScenario.trajectory.jsonl"):
+        (tmp_path / name).write_text('{"passed": true}')
+        os.utime(tmp_path / name, (200.0, 200.0))
+    assert _read_verdict(tmp_path) is True
+    assert _read_verdict(tmp_path, 150.0) is True
 
 
 def test_lanelet_sweeper_marks_no_job_that_failed_or_a_retry_passed(
