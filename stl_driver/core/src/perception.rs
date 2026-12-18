@@ -180,6 +180,11 @@ pub struct Actor {
     pub velocity_mps: [f64; 3],
     /// Bounding box length (x) and width (y), m.
     pub size_m: [f64; 2],
+    /// `true` when the runtime's orientation could not be read: `pose`
+    /// carries a stand-in, and the passing rules never take it for one that
+    /// lies along the lane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heading_unknown: bool,
 }
 
 /// Heading of a local-frame orientation once brought into the rig frame.
@@ -207,6 +212,7 @@ pub fn actors_in_rig(actors: &[Actor], anchor: &Pose) -> Vec<crate::passing::Veh
                 speed_mps: a.velocity_mps[0].hypot(a.velocity_mps[1]),
                 length_m: a.size_m[0],
                 width_m: a.size_m[1],
+                heading_unknown: a.heading_unknown,
             }
         })
         .collect()

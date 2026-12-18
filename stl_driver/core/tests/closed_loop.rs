@@ -262,6 +262,7 @@ fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
                 pose: Pose::from_xyz_yaw(world.x + rig[0], rig[1], 0.0, -heading),
                 velocity_mps: [cos * cyclist_speed, -sin * cyclist_speed, 0.0],
                 size_m: cyclist_size,
+                heading_unknown: false,
             }];
         }
         let output = driver.step(&input);
