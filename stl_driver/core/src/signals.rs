@@ -118,7 +118,10 @@ pub mod col {
     pub const OBSTRUCTION: usize = 12;
     /// Room left to stop at the end of a route that ends, m.
     pub const ROUTE_END_SLACK: usize = 13;
-    pub const N_COLUMNS: usize = 14;
+    /// The hard speed zones' limit less the planned speed, saturated below
+    /// it like `SPEED_HEADROOM`; the saturation where none applies, m/s.
+    pub const ZONE_HEADROOM: usize = 14;
+    pub const N_COLUMNS: usize = 15;
 }
 
 /// The driving signal's column names, in column order: what a predicate in
@@ -138,6 +141,7 @@ pub const DRIVING_COLUMNS: [&str; col::N_COLUMNS] = [
     "speed_headroom",
     "obstruction",
     "route_end_slack",
+    "zone_headroom",
 ];
 
 /// Squash a distance-like quantity into `(-cap, cap)`, smoothly: within a
@@ -159,7 +163,7 @@ pub fn signal_from_columns(columns: &[(&str, Vec<f64>)]) -> Signal<f64> {
         "columns disagree on length"
     );
     let defaults = [
-        8.0, 0.0, 0.0, 0.0, 0.0, 50.0, 50.0, 50.0, -20.0, 50.0, 10.0, 5.0, 50.0, 50.0,
+        8.0, 0.0, 0.0, 0.0, 0.0, 50.0, 50.0, 50.0, -20.0, 50.0, 10.0, 5.0, 50.0, 50.0, 5.0,
     ];
     let mut signal = Signal::<f64>::filled(n_steps, col::N_COLUMNS, 0.0);
     for t in 0..n_steps {

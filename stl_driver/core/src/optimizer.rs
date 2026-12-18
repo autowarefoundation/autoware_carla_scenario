@@ -14,10 +14,10 @@
 use crate::config::{Horizon, Limits, StlDriverConfig};
 use crate::real::Dual;
 use crate::rollout::{
-    kinematics, knot_step_limit, knot_times_s, rollout, Params, RolloutInputs, N_PARAMS,
+    atanh_clamped, knot_params, knot_times_s, rollout, Params, RolloutInputs, N_PARAMS,
 };
-use crate::ruleset::RuleSet;
-use crate::signals::{col, Signal};
+use crate::ruleset::{RuleSet, Scores};
+use crate::signals::Signal;
 use crate::sobol;
 use crate::stl::Eval;
 
@@ -26,11 +26,6 @@ use crate::stl::Eval;
 pub const WARM_START_ROW: usize = 3;
 pub const HOLD_ROW: usize = 2;
 pub const BRAKE_ROW: usize = 1;
-
-/// How much more a plan may exceed a hard speed zone than the plan that
-/// exceeds it least, at its worst over the horizon, m/s, and still count as
-/// keeping it: room for the rounding of an integration, not a tolerance.
-pub const ZONE_SLACK_MPS: f64 = 0.1;
 
 /// A source of elapsed time, for the optional refinement budget and for
 /// reporting how long a solve took. The decision path reads no clock of its
@@ -74,11 +69,19 @@ pub struct Optimizer {
 /// One candidate's exact scores.
 struct Scored {
     signal: Signal<f64>,
-    merit: f64,
-    robustness: f64,
-    /// How far over the hard speed zones the plan goes at worst over the
-    /// horizon, m/s ([`zone_excess`]).
-    zone_excess: f64,
+    scores: Scores,
+}
+
+/// Where a plan ranks before its objective is compared (`_tier`), lowest
+/// first: satisfying the whole specification; then, priority by priority,
+/// keeping the rules with one ([`crate::ruleset::Rule::priority`]) or
+/// breaking them least; then, when no plan satisfies the specification,
+/// keeping every hard rule over the fallback window.
+#[derive(Clone, Debug, PartialEq, PartialOrd)]
+struct Rank {
+    satisfies: bool,
+    priorities: Vec<f64>,
+    keeps_hard: bool,
 }
 
 impl Optimizer {
@@ -127,32 +130,22 @@ impl Optimizer {
             .max(2)
     }
 
-    fn score(&self, params: &Params, inputs: &RolloutInputs, slowing: &[f64]) -> Scored {
-        let signal = rollout(params, inputs, &self.config);
-        self.scored(signal, inputs, slowing)
+    fn score(&self, params: &Params, inputs: &RolloutInputs) -> Scored {
+        self.scored(rollout(params, inputs, &self.config))
     }
 
-    fn scored(&self, signal: Signal<f64>, inputs: &RolloutInputs, slowing: &[f64]) -> Scored {
-        let (merit, robustness) = self.rules.merit_and_robustness(&signal);
+    fn scored(&self, signal: Signal<f64>) -> Scored {
         Scored {
-            zone_excess: zone_excess(&signal, inputs, slowing, &self.config),
+            scores: self.rules.scores(&signal),
             signal,
-            merit,
-            robustness,
         }
     }
 
-    /// Where each of `scored` ranks before its objective is compared
-    /// (`_tier`), the sum of: [`SATISFIES`] for a plan satisfying the whole
-    /// specification; [`KEEPS_ZONE`] for one exceeding the hard speed zones
-    /// by no more than `zone_bar` ([`zone_excess`]); and, when no plan
-    /// satisfies the specification, [`KEEPS_HARD`] for one keeping every
-    /// hard rule over the fallback window (all do when there is none).
-    fn tiers(&self, scored: &[Scored], zone_bar: f64) -> Vec<i32> {
-        let keeps_zone: Vec<bool> = scored.iter().map(|s| s.zone_excess <= zone_bar).collect();
-        let keeps_hard = if scored.iter().any(|s| s.robustness >= 0.0) {
-            // Some plan satisfies the specification: this tier cannot
-            // change the pick.
+    /// Each of `scored`'s [`Rank`].
+    fn ranks(&self, scored: &[Scored]) -> Vec<Rank> {
+        let keeps_hard = if scored.iter().any(|s| s.scores.robustness >= 0.0) {
+            // Some plan satisfies the specification: this cannot change the
+            // pick.
             None
         } else {
             let rows = self.fallback_rows();
@@ -169,7 +162,7 @@ impl Optimizer {
                     .collect::<Vec<_>>(),
             )
         };
-        tiers(scored, &keeps_zone, keeps_hard.as_deref())
+        ranks(scored, keeps_hard.as_deref())
     }
 
     /// The plan that settles at the hard speed zones' limit a knot interval
@@ -180,13 +173,8 @@ impl Optimizer {
         let horizon = &self.config.horizon;
         let spacing = knot_times_s(horizon)[1];
         let ahead = inputs.station0_m + inputs.speed0_mps.max(0.0) * spacing;
-        let target = inputs
-            .speed_zones
-            .iter()
-            .filter(|z| z.hard)
-            .map(|z| z.limit_m(ahead, limits.speed_tolerance_mps))
-            .fold(inputs.speed_limit_mps, f64::min);
-        if !target.is_finite() || target >= inputs.speed_limit_mps {
+        let target: f64 = inputs.hard_limit_at(ahead, limits.speed_tolerance_mps)?;
+        if target >= inputs.speed_limit_mps {
             return None;
         }
         // A linear ramp to `a` over the first interval and back to 0 over
@@ -199,23 +187,6 @@ impl Optimizer {
             inputs.accel0_mps2,
             horizon,
         ))
-    }
-
-    /// The speeds of the plan that slows down at `pace_accel_mps2`, which
-    /// [`zone_excess`] holds a plan to while the ego is over a hard speed
-    /// zone already; none without one.
-    fn slowing_speeds(&self, inputs: &RolloutInputs) -> Vec<f64> {
-        if !inputs.speed_zones.iter().any(|z| z.hard) {
-            return Vec::new();
-        }
-        let limits = &self.config.limits;
-        let params = accel_params(
-            -limits.pace_accel_mps2,
-            limits,
-            inputs.accel0_mps2,
-            &self.config.horizon,
-        );
-        kinematics(&params, inputs, &self.config).speed
     }
 
     /// Whether stopping harder can change anything: only while moving.
@@ -242,12 +213,11 @@ impl Optimizer {
             // Among the sweep: the fixed plans keep their places at the end.
             candidates.insert(candidates.len() - WARM_START_ROW, params);
         }
-        let slowing = self.slowing_speeds(inputs);
         let smoothed = Eval::Softmax(settings.temperature_start);
         let mut scores = Vec::with_capacity(candidates.len());
         let mut scored = Vec::with_capacity(candidates.len());
         for params in &candidates {
-            let s = self.score(params, inputs, &slowing);
+            let s = self.score(params, inputs);
             scores.push(self.rules.objective(&s.signal, smoothed));
             scored.push(s);
         }
@@ -255,20 +225,12 @@ impl Optimizer {
         let n_seeds = settings.n_refine_seeds.min(candidates.len()).max(1);
         let mut seeds: Vec<Params> = order[..n_seeds].iter().map(|i| candidates[*i]).collect();
 
-        // The plan driven is the best *exact* objective among the best tier
-        // (satisfying, else keeping the hard rules over the fallback window).
-        // A hard speed zone is kept as nearly as the plan keeping it best
-        // keeps it -- the comfortable stop is among them -- whatever else
-        // that costs: no other rule buys a faster pass through it.
-        let zone_bar = scored
-            .iter()
-            .map(|s| s.zone_excess)
-            .fold(f64::INFINITY, f64::min)
-            + ZONE_SLACK_MPS;
-        let tiers = self.tiers(&scored, zone_bar);
-        let mut best_sample = lexicographic_pick(&scored, &tiers);
-        let mut best_tier = tiers[best_sample];
-        let mut best_merit = scored[best_sample].merit;
+        // The plan driven is the best *exact* objective among the best
+        // ranked ([`Rank`]).
+        let ranks = self.ranks(&scored);
+        let mut best_sample = lexicographic_pick(&scored, &ranks);
+        let mut best_rank = ranks[best_sample].clone();
+        let mut best_merit = scored[best_sample].scores.merit;
 
         // Carry on from last step's plan unless something is meaningfully
         // better: continuity is what stops the commanded speed jittering.
@@ -276,11 +238,11 @@ impl Optimizer {
         let mut carried_chosen = false;
         if warm_start.is_some() && margin > 0.0 {
             let carried = candidates.len() - WARM_START_ROW;
-            let carried_tier = tiers[carried];
-            if carried_tier >= best_tier && scored[carried].merit >= best_merit - margin {
+            let merit = scored[carried].scores.merit;
+            if ranks[carried] >= best_rank && merit >= best_merit - margin {
                 best_sample = carried;
-                best_tier = carried_tier;
-                best_merit = scored[carried].merit;
+                best_rank = ranks[carried].clone();
+                best_merit = merit;
                 carried_chosen = true;
                 seeds.pop();
                 seeds.insert(0, candidates[carried]);
@@ -303,7 +265,6 @@ impl Optimizer {
         let refined = self.refine(
             &seeds,
             inputs,
-            (&slowing, zone_bar),
             clock.as_mut().map(|c| &mut **c as &mut dyn Clock),
             budget,
         );
@@ -311,7 +272,7 @@ impl Optimizer {
         // was preferred, or it would drift a little every step.
         let bar = if carried_chosen { margin } else { 0.0 };
         if let Some(r) = refined.best {
-            if (r.tier, r.merit) > (best_tier, best_merit + bar) {
+            if (r.rank, r.merit) > (best_rank, best_merit + bar) {
                 best_params = r.params;
                 best_signal = r.signal;
             }
@@ -354,7 +315,6 @@ impl Optimizer {
         &self,
         seeds: &[Params],
         inputs: &RolloutInputs,
-        (slowing, zone_bar): (&[f64], f64),
         mut clock: Option<&mut dyn Clock>,
         budget: Option<(f64, f64)>,
     ) -> Refined {
@@ -362,24 +322,24 @@ impl Optimizer {
         let mut params: Vec<Params> = seeds.to_vec();
         let mut adam = Adam::new(params.len(), settings.learning_rate);
         let mut best: Option<RefinedBest> = None;
-        let mut best_key = (-1i32, f64::NEG_INFINITY);
+        let mut best_key: Option<(Rank, f64)> = None;
         let mut completed = 0;
         let mut step_cost = 0.0f64;
         let consider = |scored: &[Scored],
                         params: &[Params],
                         best: &mut Option<RefinedBest>,
-                        best_key: &mut (i32, f64)| {
-            let tiers = self.tiers(scored, zone_bar);
-            let pick = lexicographic_pick(scored, &tiers);
-            let t = tiers[pick];
-            if (t, scored[pick].merit) > *best_key {
-                *best_key = (t, scored[pick].merit);
+                        best_key: &mut Option<(Rank, f64)>| {
+            let mut ranks = self.ranks(scored);
+            let pick = lexicographic_pick(scored, &ranks);
+            let key = (ranks.swap_remove(pick), scored[pick].scores.merit);
+            if best_key.as_ref().is_none_or(|best| key > *best) {
                 *best = Some(RefinedBest {
                     params: params[pick],
                     signal: scored[pick].signal.clone(),
-                    merit: scored[pick].merit,
-                    tier: t,
+                    merit: key.1,
+                    rank: key.0.clone(),
                 });
+                *best_key = Some(key);
             }
         };
         for step in 0..settings.n_refine_steps {
@@ -406,7 +366,7 @@ impl Optimizer {
                 // The loss is `-objective`.
                 gradients.push(objective.d.map(|g| -g));
                 if step > 0 {
-                    iterates.push(self.scored(signal.values(), inputs, slowing));
+                    iterates.push(self.scored(signal.values()));
                 }
             }
             // Score the iterates just rolled out, before stepping away from
@@ -422,10 +382,7 @@ impl Optimizer {
         }
         // The final step moved the parameters somewhere never scored.
         if completed > 0 {
-            let finals: Vec<Scored> = params
-                .iter()
-                .map(|p| self.score(p, inputs, slowing))
-                .collect();
+            let finals: Vec<Scored> = params.iter().map(|p| self.score(p, inputs)).collect();
             consider(&finals, &params, &mut best, &mut best_key);
         }
         Refined { best, completed }
@@ -436,7 +393,7 @@ struct RefinedBest {
     params: Params,
     signal: Signal<f64>,
     merit: f64,
-    tier: i32,
+    rank: Rank,
 }
 
 struct Refined {
@@ -492,77 +449,30 @@ fn argsort_descending(values: &[f64]) -> Vec<usize> {
     order
 }
 
-/// A plan's rank (see [`Optimizer::tiers`]): satisfying the specification
-/// comes first, keeping to the hard speed zones next -- nothing else buys a
-/// faster pass through one -- then keeping the hard rules over the fallback
-/// window.
-pub const SATISFIES: i32 = 4;
-pub const KEEPS_ZONE: i32 = 2;
-pub const KEEPS_HARD: i32 = 1;
-
-/// Each plan's rank ([`Optimizer::tiers`]), from whether it keeps to the
-/// hard speed zones and, where that was asked, the hard rules over the
-/// fallback window.
-fn tiers(scored: &[Scored], keeps_zone: &[bool], keeps_hard: Option<&[bool]>) -> Vec<i32> {
+/// Each plan's [`Rank`], with whether it keeps the hard rules over the
+/// fallback window where that was asked.
+fn ranks(scored: &[Scored], keeps_hard: Option<&[bool]>) -> Vec<Rank> {
     scored
         .iter()
         .enumerate()
-        .map(|(i, s)| {
-            SATISFIES * i32::from(s.robustness >= 0.0)
-                + KEEPS_ZONE * i32::from(keeps_zone[i])
-                + KEEPS_HARD * i32::from(keeps_hard.is_some_and(|k| k[i]))
+        .map(|(i, s)| Rank {
+            satisfies: s.scores.robustness >= 0.0,
+            priorities: s.scores.priorities.clone(),
+            keeps_hard: keeps_hard.is_some_and(|k| k[i]),
         })
         .collect()
 }
 
 /// The plan to drive: the best objective among the best-ranked
 /// (`_lexicographic_pick`); the first of equals.
-fn lexicographic_pick(scored: &[Scored], tiers: &[i32]) -> usize {
+fn lexicographic_pick(scored: &[Scored], ranks: &[Rank]) -> usize {
     let mut best = 0;
     for i in 1..scored.len() {
-        if (tiers[i], scored[i].merit) > (tiers[best], scored[best].merit) {
+        if (&ranks[i], scored[i].scores.merit) > (&ranks[best], scored[best].scores.merit) {
             best = i;
         }
     }
     best
-}
-
-/// How far a plan goes over the hard speed zones at worst over the
-/// horizon, m/s; 0 without a hard zone. Over the zones' limits as
-/// `speed_limit` holds a plan to them (under their speed by the rule's
-/// tolerance, which is the tracking's, not the plan's), with the braking
-/// curve into them, at the stations the plan's speeds integrate to
-/// (as the rollout integrates them) -- or, while the ego is over that
-/// already, over `slowing`: the speeds of the plan that slows down at
-/// `pace_accel_mps2` ([`Optimizer::slowing_speeds`]).
-pub fn zone_excess(
-    signal: &Signal<f64>,
-    inputs: &RolloutInputs,
-    slowing: &[f64],
-    config: &StlDriverConfig,
-) -> f64 {
-    if !inputs.speed_zones.iter().any(|z| z.hard) {
-        return 0.0;
-    }
-    let (step_s, tolerance) = (config.horizon.step_s, config.limits.speed_tolerance_mps);
-    let mut station = inputs.station0_m;
-    let mut worst = 0.0f64;
-    for (speed, slowing) in signal.column(col::SPEED).into_iter().zip(slowing) {
-        station += speed * step_s;
-        let cap = inputs
-            .speed_zones
-            .iter()
-            .filter(|z| z.hard)
-            .map(|z| z.limit_m(station, tolerance))
-            .fold(f64::INFINITY, f64::min);
-        worst = worst.max(speed - cap.max(*slowing));
-    }
-    worst
-}
-
-/// `atanh`, kept off the asymptote where it is infinite.
-fn atanh_clamped(fraction: f64) -> f64 {
-    fraction.clamp(-0.999, 0.999).atanh()
 }
 
 /// The quasi-random seeds (`_build_seeds`): the knots uniform over a
@@ -585,48 +495,15 @@ pub fn build_seeds(config: &StlDriverConfig) -> Vec<Params> {
         .collect()
 }
 
-/// Parameters whose acceleration knots walk towards `knots`, each as far
-/// as one jerk-bounded step from the last allows: the inverse of the knot
-/// mapping in the rollout, from the measured acceleration.
-pub fn knot_params(
-    knots: [f64; 4],
-    limits: &Limits,
-    accel0_mps2: f64,
-    horizon: &Horizon,
-) -> Params {
-    let step = knot_step_limit(limits, horizon);
-    let (lowest, highest) = limits.plan_accel_envelope();
-    let mut current = accel0_mps2.clamp(lowest, highest);
-    let mut logits = [0.0; N_PARAMS];
-    for (logit, knot) in logits.iter_mut().zip(knots) {
-        let delta = (knot.clamp(lowest, highest) - current).clamp(-step, step);
-        current += delta;
-        *logit = atanh_clamped(delta / step);
-    }
-    logits
-}
-
 /// Parameters that walk the acceleration profile to a requested value
-/// (`_accel_params`): the inverse of the knot mapping in the rollout, from
-/// the measured acceleration, one jerk-bounded step per knot.
+/// (`_accel_params`), one jerk-bounded step per knot.
 pub fn accel_params(
     accel_mps2: f64,
     limits: &Limits,
     accel0_mps2: f64,
     horizon: &Horizon,
 ) -> Params {
-    let step = knot_step_limit(limits, horizon);
-    let (lowest, highest) = limits.plan_accel_envelope();
-    let mut current = accel0_mps2.clamp(lowest, highest);
-    let target = accel_mps2.clamp(lowest, highest);
-    let mut logits = [0.0; N_PARAMS];
-    for logit in logits.iter_mut().take(4) {
-        let delta = (target - current).clamp(-step, step);
-        current += delta;
-        let fraction = (delta / step).clamp(-0.999, 0.999);
-        *logit = 0.5 * ((1.0 + fraction) / (1.0 - fraction)).ln();
-    }
-    logits
+    knot_params([accel_mps2; 4], limits, accel0_mps2, horizon)
 }
 
 #[cfg(test)]
@@ -640,20 +517,17 @@ mod tests {
             .zip(robustness)
             .map(|(m, r)| Scored {
                 signal: Signal::filled(0, col::N_COLUMNS, 0.0),
-                merit: *m,
-                robustness: *r,
-                zone_excess: 0.0,
+                scores: Scores {
+                    merit: *m,
+                    robustness: *r,
+                    priorities: Vec::new(),
+                },
             })
             .collect()
     }
 
-    /// [`lexicographic_pick`] with every plan keeping the zones.
     fn pick(scored: &[Scored], keeps_hard: Option<&[bool]>) -> usize {
         lexicographic_pick(scored, &ranks(scored, keeps_hard))
-    }
-
-    fn ranks(scored: &[Scored], keeps_hard: Option<&[bool]>) -> Vec<i32> {
-        tiers(scored, &vec![true; scored.len()], keeps_hard)
     }
 
     // test_optimizer.py, "Which plan gets driven".
@@ -700,17 +574,22 @@ mod tests {
     }
 
     #[test]
-    fn keeping_to_a_hard_speed_zone_outranks_all_but_satisfying_the_rules() {
-        // Satisfying beats keeping to the zone...
-        let s = scored(&[1.0, 10.0], &[0.1, -0.1]);
-        let r = tiers(&s, &[false, true], Some(&[true, true]));
-        assert_eq!(lexicographic_pick(&s, &r), 0);
-        // ...which, among plans that both satisfy or both do not, beats the
-        // objective and the hard rules over the fallback window.
-        for robustness in [[0.1, 0.2], [-0.1, -0.2]] {
-            let s = scored(&[1.0, 10.0], &robustness);
-            let r = tiers(&s, &[true, false], Some(&[false, true]));
-            assert_eq!(lexicographic_pick(&s, &r), 0);
+    fn a_rule_with_a_priority_outranks_all_but_satisfying_the_rules() {
+        let with = |merit: &[f64], robustness: &[f64], priority: &[f64]| {
+            let mut s = scored(merit, robustness);
+            for (s, p) in s.iter_mut().zip(priority) {
+                s.scores.priorities = vec![*p];
+            }
+            s
+        };
+        // Satisfying beats keeping the rule...
+        let s = with(&[1.0, 10.0], &[0.1, -0.1], &[0.0, 0.0]);
+        assert_eq!(pick(&s, None), 0);
+        // ...which beats the objective and the hard rules over the fallback
+        // window; and where no plan keeps it, breaking it least does.
+        for priority in [[0.0, -0.1], [-0.2, -0.3]] {
+            let s = with(&[1.0, 10.0], &[-0.5, -0.4], &priority);
+            assert_eq!(pick(&s, Some(&[false, true])), 0);
         }
     }
 

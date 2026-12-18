@@ -600,17 +600,17 @@ fn what_comes_up_from_behind_keeps_its_own_gap() {
             .collect()
     };
     let discs = [
-        (rows(0.0, 1.8, 8.0), 0.6, 1.0),
-        (rows(-10.0, 0.0, 8.0), 0.6, 1.0),
-        (rows(9.0, 1.8, 8.0), 0.6, 0.0),
-        (rows(2.0, 2.5, 0.0), 1.2, 0.0),
-        (rows(1e4, 1e4, 0.0), 0.0, 0.0),
+        (rows(0.0, 1.8, 8.0), 0.6, true),
+        (rows(-10.0, 0.0, 8.0), 0.6, true),
+        (rows(9.0, 1.8, 8.0), 0.6, false),
+        (rows(2.0, 2.5, 0.0), 1.2, false),
+        (rows(1e4, 1e4, 0.0), 0.0, false),
     ];
     let centres: Vec<Vec<[f64; 2]>> = (0..config.horizon.n_steps)
         .map(|t| discs.iter().map(|d| d.0[t]).collect())
         .collect();
     let radii: Vec<f64> = discs.iter().map(|d| d.1).collect();
-    let expected: Vec<f64> = discs.iter().map(|d| d.2).collect();
+    let expected: Vec<bool> = discs.iter().map(|d| d.2).collect();
     assert_eq!(
         coming_from_behind(&centres, &radii, &table(), 0.0, &config),
         expected

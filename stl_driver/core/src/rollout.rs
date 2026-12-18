@@ -82,10 +82,16 @@ pub struct RolloutInputs {
     pub speed_limit_mps: f64,
     /// Distance `makes_progress` asks the plan to cover.
     pub progress_target_m: f64,
-    /// `(A,)` 1 for a disc that counts for `collision_free` but not as an
-    /// obstruction (above 0.5 counts); `None` for none.
-    #[serde(default)]
-    pub actor_excused: Option<Vec<f64>>,
+    /// `(A,)` what each disc is to the plan; missing entries (and an empty
+    /// list) are [`ActorRole::Obstacle`]. Read from `actor_excused` too, an
+    /// older `(A,)` of 1 for [`ActorRole::Aside`] (above 0.5 counts).
+    #[serde(
+        default,
+        alias = "actor_excused",
+        deserialize_with = "roles",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub actor_role: Vec<ActorRole>,
     /// Station of the end of a route that ends; `+inf` when it goes on, and
     /// `None` reads as `+inf`.
     #[serde(default, with = "jsonf::opt")]
@@ -94,14 +100,11 @@ pub struct RolloutInputs {
     /// (a turn through a junction, `turning.speed_mps`); usually none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speed_zones: Vec<SpeedZone>,
-    /// `(A,)` 1 for a disc of a road user coming up from behind -- not past
-    /// the ego's front now -- (above 0.5 counts); `None` for none. Such a
-    /// road user answers for its own gap to the ego: it counts for
-    /// `collision_free` only once it is clear ahead of the ego's front, or
-    /// where the ego moves across into its path -- sideways towards it, or
-    /// through a [`SpeedZone::crossing`] zone, where the ego yields to it.
+    /// Where the ego turns through a junction, as `(from, to)` stations of
+    /// its rear axle: its front in the junction until its rear axle is out
+    /// (`turning::turn_span`); `None` for no turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_following: Option<Vec<f64>>,
+    pub turning_m: Option<(f64, f64)>,
 }
 
 impl RolloutInputs {
@@ -114,16 +117,74 @@ impl RolloutInputs {
     /// [`SpeedZone::limit_m`] says with the rule's `tolerance_mps`. Generic so
     /// the rollout keeps its gradient.
     pub fn limit_at<R: Real>(&self, station: R, tolerance_mps: f64) -> R {
-        let mut limit = R::cst(self.speed_limit_mps);
-        for zone in &self.speed_zones {
+        self.lowest_zone(station, tolerance_mps, false, self.speed_limit_mps)
+            .unwrap_or(R::cst(self.speed_limit_mps))
+    }
+
+    /// The least of the hard zones' limits at `station` (the `speed_zone`
+    /// rule's), with `speed_limit`'s `tolerance_mps`; `None` where none
+    /// applies.
+    pub fn hard_limit_at<R: Real>(&self, station: R, tolerance_mps: f64) -> Option<R> {
+        self.lowest_zone(station, tolerance_mps, true, f64::INFINITY)
+    }
+
+    /// The least zone limit at `station` under `above`, of the hard zones
+    /// alone when `hard_only`.
+    fn lowest_zone<R: Real>(
+        &self,
+        station: R,
+        tolerance_mps: f64,
+        hard_only: bool,
+        above: f64,
+    ) -> Option<R> {
+        let mut lowest: Option<R> = None;
+        for zone in self.speed_zones.iter().filter(|z| z.hard || !hard_only) {
             // Checked in f64 first: the zone's curve is only built where it
             // binds.
-            if zone.limit_m(station.v(), tolerance_mps) < limit.v() {
-                limit = zone.limit(station, tolerance_mps);
+            let limit = zone.limit_m(station.v(), tolerance_mps);
+            if limit < lowest.map_or(above, |l| l.v()) {
+                lowest = Some(zone.limit(station, tolerance_mps));
             }
         }
-        limit
+        lowest
     }
+}
+
+/// What a predicted disc is to the plan (`RolloutInputs::actor_role`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorRole {
+    /// Counts for `collision_free` and as an obstruction.
+    #[default]
+    Obstacle,
+    /// Standing still off the ego's path: counts for `collision_free`, but
+    /// is no reason to wait (`perception::standing_aside`).
+    Aside,
+    /// A road user coming up from behind, which keeps its own gap to the
+    /// ego (`perception::coming_from_behind`; `docs/RULES.md`,
+    /// `collision_free`): counts for neither until the plan answers for it.
+    Follower,
+}
+
+/// [`RolloutInputs::actor_role`] from roles, or from `actor_excused`'s
+/// numbers; `null` for none.
+fn roles<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ActorRole>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Role(ActorRole),
+        Excused(f64),
+    }
+    let entries: Option<Vec<Entry>> = Option::deserialize(deserializer)?;
+    Ok(entries
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| match e {
+            Entry::Role(role) => role,
+            Entry::Excused(x) if x > 0.5 => ActorRole::Aside,
+            Entry::Excused(_) => ActorRole::Obstacle,
+        })
+        .collect())
 }
 
 /// A lower speed limit over a stretch of the route, in route-table stations:
@@ -140,11 +201,6 @@ pub struct SpeedZone {
     /// zone is held that much under `speed_mps` (no lower than half of it),
     /// so it is kept to.
     pub hard: bool,
-    /// Whether the ego crosses the paths of road users beside it in the
-    /// zone (a turn through a junction): there it yields to those coming up
-    /// from behind ([`RolloutInputs::actor_following`]).
-    #[serde(default)]
-    pub crossing: bool,
 }
 
 impl SpeedZone {
@@ -171,11 +227,6 @@ impl SpeedZone {
             self.limit(station, tolerance_mps)
         }
     }
-
-    /// Whether `station` lies in the zone proper, its approach excluded.
-    pub fn contains(&self, station: f64) -> bool {
-        (self.from_m..=self.to_m).contains(&station)
-    }
 }
 
 /// Times at which the acceleration profile is pinned, spread over the
@@ -194,6 +245,32 @@ pub fn knot_times_s(horizon: &Horizon) -> [f64; N_KNOTS] {
 pub fn knot_step_limit(limits: &Limits, horizon: &Horizon) -> f64 {
     let spacing = horizon.duration_s() / (N_KNOTS - 1) as f64;
     limits.plan_jerk_limit() * spacing
+}
+
+/// `atanh`, kept off the asymptote where it is infinite.
+pub(crate) fn atanh_clamped(fraction: f64) -> f64 {
+    fraction.clamp(-0.999, 0.999).atanh()
+}
+
+/// Parameters whose acceleration knots walk towards `knots`, each as far
+/// as one jerk-bounded step from the last allows: the inverse of
+/// [`map_params`], from the measured acceleration.
+pub(crate) fn knot_params(
+    knots: [f64; 4],
+    limits: &Limits,
+    accel0_mps2: f64,
+    horizon: &Horizon,
+) -> Params {
+    let step = knot_step_limit(limits, horizon);
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let mut current = accel0_mps2.clamp(lowest, highest);
+    let mut logits = [0.0; N_PARAMS];
+    for (logit, knot) in logits.iter_mut().zip(knots) {
+        let delta = (knot.clamp(lowest, highest) - current).clamp(-step, step);
+        current += delta;
+        *logit = atanh_clamped(delta / step);
+    }
+    logits
 }
 
 /// Unconstrained parameters to physical acceleration knots and lateral
@@ -423,11 +500,16 @@ pub fn rollout<R: Real>(
     let reachable = (stop_station - inputs.station0_m - stopping - gap).max(-gap);
     let demanded = inputs.progress_target_m.min(reachable);
     let scale = limits.speed_headroom_scale_mps;
-    let excused: Option<Vec<bool>> = inputs
-        .actor_excused
-        .as_ref()
-        .map(|e| e.iter().map(|x| *x > 0.5).collect());
-    let mut followers = Followers::new(inputs, config);
+    let tolerance = limits.speed_tolerance_mps;
+    // A hard zone is kept by a plan under its limit, or slowing at least as
+    // the plan braking at `pace_accel_mps2` does (`docs/RULES.md`,
+    // `speed_zone`).
+    let braking = inputs
+        .speed_zones
+        .iter()
+        .any(|z| z.hard)
+        .then(|| pace_braking_speeds(inputs, config));
+    let mut followers = Followers::new(inputs, limits);
 
     let mut data = Vec::with_capacity(n * col::N_COLUMNS);
     for t in 0..n {
@@ -446,24 +528,14 @@ pub fn rollout<R: Real>(
         let denominator = (-(curvature * offset) + 1.0).clamp_min(0.1);
         let lateral_accel = speed * speed * (curvature / denominator + state.offset_ss[t]);
 
-        let ignored = Followers::ignored(
-            &mut followers,
-            t,
-            station.v(),
-            offset.v(),
-            position,
-            tangent,
-            inputs,
-        );
-        let (clearance, obstruction) = clearance(
-            position,
-            tangent,
-            t,
-            inputs,
-            excused.as_deref(),
-            ignored.as_deref(),
-            limits,
-        );
+        let roles = match followers.as_mut() {
+            Some(f) => {
+                let pose = (position.map(|x| x.v()), tangent.map(|x| x.v()));
+                f.row(t, station.v(), offset.v(), pose, inputs, limits)
+            }
+            None => &inputs.actor_role,
+        };
+        let (clearance, obstruction) = clearance(position, tangent, t, inputs, roles, limits);
         let headway = headway_slack(station, speed, t, inputs, limits);
         let stop_slack = saturate(
             -station + inputs.stop_station_m - limits.stopping_distance(speed),
@@ -473,11 +545,13 @@ pub fn rollout<R: Real>(
         let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
         // Capped above only: further under the limit than the tolerance is
         // not more legal; below zero it reads its true magnitude.
-        let raw_headroom = -speed + inputs.limit_at(station, limits.speed_tolerance_mps);
-        let speed_headroom = if raw_headroom.v() > 0.0 {
-            (raw_headroom / scale).tanh() * scale
-        } else {
-            raw_headroom
+        let speed_headroom = headroom(-speed + inputs.limit_at(station, tolerance), scale);
+        let zone_headroom = match (&braking, inputs.hard_limit_at(station, tolerance)) {
+            (Some(braking), Some(limit)) if braking[t] > limit.v() => {
+                headroom(-speed + braking[t], scale)
+            }
+            (_, Some(limit)) => headroom(-speed + limit, scale),
+            (_, None) => R::cst(scale),
         };
         let route_end_slack = match route_end {
             None => R::cst(cap),
@@ -506,107 +580,123 @@ pub fn rollout<R: Real>(
             speed_headroom,
             obstruction,
             route_end_slack,
+            zone_headroom,
         ];
         data.extend_from_slice(&row);
     }
     Signal::new(col::N_COLUMNS, data)
 }
 
-/// Which discs of road users coming up from behind
-/// ([`RolloutInputs::actor_following`]) the plan does not answer for yet,
-/// row by row. A disc counts from the row where it is clear ahead of the
-/// ego's front on; and on any row where the ego has moved sideways towards
-/// it, or is in a crossing zone with it beside the ego's path -- its centre
-/// out past the ego's side when first seen -- rather than behind the ego,
-/// where it follows the ego through.
+/// A limit less a speed, capped above only: further under the limit than
+/// `scale` is not more legal; below zero it reads its true magnitude.
+fn headroom<R: Real>(raw: R, scale: f64) -> R {
+    if raw.v() > 0.0 {
+        (raw / scale).tanh() * scale
+    } else {
+        raw
+    }
+}
+
+/// The speeds of the plan that brakes at `pace_accel_mps2` as soon as its
+/// jerk allows.
+fn pace_braking_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    let limits = &config.limits;
+    let params = knot_params(
+        [-limits.pace_accel_mps2; 4],
+        limits,
+        inputs.accel0_mps2,
+        &config.horizon,
+    );
+    kinematics(&params, inputs, config).speed
+}
+
+/// A follower's state along a plan ([`Followers`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Follow {
+    /// Not yet in the forecast.
+    Unseen,
+    /// Seen first on this side of the ego, +1 left and -1 right, and
+    /// whether beside the ego's path then.
+    Seen(f64, bool),
+    /// Clear ahead of the ego's front: an obstacle from then on.
+    Ahead,
+}
+
+/// Each disc's role row by row, the [`ActorRole::Follower`]s resolved:
+/// left out of the row unless the plan answers for it there (`docs/RULES.md`,
+/// `collision_free`).
 struct Followers {
-    following: Vec<bool>,
-    passed: Vec<bool>,
-    /// Which side of the ego each disc was first seen on: +1 left, -1
-    /// right, 0 not yet.
-    side: Vec<f64>,
-    /// Whether it was beside the ego's path then.
-    beside: Vec<bool>,
-    /// How far ahead of the rear axle, along the route, a disc's near edge
-    /// is clear ahead of the ego: no ego disc can reach it from there.
+    follow: Vec<Follow>,
+    /// The roles of the row at hand.
+    row: Vec<ActorRole>,
+    /// How far ahead of the rear axle a disc's near edge is clear ahead.
     clear_ahead_m: f64,
-    half_width_m: f64,
-    offset0_m: f64,
-    /// How far sideways the ego may move towards such a disc before it is
-    /// moving into its path.
-    sideways_m: f64,
 }
 
 impl Followers {
-    fn new(inputs: &RolloutInputs, config: &StlDriverConfig) -> Option<Followers> {
-        let following: Vec<bool> = inputs
-            .actor_following
-            .as_ref()?
-            .iter()
-            .map(|x| *x > 0.5)
-            .collect();
-        if !following.iter().any(|f| *f) {
+    /// `None` without a follower.
+    fn new(inputs: &RolloutInputs, limits: &Limits) -> Option<Followers> {
+        if !inputs.actor_role.contains(&ActorRole::Follower) {
             return None;
         }
-        let front_disc = inputs
-            .ego_disc_offsets
-            .iter()
-            .copied()
-            .fold(0.0f64, f64::max);
-        let limits = &config.limits;
         Some(Followers {
-            passed: vec![false; following.len()],
-            side: vec![0.0; following.len()],
-            beside: vec![false; following.len()],
-            following,
-            clear_ahead_m: front_disc + inputs.ego_disc_radius + limits.collision_margin_m,
-            half_width_m: 0.5 * limits.ego_width_m,
-            offset0_m: inputs.offset0_m,
-            sideways_m: 0.5 * limits.lane_half_width_m,
+            follow: vec![Follow::Unseen; inputs.actor_role.len()],
+            row: inputs.actor_role.clone(),
+            clear_ahead_m: limits.clear_ahead_m(&inputs.ego_disc_offsets, inputs.ego_disc_radius),
         })
     }
 
-    /// `(A,)` true for the discs row `t` leaves out; `None` for none.
-    fn ignored<R: Real>(
-        this: &mut Option<Followers>,
+    /// The roles on row `t`, the ego's rear axle at `station` and `offset`,
+    /// at a position facing a tangent (`pose`): a follower is an obstacle
+    /// once clear ahead of the ego's front, and on a row where the ego has
+    /// moved sideways towards it or is turning through a junction with it
+    /// beside its path; otherwise it is left out.
+    fn row(
+        &mut self,
         t: usize,
         station: f64,
         offset: f64,
-        position: [R; 2],
-        tangent: [R; 2],
+        (p, tg): ([f64; 2], [f64; 2]),
         inputs: &RolloutInputs,
-    ) -> Option<Vec<bool>> {
-        let f = this.as_mut()?;
-        let crossing = inputs
-            .speed_zones
-            .iter()
-            .any(|z| z.crossing && z.contains(station));
-        let (p, tg) = (
-            [position[0].v(), position[1].v()],
-            [tangent[0].v(), tangent[1].v()],
-        );
-        let moved = offset - f.offset0_m;
+        limits: &Limits,
+    ) -> &[ActorRole] {
+        let turning = inputs
+            .turning_m
+            .is_some_and(|(from, to)| (from..=to).contains(&station));
+        let moved = offset - inputs.offset0_m;
         let centres = &inputs.actor_centres[t];
-        let mut out = vec![false; f.following.len()];
-        for k in 0..f.following.len() {
-            // Out of the forecast on this row (behind the ego) counts: it is
-            // out of reach.
-            if !f.following[k] || f.passed[k] || centres[k] == [PADDING_DISTANCE_M; 2] {
+        for (k, follow) in self.follow.iter_mut().enumerate() {
+            if inputs.actor_role[k] != ActorRole::Follower {
                 continue;
             }
             let (dx, dy) = (centres[k][0] - p[0], centres[k][1] - p[1]);
-            let across = tg[0] * dy - tg[1] * dx;
-            if f.side[k] == 0.0 {
-                f.side[k] = if across >= 0.0 { 1.0 } else { -1.0 };
-                f.beside[k] = across.abs() >= f.half_width_m;
-            }
-            if dx * tg[0] + dy * tg[1] - inputs.actor_radii[k] >= f.clear_ahead_m {
-                f.passed[k] = true;
-                continue;
-            }
-            out[k] = !(crossing && f.beside[k]) && moved * f.side[k] <= f.sideways_m;
+            let answers = if *follow == Follow::Ahead || centres[k] == [PADDING_DISTANCE_M; 2] {
+                // Out of the forecast on this row (behind the ego), it is
+                // out of reach.
+                true
+            } else if dx * tg[0] + dy * tg[1] - inputs.actor_radii[k] >= self.clear_ahead_m {
+                *follow = Follow::Ahead;
+                true
+            } else {
+                let (side, beside) = match *follow {
+                    Follow::Seen(side, beside) => (side, beside),
+                    _ => {
+                        let across = tg[0] * dy - tg[1] * dx;
+                        let side = if across >= 0.0 { 1.0 } else { -1.0 };
+                        let beside = across.abs() >= 0.5 * limits.ego_width_m;
+                        *follow = Follow::Seen(side, beside);
+                        (side, beside)
+                    }
+                };
+                (turning && beside) || moved * side > 0.5 * limits.lane_half_width_m
+            };
+            self.row[k] = if answers {
+                ActorRole::Obstacle
+            } else {
+                ActorRole::Follower
+            };
         }
-        Some(out)
+        &self.row
     }
 }
 
@@ -614,14 +704,13 @@ impl Followers {
 /// the nearest that can obstruct us (`_clearance`): the exact minimum over
 /// every pair of discs, whose gradient reaches only the pair attaining it.
 /// The pairs are compared by value, and only that pair is carried at `R`.
-/// Discs `ignored` marks count for neither.
+/// A disc counts for each as its role on the row says ([`ActorRole`]).
 fn clearance<R: Real>(
     position: [R; 2],
     tangent: [R; 2],
     t: usize,
     inputs: &RolloutInputs,
-    excused: Option<&[bool]>,
-    ignored: Option<&[bool]>,
+    roles: &[ActorRole],
     limits: &Limits,
 ) -> (R, R) {
     let cap = limits.saturation_m;
@@ -632,27 +721,27 @@ fn clearance<R: Real>(
     let p = [position[0].v(), position[1].v()];
     let tg = [tangent[0].v(), tangent[1].v()];
     let fixed = inputs.ego_disc_radius + limits.collision_margin_m;
-    // (value, ego disc, actor disc, whether the value stands in for a disc
+    // (value, ego disc, actor disc, whether the cap stands in for a disc
     // left out)
     let mut clear = (f64::INFINITY, 0usize, 0usize, false);
     let mut obstruct = (f64::INFINITY, 0usize, 0usize, false);
     for (e, o) in inputs.ego_disc_offsets.iter().enumerate() {
         let ego = [p[0] + o * tg[0], p[1] + o * tg[1]];
         for (a, c) in centres.iter().enumerate() {
-            let left_out = ignored.is_some_and(|x| x[a]);
-            let g = if left_out {
+            let role = roles.get(a).copied().unwrap_or_default();
+            let g = if role == ActorRole::Follower {
                 cap
             } else {
                 let (dx, dy) = (ego[0] - c[0], ego[1] - c[1]);
                 (dx * dx + dy * dy).sqrt() - fixed - inputs.actor_radii[a]
             };
             if g < clear.0 {
-                clear = (g, e, a, left_out);
+                clear = (g, e, a, role == ActorRole::Follower);
             }
-            let excuse = left_out || excused.is_some_and(|x| x[a]);
-            let value = if excuse { cap } else { g };
+            let obstacle = role == ActorRole::Obstacle;
+            let value = if obstacle { g } else { cap };
             if value < obstruct.0 {
-                obstruct = (value, e, a, excuse);
+                obstruct = (value, e, a, !obstacle);
             }
         }
     }
@@ -667,7 +756,7 @@ fn clearance<R: Real>(
         hypot_r(dx, dy) - inputs.ego_disc_radius - inputs.actor_radii[a] - limits.collision_margin_m
     };
     let clearance = saturate(pair(clear), cap);
-    if excused.is_none() && ignored.is_none() {
+    if roles.iter().all(|r| *r == ActorRole::Obstacle) {
         return (clearance, clearance);
     }
     let obstruction = saturate(pair(obstruct), cap);

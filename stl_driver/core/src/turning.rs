@@ -38,23 +38,23 @@ pub struct JunctionSpan {
     pub exit_m: f64,
 }
 
-/// The speed zone over the junction ahead when the route turns through it,
-/// and whether the ego is in such a turn (`turning`, kept in the driver's
-/// memory).
+/// Where the ego turns through the junction ahead, as `(from, to)` stations
+/// of its rear axle, and whether it is in such a turn (`turning`, kept in
+/// the driver's memory).
 ///
 /// A turn is a swing of the route between the junction's entry and its exit
 /// of at least `signalling.on_deg`, the swing that lights an indicator. The
-/// zone runs from where the ego's front enters the junction to where its
+/// span runs from where the ego's front enters the junction to where its
 /// rear axle leaves it. Inside the junction the entry is the ego, so what is
 /// left of the swing shrinks as the turn is made: once a turn, it stays one
 /// until the ego is out (the indicator goes off earlier, at `off_deg`).
-pub fn turn_zone(
+pub fn turn_span(
     config: &StlDriverConfig,
     junction: Option<JunctionSpan>,
     table: &RouteTable,
     turning: &mut bool,
-) -> Option<SpeedZone> {
-    let (Some(speed_mps), Some(junction)) = (config.turning.speed_mps, junction) else {
+) -> Option<(f64, f64)> {
+    let Some(junction) = junction else {
         *turning = false;
         return None;
     };
@@ -67,16 +67,20 @@ pub fn turn_zone(
         .to_degrees();
     let is_turn = swing_deg >= config.signalling.on_deg;
     *turning = is_turn || (*turning && junction.entry_m == 0.0);
-    turning.then_some(SpeedZone {
-        from_m: entry - config.limits.ego_front_m(),
-        to_m: exit,
+    turning.then_some((entry - config.limits.ego_front_m(), exit))
+}
+
+/// The speed zone over a turn's span ([`turn_span`]) when
+/// `turning.speed_mps` caps it.
+pub fn turn_zone(config: &StlDriverConfig, span: Option<(f64, f64)>) -> Option<SpeedZone> {
+    let (speed_mps, (from_m, to_m)) = (config.turning.speed_mps?, span?);
+    Some(SpeedZone {
+        from_m,
+        to_m,
         speed_mps,
         decel_mps2: config.limits.pace_accel_mps2,
         // A law's cap: kept to, not exceeded by the rule's tolerance.
         hard: true,
-        // Turning across the paths of those beside the ego: it yields to
-        // what comes up from behind on the inside.
-        crossing: true,
     })
 }
 
@@ -116,18 +120,18 @@ mod tests {
         turning: &mut bool,
     ) -> Option<SpeedZone> {
         let junction = span.map(|(entry_m, exit_m)| JunctionSpan { entry_m, exit_m });
-        turn_zone(config, junction, table, turning)
+        turn_zone(config, turn_span(config, junction, table, turning))
     }
 
     #[test]
-    fn off_by_default() {
-        let mut turning = true;
+    fn the_cap_is_off_by_default_and_the_turn_still_seen() {
+        let mut turning = false;
         let config = StlDriverConfig::default();
         assert_eq!(
             zone(&config, &left_turn(0), Some((59.0, 81.0)), &mut turning),
             None
         );
-        assert!(!turning);
+        assert!(turning);
     }
 
     #[test]

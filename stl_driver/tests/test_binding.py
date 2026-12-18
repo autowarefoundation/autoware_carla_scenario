@@ -132,6 +132,7 @@ CONFIGS = {
         "signalling": {"lookahead_m": 30.0, "on_deg": 35.0},
         "passing": {"wait_s": 2.0},
     },
+    "turn speed cap": {"turning": {"speed_mps": 2.78}},
 }
 
 

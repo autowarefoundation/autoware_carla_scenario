@@ -11,9 +11,9 @@ except where they differ by construction:
 - what names the machine or the moment: the environment record, file paths,
   the world's episode id, and the wall-clock timings (``inference_seconds``,
   ``stl_solve_seconds``);
-- what the policy reads off the driver's map, which Pyodide does not write
-  (no roadgen there, #3621): the junction ahead (``junction_ahead_m``,
-  ``junction_exit_m``);
+- what the policy reads off the driver's map, where the Pyodide run had
+  none (no roadgen there, by design: #3621): the junction ahead
+  (``junction_ahead_m``, ``junction_exit_m``);
 - actor ids and frame numbers: each server numbers its actors and frames
   from its own start (a launched mini-carla has loaded maps and ticked
   before the run).  Ids are renamed (an actor by its role, a traffic light
@@ -47,14 +47,19 @@ FLOAT_ABS_TOL = 1e-12
 RESULT_IGNORED = {"environment", "rerun_recording"}
 
 #: (record type, dotted path) of trajectory fields that name the machine or
-#: the moment, or that the policy reads off the driver's map, which a Pyodide
-#: run has none of (#3621).
+#: the moment.
 TRAJECTORY_IGNORED = {
     ("world", "episode"),
     ("map", "lanelet2.path"),
     ("map", "opendrive.path"),
     ("plan", "inference_seconds"),
     ("plan", "debug_scalars.stl_solve_seconds"),
+}
+
+#: Trajectory fields the policy reads off the driver's map: left out only
+#: where the Pyodide run had no map -- by design, as Pyodide has no roadgen
+#: to write one (#3621) -- and compared otherwise.
+MAP_FIELDS = {
     ("plan", "debug_scalars.junction_ahead_m"),
     ("plan", "debug_scalars.junction_exit_m"),
 }
@@ -189,7 +194,22 @@ def _sort_per_actor_runs(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out[:-1]
 
 
-def _normalise(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _has_map_fields(records: list[dict[str, Any]]) -> bool:
+    """Whether any record carries a :data:`MAP_FIELDS` field: whether the
+    policy had a driver map."""
+    for record in records:
+        for kind, path in MAP_FIELDS:
+            node: Any = record if record.get("type") == kind else None
+            for key in path.split("."):
+                node = node.get(key) if isinstance(node, dict) else None
+            if node is not None:
+                return True
+    return False
+
+
+def _normalise(
+    records: list[dict[str, Any]], ignored: set[tuple[str, str]]
+) -> list[dict[str, Any]]:
     ids = _Ids(records)
     first_frame = next(
         (r["start_frame"] for r in records if r.get("type") == "warmup"), 0
@@ -198,7 +218,7 @@ def _normalise(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for record in records:
         kind = record.get("type", "")
         rec = json.loads(json.dumps(record))
-        for kind_ignored, path in TRAJECTORY_IGNORED:
+        for kind_ignored, path in ignored:
             if kind == kind_ignored:
                 *parents, leaf = path.split(".")
                 node = rec
@@ -262,10 +282,14 @@ def compare(native: Path, pyodide: Path) -> list[str]:
         result = json.loads(_one(directory, "*_result.json").read_text())
         results.append({k: v for k, v in result.items() if k not in RESULT_IGNORED})
     _differences(results[0], results[1], "result", out)
-    logs = []
+    raw = []
     for directory in (native, pyodide):
         lines = _one(directory, "*.trajectory.jsonl").read_text().splitlines()
-        logs.append(_normalise([json.loads(line) for line in lines if line]))
+        raw.append([json.loads(line) for line in lines if line])
+    ignored = set(TRAJECTORY_IGNORED)
+    if not _has_map_fields(raw[1]):
+        ignored |= MAP_FIELDS
+    logs = [_normalise(records, ignored) for records in raw]
     if len(logs[0]) != len(logs[1]):
         out.append(
             f"trajectory: {len(logs[0])} records natively, {len(logs[1])} in Pyodide"

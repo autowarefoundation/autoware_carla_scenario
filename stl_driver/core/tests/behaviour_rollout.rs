@@ -11,7 +11,7 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::optimizer::accel_params;
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    knot_step_limit, plan_xy, rollout, Params, RolloutInputs, SpeedZone, N_PARAMS,
+    knot_step_limit, plan_xy, rollout, ActorRole, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -802,7 +802,9 @@ fn beside_the_ego(offset0_m: Option<f64>, following: bool) -> RolloutInputs {
         ..Scenario::default()
     };
     let mut inputs = scenario.inputs(&config());
-    inputs.actor_following = following.then(|| vec![1.0]);
+    if following {
+        inputs.actor_role = vec![ActorRole::Follower];
+    }
     inputs
 }
 
@@ -840,20 +842,13 @@ fn moving_across_into_a_followers_path_is_the_egos_doing() {
 }
 
 #[test]
-fn in_a_crossing_zone_the_ego_yields_to_what_comes_up_beside_it() {
-    let zone = SpeedZone {
-        from_m: -10.0,
-        to_m: 1000.0,
-        speed_mps: 10.0,
-        decel_mps2: 1.5,
-        hard: false,
-        crossing: true,
-    };
+fn turning_through_a_junction_the_ego_yields_to_what_comes_up_beside_it() {
+    let turn = Some((-10.0, 1000.0));
     let mut inputs = beside_the_ego(None, true);
-    inputs.speed_zones = vec![zone];
+    inputs.turning_m = turn;
     assert!(least_clearance(&HOLD, &inputs) < 0.0);
-    // Not a zone it crosses others' paths in: still the follower's gap.
-    inputs.speed_zones[0].crossing = false;
+    // Not turning: still the follower's gap.
+    inputs.turning_m = None;
     assert!(least_clearance(&HOLD, &inputs) > 0.0);
     // Nor one following right behind: it follows the ego through the turn.
     let mut inputs = Scenario {
@@ -861,8 +856,8 @@ fn in_a_crossing_zone_the_ego_yields_to_what_comes_up_beside_it() {
         ..Scenario::default()
     }
     .inputs(&config());
-    inputs.actor_following = Some(vec![1.0]);
-    inputs.speed_zones = vec![zone];
+    inputs.actor_role = vec![ActorRole::Follower];
+    inputs.turning_m = turn;
     assert!(least_clearance(&HOLD, &inputs) > 0.0);
 }
 
