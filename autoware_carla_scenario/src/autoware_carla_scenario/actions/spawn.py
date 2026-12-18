@@ -116,9 +116,9 @@ def _no_props_error(label: str, blueprints: Sequence[str]) -> ValueError:
     """
     names = ", ".join(repr(name) for name in blueprints)
     return ValueError(
-        f"{label}: this server has no prop {names}, so nothing it places "
-        "would stand; the scenario cannot be run on this server (mini-carla "
-        "has no static.prop.* blueprints)"
+        f"{label}: the server has none of the props it places ({names}), so "
+        "none would stand; the scenario cannot be run on this server "
+        "(mini-carla, for one, has no static.prop.* blueprint)"
     )
 
 
