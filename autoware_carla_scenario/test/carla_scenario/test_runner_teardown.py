@@ -1447,3 +1447,38 @@ def test_metrics_not_judged_keeps_an_earlier_reason() -> None:
     assert statuses[2].details["reason"] == "RuntimeError: worker died"
     assert "ng_seconds" not in statuses[2].details
     assert not statuses[2].satisfied
+
+
+def test_an_action_needing_blueprints_the_server_lacks_is_refused_at_setup(
+    tmp_path: Path,
+) -> None:
+    """Checked once setup() has registered the actions: the run errors before
+    the ego is spawned, the warm-up ticked or any action's trigger asked."""
+    from autoware_carla_scenario import CarlaWorldPose, SpawnAction
+
+    scenarios: list[Any] = []
+    runners: list[ScenarioRunner] = []
+    ego = _Ego()
+    cone = SpawnAction(
+        name="cone", position=CarlaWorldPose(0.0, 0.0, 0.0), label="the_cone"
+    )
+    ticks: list[int] = []
+
+    def setup() -> None:
+        scenarios[0].registered_actions.return_value = [cone]
+        world: Any = runners[0]._world
+        # No blueprint matches (a MagicMock's len() is 0).
+        world.get_blueprint_library.return_value.filter.return_value = []
+        ticks.append(world.tick.call_count)
+
+    with pytest.raises(ValueError, match="the_cone: the server has none"):
+        _stand_in_run(
+            tmp_path,
+            ego=ego,
+            setup=setup,
+            scenario_out=scenarios,
+            runner_out=runners,
+        )
+    ego.spawn.assert_not_called()
+    world: Any = runners[0]._world
+    assert world.tick.call_count == ticks[0]

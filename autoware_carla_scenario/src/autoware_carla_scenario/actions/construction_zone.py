@@ -29,12 +29,9 @@ placed, the pose is resolved on the route, and ``start_s`` and ``end_s`` count
 from where it lands, along that lane.  A pose the route cannot place is said
 once and the zone is not placed.
 
-The objects of a kind whose prop the server does not have are skipped, said
-once with the blueprints missing.  A server with none of the zone's props
-(mini-carla has no ``static.prop.*``) would leave an empty road, and a run
-judged on it would pass or fail on what it was not written to test: placing
-the zone raises instead, and the run errors -- the scenario cannot be run on
-that server, as one whose route search matches nothing on the map cannot.
+A kind of object whose prop the server does not have is skipped, said once;
+a zone with none of its props is refused at setup
+(:meth:`ConstructionZoneAction.required_blueprints`; docs/adversity.md).
 """
 
 from __future__ import annotations
@@ -42,6 +39,7 @@ from __future__ import annotations
 import logging
 import math
 import operator
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Optional
 
 import lanelet2.core
@@ -71,12 +69,7 @@ from ..trajectory.relative_lane import _centreline, _point_at, advance_along_lan
 from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
 from .base import BaseAction, TickTiming
-from .spawn import (
-    SpawnAction,
-    _no_props_error,
-    check_prop_blueprint,
-    remove_prop,
-)
+from .spawn import SpawnAction, check_prop_blueprint, remove_prop
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -142,8 +135,6 @@ class ConstructionZoneAction(_BackendAction):
             *start_time*, an *end_time* not after it, or a *route_pose* that
             is not a lane route pose, or one with an ``offset`` or a ``yaw``
             (the zone's side and offset say where across the lane it is).
-            When the zone is placed: a server with no prop for any of its
-            objects, before any traffic is cleared or lane closed.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -260,6 +251,30 @@ class ConstructionZoneAction(_BackendAction):
         # The tolerance execute() places the zone with at elapsed 0.
         return self._start_time > 1e-9 or self._end_time is not None
 
+    def required_blueprints(self) -> Mapping[str, frozenset[str]]:
+        """The props of the kinds of object the zone places, at least one of
+        which the server must have.  Its kinds do not depend on the lane's
+        width; with a *route_pose*, where the zone lands on the route (which
+        decides whether it has a warning zone) is not known before the run,
+        so every kind's prop counts."""
+        kinds = set(self._blueprints)
+        if self._route_pose is None:
+            try:
+                kinds = {
+                    item.kind
+                    for item in construction_layout(
+                        self._start_s,
+                        self._end_s,
+                        _DEFAULT_LANE_WIDTH_M,
+                        self._settings,
+                    )
+                }
+            except ValueError:
+                pass  # refused when the zone is placed, naming why
+        if not kinds:
+            return {}
+        return {self.label: frozenset(self._blueprints[kind] for kind in kinds)}
+
     @property
     def cleared(self) -> bool:
         """Whether the zone has come and gone."""
@@ -373,13 +388,6 @@ class ConstructionZoneAction(_BackendAction):
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
         objects = construction_layout(start_s, end_s, width, self._settings)
-        # Fetched once for every prop of the zone, and read before the zone
-        # touches the traffic.  Each prop reads the road near its lanelet's
-        # own height (SpawnAction), so a zone on a road under an overpass
-        # stands on that road.
-        library = world.get_blueprint_library()
-        available = self._available_kinds(library, {item.kind for item in objects})
-        ground = road_height(run_carla_map(world))
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
@@ -392,6 +400,27 @@ class ConstructionZoneAction(_BackendAction):
                 self._close(
                     world, driver, _spans(features, start, min(closed), max(closed))
                 )
+        # Fetched once for every prop of the zone, and a missing prop said once.
+        library = world.get_blueprint_library()
+        # Each prop reads the road near its lanelet's own height (SpawnAction),
+        # so a zone on a road under an overpass stands on that road.
+        ground = road_height(run_carla_map(world))
+        needed = {item.kind for item in objects}
+        available: dict[str, "carla.ActorBlueprint"] = {}
+        for kind in needed:
+            found = library.filter(self._blueprints[kind])
+            if len(found) > 0:
+                available[kind] = found[0]
+        missing = needed - available.keys()
+        if missing:
+            logger.warning(
+                "%s: CARLA has no prop %s; those objects are skipped",
+                self.label,
+                ", ".join(
+                    f"{self._blueprints[kind]!r} for a {kind}"
+                    for kind in sorted(missing)
+                ),
+            )
         for index, item in enumerate(objects):
             if item.kind not in available:
                 continue
@@ -412,7 +441,7 @@ class ConstructionZoneAction(_BackendAction):
                 blueprint=self._blueprints[item.kind],
                 label=self.label,
             )
-            if added.apply(world, library, ground):
+            if added.apply(world, library, ground, available[item.kind]):
                 self._props.append(name)
         logger.info(
             "%s: %d of %d objects placed on lanelet %d from s=%.1f to %.1f",
@@ -423,37 +452,6 @@ class ConstructionZoneAction(_BackendAction):
             start_s,
             end_s,
         )
-
-    def _available_kinds(
-        self, library: "carla.BlueprintLibrary", needed: set[str]
-    ) -> set[str]:
-        """The kinds of object of *needed* (the layout's) whose prop the
-        server has.  The objects of a kind it lacks are skipped, the
-        blueprints that are missing said once.
-
-        Raises:
-            ValueError: The server has none of them: no object would stand,
-                and a run on a road without the zone would be judged on what
-                it was not written to test, so it errors (the scenario cannot
-                be run on this server).
-        """
-        missing = {
-            kind: self._blueprints[kind]
-            for kind in sorted(needed)
-            if len(library.filter(self._blueprints[kind])) == 0
-        }
-        if not missing:
-            return set(needed)
-        if len(missing) == len(needed):
-            raise _no_props_error(self.label, sorted(set(missing.values())))
-        logger.warning(
-            "%s: this server has no prop for %s; those objects are skipped, "
-            "the zone's %s placed",
-            self.label,
-            ", ".join(f"a {kind} ({name!r})" for kind, name in missing.items()),
-            ", ".join(sorted(set(needed) - set(missing))),
-        )
-        return set(needed) - set(missing)
 
     def _clear_zone(
         self,

@@ -37,7 +37,7 @@ from .conditions.base import (
     find_actor_by_role_name,
     is_post_run,
 )
-from .actions.base import reset_control_slots
+from .actions.base import check_required_blueprints, reset_control_slots
 from .perception_fault import reset_perception_faults
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME, FIXED_DELTA_SECONDS
 from .debug_markers import DebugMarkers
@@ -2265,6 +2265,8 @@ class ScenarioRunner:
             # previous scenario injected misreports nothing in this one.
             reset_perception_faults()
             scenario.setup()
+            # Before the warm-up: see check_required_blueprints.
+            check_required_blueprints(scenario.registered_actions(), world)
             # What setup() registered may need a backend the queue could not
             # see before (a Python scenario's actions): started now, before
             # the run ticks, or the run is refused.

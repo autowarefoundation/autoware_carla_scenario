@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
 from ..enum_settings import bool_setting
@@ -103,23 +104,6 @@ def check_prop_blueprint(label: str, blueprint: object) -> None:
             f"{label}: a prop's blueprint must be one CARLA prop id "
             f"(static.prop.*, no wildcards), not {shown(blueprint)}"
         )
-
-
-def _no_props_error(label: str, blueprints: Sequence[str]) -> ValueError:
-    """The error for an action that places props none of which the server
-    has: *blueprints*, the ones it asked for.
-
-    A run on a scene without them would be judged -- passed or failed -- on
-    a road without what it was written to test, so it errors instead, as a
-    run errors whose route search matches nothing on the map, or whose
-    vehicle has no blueprint on the server: it cannot be run here.
-    """
-    names = ", ".join(repr(name) for name in blueprints)
-    return ValueError(
-        f"{label}: the server has none of the props it places ({names}), so "
-        "none would stand; the scenario cannot be run on this server "
-        "(mini-carla, for one, has no static.prop.* blueprint)"
-    )
 
 
 #: Metres apart the places on along its lane a spawn whose place is taken
@@ -324,10 +308,9 @@ class SpawnAction(BaseAction):
             non-finite or boolean *shift_max*, *speed*, *length* or *width*;
             a prop *blueprint* that is not one ``static.prop.*`` id (a glob,
             a vehicle, a walker); *lanes* that are not lanelet ids above 0
-            (a string, a boolean, a fraction) (#3298).  When it fires, for a
-            prop whose *blueprint* the server does not have: nothing would
-            stand, so the run errors rather than being judged on a scene
-            without it.
+            (a string, a boolean, a fraction) (#3298).  A scenario with a
+            prop whose *blueprint* the server does not have is refused at
+            setup (:meth:`required_blueprints`; docs/adversity.md).
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -526,6 +509,13 @@ class SpawnAction(BaseAction):
         self._spawned = []
         return out
 
+    def required_blueprints(self) -> Mapping[str, frozenset[str]]:
+        """A prop's blueprint, which the server must have; an entity's is
+        its own entity's to check."""
+        if not self._name:
+            return {}
+        return {self.label: frozenset({self._blueprint})}
+
     def execute(self, world: "carla.World") -> None:
         """Bring the entity in, or add the prop."""
         self.apply(world)
@@ -535,6 +525,7 @@ class SpawnAction(BaseAction):
         world: "carla.World",
         library: Optional["carla.BlueprintLibrary"] = None,
         ground: Optional[Callable[[float, float, float], Optional[float]]] = None,
+        prop: Optional["carla.ActorBlueprint"] = None,
     ) -> bool:
         """Spawn now; whether it was done.
 
@@ -542,16 +533,11 @@ class SpawnAction(BaseAction):
         registering it, and may place many props in one tick: *library* is
         the world's blueprint library and *ground* the road height under a
         point, read near a hint height
-        (:func:`~..trajectory.resolve.road_height`), fetched once for them
-        all.
-
-        Raises:
-            ValueError: A prop whose blueprint the server does not have: the
-                scenario cannot be run on it, and the run errors rather than
-                being judged on a scene without the prop.
+        (:func:`~..trajectory.resolve.road_height`), and *prop* the prop's
+        blueprint found in it, fetched once for them all.
         """
         if self._name:
-            return self._add_prop(world, library, ground)
+            return self._add_prop(world, library, ground, prop)
         return self._bring_in(world)
 
     # -- a declared road user ------------------------------------------------
@@ -799,9 +785,19 @@ class SpawnAction(BaseAction):
         world: "carla.World",
         library: Optional["carla.BlueprintLibrary"],
         ground: Optional[Callable[[float, float, float], Optional[float]]],
+        prop: Optional["carla.ActorBlueprint"],
     ) -> bool:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        if prop is None:
+            blueprints = world.get_blueprint_library() if library is None else library
+            found = blueprints.filter(self._blueprint)
+            if len(found) == 0:
+                # Refused at setup (required_blueprints); an action applied
+                # by hand is not checked there.
+                logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
+                return False
+            prop = found[0]
         place = self._place(world, -1, _PROP_HALF_M, _PROP_HALF_M)
         if place is None:
             return False
@@ -817,17 +813,13 @@ class SpawnAction(BaseAction):
                 surface = given(x, y, z)
             if surface is not None:
                 height = float(surface) + _LIFT_M
-        blueprints = world.get_blueprint_library() if library is None else library
-        found = blueprints.filter(self._blueprint)
-        if len(found) == 0:
-            raise _no_props_error(self.label, [self._blueprint])
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )
         # A name already standing is replaced; taken away first, as it may
         # stand on the very spot.
         remove_prop(self._name)
-        actor = world.try_spawn_actor(found[0], transform)
+        actor = world.try_spawn_actor(prop, transform)
         if actor is None:
             logger.warning(
                 "%s: CARLA refused prop '%s' at (%.1f, %.1f)",
