@@ -296,3 +296,45 @@ def _switched_lights_forgotten() -> Iterator[None]:
 
     yield
     world_reset._LIGHTS_SWITCHED.clear()
+
+
+@pytest.fixture(autouse=True)
+def _scenario_registry_left_as_found() -> Iterator[None]:
+    """Put back the scenarios and config directories the registry held when
+    a test started.
+
+    The registry is module-level: a scenario, document or config directory a
+    test registered (``preview.main`` registers the previewed document and its
+    ``conf``) would stay registered for every later test of the same xdist
+    worker, and a ``'*'`` pattern there would match it (#3646).  The tables
+    the test found are refilled in place, so a test that swapped them with
+    ``monkeypatch`` is undone whichever teardown runs first.
+
+    Two things a test may do once per process are kept consistent with that:
+    whether the plugins were loaded is put back too, so a later call walks
+    them again and registers the framework's config directory the restored
+    list lacks; and the built-in scenarios a first import of
+    ``examples.run`` registered during the test stay registered, since that
+    import does not run again.
+    """
+    from autoware_carla_scenario import registry
+
+    tables = (
+        registry._SCENARIO_REGISTRY,
+        registry._SCENARIO_CLASSES,
+        registry._SCENARIO_DOCUMENTS,
+    )
+    found = [dict(table) for table in tables]
+    conf_dirs = registry._CONF_DIRS
+    found_conf_dirs = list(conf_dirs)
+    found_builtins = set(registry._BUILTIN_SCENARIOS)
+    plugins_loaded = registry._plugins_loaded
+    yield
+    new_builtins = set(registry._BUILTIN_SCENARIOS) - found_builtins
+    for table, copy in zip(tables, found):
+        kept = {name: table[name] for name in new_builtins if name in table}
+        table.clear()
+        table.update(copy)
+        table.update(kept)
+    conf_dirs[:] = found_conf_dirs
+    registry._plugins_loaded = plugins_loaded

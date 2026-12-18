@@ -90,7 +90,11 @@ def glob_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return []
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
-    monkeypatch.setattr(registry, "_CONF_DIRS", list(registry.get_conf_dirs()))
+    # Only what the walk registers: the framework's conf dir, then this
+    # package's. Not a copy of the registered dirs, which would carry over a
+    # conf dir an earlier test of the worker left registered (a preview's
+    # ``my_cut_in``) and let it match '*'.
+    monkeypatch.setattr(registry, "_CONF_DIRS", [])
     monkeypatch.setattr(registry, "_plugins_loaded", False)
     # As the CLI's main() does before it resolves a pattern.
     registry.load_scenario_plugins()
