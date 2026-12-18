@@ -2781,6 +2781,10 @@ read, naming the option, and so is a path that does not exist, as a
 directory with no log under it is (exit 2). So is an <code>--object-ids</code> file with an id that is not an int32 &gt;= 0, or
 with two keys of one role (<code>ego</code> and <code>hero</code>). Ctrl-C prints
 <code>scenario-wosac: interrupted</code> and exits 130.</p>
+<p>As for a <a href="../t4_scene/">T4 Scene</a>, only regular files under a directory are
+logs (and, for <code>pack</code>, rollouts): a FIFO or anything else of the name that
+is no regular file is left out with a warning, and one named on the command
+line fails, naming it, without being opened (#3604).</p>
 <h3 id="pack"><code>pack</code><a class="headerlink" href="#pack" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3152,7 +3156,7 @@ duplicate file in Protobuf's descriptor pool).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 20:42:35 UTC"><span class="timeago" datetime="2026-12-10T20:42:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 20:42:35 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 00:01:40 UTC"><span class="timeago" datetime="2026-12-18T00:01:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 00:01:40 UTC">2026-12-18</span>
   </span>
 
     

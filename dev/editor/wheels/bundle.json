@@ -18,7 +18,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "32.1.4"
+   "version": "32.2.0"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
