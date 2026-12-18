@@ -12,6 +12,7 @@ from autoware_carla_scenario.constants import FIXED_DELTA_SECONDS
 from autoware_carla_scenario.scenario_runner import (
     _destroy_all_dynamic_actors,
     _ScenarioClock,
+    check_max_tick_rate,
 )
 
 
@@ -203,6 +204,52 @@ class TestTickPacing:
 
         with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be at least"):
             ScenarioQueue(max_tick_rate_hz=1e-10)
+
+    @pytest.mark.parametrize(
+        "rate",
+        [
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            True,
+            False,
+            "20",
+            pytest.param(10**400, id="10**400"),
+        ],
+    )
+    def test_a_rate_that_is_not_a_finite_number_is_refused(self, rate: Any):
+        # NaN and +-inf ran uncapped and True at 1 Hz (#3660).
+        with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be"):
+            check_max_tick_rate(rate)
+        with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be"):
+            _make_runner(rate)
+
+    @pytest.mark.parametrize("rate", [float("nan"), float("inf"), True, "20"])
+    def test_the_queue_refuses_a_rate_that_is_not_a_finite_number(self, rate: Any):
+        from autoware_carla_scenario import ScenarioQueue
+
+        with pytest.raises(ValueError, match=r"^max_tick_rate_hz must be"):
+            ScenarioQueue(max_tick_rate_hz=rate)
+
+    @pytest.mark.parametrize(
+        ("rate", "checked"),
+        [(None, None), (0, 0.0), (-5, -5.0), (20, 20.0), (1e-9, 1e-9)],
+    )
+    def test_none_a_rate_of_zero_or_less_and_a_valid_rate_are_kept(
+        self, rate: Any, checked: float | None
+    ):
+        assert check_max_tick_rate(rate) == checked
+
+    @pytest.mark.parametrize("rate", [None, 0, -5.0])
+    def test_none_or_a_rate_of_zero_or_less_leaves_the_run_uncapped(self, rate: Any):
+        clock = _FakeClock()
+        self._pace(_make_runner(rate), clock, times=3)
+        assert clock.slept == []
+
+    def test_an_int_rate_paces_as_its_float(self):
+        clock = _FakeClock()
+        self._pace(_make_runner(20), clock, times=2)
+        assert clock.slept == pytest.approx([0.05])
 
 
 class _FakeActor:
