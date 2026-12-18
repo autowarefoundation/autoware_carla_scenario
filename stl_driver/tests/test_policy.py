@@ -804,3 +804,129 @@ def test_a_rule_that_does_not_fit_the_horizon_is_refused_at_construction():
     late = Rule("late", Always(column("speed", Col.SPEED) > 0.0, interval=[0, 400]), 1.0, 1.0)
     with pytest.raises(ValueError, match="late"):
         EgoPolicy(rules=RuleSet([late]))
+
+
+# ---------------------------------------------------------------------------
+# Non-finite inputs (#3626)
+# ---------------------------------------------------------------------------
+
+
+def _set_actor_reading(actor: CarlaActorState, field: str, value: float) -> None:
+    if field == "position":
+        actor.pose_local_to_aabb.vec.x = value
+    elif field == "quat_xyzw":
+        actor.pose_local_to_aabb.quat.w = value
+    elif field == "velocity_mps":
+        actor.dynamic_state.linear_velocity.y = value
+    else:
+        actor.aabb.size_y = value
+
+
+def scene_with_a_broken_actor(field: str, value: float) -> CarlaRendererData:
+    """A stopped car 30 m ahead, and a second actor with one reading broken."""
+    data = stopped_car_ahead(30.0)
+    broken = CarlaActorState()
+    broken.CopyFrom(data.actors[0])
+    broken.track_id = "broken"
+    broken.pose_local_to_aabb.vec.x = 12.0
+    _set_actor_reading(broken, field, value)
+    data.actors.append(broken)
+    return data
+
+
+@pytest.mark.parametrize("field", ["position", "quat_xyzw", "velocity_mps", "size_m"])
+@pytest.mark.parametrize(
+    "value",
+    # 1e39 is finite as a float64 but beyond float32's range: the protocol's
+    # fields are float32, so it reads back infinite.
+    [float("nan"), float("inf"), float("-inf"), 1e39],
+)
+def test_an_actor_with_a_non_finite_reading_is_dropped(policy, caplog, field, value):
+    """It used to be written as a bare NaN/Infinity token the core refused,
+    failing the whole step; the rest of the scene is planned as without it."""
+    expected = policy.drive(
+        context(
+            route=straight_route(), renderer_data=stopped_car_ahead(30.0), uuid=fresh(policy, "f")
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._dropped_actors = type(policy._dropped_actors)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor(field, value),
+                uuid=fresh(policy, "f"),
+            )
+        )
+    assert_same_plan(actual, expected)
+    assert actual.debug_scalars["n_actor_discs"] == expected.debug_scalars["n_actor_discs"]
+    assert "'broken'" in caplog.text
+    assert field in caplog.text
+
+
+def test_a_float32_reading_just_inside_its_range_is_kept():
+    """Only what is not finite is dropped, not what is merely large."""
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("velocity_mps", 3.0e38)
+    assert isinstance(_actor(data.actors[1]), dict)
+
+
+def test_dropped_actors_are_warned_of_at_a_limited_rate(policy, caplog, monkeypatch):
+    """A broken actor arrives every step; the log says so once in a while,
+    with how many were dropped in between."""
+    from stl_driver import policy as policy_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(policy_module.time, "monotonic", lambda: clock[0])
+    policy._dropped_actors = type(policy._dropped_actors)()
+    uuid = fresh(policy, "rate")
+    data = scene_with_a_broken_actor("position", float("nan"))
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        for _ in range(5):
+            policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
+            clock[0] += 0.1
+        assert len([r for r in caplog.records if "non-finite" in r.getMessage()]) == 1
+        clock[0] += policy_module.DROPPED_ACTOR_WARNING_INTERVAL_S
+        policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
+    warnings = [r.getMessage() for r in caplog.records if "non-finite" in r.getMessage()]
+    assert len(warnings) == 2
+    assert warnings[1].startswith("dropped 5 actor")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_route_waypoint_is_refused_by_name(policy, value):
+    """Dropping or moving it would change the route without saying so."""
+    route = straight_route()
+    route[5, 1] = value
+    with pytest.raises(ValueError, match=r"route waypoint 5 of \d+ is not finite"):
+        policy.drive(context(route=route, uuid=fresh(policy, "route")))
+
+
+@pytest.mark.parametrize("field", ["position", "quat_xyzw"])
+def test_a_non_finite_anchor_is_refused_by_name(policy, field):
+    ctx = context(route=straight_route(), uuid=fresh(policy, "anchor"))
+    pose = Pose.identity()
+    # Set after construction: `Pose` itself refuses a quaternion it cannot
+    # normalise, but nothing stops a runtime's pose from holding a NaN.
+    getattr(pose, field)[0] = float("nan")
+    ctx.session.ego_trajectory = Trajectory([TIME_NOW_US], [pose])
+    with pytest.raises(ValueError, match=rf"anchor .* {field} is not finite"):
+        policy.drive(ctx)
+
+
+def test_any_non_finite_number_left_fails_readably(policy, monkeypatch):
+    """Should a reading slip past the checks, it is not written as a token
+    the core cannot parse."""
+    from stl_driver import policy as policy_module
+
+    real = policy_module._step_input
+
+    def leaky(*args, **kwargs):
+        step = real(*args, **kwargs)
+        step["speed_mps"] = float("nan")
+        return step
+
+    monkeypatch.setattr(policy_module, "_step_input", leaky)
+    with pytest.raises(ValueError, match="JSON compliant"):
+        policy.drive(context(route=straight_route(), uuid=fresh(policy, "leak")))

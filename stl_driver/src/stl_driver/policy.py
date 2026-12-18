@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import replace
@@ -44,6 +45,11 @@ from stl_driver.stl import RuleSet
 __all__ = ["EgoPolicy", "warmed_up_policy"]
 
 logger = logging.getLogger(__name__)
+
+#: Seconds between two warnings of actors dropped for a non-finite reading.
+#: A runtime that sends one such actor usually sends it every step (10 Hz),
+#: so the warning says how many were dropped since the last one instead.
+DROPPED_ACTOR_WARNING_INTERVAL_S = 10.0
 
 
 class _RoadQuery:
@@ -150,6 +156,7 @@ class EgoPolicy(BaseDriver):
         # concurrent gRPC handler threads plan in parallel.
         self._rollouts: OrderedDict[str, _core.Driver] = OrderedDict()
         self._rollouts_lock = threading.Lock()
+        self._dropped_actors = _DroppedActorLog()
 
     def _new_driver(self) -> _core.Driver:
         """A core driver for one session, with this policy's config and rules."""
@@ -221,7 +228,8 @@ class EgoPolicy(BaseDriver):
                         "anchor": {"position": [0.0, 0.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
                         "speed_mps": 5.0,
                         "accel_mps2": 0.0,
-                    }
+                    },
+                    allow_nan=False,
                 )
             )
         except Exception:  # noqa: BLE001
@@ -246,10 +254,17 @@ class EgoPolicy(BaseDriver):
             state = session.latest_dynamic_state()
             accel_mps2 = float(state.linear_acceleration.x) if state is not None else None
 
-        step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2)
+        dropped: list[str] = []
+        step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, dropped)
+        if dropped:
+            self._dropped_actors.record(dropped)
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
-        output = json.loads(driver.step(json.dumps(step_input), road))
+        # `allow_nan=False`: a non-finite number would be written as a bare
+        # `NaN`/`Infinity` token, which the core refuses with only a column
+        # number to go on (#3626). Every reading is checked above; should one
+        # slip through, this fails naming the cause instead.
+        output = json.loads(driver.step(json.dumps(step_input, allow_nan=False), road))
         if road is not None and road.error is not None and not unreadable_before:
             logger.warning(
                 "the map cannot say where the road is; lateral offsets are driven as asked",
@@ -263,19 +278,73 @@ def _number(value: Any) -> float:
     return float(value)
 
 
+class _DroppedActorLog:
+    """Warns of actors dropped for a non-finite reading, at most once every
+    :data:`DROPPED_ACTOR_WARNING_INTERVAL_S`, counting those in between."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last_warning_s: float | None = None
+        self._unreported = 0
+
+    def record(self, dropped: list[str]) -> None:
+        now_s = time.monotonic()
+        with self._lock:
+            self._unreported += len(dropped)
+            if (
+                self._last_warning_s is not None
+                and now_s - self._last_warning_s < DROPPED_ACTOR_WARNING_INTERVAL_S
+            ):
+                return
+            count, self._unreported = self._unreported, 0
+            self._last_warning_s = now_s
+        logger.warning(
+            "dropped %d actor reading(s) with a non-finite value since the last warning "
+            "(at most one warning every %.0f s), the planner does not see them; this step: %s",
+            count,
+            DROPPED_ACTOR_WARNING_INTERVAL_S,
+            "; ".join(dropped),
+        )
+
+
 def _step_input(
     ctx: DriveContext,
     route: np.ndarray,
     anchor: Pose | None,
     speed_mps: float,
     accel_mps2: float | None,
+    dropped_actors: list[str] | None = None,
 ) -> dict[str, Any]:
     """What the core's step reads (``StepInput``, ``core/README.md``), from a
-    ``DriveContext`` and the session snapshot."""
+    ``DriveContext`` and the session snapshot.
+
+    A route waypoint or an anchor that is not finite is refused with a
+    ``ValueError`` naming it: there is no plan to make without them, and
+    dropping or moving a waypoint would silently change the route. An actor
+    that is not finite is left out, described in ``dropped_actors``.
+    """
     data = ctx.renderer_data
+    route = route.reshape(-1, 3) if route.size else route.reshape(0, 3)
+    bad_rows = np.flatnonzero(~np.isfinite(route).all(axis=1))
+    if bad_rows.size:
+        index = int(bad_rows[0])
+        raise ValueError(
+            f"step input: route waypoint {index} of {len(route)} is not finite: "
+            f"{route[index].tolist()} ({bad_rows.size} such waypoint(s))"
+        )
+    if anchor is not None:
+        for field, values in (
+            ("position", anchor.position),
+            ("quat_xyzw", anchor.quat_xyzw),
+        ):
+            if not np.isfinite(values).all():
+                raise ValueError(
+                    f"step input: the anchor (the ego's latest pose) {field} is not finite: "
+                    f"{np.asarray(values).tolist()}"
+                )
     step: dict[str, Any] = {
         "time_now_us": int(ctx.time_now_us),
-        "route": route.reshape(-1, 3).tolist() if route.size else [],
+        "route": route.tolist(),
         "anchor": None
         if anchor is None
         else {
@@ -286,7 +355,15 @@ def _step_input(
         "accel_mps2": None if accel_mps2 is None else _text_if_not_finite(accel_mps2),
     }
     if data is not None:
-        step["actors"] = [_actor(actor) for actor in data.actors]
+        actors = []
+        for actor in data.actors:
+            converted = _actor(actor)
+            if isinstance(converted, str):
+                if dropped_actors is not None:
+                    dropped_actors.append(converted)
+            else:
+                actors.append(converted)
+        step["actors"] = actors
         step["traffic_light"] = {
             "state": TrafficLightState.Name(data.ego_traffic_light).removeprefix(
                 "TRAFFIC_LIGHT_STATE_"
@@ -323,16 +400,31 @@ def _velocity_limit_mps(data: CarlaRendererData) -> float | None:
     return value if math.isfinite(value) else None
 
 
-def _actor(actor: Any) -> dict[str, Any]:
+def _actor(actor: Any) -> dict[str, Any] | str:
+    """An actor as the core reads it, or, should a reading not be finite,
+    why it is left out.
+
+    The readings are the protocol's ``float`` (float32) fields, so a value
+    the runtime set beyond float32's range already reads back infinite here.
+    """
     pose = actor.pose_local_to_aabb
     velocity = actor.dynamic_state.linear_velocity
+    position = [pose.vec.x, pose.vec.y, pose.vec.z]
+    quat_xyzw = [pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w]
+    velocity_mps = [velocity.x, velocity.y, velocity.z]
+    size_m = [actor.aabb.size_x, actor.aabb.size_y]
+    for field, values in (
+        ("position", position),
+        ("quat_xyzw", quat_xyzw),
+        ("velocity_mps", velocity_mps),
+        ("size_m", size_m),
+    ):
+        if not all(math.isfinite(value) for value in values):
+            return f"actor {actor.track_id!r} ({actor.type_id}) {field} {values}"
     return {
-        "pose": {
-            "position": [pose.vec.x, pose.vec.y, pose.vec.z],
-            "quat_xyzw": [pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w],
-        },
-        "velocity_mps": [velocity.x, velocity.y, velocity.z],
-        "size_m": [actor.aabb.size_x, actor.aabb.size_y],
+        "pose": {"position": position, "quat_xyzw": quat_xyzw},
+        "velocity_mps": velocity_mps,
+        "size_m": size_m,
     }
 
 

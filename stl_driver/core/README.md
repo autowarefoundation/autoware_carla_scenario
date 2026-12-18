@@ -146,6 +146,11 @@ no stop line applies. `road_extents` (one entry per route waypoint, what
 `MapFiles.drivable_extent` would say) stands in for the map; without it a
 lateral offset is driven as asked.
 
+A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
+(`stl_driver.policy`) never writes one: it leaves out an actor with a
+non-finite reading (with a rate-limited warning) and refuses a non-finite
+route waypoint or anchor with a `ValueError` naming it.
+
 ### `StepOutput` (JSON)
 
 ```json
