@@ -131,10 +131,18 @@ ROOTS = (
 )
 
 #: Requirements left out of the closure, and why: a dependency no preview
-#: run imports and no Pyodide build exists of.  None today: grpcio, which
+#: run imports, or one the worker stands a stub in for (boot.py).  Leaving
+#: one out leaves out what only it needs.  (grpcio, which
 #: carla-driver-interface needs for its gRPC transport, carries the marker
-#: ``sys_platform != 'emscripten'`` since 2.9.0.
-EXCLUDED: dict[str, str] = {}
+#: ``sys_platform != 'emscripten'`` since 2.9.0.)  CI's ``preview`` job runs
+#: the starter with this bundle and compares it with a native run.
+EXCLUDED: dict[str, str] = {
+    "z3-solver": "the sweeper's constraint solver: a preview runs one "
+    "concrete document, and never imports it",
+    "pytest": "the framework's pytest fixtures: never imported by a run",
+    "matplotlib": "pyxodr's plotting only: the worker stands "
+    "matplotlib_stub.py in for it",
+}
 
 #: Projects whose PyPI release is an sdist only, known to be pure Python:
 #: the bundle builds their wheel with ``uv build``.  Any other project needs
@@ -821,6 +829,7 @@ def main(argv: list[str] | None = None) -> int:
             if cand.source == "pyodide":
                 # Pyodide's lock knows the shared libraries a wheel needs.
                 depends = {canonicalize_name(d) for d in plock[name]["depends"]}
+                depends -= EXCLUDED.keys()
             packages[name] = _lock_entry(cand, path, depends, file_name)
             sources[name] = {"version": str(cand.version), "source": cand.source}
             if cand.source == "pypi":
@@ -835,7 +844,7 @@ def main(argv: list[str] | None = None) -> int:
         while todo:
             for dep in plock[todo.pop()]["depends"]:
                 dname = canonicalize_name(dep)
-                if dname in packages:
+                if dname in packages or dname in EXCLUDED:
                     continue
                 entry = dict(plock[dname])
                 if args.remote:
@@ -844,7 +853,9 @@ def main(argv: list[str] | None = None) -> int:
                     shutil.copy2(dist / entry["file_name"], out / entry["file_name"])
                 entry["name"] = dname
                 entry["depends"] = sorted(
-                    canonicalize_name(d) for d in entry["depends"]
+                    canonicalize_name(d)
+                    for d in entry["depends"]
+                    if canonicalize_name(d) not in EXCLUDED
                 )
                 packages[dname] = entry
                 sources[dname] = {"version": entry["version"], "source": "pyodide"}
