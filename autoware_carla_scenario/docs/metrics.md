@@ -149,6 +149,15 @@ are not road users. `collision_*` reads the boxes, not CARLA's collision
 sensor (`CollisionCondition`): it sees a collision as AlpaSim does, and tells
 the front from the rear.
 
+A road user whose `x` or `y` is NaN or infinite cannot be placed, so it is
+left out of the scene (with a warning the first time for each actor), as the
+CommonRoad metrics leave it out: it is in no collision and is no obstacle.
+One placed but whose box cannot be read (turned NaN degrees, say), or any
+road user seen from an ego whose own position or heading is not finite, reads
+as touching the ego: a collision, and `min_distance_to_obstacle_m` of `0`.
+A reading that is broken where the road user is known to be fails the run
+loudly rather than passing it as clear.
+
 The boxes are compared on the ground, as AlpaSim's are, on the ego's level of
 road. A road user whose box is more than 1 m above or below the ego's (each
 box from its centre's height, the actor's origin plus the box's offset, less
