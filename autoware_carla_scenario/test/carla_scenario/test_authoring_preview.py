@@ -76,19 +76,12 @@ def _override_values(overrides: list[str]) -> dict[str, Any]:
 
 #: Directory and file names to pass through Hydra's override grammar: all but
 #: the space break the parse unquoted, or (the comma) make the value a sweep
-#: (#3663); the space, which Hydra takes as it is, checks quoting keeps it;
-#: a `${`, which OmegaConf would interpolate, checks it is escaped (#3665).
-AWKWARD_NAMES = [
-    "O'Neil",
-    "a,b",
-    "x=y",
-    "a#b",
-    "Map (copy)",
-    "two words",
-    "~me",
-    "${oc.env:HOME}",
-    "a\\${b",
-]
+#: (#3663); the space, which Hydra takes as it is, checks quoting keeps it.
+AWKWARD_NAMES = ["O'Neil", "a,b", "x=y", "a#b", "Map (copy)", "two words", "~me"]
+
+#: Names holding a `${`, which OmegaConf would interpolate: escaped in a map
+#: path, refused in the run directory (#3665).
+INTERPOLATION_NAMES = ["${oc.env:HOME}", "a\\${b", "$${x}", "${", "/${now:%H}"]
 
 
 @pytest.mark.parametrize("name", AWKWARD_NAMES)
@@ -112,6 +105,64 @@ def test_the_run_directory_and_map_paths_reach_hydra_as_they_are(
     assert values["map.lanelet2_path"] == osm
 
 
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_map_path_holding_an_interpolation_reaches_the_config_as_it_is(
+    tmp_path: Path, name: str
+) -> None:
+    xodr = f"/maps/{name}/a.xodr"
+    osm = f"/maps/{name}/a.osm"
+    values = _override_values(
+        preview.preview_overrides(
+            new_document(),
+            tmp_path / "run",
+            backend="mini_carla",
+            xodr_path=xodr,
+            lanelet2_path=osm,
+        )
+    )
+    assert values["map.xodr_path"] == xodr
+    assert values["map.lanelet2_path"] == osm
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_run_directory_holding_an_interpolation_is_refused(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Hydra re-reads the resolved run directory as hydra.runtime.output_dir,
+    # interpolating the `${` again whatever the quoting (#3665).
+    from autoware_carla_scenario.hydra_override import (  # noqa: PLC0415
+        OutputDirRefused,
+    )
+
+    def no_run(argv: list[str]) -> int:
+        raise AssertionError("refused before the run")
+
+    monkeypatch.setattr(preview, "_run_scenario", no_run)
+    out = tmp_path / "x" / name.lstrip("/")
+    with pytest.raises(OutputDirRefused, match=r"holds '\$\{'"):
+        preview.preview_overrides(new_document(), out / "run", backend="mini_carla")
+    with pytest.raises(OutputDirRefused, match="choose a directory without one"):
+        preview.run_preview(new_document(), out)
+    # Nothing written: not the directory, nor its conf/ or run/.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_command_refuses_a_run_directory_holding_an_interpolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    doc = tmp_path / "doc.yaml"
+    doc.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    out = tmp_path / "${oc.env:HOME}"
+    assert preview.main([str(doc), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "holds '${'" in captured.err
+    assert [p.name for p in tmp_path.iterdir()] == ["doc.yaml"]
+
+
 def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -124,7 +175,8 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     def fake_case(cfg: Any, marker_dir: Optional[Path]) -> None:
         hydra = HydraConfig.get()
         seen["run_dir"] = hydra.run.dir
-        seen["logging"] = (hydra.job_logging["root"], hydra.hydra_logging["root"])
+        # Where the run writes: examples/run.py's outputs, .hydra, run.log.
+        seen["output_dir"] = hydra.runtime.output_dir
         seen["xodr"] = cfg.map.xodr_path
         seen["osm"] = cfg.map.lanelet2_path
 
@@ -132,15 +184,17 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     # would start mini-carla, is skipped.
     monkeypatch.setattr(run, "_hydra_case", fake_case)
     tmp_path = tmp_path.resolve()
-    out = tmp_path / "O'Neil, (copy) #1 ${now:%H}"
+    out = tmp_path / "O'Neil, (copy) #1 x=y"
+    # A map path's `${` is escaped, and reaches the config as it is (#3665).
     xodr = str(tmp_path / "Map (copy)" / "a#b ${oc.env:HOME}.xodr")
-    osm = str(tmp_path / "x=y" / "a.osm")
+    osm = str(tmp_path / "x=y" / "a\\${b.osm")
     doc = new_document()
-    # Hydra's logging configured with dictConfig would replace the root
-    # logger's handlers (a console handler, a file handler open on run.log,
-    # level INFO) and close every live handler, pytest's --log-file one too:
-    # none for this run. What the run still changes is put back after it, or
-    # the tests after this one on the worker would log through it.
+    # Hydra's logging, configured with dictConfig, replaces the root logger's
+    # handlers (a console handler, a file handler open on run.log, level
+    # INFO) and closes every live handler, pytest's --log-file one too. It is
+    # left on, so the run.log handler checks the output directory, and what
+    # the run changes is put back after it, or the tests after this one on
+    # the worker would log through it.
     root = logging.getLogger()
     saved = (list(root.handlers), root.level)
     try:
@@ -149,7 +203,6 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
             out,
             xodr_path=xodr,
             lanelet2_path=osm,
-            extra=["hydra/job_logging=none", "hydra/hydra_logging=none"],
         )
     finally:
         registry.unregister_scenario(doc.id)
@@ -164,10 +217,14 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     assert result.exit_status == 0
     assert seen == {
         "run_dir": str(out / "run"),
-        "logging": (None, None),
+        "output_dir": str(out / "run"),
         "xodr": xodr,
         "osm": osm,
     }
+    assert (out / "run" / ".hydra" / "config.yaml").is_file()
+    # Nothing written anywhere else under tmp_path: no directory named by an
+    # interpolation the run resolved.
+    assert sorted(p.name for p in tmp_path.iterdir()) == [out.name]
 
 
 def test_the_policy_is_the_stl_drivers() -> None:

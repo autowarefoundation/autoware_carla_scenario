@@ -9,8 +9,8 @@ report as JSON (``--json``) and Markdown (``--markdown``) when asked.
 Exit codes: 0 when the sides ran every case alike, 1 when a case differs
 (with ``--fail-on outcome``, only when a verdict differs or a case ran on one
 side only), 2 when an option is invalid (a tolerance that is NaN or negative, a
-``--timeout`` not > 0, a ``--workdir`` that cannot be made, a ``--cwd`` that
-is not a directory), a side cannot be prepared or run, holds no runs, or an
+``--timeout`` not > 0, a ``--workdir`` that cannot be made or whose path holds
+a ``${``, a ``--cwd`` that is not a directory), a side cannot be prepared or run, holds no runs, or an
 output cannot be written.  Ctrl-C prints one line and exits 130.
 """
 
@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
+from ..hydra_override import OutputDirRefused, refuse_interpolation
 from .compare import OUTCOME_KINDS, DiffReport, Tolerances, compare_runs
 from .runs import RunsError, load_runs
 from .sides import Side, SideError, parse_side, run_side
@@ -312,6 +313,19 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
         return 2
     workdir: Path | None = None
     if packages:
+        # Hydra would read a `${` as an interpolation in the runs' output
+        # directory, whatever the quoting (#3665): refused before the
+        # directory is made. mkdtemp's name adds none to the temporary one.
+        try:
+            if args.workdir is not None:
+                refuse_interpolation(args.workdir.resolve(), "--workdir")
+            else:
+                refuse_interpolation(
+                    Path(tempfile.gettempdir()).resolve(), "the temporary directory"
+                )
+        except OutputDirRefused as exc:
+            print(f"{PROG}: {exc}", file=err)  # noqa: T201
+            return 2
         workdir = (
             args.workdir.resolve()
             if args.workdir is not None

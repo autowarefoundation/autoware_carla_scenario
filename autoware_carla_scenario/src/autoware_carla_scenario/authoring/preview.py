@@ -22,7 +22,9 @@ only line on stdout (the run's logs go to stderr) and exits non-zero when the
 run left no result.  Each preview replaces the ``DIR/run`` a previous preview
 left (and refuses a ``DIR/run`` it did not make), so what it reports is its
 own run's, never a previous one's.  Two previews running at once into the
-same ``DIR`` are not supported.
+same ``DIR`` are not supported.  A ``DIR`` whose path holds a ``${`` is
+refused before anything is written: Hydra would read it as an interpolation
+in the run's output directory (#3665).  The map paths may hold one.
 """
 
 from __future__ import annotations
@@ -37,7 +39,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from ..hydra_override import quote_value
+from ..hydra_override import (
+    OutputDirRefused,
+    quote_output_dir,
+    quote_value,
+    refuse_interpolation,
+)
 from .models import ScenarioDocument
 
 if TYPE_CHECKING:
@@ -102,6 +109,10 @@ def preview_overrides(
     *xodr_path* and *lanelet2_path* replace the map files the document's map
     group names (the editor's map, written into the interpreter's file
     system); *extra* goes last, so it wins.
+
+    Raises:
+        OutputDirRefused: *run_dir* holds a ``${``
+            (:func:`~..hydra_override.refuse_interpolation`).
     """
     from .hydra_config import run_map_group  # noqa: PLC0415
 
@@ -126,8 +137,9 @@ def preview_overrides(
         # DeclarativeScenario, and ty is not installed everywhere (Pyodide).
         "typecheck=off",
         # Paths quoted: an apostrophe, a `#` or a `(` breaks Hydra's parse,
-        # and a comma makes the value a sweep (#3663).
-        f"hydra.run.dir={quote_value(str(run_dir))}",
+        # and a comma makes the value a sweep (#3663); the map paths' `${`
+        # escaped, the run directory's refused (#3665).
+        f"hydra.run.dir={quote_output_dir(run_dir, 'the run directory')}",
     ]
     if xodr_path is not None:
         overrides.append(f"map.xodr_path={quote_value(str(xodr_path))}")
@@ -274,7 +286,9 @@ def run_preview(
             result reports only what this run wrote; a ``run/`` no preview
             made is refused (:class:`RunDirectoryRefused`), never removed. Two
             previews running at once into the same *run_dir* are not
-            supported.
+            supported.  One whose path holds a ``${`` is refused
+            (:class:`~..hydra_override.OutputDirRefused`) before anything is
+            written.
         backend: ``server.backend``: ``in_process`` (Pyodide) or
             ``mini_carla``.
         xodr_path: The OpenDRIVE map to run on, instead of the map group's.
@@ -282,6 +296,8 @@ def run_preview(
         extra: More ``key=value`` overrides, applied last.
     """
     run_dir = Path(run_dir).resolve()
+    # Before anything is written (#3665).
+    refuse_interpolation(run_dir / "run", "the preview's output directory")
     run_dir.mkdir(parents=True, exist_ok=True)
     _clear(run_dir / "run")
     _register(document, run_dir / "conf")
@@ -337,7 +353,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 lanelet2_path=args.osm,
                 extra=args.overrides,
             )
-    except RunDirectoryRefused as exc:
+    except (RunDirectoryRefused, OutputDirRefused) as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
         return 1
     print(result.to_json())  # noqa: T201

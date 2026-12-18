@@ -389,6 +389,7 @@ and the sweeper. None of it imports CARLA.
 | `run_results.cases` | Which files are a session's cases: the stem each case's files share (a SLURM batch's manifest, or the `stem` each `batch_results.json` entry records), `batch_case_files`, `batch_entries`, `session_overrides`. |
 | `run_results.comparison` | A case's outcome, scenario and key by overrides (`outcome_of`, `scenario_of`, `override_key`, `POSITIONAL_OVERRIDES`, `HYDRA_PREFIXES`). |
 | `hydra_override.quote_value` | A string as a Hydra override value the composed config holds unchanged, a `${` escaped so OmegaConf does not interpolate it (`quote_value_always` quotes it whatever it is). |
+| `hydra_override.quote_output_dir` | A directory as a `hydra.run.dir=` or `hydra.sweep.dir=` value; one holding `${` is refused (`OutputDirRefused`, `refuse_interpolation`): Hydra re-reads its output directory as an interpolation whatever the quoting. |
 
 ## Scenario authoring (`autoware_carla_scenario.authoring`)
 
