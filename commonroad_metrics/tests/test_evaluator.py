@@ -1463,11 +1463,17 @@ def test_the_road_boundary_is_restored_after_the_time_left() -> None:
 
     from commonroad_metrics.evaluator import _road_users_only_ttc_star
 
-    made = ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__
+    star = ttc_star.TTCStar
+
+    def patched() -> tuple[Any, ...]:
+        return star.__init__, star.detect_collision, star.compute, ttm.TTM.__init__
+
+    made = patched()
     with pytest.raises(RuntimeError), _road_users_only_ttc_star():
-        assert ttc_star.TTCStar.__init__ is not made[0]
+        assert star.__init__ is not made[0]
+        assert star.compute is not made[2]
         raise RuntimeError
-    assert (ttc_star.TTCStar.__init__, ttc_star.TTCStar.detect_collision, ttm.TTM.__init__) == made
+    assert patched() == made
 
 
 def test_a_lane_heading_is_read_across_zero() -> None:
@@ -1894,3 +1900,44 @@ def test_the_ego_outside_its_own_frame_is_an_error(wide_lane: Path, share_frame:
     assert errors == {}
     assert values["crime_hw_m"] == pytest.approx(15.5, abs=0.1)
     assert values["crime_ttc_s"] == pytest.approx(3.1, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    ("gap", "speed"),
+    [
+        (28.5, 0.0),  # stopped, met at step 29
+        (29.5, 0.0),  # stopped, met at step 30, the horizon's last
+        (14.7, 5.0),  # a slower lead, met at step 30
+        (57.5, -10.0),  # oncoming, met at step 29
+        (59.5, -10.0),  # oncoming, met at step 30
+    ],
+)
+def test_the_time_left_looks_as_far_ahead_as_wttr(
+    evaluator: Evaluator, gap: float, speed: float
+) -> None:
+    """TTB, TTR and WTTR look over the same horizon, the last step included
+    (#3634): a road user met at step 29 or at step 30, the horizon's last,
+    is a conflict to all three, and TTR stays at or under WTTR.  CriMe's TTC*
+    stops a step short of the end of the ego's trajectory, and TTB and TTR
+    read ``inf`` at step 30."""
+    ego = on_road(50, 5.25, 10.0, 1)
+    other = on_road(50 + 4.5 + gap, 5.25, speed, 2)
+    values, errors = evaluator.evaluate(ego, [other], [*_TIME_LEFT, "crime_wttr_s"])
+    assert errors == {}
+    assert math.isfinite(values["crime_wttr_s"])
+    assert 0.0 < values["crime_ttb_s"] <= values["crime_ttr_s"] <= values["crime_wttr_s"]
+
+
+@pytest.mark.parametrize(("gap", "speed"), [(29.0, 5.0), (30.5, 0.0)])
+def test_no_contact_within_the_horizon_leaves_all_the_time(
+    evaluator: Evaluator, gap: float, speed: float
+) -> None:
+    """Checking the horizon's last step compares the ego and the road users
+    at that same step (#3634): a slower lead the ego only reaches after the
+    horizon, and a stopped car just beyond it, leave TTB, TTR and WTTR
+    ``inf``."""
+    ego = on_road(50, 5.25, 10.0, 1)
+    other = on_road(50 + 4.5 + gap, 5.25, speed, 2)
+    values, errors = evaluator.evaluate(ego, [other], [*_TIME_LEFT, "crime_wttr_s"])
+    assert errors == {}
+    assert values == dict.fromkeys([*_TIME_LEFT, "crime_wttr_s"], math.inf)

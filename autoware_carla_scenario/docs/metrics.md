@@ -649,7 +649,8 @@ STN `0`. The same frame with no one ahead thus reads nothing alone on the
 road and `inf` or `0` with a car in the next lane. TTCE and DCE read the
 closest road user within `radius_m`, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR `inf` when its
-predicted path hits no road user within the horizon (CriMe's TTC\*, without
+predicted path hits no road user within the horizon, its last step
+included, as for WTTR (CriMe's TTC\*, without
 the road's boundary, which CriMe counts as an obstacle: the straight
 prediction leaves the lane on any bend), whoever is around. Every measure
 reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
