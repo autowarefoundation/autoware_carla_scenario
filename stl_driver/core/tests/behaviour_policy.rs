@@ -17,8 +17,8 @@ use stl_driver_core::road::{offsets_on_road, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
 use stl_driver_core::signalling::{
-    choose_indicator, indicator_command, scol, swing_ahead_deg, Signalling, TurnIndicator,
-    SIGNALLING_COLUMNS,
+    choose_indicator, indicator_command, scol, swing_ahead_deg, turn_start_ahead_m, Signalling,
+    TurnIndicator, SIGNALLING_COLUMNS,
 };
 use stl_driver_core::stl::gt;
 use stl_driver_core::{Error, StepInput, StepOutput, StlDriver, StlDriverConfig};
@@ -54,6 +54,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         velocity_limit_mps: None,
         lateral_offset_m: 0.0,
         road_extents: None,
+        junction_ahead_m: None,
     }
 }
 
@@ -104,7 +105,7 @@ fn choose(route: &[P2], lit: TurnIndicator) -> TurnIndicator {
         &SIGNALLING_COLUMNS,
     )
     .unwrap();
-    choose_indicator(&rules, route, lit, &config.signalling).0
+    choose_indicator(&rules, route, lit, 0.0, None, &config.signalling).0
 }
 
 #[test]
@@ -220,6 +221,168 @@ fn the_signalling_rules_can_be_replaced() {
 }
 
 #[test]
+fn a_wide_turn_is_signalled_from_30_m_before_it_starts() {
+    // On a 40 m radius the route swings 40 deg only 28 m into the turn, past
+    // the 45 m lookahead from 25 m before it: the start is what counts.
+    let wide = |straight_m: f64| turn_route(straight_m, -90.0, 40.0, 5.0);
+    let start = turn_start_ahead_m(&wide(25.0), -1.0, None, &config().signalling).unwrap();
+    assert!((24.0..=27.0).contains(&start), "{start}");
+    assert_eq!(
+        turn_start_ahead_m(&wide(25.0), 1.0, None, &config().signalling),
+        None
+    );
+    assert_eq!(
+        choose(&wide(25.0), TurnIndicator::Disable),
+        TurnIndicator::EnableRight
+    );
+    assert_eq!(
+        choose(&wide(28.0), TurnIndicator::Disable),
+        TurnIndicator::EnableRight
+    );
+    // Beyond 30 m, not yet; and it stays on all the way to the turn.
+    assert_eq!(
+        choose(&wide(35.0), TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+    for straight_m in [20.0, 10.0, 2.0, 0.0] {
+        assert_eq!(
+            choose(&wide(straight_m), TurnIndicator::EnableRight),
+            TurnIndicator::EnableRight,
+            "{straight_m} m before the turn"
+        );
+    }
+}
+
+#[test]
+fn at_a_signalised_junction_the_turn_starts_at_the_stop_line() {
+    // Across a wide junction: the route runs straight 20 m past the stop
+    // line before it bends.
+    let across = turn_route(45.0, -90.0, 12.0, 5.0);
+    let signalling = config().signalling;
+    assert_eq!(turn_start_ahead_m(&across, -1.0, None, &signalling), None);
+    assert_eq!(
+        turn_start_ahead_m(&across, -1.0, Some(25.0), &signalling),
+        Some(25.0)
+    );
+    // A light with no turn after it says nothing.
+    assert_eq!(
+        turn_start_ahead_m(&turn(200.0, 0.0), -1.0, Some(25.0), &signalling),
+        None
+    );
+    let mut input = context(&with_z(&across), 8.0, TIME_NOW_US);
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
+    input.traffic_light = Some(LightObservation {
+        state: LightState::Green,
+        distance_m: 25.0,
+    });
+    assert_eq!(
+        driver.step(&input).turn_indicator,
+        TurnIndicator::EnableRight
+    );
+}
+
+#[test]
+fn a_long_gentle_curve_is_still_not_signalled() {
+    // 40 deg over 70 m: the swing is not reached within the lookahead of the
+    // start, so it is a curve, not a turn.
+    let curve = turn_route(10.0, 40.5, 100.0, 5.0);
+    assert_eq!(
+        turn_start_ahead_m(&curve, 1.0, None, &config().signalling),
+        None
+    );
+    assert_eq!(
+        choose(&curve, TurnIndicator::Disable),
+        TurnIndicator::Disable
+    );
+}
+
+fn choose_across(lane_change_m: f64, lit: TurnIndicator) -> TurnIndicator {
+    let config = config();
+    let rules = RuleSet::new(
+        build_signalling_rules(&config).unwrap(),
+        &SIGNALLING_COLUMNS,
+    )
+    .unwrap();
+    choose_indicator(
+        &rules,
+        &turn(200.0, 0.0),
+        lit,
+        lane_change_m,
+        None,
+        &config.signalling,
+    )
+    .0
+}
+
+#[test]
+fn a_lane_change_is_signalled_towards_its_side_until_the_ego_is_across() {
+    use TurnIndicator::{Disable, EnableLeft, EnableRight};
+    assert_eq!(choose_across(3.5, Disable), EnableLeft);
+    assert_eq!(choose_across(-3.5, Disable), EnableRight);
+    // A lane's worth of move, not a wobble about the route.
+    assert_eq!(choose_across(1.2, Disable), Disable);
+    assert_eq!(choose_across(-1.2, Disable), Disable);
+    // Kept on while moving across, out once settled.
+    assert_eq!(choose_across(0.8, EnableLeft), EnableLeft);
+    assert_eq!(choose_across(0.3, EnableLeft), Disable);
+    assert_eq!(choose_across(-0.8, EnableRight), EnableRight);
+}
+
+/// The plan's lateral position 4 s ahead.
+fn plan_end_y(output: &StepOutput) -> f64 {
+    output.trajectory.last().unwrap().y
+}
+
+#[test]
+fn the_ego_signals_for_3_s_before_moving_across_to_its_route() {
+    // The ego one lane to the right of its route.
+    let route: Vec<P2> = (0..150).map(|i| [i as f64 * 2.0 - 4.0, 3.5]).collect();
+    let input = |t_s: f64| context(&with_z(&route), 6.0, TIME_NOW_US + (t_s * 1e6) as i64);
+    let mut driver = StlDriver::new(config()).unwrap();
+    let first = driver.step(&input(0.0));
+    assert_eq!(first.turn_indicator, TurnIndicator::EnableLeft);
+    close(scalar(&first, "lane_change_m"), 3.5, 1e-6);
+    assert_eq!(scalar(&first, "lane_change_held"), 1.0);
+    assert!(plan_end_y(&first).abs() < 0.3, "{}", plan_end_y(&first));
+    let mut t = 0.0;
+    while t < 2.85 {
+        t += 0.1;
+        let held = driver.step(&input(t));
+        assert_eq!(held.turn_indicator, TurnIndicator::NoCommand);
+        assert_eq!(scalar(&held, "lane_change_held"), 1.0, "at {t} s");
+        assert!(plan_end_y(&held).abs() < 0.3, "at {t} s");
+    }
+    let across = driver.step(&input(3.0));
+    assert_eq!(across.turn_indicator, TurnIndicator::NoCommand);
+    assert!(across.scalar("lane_change_held").is_none());
+    assert!(plan_end_y(&across) > 1.5, "{}", plan_end_y(&across));
+}
+
+#[test]
+fn an_asked_offset_of_a_lane_is_a_lane_change_too() {
+    let mut input = context(&with_z(&turn(200.0, 0.0)), 6.0, TIME_NOW_US);
+    input.lateral_offset_m = -3.5;
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&input);
+    assert_eq!(output.turn_indicator, TurnIndicator::EnableRight);
+    assert_eq!(scalar(&output, "lane_change_held"), 1.0);
+    // Settled on the offset: the indicator goes out.
+    let mut settled = context(
+        &with_z(
+            &turn(200.0, 0.0)
+                .iter()
+                .map(|p| [p[0], p[1] + 3.5])
+                .collect::<Vec<_>>(),
+        ),
+        6.0,
+        TIME_NOW_US + 5_000_000,
+    );
+    settled.lateral_offset_m = -3.5;
+    assert_eq!(driver.step(&settled).turn_indicator, TurnIndicator::Disable);
+}
+
+#[test]
 fn inconsistent_signalling_constants_are_refused() {
     let base = Signalling::default();
     for bad in [
@@ -234,6 +397,18 @@ fn inconsistent_signalling_constants_are_refused() {
         Signalling {
             on_deg: 10.0,
             off_deg: 20.0,
+            ..base.clone()
+        },
+        Signalling {
+            turn_lead_m: -1.0,
+            ..base.clone()
+        },
+        Signalling {
+            turn_start_deg: 50.0,
+            ..base.clone()
+        },
+        Signalling {
+            lane_change_settled_m: 2.0,
             ..base.clone()
         },
     ] {

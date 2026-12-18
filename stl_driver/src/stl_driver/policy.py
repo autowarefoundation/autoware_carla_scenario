@@ -21,9 +21,12 @@ import logging
 import math
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -88,6 +91,128 @@ class _RoadQuery:
             np.asarray(left, dtype=np.float64).tolist(),
             np.asarray(right, dtype=np.float64).tolist(),
         )
+
+
+class _Junctions:
+    """A Lanelet2 map's junctions: the outlines of its lanelets with a
+    ``turn_direction`` tag (the Autoware convention for the lanes through an
+    intersection), in the map's ``local`` frame (``local_x``/``local_y``).
+
+    The signalling rules light a turn's indicator from `Signalling.turn_lead_m`
+    before the junction it is made in; the route alone does not say where that
+    starts, the map does.
+    """
+
+    def __init__(self, path: Path) -> None:
+        xy: dict[str, tuple[float, float]] = {}
+        ways: dict[str, list[str]] = {}
+        outlines: list[np.ndarray] = []
+        relations: list[ET.Element] = []
+        for _, element in ET.iterparse(path, events=("end",)):
+            if element.tag == "node":
+                tags = _osm_tags(element)
+                if "local_x" in tags and "local_y" in tags:
+                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
+                element.clear()
+            elif element.tag == "way":
+                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
+                element.clear()
+            elif element.tag == "relation":
+                tags = _osm_tags(element)
+                if tags.get("type") == "lanelet" and "turn_direction" in tags:
+                    relations.append(element)
+                else:
+                    element.clear()
+        for relation in relations:
+            members = {m.get("role"): m.get("ref", "") for m in relation.iter("member")}
+            try:
+                left = [xy[n] for n in ways[members["left"]]]
+                right = [xy[n] for n in ways[members["right"]]]
+            except KeyError:
+                continue  # a lanelet without both bounds, or off the local frame
+            # Either bound may be written against the other: the outline that
+            # does not cross itself joins the left's end to the nearer end of
+            # the right.
+            if math.dist(left[-1], right[-1]) > math.dist(left[-1], right[0]):
+                right = right[::-1]
+            outlines.append(np.array(left + right[::-1], dtype=np.float64))
+        self.outlines = outlines
+        self.boxes = np.array(
+            [[*o.min(axis=0), *o.max(axis=0)] for o in outlines], dtype=np.float64
+        ).reshape(-1, 4)
+
+    def inside(self, points: np.ndarray) -> np.ndarray:
+        """Whether each ``(N, 2)`` point lies in a junction."""
+        inside = np.zeros(len(points), dtype=bool)
+        b = self.boxes
+        for i, (x, y) in enumerate(points):
+            near = np.flatnonzero((b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3]))
+            inside[i] = any(_in_polygon(x, y, self.outlines[k]) for k in near)
+        return inside
+
+    def entry_ahead_m(self, route_local: np.ndarray) -> float | None:
+        """How far along ``route_local`` (``(N, 2)``, from the ego) the first
+        junction starts: 0 when the ego is in one, ``None`` when it meets none."""
+        if len(route_local) < 2:
+            return None
+        inside = self.inside(route_local)
+        hits = np.flatnonzero(inside)
+        if not len(hits):
+            return None
+        first = int(hits[0])
+        steps = np.hypot(*np.diff(route_local, axis=0).T)
+        stations = np.concatenate([[0.0], np.cumsum(steps)])
+        # The entry lies between the last point outside and the first inside:
+        # the earlier one, as the indicator should be on by then.
+        return float(stations[max(first - 1, 0)]) if first > 0 else 0.0
+
+
+def _osm_tags(element: ET.Element) -> dict[str, str]:
+    return {t.get("k", ""): t.get("v", "") for t in element.iter("tag")}
+
+
+def _in_polygon(x: float, y: float, outline: np.ndarray) -> bool:
+    """Even-odd rule."""
+    xs, ys = outline[:, 0], outline[:, 1]
+    xj, yj = np.roll(xs, 1), np.roll(ys, 1)
+    crosses = (ys > y) != (yj > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        at = (xj - xs) * (y - ys) / (yj - ys) + xs
+    return bool(np.count_nonzero(crosses & (x < at)) % 2)
+
+
+@lru_cache(maxsize=4)
+def _junctions_of(path: str) -> _Junctions:
+    """The junctions of the Lanelet2 map at ``path``, read once."""
+    return _Junctions(Path(path))
+
+
+def _junction_ahead_m(ctx: DriveContext, route: np.ndarray, anchor: Pose | None) -> float | None:
+    """How far along the route the next junction starts, when ``ctx.map`` is a
+    Lanelet2 map that can say; ``None`` otherwise.
+
+    A map that cannot be read is logged once and then left alone: the
+    signalling rules fall back to where the route starts to swing.
+    """
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0:
+        return None
+    if getattr(road, "format", "lanelet2") != "lanelet2":
+        return None
+    try:
+        junctions = _junctions_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        if str(path) not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(str(path))
+            logger.warning("cannot read the junctions of %s", path, exc_info=True)
+        return None
+    local = anchor.transform_points(route.reshape(-1, 3))[:, :2]
+    return junctions.entry_ahead_m(local)
+
+
+#: Maps whose junctions could not be read, warned about once.
+_UNREADABLE_MAPS: set[str] = set()
 
 
 class EgoPolicy(BaseDriver):
@@ -265,6 +390,9 @@ class EgoPolicy(BaseDriver):
         step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
         if notes:
             self._actor_readings.record(notes)
+        junction_m = _junction_ahead_m(ctx, route, anchor)
+        if junction_m is not None:
+            step_input["junction_ahead_m"] = junction_m
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

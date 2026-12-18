@@ -12,7 +12,11 @@ driver: the Python package calls it through the PyO3 binding in
   budget reads an injected [`Clock`](src/optimizer.rs), so the crate builds
   for `wasm32-unknown-unknown` as it is.
 - The fixtures in `tests/fixtures/` were written by the torch implementation,
-  which was the reference until phase 2. `tests/gen_golden.py` needs that
+  which was the reference until phase 2. The signalling rules have changed
+  since (turn lead and lane changes, #3613): their part of `rules.json` and
+  `config.json` is what `rules.py` and `config.py` now build, and the
+  signalling scores of the policy sequences that changed with them are the
+  core's. `tests/gen_golden.py` needs that
   package to run again: check out commit `1c11d55` (the last one with it) to
   regenerate them. The "What differs from Python" section below compares
   against that implementation.
@@ -134,7 +138,8 @@ the rig frame, `anchor` rig-to-local, actors in the local frame.
   "speed_limit_mps": 8.33,
   "velocity_limit_mps": null,
   "lateral_offset_m": 0.0,
-  "road_extents": {"left_m": [1.75, 1.75], "right_m": [1.75, 1.75]}
+  "road_extents": {"left_m": [1.75, 1.75], "right_m": [1.75, 1.75]},
+  "junction_ahead_m": 24.0
 }
 ```
 
@@ -144,7 +149,10 @@ Only `time_now_us` is required; unknown keys are refused. `anchor: null` is
 `UNKNOWN`, `NONE`, `RED`, `YELLOW`, `GREEN`, `OFF`; `distance_m < 0` means
 no stop line applies. `road_extents` (one entry per route waypoint, what
 `MapFiles.drivable_extent` would say) stands in for the map; without it a
-lateral offset is driven as asked.
+lateral offset is driven as asked. `junction_ahead_m` is how far along the
+route the next junction starts (0 inside one), as the policy reads it off a
+Lanelet2 map; without it a turn starts at a governing light's stop line, or
+where the route starts to swing.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
@@ -175,8 +183,9 @@ Python names and order: `stl_robustness`, `stl_fallback`,
 `plan_mean_speed_mps`, `min_clearance_m`, `min_headway_slack_m`,
 `turn_indicator`, `stl_signal_<candidate>`, `passing`, `stl_pass_stay`,
 `stl_pass_go`, and where they apply `stl_no_route`, `stl_bad_route`,
-`stl_fallback_rule_<rule>`, `pass_shift_m` -- each set exactly when the
-Python policy sets it.
+`stl_fallback_rule_<rule>`, `pass_shift_m`, `lane_change_m` (the move
+across still to make, when 0.5 m or more), `lane_change_held` and
+`junction_ahead_m` -- each set exactly when the Python policy sets it.
 
 ## What matches Python, and how it is checked
 

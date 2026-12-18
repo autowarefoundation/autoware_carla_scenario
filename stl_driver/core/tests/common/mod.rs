@@ -75,6 +75,7 @@ impl World {
             velocity_limit_mps: None,
             lateral_offset_m: 0.0,
             road_extents: None,
+            junction_ahead_m: None,
         }
     }
 

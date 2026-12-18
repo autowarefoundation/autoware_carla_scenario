@@ -26,8 +26,12 @@ script writes everything that worker loads into one directory, served as
   3. PyPI: a pure-Python wheel, a wheel built for this Pyodide ABI, or --
      for a pure-Python project published as an sdist only (``PURE_SDISTS``)
      -- the wheel ``uv build`` makes of it.  Pinned by ``pins.json`` beside this script
-     (version, file and SHA-256), so a bundle is rebuilt from the same files;
-     ``--update`` resolves the newest versions again and rewrites it;
+     (version, file and SHA-256), so a bundle is rebuilt from the same files:
+     a pinned project is the file its pin names, checked against the pin's
+     SHA-256 (and against the index's, which must agree), and a pin the
+     index no longer lists, or a requirement the pinned version does not
+     meet, stops the run; ``--update`` resolves the newest versions again
+     and rewrites it;
 
 - ``pyodide-lock.json``: Pyodide's lock format, listing only these wheels,
   with each one's dependencies as the closure resolved them.  The worker
@@ -59,10 +63,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.parser import Parser
 from pathlib import Path
 
@@ -285,6 +290,11 @@ def _get(url: str, accept: str | None = None) -> bytes:
         return response.read()
 
 
+def _url_file(url: str) -> str:
+    """The file name *url* names (a pin's ``file``)."""
+    return Path(urllib.parse.urlsplit(url).path).name
+
+
 def _download(url: str, sha256: str | None, dest: Path) -> Path:
     """*url* into *dest* (cached), checked against *sha256* when given."""
     if dest.exists() and (sha256 is None or _sha256(dest) == sha256):
@@ -305,8 +315,16 @@ class PyPI:
     def __init__(self, target: Target) -> None:
         self.target = target
         self._cache: dict[str, list[Candidate]] = {}
+        self._files: dict[str, list[Candidate]] = {}
+
+    def files(self, name: str) -> list[Candidate]:
+        """Every file of *name* that installs on the target (or, an sdist,
+        may be built for it), in the index's order."""
+        self.candidates(name)
+        return self._files[name]
 
     def candidates(self, name: str) -> list[Candidate]:
+        """One file per version: the first wheel that fits, else the sdist."""
         if name in self._cache:
             return self._cache[name]
         try:
@@ -317,8 +335,10 @@ class PyPI:
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 self._cache[name] = []
+                self._files[name] = []
                 return []
             raise
+        files: list[Candidate] = []
         wheels: dict[Version, Candidate] = {}
         sdists: dict[Version, Candidate] = {}
         for f in json.loads(raw)["files"]:
@@ -330,25 +350,25 @@ class PyPI:
                     if not self.target.wheel_fits(fn):
                         continue
                     _, version, _, _ = parse_wheel_filename(fn)
-                    wheels.setdefault(
-                        version,
-                        Candidate(name, version, fn, "pypi", url=url, sha256=sha),
-                    )
+                    cand = Candidate(name, version, fn, "pypi", url=url, sha256=sha)
+                    wheels.setdefault(version, cand)
                 elif fn.endswith(".tar.gz"):
                     _, version = parse_sdist_filename(fn)
-                    sdists.setdefault(
-                        version,
-                        Candidate(
-                            name, version, fn, "pypi", url=url, sha256=sha, sdist=True
-                        ),
+                    cand = Candidate(
+                        name, version, fn, "pypi", url=url, sha256=sha, sdist=True
                     )
+                    sdists.setdefault(version, cand)
+                else:
+                    continue
             except (InvalidWheelFilename, InvalidVersion, ValueError):
                 continue
+            files.append(cand)
         # A wheel when there is one; an sdist only for a version without.
         found = list(wheels.values()) + [
             c for v, c in sdists.items() if v not in wheels
         ]
         self._cache[name] = found
+        self._files[name] = files
         return found
 
 
@@ -392,14 +412,44 @@ class Resolver:
         if name in self.pyodide:
             yield [self.pyodide[name]]
         if not self.update and name in self.pins:
-            pin = self.pins[name]
-            yield [
-                c
-                for c in self.pypi.candidates(name)
-                if str(c.version) == pin["version"]
-            ]
+            yield [self._pinned(name)]
         else:
             yield self.pypi.candidates(name)
+
+    def _pinned(self, name: str) -> Candidate:
+        """The file ``pins.json`` pins *name* to, with the pin's SHA-256.
+
+        Not the newest file of the pinned version, nor checked against the
+        index's hash only: a pin names one file, and a bundle is rebuilt from
+        that file or not at all.
+        """
+        pin = self.pins[name]
+        what = f"pins.json pins {name} {pin.get('version', '?')}"
+        file, sha256 = pin.get("file"), pin.get("sha256")
+        if not file or not sha256 or not pin.get("version"):
+            raise SystemExit(
+                f"{what}, but its pin lacks a version, file or SHA-256: "
+                "run with --update to pin it again"
+            )
+        found = [c for c in self.pypi.files(name) if _url_file(c.url or "") == file]
+        if not found:
+            raise SystemExit(
+                f"{what} as {file}, which PyPI does not list for Pyodide "
+                f"{PYODIDE_VERSION} (yanked, deleted or not for this ABI): "
+                "run with --update to pin it again"
+            )
+        cand = found[0]
+        if str(cand.version) != pin["version"]:
+            raise SystemExit(
+                f"{what} as {file}, which is version {cand.version}: "
+                "run with --update to pin it again"
+            )
+        if cand.sha256 is not None and cand.sha256 != sha256:
+            raise SystemExit(
+                f"{what} as {file} with SHA-256 {sha256}, but PyPI lists "
+                f"{cand.sha256} for it"
+            )
+        return replace(cand, sha256=sha256)
 
     def _pick(self, name: str, spec: SpecifierSet) -> Candidate:
         tried: list[str] = []
@@ -420,6 +470,14 @@ class Resolver:
             tried += [
                 f"{c.source} {c.version}{' (sdist)' if c.sdist else ''}" for c in group
             ]
+        if not self.update and name in self.pins:
+            # A pin is not overridden: a requirement it does not meet (an
+            # exact --require among them) asks for the pins to be updated.
+            raise SystemExit(
+                f"pins.json pins {name} {self.pins[name]['version']}, which does "
+                f"not meet {name}{spec} (found: {', '.join(tried) or 'none'}): "
+                "run with --update to pin the version it allows"
+            )
         raise SystemExit(
             f"no wheel of {name}{spec} for Pyodide {PYODIDE_VERSION} "
             f"(found: {', '.join(tried) or 'none'})"
@@ -438,6 +496,10 @@ class Resolver:
         assert cand.url is not None
         dest = CACHE / "pypi" / cand.filename
         _download(cand.url, cand.sha256, dest)
+        if cand.sha256 is None:
+            # An index that lists no hash: the pin --update writes records
+            # the file's own.
+            cand.sha256 = _sha256(dest)
         if not cand.sdist:
             return dest
         built = self.workdir / "built" / cand.name
@@ -722,7 +784,7 @@ def main(argv: list[str] | None = None) -> int:
             if cand.source == "pypi":
                 new_pins[name] = {
                     "version": str(cand.version),
-                    "file": Path(cand.url or "").name,
+                    "file": _url_file(cand.url or ""),
                     "sha256": cand.sha256 or "",
                 }
         # Pyodide's packages may depend on packages (and shared libraries)

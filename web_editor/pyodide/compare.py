@@ -14,7 +14,8 @@ except where they differ by construction:
 - actor ids and frame numbers: each server numbers its actors and frames
   from its own start (a launched mini-carla has loaded maps and ticked
   before the run).  Ids are renamed (an actor by its role, a traffic light
-  by its OpenDRIVE id), frames counted from the warm-up's first;
+  by its OpenDRIVE id, with an index where several share one, assigned in
+  an order both runs agree on), frames counted from the warm-up's first;
 - what the simulator lists from unordered maps (a tick's actors, the
   per-actor records written once): compared as multisets;
 - floats: a few ulps apart where they come from libm or from times counted
@@ -67,25 +68,101 @@ def _one(directory: Path, pattern: str) -> Path:
     return found[0]
 
 
+#: Decimals a value is rounded to where it only orders actors (the trajectory
+#: log rounds to 1e-3, so a few ulps never cross a boundary).
+_ORDER_DECIMALS = 6
+
+
+def _order_key(value: Any) -> Any:
+    """*value* as a sort key: floats rounded, ``null`` before any number."""
+    if isinstance(value, dict):
+        return tuple((k, _order_key(v)) for k, v in sorted(value.items()))
+    if isinstance(value, list):
+        return tuple(_order_key(v) for v in value)
+    if value is None:
+        return (0, 0.0)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (1, round(float(value), _ORDER_DECIMALS))
+    return (2, str(value))
+
+
 class _Ids:
     """Simulator ids renamed: an actor by its role, a traffic light by its
-    OpenDRIVE id, anything else in order of first appearance."""
+    OpenDRIVE id, anything else in order of first appearance.
+
+    Actors that share a role (an empty one included), or lights that share an
+    OpenDRIVE id, get an index too, ``"npc #0"``, assigned in an order both
+    runs agree on: for an actor, the first tick it is in, its blueprint, its
+    state in that tick and its box; for a light, its location.  Each id gets a
+    name of its own: two that cannot be told apart stop the comparison
+    instead of being folded into one.
+    """
 
     def __init__(self, records: list[dict[str, Any]]) -> None:
         self.names: dict[int, str] = {}
+        self.taken: set[str] = set()
+        first_seen: dict[int, tuple[int, list[Any]]] = {}
+        ticks = 0
         for record in records:
-            if record.get("type") == "actor" and record.get("role"):
-                self.names.setdefault(int(record["id"]), str(record["role"]))
-            elif record.get("type") == "traffic_light":
-                self.names.setdefault(
-                    int(record["id"]), f"light {record.get('opendrive_id')}"
+            if record.get("type") == "tick":
+                for row in record.get("actors", []):
+                    if isinstance(row, list) and row:
+                        first_seen.setdefault(int(row[0]), (ticks, row[1:]))
+                ticks += 1
+        actors: dict[str, dict[int, Any]] = {}
+        lights: dict[str, dict[int, Any]] = {}
+        for record in records:
+            kind = record.get("type")
+            if kind == "actor":
+                key = int(record["id"])
+                tick, state = first_seen.get(key, (ticks, []))
+                actors.setdefault(str(record.get("role") or ""), {}).setdefault(
+                    key,
+                    (
+                        tick,
+                        str(record.get("type_id")),
+                        _order_key(state),
+                        _order_key(record.get("extent")),
+                        _order_key(record.get("center")),
+                    ),
                 )
+            elif kind == "traffic_light":
+                lights.setdefault(f"light {record.get('opendrive_id')}", {}).setdefault(
+                    int(record["id"]), _order_key(record.get("location"))
+                )
+        for prefix, groups in (("", actors), ("light ", lights)):
+            for name, members in groups.items():
+                if name and len(members) == 1:
+                    self._name(next(iter(members)), name)
+                    continue
+                ordered = sorted(members, key=lambda i: members[i])
+                for a, b in zip(ordered, ordered[1:]):
+                    if members[a] == members[b]:
+                        raise SystemExit(
+                            f"cannot tell {prefix or 'actor '}{a} and {b} apart"
+                            f" ({name or 'no role'}): they would get one name"
+                        )
+                for index, key in enumerate(ordered):
+                    self._name(
+                        key, f"{name.rstrip()} #{index}" if name else f"#{index}"
+                    )
+
+    def _name(self, key: int, name: str) -> None:
+        if name in self.taken:
+            raise SystemExit(f"two simulator ids would both be named {name!r}")
+        self.names[key] = name
+        self.taken.add(name)
 
     def __call__(self, value: Any) -> Any:
         if isinstance(value, bool) or not isinstance(value, (int, str)):
             return value
         key = int(value)
-        return self.names.setdefault(key, f"#{len(self.names)}")
+        if key not in self.names:
+            n = len(self.names)
+            while f"#{n}" in self.taken:
+                n += 1
+            self._name(key, f"#{n}")
+        return self.names[key]
 
 
 #: Records written once per actor, in the order the server lists its actors
