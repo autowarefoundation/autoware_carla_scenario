@@ -28,6 +28,9 @@ registry (`authoring/registry.py`).
 carries the editor of that version, at `<site>/<version>/editor/`, with
 the preview's bundle at `<site>/<version>/editor/wheels/`. The first 32.0
 releases were published without the bundle: their Run button says so.
+The bundle holds the framework's own wheels; the preview installs the rest
+from where they are published, so it needs `files.pythonhosted.org` (PyPI)
+and `cdn.jsdelivr.net` (Pyodide and Rerun's viewer) to be reachable.
 
 To run it from a checkout instead:
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
+import { rerunViewerBaseUrl } from "../preview/rerunViewer";
 import { type ConditionStatus, conditionId, type PreviewOutcome } from "../preview/types";
 import { loopPlayback, playFromStart, seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
 import { app, previewStore, select } from "../state/app";
@@ -32,12 +33,15 @@ function RerunView(props: { recording: Uint8Array; viewTime?: number | null }) {
           setShownViewer(null);
           viewer.stop();
         };
-        await viewer.start(null, el, {
+        // `base_url` is an option start() reads but its types do not list.
+        const options: Parameters<typeof viewer.start>[2] & { base_url?: string } = {
+          base_url: rerunViewerBaseUrl(),
           hide_welcome_screen: true,
           width: "100%",
           height: "100%",
           theme: app.get().theme === "dark" ? "dark" : "light",
-        });
+        };
+        await viewer.start(null, el, options);
         if (cancelled) return;
         viewer.open_channel("preview").send_rrd(props.recording);
         setShownViewer(viewer);

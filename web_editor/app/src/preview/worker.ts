@@ -1,5 +1,6 @@
 // The preview's worker: Pyodide, the framework and its dependencies from the
-// site's own wheels (<site>/editor/wheels/, web_editor/pyodide/bundle.py),
+// site's bundle (<site>/editor/wheels/, web_editor/pyodide/bundle.py), whose
+// lock may name a wheel by the URL PyPI or Pyodide's CDN publishes it at,
 // and a run of the document on the in-process mini-carla with the STL driver
 // as the ego (autoware_carla_scenario.authoring.preview). Off the main thread:
 // a run takes seconds to minutes, and loading Python more.
@@ -7,6 +8,7 @@
 /// <reference lib="webworker" />
 
 import { inflate } from "../map/bytes";
+import { type BundleManifest, pyodideLocation } from "./bundle";
 import bootPy from "./python/boot.py?raw";
 import grpcStubPy from "./python/grpc_stub.py?raw";
 import type { PreviewResult } from "./types";
@@ -44,12 +46,6 @@ export type WorkerResponse =
   | { type: "recording"; id: number; recording: Uint8Array }
   | { type: "error"; id: number; message: string };
 
-/** What `bundle.py` writes beside the wheels. */
-interface BundleManifest {
-  pyodide: string;
-  roots: string[];
-}
-
 /** The part of Pyodide's API the worker uses (`pyodide.mjs` is loaded at run
  *  time from the bundle, so its types are not imported). */
 interface PyodideFS {
@@ -71,6 +67,8 @@ interface Pyodide {
 }
 type LoadPyodide = (options: {
   indexURL: string;
+  lockFileURL: string;
+  packageBaseUrl: string;
   stdout?: (s: string) => void;
   stderr?: (s: string) => void;
 }) => Promise<Pyodide>;
@@ -93,10 +91,11 @@ async function start(base: string, progress: (m: string) => void) {
         "Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).",
     );
   const manifest = (await manifestRes.json()) as BundleManifest;
-  const { loadPyodide } = (await import(/* @vite-ignore */ `${base}pyodide.mjs`)) as {
+  const where = pyodideLocation(base, manifest);
+  const { loadPyodide } = (await import(/* @vite-ignore */ `${where.indexURL}pyodide.mjs`)) as {
     loadPyodide: LoadPyodide;
   };
-  const py = await loadPyodide({ indexURL: base, stdout: record, stderr: record });
+  const py = await loadPyodide({ ...where, stdout: record, stderr: record });
   progress("Installing the framework and its dependencies…");
   await py.loadPackage(manifest.roots, {
     messageCallback: (m) => {
