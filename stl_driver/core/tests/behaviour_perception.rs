@@ -7,8 +7,8 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::frenet::RouteTable;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{
-    footprint_discs, forecast_actors, pad_actor_discs, read_traffic_light, Actor, ActorForecast,
-    LightObservation, LightState, SAME_STOP_LINE_M,
+    coming_from_behind, footprint_discs, forecast_actors, pad_actor_discs, read_traffic_light,
+    Actor, ActorForecast, LightObservation, LightState, SAME_STOP_LINE_M,
 };
 use stl_driver_core::rollout::{rollout, N_PARAMS};
 use stl_driver_core::signals::col;
@@ -585,4 +585,34 @@ fn too_many_discs_drop_the_farthest() {
     let (centres, radii) = pad_actor_discs(&f.centres, &f.radii, 4);
     assert_eq!(radii.len(), 4);
     assert!(centres[0].iter().all(|c| c[0] < 40.0));
+}
+
+#[test]
+fn what_comes_up_from_behind_keeps_its_own_gap() {
+    // Moving on along the route at 8 m/s: a cyclist alongside, one behind,
+    // one past the ego's front and clear of it; a parked car beside the
+    // ego; and padding.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let rows = |x: f64, y: f64, speed: f64| -> Vec<[f64; 2]> {
+        (1..=config.horizon.n_steps)
+            .map(|t| [x + speed * t as f64 * dt, y])
+            .collect()
+    };
+    let discs = [
+        (rows(0.0, 1.8, 8.0), 0.6, 1.0),
+        (rows(-10.0, 0.0, 8.0), 0.6, 1.0),
+        (rows(9.0, 1.8, 8.0), 0.6, 0.0),
+        (rows(2.0, 2.5, 0.0), 1.2, 0.0),
+        (rows(1e4, 1e4, 0.0), 0.0, 0.0),
+    ];
+    let centres: Vec<Vec<[f64; 2]>> = (0..config.horizon.n_steps)
+        .map(|t| discs.iter().map(|d| d.0[t]).collect())
+        .collect();
+    let radii: Vec<f64> = discs.iter().map(|d| d.1).collect();
+    let expected: Vec<f64> = discs.iter().map(|d| d.2).collect();
+    assert_eq!(
+        coming_from_behind(&centres, &radii, &table(), 0.0, &config),
+        expected
+    );
 }

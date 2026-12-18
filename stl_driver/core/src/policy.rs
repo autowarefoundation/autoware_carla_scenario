@@ -20,8 +20,8 @@ use crate::passing::{
     choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassingHistory,
 };
 use crate::perception::{
-    actors_in_rig, forecast_actors, light_requires_stop, pad_actor_discs, read_traffic_light,
-    standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
+    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{plan_xy, Params, RolloutInputs};
@@ -792,6 +792,7 @@ impl StlDriver {
                 }
             }
         }
+        let following = coming_from_behind(&centres, &radii, table, *station0, config);
         let gate = config.limits.gate_magnitude_m;
         let speed_zones: Vec<_> =
             turn_zone(config, input.junction(), table, &mut self.memory.turning)
@@ -825,6 +826,7 @@ impl StlDriver {
             actor_excused: Some(excused),
             route_end_station_m: Some(route_end_station_m(table, *station0, config)),
             speed_zones,
+            actor_following: following.iter().any(|f| *f > 0.5).then_some(following),
         };
         if !inputs.speed_zones.is_empty() {
             inputs.progress_target_m =

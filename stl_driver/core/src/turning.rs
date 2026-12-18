@@ -74,6 +74,9 @@ pub fn turn_zone(
         decel_mps2: config.limits.pace_accel_mps2,
         // A law's cap: kept to, not exceeded by the rule's tolerance.
         hard: true,
+        // Turning across the paths of those beside the ego: it yields to
+        // what comes up from behind on the inside.
+        crossing: true,
     })
 }
 

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Horizon, Limits, StlDriverConfig};
 use crate::frenet::P2;
 use crate::jsonf;
+use crate::perception::PADDING_DISTANCE_M;
 use crate::real::Real;
 use crate::signals::{col, saturate, Signal};
 
@@ -93,6 +94,14 @@ pub struct RolloutInputs {
     /// (a turn through a junction, `turning.speed_mps`); usually none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speed_zones: Vec<SpeedZone>,
+    /// `(A,)` 1 for a disc of a road user coming up from behind -- not past
+    /// the ego's front now -- (above 0.5 counts); `None` for none. Such a
+    /// road user answers for its own gap to the ego: it counts for
+    /// `collision_free` only once it is clear ahead of the ego's front, or
+    /// where the ego moves across into its path -- sideways towards it, or
+    /// through a [`SpeedZone::crossing`] zone, where the ego yields to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_following: Option<Vec<f64>>,
 }
 
 impl RolloutInputs {
@@ -131,6 +140,11 @@ pub struct SpeedZone {
     /// zone is held that much under `speed_mps` (no lower than half of it),
     /// so it is kept to.
     pub hard: bool,
+    /// Whether the ego crosses the paths of road users beside it in the
+    /// zone (a turn through a junction): there it yields to those coming up
+    /// from behind ([`RolloutInputs::actor_following`]).
+    #[serde(default)]
+    pub crossing: bool,
 }
 
 impl SpeedZone {
@@ -156,6 +170,11 @@ impl SpeedZone {
         } else {
             self.limit(station, tolerance_mps)
         }
+    }
+
+    /// Whether `station` lies in the zone proper, its approach excluded.
+    pub fn contains(&self, station: f64) -> bool {
+        (self.from_m..=self.to_m).contains(&station)
     }
 }
 
@@ -408,6 +427,7 @@ pub fn rollout<R: Real>(
         .actor_excused
         .as_ref()
         .map(|e| e.iter().map(|x| *x > 0.5).collect());
+    let mut followers = Followers::new(inputs, config);
 
     let mut data = Vec::with_capacity(n * col::N_COLUMNS);
     for t in 0..n {
@@ -426,8 +446,24 @@ pub fn rollout<R: Real>(
         let denominator = (-(curvature * offset) + 1.0).clamp_min(0.1);
         let lateral_accel = speed * speed * (curvature / denominator + state.offset_ss[t]);
 
-        let (clearance, obstruction) =
-            clearance(position, tangent, t, inputs, excused.as_deref(), limits);
+        let ignored = Followers::ignored(
+            &mut followers,
+            t,
+            station.v(),
+            offset.v(),
+            position,
+            tangent,
+            inputs,
+        );
+        let (clearance, obstruction) = clearance(
+            position,
+            tangent,
+            t,
+            inputs,
+            excused.as_deref(),
+            ignored.as_deref(),
+            limits,
+        );
         let headway = headway_slack(station, speed, t, inputs, limits);
         let stop_slack = saturate(
             -station + inputs.stop_station_m - limits.stopping_distance(speed),
@@ -476,16 +512,116 @@ pub fn rollout<R: Real>(
     Signal::new(col::N_COLUMNS, data)
 }
 
+/// Which discs of road users coming up from behind
+/// ([`RolloutInputs::actor_following`]) the plan does not answer for yet,
+/// row by row. A disc counts from the row where it is clear ahead of the
+/// ego's front on; and on any row where the ego has moved sideways towards
+/// it, or is in a crossing zone with it beside the ego's path -- its centre
+/// out past the ego's side when first seen -- rather than behind the ego,
+/// where it follows the ego through.
+struct Followers {
+    following: Vec<bool>,
+    passed: Vec<bool>,
+    /// Which side of the ego each disc was first seen on: +1 left, -1
+    /// right, 0 not yet.
+    side: Vec<f64>,
+    /// Whether it was beside the ego's path then.
+    beside: Vec<bool>,
+    /// How far ahead of the rear axle, along the route, a disc's near edge
+    /// is clear ahead of the ego: no ego disc can reach it from there.
+    clear_ahead_m: f64,
+    half_width_m: f64,
+    offset0_m: f64,
+    /// How far sideways the ego may move towards such a disc before it is
+    /// moving into its path.
+    sideways_m: f64,
+}
+
+impl Followers {
+    fn new(inputs: &RolloutInputs, config: &StlDriverConfig) -> Option<Followers> {
+        let following: Vec<bool> = inputs
+            .actor_following
+            .as_ref()?
+            .iter()
+            .map(|x| *x > 0.5)
+            .collect();
+        if !following.iter().any(|f| *f) {
+            return None;
+        }
+        let front_disc = inputs
+            .ego_disc_offsets
+            .iter()
+            .copied()
+            .fold(0.0f64, f64::max);
+        let limits = &config.limits;
+        Some(Followers {
+            passed: vec![false; following.len()],
+            side: vec![0.0; following.len()],
+            beside: vec![false; following.len()],
+            following,
+            clear_ahead_m: front_disc + inputs.ego_disc_radius + limits.collision_margin_m,
+            half_width_m: 0.5 * limits.ego_width_m,
+            offset0_m: inputs.offset0_m,
+            sideways_m: 0.5 * limits.lane_half_width_m,
+        })
+    }
+
+    /// `(A,)` true for the discs row `t` leaves out; `None` for none.
+    fn ignored<R: Real>(
+        this: &mut Option<Followers>,
+        t: usize,
+        station: f64,
+        offset: f64,
+        position: [R; 2],
+        tangent: [R; 2],
+        inputs: &RolloutInputs,
+    ) -> Option<Vec<bool>> {
+        let f = this.as_mut()?;
+        let crossing = inputs
+            .speed_zones
+            .iter()
+            .any(|z| z.crossing && z.contains(station));
+        let (p, tg) = (
+            [position[0].v(), position[1].v()],
+            [tangent[0].v(), tangent[1].v()],
+        );
+        let moved = offset - f.offset0_m;
+        let centres = &inputs.actor_centres[t];
+        let mut out = vec![false; f.following.len()];
+        for k in 0..f.following.len() {
+            // Out of the forecast on this row (behind the ego) counts: it is
+            // out of reach.
+            if !f.following[k] || f.passed[k] || centres[k] == [PADDING_DISTANCE_M; 2] {
+                continue;
+            }
+            let (dx, dy) = (centres[k][0] - p[0], centres[k][1] - p[1]);
+            let across = tg[0] * dy - tg[1] * dx;
+            if f.side[k] == 0.0 {
+                f.side[k] = if across >= 0.0 { 1.0 } else { -1.0 };
+                f.beside[k] = across.abs() >= f.half_width_m;
+            }
+            if dx * tg[0] + dy * tg[1] - inputs.actor_radii[k] >= f.clear_ahead_m {
+                f.passed[k] = true;
+                continue;
+            }
+            out[k] = !(crossing && f.beside[k]) && moved * f.side[k] <= f.sideways_m;
+        }
+        Some(out)
+    }
+}
+
 /// Distance from the ego footprint to the nearest predicted actor, and to
 /// the nearest that can obstruct us (`_clearance`): the exact minimum over
 /// every pair of discs, whose gradient reaches only the pair attaining it.
 /// The pairs are compared by value, and only that pair is carried at `R`.
+/// Discs `ignored` marks count for neither.
 fn clearance<R: Real>(
     position: [R; 2],
     tangent: [R; 2],
     t: usize,
     inputs: &RolloutInputs,
     excused: Option<&[bool]>,
+    ignored: Option<&[bool]>,
     limits: &Limits,
 ) -> (R, R) {
     let cap = limits.saturation_m;
@@ -496,39 +632,45 @@ fn clearance<R: Real>(
     let p = [position[0].v(), position[1].v()];
     let tg = [tangent[0].v(), tangent[1].v()];
     let fixed = inputs.ego_disc_radius + limits.collision_margin_m;
-    let mut clear = (f64::INFINITY, 0usize, 0usize);
+    // (value, ego disc, actor disc, whether the value stands in for a disc
+    // left out)
+    let mut clear = (f64::INFINITY, 0usize, 0usize, false);
     let mut obstruct = (f64::INFINITY, 0usize, 0usize, false);
     for (e, o) in inputs.ego_disc_offsets.iter().enumerate() {
         let ego = [p[0] + o * tg[0], p[1] + o * tg[1]];
         for (a, c) in centres.iter().enumerate() {
-            let (dx, dy) = (ego[0] - c[0], ego[1] - c[1]);
-            let g = (dx * dx + dy * dy).sqrt() - fixed - inputs.actor_radii[a];
+            let left_out = ignored.is_some_and(|x| x[a]);
+            let g = if left_out {
+                cap
+            } else {
+                let (dx, dy) = (ego[0] - c[0], ego[1] - c[1]);
+                (dx * dx + dy * dy).sqrt() - fixed - inputs.actor_radii[a]
+            };
             if g < clear.0 {
-                clear = (g, e, a);
+                clear = (g, e, a, left_out);
             }
-            let excuse = excused.is_some_and(|x| x[a]);
+            let excuse = left_out || excused.is_some_and(|x| x[a]);
             let value = if excuse { cap } else { g };
             if value < obstruct.0 {
                 obstruct = (value, e, a, excuse);
             }
         }
     }
-    let pair = |e: usize, a: usize| -> R {
+    let pair = |(_, e, a, left_out): (f64, usize, usize, bool)| -> R {
+        if left_out {
+            return R::cst(cap);
+        }
         let o = inputs.ego_disc_offsets[e];
         let c = inputs.actor_centres[t][a];
         let dx = position[0] + tangent[0] * o - c[0];
         let dy = position[1] + tangent[1] * o - c[1];
         hypot_r(dx, dy) - inputs.ego_disc_radius - inputs.actor_radii[a] - limits.collision_margin_m
     };
-    let clearance = saturate(pair(clear.1, clear.2), cap);
-    if excused.is_none() {
+    let clearance = saturate(pair(clear), cap);
+    if excused.is_none() && ignored.is_none() {
         return (clearance, clearance);
     }
-    let obstruction = if obstruct.3 {
-        saturate(R::cst(cap), cap)
-    } else {
-        saturate(pair(obstruct.1, obstruct.2), cap)
-    };
+    let obstruction = saturate(pair(obstruct), cap);
     (clearance, obstruction)
 }
 

@@ -729,6 +729,45 @@ pub fn standing_aside(
         .collect()
 }
 
+/// `(A,)` 1 for a disc of a road user coming up from behind, 0 otherwise
+/// (`RolloutInputs::actor_following`): one moving on along the route and
+/// not yet clear ahead of the ego -- behind it, beside it, or still within
+/// reach of its front -- whose gap to the ego is its own to keep. A disc
+/// pushed out of the forecast for being behind the ego is one too; padding,
+/// and what stands still beside the ego, are not.
+pub fn coming_from_behind(
+    centres: &[Vec<P2>],
+    radii: &[f64],
+    table: &RouteTable,
+    station0_m: f64,
+    config: &StlDriverConfig,
+) -> Vec<f64> {
+    let padding = [PADDING_DISTANCE_M, PADDING_DISTANCE_M];
+    let (offsets, ego_radius) = config.ego_footprint();
+    let front_disc = offsets.iter().copied().fold(0.0f64, f64::max);
+    let clear_ahead = station0_m + front_disc + ego_radius + config.limits.collision_margin_m;
+    (0..radii.len())
+        .map(|k| {
+            let mut seen = centres.iter().map(|row| row[k]).filter(|p| *p != padding);
+            let following = match (centres.first(), seen.next()) {
+                _ if radii[k] <= 0.0 => false,
+                (Some(first), _) if first[k] == padding => true,
+                (_, Some(first)) => {
+                    let start = table.project(first).0;
+                    let end = seen.next_back().map_or(start, |p| table.project(p).0);
+                    start - radii[k] < clear_ahead && end - start > 0.5
+                }
+                _ => false,
+            };
+            if following {
+                1.0
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
