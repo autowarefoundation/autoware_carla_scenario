@@ -24,7 +24,7 @@ use crate::perception::{
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy, speed_reference, ActorRole, Params, RolloutInputs};
+use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
@@ -144,7 +144,8 @@ pub struct StepTrace {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Last step's answer, to start this step's search from.
-    pub warm_start: Option<Params>,
+    #[serde(default)]
+    pub warm_start: Option<Plan>,
     /// The acceleration the last plan was anchored at, and when.
     pub anchor_accel_mps2: Option<f64>,
     pub anchor_time_us: Option<i64>,
@@ -495,13 +496,13 @@ impl StlDriver {
                 solution: Some(solution),
             };
         }
-        self.memory.warm_start = Some(solution.params);
+        self.memory.warm_start = Some(solution.plan);
         let output = StepOutput {
-            trajectory: self.to_trajectory(&solution.params, &inputs, input.time_now_us),
+            trajectory: self.to_trajectory(&solution.plan, &inputs, input.time_now_us),
             sampled_trajectories: solution
                 .alternatives
                 .iter()
-                .map(|p| self.to_trajectory(p, &inputs, input.time_now_us))
+                .map(|plan| self.to_trajectory(plan, &inputs, input.time_now_us))
                 .collect(),
             turn_indicator: indicator,
             debug_scalars: scalars.0,
@@ -847,11 +848,12 @@ impl StlDriver {
 
     fn to_trajectory(
         &self,
-        params: &Params,
+        plan: &Plan,
         inputs: &RolloutInputs,
         time_now_us: i64,
     ) -> Vec<PlanPoint> {
-        let (positions, headings) = plan_xy(params, inputs, &self.config);
+        let bounds = self.optimizer.bounds(plan.envelope);
+        let (positions, headings) = plan_xy(&plan.params, inputs, &self.config, bounds);
         trajectory(time_now_us, &positions, &headings, &self.config)
     }
 
@@ -892,6 +894,11 @@ impl StlDriver {
         }
         if let Some(rule) = &solution.imminent_rule {
             s.set(format!("stl_fallback_rule_{rule}"), 1.0);
+        }
+        if solution.plan.envelope == Envelope::Emergency {
+            // No comfortable plan kept the hard rules: this one brakes
+            // harder than comfort allows to.
+            s.set("stl_beyond_comfort", 1.0);
         }
         let signal = &solution.signal;
         let rows = signal.rows().max(1) as f64;

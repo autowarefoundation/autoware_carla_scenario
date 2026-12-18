@@ -332,3 +332,103 @@ fn yields_to_a_cyclist_coming_up_on_the_inside_of_a_turn() {
     assert_eq!(run.fallbacks, 0, "needed the emergency plan");
     assert!(run.final_x > 90.0, "stuck at {}", run.final_x);
 }
+
+/// How a cyclist darting out from the kerb ([`a_cyclist_darting_out`]) went.
+struct DartOut {
+    /// The least gap between the cyclist and the ego's footprint, m.
+    nearest: f64,
+    /// Steps whose plan braked beyond comfort.
+    beyond_comfort: usize,
+    /// Steps that needed the emergency plan.
+    fallbacks: usize,
+    final_x: f64,
+}
+
+/// A bus-like ego at 9 m/s under a 2 m/s^2 comfort limit on braking, and a
+/// cyclist standing at the left kerb, 3 m from the lane's centre and 28 m
+/// ahead of the ego's front, who sets off across the lane at 0.3 s --
+/// speeding up across it at 2.5 m/s^2 to 1 m/s, and forward to 1 m/s --
+/// and rides on off the far side.
+fn a_cyclist_darting_out() -> DartOut {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.1,
+        ..StlDriverConfig::default()
+    };
+    config.limits.max_decel_mps2 = 2.0;
+    config.limits.max_accel_mps2 = 0.8;
+    let limits = config.limits.clone();
+    let (front, rear_axle_to_centre) = (limits.ego_front_m(), limits.ego_rear_axle_to_centre_m);
+    let (half_length, half_width) = (limits.ego_length_m / 2.0, limits.ego_width_m / 2.0);
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 9.0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 11.1;
+    let cyclist_size: [f64; 2] = [1.5, 0.87];
+    let radius = 0.5 * cyclist_size[0].hypot(cyclist_size[1]);
+    let (mut cx, mut cy) = (world.x + front + 28.0, 3.0);
+    let (mut vx, mut vy) = (0.0f64, 0.0f64);
+    let mut run = DartOut {
+        nearest: f64::INFINITY,
+        beyond_comfort: 0,
+        fallbacks: 0,
+        final_x: 0.0,
+    };
+    for _ in 0..120 {
+        let mut input = world.input();
+        let heading = if vx.hypot(vy) > 0.1 {
+            vy.atan2(vx)
+        } else {
+            -std::f64::consts::FRAC_PI_2
+        };
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(cx, cy, 0.0, heading),
+            velocity_mps: [vx, vy, 0.0],
+            size_m: cyclist_size,
+            heading_unknown: false,
+        }];
+        let output = driver.step(&input);
+        if output.scalar("stl_beyond_comfort") == Some(1.0) {
+            run.beyond_comfort += 1;
+        }
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
+        world.advance(&output);
+        if world.time_s() > 0.3 {
+            vy = (vy - 2.5 * dt).max(-1.0);
+            vx = (vx + 2.5 * dt).min(1.0);
+        }
+        cx += vx * dt;
+        cy += vy * dt;
+        // From the cyclist's bounding circle to the ego's box.
+        let centre = world.x + rear_axle_to_centre;
+        let dx = ((cx - centre).abs() - half_length).max(0.0);
+        let dy = (cy.abs() - half_width).max(0.0);
+        run.nearest = run.nearest.min(dx.hypot(dy) - radius);
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// [`a_cyclist_darting_out`]: braking at the comfort limit cannot keep
+/// clear of the cyclist, so every comfortable plan breaks `collision_free`,
+/// and the policy brakes harder than comfort allows rather than driving the
+/// plan that, as forecast, races past in front of the cyclist -- and goes on
+/// once the cyclist is across. (It used to hold its speed, brake at the
+/// comfort limit only once the cyclist was in its lane, and run into it.)
+#[test]
+fn brakes_beyond_comfort_for_a_cyclist_darting_out() {
+    let run = a_cyclist_darting_out();
+    assert!(run.beyond_comfort > 0, "never braked beyond comfort");
+    assert!(
+        run.nearest > 0.5,
+        "came within {} m of the cyclist",
+        run.nearest
+    );
+    assert!(run.final_x > 40.0, "stuck at {}", run.final_x);
+    assert_eq!(run.fallbacks, 0, "needed the emergency plan");
+}

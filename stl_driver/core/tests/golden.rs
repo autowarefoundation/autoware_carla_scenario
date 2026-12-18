@@ -18,13 +18,16 @@
 //!   passing signals, and every policy step, which runs as deployed): `rtol =
 //!   1e-5`, `atol = 1e-4`.
 
+mod common;
+
 use serde_json::Value;
 
+use common::comfort::{accel_params, plan_xy, rollout};
 use stl_driver_core::config::config_from_value;
 use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
-use stl_driver_core::optimizer::{accel_params, build_seeds, Optimizer};
+use stl_driver_core::optimizer::{build_seeds, Optimizer};
 use stl_driver_core::passing::{
     choose_pass, find_stopped_obstacle, is_parked, pass_offsets, pass_shift, Obstacle,
     PassingHistory, VehicleBox,
@@ -36,7 +39,7 @@ use stl_driver_core::perception::{
 use stl_driver_core::policy::StepInput;
 use stl_driver_core::real::Dual;
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents};
-use stl_driver_core::rollout::{plan_xy, rollout, Params, RolloutInputs, N_PARAMS};
+use stl_driver_core::rollout::{Envelope, Params, Plan, RolloutInputs, N_PARAMS};
 use stl_driver_core::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use stl_driver_core::ruleset::{Rule, RuleSet};
 use stl_driver_core::signalling::{
@@ -580,12 +583,7 @@ fn seeds_are_the_documented_sequence() {
         "sobol",
     );
     for case in fixture["accel_params"].as_array().unwrap() {
-        let got = accel_params(
-            num(&case["accel"]),
-            &config.limits,
-            num(&case["accel0"]),
-            &config.horizon,
-        );
+        let got = accel_params(num(&case["accel"]), &config, num(&case["accel0"]));
         close_all(&got, &vecf(&case["params"]), F64, "accel_params");
     }
 }
@@ -604,7 +602,10 @@ fn the_search_is_pythons_given_the_same_seeds() {
     for case in fixture["cases"].as_array().unwrap() {
         let what = format!("{} warm={}", case["case"], !case["warm_start"].is_null());
         let inputs: RolloutInputs = de(&case["inputs"]);
-        let warm = (!case["warm_start"].is_null()).then(|| params(&case["warm_start"]));
+        let warm = (!case["warm_start"].is_null()).then(|| Plan {
+            params: params(&case["warm_start"]),
+            envelope: Envelope::Comfort,
+        });
         let solution = optimizer.solve(&inputs, warm.as_ref(), None);
         let expected = &case["solution"];
         assert_eq!(
@@ -628,7 +629,7 @@ fn the_search_is_pythons_given_the_same_seeds() {
             "{what}"
         );
         close_all(
-            &solution.params,
+            &solution.plan.params,
             &vecf(&expected["params"]),
             SOLVE,
             &format!("{what} params"),
@@ -653,8 +654,11 @@ fn the_search_is_pythons_given_the_same_seeds() {
             SOLVE,
             &format!("{what} signal"),
         );
-        let alternatives: Vec<Vec<f64>> =
-            solution.alternatives.iter().map(|a| a.to_vec()).collect();
+        let alternatives: Vec<Vec<f64>> = solution
+            .alternatives
+            .iter()
+            .map(|a| a.params.to_vec())
+            .collect();
         close_rows(
             &alternatives,
             &mat(&expected["alternatives"]),
@@ -1168,9 +1172,12 @@ fn policy_steps_are_pythons() {
             let mut sorted = names.clone();
             sorted.sort();
             expected_names.sort();
-            // Which rule summoned the fallback is plan-dependent; the rest is not.
-            sorted.retain(|n| !n.starts_with("stl_fallback_rule_"));
-            expected_names.retain(|n| !n.starts_with("stl_fallback_rule_"));
+            // Which rule summoned the fallback, and whether the plan brakes
+            // beyond comfort instead, is plan-dependent; the rest is not.
+            let plan_dependent =
+                |n: &&str| n.starts_with("stl_fallback_rule_") || *n == "stl_beyond_comfort";
+            sorted.retain(|n| !plan_dependent(n));
+            expected_names.retain(|n| !plan_dependent(n));
             assert_eq!(sorted, expected_names, "{what}: scalar names");
             assert_eq!(
                 output.turn_indicator,

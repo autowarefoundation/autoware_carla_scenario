@@ -105,17 +105,40 @@ plans, in one batch, against a smoothed robustness with a sharpening
 temperature. This is what turns "brake somewhat" into "brake exactly hard
 enough to stop at the line".
 
-Plans are ranked in three tiers: one that satisfies every rule first; then,
-when none does, one that violates no `hard` rule within its first
-`fallback_window_s` (1.2 s); and within a tier, the best objective. The plan
-chosen is checked against the rules marked `hard` over that window. If one is
-violated there and the vehicle is moving faster than `creep_speed_mps` — so
-that braking harder can still change the outcome — the policy emits an
-emergency stop instead of that plan: driving a plan that violates a rule you
-said you would never violate is what makes `hard` meaningless. Because of the
-middle tier, that happens only when no plan the search found keeps the `hard`
-rules over the window. A violation later in the horizon, or one braking cannot
-help, is reported and the plan is driven; the next replan gets another say.
+Plans are ranked in tiers: one that satisfies every rule first; then, when
+none does, the one that keeps every `hard` rule for longest -- over the whole
+horizon if it can; then, rule priority by rule priority, the one keeping the
+rules with a `priority` or breaking them least; and within a tier, the best
+objective. Keeping the
+`hard` rules longest is what a plan that must break one is judged by before
+its objective: the objective prefers the plan that breaks it least deeply *as
+forecast*, which, for a cyclist setting off across the lane, is the one racing
+past in front of it, while the plan that puts the violation off -- shedding
+speed before the conflict -- is the one the next replan can still turn into
+one that keeps it.
+
+**Then, if need be, brake harder.** Plans keep to the comfort bounds
+(`max_decel_mps2`, reached at the jerk limit). When no plan the search found
+keeps the `hard` rules over the fallback window (below) and the vehicle is
+moving, the search runs again over plans that may brake down to
+`emergency_decel_mps2`, reached within a plan step, and one of those is driven
+if it keeps them for longer (`stl_beyond_comfort` is then 1): `comfort` is a
+soft rule, and breaking it is the right price for keeping one that is hard.
+Under a `time_budget_s`, that second search runs only if what is left of the
+budget covers the first search's sampling stage.
+
+The plan chosen is checked against the rules marked `hard` over the fallback
+window: `fallback_window_s` (1.2 s), or the time a comfortable stop from the
+current speed takes, jerk-limited ramp included, whichever is longer -- within it, comfortable braking
+cannot be relied on to prevent the violation, however early it is seen. If
+one is violated there, the vehicle is moving faster than `creep_speed_mps`,
+and an emergency stop would keep the `hard` rules at least as long, the policy
+emits an emergency stop instead of that plan: driving a plan that violates a
+rule you said you would never violate is what makes `hard` meaningless.
+Because the search has already tried braking beyond comfort, that happens only
+when no plan keeps the `hard` rules over the window. A violation later in the
+horizon, or one braking cannot help, is reported and the plan is driven; the
+next replan gets another say.
 
 Median step: **6.8 ms** (p95 7.5 ms) through `EgoPolicy.drive` against the
 runtime's 100 ms control period, measured by `tests/test_latency.py`: 3.8 ms

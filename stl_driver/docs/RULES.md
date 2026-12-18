@@ -41,10 +41,11 @@ replaces the optimizer's.  That fired on 0.6% of steps, measured before the
 ranking below was added.  Where no plan satisfies every rule, one that keeps
 the `hard` rules over those 1.2 s is now ranked above the rest before the
 objective decides, so the emergency plan is summoned only when no plan the
-search found avoids the breach.  A rule with a `priority` is ranked higher
-still, after satisfying every rule and before the `hard` rules: a plan keeping
-it comes before one that does not, and between two that do not, the one
-breaking it least -- so no other rule can buy its breach.  `speed_zone`
+search found avoids the breach.  A rule with a `priority` is ranked next,
+after the `hard` rules and before the objective: a plan keeping it comes
+before one that does not, and between two that do not, the one breaking it
+least -- so no rule without one can buy its breach, and it cannot buy a
+breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
@@ -456,7 +457,11 @@ saturate as soon as the plan was inside the corridor.
 ```
 □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lateral_accel| < 2.5)
 ```
-All in SI units.  Only the emergency fallback exceeds these.
+All in SI units.  A plan keeps inside them unless no plan that does keeps
+the hard rules over the horizon: the search then tries plans braking down to
+`emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
+the hard rules for longer -- the rule is soft, so it is broken, and reported,
+rather than a hard one.  The emergency fallback exceeds them too.
 
 Lateral acceleration is the curvature the plan follows times the speed
 squared, read in the road's own frame rather than by differencing the planned

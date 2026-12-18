@@ -284,7 +284,9 @@ class Limits:
     max_decel_mps2: float = _default("limits", "max_decel_mps2")
     max_jerk_mps3: float = _default("limits", "max_jerk_mps3")
     max_lat_accel_mps2: float = _default("limits", "max_lat_accel_mps2")
-    #: Only the fallback plan may exceed `max_decel_mps2`.
+    #: The hardest a plan may brake, beyond `max_decel_mps2`: only a plan the
+    #: search turns to when no comfortable one keeps the hard rules, and the
+    #: fallback plan.
     emergency_decel_mps2: float = _default("limits", "emergency_decel_mps2")
     #: How far inside the comfort bounds a plan keeps itself.
     #:
@@ -627,7 +629,10 @@ class OptimizerConfig:
     #: policy that re-randomised would make them irreproducible.
     seed: int = _default("optimizer", "seed")
     #: How far into the horizon a hard-rule violation must fall to count as
-    #: imminent enough for the emergency plan. Beyond this the optimizer is
+    #: imminent enough for the emergency plan, at the least: the window is
+    #: the longer of this and the time a comfortable stop (`max_decel_mps2`)
+    #: from the current speed takes, within which comfortable braking cannot
+    #: be relied on to prevent the violation. Beyond it the optimizer is
     #: already slowing for it and the next replan -- a tenth of a second
     #: later, with a fresh forecast -- gets another say.
     fallback_window_s: float = _default("optimizer", "fallback_window_s")

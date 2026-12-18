@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::real::Real;
 use crate::signals::Signal;
-use crate::stl::{assert_interval_fits, conjoin, Eval, Formula};
+use crate::stl::{assert_interval_fits, conjoin, Eval, Formula, Interval};
 use crate::Error;
 
 /// One named clause of the specification.
@@ -144,6 +144,12 @@ pub struct RuleSet {
     schema: Vec<String>,
     /// The rules' priorities above 0, highest first.
     priorities: Vec<u8>,
+    /// When every hard rule is `Always` from the start over a pointwise
+    /// formula, those formulas: a prefix of the signal keeps the rule exactly
+    /// while their trace stays non-negative over it
+    /// ([`RuleSet::hard_kept_rows`]). Empty without a hard rule; `None` when
+    /// some hard rule has another shape.
+    pointwise_hard: Option<Vec<Formula>>,
 }
 
 /// A plan's exact scores ([`RuleSet::scores`]).
@@ -183,7 +189,19 @@ impl RuleSet {
             .collect();
         priorities.sort_unstable_by(|a, b| b.cmp(a));
         priorities.dedup();
+        let pointwise_hard = resolved
+            .iter()
+            .filter(|r| r.hard)
+            .map(|r| match &r.formula {
+                Formula::Always {
+                    arg,
+                    interval: None | Some(Interval(0, None)),
+                } if arg.is_pointwise() => Some((**arg).clone()),
+                _ => None,
+            })
+            .collect();
         Ok(RuleSet {
+            pointwise_hard,
             rules: resolved,
             schema: schema.iter().map(|s| s.to_string()).collect(),
             priorities,
@@ -306,13 +324,19 @@ impl RuleSet {
         worst.map(|(n, _)| n.to_string())
     }
 
+    /// The opening `n_steps` rows of `signal`, at least two -- the fewest a
+    /// hard rule is judged over -- and at most all of them.
+    fn hard_window(signal: &Signal<f64>, n_steps: usize) -> Signal<f64> {
+        signal.truncated(n_steps.min(signal.rows()).max(2))
+    }
+
     /// The worst hard rule's robustness over the opening `n_steps` rows.
     pub fn hard_window_robustness(
         &self,
         signal: &Signal<f64>,
         n_steps: usize,
     ) -> Result<f64, Error> {
-        let window = signal.truncated(n_steps.min(signal.rows()).max(2));
+        let window = Self::hard_window(signal, n_steps);
         let mut worst: Option<f64> = None;
         for rule in self.rules.iter().filter(|r| r.hard) {
             let r = rule.formula.robustness(&window, Eval::Exact);
@@ -321,10 +345,57 @@ impl RuleSet {
         worst.ok_or_else(|| Error::new("the specification has no hard rule"))
     }
 
+    /// How many opening rows of `signal` keep every hard rule: all of them
+    /// for a plan that keeps the hard rules throughout, fewer the sooner one
+    /// is broken, 0 when one is broken within the first two rows (the fewest
+    /// [`RuleSet::hard_window_robustness`] judges); `None` without a hard
+    /// rule.
+    ///
+    /// For the usual hard rule, `Always` from the start over a formula of one
+    /// row at a time, that is the first row its trace goes negative at, read
+    /// off one trace of the whole signal. Otherwise it is found by bisection:
+    /// hard rules are unbounded ([`validate_rules`]), so keeping them over a
+    /// prefix of the signal keeps them over every shorter one.
+    pub fn hard_kept_rows(&self, signal: &Signal<f64>) -> Option<usize> {
+        let rows = signal.rows();
+        match &self.pointwise_hard {
+            Some(formulas) if formulas.is_empty() => None,
+            Some(formulas) => {
+                let first_broken = formulas
+                    .iter()
+                    .filter_map(|f| f.trace(signal, Eval::Exact).iter().position(|r| *r < 0.0))
+                    .min()
+                    .unwrap_or(rows);
+                Some(if first_broken < 2 { 0 } else { first_broken })
+            }
+            None => self.hard_kept_rows_by_bisection(signal),
+        }
+    }
+
+    /// [`RuleSet::hard_kept_rows`] for hard rules of any shape: the most
+    /// opening rows that keep them, kept over `lo` and broken within `hi`
+    /// throughout (a window of one row is judged as one of two).
+    fn hard_kept_rows_by_bisection(&self, signal: &Signal<f64>) -> Option<usize> {
+        if !self.rules.iter().any(|r| r.hard) {
+            return None;
+        }
+        let keeps = |n: usize| self.hard_window_robustness(signal, n).map(|r| r >= 0.0);
+        let (mut lo, mut hi) = (0, signal.rows() + 1);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if keeps(mid).ok()? {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(lo)
+    }
+
     /// The first hard rule violated within the opening `n_steps`, if any:
     /// what summons the emergency plan.
     pub fn imminent_hard_violation(&self, signal: &Signal<f64>, n_steps: usize) -> Option<String> {
-        let window = signal.truncated(n_steps.min(signal.rows()).max(2));
+        let window = Self::hard_window(signal, n_steps);
         self.rules
             .iter()
             .filter(|r| r.hard)
@@ -345,5 +416,50 @@ fn saturated<R: Real>(robustness: R, rule: &Rule) -> R {
         robustness
     } else {
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::StlDriverConfig;
+    use crate::rules::build_rules;
+    use crate::signals::{signal_from_columns, DRIVING_COLUMNS};
+
+    #[test]
+    fn the_pointwise_hard_rule_shortcut_agrees_with_the_bisection() {
+        let config = StlDriverConfig::default();
+        let rules = RuleSet::new(build_rules(&config).unwrap(), &DRIVING_COLUMNS).unwrap();
+        // The default hard rules all take the shortcut.
+        assert!(rules.pointwise_hard.as_ref().is_some_and(|f| !f.is_empty()));
+        let n = config.horizon.n_steps;
+        let dip = |at: usize, depth: f64| -> Vec<f64> {
+            (0..n).map(|t| if t >= at { depth } else { 5.0 }).collect()
+        };
+        let mut signals = vec![signal_from_columns(&[("clearance", vec![5.0; n])])];
+        for at in [0, 1, 2, 3, 17, n - 1] {
+            signals.push(signal_from_columns(&[("clearance", dip(at, -0.5))]));
+            signals.push(signal_from_columns(&[("speed", dip(at, -0.3))]));
+            signals.push(signal_from_columns(&[
+                ("clearance", dip(at + 5, -1.0)),
+                ("speed", dip(at, -0.3)),
+            ]));
+        }
+        let kept: Vec<Option<usize>> = signals.iter().map(|s| rules.hard_kept_rows(s)).collect();
+        for (signal, kept) in signals.iter().zip(&kept) {
+            assert_eq!(*kept, rules.hard_kept_rows_by_bisection(signal));
+        }
+        for expected in [0, 3, 17, n - 1, n] {
+            assert!(kept.contains(&Some(expected)), "{kept:?}");
+        }
+        // Without a hard rule there is nothing to keep.
+        let soft: Vec<Rule> = build_rules(&config)
+            .unwrap()
+            .into_iter()
+            .filter(|r| !r.hard)
+            .collect();
+        let soft = RuleSet::new(soft, &DRIVING_COLUMNS).unwrap();
+        assert_eq!(soft.hard_kept_rows(&signals[1]), None);
+        assert_eq!(soft.hard_kept_rows_by_bisection(&signals[1]), None);
     }
 }
