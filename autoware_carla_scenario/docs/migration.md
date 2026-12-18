@@ -1,6 +1,6 @@
 # Migrating
 
-## To 33.0.0: the driver policy gets the map by default
+## To 34.0.0: the driver policy gets the map by default
 
 `driver.map_dir` unset (`null`, the default) used to write no map, so a
 driver policy (`ego.entity=carla_driver`) got no `map_id` and no traffic

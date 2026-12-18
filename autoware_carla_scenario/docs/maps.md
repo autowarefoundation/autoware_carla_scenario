@@ -488,7 +488,7 @@ search and the `LaneletConstraintSweeper` pick their lanelets on the map the
 run then places vehicles on.
 
 The conversion needs roadgen 0.47.2 or later, a dependency of the package on
-Linux x86_64 and aarch64 (before 33.0.0, the `map` extra, which still resolves
+Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
 and adds nothing). Earlier versions
 leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
 converted map's -- without its `ref_line` (before 0.47.1), and write a straight

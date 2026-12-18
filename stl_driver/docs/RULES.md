@@ -458,7 +458,7 @@ from 30 m before the start; it is `-gate_deg` when no turn starts that close.
 A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
 starts at the entry of the junction it is made in: the first lanelet with a
 `turn_direction` tag the route enters, when the policy has a Lanelet2 map
-(`ctx.map`, the runtime's `driver.map_dir`), or the stop line of a traffic
+(`ctx.map`: the runtime lends it by default, `driver.map_dir`), or the stop line of a traffic
 light that governs the ego.  Without either, the route says nothing about
 junctions, and the turn starts where the route has swung `turn_start_deg`
 (3°) towards it -- where the turning lane begins to bend, which across a wide
