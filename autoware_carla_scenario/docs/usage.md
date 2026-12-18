@@ -2462,7 +2462,10 @@ whose result JSON is unreadable or has no boolean `passed` (a missing key,
   either: its traceback is logged, it counts as errored, and the sweep goes
   on. Once every case has run, `Sweep failed: N of M case(s) failed:` names
   each failed case, an errored one with `(errored: <exception>)`, and the
-  process exits 1. A single run that raises exits 1 with the traceback, as
+  process exits 1. A case is named by its overrides as given, the text its
+  `.hydra/overrides.yaml` records (a `\${` escape kept, so it reruns the
+  case as it ran), as are its `case_errored.json` and a crash report's
+  `repro.sh`. A single run that raises exits 1 with the traceback, as
   before.
 - `launcher=slurm` with `--no-wait` exits 0 once the batch and its collect
   job are submitted (non-zero when the collect job could not be submitted;
