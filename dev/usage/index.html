@@ -4905,7 +4905,7 @@ case runs:</p>
 </tr>
 <tr>
 <td><code>values</code></td>
-<td><code>values</code> (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them)</td>
+<td><code>values</code> (a list of distinct finite numbers, at least one, each of 9 decimals or fewer, as its override writes it, and no two that round alike to 1e-9)</td>
 <td>nothing: every value is a case of its own -- see <a href="#a-grid-of-cases">A grid of cases</a></td>
 </tr>
 </tbody>
@@ -4913,7 +4913,11 @@ case runs:</p>
 <p>Each case of the sweep -- a lanelet the constraints match, a route match, a
 case drawn from the ODD, or the one case of a sweep with only distributions,
 which needs no map -- runs <code>sweep.samples</code> times, each with a value of its own
-for every distribution, written as an override (<code>scenario.stop_line_distance_m=1.734</code>).
+for every distribution, written as an override (<code>scenario.stop_line_distance_m=1.734</code>),
+rounded to 9 decimals, which no scenario parameter resolves finer. A value
+rounding would move out of its distribution's <code>[low, high]</code> (a bound of more
+than 9 decimals, #3658), or out of a relation the drawn values meet (#3245),
+is written unrounded instead (<code>2.0000000004056457</code>), which reads back exactly.
 Each value is drawn from a seed of its own, made of <code>sweep.seed</code> (else the
 run's <code>seed</code>, else the default seed), the scenario's name (<code>scenario.name</code>), the
 case's overrides (but a route case's <code>scenario.route.index</code> and
@@ -5117,7 +5121,9 @@ slowest). Beside it, <code>sweep.derived</code>, <code>sweep.defaults</code>, <c
 </ul>
 <p>Refused before anything is expanded, naming the key: an empty or non-number
 <code>values</code> list or a repeated value (two values that round alike to 1e-9 too,
-which their overrides would write as one), a <code>derived</code> that does not parse, is a
+which their overrides would write as one), a value of more than 9 decimals
+(<code>2e-10</code>, which its override would write as <code>0</code>, a value the list does not
+hold, #3658), a <code>derived</code> that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
 <code>[a-z0-9_]+</code> or with a name Hydra reads as something other than a string
 (<code>null</code>, <code>true</code>, <code>false</code>, <code>inf</code>, <code>nan</code>, a number such as <code>1</code>, <code>1e3</code> or
@@ -7757,7 +7763,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 03:08:54 UTC"><span class="timeago" datetime="2026-12-18T03:08:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 03:08:54 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 11:54:44 UTC"><span class="timeago" datetime="2026-12-18T11:54:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 11:54:44 UTC">2026-12-18</span>
   </span>
 
     
