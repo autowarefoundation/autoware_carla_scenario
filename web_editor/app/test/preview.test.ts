@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import viewerPackage from "../node_modules/@rerun-io/web-viewer/package.json" with { type: "json" };
+import { pyodideLocation } from "../src/preview/bundle";
 import { wheelsUrl } from "../src/preview/client";
+import { rerunViewerBaseUrl, rerunViewerCdn } from "../src/preview/rerunViewer";
 import { conditionId, outcomeOf, type PreviewResult } from "../src/preview/types";
 import {
   loopPlayback,
@@ -158,5 +161,36 @@ describe("a recording converted again", () => {
   it("is at no time without a viewer", () => {
     setShownViewer(null);
     expect(shownTime()).toBeNull();
+  });
+});
+
+describe("pyodideLocation", () => {
+  const base = "https://example.org/acs/34.6.0/editor/wheels/";
+  it("loads everything from a self-contained bundle", () => {
+    expect(pyodideLocation(base, { pyodide: "314.0.8", roots: [] })).toEqual({
+      indexURL: base,
+      lockFileURL: `${base}pyodide-lock.json`,
+      packageBaseUrl: base,
+    });
+  });
+  it("loads Pyodide's core from the CDN a remote bundle names", () => {
+    const cdn = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+    expect(pyodideLocation(base, { pyodide: "314.0.8", roots: [], index_url: cdn })).toEqual({
+      indexURL: cdn,
+      lockFileURL: `${base}pyodide-lock.json`,
+      packageBaseUrl: base,
+    });
+  });
+});
+
+describe("rerunViewerBaseUrl", () => {
+  it("loads the viewer's wasm from the CDN, in the app's version, in a built site", () => {
+    expect(rerunViewerBaseUrl(true)).toBe(rerunViewerCdn(viewerPackage.version));
+    expect(rerunViewerCdn("0.38.1")).toBe(
+      "https://cdn.jsdelivr.net/npm/@rerun-io/web-viewer@0.38.1/",
+    );
+  });
+  it("serves node_modules' copy under npm run dev", () => {
+    expect(rerunViewerBaseUrl(false)).toBeUndefined();
   });
 });
