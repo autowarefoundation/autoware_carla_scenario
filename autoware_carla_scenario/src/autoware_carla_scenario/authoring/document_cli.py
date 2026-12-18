@@ -121,7 +121,8 @@ def _export(args: argparse.Namespace) -> int:
         return 1
     output = Path(args.output).expanduser()
     to_archive = output.suffix == ".zip"
-    if to_archive and output.exists() and not args.force:
+    # A dangling symlink occupies the path too (#3664): exists() follows it.
+    if to_archive and (output.exists() or output.is_symlink()) and not args.force:
         print(  # noqa: T201
             f"Error: {output} already exists; pass --force to replace it.",
             file=sys.stderr,

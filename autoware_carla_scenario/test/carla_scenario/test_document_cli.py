@@ -204,6 +204,33 @@ class TestExport:
         assert main([*command, "--force"]) == 0
         assert zipfile.is_zipfile(archive)
 
+    def test_a_dangling_link_at_the_archive_needs_force(
+        self, starter: Path, tmp_path: Path
+    ) -> None:
+        """A dangling link occupies the archive's path too (#3664)."""
+        archive = tmp_path / "scenario.zip"
+        archive.symlink_to(tmp_path / "missing.zip")
+        command = ["export", str(starter), "-o", str(archive), "--dev-mode"]
+        assert main(command) == 1
+        assert archive.is_symlink()
+        assert main([*command, "--force"]) == 0
+        assert not archive.is_symlink()
+        assert zipfile.is_zipfile(archive)
+        assert not (tmp_path / "missing.zip").exists()
+
+    def test_a_dangling_link_at_the_package_is_an_error_not_a_traceback(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        output = tmp_path / "out"
+        output.mkdir()
+        link = output / package_export.package_names(new_document())["package_name"]
+        link.symlink_to(tmp_path / "missing")
+        command = ["export", str(starter), "-o", str(output), "--dev-mode"]
+        assert main(command) == 1
+        assert "already exists" in capsys.readouterr().err
+        assert main([*command, "--force"]) == 0
+        assert (link / "pyproject.toml").is_file()
+
     def test_an_invalid_document_is_refused(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
