@@ -50,6 +50,14 @@ def test_the_paced_progress_target_holds_the_speed_and_ramps_from_rest():
         )
 
 
+def test_the_progress_target_never_asks_for_more_than_the_target_allows():
+    config = STLDriverConfig()
+    scale = config.limits.progress_fraction * config.horizon.duration_s
+    for target, speed in [(0.0, 12.0), (5.0, 12.0), (5.0, 5.0)]:
+        assert config.progress_target_m(target, speed) == pytest.approx(scale * target)
+    assert config.progress_target_m(8.0, 2.0) == pytest.approx(scale * 5.0)
+
+
 def test_the_requests_are_read_by_presence():
     """0 is a velocity limit (stand still); unset is none."""
     data = CarlaRendererData()
@@ -138,6 +146,8 @@ def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
         # Stopped, to the rule's tolerance, within five seconds.
         assert speeds[150:].max() < tolerance
     else:
+        # Loose on purpose: above a low limit the ego settles about 1 m/s over
+        # the tolerance, the balance with `makes_progress` tracked in #3631.
         assert speeds[150:].max() < limit + 2.0
 
 

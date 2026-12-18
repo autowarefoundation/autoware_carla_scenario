@@ -855,8 +855,12 @@ class STLDriverConfig:
         by every plan and the specification would be asking for the
         impossible.  Averaging the two speeds is the distance a smooth
         acceleration from one to the other would cover.
+
+        Above the target, the start counts as the target, as in
+        :meth:`paced_progress_target_m`: no more than `speed_limit` allows.
         """
-        average = 0.5 * (max(0.0, current_speed_mps) + max(0.0, target_speed_mps))
+        target = max(0.0, float(target_speed_mps))
+        average = 0.5 * (min(max(0.0, float(current_speed_mps)), target) + target)
         return self.limits.progress_fraction * average * self.horizon.duration_s
 
 

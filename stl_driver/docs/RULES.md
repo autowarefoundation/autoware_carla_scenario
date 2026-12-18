@@ -92,8 +92,11 @@ The price of a bounded penalty is a bounded gradient: a soft rule violated by
 more than a couple of margins reads as flat, and stops pulling the plan back.
 A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
 zero, saturated above -- without summoning the emergency plan.  Only
-`speed_limit` has it: all it ever asks for is less speed, so its penalty can
-grow without being traded against a safety rule.
+`speed_limit` has it: all it ever asks for is less speed.  That is not free
+of safety trades -- braking can shrink the clearance to an actor behind or
+crossing -- but the trade is small and bounded: the rule's robustness is a
+minimum taken from a second in, so only about the first second of braking
+changes it, however deep the violation.
 
 ## Legality
 

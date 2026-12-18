@@ -690,9 +690,11 @@ impl StlDriverConfig {
 
     /// Distance `makes_progress` asks the plan to cover: scaled by the speed
     /// we start from as well as the one we aim for, since a target from rest
-    /// is otherwise unreachable.
+    /// is otherwise unreachable. Above the target, the start counts as the
+    /// target: no more than `speed_limit` allows.
     pub fn progress_target_m(&self, target_speed_mps: f64, current_speed_mps: f64) -> f64 {
-        let average = 0.5 * (current_speed_mps.max(0.0) + target_speed_mps.max(0.0));
+        let target = target_speed_mps.max(0.0);
+        let average = 0.5 * (current_speed_mps.max(0.0).min(target) + target);
         self.limits.progress_fraction * average * self.horizon.duration_s()
     }
 
@@ -1063,6 +1065,18 @@ mod tests {
         let from_rest = config.paced_progress_target_m(19.44, 0.0);
         let pull_away = 0.5 * config.limits.pace_accel_mps2 * duration * duration;
         assert!((from_rest - fraction * pull_away).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_progress_target_never_asks_for_more_than_the_target_allows() {
+        let config = StlDriverConfig::default();
+        let scale = config.limits.progress_fraction * config.horizon.duration_s();
+        for (target, speed) in [(0.0, 12.0), (5.0, 12.0), (5.0, 5.0)] {
+            let demanded = config.progress_target_m(target, speed);
+            assert!((demanded - scale * target).abs() < 1e-12);
+        }
+        // Below it, the average of the two speeds.
+        assert!((config.progress_target_m(8.0, 2.0) - scale * 5.0).abs() < 1e-12);
     }
 
     #[test]

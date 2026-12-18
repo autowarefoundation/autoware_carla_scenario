@@ -159,8 +159,11 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # rule's pull died once the vehicle was a couple of m/s over:
             # under a limit that dropped below its speed, or a stop request,
             # `makes_progress` still paid for distance, and the vehicle sped
-            # up. All the rule ever asks for is less speed, so its penalty
-            # can go unbounded without being traded against a safety rule.
+            # up. All the rule ever asks for is less speed. Braking can still
+            # trade against safety -- less clearance to an actor behind or
+            # crossing -- but only at a small, bounded rate: the robustness is
+            # a minimum from a second in, so only about the first second of
+            # braking changes it, however deep the violation.
             unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than
