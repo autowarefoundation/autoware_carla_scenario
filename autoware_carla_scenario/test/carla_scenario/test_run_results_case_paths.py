@@ -3,6 +3,7 @@ directory, a job directory's index, and what a batch's reads are kept by."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,51 @@ def test_the_last_result_is_the_last_stem_s(tmp_path: Path) -> None:
     assert case_paths.last_result_path(tmp_path) is None
     only = case_paths._only_case(tmp_path)
     assert only is not None and only.stem == "Cut-2"
+
+
+def _run(directory: Path, stem: str, at: float, result: bool = True) -> None:
+    """A run of *stem* that wrote its files at *at*: a result and a
+    trajectory log, or the log alone (a run that crashed)."""
+    names = [f"{stem}.trajectory.jsonl"]
+    if result:
+        names.append(f"{stem}_result.json")
+    for name in names:
+        (directory / name).write_text("{}")
+        os.utime(directory / name, (at, at))
+
+
+def test_the_last_run_of_a_shared_directory_is_the_newest(tmp_path: Path) -> None:
+    """#3671: in a directory several jobs share, a class sorting first
+    whose run came last is the last run, not the class that sorts last."""
+    _run(tmp_path, "ZetaScenario", 1000)
+    _run(tmp_path, "AlphaScenario", 2000)
+    assert case_paths.last_result_path(tmp_path) == (
+        tmp_path / "AlphaScenario_result.json"
+    )
+    only = case_paths._only_case(tmp_path)
+    assert only is not None and only.stem == "AlphaScenario"
+    # The last run crashed before writing its result: no verdict, not Zeta's.
+    _run(tmp_path, "BetaScenario-1", 3000, result=False)
+    assert case_paths.last_result_path(tmp_path) is None
+    only = case_paths._only_case(tmp_path)
+    assert only is not None and only.stem == "BetaScenario-1"
+
+
+@pytest.mark.parametrize("earlier_at", [2000, 3000])
+def test_a_class_s_later_stem_is_its_last_run_whatever_the_times(
+    tmp_path: Path, earlier_at: float
+) -> None:
+    """Of one class's runs the stem order decides, a tie of the times (a
+    coarse clock) or an earlier stem touched since included."""
+    _run(tmp_path, "Cut-2", 2000)
+    _run(tmp_path, "Cut", earlier_at)
+    _run(tmp_path, "Cut-10", 2000, result=False)
+    assert case_paths.last_result_path(tmp_path) is None
+    (tmp_path / "Cut-10.trajectory.jsonl").unlink()
+    assert case_paths.last_result_path(tmp_path) == tmp_path / "Cut-2_result.json"
+    # Across classes, a tie goes to the later in the stem order.
+    _run(tmp_path, "Alpha", 2000)
+    assert case_paths.last_result_path(tmp_path) == tmp_path / "Cut-2_result.json"
 
 
 @pytest.mark.parametrize(
