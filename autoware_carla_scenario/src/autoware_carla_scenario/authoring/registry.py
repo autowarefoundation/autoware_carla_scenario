@@ -3213,6 +3213,19 @@ register_action_spec(
                 help="Or for this far before arriving (needs a final speed).",
             ),
             FieldSpec(
+                name="lead_time_s",
+                label="Ahead of the partner by",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="s",
+                help=(
+                    "Arrive this long before the partner reaches its point "
+                    "(negative: after it), timed from the partner's progress "
+                    "every tick. 0: together."
+                ),
+            ),
+            FieldSpec(
                 name="tolerance_m",
                 label="Arrived within",
                 kind="number",

@@ -293,6 +293,19 @@ class ArriveTogetherAction(BaseAction):
     :mod:`._arrival_plan`).  Re-planned every tick, the plan closes the
     loop on the partner's actual progress.
 
+    **Lead.**  With *lead_time_s* the entity is timed to arrive that long
+    before its partner (negative: after it): its time of arrival is the
+    partner's less the lead, worked out afresh every tick from the partner's
+    progress, so a partner that slows down is still led (or followed) by the
+    same time, not the same distance.  The steady state then begins when the
+    entity's own time of arrival is *steady_state_time_s*.  A lead longer than
+    the partner's time left (a partner that sped up, or a run triggered
+    late) leaves no time: the entity goes as fast as its limits allow (to
+    its final speed, when it has one), late, said once.  Arriving after its
+    partner, the partner's own arrival does not end the run: the partner's
+    time of arrival is then negative (its point behind it), and the entity
+    arrives *-lead_time_s* after it.
+
     **Stability.**  The partner's speed is read from its progress over the
     last :data:`PARTNER_SPEED_WINDOW_S` seconds (:meth:`_average_speed`),
     and the plan in force is kept --
@@ -334,7 +347,8 @@ class ArriveTogetherAction(BaseAction):
     *tolerance_m* of it along its path, or past it.  Its path run goes on at
     the pace it was left at.  It is also over, with a warning, when the
     partner reaches its point (within *partner_tolerance_m*, or past it)
-    before the steady state begins and before the entity arrives, and when
+    before the steady state begins and before the entity arrives (unless
+    *lead_time_s* is negative: then that is planned), and when
     the entity's run cannot be retimed.  A plan the limits cannot meet --
     too far for the time, too near, ramps that do not fit -- is flown at the
     limits, best effort, warned about once it has been short for a
@@ -356,6 +370,8 @@ class ArriveTogetherAction(BaseAction):
         steady_state_time_s: The final speed held for this long (s) before
             arriving; needs a final speed.
         steady_state_distance_m: Or for this far (m) before arriving.
+        lead_time_s: Arrive this long (s) before the partner reaches its
+            point (negative: after it); 0 (default): together.
         tolerance_m: How near (m) its point, along its path, counts as
             arrived; 0 (default): on reaching it.
         partner_tolerance_m: How near (m) its point counts as the partner
@@ -405,6 +421,7 @@ class ArriveTogetherAction(BaseAction):
     _final_factor: Optional[float]
     _steady_time: Optional[float]
     _steady_distance: Optional[float]
+    _lead_time: float
     _tolerance: float
     _partner_tolerance: float
     _max_acceleration: float
@@ -472,6 +489,7 @@ class ArriveTogetherAction(BaseAction):
         final_speed_factor: Optional[float] = None,
         steady_state_time_s: Optional[float] = None,
         steady_state_distance_m: Optional[float] = None,
+        lead_time_s: float = 0.0,
         tolerance_m: float = 0.0,
         partner_tolerance_m: float = 0.0,
         max_acceleration_mps2: float = 3.0,
@@ -527,6 +545,7 @@ class ArriveTogetherAction(BaseAction):
         _finite(
             "steady_state_distance_m", steady_state_distance_m, minimum=0.0, strict=True
         )
+        _finite("lead_time_s", lead_time_s, minimum=-math.inf, strict=False)
         _finite("tolerance_m", tolerance_m, minimum=0.0, strict=False)
         _finite("partner_tolerance_m", partner_tolerance_m, minimum=0.0, strict=False)
         _finite(
@@ -589,6 +608,7 @@ class ArriveTogetherAction(BaseAction):
         self._steady_distance = (
             None if steady_state_distance_m is None else float(steady_state_distance_m)
         )
+        self._lead_time = float(lead_time_s)
         self._tolerance = float(tolerance_m)
         self._partner_tolerance = float(partner_tolerance_m)
         self._max_acceleration = float(max_acceleration_mps2)
@@ -736,7 +756,9 @@ class ArriveTogetherAction(BaseAction):
             return
         partner_left, measured = partner
         partner_speed = self._average_speed(at, measured, partner_left)
-        if partner_left <= self._partner_tolerance:
+        if partner_left <= self._partner_tolerance and self._lead_time >= 0.0:
+            # Arriving after the partner (a negative lead), its arrival is
+            # what the entity's is timed from: not an end.
             self._finish(
                 f"'{self._partner}' reached its point at t={at:.2f} s, with "
                 f"'{self._entity_name}' still {left:.2f} m from its own: they "
@@ -754,7 +776,17 @@ class ArriveTogetherAction(BaseAction):
                 warn=False,
             )
             return
-        eta = partner_left / partner_speed
+        # The entity's own time of arrival: the partner's, less the lead.
+        eta = partner_left / partner_speed - self._lead_time
+        if eta <= 0.0:
+            # Due already (a lead longer than the partner's time left): as
+            # soon as the limits allow, late.
+            self._say(
+                "lead_late",
+                f"'{self._entity_name}' was due at its point {-eta:.2f} s ago "
+                f"({self._lead_time:g} s before '{self._partner}' reaches its "
+                "own); it arrives as soon as its limits allow",
+            )
         steady_time = 0.0
         steady_distance = 0.0
         if final is not None:
@@ -764,14 +796,14 @@ class ArriveTogetherAction(BaseAction):
                 steady_time = hold_time
                 steady_distance = kept * hold_time
                 if eta <= hold_time:
-                    self._begin_steady(driving, pace, kept, at, eta, left)
+                    self._begin_steady(driving, pace, kept, at, max(eta, 0.0), left)
                     return
             elif self._steady_distance is not None:
                 hold_distance: float = self._steady_distance
                 steady_distance = hold_distance
                 steady_time = hold_distance / max(kept, PARTNER_STANDSTILL_MPS)
                 if left <= hold_distance:
-                    self._begin_steady(driving, pace, kept, at, eta, left)
+                    self._begin_steady(driving, pace, kept, at, max(eta, 0.0), left)
                     return
         tick = tick_seconds(world)
         distance = left - steady_distance
@@ -892,7 +924,7 @@ class ArriveTogetherAction(BaseAction):
         self._say(
             "unreachable",
             f"'{self._entity_name}' cannot reach its point ({left:.1f} m on) "
-            f"in the {eta:.2f} s its partner needs within its limits "
+            f"in the {eta:.2f} s it is given within its limits "
             f"(max_acceleration {self._max_acceleration} m/s², max_deceleration "
             f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
             f"it goes as near as they allow, {plan.error:.1f} m off",
