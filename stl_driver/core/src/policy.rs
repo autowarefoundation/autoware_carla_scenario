@@ -24,7 +24,7 @@ use crate::perception::{
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy_within, speed_reference, ActorRole, Envelope, Params, RolloutInputs};
+use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
@@ -144,10 +144,8 @@ pub struct StepTrace {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Last step's answer, to start this step's search from.
-    pub warm_start: Option<Params>,
-    /// The envelope `warm_start` is a plan in.
     #[serde(default)]
-    pub warm_envelope: Envelope,
+    pub warm_start: Option<Plan>,
     /// The acceleration the last plan was anchored at, and when.
     pub anchor_accel_mps2: Option<f64>,
     pub anchor_time_us: Option<i64>,
@@ -463,13 +461,8 @@ impl StlDriver {
         let inputs = self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
 
         let warm_start = self.memory.warm_start;
-        let warm_envelope = self.memory.warm_envelope;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
-        let solution = self.optimizer.solve_from(
-            &inputs,
-            warm_start.as_ref().map(|p| (p, warm_envelope)),
-            clock,
-        );
+        let solution = self.optimizer.solve(&inputs, warm_start.as_ref(), clock);
 
         let mut scalars = self.debug_scalars(&solution, &inputs, speed_mps);
         scalars.extend(indicator_scalars);
@@ -503,15 +496,13 @@ impl StlDriver {
                 solution: Some(solution),
             };
         }
-        self.memory.warm_start = Some(solution.params);
-        self.memory.warm_envelope = solution.envelope;
-        let envelope = solution.envelope;
+        self.memory.warm_start = Some(solution.plan);
         let output = StepOutput {
-            trajectory: self.to_trajectory(&solution.params, envelope, &inputs, input.time_now_us),
+            trajectory: self.to_trajectory(&solution.plan, &inputs, input.time_now_us),
             sampled_trajectories: solution
                 .alternatives
                 .iter()
-                .map(|p| self.to_trajectory(p, envelope, &inputs, input.time_now_us))
+                .map(|plan| self.to_trajectory(plan, &inputs, input.time_now_us))
                 .collect(),
             turn_indicator: indicator,
             debug_scalars: scalars.0,
@@ -857,12 +848,12 @@ impl StlDriver {
 
     fn to_trajectory(
         &self,
-        params: &Params,
-        envelope: Envelope,
+        plan: &Plan,
         inputs: &RolloutInputs,
         time_now_us: i64,
     ) -> Vec<PlanPoint> {
-        let (positions, headings) = plan_xy_within(params, inputs, &self.config, envelope);
+        let bounds = self.optimizer.bounds(plan.envelope);
+        let (positions, headings) = plan_xy(&plan.params, inputs, &self.config, bounds);
         trajectory(time_now_us, &positions, &headings, &self.config)
     }
 
@@ -904,7 +895,7 @@ impl StlDriver {
         if let Some(rule) = &solution.imminent_rule {
             s.set(format!("stl_fallback_rule_{rule}"), 1.0);
         }
-        if solution.envelope == Envelope::Emergency {
+        if solution.plan.envelope == Envelope::Emergency {
             // No comfortable plan kept the hard rules: this one brakes
             // harder than comfort allows to.
             s.set("stl_beyond_comfort", 1.0);

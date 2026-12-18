@@ -105,9 +105,11 @@ plans, in one batch, against a smoothed robustness with a sharpening
 temperature. This is what turns "brake somewhat" into "brake exactly hard
 enough to stop at the line".
 
-Plans are ranked in three tiers: one that satisfies every rule first; then,
-when none does, the one that keeps every `hard` rule for longest -- over the
-whole horizon if it can; and within a tier, the best objective. Keeping the
+Plans are ranked in tiers: one that satisfies every rule first; then, when
+none does, the one that keeps every `hard` rule for longest -- over the whole
+horizon if it can; then, rule priority by rule priority, the one keeping the
+rules with a `priority` or breaking them least; and within a tier, the best
+objective. Keeping the
 `hard` rules longest is what a plan that must break one is judged by before
 its objective: the objective prefers the plan that breaks it least deeply *as
 forecast*, which, for a cyclist setting off across the lane, is the one racing
@@ -117,15 +119,17 @@ one that keeps it.
 
 **Then, if need be, brake harder.** Plans keep to the comfort bounds
 (`max_decel_mps2`, reached at the jerk limit). When no plan the search found
-keeps the `hard` rules over the horizon and the vehicle is moving, the search
-runs again over plans that may brake down to `emergency_decel_mps2`, reached
-within a plan step, and one of those is driven if it keeps them for longer
-(`stl_beyond_comfort` is then 1): `comfort` is a soft rule, and breaking it is
-the right price for keeping one that is hard.
+keeps the `hard` rules over the fallback window (below) and the vehicle is
+moving, the search runs again over plans that may brake down to
+`emergency_decel_mps2`, reached within a plan step, and one of those is driven
+if it keeps them for longer (`stl_beyond_comfort` is then 1): `comfort` is a
+soft rule, and breaking it is the right price for keeping one that is hard.
+Under a `time_budget_s`, that second search runs only if what is left of the
+budget covers the first search's sampling stage.
 
 The plan chosen is checked against the rules marked `hard` over the fallback
 window: `fallback_window_s` (1.2 s), or the time a comfortable stop from the
-current speed takes, whichever is longer -- within it, comfortable braking
+current speed takes, jerk-limited ramp included, whichever is longer -- within it, comfortable braking
 cannot be relied on to prevent the violation, however early it is seen. If
 one is violated there, the vehicle is moving faster than `creep_speed_mps`,
 and an emergency stop would keep the `hard` rules at least as long, the policy

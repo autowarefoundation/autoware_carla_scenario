@@ -41,10 +41,11 @@ replaces the optimizer's.  That fired on 0.6% of steps, measured before the
 ranking below was added.  Where no plan satisfies every rule, one that keeps
 the `hard` rules over those 1.2 s is now ranked above the rest before the
 objective decides, so the emergency plan is summoned only when no plan the
-search found avoids the breach.  A rule with a `priority` is ranked higher
-still, after satisfying every rule and before the `hard` rules: a plan keeping
-it comes before one that does not, and between two that do not, the one
-breaking it least -- so no other rule can buy its breach.  `speed_zone`
+search found avoids the breach.  A rule with a `priority` is ranked next,
+after the `hard` rules and before the objective: a plan keeping it comes
+before one that does not, and between two that do not, the one breaking it
+least -- so no rule without one can buy its breach, and it cannot buy a
+breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 

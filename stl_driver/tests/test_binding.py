@@ -316,11 +316,11 @@ def test_a_plan_braking_beyond_comfort_is_carried_with_its_envelope():
     assert scalars["stl_fallback"] == 0.0
     assert scalars["stl_rule_collision_free"] >= 0.0
     assert scalars["stl_rule_comfort"] < 0.0
-    assert json.loads(driver.memory())["warm_envelope"] == "emergency"
+    assert json.loads(driver.memory())["warm_start"]["envelope"] == "emergency"
     # On an open road it keeps to comfort, and says nothing about it.
     scalars = json.loads(driver.step(_input(speed_mps=10.0, time_now_us=100_000)))["debug_scalars"]
     assert "stl_beyond_comfort" not in scalars
-    assert json.loads(driver.memory())["warm_envelope"] == "comfort"
+    assert json.loads(driver.memory())["warm_start"]["envelope"] == "comfort"
 
 
 def test_bad_step_input_is_a_value_error():

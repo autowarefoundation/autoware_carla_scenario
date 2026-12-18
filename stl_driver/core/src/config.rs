@@ -366,6 +366,17 @@ impl Limits {
         (brake, brake / (2.0 * self.plan_jerk_limit()))
     }
 
+    /// How long a stop a plan can make takes from `speed_mps`: `v / b` at
+    /// the braking rate, plus the ramp coefficient of
+    /// [`Limits::stopping_terms`] for the braking to build up; 0 at rest.
+    pub fn stopping_time_s(&self, speed_mps: f64) -> f64 {
+        if speed_mps <= 0.0 {
+            return 0.0;
+        }
+        let (brake, ramp) = self.stopping_terms();
+        speed_mps / brake + ramp
+    }
+
     /// `v^2 / 2b + v * b / 2j` at `speed`, unfloored, generic so the rollout
     /// keeps its gradient: the one place the formula is written.
     pub fn stopping_distance<R: crate::real::Real>(&self, speed: R) -> R {
@@ -485,7 +496,8 @@ pub struct OptimizerConfig {
     /// How far into the horizon a hard-rule violation must fall to count as
     /// imminent enough for the emergency plan, at the least: the window is
     /// the longer of this and the time a comfortable stop from the current
-    /// speed takes ([`crate::optimizer::Optimizer::fallback_rows`]).
+    /// speed takes ([`Limits::stopping_time_s`],
+    /// [`crate::optimizer::Optimizer::fallback_rows`]).
     #[serde(with = "crate::jsonf::num")]
     pub fallback_window_s: f64,
     /// How much better a different plan must be, in merit (the exact

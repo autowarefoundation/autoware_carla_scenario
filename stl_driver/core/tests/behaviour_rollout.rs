@@ -7,12 +7,12 @@
 
 mod common;
 
+use common::comfort::{accel_params, plan_xy, rollout};
 use common::scenario::{curved_route, straight_route, Scenario};
-use stl_driver_core::optimizer::accel_params;
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    knot_params_within, knot_step_limit, knot_times_s, plan_xy, rollout, rollout_within,
-    speed_reference, ActorRole, Envelope, Params, RolloutInputs, N_PARAMS,
+    self, knot_params, knot_step_limit, knot_times_s, speed_reference, ActorRole, Envelope, Params,
+    RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -32,7 +32,7 @@ const HOLD: Params = [0.0; N_PARAMS];
 
 fn constant_accel(accel: f64, accel0: f64) -> Params {
     let config = config();
-    accel_params(accel, &config.limits, accel0, &config.horizon)
+    accel_params(accel, &config, accel0)
 }
 
 fn run(params: &Params, scenario: &Scenario) -> Signal<f64> {
@@ -975,11 +975,11 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
     let config = config();
     let limits = &config.limits;
     let inputs = Scenario::at(10.0).inputs(&config);
-    let emergency = Envelope::Emergency.bounds(limits, &config.horizon);
+    let emergency = Envelope::Emergency.bounds(&config);
     assert_eq!(emergency.lowest, -limits.emergency_decel_mps2);
     assert_eq!(emergency.highest, limits.plan_accel_envelope().1);
-    let stop = knot_params_within([emergency.lowest; 4], &emergency, 0.0);
-    let accel = rollout_within(&stop, &inputs, &config, Envelope::Emergency).column(col::ACCEL);
+    let stop = knot_params([emergency.lowest; 4], &emergency, 0.0);
+    let accel = rollout::rollout(&stop, &inputs, &config, &emergency).column(col::ACCEL);
     assert!(
         (accel[0] + limits.emergency_decel_mps2).abs() < 1e-9,
         "{accel:?}"
@@ -993,12 +993,12 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
         .iter()
         .all(|a| *a >= limits.plan_accel_envelope().0 - 1e-12));
     // The comfort envelope is the plain one, knot for knot.
-    let comfort = Envelope::Comfort.bounds(limits, &config.horizon);
+    let comfort = Envelope::Comfort.bounds(&config);
     assert_eq!(comfort.times, knot_times_s(&config.horizon));
     assert_eq!(comfort.steps, [knot_step_limit(limits, &config.horizon); 4]);
     // Past the first step, the emergency profile keeps the jerk limit.
     let params: Params = [-3.0, 3.0, 3.0, -3.0, 0.0, 0.0];
-    let jerk = rollout_within(&params, &inputs, &config, Envelope::Emergency).column(col::JERK);
+    let jerk = rollout::rollout(&params, &inputs, &config, &emergency).column(col::JERK);
     assert!(jerk[1..]
         .iter()
         .all(|j| j.abs() <= limits.max_jerk_mps3 + 1e-9));
