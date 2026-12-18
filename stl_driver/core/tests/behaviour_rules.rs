@@ -75,7 +75,7 @@ fn speed_limit_is_violated_by_exceeding_the_tolerance() {
 #[test]
 fn speed_limit_is_judged_from_the_first_row() {
     // What the plan inherits is taken out of `speed_headroom` itself
-    // (`rollout::slowest_speeds`), so every row counts: a limit that ends
+    // (`rollout::speed_reference`), so every row counts: a limit that ends
     // within the first second does not free the plan to speed up early.
     let early = signal_from_columns(&[("speed_headroom", spike(4.0, -6.0, 0))]);
     approx(

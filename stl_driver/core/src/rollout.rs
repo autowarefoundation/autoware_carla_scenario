@@ -93,6 +93,10 @@ pub struct RolloutInputs {
     /// (a turn through a junction, `turning.speed_mps`); usually none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speed_zones: Vec<SpeedZone>,
+    /// Per row, the speed `speed_limit` reads no lower a limit as
+    /// ([`speed_reference`]); empty for the limit alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_reference_mps: Vec<f64>,
 }
 
 impl RolloutInputs {
@@ -380,15 +384,44 @@ pub fn plan_xy(
     (positions, headings)
 }
 
-/// The speed at each row of the slowest plan the model can make: every
-/// acceleration knot braking as hard as the jerk limit and the envelope let
-/// it, from the measured acceleration. No plan is slower at any row, so it is
-/// how far under its present speed the vehicle can be by then.
-pub fn slowest_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
-    // `tanh` of this is -1 exactly: each knot steps down by the whole limit.
-    let mut params = [0.0; N_PARAMS];
-    params[..N_KNOTS - 1].fill(-1e3);
-    kinematics(&params, inputs, config).speed
+/// Per row, how fast the vehicle may still be without breaking `speed_limit`
+/// while it slows down to a limit below its speed: a comfortable slow-down
+/// from the measured speed and acceleration, braking at no more than
+/// `pace_accel_mps2`, its acceleration changing at no more than the plan's
+/// jerk limit, and easing off to arrive at the limit at rest rather than at
+/// full braking. Integrated along its own stations, so it slows to the
+/// limit (posted and zones) where it is. Never above the measured speed
+/// except while a measured positive acceleration ramps off: by at most
+/// `accel0^2 / (2 jerk)`, what no plan can avoid either.
+pub fn speed_reference(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let jerk = limits.plan_jerk_limit();
+    let brake = limits.pace_accel_mps2;
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let mut station = inputs.station0_m;
+    let mut out = Vec::with_capacity(config.horizon.n_steps);
+    for _ in 0..config.horizon.n_steps {
+        let excess = speed - inputs.limit_at(station, limits.speed_tolerance_mps);
+        // Braking that eases off to nothing at the limit: `a^2 / (2 jerk)`
+        // is the speed shed while the braking ramps down.
+        let wanted = if excess > 0.0 {
+            -brake.min((2.0 * jerk * excess).sqrt())
+        } else {
+            0.0
+        };
+        accel += (wanted - accel).clamp(-jerk * dt, jerk * dt);
+        speed = (speed + accel * dt).max(0.0);
+        station += speed * dt;
+        out.push(speed);
+    }
+    out
 }
 
 /// Turn plan parameters into the `[T, D]` signal the rules read (`rollout`).
@@ -401,7 +434,6 @@ pub fn rollout<R: Real>(
     let cap = limits.saturation_m;
     let state = kinematics(params, inputs, config);
     let n = state.station.len();
-    let slowest = slowest_speeds(inputs, config);
 
     let stopping = limits.stopping_distance(inputs.speed0_mps);
     let gap = limits.liveness_stop_gap_m;
@@ -448,16 +480,15 @@ pub fn rollout<R: Real>(
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
         let progress_slack = saturate(station - inputs.station0_m - demanded, cap);
         // Capped above only: further under the limit than the tolerance is
-        // not more legal; below zero it reads its true magnitude. A limit
-        // lower than the slowest plan's speed at the row is out of reach, and
-        // read as that speed: the plan is not blamed for the speed it
-        // inherits (a limit that just dropped below it), only for braking
-        // less than it could.
+        // not more legal; below zero it reads its true magnitude. Read
+        // against no lower a limit than the speed reference: over a limit
+        // that dropped below the speed, a plan slowing down to it as
+        // comfortably as the reference does is not blamed for the speed it
+        // has not shed yet.
         let limit = inputs.limit_at(station, limits.speed_tolerance_mps);
-        let reachable = if slowest[t] > limit.v() {
-            R::cst(slowest[t])
-        } else {
-            limit
+        let reachable = match inputs.speed_reference_mps.get(t) {
+            Some(reference) if *reference > limit.v() => R::cst(*reference),
+            _ => limit,
         };
         let raw_headroom = -speed + reachable;
         let speed_headroom = if raw_headroom.v() > 0.0 {

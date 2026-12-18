@@ -120,6 +120,7 @@ impl Scenario {
             actor_excused: None,
             route_end_station_m: self.route_end_station_m,
             speed_zones: Vec::new(),
+            speed_reference_mps: Vec::new(),
         }
     }
 }

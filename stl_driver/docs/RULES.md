@@ -94,10 +94,11 @@ A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
 zero, saturated above -- without summoning the emergency plan.  Only
 `speed_limit` has it: all it ever asks for is less speed.  That is not free
 of safety trades -- braking can shrink the clearance to an actor behind or
-crossing -- but the trade is small and bounded: the rule measures a speed
-against no less than what the hardest braking reaches by then, so its
-violation is at most how much less the plan brakes than that, however deep
-the vehicle is over the limit.
+crossing -- but the rule never asks for more braking than a comfortable
+slow-down: `limits.pace_accel_mps2` (1.5 m/s^2 by default), eased in and out
+at the plan's jerk limit (the speed reference, below).  A plan that slows
+down at least that fast meets it, and braking harder earns it nothing, so the
+rule never pays for braking beyond that rate at the cost of a safety rule.
 
 ## Legality
 
@@ -107,9 +108,10 @@ the vehicle is over the limit.
 ```
 Never exceed the *target speed* by more than 0.5 m/s.  `speed_headroom` is
 `target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive;
-the target no lower than the slowest plan's speed, below), and the target is
-not the posted limit but the lower of the cruise speed and the posted limit: `min(cruise, posted)`, where the posted limit comes from
-CARLA when available and falls back to 13.9 m/s (50 km/h) when it does not
+the target no lower than the speed reference, below), and the target is not
+the posted limit but the lower of the cruise speed and the posted limit:
+`min(cruise, posted)`, where the posted limit comes from CARLA when available
+and falls back to 13.9 m/s (50 km/h) when it does not
 (`STLDriverConfig.target_speed_mps`).  Despite its name the rule caps the
 speed at the target, so a speed more than 0.5 m/s above the cruise speed is
 reported as a `speed_limit` violation even while it is under the posted limit.
@@ -119,21 +121,32 @@ scenario's `set_speed` on it), the target is that limit, in place of both the
 cruise speed and the posted one -- the run chose the speed, and on a test track
 what is "posted" is the simulator's default.
 
-The limit a row is judged against is never lower than the speed of the
-slowest plan the model can make there (`rollout::slowest_speeds`: every
-acceleration knot braking as hard as the jerk limit and the envelope allow,
-from the measured acceleration).  At or under the limit that changes nothing,
-and every row counts, the first ones too.  Over a limit that just dropped
-below the current speed -- a lower posted limit, a lower velocity limit, a stop
-request (`velocity_limit_mps = 0`) -- the speed the plan inherits is not a
-violation; braking less than it could is.  Its violation is scored without
-limit (`unbounded_penalty`).  Both matter there.  Judged against the limit
-itself, the worst row was the first one whatever the plan did, so braking
-scored no better than holding the speed; and saturated, the rule's pull died a
-couple of m/s over the target while `makes_progress` still paid for distance.
-The vehicle sped up instead of slowing down (#3625).  The rule is not simply
-judged from a second in instead: the plan's first second would then go
-unjudged, and a speed zone ending within it would let the plan speed up early.
+The limit a row is judged against is never lower than the *speed
+reference* there (`rollout::speed_reference`, computed once a step): a
+comfortable slow-down from the measured speed and acceleration, braking at
+no more than `limits.pace_accel_mps2`, its acceleration changing no faster
+than the plan's jerk limit, and easing off to arrive at the limit (posted,
+or a zone's where the reference is) rather than at full braking.  From under
+the limit with no positive measured acceleration the reference is never
+above the speed now, so it changes nothing and every row counts, the first
+ones too.  A positive measured acceleration has to ramp off first, and the
+reference rises by up to `accel0^2 / (2 * jerk limit)` meanwhile (about
+0.5 m/s from 2 m/s^2): what no plan can avoid either is excused.
+
+Over a limit that just dropped below the current speed -- a lower posted
+limit, a lower velocity limit, a stop request (`velocity_limit_mps = 0`) --
+a plan slowing down as the reference does is not blamed for the speed it has
+not shed yet; one slowing down less is, and more so every row.  Its violation
+is scored without limit (`unbounded_penalty`).  Both matter there.  Judged
+against the limit itself, the worst row was the first one whatever the plan
+did, so braking scored no better than holding the speed; and saturated, the
+rule's pull died a couple of m/s over the target while `makes_progress` still
+paid for distance.  The vehicle sped up instead of slowing down (#3625).  The
+rule is not simply judged from a second in instead: the plan's first second
+would then go unjudged, and a speed zone ending within it would let the plan
+speed up early.  Nor is the reference the hardest braking the plan could
+make: asked to brake that hard right down to the limit, the vehicle stopped
+abruptly.
 
 **Speed zones; turning at a junction.** A speed zone lowers the target over
 a stretch of the route, row by row where the plan reaches it: to the zone's
@@ -415,14 +428,14 @@ average of the current and target speeds would cover.
 Under a velocity limit the runtime set, it asks instead for `pace_fraction`
 (0.98) of what reaching that speed at `pace_accel_mps2` (1.5 m/s²) and holding
 it would cover (`STLDriverConfig.paced_progress_target_m`): a run that sets a
-test speed means it to be driven, not half of it.  Above the limit it asks
-for that fraction of holding the limit, no more than `speed_limit` allows; the
+test speed means it to be driven, not half of it.  Above the limit it asks for
+that fraction of holding the limit, no more than `speed_limit` allows; the
 distance of slowing down at the pace lies over the limit, and asking for it
-paid the vehicle to keep its speed under a limit set below it.  Half was a floor on effort,
-and with `speed_limit` saturated and nothing else paying for speed, the
-vehicle settled wherever that floor was met -- 13.5 m/s under a 19.4 m/s
-limit.  Paced, it holds 98-100 % of the limit; the gate below still lets it
-give way.
+paid the vehicle to keep its speed under a limit set below it.  Half was a
+floor on effort, and with `speed_limit` saturated and nothing else paying for
+speed, the vehicle settled wherever that floor was met -- 13.5 m/s under a
+19.4 m/s limit.  Paced, it holds 98-100 % of the limit; the gate below still
+lets it give way.
 
 Scaling by the *current* speed matters.  A target of "half the cruise speed
 for four seconds" is simply unreachable from a standstill -- the acceleration

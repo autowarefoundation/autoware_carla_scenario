@@ -56,10 +56,11 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
 
     let rules = vec![
         // -- legality --------------------------------------------------------
-        // Against a limit no lower than the slowest plan's speed
-        // (`rollout::slowest_speeds`): the speed inherited is not blamed. Its
-        // violation is scored without limit, so a speed far over a limit that
-        // just dropped is still pulled down.
+        // Against a limit no lower than the speed reference
+        // (`rollout::speed_reference`), a comfortable slow-down to it: the
+        // speed not yet shed is not blamed. Its violation is scored without
+        // limit, so a speed far over a limit that just dropped is still
+        // pulled down.
         Rule::new(
             "speed_limit",
             always(gt(col::SPEED_HEADROOM, -limits.speed_tolerance_mps), None),

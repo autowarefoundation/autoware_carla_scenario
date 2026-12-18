@@ -152,6 +152,32 @@ def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
 
 
 @pytest.mark.slow
+def test_a_stop_request_brakes_without_an_abrupt_stop():
+    """A stop request at 12 m/s eases into the stop rather than braking hard
+    all the way down to it (#3625).
+
+    Judged against the slowest plan the model could make, `speed_limit`
+    asked for near-hardest braking right to the limit, and the ego stopped
+    abruptly: about 37 m/s^3 of closed-loop jerk. The bound is the level of
+    the first fix, about 10.
+    """
+    world = _Dropping(
+        _straight(2000.0),
+        speed_limit_mps=20.0,
+        horizon_m=200.0,
+        field="velocity_limit_mps",
+        before=12.0,
+        after=0.0,
+        drop_s=10.0,
+    )
+    speeds = np.asarray(world.run(shared_policy(), 200).speeds)
+    accel = np.diff(speeds) / 0.1
+    jerk = np.diff(accel) / 0.1
+    assert speeds[150:].max() < STLDriverConfig().limits.speed_tolerance_mps
+    assert np.abs(jerk[95:]).max() < 10.5
+
+
+@pytest.mark.slow
 def test_a_posted_limit_dropped_below_the_speed_slows_the_ego():
     world = _Dropping(
         _straight(2000.0),
