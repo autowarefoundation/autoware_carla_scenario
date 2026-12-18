@@ -63,7 +63,10 @@ start in `--cwd` (the current directory by default), where relative paths in
 the configs resolve; a `--cwd` that is not a directory is refused, with exit
 2, before anything is installed. So is a side under `{workdir}/{side}` of a
 package side (an earlier difftest's runs, kept with the same `--workdir`),
-which that side's run would replace before the runs are read.
+which that side's run would replace before the runs are read, and a
+`--workdir` (or, without one, a temporary directory) whose path holds a `${`:
+Hydra reads it as an interpolation in the runs' output directory, whatever
+the quoting.
 
 The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
@@ -116,7 +119,7 @@ The JSON report writes an `inf` tolerance as `null`.
 |---|---|
 | 0 | every case ran alike |
 | 1 | a case differs; with `--fail-on outcome`, only a `missing`, `outcome` or `condition` difference counts (trajectories, timing and metrics are reported, and do not fail) |
-| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
+| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made or whose path holds a `${`, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
 | 130 | Ctrl-C |
 
 The cases that differ are printed (`--show-same` lists the others too).

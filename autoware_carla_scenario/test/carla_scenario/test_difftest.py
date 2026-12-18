@@ -39,7 +39,9 @@ from autoware_carla_scenario.difftest.sides import (
     module_command,
     parse_side,
     run_command,
+    run_side,
 )
+from autoware_carla_scenario.hydra_override import OutputDirRefused
 from autoware_carla_scenario.difftest.trajectory import (
     TrajectoryError,
     read_trajectory,
@@ -749,15 +751,79 @@ def test_a_side_imports_its_install_not_the_working_directorys(tmp_path: Path) -
 def test_the_runs_directory_reaches_hydra_as_it_is(tmp_path: Path, name: str) -> None:
     # A `--workdir` Hydra's override grammar would misread (#3237).
     from hydra.core.override_parser.overrides_parser import OverridesParser
+    from omegaconf import OmegaConf
 
     runs = tmp_path / name / "main" / "runs"
     command = run_command([], runs)
     dirs = [arg for arg in command if arg.startswith("hydra.")]
     parsed = OverridesParser.create().parse_overrides(dirs)
-    assert [(o.key_or_group, o.value()) for o in parsed] == [
-        ("hydra.sweep.dir", str(runs)),
-        ("hydra.run.dir", str(runs)),
-    ]
+    cfg = OmegaConf.create()
+    for override in parsed:
+        OmegaConf.update(cfg, override.key_or_group, override.value(), force_add=True)
+    assert OmegaConf.to_container(cfg, resolve=True) == {
+        "hydra": {"sweep": {"dir": str(runs)}, "run": {"dir": str(runs)}}
+    }
+
+
+#: Directory names holding a `${`: Hydra re-reads its resolved output
+#: directory as hydra.runtime.output_dir, interpolating the `${` again
+#: whatever the quoting (#3665).
+INTERPOLATION_NAMES = ["${now:%H}", "a\\${b", "$${x}", "${"]
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_runs_directory_holding_an_interpolation_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(OutputDirRefused, match="choose a directory without one"):
+        run_command([], tmp_path / name / "runs")
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_side_is_not_run_in_a_workdir_holding_an_interpolation(
+    tmp_path: Path, name: str
+) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / name
+    with pytest.raises(SideError, match=r"base: the runs directory .* holds '\$\{'"):
+        run_side(parse_side("base", str(package)), ["scenario=x"], workdir, tmp_path)
+    assert not workdir.exists()  # refused before anything is written
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_workdir_holding_an_interpolation_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / "wd" / name
+    code = cli.main([str(package), str(runs), "scenario=x", "--workdir", str(workdir)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert f"--workdir {str(workdir.resolve())!r} holds '${{'" in err
+    assert "choose a directory without one" in err
+    assert not (tmp_path / "wd").exists()  # refused before it is made
+
+
+def test_a_temporary_directory_holding_an_interpolation_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    temp = tmp_path / "t ${x}"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    assert cli.main([str(package), str(runs), "scenario=x"]) == 2
+    assert "the temporary directory" in capsys.readouterr().err
+    assert not any(temp.iterdir())  # no scenario-difftest-* made
 
 
 def _git(directory: Path, *args: str) -> None:
