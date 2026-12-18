@@ -686,6 +686,15 @@ def _staging_dir(parent: Path, prefix: str) -> Path:
         return path
 
 
+def _occupied(path: Path) -> bool:
+    """Whether anything, a dangling symlink included, is at *path* (#3664).
+
+    ``exists()`` follows a symlink, so a dangling one reads as free; as
+    ``scaffold.placement._occupied``.
+    """
+    return path.exists() or path.is_symlink()
+
+
 def _put_in_place(
     parent: Path,
     target: Path,
@@ -719,7 +728,9 @@ def _put_in_place(
     log = ""
     try:
         for existing in (target, wheelhouse_target):
-            if existing.exists():
+            # A symlink is moved aside as itself, dangling or not (#3664):
+            # rename never follows it, and shutil.move cannot replace it.
+            if _occupied(existing):
                 if backup is None:
                     backup = Path(
                         tempfile.mkdtemp(
@@ -816,14 +827,16 @@ def export_package(
     target = parent / names["package_name"]
     wheelhouse_target = parent / f"{names['package_name']}_wheelhouse"
     for occupied in (target, wheelhouse_target):
-        if not occupied.exists():
+        if not _occupied(occupied):
             continue
         if not force:
             raise PackageExportError(
                 f"{occupied} already exists. Choose another destination or "
                 "export with force to replace it."
             )
-        if not occupied.is_dir():
+        # A dangling symlink is replaced as a directory is; one that resolves
+        # must resolve to a directory.
+        if occupied.exists() and not occupied.is_dir():
             raise PackageExportError(f"{occupied} exists and is not a directory.")
 
     try:

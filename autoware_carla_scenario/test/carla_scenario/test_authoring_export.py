@@ -2157,6 +2157,136 @@ class TestForcedReExport:
         )
 
 
+class TestASymlinkAtTheTarget:
+    """A symlink at the target occupies it, dangling or not (#3664).
+
+    ``exists()`` follows the link, so a dangling one used to read as free:
+    the export ran every step and then failed with a raw ``FileExistsError``,
+    ``force`` or not.
+    """
+
+    @pytest.fixture
+    def stubbed(self, stubbed_export: Any) -> Any:
+        return stubbed_export
+
+    @staticmethod
+    def _names() -> dict[str, str]:
+        return package_names(new_document())
+
+    @pytest.mark.parametrize("which", ["package", "wheelhouse"])
+    def test_a_dangling_link_is_refused_before_any_lock(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stubbed: Any,
+        which: str,
+    ) -> None:
+        names = self._names()
+        name = names["package_name"]
+        link = tmp_path / (name if which == "package" else f"{name}_wheelhouse")
+        link.symlink_to(tmp_path / "missing")
+
+        def _never(_root: Path) -> str:
+            raise AssertionError("the lock ran for an occupied target")
+
+        monkeypatch.setattr(stubbed, "_lock", _never)
+        monkeypatch.setattr(stubbed, "_verify_sync", _never)
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), tmp_path, dev_mode=True)
+        assert link.is_symlink()
+        assert os.readlink(link) == str(tmp_path / "missing")
+        assert [p.name for p in tmp_path.iterdir()] == [link.name]
+
+    def test_force_replaces_a_dangling_link(self, tmp_path: Path, stubbed: Any) -> None:
+        name = self._names()["package_name"]
+        package = tmp_path / name
+        wheelhouse = tmp_path / f"{name}_wheelhouse"
+        package.symlink_to(tmp_path / "missing")
+        wheelhouse.symlink_to(tmp_path / "missing_too")
+
+        result = export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert result.root == package
+        assert not package.is_symlink() and package.is_dir()
+        assert (package / "pyproject.toml").is_file()
+        assert not wheelhouse.is_symlink()
+        assert (wheelhouse / "stub-0.1.0-py3-none-any.whl").is_file()
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+            [package.name, wheelhouse.name]
+        )
+
+    def test_a_failed_forced_export_puts_the_dangling_link_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stubbed: Any
+    ) -> None:
+        package = tmp_path / self._names()["package_name"]
+        package.symlink_to(tmp_path / "missing")
+
+        def _refuse(_root: Path) -> str:
+            raise PackageExportError("lock no longer matches")
+
+        monkeypatch.setattr(stubbed, "_check_lock", _refuse)
+        with pytest.raises(PackageExportError):
+            export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert package.is_symlink()
+        assert os.readlink(package) == str(tmp_path / "missing")
+        assert [p.name for p in tmp_path.iterdir()] == [package.name]
+
+    def test_put_in_place_moves_a_dangling_link_aside(self, tmp_path: Path) -> None:
+        """The reproduction from the issue, one level down."""
+        target = tmp_path / "x_scenario"
+        target.symlink_to(tmp_path / "missing")
+        staging = tmp_path / ".x_scenario.export-1"
+        staging.mkdir()
+        (staging / "NEW").write_text("new", encoding="utf-8")
+
+        package_export._put_in_place(
+            tmp_path,
+            target,
+            tmp_path / "x_scenario_wheelhouse",
+            staging,
+            None,
+            check_lock=False,
+        )
+        assert not target.is_symlink()
+        assert (target / "NEW").read_text(encoding="utf-8") == "new"
+        assert [p.name for p in tmp_path.iterdir()] == ["x_scenario"]
+
+    def test_a_link_to_a_directory_is_occupied_and_force_replaces_the_link(
+        self, tmp_path: Path, stubbed: Any
+    ) -> None:
+        """As before #3664: a link to a directory is refused without force,
+        and with it the link -- not the directory it points at -- is
+        replaced."""
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "KEEP").write_text("keep", encoding="utf-8")
+        destination = tmp_path / "out"
+        destination.mkdir()
+        package = destination / self._names()["package_name"]
+        package.symlink_to(elsewhere, target_is_directory=True)
+
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), destination, dev_mode=True)
+        assert package.is_symlink()
+
+        export_package(new_document(), destination, dev_mode=True, force=True)
+        assert not package.is_symlink()
+        assert (package / "pyproject.toml").is_file()
+        assert sorted(p.name for p in elsewhere.iterdir()) == ["KEEP"]
+
+    def test_a_link_to_a_file_is_still_no_directory(
+        self, tmp_path: Path, stubbed: Any
+    ) -> None:
+        file = tmp_path / "file"
+        file.write_text("", encoding="utf-8")
+        destination = tmp_path / "out"
+        destination.mkdir()
+        package = destination / self._names()["package_name"]
+        package.symlink_to(file)
+        with pytest.raises(PackageExportError, match="not a directory"):
+            export_package(new_document(), destination, dev_mode=True, force=True)
+        assert package.is_symlink()
+
+
 class TestCarlaClient:
     """The client is typesafe_carla, a plain dependency of the framework."""
 
