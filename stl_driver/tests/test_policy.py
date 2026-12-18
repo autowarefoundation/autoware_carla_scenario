@@ -1018,6 +1018,61 @@ def test_the_square_for_an_unknown_heading_covers_the_box_at_any_heading(size_y)
     assert len(notes) == (1 if size_y == 2.0 else 2)
 
 
+def _parked_car(map_yaw_deg: float, quat_w: float) -> tuple[Pose, CarlaRendererData]:
+    """The ego facing ``map_yaw_deg`` in the local frame, and a car stopped
+    just ahead, off the centre of the lane and along it, with ``quat_w`` as
+    its quaternion's ``w`` (1 is the identity, along the map's x-axis)."""
+    yaw = math.radians(map_yaw_deg)
+    ego = Pose(np.zeros(3), np.array([0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0)]))
+    data = stopped_car_ahead(0.0)
+    car = data.actors[0]
+    ahead, left = CONFIG.limits.ego_front_m() + 4.0 + 2.25, 0.9
+    car.pose_local_to_aabb.vec.x = ahead * math.cos(yaw) - left * math.sin(yaw)
+    car.pose_local_to_aabb.vec.y = ahead * math.sin(yaw) + left * math.cos(yaw)
+    car.pose_local_to_aabb.quat.w = quat_w
+    return ego, data
+
+
+def _passing_after_the_wait(policy: EgoPolicy, map_yaw_deg: float, quat_w: float) -> float:
+    ego, data = _parked_car(map_yaw_deg, quat_w)
+    uuid = fresh(policy, f"parked-{map_yaw_deg}-{quat_w}")
+    for step in range(round((CONFIG.passing.wait_s + 0.5) / 0.1) + 1):
+        now_us = TIME_NOW_US + step * 100_000
+        ctx = context(
+            route=straight_route(),
+            speed_mps=0.0,
+            renderer_data=data,
+            time_now_us=now_us,
+            uuid=uuid,
+        )
+        ctx.session.ego_trajectory = Trajectory([now_us], [ego])
+        result = policy.drive(ctx)
+    return result.debug_scalars["passing"]
+
+
+@pytest.mark.parametrize("map_yaw_deg", [0.0, 90.0])
+def test_an_actor_with_an_unknown_heading_is_never_passed_as_parked(policy, map_yaw_deg):
+    """Its heading is a stand-in, so it may be stopped across the lane or
+    queued in it: the ego waits behind it, however the map lies (#3630)."""
+    assert _passing_after_the_wait(policy, map_yaw_deg, float("nan")) == 0.0
+
+
+def test_the_same_car_with_its_heading_known_is_passed(policy):
+    """The scene above is a parked car: known to lie along the lane, it is
+    gone round after the wait."""
+    assert _passing_after_the_wait(policy, 0.0, 1.0) == 1.0
+
+
+def test_an_unknown_heading_is_flagged_to_the_core():
+    from stl_driver.policy import _actor
+
+    intact = _actor(scene_with_a_broken_actor("quat_xyzw", 1.0).actors[1])
+    broken = _actor(scene_with_a_broken_actor("quat_xyzw", float("nan")).actors[1])
+    assert intact is not None and broken is not None
+    assert intact["heading_unknown"] is False
+    assert broken["heading_unknown"] is True
+
+
 def test_a_float32_reading_just_inside_its_range_is_kept():
     """Only what is not finite is dropped, not what is merely large."""
     from stl_driver.policy import _actor

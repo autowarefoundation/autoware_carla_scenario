@@ -556,7 +556,9 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     - a non-finite size component as :data:`FALLBACK_ACTOR_SIZE_M`'s;
     - a non-finite quaternion as the identity, with a footprint that covers
       the actor at any heading: a square whose side is the diagonal of its
-      size (after any size fallback).
+      size (after any size fallback). ``heading_unknown`` tells the core the
+      identity is a stand-in, so the passing rules never read the actor as
+      lying along the lane, and so never as parked and passable.
 
     Each drop or substitution is described in ``notes``, one per reading.
 
@@ -590,7 +592,8 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
         if notes is not None:
             notes.append(f"{name} size_m {size_m} read as {substitute}")
         size_m = substitute
-    if not finite(quat_xyzw):
+    heading_unknown = not finite(quat_xyzw)
+    if heading_unknown:
         side = math.hypot(size_m[0], size_m[1])
         if notes is not None:
             notes.append(
@@ -603,6 +606,7 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
         "pose": {"position": position, "quat_xyzw": quat_xyzw},
         "velocity_mps": velocity_mps,
         "size_m": size_m,
+        "heading_unknown": heading_unknown,
     }
 
 

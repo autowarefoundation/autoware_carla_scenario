@@ -147,6 +147,8 @@ pub struct VehicleBox {
     pub speed_mps: f64,
     pub length_m: f64,
     pub width_m: f64,
+    /// `heading` is a stand-in for one the runtime could not report.
+    pub heading_unknown: bool,
 }
 
 /// A stopped vehicle in our corridor, in the route's Frenet frame.
@@ -164,7 +166,8 @@ pub struct Obstacle {
     pub heading_xy: P2,
     pub length_m: f64,
     pub width_m: f64,
-    /// Cosine of the angle between it and the route, either way along.
+    /// Cosine of the angle between it and the route, either way along; 0
+    /// (across the lane) when its heading is unknown.
     pub alignment: f64,
 }
 
@@ -244,7 +247,14 @@ pub fn find_stopped_obstacle(
             heading_xy: a.heading,
             length_m: a.length_m,
             width_m: a.width_m,
-            alignment: (ahead_s - centre_s).abs().min(1.0),
+            // An unknown heading is never taken for one along the lane: the
+            // stand-in would make it parked, and passable, by how the road
+            // happens to lie.
+            alignment: if a.heading_unknown {
+                0.0
+            } else {
+                (ahead_s - centre_s).abs().min(1.0)
+            },
         };
         if best.is_none_or(|b| candidate.rear_m < b.rear_m) {
             best = Some(candidate);

@@ -60,6 +60,7 @@ impl World {
                 pose: Pose::from_xyz_yaw(lx, 0.0, 0.0, 0.0),
                 velocity_mps: [self.lead_speed, 0.0, 0.0],
                 size_m: [4.5, 2.0],
+                heading_unknown: false,
             })
             .into_iter()
             .collect();
