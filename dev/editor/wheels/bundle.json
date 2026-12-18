@@ -1,4 +1,5 @@
 {
+ "index_url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/",
  "packages": {
   "annotated-types": {
    "source": "pyodide",
@@ -18,7 +19,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "34.5.11"
+   "version": "34.5.13"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",

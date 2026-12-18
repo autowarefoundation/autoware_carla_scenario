@@ -1,6 +1,6 @@
-async function e(e){let t=new Uint8Array(e,0,Math.min(2,e.byteLength));if(t[0]===31&&t[1]===139){let t=new Blob([e]).stream().pipeThrough(new DecompressionStream(`gzip`));return new Uint8Array(await new Response(t).arrayBuffer())}return new Uint8Array(e)}let t=[];function n(e){t.push(e),t.length>800&&(t=t.slice(-400))}let r=null;async function i(e,t){t(`Loading Python (Pyodide)…`);let r=await fetch(`${e}bundle.json`);if(!r.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${r.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let i=await r.json(),{loadPyodide:a}=await import(
+async function e(e){let t=new Uint8Array(e,0,Math.min(2,e.byteLength));if(t[0]===31&&t[1]===139){let t=new Blob([e]).stream().pipeThrough(new DecompressionStream(`gzip`));return new Uint8Array(await new Response(t).arrayBuffer())}return new Uint8Array(e)}let t=[];function n(e){t.push(e),t.length>800&&(t=t.slice(-400))}let r=null;async function i(e,t){t(`Loading Python (Pyodide)…`);let r=await fetch(`${e}bundle.json`);if(!r.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${r.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let i=await r.json(),a=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,i),{loadPyodide:o}=await import(
 /* @vite-ignore */
-`${e}pyodide.mjs`),o=await a({indexURL:e,stdout:n,stderr:n});t(`Installing the framework and its dependencies…`),await o.loadPackage(i.roots,{messageCallback:e=>{n(e),e.startsWith(`Loading `)&&t(e)}}),o.FS.mkdirTree(`/preview/maps`),o.FS.writeFile(`/preview/boot.py`,`"""The preview worker's side of Python: set up once, then run documents.
+`${a.indexURL}pyodide.mjs`),s=await o({...a,stdout:n,stderr:n});t(`Installing the framework and its dependencies…`),await s.loadPackage(i.roots,{messageCallback:e=>{n(e),e.startsWith(`Loading `)&&t(e)}}),s.FS.mkdirTree(`/preview/maps`),s.FS.writeFile(`/preview/boot.py`,`"""The preview worker's side of Python: set up once, then run documents.
 
 The worker (\`\`worker.ts\`\`) loads Pyodide and the bundled wheels, writes this
 file and \`\`grpc_stub.py\`\` into \`\`/preview/\`\` and runs it; then each run calls
@@ -75,7 +75,7 @@ def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
         lanelet2_path=lanelet2_path,
     )
     return result.to_json()
-`),o.FS.writeFile(`/preview/grpc_stub.py`,`"""TEMPORARY: the part of grpcio's Python API the in-process driver channel uses.
+`),s.FS.writeFile(`/preview/grpc_stub.py`,`"""TEMPORARY: the part of grpcio's Python API the in-process driver channel uses.
 
 grpcio has no Pyodide build.  The preview reaches the STL driver directly
 (\`\`driver.transport=direct\`\`: carla_driver_interface's \`\`InProcessChannel\`\`),
@@ -265,7 +265,7 @@ class _Experimental:
 
 
 experimental = _Experimental()
-`),o.runPython(`import sys; sys.path.insert(0, '/preview')`);let s=o.pyimport(`boot`);return n(`setup: ${s.setup()}`),{py:o,boot:s}}async function a(e){if(!r)throw Error(`no run to convert again`);let{py:t,boot:n}=await r;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function o(n,a){r??=i(n.wheels,a);let o;try{o=await r}catch(e){throw r=null,e}let{py:s,boot:c}=o;t=[],s.FS.writeFile(`/preview/document.yaml`,n.document),s.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),s.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),a(`Running the scenario…`);let l=JSON.parse(c.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`));return{result:l,recording:l.recording?s.FS.readFile(l.recording).slice():null,log:t.slice(-400).join(`
+`),s.runPython(`import sys; sys.path.insert(0, '/preview')`);let c=s.pyimport(`boot`);return n(`setup: ${c.setup()}`),{py:s,boot:c}}async function a(e){if(!r)throw Error(`no run to convert again`);let{py:t,boot:n}=await r;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function o(n,a){r??=i(n.wheels,a);let o;try{o=await r}catch(e){throw r=null,e}let{py:s,boot:c}=o;t=[],s.FS.writeFile(`/preview/document.yaml`,n.document),s.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),s.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),a(`Running the scenario…`);let l=JSON.parse(c.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`));return{result:l,recording:l.recording?s.FS.readFile(l.recording).slice():null,log:t.slice(-400).join(`
 `)}}function s(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let n=e.data,r=(e,t=[])=>self.postMessage(e,t);try{if(n.type===`relabel`){let e=await a(n);r({type:`recording`,id:n.id,recording:e},[e.buffer]);return}let e=await o(n,e=>r({type:`progress`,id:n.id,message:e}));r({type:`ok`,id:n.id,...e},e.recording?[e.recording.buffer]:[])}catch(e){r({type:`error`,id:n.id,message:`${s(e)}
 ${t.slice(-40).join(`
 `)}`})}};
