@@ -3188,8 +3188,9 @@ null) is refused as the config is read, naming the key
 <code>unix:///path/policy.sock</code>): <code>null</code> is refused too, naming the key, rather
 than dialled as <code>None</code>; leave it out for the default <code>localhost:50051</code>.
 <code>driver.policy</code>, <code>driver.policy_settings</code> and <code>driver.map_dir</code> are each a non-empty string or <code>null</code>
-(no policy served, no map written): an empty or blank string, <code>false</code> or a
-number is refused as the config is read, naming the key
+(no policy served; the map written to <a href="#the-map-as-files">the default directory</a>),
+and <code>driver.map_dir</code> may also be <code>false</code> (no map written, no lights sent): an empty or
+blank string, <code>true</code> or a number is refused as the config is read, naming the key
 (<code>driver.policy must be a non-empty string, or null, got ''</code>).
 <code>driver.map_formats</code> is a list of format names (<code>[lanelet2, opendrive]</code>),
 each one of those <a href="#the-map-as-files">the map set</a> is written in: a bare
@@ -3711,7 +3712,7 @@ point, as a serialized <code>carla_driver.v0.CarlaRendererData</code>:</p>
 </tr>
 <tr>
 <td><code>map_id</code>, <code>traffic_lights[]</code></td>
-<td>With <code>driver.map_dir</code>: which map file set describes the world, and every light with its state and stop points</td>
+<td>Unless <code>driver.map_dir</code> is <code>false</code>: which map file set describes the world, and every light with its state and stop points</td>
 </tr>
 </tbody>
 </table>
@@ -3898,9 +3899,10 @@ warns), so start it with the same one. Built without the runner, pass
 </code></pre></div>
 <h3 id="the-map-as-files">The map, as files<a class="headerlink" href="#the-map-as-files" title="Permanent link">&para;</a></h3>
 <p>alpasim's services read a scene's map from its artifact, never off the wire; this is the
-CARLA counterpart. With <code>driver.map_dir</code> set (and the <code>map</code> extra installed), the world's
-OpenDRIVE is converted by <a href="https://pypi.org/project/roadgen/">roadgen</a> at scenario start
-and written to <code>&lt;map_dir&gt;/&lt;map_id&gt;/</code>, in the formats <code>driver.map_formats</code> names
+CARLA counterpart. At scenario start the world's
+OpenDRIVE is converted by <a href="https://pypi.org/project/roadgen/">roadgen</a> (a dependency of
+the package on Linux x86_64 and aarch64) and written to <code>&lt;map_dir&gt;/&lt;map_id&gt;/</code>, in the
+formats <code>driver.map_formats</code> names
 (Lanelet2 by default; <code>lanelet2</code>, <code>opendrive</code>, <code>osm</code>, <code>clipgt</code> and <code>commonroad</code>, a
 CommonRoad 2020a scenario), beside the OpenDRIVE source, roadgen's IR and its traces. <code>map_id</code>
 is <code>&lt;map name&gt;-&lt;first 12 hex digits of the OpenDRIVE's SHA-256&gt;</code> (with the SHA-256 of
@@ -3919,6 +3921,42 @@ is built beside the old one and renamed into its place whole. An old set a run c
 neither replace nor put back (another run's set took its place meanwhile, or the run was
 killed) stays in <code>&lt;map_dir&gt;/.&lt;map_id&gt;.*/old</code>: later runs read its formats into the set
 they write, and never delete it.</p>
+<p><code>driver.map_dir</code> is where the sets go:</p>
+<table>
+<thead>
+<tr>
+<th><code>driver.map_dir</code></th>
+<th>Map set written to</th>
+<th>Lights sent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>null</code> (the default)</td>
+<td><code>$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps</code> (<code>~/.cache/...</code> without an absolute <code>XDG_CACHE_HOME</code>)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>a directory, <code>/shared/maps</code></td>
+<td>that directory</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>false</code></td>
+<td>nothing</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>The default directory is per user and kept between runs, so a map is converted once
+(a few seconds to a minute, by its size) and later runs reuse its set (about a second).
+A map that cannot be written there fails the run, naming the error and
+<code>driver.map_dir=false</code>, which runs without a map; so does one that cannot be written
+to a directory <code>driver.map_dir</code> names. Where roadgen is not installed -- it is no
+dependency on Pyodide, where the Scenario Editor's preview runs -- an unset
+<code>driver.map_dir</code> writes no map, as before, and says so once. Before 34.0.0 the default, <code>null</code>, wrote no map
+(<a href="../migration/">Migrating</a>). The map id and the lights ride in <code>renderer_data</code>, so
+<code>driver.send_renderer_data=false</code> sends neither, whatever <code>driver.map_dir</code> is.</p>
 <p>Each step then carries only what changes: every light's state, named by its OpenDRIVE
 signal id, with its stop points on OpenDRIVE lanes. A policy that sets <code>map_dir</code> (its
 own copy of the directory) gets the set opened as <code>ctx.map</code>, and <code>ctx.stop_lines()</code>
@@ -3926,20 +3964,20 @@ resolves the lights through roadgen's traces into its format's own elements -- f
 Lanelet2, the approach lanelet, the traffic-light regulatory element and the light's
 line strings:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyPolicy</span><span class="p">(</span><span class="n">BaseDriver</span><span class="p">):</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    <span class="n">map_dir</span> <span class="o">=</span> <span class="s2">"/shared/maps"</span>   <span class="c1"># the runtime's driver.map_dir, as this process sees it</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    <span class="n">map_dir</span> <span class="o">=</span> <span class="s2">"/shared/maps"</span>   <span class="c1"># the runtime's map directory, as this process sees it</span>
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">drive</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">):</span>
 <a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>        <span class="k">for</span> <span class="n">stop</span> <span class="ow">in</span> <span class="n">ctx</span><span class="o">.</span><span class="n">stop_lines</span><span class="p">():</span>
 <a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>            <span class="n">stop</span><span class="o">.</span><span class="n">state</span><span class="p">,</span> <span class="n">stop</span><span class="o">.</span><span class="n">lane_ids</span><span class="p">,</span> <span class="n">stop</span><span class="o">.</span><span class="n">position_local</span>
 </code></pre></div>
 <p>A policy the run serves itself (<code>driver.policy</code>) shares the run's file system, so
-the run gives it <code>driver.map_dir</code> when it names none of its own: set <code>map_dir</code> on
-the run, and the policy gets <code>ctx.map</code>.</p>
+the run gives it its map directory -- <code>driver.map_dir</code>, or the default one when that
+is unset -- when it names none of its own: the policy gets <code>ctx.map</code> with no
+setting at all.</p>
 <p>To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
 with <code>driver.lanelet2_path</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="nt">driver</span><span class="p">:</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="nt">map_dir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/shared/maps</span>
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span><span class="nt">lanelet2_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/lanelet2_map.osm</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="nt">lanelet2_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/lanelet2_map.osm</span><span class="w">   </span><span class="c1"># into the default map directory</span>
 </code></pre></div>
 <p>The file is copied into the set as <code>lanelet2_map.osm</code>, as it is (with the
 <code>map_projector_info.yaml</code> beside it, if any), and its content is part
@@ -4230,7 +4268,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 02:26:09 UTC"><span class="timeago" datetime="2026-12-18T02:26:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 02:26:09 UTC">2026-12-18</span>
   </span>
 
     

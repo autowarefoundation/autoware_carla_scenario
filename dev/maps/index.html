@@ -3207,7 +3207,7 @@ connects), or:</p>
 <p>A map is often an OpenDRIVE file and nothing else (<code>map.xodr_path</code> set,
 <code>map.lanelet2_path</code> null). A run then reads the Lanelet2 map roadgen converts
 that OpenDRIVE to -- the conversion a driver policy's map set uses
-(<code>driver.map_dir</code>, <a href="../driver_interface/">Driver interface</a>) -- for everything
+(<code>driver.map_dir</code>, <a href="../driver_interface/#the-map-as-files">Driver interface</a>) -- for everything
 the framework does on Lanelet2: the <code>MapManager</code>, spawn snapping, routes and
 the lanelet conditions. It is converted once, under the cache's
 <code>.derived/lanelet2_from_opendrive/&lt;name&gt;-&lt;hash&gt;/lanelet2_map.osm</code> (named by the
@@ -3218,8 +3218,9 @@ OpenDRIVE's own frame, so the two maps line up with no offset
 from the same cache: <code>scenario-expand</code>, a <code>--multirun</code> batch, a <code>sweep.route</code>
 search and the <code>LaneletConstraintSweeper</code> pick their lanelets on the map the
 run then places vehicles on.</p>
-<p>The conversion needs roadgen, the <code>map</code> extra
-(<code>autoware-carla-scenario[map]</code>, roadgen 0.47.2 or later). Earlier versions
+<p>The conversion needs roadgen 0.47.2 or later, a dependency of the package on
+Linux x86_64 and aarch64 (before 34.0.0, the <code>map</code> extra, which still resolves
+and adds nothing). Earlier versions
 leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
 converted map's -- without its <code>ref_line</code> (before 0.47.1), and write a straight
 lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
@@ -3428,7 +3429,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 07:52:02 UTC"><span class="timeago" datetime="2026-12-17T07:52:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 07:52:02 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 02:26:09 UTC"><span class="timeago" datetime="2026-12-18T02:26:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 02:26:09 UTC">2026-12-18</span>
   </span>
 
     
