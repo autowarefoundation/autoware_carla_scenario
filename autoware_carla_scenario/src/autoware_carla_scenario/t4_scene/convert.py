@@ -45,6 +45,7 @@ import orjson
 
 from ..atomic_file import write_bytes_atomically
 from ..constants import FIXED_DELTA_SECONDS
+from ..regular_file import open_regular
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
@@ -328,7 +329,9 @@ def _read_log(path: Path, step_frames: int) -> _Log:
     log = _Log(step_frames=step_frames)
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
-    with path.open("rb") as stream:
+    # Only a regular file is opened: a FIFO named as a log blocked until a
+    # writer came (#3604).
+    with open_regular(path) as stream:
         for number, line in enumerate(stream, start=1):
             if not line.strip():
                 continue

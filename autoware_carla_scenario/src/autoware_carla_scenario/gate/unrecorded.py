@@ -18,9 +18,6 @@ Free of heavy imports.
 
 from __future__ import annotations
 
-import errno
-import os
-import stat
 from pathlib import Path
 from typing import Any, Optional
 
@@ -29,6 +26,7 @@ from typing import Any, Optional
 from ..nesting import loads_json
 from ..batch_report import BATCH_RESULTS as BATCH_RESULTS
 from ..batch_report import is_plain_stem
+from ..regular_file import read_regular_text
 
 # The suffix of a run's result, beside its gate record: run_outputs's (#2198).
 from ..run_outputs import RESULT_SUFFIX as _RESULT_SUFFIX
@@ -95,27 +93,14 @@ def _read_summary_text(path: Path) -> str:
 
     The path is looked at before it is opened, so a FIFO there is never
     opened; and it is opened without blocking and looked at again, so one
-    put there in between is not read either.
+    put there in between is not read either
+    (:func:`~autoware_carla_scenario.regular_file.read_regular_text`).
 
     Raises:
         OSError: *path* cannot be read, or is no regular file.
         ValueError: It is not UTF-8.
     """
-    mode = path.stat().st_mode
-    if stat.S_ISDIR(mode):
-        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
-    if not stat.S_ISREG(mode):
-        raise OSError("not a regular file")
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("not a regular file")
-        # O_NONBLOCK changes nothing for a regular file; cleared anyway.
-        os.set_blocking(fd, True)
-        with open(fd, encoding="utf-8", closefd=False) as file:
-            return file.read()
-    finally:
-        os.close(fd)
+    return read_regular_text(path)
 
 
 def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:

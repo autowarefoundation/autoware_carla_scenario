@@ -1,0 +1,52 @@
+// The time the preview's Rerun viewer is at, so that a recording converted
+// again (another view of the same run) opens where the last one was.
+
+/** The part of `@rerun-io/web-viewer`'s WebViewer this reads and sets. */
+export interface TimedViewer {
+  get_active_recording_id(): string | null;
+  get_current_time(recording_id: string, timeline: string): number;
+  set_current_time(recording_id: string, timeline: string, time: number): void;
+  set_playing(recording_id: string, value: boolean): void;
+}
+
+/** The timeline the recording opens on (the converter's time panel). */
+export const TIMELINE = "sim_time";
+
+let shown: TimedViewer | null = null;
+
+/** The viewer showing the recording now, or `null` once it is gone. */
+export function setShownViewer(viewer: TimedViewer | null): void {
+  shown = viewer;
+}
+
+/** The time the shown viewer is at, or `null` (no viewer, no recording yet). */
+export function shownTime(): number | null {
+  const v = shown;
+  if (!v) return null;
+  try {
+    const id = v.get_active_recording_id();
+    return id ? v.get_current_time(id, TIMELINE) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Put *viewer* at *time*, paused, once its recording has arrived: tries
+ *  every 100 ms for *patienceMs*. */
+export function seekWhenLoaded(viewer: TimedViewer, time: number, patienceMs = 5000): void {
+  const until = Date.now() + patienceMs;
+  const attempt = () => {
+    try {
+      const id = viewer.get_active_recording_id();
+      if (id) {
+        viewer.set_current_time(id, TIMELINE, time);
+        viewer.set_playing(id, false);
+        return;
+      }
+    } catch {
+      /* not ready yet */
+    }
+    if (Date.now() < until) setTimeout(attempt, 100);
+  };
+  attempt();
+}

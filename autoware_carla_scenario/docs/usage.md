@@ -1633,7 +1633,7 @@ With `rerun.enabled=true`:
   the converter refuses: that conversion fails, as any other does (below).
 - A number that was NaN or infinity is written as `null`
   ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
-  null"). `autoware-carla-scenario-rerun` 0.4 reads a null only in an
+  null"). `autoware-carla-scenario-rerun` 0.5 reads a null only in an
   actor's state (`actors`) and a control input (`control`), drawn as NaN; a
   null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
   traffic light's `location`), a traffic light's `boxes` or `stops`, a
@@ -1745,7 +1745,7 @@ A run judged on a `MetricCondition` writes the metrics it computed once it was
 over into its trajectory log, as `metric` records
 ([Metrics](metrics.md#how-metrics-are-computed),
 [Trajectory Log](trajectory_log.md)), and the converter
-(`autoware-carla-scenario-rerun` 0.4, which the `rerun` extra pins) draws
+(`autoware-carla-scenario-rerun` 0.5, which the `rerun` extra pins) draws
 them itself when it converts the log, on the recording's `frame` and
 `sim_time` timelines:
 

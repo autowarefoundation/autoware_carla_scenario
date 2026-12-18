@@ -44,6 +44,7 @@ from typing import Any, Optional
 
 from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
+from ..regular_file import read_regular_text
 
 # A member laid out as in the object json.dumps() writes, as gate.errored
 # lays out its marker.
@@ -81,10 +82,12 @@ def _entry_dir(sweep_dir: Path, job_dir: Path) -> str:
 
 
 def _read_entries(path: Path) -> list[dict[str, Any]]:
-    """The plan's entries at *path*, raw.
+    """The plan's entries at *path*, raw.  Only a regular file is read, so a
+    FIFO there is not opened
+    (:func:`~autoware_carla_scenario.regular_file.read_regular_text`, #3603).
 
     Raises:
-        OSError: When it cannot be read.
+        OSError: When it cannot be read, or is no regular file.
         ValueError: When it is not a plan (not JSON, not an object of the
             schema :data:`SWEEP_PLAN_SCHEMA` holding a ``jobs`` list of
             objects with a ``dir`` string).  A plan of another schema is
@@ -92,7 +95,7 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
             read as this one's are (#2265).
     """
     try:
-        data = loads_json(path.read_text(encoding="utf-8"))
+        data = loads_json(read_regular_text(path))
     except RecursionError as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(data, dict):

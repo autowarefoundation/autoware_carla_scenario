@@ -1590,7 +1590,7 @@ def test_cli_takes_a_log_as_named_and_every_log_under_a_directory_sorted(
         runs / "a" / "sub" / "X.trajectory.jsonl",
         runs / "b" / "Z.trajectory.jsonl",
         runs / "c" / "W.trajectory.jsonl",
-        runs / "d" / "dir.trajectory.jsonl",
+        # The directory named like a log is no regular file: left out (#3604).
         runs / "d" / "dir.trajectory.jsonl" / "In.trajectory.jsonl",
         runs / "Ä" / "V.trajectory.jsonl",
     ]

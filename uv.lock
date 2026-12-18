@@ -33,7 +33,7 @@ members = [
 [manifest.dependency-groups]
 dev = [
     { name = "agent-skill-installer", specifier = ">=0.5.0,<0.6" },
-    { name = "autoware-carla-scenario-rerun", specifier = ">=0.4,<0.5" },
+    { name = "autoware-carla-scenario-rerun", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-t4", specifier = ">=0.1,<0.2" },
     { name = "black", specifier = ">=25.11.0" },
     { name = "carla-pack-registry", specifier = ">=0.5,<0.6" },
@@ -287,7 +287,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "32.1.2"
+version = "32.2.0"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -380,9 +380,9 @@ requires-dist = [
     { name = "ansible-core", marker = "extra == 'hils-setup'", specifier = ">=2.15" },
     { name = "ansible-runner", marker = "extra == 'hils-setup'", specifier = ">=2.4" },
     { name = "autoware-carla-scenario", extras = ["hils"], marker = "extra == 'hils-setup'" },
-    { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun'", specifier = ">=0.4,<0.5" },
-    { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.4,<0.5" },
-    { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.4,<0.5" },
+    { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun'", specifier = ">=0.5,<0.6" },
+    { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.5,<0.6" },
+    { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
     { name = "carla-driver-interface", specifier = ">=2.9.0,<3" },
     { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.5,<0.6" },
@@ -433,13 +433,13 @@ provides-extras = ["sumo", "map", "ros2", "rerun", "rerun-lidar", "t4", "hils", 
 
 [[package]]
 name = "autoware-carla-scenario-rerun"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e4/01/30539188a9365bc305577df9328972591c206bc2ee57a432fce7407cca30/autoware_carla_scenario_rerun-0.4.0.tar.gz", hash = "sha256:9bb121b97a41959369e76d9a91c968fd3e9a519dd52c779d7403d052253c93cc", size = 178940, upload-time = "2026-12-17T17:22:31.521Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/92/c2bbaa71c9f847fee1a3af40694f8b479e777a9911edeb789a7724e57261/autoware_carla_scenario_rerun-0.5.0.tar.gz", hash = "sha256:23f5839d0d1487ec1a480936ec41547148506f9c72d0f097729b8b127386b2fd", size = 180231, upload-time = "2026-12-17T23:13:13.66Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/49/b050a66764eec27515895c267e342a37e64655dd0686c9873b1781df5eb2/autoware_carla_scenario_rerun-0.4.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:3997fc75e6b80bb3bba0c5fdebc47169367a8aab0ad2daf749e75ad89ef82ed7", size = 2611095, upload-time = "2026-12-17T17:22:28.547Z" },
-    { url = "https://files.pythonhosted.org/packages/6b/f2/ddd1a18cee33b977c4718865e4665deea8eafa96d4ee15f956f831a34393/autoware_carla_scenario_rerun-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:0d5806961ced68e67ecbe0f9e49d2d92277a68a66b8e6369f98c931d152d2133", size = 2757632, upload-time = "2026-12-17T17:22:30.217Z" },
-    { url = "https://files.pythonhosted.org/packages/bb/a7/5571888da0e6ad3b6a706b842c2c2c38345daaf87dd3a8c9a421e59e25e1/autoware_carla_scenario_rerun-0.4.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:7101a1667e4c307269cb2d820d447532a378c16af921e1e1869eba105cac24e1", size = 1423378, upload-time = "2026-12-17T17:23:27.543Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/4a/e090e8b4336124a419d5f7748ee6f56a39feeb1264b6b48283335eff4368/autoware_carla_scenario_rerun-0.5.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:042914b3c310e9a7041ca4b957b588709726b979aa24078c56f9b79b33008031", size = 2613892, upload-time = "2026-12-17T23:13:10.368Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/d3/a3f5955008aa3bc06a683537395843fecc7d4cfa8e5872570e20660b94b5/autoware_carla_scenario_rerun-0.5.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:a564c2b64f519ab646a5c2bc6d9f52769fb051ed47b37bfb37f2c879cde1832f", size = 2758568, upload-time = "2026-12-17T23:13:12.049Z" },
+    { url = "https://files.pythonhosted.org/packages/65/4b/0ca35409d2c9d8f98f0bce6661934ce3378334a5a21aa652062591776280/autoware_carla_scenario_rerun-0.5.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:d2c1e4362a7b02790c55b8bd8b58af6bf6b189a910e40712a1395093f030b9fc", size = 1427035, upload-time = "2026-12-17T23:14:05.916Z" },
 ]
 
 [package.optional-dependencies]
