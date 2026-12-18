@@ -27,6 +27,7 @@ fn actor(x: f64, y: f64, yaw: f64, vx: f64, length: f64, width: f64) -> Actor {
         pose: Pose::from_xyz_yaw(x, y, 0.0, yaw),
         velocity_mps: [vx, 0.0, 0.0],
         size_m: [length, width],
+        heading_unknown: false,
     }
 }
 

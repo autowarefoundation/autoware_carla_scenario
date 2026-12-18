@@ -814,6 +814,7 @@ fn passing_is_pythons() {
                     speed_mps: num(&a["speed_mps"]),
                     length_m: num(&a["length_m"]),
                     width_m: num(&a["width_m"]),
+                    heading_unknown: false,
                 }
             })
             .collect();

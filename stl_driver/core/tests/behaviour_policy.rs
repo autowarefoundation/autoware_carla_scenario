@@ -425,6 +425,7 @@ fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
         pose: Pose::from_xyz_yaw(x, y, 0.0, yaw_deg.to_radians()),
         velocity_mps: [0.0, 0.0, 0.0],
         size_m: [3.9, 1.8],
+        heading_unknown: false,
     }
 }
 
@@ -498,6 +499,18 @@ fn a_car_stopped_across_our_path_is_not_passed() {
 }
 
 #[test]
+fn a_car_whose_heading_is_unknown_is_not_passed() {
+    // Its pose holds a stand-in heading along the lane: the lane could as
+    // well lie across it, and then it is stopped across our path (#3630).
+    let car = Actor {
+        heading_unknown: true,
+        ..stopped_car(ahead_of_bumper(), 0.9, 0.0)
+    };
+    let output = drive_for(car, false, config().passing.wait_s + 1.0);
+    assert_eq!(scalar(&output, "passing"), 0.0);
+}
+
+#[test]
 fn the_ego_pulls_away_from_beside_a_vehicle_stopped_in_the_next_lane() {
     let output = drive_for(
         stopped_car(config().limits.ego_front_m() - 1.0, 2.6, 0.0),
@@ -565,6 +578,7 @@ fn vehicle(centre: P2, speed_mps: f64) -> VehicleBox {
         speed_mps,
         length_m: 3.9,
         width_m: 1.8,
+        heading_unknown: false,
     }
 }
 
@@ -577,6 +591,21 @@ fn a_moving_car_is_not_an_obstacle() {
 #[test]
 fn a_car_beside_the_lane_is_not_an_obstacle() {
     assert!(find(vehicle([12.0, 3.2], 0.0)).is_none());
+}
+
+#[test]
+fn a_car_whose_heading_is_unknown_is_never_aligned_and_so_never_parked() {
+    let known = find(vehicle([12.0, 0.9], 0.0)).unwrap();
+    let unknown = find(VehicleBox {
+        heading_unknown: true,
+        ..vehicle([12.0, 0.9], 0.0)
+    })
+    .unwrap();
+    close(known.alignment, 1.0, 1e-9);
+    assert_eq!(unknown.alignment, 0.0);
+    let half_width = config().limits.ego_width_m / 2.0;
+    assert!(is_parked(&known, half_width, &config().passing));
+    assert!(!is_parked(&unknown, half_width, &config().passing));
 }
 
 #[test]

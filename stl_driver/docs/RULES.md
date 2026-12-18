@@ -630,8 +630,11 @@ pass_only_what_blocks   pass ⇒ blocked
 stopped in the middle is traffic, and the queue it heads is not the ego's to
 jump.  It lies along the lane, within `aligned_deg` (30°): one stopped across
 the path in a junction is waiting to go, not parked -- going round one
-oncoming vehicle that had stopped mid-turn put the ego into it.  And going
-round it takes no more than `max_shift_m` (3.5 m).
+oncoming vehicle that had stopped mid-turn put the ego into it.  A vehicle
+whose heading the runtime could not report (a non-finite quaternion, read as
+the identity with a square footprint) never counts as along the lane, so
+never as parked: the stand-in heading would otherwise decide by how the map
+happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
 
 ## Two evaluations, deliberately different
 
