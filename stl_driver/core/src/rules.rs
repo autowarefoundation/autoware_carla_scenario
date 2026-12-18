@@ -1,8 +1,8 @@
 //! **The driving specification** (`rules.py`): ten formulas that say what the
-//! vehicle may and may not do, six that say when it signals a turn, and three
-//! that say when it goes round a stopped vehicle. Built from the config, in
-//! Python's order, with Python's weights, margins, hard flags and
-//! descriptions; `docs/RULES.md` explains why each is phrased as it is.
+//! vehicle may and may not do, ten that say when it signals a turn or a lane
+//! change, and three that say when it goes round a stopped vehicle. Built
+//! from the config, in Python's order, with Python's weights, margins, hard
+//! flags and descriptions; `docs/RULES.md` explains why each is phrased as it is.
 //!
 //! A different specification is a different `Vec<Rule>` -- built here, or
 //! sent as JSON (a [`Rule`]'s formula is data) -- handed to
@@ -13,7 +13,7 @@ use crate::passing::pcol;
 use crate::ruleset::{validate_rules, Rule};
 use crate::signalling::scol;
 use crate::signals::col;
-use crate::stl::{always, and, eventually, gt, implies, lt, Interval};
+use crate::stl::{always, and, eventually, gt, implies, lt, or, Interval};
 use crate::Error;
 
 /// Python's `f"{x:g}"`: six significant digits, no trailing zeros.
@@ -188,24 +188,33 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
 
 /// When to show the turn indicators (`build_signalling_rules`). They read
 /// the route ahead, sampled every `Signalling::sample_m` metres from the ego,
-/// so a window counts metres of route, not steps of plan.
+/// so a window counts metres of route, not steps of plan; the turn-lead and
+/// lane-change columns are read at the ego.
 pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
     let s = &config.signalling;
     let ahead = Some(Interval(0, Some(s.last())));
+    // (side, swing, indicate, lit, turn lead, lane change, across)
     let sides = [
         (
             "left",
             scol::LEFT_SWING,
             scol::INDICATE_LEFT,
             scol::LIT_LEFT,
+            scol::LEFT_TURN_LEAD,
+            scol::LEFT_LANE_CHANGE,
+            scol::LEFT_ACROSS,
         ),
         (
             "right",
             scol::RIGHT_SWING,
             scol::INDICATE_RIGHT,
             scol::LIT_RIGHT,
+            scol::RIGHT_TURN_LEAD,
+            scol::RIGHT_LANE_CHANGE,
+            scol::RIGHT_ACROSS,
         ),
     ];
+    let still_across = |lit: usize, across: usize| and(vec![gt(lit, 0.0), gt(across, 0.0)]);
     let turn = |swing: usize, degrees: f64| eventually(gt(swing, degrees), ahead);
     let rule = |name: String, formula, description: String| Rule {
         name,
@@ -216,14 +225,19 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
         description,
     };
     let mut rules = Vec::new();
-    // -- signal before turning
-    for (side, swing, indicate, _) in sides {
+    // -- signal before turning: from `turn_lead_m` before the turn starts,
+    // and whenever the route swings `on_deg` within `lookahead_m`.
+    for (side, swing, indicate, _, lead, _, _) in sides {
         rules.push(rule(
             format!("signal_{side}_turn"),
-            implies(turn(swing, s.on_deg), gt(indicate, 0.0)),
+            implies(
+                or(vec![turn(swing, s.on_deg), gt(lead, 0.0)]),
+                gt(indicate, 0.0),
+            ),
             format!(
-                "If the route swings {} deg or more to the {side} within {} m, show the {side} \
-                 indicator.",
+                "If a {side} turn starts within {} m, or the route swings {} deg or more to the \
+                 {side} within {} m, show the {side} indicator.",
+                fmt_g(s.turn_lead_m),
                 fmt_g(s.on_deg),
                 fmt_g(s.lookahead_m)
             ),
@@ -231,7 +245,7 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
     }
     // -- keep it on round the corner: without these the indicator would go
     // out about halfway round a right-angle turn, and flicker.
-    for (side, swing, indicate, lit) in sides {
+    for (side, swing, indicate, lit, _, _, _) in sides {
         rules.push(rule(
             format!("keep_{side}_lit"),
             implies(
@@ -246,11 +260,42 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
         ));
     }
     // -- and not otherwise
-    for (side, swing, indicate, _) in sides {
+    for (side, swing, indicate, lit, lead, change, across) in sides {
         rules.push(rule(
             format!("no_needless_{side}"),
-            implies(gt(indicate, 0.0), turn(swing, s.off_deg)),
-            format!("Show the {side} indicator only while a {side} turn is ahead."),
+            implies(
+                gt(indicate, 0.0),
+                or(vec![
+                    turn(swing, s.off_deg),
+                    gt(lead, 0.0),
+                    gt(change, 0.0),
+                    still_across(lit, across),
+                ]),
+            ),
+            format!("Show the {side} indicator only while a {side} turn or lane change is ahead."),
+        ));
+    }
+    // -- signal a lane change, and keep it on until the ego is across
+    for (side, _, indicate, _, _, change, _) in sides {
+        rules.push(rule(
+            format!("signal_{side}_lane_change"),
+            implies(gt(change, 0.0), gt(indicate, 0.0)),
+            format!(
+                "If the ego has to move {} m or more to the {side} to where it is asked to \
+                 drive, show the {side} indicator.",
+                fmt_g(s.lane_change_min_m)
+            ),
+        ));
+    }
+    for (side, _, indicate, lit, _, _, across) in sides {
+        rules.push(rule(
+            format!("keep_{side}_lit_across"),
+            implies(still_across(lit, across), gt(indicate, 0.0)),
+            format!(
+                "Once the {side} indicator is lit, keep it lit until the ego is within {} m of \
+                 where it is asked to drive.",
+                fmt_g(s.lane_change_settled_m)
+            ),
         ));
     }
     validate_rules(&rules, s.n_samples())?;

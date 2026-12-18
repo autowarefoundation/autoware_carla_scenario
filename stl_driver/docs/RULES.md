@@ -432,19 +432,59 @@ passing_rules=...)`), and `stl-driver explain` prints them.
 
 ### Turn indicator — `build_signalling_rules`
 
+The indicators are shown at the usual traffic-law timings: from 30 m before
+a turn, and for 3 s before a lane change.
+
 The signal is the route ahead, one row per metre over `lookahead_m` (45 m):
 how far it swings left and right from the ego's heading, the candidate
-indicator, and the indicator lit now.  A turn is a swing of more than
-`on_deg` (40°); a gentle bend is not one.
+indicator, the indicator lit now, and, read at the ego, how far ahead the
+next turn to each side starts (`<side>_turn_lead`) and whether the ego has to
+move across to one side (`<side>_lane_change`, `<side>_across`).  A turn is a
+swing of more than `on_deg` (40°); a gentle bend is not one.
 ```
-signal_left_turn   ◇[0, last](left_swing > on_deg)  ⇒ indicate_left > 0
-keep_left_lit      lit_left ∧ ◇(left_swing > off_deg) ⇒ indicate_left > 0
-no_needless_left   indicate_left > 0 ⇒ ◇(left_swing > off_deg)
+signal_left_turn         ◇[0, last](left_swing > on_deg) ∨ left_turn_lead > 0 ⇒ indicate_left > 0
+keep_left_lit            lit_left ∧ ◇(left_swing > off_deg) ⇒ indicate_left > 0
+no_needless_left         indicate_left > 0 ⇒ ◇(left_swing > off_deg) ∨ left_turn_lead > 0
+                                              ∨ left_lane_change > 0 ∨ (lit_left ∧ left_across > 0)
+signal_left_lane_change  left_lane_change > 0 ⇒ indicate_left > 0
+keep_left_lit_across     lit_left ∧ left_across > 0 ⇒ indicate_left > 0
 ```
-and the same for the right.  The two thresholds are hysteresis: an indicator
-goes on for a turn and stays on until the turn is all but done
-(`off_deg`, 12°), rather than going out half-way round the corner.  The
-command changes only when the choice does; the runtime holds the last one.
+and the same for the right.
+
+**Turns.**  The swing alone lights an indicator late at a large junction:
+the route reaches 40° well inside it.  `left_turn_lead` is `turn_lead_m`
+(30 m) less how far ahead the next left turn starts, so the indicator is on
+from 30 m before the start; it is `-gate_deg` when no turn starts that close.
+A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
+starts at the entry of the junction it is made in: the first lanelet with a
+`turn_direction` tag the route enters, when the policy has a Lanelet2 map
+(`ctx.map`, the runtime's `driver.map_dir`), or the stop line of a traffic
+light that governs the ego.  Without either, the route says nothing about
+junctions, and the turn starts where the route has swung `turn_start_deg`
+(3°) towards it -- where the turning lane begins to bend, which across a wide
+junction is well past its entry.  A curve that does not swing `on_deg` within
+`lookahead_m` of its start is still no turn.  The two swing thresholds are
+hysteresis: an indicator goes on for a turn and stays on until the turn is
+all but done (`off_deg`, 12°), rather than going out half-way round the
+corner.
+
+**Lane changes.**  The policy measures how far the ego has to move across:
+from its place on the route to where it is asked to drive -- the route
+itself, or the route shifted by the runtime's `lateral_offset_m`.  Going
+round a stopped vehicle is not a lane change.  `left_lane_change` is
+`+gate_deg` while that is `lane_change_min_m` (1.5 m) or more to the left;
+`left_across` while it is still more than `lane_change_settled_m` (0.5 m).
+So the indicator goes on for a lane's worth of move, not for a wobble about
+the route, and stays on until the ego has settled on the target lane.  The
+rules decide when the indicator is lit; the policy holds the move back --
+it plans on the route shifted to where the ego already is, reporting
+`lane_change_held` -- until that side's indicator has been lit for
+`lane_change_lead_s` (3 s).  An ego the runtime starts beside its route
+(`route.ego_spawn_d_lane`) is shown the route's own lane, so it signals and
+then moves across the same way.
+
+The command changes only when the choice does; the runtime holds the last
+one.
 
 ### Passing a stopped vehicle — `build_passing_rules`
 

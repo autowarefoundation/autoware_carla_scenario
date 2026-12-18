@@ -752,7 +752,7 @@ fn indicators_are_pythons() {
             &format!("{name} swing"),
         );
         let lit = indicator(case["lit"].as_str().unwrap());
-        let (wanted, scores) = choose_indicator(&rules, &route, lit, &config.signalling);
+        let (wanted, scores) = choose_indicator(&rules, &route, lit, 0.0, None, &config.signalling);
         assert_eq!(
             wanted,
             indicator(case["wanted"].as_str().unwrap()),

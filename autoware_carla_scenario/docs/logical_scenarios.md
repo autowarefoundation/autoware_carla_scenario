@@ -243,8 +243,12 @@ route:
   a place on the route's own lane, held once it has (`sticky`): a `distance`
   to `lane anchor=end ds=-6` at most `1.5` m.
 * A `carla_driver` ego is shown the road ahead along its lane route to the
-  goal, and where that route changes lanes the road ahead moves across onto
-  the next lane over the middle of the lanelets side by side.
+  goal. It starts on the route's own lane, so the ego sees itself a lane off
+  it and changes lanes as a driver does: the STL driver lights the indicator
+  and moves across once it has been lit for 3 s
+  (`Signalling.lane_change_lead_s`). Where the route changes lanes further
+  on, the road ahead moves across onto the next lane over the middle of the
+  lanelets side by side.
 * Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
   search finds only roads that have it.
 
