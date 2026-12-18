@@ -116,9 +116,9 @@ def _driver_map_dir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     worker of a run, as :func:`_map_cache`'s."""
     from autoware_carla_scenario.driver import hdmap_files  # noqa: PLC0415
 
-    root = tmp_path_factory.getbasetemp().parent / "driver_maps"
+    root = tmp_path_factory.getbasetemp().parent / "driver_map_cache"
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(hdmap_files, "default_map_dir", lambda: root)
+        patch.setattr(hdmap_files, "user_cache_dir", lambda: root)
         yield
 
 

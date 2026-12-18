@@ -22,9 +22,7 @@ from autoware_carla_scenario.carla_release import (
 )
 from autoware_carla_scenario.driver import hdmap_files
 from autoware_carla_scenario.driver.base import DriverCameraConfig, DriverClientConfig
-from autoware_carla_scenario.driver.hdmap_files import (
-    default_map_dir as _real_default_map_dir,
-)
+from autoware_carla_scenario.utils.cache_dir import user_cache_dir
 from autoware_carla_scenario.driver.control import ControlConfig
 
 
@@ -1256,10 +1254,9 @@ def test_a_null_policy_or_map_dir_keeps_its_meaning(key: str) -> None:
 
 @pytest.fixture
 def _user_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The default map directory as a run finds it: the suite's conftest
-    replaces it with a temporary one, and this module bound the real one when
-    it was imported, before any fixture ran."""
-    monkeypatch.setattr(hdmap_files, "default_map_dir", _real_default_map_dir)
+    """The user cache as a run finds it: the suite's conftest points the map
+    sets' at a temporary directory."""
+    monkeypatch.setattr(hdmap_files, "user_cache_dir", user_cache_dir)
 
 
 @pytest.mark.usefixtures("_user_cache")

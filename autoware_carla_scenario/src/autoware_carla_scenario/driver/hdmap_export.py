@@ -61,17 +61,10 @@ from .hdmap_files import (
     READ_TRACE_FILE,
     SOURCE_FILE,
     converted_by_another_roadgen,
-    default_map_dir,
     map_id_for,
 )
 
-__all__ = [
-    "MANIFEST_FILE",
-    "MAP_FORMATS",
-    "default_map_dir",
-    "export_map",
-    "map_id_for",
-]
+__all__ = ["MANIFEST_FILE", "MAP_FORMATS", "export_map", "map_id_for"]
 
 logger = logging.getLogger(__name__)
 
