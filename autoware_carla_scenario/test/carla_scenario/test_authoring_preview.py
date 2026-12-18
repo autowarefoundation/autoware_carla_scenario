@@ -224,15 +224,21 @@ def test_the_command_reports_a_refused_run_directory(
 def test_the_command_does_not_blame_the_run_directory_for_other_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    doc = new_document()
     doc_path = tmp_path / "doc.yaml"
-    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    doc_path.write_text(dump_document_yaml(doc), encoding="utf-8")
 
     def clashing_run(argv: list[str]) -> int:
         raise FileExistsError("the scenario's own clash")
 
     monkeypatch.setattr(preview, "_run_scenario", clashing_run)
-    with pytest.raises(FileExistsError, match="the scenario's own clash"):
-        preview.main([str(doc_path), "-o", str(tmp_path / "out")])
+    try:
+        with pytest.raises(FileExistsError, match="the scenario's own clash"):
+            preview.main([str(doc_path), "-o", str(tmp_path / "out")])
+    finally:
+        # main() registered the document and its conf dir before the run.
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
 
 
 def test_a_marked_run_directory_is_removed_without_following_its_links(
