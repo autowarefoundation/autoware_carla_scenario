@@ -371,3 +371,53 @@ def test_the_fallback_is_not_needed_on_an_ordinary_rollout(monkeypatch):
     monkeypatch.setattr(policy, "drive", recording)
     run_rollout(steps=150)
     assert sum(fallbacks) == 0.0
+
+
+def test_an_actor_with_a_non_finite_reading_does_not_end_the_rollout():
+    """One actor's NaN used to fail every drive call over the RPC (#3626).
+
+    It is dropped instead and the rest of the scene is still driven by: the
+    parked car stops the ego as it does without the broken actor beside it.
+    """
+
+    class BrokenActorWorld(ObstacleWorld):
+        def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+            data = super().environment(pose, now_us)
+            data.actors.append(
+                CarlaActorState(
+                    track_id="broken",
+                    type_id="walker.pedestrian.0001",
+                    pose_local_to_aabb=PoseProto(
+                        vec=Vec3(x=float("nan"), y=0.0, z=0.0),
+                        quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                    ),
+                    aabb=AABB(size_x=0.5, size_y=0.5, size_z=1.8),
+                    dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=0.0, z=0.0)),
+                )
+            )
+            return data
+
+    world = BrokenActorWorld(obstacle_station_m=35.0)
+    rollout = run_rollout(world, steps=220)
+    assert len(rollout.poses) == 220
+    closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
+    assert closest > 3.0
+    assert rollout.speeds[-10:].mean() < 1.5
+
+
+def test_a_parked_car_with_a_non_finite_velocity_and_size_is_still_stopped_behind():
+    """Its position is known, so it is not dropped: a zero velocity and a
+    fallback size keep it an obstacle the ego stops for (#3626)."""
+
+    class BrokenReadingsWorld(ObstacleWorld):
+        def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+            data = super().environment(pose, now_us)
+            data.actors[0].dynamic_state.linear_velocity.y = float("nan")
+            data.actors[0].aabb.size_x = float("inf")
+            return data
+
+    world = BrokenReadingsWorld(obstacle_station_m=35.0)
+    rollout = run_rollout(world, steps=220)
+    closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
+    assert closest > 3.0
+    assert rollout.speeds[-10:].mean() < 1.5
