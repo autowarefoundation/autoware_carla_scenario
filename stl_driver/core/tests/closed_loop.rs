@@ -332,3 +332,164 @@ fn yields_to_a_cyclist_coming_up_on_the_inside_of_a_turn() {
     assert_eq!(run.fallbacks, 0, "needed the emergency plan");
     assert!(run.final_x > 90.0, "stuck at {}", run.final_x);
 }
+
+/// What [`pass_a_pedestrian`] saw.
+#[derive(Debug)]
+struct PassRun {
+    /// Where the ego's centre ended up along the road.
+    final_x: f64,
+    /// The least gap between the ego's side and the pedestrian's while
+    /// abreast of it.
+    side_gap: f64,
+    /// The least clearance `collision_free` measures to the pedestrian.
+    clearance: f64,
+    fallbacks: usize,
+    widened: f64,
+}
+
+/// A pedestrian standing still `ped_y` left of the centre of an empty
+/// straight lane, `ped_x` ahead of the rig origin of an ego starting at rest
+/// on the lane's centre, driven for `steps` policy steps with the plan's
+/// first pose taken as the next one (lateral motion included).
+fn pass_a_pedestrian(
+    config: StlDriverConfig,
+    speed0: f64,
+    ped_x: f64,
+    ped_y: f64,
+    steps: usize,
+) -> PassRun {
+    let limits = config.limits.clone();
+    let (ego_offsets, ego_radius) = config.ego_footprint();
+    let ped_size = [0.33, 0.33];
+    let (_, ped_radius) = stl_driver_core::perception::footprint_discs(
+        ped_size[0],
+        ped_size[1],
+        limits.footprint_max_inflation_m,
+    );
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = speed0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 13.9;
+    let (mut y, mut yaw) = (0.0f64, 0.0f64);
+    let mut run = PassRun {
+        final_x: 0.0,
+        side_gap: f64::INFINITY,
+        clearance: f64::INFINITY,
+        fallbacks: 0,
+        widened: 0.0,
+    };
+    for _ in 0..steps {
+        let mut input = world.input();
+        let (sin, cos) = yaw.sin_cos();
+        let to_rig = |px: f64, py: f64| {
+            let (dx, dy) = (px - world.x, py - y);
+            [cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_rig(world.x + i as f64 * 2.0, 0.0);
+                [r[0], r[1], 0.0]
+            })
+            .collect();
+        input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(ped_x, ped_y, 0.0, 0.0),
+            velocity_mps: [0.0, 0.0, 0.0],
+            size_m: ped_size,
+            heading_unknown: false,
+        }];
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        run.widened = run
+            .widened
+            .max(output.scalar("pass_widen_m").unwrap_or(0.0));
+        let first = output.trajectory[0];
+        let x0 = world.x;
+        world.advance(&output);
+        world.x = x0 + cos * first.x - sin * first.y;
+        y += sin * first.x + cos * first.y;
+        yaw += first.yaw;
+
+        let (sin, cos) = yaw.sin_cos();
+        let centre = [
+            world.x + cos * limits.ego_rear_axle_to_centre_m,
+            y + sin * limits.ego_rear_axle_to_centre_m,
+        ];
+        if (centre[0] - ped_x).abs() <= (limits.ego_length_m + ped_size[0]) / 2.0 {
+            let gap = (ped_y - centre[1]).abs() - (limits.ego_width_m + ped_size[1]) / 2.0;
+            run.side_gap = run.side_gap.min(gap);
+        }
+        for o in &ego_offsets {
+            let disc = [world.x + cos * o, y + sin * o];
+            let d = (disc[0] - ped_x).hypot(disc[1] - ped_y);
+            run.clearance = run
+                .clearance
+                .min(d - ego_radius - ped_radius - limits.collision_margin_m);
+        }
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// A slow, heavy vehicle: it cruises at 11.1 m/s, so a plan takes 44 m to
+/// settle a lateral offset (`rollout::kinematics`), and once the ego stands
+/// beside an obstacle no plan moves it across quickly.
+fn bus() -> StlDriverConfig {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.1111,
+        ..StlDriverConfig::default()
+    };
+    config.limits.max_accel_mps2 = 0.8;
+    config.limits.max_decel_mps2 = 2.0;
+    config
+}
+
+/// A pedestrian standing still at the lane's edge -- 1.1 m left of its
+/// centre, or 1.3 m with its side 0.2 m clear of the ego's path -- is gone
+/// round after the wait, `collision_free` holding all the way and the
+/// emergency plan never needed. The shift round it is sized by the discs
+/// that rule judges by: sized by the boxes alone, 0.2 m short of the rule
+/// beside it, the ego came too near and braked hard. And one that stands
+/// clear of the ego's path but still in its lane, followed as a lead, is
+/// passed rather than queued behind for ever.
+#[test]
+fn goes_round_a_pedestrian_standing_at_the_lane_edge() {
+    let side_margin = StlDriverConfig::default().passing.side_margin_m;
+    for ped_y in [1.1, 1.3] {
+        let run = pass_a_pedestrian(bus(), 0.0, 50.0, ped_y, 400);
+        assert!(run.final_x > 70.0, "stuck behind the pedestrian: {run:?}");
+        assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+        assert!(run.side_gap >= side_margin, "passed too close: {run:?}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    }
+}
+
+/// From a standstill 2.6 m short of a pedestrian at the lane's edge, no
+/// plan forward can take on the shift before it is beside it: the pass
+/// stalls, widens its shift until a plan gets by, and goes round. (Without
+/// the widening it waited there for ever.)
+#[test]
+fn a_pass_stalled_beside_its_obstacle_widens_until_it_gets_by() {
+    let run = pass_a_pedestrian(bus(), 0.0, 6.5, 1.1, 300);
+    assert!(run.widened > 0.0, "never widened: {run:?}");
+    assert!(run.final_x > 20.0, "stuck behind the pedestrian: {run:?}");
+    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+    assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+}
+
+/// `passing.side_margin_m` is the least edge-to-edge gap of a pass: at
+/// 1.0 m, the ego keeps a metre between its side and the pedestrian's.
+#[test]
+fn the_side_margin_is_the_least_gap_beside_what_is_passed() {
+    let mut config = bus();
+    config.passing.side_margin_m = 1.0;
+    let run = pass_a_pedestrian(config, 0.0, 50.0, 1.1, 400);
+    assert!(run.final_x > 70.0, "stuck behind the pedestrian: {run:?}");
+    assert!(run.side_gap >= 1.0, "passed too close: {run:?}");
+    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+}

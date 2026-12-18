@@ -47,7 +47,8 @@ pub fn footprint_discs(length_m: f64, width_m: f64, max_inflation_m: f64) -> (Ve
     (offsets, radius)
 }
 
-fn disc_count(length: f64, width: f64, max_inflation_m: f64) -> usize {
+/// How many discs [`footprint_discs`] covers a box with.
+pub(crate) fn disc_count(length: f64, width: f64, max_inflation_m: f64) -> usize {
     let half_width = width / 2.0;
     let limit = half_width + max_inflation_m.max(1e-3);
     let reach_sq = limit * limit - half_width * half_width;

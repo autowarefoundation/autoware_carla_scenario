@@ -10,9 +10,12 @@ use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
-    find_stopped_obstacle, is_parked, pass_offsets, Obstacle, Passing, VehicleBox,
+    find_stopped_obstacle, is_parked, pass_offsets, pass_shift, Obstacle, PassClearance, Passing,
+    VehicleBox, CLEARANCE_EPSILON_M,
 };
-use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
+use stl_driver_core::perception::{
+    footprint_discs, standing_aside, Actor, LightObservation, LightState,
+};
 use stl_driver_core::road::{offsets_on_road, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
@@ -464,8 +467,94 @@ fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
     assert_eq!(scalar(&before, "passing"), 0.0);
     let after = drive_for(stopped_car(ahead_of_bumper(), 0.9, 0.0), false, wait + 0.3);
     assert_eq!(scalar(&after, "passing"), 1.0);
-    assert!(scalar(&after, "pass_shift_m") < 0.0); // to the right
+    let shift = scalar(&after, "pass_shift_m");
+    assert!(shift < 0.0); // to the right
     assert!(scalar(&after, "stl_pass_go") > scalar(&after, "stl_pass_stay"));
+    // Far enough that, beside the car, `collision_free` holds: between the
+    // worst pair of discs, abreast of each other, with room to spare.
+    let (_, ego_radius) = config().ego_footprint();
+    let (_, car_radius) = footprint_discs(3.9, 1.8, 0.15);
+    let clear = (0.9 - shift) - ego_radius - car_radius - config().limits.collision_margin_m;
+    assert!(clear >= CLEARANCE_EPSILON_M - 1e-6, "{clear}");
+}
+
+/// A pedestrian-sized obstacle standing still `offset_m` left of the
+/// route's centre, along it.
+fn pedestrian(offset_m: f64) -> Obstacle {
+    Obstacle {
+        length_m: 0.33,
+        width_m: 0.33,
+        ..obstacle(20.0, 20.33, offset_m, 0.165, 1.0)
+    }
+}
+
+/// The disc clearance `collision_free` measures between an ego driving
+/// `shift` off the route and `obstacle`, abreast of it.
+fn disc_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
+    let config = config();
+    let (_, ego_radius) = config.ego_footprint();
+    let (_, radius) = footprint_discs(
+        obstacle.length_m,
+        obstacle.width_m,
+        config.limits.footprint_max_inflation_m,
+    );
+    (obstacle.offset_m - shift).abs() - ego_radius - radius - config.limits.collision_margin_m
+}
+
+#[test]
+fn the_shift_round_a_pedestrian_keeps_collision_free_clear() {
+    let config = config();
+    let clearance = PassClearance::new(&config);
+    let ped = pedestrian(1.1);
+    let shift = pass_shift(&ped, &clearance, &config.passing);
+    // Golden: the ego's discs (radius 1.105 m), the pedestrian's (0.354 m,
+    // its box floored at 0.5 m), the 0.6 m margin and 0.05 m to spare.
+    close(shift, 1.1 - 2.108_497, 1e-6);
+    close(disc_clearance(&ped, shift), CLEARANCE_EPSILON_M, 1e-9);
+    // The edge-to-edge gap is more than the side margin asks for.
+    let gap = (1.1 - shift) - 1.0 - 0.165;
+    assert!(gap > config.passing.side_margin_m, "{gap}");
+    // Sized by the boxes alone, the shift left `collision_free` broken.
+    let boxes = 1.1 - (1.0 + 0.165 + config.passing.side_margin_m);
+    assert!(disc_clearance(&ped, boxes) < 0.0);
+    assert!(is_parked(&ped, &clearance, &config.passing));
+}
+
+#[test]
+fn the_side_margin_is_the_edge_to_edge_gap_of_a_pass() {
+    let mut config = config();
+    config.passing.side_margin_m = 1.0;
+    let clearance = PassClearance::new(&config);
+    let ped = pedestrian(1.1);
+    let shift = pass_shift(&ped, &clearance, &config.passing);
+    close((1.1 - shift) - 1.0 - 0.165, 1.0, 1e-12);
+    assert!(disc_clearance(&ped, shift) > CLEARANCE_EPSILON_M);
+}
+
+#[test]
+fn a_stalled_pass_widens_its_shift() {
+    let config = config();
+    let ped = pedestrian(1.1);
+    let base = PassClearance::new(&config);
+    let shift = pass_shift(&ped, &base, &config.passing);
+    let wider = pass_shift(&ped, &base.widened(0.4), &config.passing);
+    close(wider, shift - 0.4, 1e-12);
+}
+
+#[test]
+fn what_holds_the_ego_up_is_an_obstacle_though_the_boxes_clear() {
+    // 1.3 m off the centre, the pedestrian's side is 0.135 m clear of the
+    // ego's; but `collision_free` cannot hold beside it, and it is followed.
+    let clearance = PassClearance::new(&config());
+    assert!(clearance.holds_up(&pedestrian(1.3)));
+    assert!(clearance.holds_up(&pedestrian(-1.3)));
+    assert!(!clearance.holds_up(&pedestrian(2.5)));
+    let found = find(VehicleBox {
+        length_m: 0.33,
+        width_m: 0.33,
+        ..vehicle([12.0, 1.3], 0.0)
+    });
+    close(found.unwrap().offset_m, 1.3, 1e-9);
 }
 
 #[test]
@@ -556,13 +645,26 @@ fn obstacle(
     }
 }
 
+/// A clearance of boxes alone: an ego 2 m wide whose discs reach no further
+/// than its sides, and no collision margin.
+fn box_clearance() -> PassClearance {
+    PassClearance {
+        ego_half_width_m: 1.0,
+        ego_disc_radius_m: 0.0,
+        collision_margin_m: 0.0,
+        footprint_max_inflation_m: 0.15,
+        lead_capture_half_width_m: 0.0,
+        widen_m: 0.0,
+    }
+}
+
 #[test]
 fn parked_means_off_centre_along_the_lane_and_passable() {
     let passing = config().passing;
     let parked = |offset: f64, half_width: f64, alignment: f64| {
         is_parked(
             &obstacle(10.0, 14.0, offset, half_width, alignment),
-            1.0,
+            &box_clearance(),
             &passing,
         )
     };
@@ -582,7 +684,7 @@ fn find(actor: VehicleBox) -> Option<Obstacle> {
         0.0,
         config.limits.ego_front_m(),
         1.0,
-        1.0,
+        &PassClearance::new(&config),
         &config.passing,
     )
 }
@@ -619,9 +721,9 @@ fn a_car_whose_heading_is_unknown_is_never_aligned_and_so_never_parked() {
     .unwrap();
     close(known.alignment, 1.0, 1e-9);
     assert_eq!(unknown.alignment, 0.0);
-    let half_width = config().limits.ego_width_m / 2.0;
-    assert!(is_parked(&known, half_width, &config().passing));
-    assert!(!is_parked(&unknown, half_width, &config().passing));
+    let clearance = PassClearance::new(&config());
+    assert!(is_parked(&known, &clearance, &config().passing));
+    assert!(!is_parked(&unknown, &clearance, &config().passing));
 }
 
 #[test]
@@ -632,7 +734,7 @@ fn the_shift_ramps_on_holds_alongside_and_ramps_off() {
         &stations,
         0.0,
         &obstacle(30.0, 34.0, 0.9, 0.9, 1.0),
-        1.0,
+        &box_clearance(),
         3.75,
         1.0,
         &passing,

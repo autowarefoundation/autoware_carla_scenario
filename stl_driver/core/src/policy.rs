@@ -17,7 +17,8 @@ use crate::geometry::Pose;
 use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassingHistory,
+    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassClearance,
+    PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -165,6 +166,14 @@ pub struct Memory {
     /// The box being gone round, local frame: `(centre, heading, length,
     /// width)`.
     pub passed_box: Option<(P2, P2, f64, f64)>,
+    /// How far the pass under way has widened its shift since it stalled
+    /// ([`PassClearance::widen_m`]), m.
+    #[serde(default)]
+    pub pass_widen_m: f64,
+    /// Since when, s, the pass under way has been stalled, and how far it
+    /// had widened by then; `None` while it moves.
+    #[serde(default)]
+    pub pass_stalled: Option<(f64, f64)>,
     /// Whether the ego is making a turn through a junction ([`turn_span`]).
     #[serde(default)]
     pub turning: bool,
@@ -462,6 +471,9 @@ impl StlDriver {
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
         let solution = self.optimizer.solve(&inputs, warm_start.as_ref(), clock);
+        if passing {
+            self.track_pass_stall(input, &inputs, &solution);
+        }
 
         let mut scalars = self.debug_scalars(&solution, &inputs, speed_mps);
         scalars.extend(indicator_scalars);
@@ -581,7 +593,9 @@ impl StlDriver {
     ) -> (Option<Vec<f64>>, Scalars) {
         let limits = &self.config.limits;
         let passing = &self.config.passing;
-        let half_width = limits.ego_width_m / 2.0;
+        // Whether to pass is judged without the widening: a stall must not
+        // turn the obstacle into one too far out to go round.
+        let clearance = PassClearance::new(&self.config);
         let (table, station0, _) = frame;
         let obstacle = find_stopped_obstacle(
             &actors_in_rig(&input.actors, anchor),
@@ -589,11 +603,11 @@ impl StlDriver {
             *station0,
             limits.ego_front_m(),
             limits.ego_rear_m(),
-            half_width,
+            &clearance,
             passing,
         );
         let red = light_requires_stop(input.traffic_light.as_ref());
-        let parked = obstacle.is_some_and(|o| is_parked(&o, half_width, passing));
+        let parked = obstacle.is_some_and(|o| is_parked(&o, &clearance, passing));
         let now_s = input.time_now_us as f64 * 1e-6;
         let memory = &mut self.memory;
         memory
@@ -609,7 +623,11 @@ impl StlDriver {
         );
         let going = if go { obstacle } else { None };
         match going {
-            None => memory.pass_start_xy = None,
+            None => {
+                memory.pass_start_xy = None;
+                memory.pass_widen_m = 0.0;
+                memory.pass_stalled = None;
+            }
             Some(_) if memory.pass_start_xy.is_none() => {
                 let p = anchor.transform_point([0.0; 3]);
                 memory.pass_start_xy = Some([p[0], p[1]]);
@@ -644,13 +662,29 @@ impl StlDriver {
             .iter()
             .map(|p| table.project([p[0], p[1]]).0)
             .collect();
+        let widen = self.memory.pass_widen_m;
+        if widen > 0.0 {
+            scalars.set("pass_widen_m", widen);
+        }
+        // The shift is held over all the ego's discs reach, margin included,
+        // not only its box: `collision_free` judges the discs.
+        let (ego_offsets, ego_radius) = self.config.ego_footprint();
+        let reach = ego_radius + limits.collision_margin_m;
+        let ahead = ego_offsets
+            .iter()
+            .map(|o| o + reach)
+            .fold(limits.ego_front_m(), f64::max);
+        let behind = ego_offsets
+            .iter()
+            .map(|o| reach - o)
+            .fold(limits.ego_rear_m(), f64::max);
         let offsets = pass_offsets(
             &stations,
             ramp_from,
             &going,
-            half_width,
-            limits.ego_front_m(),
-            limits.ego_rear_m(),
+            &clearance.widened(widen),
+            ahead,
+            behind,
             passing,
         );
         let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
@@ -664,6 +698,52 @@ impl StlDriver {
         };
         scalars.set("pass_shift_m", largest * sign);
         (Some(offsets), scalars)
+    }
+
+    /// Widen a pass that has stalled ([`PassClearance::widen_m`]): the ego
+    /// has stood still for longer than `STALL_WAIT_S`, and the plan
+    /// chosen does not move either, with nothing else to wait for -- no
+    /// light holding it, and nothing in view but what it is going round and
+    /// what stands aside (no [`ActorRole::Obstacle`]: traffic in the lane
+    /// it moves into, a queue ahead). That is what is left when every plan
+    /// forward breaks `collision_free` beside the obstacle, which a shift
+    /// the ego could not take on in time leaves it in: a plan's lateral
+    /// offset settles over tens of metres (`rollout::kinematics`), and from
+    /// beside the obstacle the room it needs comes too late. The shift
+    /// then grows at `STALL_WIDEN_MPS`, as far as `max_shift_m` and the road
+    /// allow, until a plan gets by, and keeps that width until the pass
+    /// ends.
+    fn track_pass_stall(
+        &mut self,
+        input: &StepInput,
+        inputs: &RolloutInputs,
+        solution: &PlanSolution,
+    ) {
+        let passing = &self.config.passing;
+        let stopped = passing.stopped_speed_mps;
+        let speeds = solution.signal.column(col::SPEED);
+        let plan_speed = speeds.iter().sum::<f64>() / speeds.len().max(1) as f64;
+        // Padding discs have no radius.
+        let traffic = inputs
+            .actor_role
+            .iter()
+            .zip(&inputs.actor_radii)
+            .any(|(role, radius)| *radius > 0.0 && *role == ActorRole::Obstacle);
+        let stalled = inputs.speed0_mps < stopped
+            && (solution.needs_fallback || plan_speed < stopped)
+            && !traffic
+            && !light_requires_stop(input.traffic_light.as_ref());
+        let memory = &mut self.memory;
+        if !stalled {
+            memory.pass_stalled = None;
+            return;
+        }
+        let now_s = input.time_now_us as f64 * 1e-6;
+        let (since_s, widen_then) = *memory
+            .pass_stalled
+            .get_or_insert((now_s, memory.pass_widen_m));
+        let grown = STALL_WIDEN_MPS * (now_s - since_s - STALL_WAIT_S).max(0.0);
+        memory.pass_widen_m = (widen_then + grown).min(passing.max_shift_m);
     }
 
     /// The lateral offset at each waypoint, kept on the road the map shows

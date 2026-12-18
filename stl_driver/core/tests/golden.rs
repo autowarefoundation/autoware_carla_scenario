@@ -27,7 +27,7 @@ use stl_driver_core::geometry::Pose;
 use stl_driver_core::optimizer::{accel_params, build_seeds, Optimizer};
 use stl_driver_core::passing::{
     choose_pass, find_stopped_obstacle, is_parked, pass_offsets, pass_shift, Obstacle,
-    PassingHistory, VehicleBox,
+    PassClearance, PassingHistory, VehicleBox,
 };
 use stl_driver_core::perception::{
     footprint_discs, forecast_actors, light_requires_stop, pad_actor_discs, read_traffic_light,
@@ -795,8 +795,8 @@ fn passing_is_pythons() {
     let fixture = load("passing");
     let config = StlDriverConfig::default();
     let limits = &config.limits;
-    let half = limits.ego_width_m / 2.0;
     let passing = &config.passing;
+    let clearance = PassClearance::new(&config);
     for case in fixture["obstacles"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
@@ -825,7 +825,7 @@ fn passing_is_pythons() {
             station0,
             limits.ego_front_m(),
             limits.ego_rear_m(),
-            half,
+            &clearance,
             passing,
         );
         if case["obstacle"].is_null() {
@@ -841,12 +841,12 @@ fn passing_is_pythons() {
             name,
         );
         assert_eq!(
-            is_parked(&obstacle, half, passing),
+            is_parked(&obstacle, &clearance, passing),
             case["parked"].as_bool().unwrap(),
             "{name}"
         );
         close(
-            pass_shift(&obstacle, half, passing),
+            pass_shift(&obstacle, &clearance, passing),
             num(&case["shift"]),
             F64,
             &format!("{name} shift"),
@@ -855,7 +855,7 @@ fn passing_is_pythons() {
             &vecf(&case["waypoint_stations"]),
             -2.0,
             &obstacle,
-            half,
+            &clearance,
             limits.ego_front_m(),
             limits.ego_rear_m(),
             passing,
