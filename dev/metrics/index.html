@@ -3536,7 +3536,8 @@ STN <code>0</code>. The same frame with no one ahead thus reads nothing alone on
 road and <code>inf</code> or <code>0</code> with a car in the next lane. TTCE and DCE read the
 closest road user within <code>radius_m</code>, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR <code>inf</code> when its
-predicted path hits no road user within the horizon (CriMe's TTC*, without
+predicted path hits no road user within the horizon, its last step
+included, as for WTTR (CriMe's TTC*, without
 the road's boundary, which CriMe counts as an obstacle: the straight
 prediction leaves the lane on any bend), whoever is around. Every measure
 reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a <code>safety_margin</code>
@@ -4022,7 +4023,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 08:12:35 UTC"><span class="timeago" datetime="2026-12-18T08:12:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 08:12:35 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 09:55:40 UTC"><span class="timeago" datetime="2026-12-18T09:55:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 09:55:40 UTC">2026-12-18</span>
   </span>
 
     
