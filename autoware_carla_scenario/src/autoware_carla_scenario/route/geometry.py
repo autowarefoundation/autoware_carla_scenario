@@ -948,10 +948,8 @@ class MapFeatures:
             self._traffic_side_known = True
         return self._traffic_side
 
-    def placement_side(
-        self, side: str, lanelet: ConstLanelet, x: float, y: float
-    ) -> str:
-        """*side* of *lanelet* abreast of ``(x, y)`` as ``"left"`` or ``"right"``.
+    def placement_side(self, side: str, lanelet: ConstLanelet, s: float) -> str:
+        """*side* of *lanelet* *s* metres along it as ``"left"`` or ``"right"``.
 
         ``left`` and ``right`` are themselves.  ``opposite`` is the side the
         opposite road is on there (:meth:`opposite_abreast`) and ``kerb`` the
@@ -972,6 +970,8 @@ class MapFeatures:
             )
         found = None
         if not self.is_junction(lanelet):
+            at = min(max(s, 0.0), self.length(lanelet))
+            x, y = _point_at(_centreline(lanelet), at)
             found = self.opposite_abreast(lanelet, x, y)
         towards = found[1] if found is not None else self.traffic_side()
         if towards is None:

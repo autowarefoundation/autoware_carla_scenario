@@ -623,15 +623,11 @@ def _placement_side(
     if side in ("left", "right"):
         return side
     from ..route.geometry import MapFeatures  # noqa: PLC0415
-    from ..trajectory.relative_lane import _centreline, _point_at  # noqa: PLC0415
 
-    features = _FEATURES.get(id(lanelet_map))
-    if features is None or features.map is not lanelet_map:
-        features = MapFeatures(lanelet_map, routing_graph)
-        _FEATURES.clear()
-        _FEATURES[id(lanelet_map)] = features
-    x, y = _point_at(_centreline(lanelet), features.length(lanelet) / 2.0)
-    return features.placement_side(side, lanelet, x, y)
+    if not _FEATURES or _FEATURES[0].map is not lanelet_map:
+        _FEATURES[:] = [MapFeatures(lanelet_map, routing_graph)]
+    features = _FEATURES[0]
+    return features.placement_side(side, lanelet, features.length(lanelet) / 2.0)
 
 
 def _named(side: str, resolved: str) -> str:
@@ -640,8 +636,9 @@ def _named(side: str, resolved: str) -> str:
 
 
 #: The last map's :class:`~..route.geometry.MapFeatures`, so a sweep's cases
-#: read its traffic side once, not once a case.
-_FEATURES: dict[int, Any] = {}
+#: read its traffic side once, not once a case.  A list, so it is set without
+#: ``global``.
+_FEATURES: list[Any] = []
 
 
 @dataclass

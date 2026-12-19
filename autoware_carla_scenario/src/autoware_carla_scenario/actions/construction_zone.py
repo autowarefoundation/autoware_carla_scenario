@@ -392,11 +392,13 @@ class ConstructionZoneAction(_BackendAction):
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
         try:
-            settings = _sided(self._settings, features, start, start_s)
+            # A kerb or opposite side is the map's, where the zone starts.
+            side = features.placement_side(self._settings.side, start, start_s)
         except ValueError as exc:
             logger.warning("%s: not placed -- %s", self.label, exc)
             self._cleared = True
             return
+        settings = dataclasses.replace(self._settings, side=side)
         objects = construction_layout(start_s, end_s, width, settings)
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
@@ -605,26 +607,6 @@ def _bound_distance(
             ).distance
         )
     )
-
-
-def _sided(
-    settings: ConstructionSettings,
-    features: MapFeatures,
-    lanelet: "ConstLanelet",
-    s: float,
-) -> ConstructionSettings:
-    """*settings* with a ``kerb`` or ``opposite`` side resolved to ``left`` or
-    ``right`` on *lanelet* at *s* (:meth:`~..route.geometry.MapFeatures.placement_side`).
-
-    Raises:
-        ValueError: If the map cannot tell which side that is.
-    """
-    if settings.side in ("left", "right"):
-        return settings
-    points = _centreline(lanelet)
-    x, y = _point_at(points, min(max(s, 0.0), features.length(lanelet)))
-    side = features.placement_side(settings.side, lanelet, x, y)
-    return dataclasses.replace(settings, side=side)
 
 
 def _lane_width(lanelet: "ConstLanelet", s: float) -> float:

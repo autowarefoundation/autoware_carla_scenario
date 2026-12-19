@@ -29,7 +29,7 @@ from autoware_carla_scenario.trajectory.model import (
     RouteCrosswalkPose,
     RouteRoadsidePose,
 )
-from autoware_carla_scenario.trajectory.relative_lane import _centreline, _point_at
+from autoware_carla_scenario.trajectory.relative_lane import _centreline
 
 from . import _route_maps as rm
 
@@ -72,10 +72,10 @@ def frame(road: tuple[Any, Any]) -> RouteFrame:
     return RouteFrame(match, *road)
 
 
-def _middle(features: MapFeatures, lanelet_id: int) -> tuple[Any, float, float]:
+def _middle(features: MapFeatures, lanelet_id: int) -> tuple[Any, float]:
+    """The lanelet, and how far along it its middle is."""
     lanelet = features.map.laneletLayer[lanelet_id]
-    x, y = _point_at(_centreline(lanelet), features.length(lanelet) / 2.0)
-    return lanelet, x, y
+    return lanelet, features.length(lanelet) / 2.0
 
 
 def test_the_mirrored_map_is_left_hand_traffic() -> None:
@@ -98,22 +98,22 @@ def test_kerb_and_opposite_resolve_by_the_lane_s_opposite_traffic(
     road: tuple[Any, Any], traffic: str, lanelet_id: int
 ) -> None:
     features = MapFeatures(*road)
-    lanelet, x, y = _middle(features, lanelet_id)
+    lanelet, s = _middle(features, lanelet_id)
     kerb = _KERB[traffic]
-    assert features.placement_side("kerb", lanelet, x, y) == kerb
-    assert features.placement_side("opposite", lanelet, x, y) == _OTHER[kerb]
+    assert features.placement_side("kerb", lanelet, s) == kerb
+    assert features.placement_side("opposite", lanelet, s) == _OTHER[kerb]
     # Left and right are themselves on either map.
-    assert features.placement_side("left", lanelet, x, y) == "left"
-    assert features.placement_side("right", lanelet, x, y) == "right"
+    assert features.placement_side("left", lanelet, s) == "left"
+    assert features.placement_side("right", lanelet, s) == "right"
 
 
 def test_a_one_way_road_takes_the_map_s_traffic_side(
     road: tuple[Any, Any], traffic: str
 ) -> None:
     features = MapFeatures(*road)
-    lanelet, x, y = _middle(features, rm.ONE_WAY1)
-    assert features.opposite_abreast(lanelet, x, y) is None
-    assert features.placement_side("kerb", lanelet, x, y) == _KERB[traffic]
+    lanelet, s = _middle(features, rm.ONE_WAY1)
+    assert features.opposite(lanelet) is None
+    assert features.placement_side("kerb", lanelet, s) == _KERB[traffic]
 
 
 def test_a_map_with_no_two_way_road_cannot_tell_the_kerb() -> None:
@@ -123,18 +123,18 @@ def test_a_map_with_no_two_way_road_cannot_tell_the_kerb() -> None:
         lanelet_map.add(full.laneletLayer[lanelet_id])
     features = MapFeatures(lanelet_map, rm.routing_graph(lanelet_map))
     assert features.traffic_side() is None
-    lanelet, x, y = _middle(features, rm.ONE_WAY1)
+    lanelet, s = _middle(features, rm.ONE_WAY1)
     with pytest.raises(ValueError, match="nothing tells which side its kerb is on"):
-        features.placement_side("kerb", lanelet, x, y)
+        features.placement_side("kerb", lanelet, s)
     # A named side needs no traffic.
-    assert features.placement_side("left", lanelet, x, y) == "left"
+    assert features.placement_side("left", lanelet, s) == "left"
 
 
 def test_an_unknown_side_is_refused(road: tuple[Any, Any]) -> None:
     features = MapFeatures(*road)
-    lanelet, x, y = _middle(features, rm.W_IN2)
+    lanelet, s = _middle(features, rm.W_IN2)
     with pytest.raises(ValueError, match="side must be one of"):
-        features.placement_side("verge", lanelet, x, y)
+        features.placement_side("verge", lanelet, s)
 
 
 @pytest.mark.parametrize("side", ["kerb", "opposite"])

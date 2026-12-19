@@ -38,7 +38,7 @@ from ..trajectory.relative_lane import (
     walk_abreast,
 )
 from .frame import RouteFrame
-from .model import SIDES, tristate_holds
+from .model import tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     JunctionMember,
@@ -568,28 +568,6 @@ def junction_traffic_lights(
     return ids
 
 
-def _crosswalk_side(
-    pose: RouteCrosswalkPose,
-    frame: RouteFrame,
-    entry: Optional[ConstLanelet],
-    exit_: Optional[ConstLanelet],
-) -> str:
-    """*pose*'s ``side`` as ``left`` or ``right`` of the ego's path: ``kerb``
-    or ``opposite`` read on its leg's road lanelet at the junction's end of
-    it (:meth:`~.geometry.MapFeatures.placement_side`)."""
-    if pose.side in SIDES:
-        return pose.side
-    leg = entry if pose.leg == "entry" else exit_
-    if leg is None:
-        # No road on that leg: only the map's traffic side can tell.
-        way, _entry, _exit = frame.junction_way(pose.junction)
-        leg = way[0]
-    lanelet: ConstLanelet = leg
-    at = frame.features.length(lanelet) if pose.leg == "entry" else 0.0
-    x, y = _point_at(_centreline(lanelet), at)
-    return frame.features.placement_side(pose.side, lanelet, x, y)
-
-
 def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
     way, entry, exit_ = frame.junction_way(pose.junction)
     crosswalks = [
@@ -613,8 +591,14 @@ def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
     def left_of_path(point: tuple[float, float]) -> bool:
         return hx * (point[1] - py) - hy * (point[0] - px) > 0.0
 
+    # A kerb or opposite side is read on the leg's road lanelet, at the
+    # junction's end of it.
+    leg = entry if pose.leg == "entry" else exit_
+    on: ConstLanelet = leg if leg is not None else way[0]
+    at = frame.features.length(on) if pose.leg == "entry" else 0.0
+    side = frame.features.placement_side(pose.side, on, at)
     first_left = left_of_path(line[0])
-    if (_crosswalk_side(pose, frame, entry, exit_) == "left") != first_left:
+    if (side == "left") != first_left:
         line = list(reversed(line))
     total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:]))
     if pose.along >= 0.0:
@@ -639,7 +623,7 @@ def _roadside(
     points = _centreline(lanelet)
     x, y = _point_at(points, along)
     heading = _heading_at(points, along)
-    side = frame.features.placement_side(pose.side, lanelet, x, y)
+    side = frame.features.placement_side(pose.side, lanelet, along)
     edge = frame.features.abreast(frame.features.outermost(lanelet, side, x, y), x, y)
     opposite = frame.features.opposite_abreast(lanelet, x, y)
     if opposite is not None and opposite[1] == side:
