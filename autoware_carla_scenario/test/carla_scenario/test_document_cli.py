@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -239,6 +241,45 @@ class TestExport:
         assert main(["export", str(path), "-o", str(output), "--dev-mode"]) == 1
         assert "export failed" in capsys.readouterr().err
 
+    def test_an_invalid_document_leaves_no_output_directory(
+        self, tmp_path: Path
+    ) -> None:
+        path = save_document(_without_entities(), tmp_path / "broken.yaml")
+        output = tmp_path / "a" / "b"
+        assert main(["export", str(path), "-o", str(output), "--dev-mode"]) == 1
+        assert not (tmp_path / "a").exists()
+
+    def test_an_unwritable_output_directory_is_an_error_not_a_traceback(
+        self,
+        starter: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = tmp_path / "out"
+        output.mkdir()
+        mkdir = Path.mkdir
+
+        def _denied(self: Path, *args: Any, **kwargs: Any) -> None:
+            if self.parent == output:
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", _denied)
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {output}: Permission denied\n")
+        assert list(output.iterdir()) == []
+
+    def test_a_dangling_link_as_the_output_directory(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        output = tmp_path / "out"
+        output.symlink_to(tmp_path / "missing")
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == (
+            f"Error: {output}: {output} is a dangling link\n"
+        )
+
     def test_an_archive_that_cannot_be_written_is_an_error_not_a_traceback(
         self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -314,6 +355,30 @@ class TestUnwritableOutput:
         assert main(["schema", "-o", str(output)]) == 1
         assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
         assert (tmp_path / "file").read_text(encoding="utf-8") == "kept"
+
+    def test_an_unsearchable_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Before 3.14, ``Path.exists()`` lets EACCES through."""
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        output = locked / "schema.json"
+
+        def _guarded(stat: Any) -> Any:
+            def _stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+                if locked in Path(os.fspath(path)).parents:
+                    raise PermissionError(errno.EACCES, "Permission denied", path)
+                return stat(path, *args, **kwargs)
+
+            return _stat
+
+        monkeypatch.setattr(Path, "stat", _guarded(Path.stat))
+        monkeypatch.setattr(os, "stat", _guarded(os.stat))
+        assert main(["schema", "-o", str(output)]) == 1
+        assert capsys.readouterr().err.startswith(f"Error: {output}: ")
 
     def test_migrate_into_a_directory(
         self,

@@ -60,8 +60,7 @@ An output that ``export``, ``migrate``, ``lock-template`` or ``schema``
 cannot write (a directory, a path under a file, no permission) is reported
 as ``Error: PATH: REASON`` with exit status 1 -- where it is cheap, before
 the slow work -- and an empty ``-o`` is refused as a usage error (exit
-status 2).  Ctrl-C prints
-one line, not a traceback, and exits 130.
+status 2).  Ctrl-C prints one line, not a traceback, and exits 130.
 """
 
 from __future__ import annotations
@@ -103,20 +102,26 @@ def _writing(path: Path) -> Iterator[None]:
 
 def _check_directory(directory: Path, output: Path) -> None:
     """Refuse *output* when *directory*, which it is written into, cannot be
-    one: an existing component of it is no directory.  ``mkdir`` would say
-    "File exists" of that, and an export only after all its work (#3736)."""
-    for part in (*reversed(directory.parents), directory):
-        if not part.exists():
-            return
-        if not part.is_dir():
-            raise _OutputError(f"{output}: Not a directory")
+    one: an existing component of it is no directory, or a dangling link.
+    ``mkdir`` would say "File exists" of either, and an export only after
+    all its work (#3736).  A component that cannot be looked at (no search
+    permission) is reported as the output's too."""
+    with _writing(output):
+        for part in (*reversed(directory.parents), directory):
+            if not part.exists():
+                if part.is_symlink():
+                    raise _OutputError(f"{output}: {part} is a dangling link")
+                return
+            if not part.is_dir():
+                raise _OutputError(f"{output}: Not a directory")
 
 
 def _check_file(path: Path) -> None:
     """Refuse *path* up front when it cannot be written as a file."""
     _check_directory(path.parent, path)
-    if path.is_dir():
-        raise _OutputError(f"{path}: Is a directory")
+    with _writing(path):
+        if path.is_dir():
+            raise _OutputError(f"{path}: Is a directory")
 
 
 def _write(path: Path, text: str) -> None:
@@ -203,15 +208,17 @@ def _export(args: argparse.Namespace) -> int:
         return 1
     output = Path(args.output).expanduser()
     to_archive = output.suffix == ".zip"
-    # A dangling symlink occupies the path too (#3664): exists() follows it.
-    if to_archive and (output.exists() or output.is_symlink()) and not args.force:
-        print(  # noqa: T201
-            f"Error: {output} already exists; pass --force to replace it.",
-            file=sys.stderr,
-        )
-        return 1
     if to_archive:
         _check_file(output)
+        # A dangling symlink occupies the path too (#3664): exists() follows it.
+        with _writing(output):
+            occupied = output.exists() or output.is_symlink()
+        if occupied and not args.force:
+            print(  # noqa: T201
+                f"Error: {output} already exists; pass --force to replace it.",
+                file=sys.stderr,
+            )
+            return 1
     else:
         _check_directory(output, output)
     options = {
@@ -223,18 +230,17 @@ def _export(args: argparse.Namespace) -> int:
     build_dir = (
         Path(tempfile.mkdtemp(prefix="scenario-export-")) if to_archive else None
     )
-    if build_dir is None:
-        # export_package makes it too, but reports no OSError as the output's.
-        with _writing(output):
-            output.mkdir(parents=True, exist_ok=True)
     try:
         try:
-            result = export_package(
-                document,
-                build_dir if build_dir is not None else output,
-                force=args.force,
-                **options,
-            )
+            # The document is read already: an OSError here is the output's
+            # (its directory, or the staging directories made beside it).
+            with _writing(output):
+                result = export_package(
+                    document,
+                    build_dir if build_dir is not None else output,
+                    force=args.force,
+                    **options,
+                )
         except PackageExportError as exc:
             print(f"Error: the export failed: {exc}", file=sys.stderr)  # noqa: T201
             if exc.log:
