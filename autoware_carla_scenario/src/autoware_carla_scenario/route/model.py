@@ -634,6 +634,17 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             sight = Range.parse(f"{where}.{key}", raw.get(key))
             if (sight.min or 0.0) < 0.0:
                 raise ValueError(f"{where}.{key}.min must not be negative")
+            # A sight distance is measured SIGHT_MAX_M down an approach at
+            # most (lane_sight), so a min above it, or a max below 0, could
+            # never be met -- and the search would measure every junction
+            # for no match (#3730).  A bare number is that min and max.
+            if sight.min is not None and sight.min > SIGHT_MAX_M:
+                raise ValueError(
+                    f"{where}.{key}.min {sight.min:g} m is above the"
+                    f" {SIGHT_MAX_M:g} m a sight distance is measured to"
+                )
+            if sight.max is not None and sight.max < 0.0:
+                raise ValueError(f"{where}.{key}.max must not be negative")
             values[key] = sight
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
