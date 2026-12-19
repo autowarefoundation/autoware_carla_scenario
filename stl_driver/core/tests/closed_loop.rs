@@ -7,6 +7,7 @@ mod common;
 use common::World;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::Actor;
+use stl_driver_core::signalling::TurnIndicator;
 use stl_driver_core::{StlDriver, StlDriverConfig};
 
 #[test]
@@ -592,4 +593,253 @@ fn brakes_beyond_comfort_for_a_cyclist_darting_out() {
     );
     assert!(run.final_x > 40.0, "stuck at {}", run.final_x);
     assert_eq!(run.fallbacks, 0, "needed the emergency plan");
+}
+
+/// A vehicle of the closed loop round a parked one: where its centre is, its
+/// heading, its speed along it and its size.
+#[derive(Clone, Copy, Debug)]
+struct Vehicle {
+    xy: [f64; 2],
+    yaw: f64,
+    speed: f64,
+    size: [f64; 2],
+}
+
+impl Vehicle {
+    fn at(x: f64, y: f64, yaw: f64, speed: f64) -> Vehicle {
+        Vehicle {
+            xy: [x, y],
+            yaw,
+            speed,
+            size: [4.5, 2.0],
+        }
+    }
+
+    fn corners(&self) -> [[f64; 2]; 4] {
+        let (sin, cos) = self.yaw.sin_cos();
+        let (l, w) = (self.size[0] / 2.0, self.size[1] / 2.0);
+        let at = |a: f64, b: f64| {
+            [
+                self.xy[0] + a * l * cos - b * w * sin,
+                self.xy[1] + a * l * sin + b * w * cos,
+            ]
+        };
+        [at(1.0, 1.0), at(1.0, -1.0), at(-1.0, -1.0), at(-1.0, 1.0)]
+    }
+
+    /// The gap between two boxes along the axis that separates them most;
+    /// negative when they overlap.
+    fn gap(&self, other: &Vehicle) -> f64 {
+        let (a, b) = (self.corners(), other.corners());
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        [self.yaw, self.yaw + half_pi, other.yaw, other.yaw + half_pi]
+            .iter()
+            .map(|yaw| {
+                let axis = [yaw.cos(), yaw.sin()];
+                let span = |box_: &[[f64; 2]; 4]| {
+                    box_.iter()
+                        .map(|q| q[0] * axis[0] + q[1] * axis[1])
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                            (lo.min(v), hi.max(v))
+                        })
+                };
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (span(&a), span(&b));
+                (b_lo - a_hi).max(a_lo - b_hi)
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+}
+
+/// What [`round_a_parked_car`] saw.
+#[derive(Debug)]
+struct ParkedRun {
+    /// Where the ego's rear axle ended up along the road.
+    final_x: f64,
+    /// The least gap between the ego's box and any other's.
+    nearest: f64,
+    /// How far the ego's centre had moved off its lane, at most, while
+    /// traffic was still to come by in the lane it moves into.
+    out_before_clear: f64,
+    /// When the indicator first showed the side of the pass, and when the
+    /// ego's centre was first 0.5 m off its lane, s.
+    signalled_s: Option<f64>,
+    moved_out_s: Option<f64>,
+}
+
+/// The tightest a car steers, 1/m: a 2.8 m wheelbase at 35 degrees.
+const MAX_CURVATURE: f64 = 0.25;
+
+/// An ego on the centre of a straight lane along x, starting at `speed0`,
+/// with `parked` standing still ahead and `traffic` driving straight on at
+/// its own speed, never giving way: driven for `steps` policy steps with
+/// the plan's first pose and speed taken as the next ones. `clear` tells,
+/// from the traffic and the ego's rear axle x, whether all of it that the
+/// pass has to let by has come by.
+fn round_a_parked_car(
+    speed0: f64,
+    parked: Vehicle,
+    mut traffic: Vec<Vehicle>,
+    steps: usize,
+    clear: impl Fn(&[Vehicle], f64) -> bool,
+) -> ParkedRun {
+    let config = StlDriverConfig::default();
+    let limits = config.limits.clone();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = speed0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 13.9;
+    let (mut y, mut yaw) = (0.0f64, 0.0f64);
+    let mut lit = TurnIndicator::Disable;
+    let mut run = ParkedRun {
+        final_x: 0.0,
+        nearest: f64::INFINITY,
+        out_before_clear: 0.0,
+        signalled_s: None,
+        moved_out_s: None,
+    };
+    let side = -parked.xy[1].signum();
+    for _ in 0..steps {
+        let mut input = world.input();
+        let (sin, cos) = yaw.sin_cos();
+        let to_rig = |px: f64, py: f64| {
+            let (dx, dy) = (px - world.x, py - y);
+            [cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_rig(world.x + i as f64 * 2.0, 0.0);
+                [r[0], r[1], 0.0]
+            })
+            .collect();
+        input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
+        input.actors = std::iter::once(&parked)
+            .chain(&traffic)
+            .map(|v| Actor {
+                pose: Pose::from_xyz_yaw(v.xy[0], v.xy[1], 0.0, v.yaw),
+                velocity_mps: [v.speed * v.yaw.cos(), v.speed * v.yaw.sin(), 0.0],
+                size_m: v.size,
+                heading_unknown: false,
+            })
+            .collect();
+        let trace = driver.step_traced(&input);
+        let output = &trace.output;
+        if output.turn_indicator != TurnIndicator::NoCommand {
+            lit = output.turn_indicator;
+        }
+        let toward = if side > 0.0 {
+            TurnIndicator::EnableLeft
+        } else {
+            TurnIndicator::EnableRight
+        };
+        if lit == toward && run.signalled_s.is_none() {
+            run.signalled_s = Some(world.time_s());
+        }
+        let first = output.trajectory[0];
+        let dt = (first.timestamp_us - world.time_us) as f64 * 1e-6;
+        // The plan's own speed: a first pose a step away from rest reads
+        // as a slower start than the plan makes. The emergency plan's from
+        // its first pose.
+        match trace
+            .solution
+            .as_ref()
+            .filter(|_| output.scalar("stl_fallback") == Some(0.0))
+        {
+            Some(solution) => {
+                world.speed = solution.signal.get(0, 0);
+                world.accel = solution.signal.get(0, 1);
+            }
+            None => {
+                let speed = first.x.hypot(first.y) / dt;
+                world.accel = (speed - world.speed) / dt;
+                world.speed = speed;
+            }
+        }
+        world.time_us = first.timestamp_us;
+        world.x += cos * first.x - sin * first.y;
+        y += sin * first.x + cos * first.y;
+        // Turned no tighter than a car can steer (`MAX_CURVATURE`): a plan
+        // from rest heads off sideways before it has moved.
+        let turn = MAX_CURVATURE * first.x.hypot(first.y);
+        yaw += first.yaw.clamp(-turn, turn);
+        for v in traffic.iter_mut() {
+            v.xy[0] += v.speed * v.yaw.cos() * dt;
+            v.xy[1] += v.speed * v.yaw.sin() * dt;
+        }
+
+        let ego = Vehicle {
+            xy: [
+                world.x + yaw.cos() * limits.ego_rear_axle_to_centre_m,
+                y + yaw.sin() * limits.ego_rear_axle_to_centre_m,
+            ],
+            yaw,
+            speed: world.speed,
+            size: [limits.ego_length_m, limits.ego_width_m],
+        };
+        for v in std::iter::once(&parked).chain(&traffic) {
+            run.nearest = run.nearest.min(ego.gap(v));
+        }
+        let out = ego.xy[1] * side;
+        if !clear(&traffic, world.x) {
+            run.out_before_clear = run.out_before_clear.max(out);
+        }
+        if out > 0.5 && run.moved_out_s.is_none() {
+            run.moved_out_s = Some(world.time_s());
+        }
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// Going round a car parked in its lane into the next lane the same way,
+/// with a faster car coming up behind in that lane: the ego waits in its
+/// lane, the indicator on, until the car has gone by, and only then moves
+/// out and round. (It moved out a little at a time, its plans each moving
+/// it too little sideways to count the car coming up behind, and was hit.)
+#[test]
+fn waits_for_a_car_coming_up_beside_before_going_round_a_parked_one() {
+    for (parked_x, behind_x) in [(12.0, -30.0), (10.0, -25.0), (18.0, -40.0)] {
+        let parked = Vehicle::at(parked_x, 0.6, 0.0, 0.0);
+        let behind = Vehicle::at(behind_x, -3.2, 0.0, 8.3);
+        // Gone by once its rear is past the ego's front.
+        let clear = |traffic: &[Vehicle], x: f64| traffic[0].xy[0] - 2.25 > x + 3.75;
+        let run = round_a_parked_car(0.0, parked, vec![behind], 150, clear);
+        let case = format!("parked at {parked_x}, car behind at {behind_x}: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(
+            run.out_before_clear < 0.5,
+            "moved out in front of it: {case}"
+        );
+        assert!(run.final_x > parked_x + 10.0, "never went round: {case}");
+        let (signalled, moved) = (run.signalled_s.unwrap(), run.moved_out_s.unwrap());
+        assert!(moved - signalled >= 3.0, "moved out unsignalled: {case}");
+    }
+}
+
+/// Going round a car parked in its lane, set a little across it, into the
+/// lane of oncoming traffic: the ego waits in its lane, far enough back to
+/// get round, while the traffic comes by, then goes round. (Held up by the
+/// traffic part way through the pass, it crept on along its lane, leaving
+/// the move out behind it, and ended up so close behind the car that no
+/// plan could get round it -- or across the oncoming lane.)
+#[test]
+fn waits_in_its_lane_for_oncoming_traffic_then_goes_round_a_parked_car() {
+    for parked_yaw_deg in [-10.0f64, 0.0, 10.0] {
+        let parked = Vehicle::at(40.0, -0.7, parked_yaw_deg.to_radians(), 0.0);
+        let oncoming = (0..2)
+            .map(|k| Vehicle::at(75.0 + 20.0 * k as f64, 3.6, std::f64::consts::PI, 5.0))
+            .collect();
+        // Come by once each one's rear is behind the ego's rear axle.
+        let clear = |traffic: &[Vehicle], x: f64| traffic.iter().all(|v| v.xy[0] + 2.25 < x);
+        let run = round_a_parked_car(5.0, parked, oncoming, 300, clear);
+        let case = format!("parked at {parked_yaw_deg} deg: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(
+            run.out_before_clear < 0.5,
+            "moved out into the traffic: {case}"
+        );
+        assert!(run.final_x > 55.0, "never went round: {case}");
+    }
 }

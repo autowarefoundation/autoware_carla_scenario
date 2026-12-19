@@ -10,8 +10,8 @@ use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
-    find_stopped_obstacle, is_parked, pass_offsets, pass_shift, Obstacle, PassGeometry, Passing,
-    VehicleBox, CLEARANCE_EPSILON_M,
+    find_stopped_obstacle, is_parked, pass_offsets, pass_shift, way_round_is_clear, Obstacle,
+    PassGeometry, Passing, VehicleBox, CLEARANCE_EPSILON_M,
 };
 use stl_driver_core::perception::{
     disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
@@ -478,6 +478,112 @@ fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
     };
     let clear = disc_clearance(&car, shift);
     assert!(clear >= CLEARANCE_EPSILON_M - 1e-6, "{clear}");
+}
+
+/// A parked car to go round on the right, `ahead_of_bumper()` ahead, and a
+/// car coming up behind in the lane the pass moves into at 8.3 m/s, held
+/// `behind_m` behind the rig origin: driven for `seconds` from rest.
+fn wait_with_a_car_coming_up(behind_m: f64, seconds: f64) -> StepOutput {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let route = with_z(&straight_route(300.0, 2.0));
+    let coming = Actor {
+        velocity_mps: [8.3, 0.0, 0.0],
+        ..stopped_car(-behind_m, -3.2, 0.0)
+    };
+    let mut output = None;
+    for step in 0..=((seconds / 0.1).round() as i64) {
+        let mut input = context(&route, 0.0, TIME_NOW_US + step * 100_000);
+        input.actors = vec![stopped_car(ahead_of_bumper(), 0.9, 0.0), coming];
+        input.speed_limit_mps = 13.9;
+        output = Some(driver.step(&input));
+    }
+    output.unwrap()
+}
+
+/// The passing rules call for going round a parked car, but a car is
+/// coming up behind in the lane the pass moves into: the pass waits for
+/// it, the ego keeping to its lane with the indicator on; once nothing is
+/// coming it sets out.
+#[test]
+fn a_pass_waits_for_a_car_coming_up_in_the_lane_it_moves_into() {
+    let seconds = config().passing.wait_s + 0.3;
+    let waiting = wait_with_a_car_coming_up(15.0, seconds);
+    assert_eq!(scalar(&waiting, "passing"), 0.0);
+    assert_eq!(scalar(&waiting, "pass_way_blocked"), 1.0);
+    assert!(scalar(&waiting, "stl_pass_go") > scalar(&waiting, "stl_pass_stay"));
+    assert_eq!(
+        scalar(&waiting, "turn_indicator"),
+        TurnIndicator::EnableRight as i32 as f64
+    );
+    assert!(plan_end_y(&waiting).abs() < 0.3, "{}", plan_end_y(&waiting));
+    // Far enough back to be past before the ego could be beside it.
+    let going = wait_with_a_car_coming_up(80.0, seconds);
+    assert_eq!(scalar(&going, "passing"), 1.0);
+    assert!(going.scalar("pass_way_blocked").is_none());
+}
+
+/// While a parked car's pass is waited out, the indicator shows the side
+/// the pass will move to, so it has been on for `lane_change_lead_s` by
+/// the time it sets out.
+#[test]
+fn the_side_of_a_pass_is_signalled_while_it_waits() {
+    let output = drive_for(stopped_car(ahead_of_bumper(), 0.9, 0.0), false, 0.5);
+    assert_eq!(scalar(&output, "passing"), 0.0);
+    assert_eq!(
+        scalar(&output, "turn_indicator"),
+        TurnIndicator::EnableRight as i32 as f64
+    );
+    assert!(scalar(&output, "lane_change_m") < -1.5);
+}
+
+/// The way round a car parked 0.9 m left of the route, 10 m ahead, on the
+/// right, is it clear of a car at `(x, y)` moving at `velocity`?
+fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
+    let config = config();
+    let geometry = PassGeometry::new(&config);
+    let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
+    let parked = Obstacle {
+        centre_xy: [12.0, 0.9],
+        ..obstacle(10.0, 14.0, 0.9, 0.9, 1.0)
+    };
+    let shift = pass_shift(&parked, &geometry, 0.0, &config.passing);
+    assert!(shift < -1.5, "{shift}");
+    let car = VehicleBox {
+        heading: [velocity[0].signum(), 0.0],
+        ..vehicle([x, y], velocity[0].hypot(velocity[1]))
+    };
+    let horizon = config.horizon.duration_s();
+    way_round_is_clear(
+        &[car],
+        &[velocity],
+        &table,
+        0.0,
+        0.0,
+        &parked,
+        shift,
+        horizon,
+        &geometry,
+        &config.passing,
+    )
+}
+
+#[test]
+fn the_way_round_is_clear_only_of_traffic_that_stays_out_of_it() {
+    // Coming up behind in the lane the pass moves into, or the other way
+    // along it: in the way.
+    assert!(!way_round_clear_of(-20.0, -3.2, [8.3, 0.0]));
+    assert!(!way_round_clear_of(40.0, -3.2, [-8.3, 0.0]));
+    // Too far behind to reach the ego within the horizon, or already past
+    // the parked car going away: clear.
+    assert!(way_round_clear_of(-60.0, -3.2, [8.3, 0.0]));
+    assert!(way_round_clear_of(25.0, -3.2, [8.3, 0.0]));
+    // On the other side, or behind the ego in its own lane: not where the
+    // pass goes.
+    assert!(way_round_clear_of(-20.0, 3.2, [8.3, 0.0]));
+    assert!(way_round_clear_of(-12.0, 0.0, [8.3, 0.0]));
+    // Standing still is `collision_free`'s business; the parked car itself
+    // is what is gone round.
+    assert!(way_round_clear_of(20.0, -3.2, [0.0, 0.0]));
 }
 
 /// A pedestrian-sized obstacle standing still `offset_m` left of the

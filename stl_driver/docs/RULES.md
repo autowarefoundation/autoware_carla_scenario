@@ -607,8 +607,12 @@ corner.
 
 **Lane changes.**  The policy measures how far the ego has to move across:
 from its place on the route to where it is asked to drive -- the route
-itself, or the route shifted by the runtime's `lateral_offset_m`.  Going
-round a stopped vehicle is not a lane change.  `left_lane_change` is
+itself, or the route shifted by the runtime's `lateral_offset_m` -- or,
+round a parked vehicle, where the pass takes it beside the vehicle (below),
+from the moment the vehicle counts as parked: moving out into the next lane
+is signalled like any other move across, and the indicator is on while the
+pass is waited out, so the move is not held back again once it may go.
+`left_lane_change` is
 `+gate_deg` while that is `lane_change_min_m` (1.5 m) or more to the left;
 `left_across` while it is still more than `lane_change_settled_m` (0.5 m).
 So the indicator goes on for a lane's worth of move, not for a wobble about
@@ -631,6 +635,24 @@ stopped in that corridor is something it would queue behind for ever, and
 instead; the route is then shifted sideways round the vehicle and the
 driving rules plan on the shifted route, so `collision_free` still keeps
 clear of traffic in the lane the shift moves into.
+
+Until the ego has left its lane (moved `lane_change_settled_m` off where it
+last kept to it), the route is shifted only while the way round is clear:
+no road user moving faster than `stopped_speed_mps` is forecast, at
+constant velocity over the horizon, on the far side of the ego's own
+footprint and within `collision_margin_m` of the band the ego sweeps moving
+out, anywhere from beside the ego to past the vehicle -- a car coming up
+behind in that lane, or one coming the other way (`pass_way_blocked`).
+Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
+far back as it follows a lead; and the shift ramps out from where the ego
+is, not from where the pass was first called for.  The plans alone did not
+keep the ego back: a plan's lateral offset is bounded and settles slowly,
+so on a route already shifted it could only stand still or move out, a
+little at a time.  A car coming up behind is left out of `collision_free`
+until a plan moves half `lane_half_width_m` towards it, and a slow plan
+never did; the ego crept out in front of it.  Held up by oncoming traffic, the
+ego crept on along its lane instead, leaving the move out behind it, until
+it stood so close behind the vehicle that no plan could get round.
 
 The signal is the ego's recent past, one row per 0.1 s back to `wait_s`
 (3 s): whether a stopped vehicle blocks the corridor, whether it is parked,
