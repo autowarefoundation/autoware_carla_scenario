@@ -135,7 +135,10 @@ alone). The page connects to it, and its tools act on the page:
 - **Where things run.** The tools run in the page, on the document, the map
   and the Pyodide preview. The bridge relays them: it listens on 127.0.0.1
   only, and it accepts only the page that presents the command's token, from
-  the published site or from this machine.
+  the published site or from this machine. A URL with another scheme or
+  host, a port outside 1-65535 (0 would have the system pick one the page
+  does not know) or no token is a usage error (exit 2) before anything
+  starts.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.
