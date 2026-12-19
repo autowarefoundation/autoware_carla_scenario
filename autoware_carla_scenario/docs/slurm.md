@@ -213,7 +213,7 @@ the order in which `resubmit` names what refuses it. While the batch has a job
 on another cluster, every `resubmit` these messages and hints advise (and
 those on a stale outcome or one with no verdict) is a `resubmit --force`, to
 run once the batch's jobs on the default cluster have ended, since `--force`
-skips that check. So
+skips that check; the hints say so, once. So
 is a case whose recorded outcome holds no verdict -- no `result` object, or a
 `passed` that is not `true` or `false` (`"false"` and `1` are none) -- or a
 result that cannot be reported: a `message` that is missing or not a string,

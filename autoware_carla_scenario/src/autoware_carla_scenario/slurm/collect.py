@@ -26,8 +26,6 @@ from typing import Any
 
 from ..batch_report import _Result, print_summary
 from ..failure import Failure, FailureCategory
-from ..nesting import NestedTooDeep, loads_json
-from ..regular_file import read_regular_text
 from .manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
     BatchLayout,
@@ -260,27 +258,29 @@ _REFUSED_UNTIL = (
 def has_other_cluster_job(layout: BatchLayout) -> bool:
     """Whether a submission record of the batch names a job on another
     cluster (``cluster``, #3673): every resubmit of the batch then needs
-    --force (``cli._busy``).  Read quietly: a record that cannot be read is
-    said by the readers that report on it, not here."""
+    --force (``cli._busy``).  Read quietly (``read_submission``, which logs
+    nothing): a record that cannot be read is said by the readers that
+    report on it, not here.  Each record is read once: ``collect`` asks this
+    once, and hands the answer to the messages and the hint."""
     for index in layout.submissions():
-        path = layout.submission(index)
         try:
-            if not layout.own(path):
-                continue
-            data = loads_json(read_regular_text(path))
-        except (OSError, ValueError, RecursionError, NestedTooDeep):
+            record = layout.read_submission(index)
+        except (OSError, ValueError, RecursionError):
             continue
-        if isinstance(data, dict) and data.get("job_id") and data.get("cluster"):
+        if record is not None and record.has_job and record.is_true("cluster"):
             return True
     return False
 
 
-def _resubmit_command(target: str, force: bool) -> str:
-    """The ``scenario-slurm resubmit`` the hints name: with --force (and
-    what to do before it) when the batch has a job on another cluster
-    (*force*, :func:`has_other_cluster_job`), which refuses a plain one."""
+def _resubmit_command(target: str, force: bool, why: bool = False) -> str:
+    """The ``scenario-slurm resubmit`` the messages name: with --force when
+    the batch has a job on another cluster (*force*,
+    :func:`has_other_cluster_job`), which refuses a plain one; and, with
+    *why* (the hints, once), what to do before it and why."""
     if not force:
         return f"scenario-slurm resubmit {target}"
+    if not why:
+        return f"scenario-slurm resubmit --force {target}"
     return (
         f"scenario-slurm resubmit --force {target} (once this batch's jobs on "
         "the default cluster have ended: --force skips the check that none is "
@@ -499,7 +499,7 @@ def _missing_hint(
     here when ``None``)."""
     if force is None:
         force = has_other_cluster_job(layout)
-    command = _resubmit_command(target, force)
+    command = _resubmit_command(target, force, why=True)
     first = next(kind for kind in _ADVICE_ORDER if kind in advice)
     if first == _OTHER_CLUSTER:
         checks: list[str] = []
@@ -522,7 +522,7 @@ def _missing_hint(
             "Some were given to a job on another cluster, which launcher=slurm "
             f"does not follow: check it with: {check}; once it has ended, "
             f"collect the batch: scenario-slurm collect {target}; then run "
-            f"them again with: {_resubmit_command(target, True)}"
+            f"them again with: {_resubmit_command(target, True, why=True)}"
         )
     waits = " and ".join(
         _wait_command(layout, index, target) for index in sorted(advice[first])
@@ -644,9 +644,13 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     # The command that runs cases again, as every hint below names it.
     again = f"{_FLYTE_TOOL if flyte else _SLURM_TOOL} resubmit {target}"
     # A job on another cluster refuses a plain resubmit (#3673).
+    # Read once here, not for each case (#3673).
     force = not flyte and has_other_cluster_job(layout)
+    # ... and said in full once, in the hints.
+    again_hint = again
     if force:
         again = _resubmit_command(target, True)
+        again_hint = _resubmit_command(target, True, why=True)
     labels: list[str] = []
     results: list[RecordedResult] = []
     errored: list[int] = []
@@ -673,9 +677,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
                     _error_result(_flyte_missing_message(layout, index, again))
                 )
                 continue
-            # Each reads whether a resubmit needs --force on its own, as
-            # _last_submission_of reads the records: called as before.
-            message, kind, about = _missing_message(layout, index, target)
+            message, kind, about = _missing_message(layout, index, target, force=force)
             about_kind = advice.setdefault(kind, set())
             if about is not None:
                 about_kind.add(about)
@@ -728,14 +730,14 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         print(  # noqa: T201
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
-            + f"\nRun them again with: {again}"
+            + f"\nRun them again with: {again_hint}"
         )
     if stale and not quiet_hint:
         print(  # noqa: T201
             f"{len(stale)} case(s) have a stale result (the submission that "
             "was to run them again stopped before it reached them): "
             + ", ".join(labels[i] for i in stale)
-            + f"\nRun them again with: {again}"
+            + f"\nRun them again with: {again_hint}"
         )
     if missing and not quiet_hint:
         print(  # noqa: T201
@@ -745,7 +747,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             + (
                 f"Run them again with: {again}"
                 if flyte
-                else _missing_hint(layout, target, advice)
+                else _missing_hint(layout, target, advice, force=force)
             )
         )
     # Written last: the summary and the hints are printed even when the batch

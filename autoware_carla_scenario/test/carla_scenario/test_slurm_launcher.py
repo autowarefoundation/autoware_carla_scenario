@@ -3945,7 +3945,7 @@ def test_collect_advises_on_a_job_on_another_cluster(
     steps = (
         "check it with: squeue -M other -j 4242; once it has ended, collect "
         f"the batch: scenario-slurm collect {target}; then run the case again "
-        f"with: {forced}"
+        f"with: scenario-slurm resubmit --force {target}"
     )
     message, kind, about = collect_mod._missing_message(layout, 0, target)
     assert message == (
@@ -3961,7 +3961,10 @@ def test_collect_advises_on_a_job_on_another_cluster(
     # Case 1's job, 77, is on the default cluster and may still run.
     message, running, about = collect_mod._missing_message(layout, 1, target)
     assert (running, about) == (collect_mod._RUNNING, 0)
-    assert message.endswith(f"once it has ended, run the case again with: {forced}")
+    assert message.endswith(
+        f"once it has ended, run the case again with: scenario-slurm resubmit "
+        f"--force {target}"
+    )
     assert collect_mod._missing_hint(
         layout, target, {collect_mod._OTHER_CLUSTER: {1}}
     ) == (
@@ -4009,6 +4012,40 @@ def test_collect_says_resubmit_force_in_a_batch_with_a_job_on_another_cluster(
     assert f"resubmit --force {target}" in out
     assert f"resubmit {target}" not in out
     assert "squeue -M other -j 4242" in out
+
+
+def test_collect_reads_the_records_for_force_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: whether a resubmit needs --force is read once a collect, not
+    for each case with no outcome (which made collect read every record
+    once a case); and the reason for --force is said once, in the hint, not
+    on every case's line."""
+    from autoware_carla_scenario.slurm import collect as collect_mod
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=6)
+    write_json(
+        layout.submission(1),
+        {"index": 1, "job_id": "4242", "cluster": "other", "chunks": [[5]]},
+    )
+    real = collect_mod.has_other_cluster_job
+    calls: list[BatchLayout] = []
+
+    def counted(target: BatchLayout) -> bool:
+        calls.append(target)
+        return real(target)
+
+    monkeypatch.setattr(collect_mod, "has_other_cluster_job", counted)
+    capsys.readouterr()
+    collect_mod.collect(layout)
+    out = capsys.readouterr().out
+    assert len(calls) == 1
+    target = shlex.quote(str(layout.batch_dir))
+    assert out.count(f"resubmit --force {target}") == 7  # 6 cases, the hint
+    assert out.count("once this batch's jobs on the default cluster") == 1
 
 
 def test_a_collect_job_on_another_cluster_is_named_in_the_record(
