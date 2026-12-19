@@ -398,11 +398,11 @@ class SubmissionRecord(_Record):
     settings, its ``job_id`` and ``collect_job_id`` (``null`` until sbatch
     returns; with the ``cluster`` and ``collect_cluster`` sbatch queued them
     on when that was not the default one, #3673), its ``sbatch`` command
-    line, and either that its sbatch timed
-    out (``sbatch_timed_out``, ``sbatch_timed_out_at``, #1791; with
-    ``sbatch_interrupted`` when it was interrupted instead, #3379) or the
-    ``collect_sbatch`` of the job collecting it and why that failed
-    (``collect_error``) -- or anything a hand or another version left there.
+    line, and either that its sbatch timed out (``sbatch_timed_out``,
+    ``sbatch_timed_out_at``, #1791; with ``sbatch_interrupted`` when it was
+    interrupted instead, #3379) or the ``collect_sbatch`` of the job
+    collecting it and why that failed (``collect_error``) -- or anything a
+    hand or another version left there.
     """
 
     @property

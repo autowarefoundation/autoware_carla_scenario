@@ -579,7 +579,15 @@ def submit_cases(
         raise
     except SbatchOnOtherCluster as exc:
         _keep_other_cluster(layout, index, submission, exc)
-        raise
+        raise SbatchOnOtherCluster(
+            f"{exc}\n  Its submission record ({layout.submission(index)}) is "
+            "kept, naming the job and its cluster, so that its tasks run the "
+            "cases they were given. launcher=slurm cannot tell when that job "
+            "ends: every resubmit of this batch needs --force (once the job "
+            "has ended or been cancelled) while the record is there",
+            exc.job,
+            exc.cluster,
+        ) from exc
     except RuntimeError as exc:
         layout.submission(index).unlink(missing_ok=True)
         if not _array_refused(str(exc)):
@@ -631,9 +639,15 @@ def submit_cases(
             # The array runs all the same: say how to collect it by hand.
             submission["collect_error"] = str(exc)
             target = shlex.quote(str(layout.batch_dir))
+            collector = (
+                f"went to cluster {exc.cluster} (job {exc.job}), where it does "
+                "not follow the array"
+                if isinstance(exc, SbatchOnOtherCluster)
+                else "was not"
+            )
             print(  # noqa: T201
                 f"Error: SLURM job {submission['job_id']} (the batch's array) was "
-                f"submitted, but the job collecting it was not: {exc}\n"
+                f"submitted, but the job collecting it {collector}: {exc}\n"
                 f"  follow and collect it: scenario-slurm wait {target}\n"
                 f"  or once it ends:       scenario-slurm collect {target}",
                 file=sys.stderr,

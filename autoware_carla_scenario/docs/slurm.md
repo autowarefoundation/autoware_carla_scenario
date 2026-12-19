@@ -76,7 +76,9 @@ On the machine you run `scenario` on (a SLURM submit host):
    `batch_results.json`, as a local batch does, and exits 0 when every case
    passed. Ctrl-C cancels the batch's jobs: it says which, then `scancel`s,
    in one call and without asking `squeue` first, every job the batch's
-   submission records name -- each submission's array job and collect job,
+   submission records name on the default cluster (one on another cluster is
+   skipped, with the `scancel -M` that cancels it) -- each submission's
+   array job and collect job,
    as `scenario-slurm cancel` does, so also one resubmitted with `--force`
    beside the one followed -- says whether `scancel` succeeded (it reports an
    error for a job that had already ended too, so `scenario` then says that
@@ -191,7 +193,11 @@ without requeue, a `SIGKILL` for memory, `scancel -s KILL`, a hang past
 `KillWait`) writes no final state, and its status still says `running`; but
 as it starts, a task removes the outcome and outputs an earlier submission
 left for each of its cases (#2418), so such a case has none, not the earlier
-one counted as current. Where the case's task may still be queued
+one counted as current. Where the case's job is on another cluster
+([Configuration](#configuration)), whatever its task's state, `collect`
+advises to check it with `squeue -M <cluster> -j <job>`, to `collect` once
+it has ended, and then to `resubmit --force`; and the hint on all the cases
+with no outcome says so first. Where the case's task may still be queued
 or running (it has a job, and it has no status yet, or its status says
 `starting`, `waiting`, `building` or `running` -- or `cancelled`, which a
 task preempted and requeued says too), to wait for it with
@@ -359,14 +365,20 @@ as something else:
   or `scancel` about it, which would not find it, or would take another job
   of the same id for it: a `resubmit` is refused (`squeue could not tell
   whether job(s) <job> (on cluster <cluster>: squeue -M <cluster>) ...`)
-  until it is passed `--force`, once the job is cancelled or has ended;
-  `status` shows the submission as `job <job> on cluster <cluster>`, with
+  unless it is passed `--force`. The refusal never clears by itself:
+  launcher=slurm cannot tell when that job ends, so every `resubmit` of the
+  batch needs `--force` for as long as the record exists -- pass it once
+  the job has ended or been cancelled. No command retires the record:
+  removing it would give its index, and the job script its tasks ran, to
+  the next submission. `status` shows the submission as `job <job> on cluster <cluster>`, with
   the `squeue -M` and `scancel -M` commands; `cancel` and Ctrl-C skip the
   job, saying `scancel -M <cluster> <job>` cancels it; `wait` does not
   follow it and exits non-zero; and `collect` names it as `job <job> on
-  cluster <cluster>`. A collect job `sbatch` sent to another cluster is
+  cluster <cluster>`, advising to check it with `squeue -M`, `collect` once
+  it has ended, then `resubmit --force`. A collect job `sbatch` sent to another cluster is
   recorded likewise (`collect_job_id`, `collect_cluster`, beside
-  `collect_error`), and `cancel` skips it the same way.
+  `collect_error`; `scenario` says it went to that cluster), and `cancel`
+  skips it the same way.
 - `0`, `false` or `[]` is a value, checked as any other, never read as
   unset; `launcher.type` is `local` only when it is missing or null (`""`,
   `false` or `0` is refused).

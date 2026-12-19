@@ -239,12 +239,16 @@ def _stale_message(reason: str, again: str) -> str:
 #: What a missing case's message advises (#1803), in the order of
 #: ``cli._busy``'s reasons a resubmit is refused: its task may still be queued
 #: or running; its submission's sbatch has not returned; its sbatch timed out
-#: less than SBATCH_IN_FLIGHT_SECONDS ago; else run it again.
+#: less than SBATCH_IN_FLIGHT_SECONDS ago; else run it again.  Before them,
+#: a job queued on another cluster (#3673): squeue here cannot tell whether
+#: it runs, ``wait`` does not follow it, and every resubmit of the batch needs
+#: --force while its record is there.
+_OTHER_CLUSTER = "other_cluster"
 _RUNNING = "running"
 _IN_FLIGHT = "in_flight"
 _TIMED_OUT = "timed_out"
 _RESUBMIT = "resubmit"
-_ADVICE_ORDER = (_RUNNING, _IN_FLIGHT, _TIMED_OUT, _RESUBMIT)
+_ADVICE_ORDER = (_OTHER_CLUSTER, _RUNNING, _IN_FLIGHT, _TIMED_OUT, _RESUBMIT)
 
 _REFUSED_UNTIL = (
     f"a resubmit is refused until {SBATCH_IN_FLIGHT_SECONDS:.0f} s after the "
@@ -265,9 +269,10 @@ def _missing_message(
     layout: BatchLayout, case: int, target: str
 ) -> tuple[str, str, int | None]:
     """The message of *case*, which has no outcome, which advice it gives
-    (``_RUNNING``, ``_IN_FLIGHT``, ``_TIMED_OUT`` or ``_RESUBMIT``), and the
-    submission that advice is about (None for ``_RESUBMIT``): what
-    :func:`_advice` says of what the batch's records say of it.
+    (``_OTHER_CLUSTER``, ``_RUNNING``, ``_IN_FLIGHT``, ``_TIMED_OUT`` or
+    ``_RESUBMIT``), and the submission that advice is about (None for
+    ``_RESUBMIT``): what :func:`_advice` says of what the batch's records
+    say of it.
 
     The records are read here, in the order and only as far as before the
     advice was split from them: the clock is read as often, and a state no
@@ -310,8 +315,6 @@ def _missing_message(
     # state ("?" when the status has none).
     job = submission.job_text()
     cluster = submission.true_text("cluster") if has_job else None
-    if cluster is not None:
-        job += f" on cluster {cluster}"  # not the default one's (#3673)
     state = "never started" if status is None else status.state_text("?")
     return _advice(
         layout,
@@ -328,6 +331,7 @@ def _missing_message(
         note=note,
         timed_out=timed_out,
         in_flight=in_flight,
+        cluster=cluster,
     )
 
 
@@ -347,19 +351,22 @@ def _advice(
     note: str,
     timed_out: bool,
     in_flight: bool,
+    cluster: str | None = None,
 ) -> tuple[str, str, int | None]:
     """The message of a case with no outcome, which advice it gives
-    (``_RUNNING``, ``_IN_FLIGHT``, ``_TIMED_OUT`` or ``_RESUBMIT``), and the
-    submission that advice is about (None for ``_RESUBMIT``), from what the
-    batch's records say of it (:func:`_missing_message` reads them): whether
-    any submission gave it (*submitted*), and if so the last one (*index*), its
-    *task*, the submission's *job* id as text and whether it has one
-    (*has_job*), the task's *state* as text and whether it has a status
-    (*has_status*), whether that state is one of an unfinished task
-    (*unfinished*), its *error* (None when it has none), why the submission
-    has no job id (*note*), whether its sbatch timed out less than
+    (``_OTHER_CLUSTER``, ``_RUNNING``, ``_IN_FLIGHT``, ``_TIMED_OUT`` or
+    ``_RESUBMIT``), and the submission that advice is about (None for
+    ``_RESUBMIT``), from what the batch's records say of it
+    (:func:`_missing_message` reads them): whether any submission gave it
+    (*submitted*), and if so the last one (*index*), its *task*, the
+    submission's *job* id as text and whether it has one (*has_job*), the
+    task's *state* as text and whether it has a status (*has_status*),
+    whether that state is one of an unfinished task (*unfinished*), its
+    *error* (None when it has none), why the submission has no job id
+    (*note*), whether its sbatch timed out less than
     SBATCH_IN_FLIGHT_SECONDS ago (*timed_out*), and, if not, whether it is
-    in flight (*in_flight*).
+    in flight (*in_flight*); and the *cluster* its job is on, when that is
+    not the default one (#3673), whose advice is ``_OTHER_CLUSTER``.
 
     The advice is chosen from what the batch's records say, asking SLURM
     nothing, as ``wait`` words it (#1801): a resubmit is advised only where
@@ -374,14 +381,28 @@ def _advice(
         detail = "it was never submitted"
         then = resubmit
     else:
-        if has_job:
+        if has_job and cluster is not None:
+            detail = f"task {task} of job {job} on cluster {cluster} {state}"
+        elif has_job:
             detail = f"task {task} of job {job} {state}"
         else:
             # Never "job None" (#1796): say why the submission has no job id.
             detail = f"task {task} of submission {index} {state}; {note}"
         if error is not None:
             detail += f": {error}"
-        if has_job and (not has_status or unfinished):
+        if has_job and cluster is not None:
+            # Not the default cluster's (#3673): neither `squeue --me` nor
+            # `wait` sees it, and a plain resubmit is refused.
+            advice, about = _OTHER_CLUSTER, index
+            then = (
+                f"Its job is on cluster {cluster}, which launcher=slurm does "
+                f"not follow: check it with: squeue -M {cluster} -j {job}; "
+                "once it has ended, collect the batch: scenario-slurm collect "
+                f"{target}; then run the case again with: scenario-slurm "
+                f"resubmit --force {target} (a resubmit needs --force while the "
+                "batch has a job on another cluster)"
+            )
+        elif has_job and (not has_status or unfinished):
             # Queued (no status yet) or running -- or killed before its status
             # said so: only squeue can tell, and resubmit refuses while it is.
             advice, about = _RUNNING, index
@@ -431,6 +452,25 @@ def _missing_hint(layout: BatchLayout, target: str, advice: dict[str, set[int]])
     of _ADVICE_ORDER wins.  ``wait`` follows the latest submission unless
     told which, so it is told which of the others it is about."""
     first = next(kind for kind in _ADVICE_ORDER if kind in advice)
+    if first == _OTHER_CLUSTER:
+        checks: list[str] = []
+        for index in sorted(advice[first]):
+            record = layout.submission_record(index)
+            if record is not None:
+                cluster = record.true_text("cluster")
+                checks.append(
+                    f"squeue -M {cluster} -j {record.job_text()}"
+                    if cluster is not None
+                    else f"submission {index}"
+                )
+        return (
+            "Some ran under a job on another cluster, which launcher=slurm "
+            f"does not follow: check it with: {' and '.join(checks)}; once it "
+            f"has ended, collect the batch: scenario-slurm collect {target}; "
+            f"then run them again with: scenario-slurm resubmit --force {target} "
+            "(a resubmit needs --force while the batch has a job on another "
+            "cluster)"
+        )
     waits = " and ".join(
         _wait_command(layout, index, target) for index in sorted(advice[first])
     )

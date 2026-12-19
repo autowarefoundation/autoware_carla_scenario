@@ -168,16 +168,14 @@ def _parsable_job_id(output: str) -> str:
         # another cluster, which squeue, scancel and the collect job's
         # dependency do not ask: following it would collect at once and
         # resubmitting it would run its cases twice (#2247).
-        # The job is queued all the same: the caller keeps its record (#3673).
+        # The job is queued all the same: the caller keeps its record and
+        # says so (#3673).
         raise SbatchOnOtherCluster(
             f"sbatch submitted job {job} to cluster {cluster!r} (--clusters, "
             "SBATCH_CLUSTERS), which launcher=slurm does not support: it asks "
-            "the default cluster about its jobs. Its submission record is "
-            "kept, naming the job and its cluster, so that its tasks run the "
-            "cases they were given and resubmits are refused (without --force) "
-            f"until it goes. Cancel it (scancel -M {cluster} {job}) and submit "
-            "from a host of the cluster the batch is to run on, without "
-            "SBATCH_CLUSTERS",
+            "the default cluster about its jobs. Cancel it "
+            f"(scancel -M {cluster} {job}) and submit from a host of the "
+            "cluster the batch is to run on, without SBATCH_CLUSTERS",
             job,
             cluster,
         )
