@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { agentStore, restorePairing } from "../agent/bridge";
 import { changeStore } from "../agent/changes";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
+import {
+  FIRST_COMPARABLE_RELEASE,
+  FRAMEWORK_VERSION,
+  upgradeScript,
+  upgradeStatus,
+} from "../model/packageManifest";
 import { preview } from "../preview/controller";
 import {
   app,
@@ -219,6 +225,16 @@ function DraftsDialog() {
         >
           Import YAML…
         </button>
+        <button
+          type="button"
+          title="An exported package's scenario/manifest.yaml: how to bring the package to this release"
+          onClick={async () => {
+            const files = await pickFiles(".yaml,.yml", false);
+            await importFiles(files);
+          }}
+        >
+          Upgrade a package…
+        </button>
       </div>
       <ul class="draft-list">
         {drafts.map((d) => (
@@ -242,6 +258,64 @@ function DraftsDialog() {
           </li>
         ))}
       </ul>
+    </Dialog>
+  );
+}
+
+function UpgradeDialog() {
+  const manifest = useSelector(app, (s) => s.upgradePackage);
+  const [copied, setCopied] = useState(false);
+  if (!manifest) return null;
+  const close = () => app.set({ upgradePackage: null });
+  const status = upgradeStatus(manifest);
+  const { script, checked } = upgradeScript(manifest);
+  const exported = manifest.frameworkVersion ?? "an unrecorded release";
+  return (
+    <Dialog title={`Upgrade ${manifest.title}`} onClose={close} wide>
+      <p>
+        The package <code>{manifest.distribution ?? manifest.scenarioId}</code> was exported with
+        autoware-carla-scenario <b>{exported}</b>
+        {manifest.frameworkSource && manifest.frameworkSource !== "version"
+          ? ` (from ${manifest.frameworkSource === "path" ? "a local path" : "a git commit"})`
+          : ""}
+        ; this editor is <b>{FRAMEWORK_VERSION}</b>.
+      </p>
+      {status === "current" ? (
+        <p class="muted">It is already on this release: there is nothing to upgrade.</p>
+      ) : status === "newer" ? (
+        <p class="muted">
+          It was exported with a newer release than this editor's: open it in that release's editor
+          (<code>&lt;site&gt;/&lt;version&gt;/editor/</code>).
+        </p>
+      ) : (
+        <>
+          <p class="muted small">
+            A package is generated from its document, so it is upgraded by exporting the document
+            again with the newer release: <code>scenario-document upgrade</code> replaces only the
+            files the export generates, and leaves your own (and <code>.git</code>) alone.
+            {checked
+              ? " The preview before and after the upgrade (mini-carla with the STL driver) is " +
+                "compared, and compare-runs exits 1 when the upgrade changed what the scenario " +
+                "does. Replace MAP.xodr and MAP.osm with the scenario's map."
+              : ` Its release is older than ${FIRST_COMPARABLE_RELEASE}, the first whose ` +
+                "preview can run from its release alone, so the upgrade is checked by the " +
+                "package's own tests (the upgrade runs them)."}
+          </p>
+          <pre class="script">{script}</pre>
+          <div class="inline">
+            <button
+              type="button"
+              class="primary"
+              onClick={async () => {
+                await navigator.clipboard.writeText(script);
+                setCopied(true);
+              }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </>
+      )}
     </Dialog>
   );
 }
@@ -511,6 +585,7 @@ export function App() {
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
+      <UpgradeDialog />
       {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
       {changesOpen ? <ChangesDialog Dialog={Dialog} /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}

@@ -213,3 +213,24 @@ class TestTheCommand:
     ) -> None:
         assert main(["upgrade", str(tmp_path)]) == 1
         assert "not an exported scenario" in capsys.readouterr().err
+
+
+#: The manifest the web editor reads to explain an upgrade
+#: (web_editor/app/src/model/packageManifest.ts).
+EDITOR_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "web_editor/app/test/fixtures/package_manifest.yaml"
+)
+
+
+def test_the_editors_manifest_fixture_has_the_exports_shape(package: Path) -> None:
+    """What the editor reads of a manifest is where an export writes it."""
+    fixture = yaml.safe_load(EDITOR_FIXTURE.read_text())
+    written = _manifest(package)
+    assert fixture["format_version"] == written["format_version"]
+    assert fixture.keys() == written.keys()
+    for section in ("scenario", "generated_by"):
+        assert fixture[section].keys() == written[section].keys(), section
+    # This export is offline: no lock, so no lockfile to name.
+    assert fixture["files"].keys() - {"lockfile"} == written["files"].keys()
+    assert {"source", "version"} <= written["autoware_carla_scenario"].keys()

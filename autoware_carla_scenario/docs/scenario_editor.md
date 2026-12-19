@@ -267,6 +267,14 @@ newer version of this site saved, for one): open it in that version
 
 ### Upgrading an exported package
 
+The editor explains it for a given package: import the package's
+`scenario/manifest.yaml` (*Drafts* → *Upgrade a package…*, or drop it on the
+page). It shows which release exported the package and which this editor is,
+and the script that upgrades it -- and, for a package exported with 34.12.0 or
+later, previews it before and after on mini-carla and compares the two runs
+(below). A document imported in an older format is converted to the current
+one, and the editor says so.
+
 An exported package is generated from its document, so it is upgraded by
 exporting the document again with the newer release -- `scenario-document
 upgrade` does that in place:
