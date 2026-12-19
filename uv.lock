@@ -631,7 +631,7 @@ wheels = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.9.0"
+version = "2.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio", marker = "sys_platform != 'emscripten'" },
@@ -644,9 +644,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/21/b0220150aca4020dc71dc9afa75c15d94f77e2c1bbcf541892b911b41b56/carla_driver_interface-2.9.0.tar.gz", hash = "sha256:9c7b20f93b81bbb15964b1293258711a52be7f9abae9389033b04e32d92a0c78", size = 91429, upload-time = "2026-12-17T17:12:20.068Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9b/c2/b2887f20a18270a30f0e8306a381e4361a151ba42248bb2db07028c55075/carla_driver_interface-2.10.1.tar.gz", hash = "sha256:e171094258b890483eea59c408b74bc026d49aee023621ecdde705015d9fc79c", size = 92409, upload-time = "2026-12-19T01:43:43.822Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/dc/b088afe1d074d3dd1230245248626d8af4fbcde6c8baaa1811465e8ce074/carla_driver_interface-2.9.0-py3-none-any.whl", hash = "sha256:c7e263a5fe604494ea75810d44ed0b6e7bda9c5a9b63347e772234bfbfdd4936", size = 99837, upload-time = "2026-12-17T17:12:18.659Z" },
+    { url = "https://files.pythonhosted.org/packages/40/bc/319d6b9c68abf292645bbebcb97103cfce9c5caf3ba3947d2c3d7b6aab42/carla_driver_interface-2.10.1-py3-none-any.whl", hash = "sha256:7094fb276723eb6d55502d6a2010133a93dc215638a9cedb87ad747a1524996c", size = 100808, upload-time = "2026-12-19T01:43:42.094Z" },
 ]
 
 [[package]]
