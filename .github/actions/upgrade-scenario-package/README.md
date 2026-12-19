@@ -55,6 +55,16 @@ What to know before using it:
   be 34.12.0 or later, the first whose STL driver is on PyPI. It also needs a
   package that depends on a release, not on a git commit or a local path.
   Otherwise the upgrade runs uncompared, and the pull request says why.
+- **Allow Actions to open pull requests.** By default the workflow's
+  `GITHUB_TOKEN` may not open pull requests. Turn on *Settings → Actions →
+  General → Allow GitHub Actions to create and approve pull requests* (for an
+  organization's repository, the organization may have to allow it first).
+  Otherwise the branch is pushed but opening the pull request fails with 403.
+  A token passed as `token` does not need the setting.
+- **Schedule.** GitHub turns off a public repository's scheduled workflows
+  after 60 days without activity; `workflow_dispatch` runs the upgrade by
+  hand. Run it by hand once after adding the workflow, to see the first pull
+  request open.
 - **Token.** A pull request opened with the workflow's own `GITHUB_TOKEN`
   starts no workflows. To have the package's CI run on the pull request,
   pass a GitHub App's or a personal access token (contents and pull-requests
