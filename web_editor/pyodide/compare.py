@@ -99,12 +99,15 @@ def _order_key(value: Any) -> Any:
 
 class _Ids:
     """Simulator ids renamed: an actor by its role, a traffic light by its
-    OpenDRIVE id, anything else in order of first appearance.
+    OpenDRIVE id, a prop by its name, anything else in order of first
+    appearance.
 
-    Actors that share a role (an empty one included), or lights that share an
-    OpenDRIVE id, get an index too, ``"npc #0"``, assigned in an order both
-    runs agree on: for an actor, the first tick it is in, its blueprint, its
-    state in that tick and its box; for a light, its location.  Each id gets a
+    Actors that share a role (an empty one included), lights that share an
+    OpenDRIVE id, or props that share a name (none included), get an index
+    too, ``"npc #0"``, assigned in an order both runs agree on: for an actor,
+    the first tick it is in, its blueprint, its state in that tick and its
+    box; for a light, its location; for a prop, the frame of its first
+    ``prop`` record, its blueprint, its pose there and its box.  Each id gets a
     name of its own: two that cannot be told apart stop the comparison
     instead of being folded into one.
     """
@@ -122,6 +125,7 @@ class _Ids:
                 ticks += 1
         actors: dict[str, dict[int, Any]] = {}
         lights: dict[str, dict[int, Any]] = {}
+        props: dict[str, dict[int, Any]] = {}
         for record in records:
             kind = record.get("type")
             if kind == "actor":
@@ -137,11 +141,22 @@ class _Ids:
                         _order_key(record.get("center")),
                     ),
                 )
+            elif kind == "prop":
+                name = record.get("name")
+                props.setdefault(f"prop {name}" if name else "prop", {}).setdefault(
+                    int(record["id"]),
+                    (
+                        int(record.get("frame") or 0),
+                        str(record.get("type_id")),
+                        _order_key(record.get("pose")),
+                        _order_key(record.get("extent")),
+                    ),
+                )
             elif kind == "traffic_light":
                 lights.setdefault(f"light {record.get('opendrive_id')}", {}).setdefault(
                     int(record["id"]), _order_key(record.get("location"))
                 )
-        for prefix, groups in (("", actors), ("light ", lights)):
+        for prefix, groups in (("", actors), ("light ", lights), ("prop ", props)):
             for name, members in groups.items():
                 if name and len(members) == 1:
                     self._name(next(iter(members)), name)
@@ -178,7 +193,7 @@ class _Ids:
 
 #: Records written once per actor, in the order the server lists its actors
 #: (from an unordered map): a run of them is compared sorted.
-PER_ACTOR = {"actor", "rear_axle", "traffic_light"}
+PER_ACTOR = {"actor", "rear_axle", "traffic_light", "prop", "prop_gone"}
 
 
 def _sort_per_actor_runs(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

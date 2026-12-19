@@ -32,7 +32,7 @@ The format has a version, `schema_version` in the `world` line: **2**. Version
 `schema_version` and none of those records, and still follows the schema.
 The records marked (2) in the table below that are not in that list
 (`rear_axle`, `turn_indicators`, `plan`, `route`, `adversity`, `waypoint_arrival`, `collision`, `walker_fallen`, `metric`,
-`spawn`, `despawn`, `run`, `sensors`) came later within version 2: a reader of version 2 that does not
+`spawn`, `despawn`, `run`, `sensors`, `prop`, `prop_gone`) came later within version 2: a reader of version 2 that does not
 know one skips it. So did the `tick`'s optional `angular_velocity` field,
 the `collision`'s optional `start_frame` field and the `adversity`'s optional
 `run_weight` field: a file written before one has none.
@@ -47,7 +47,10 @@ type the schema has. A file starts with one `world` line and one `map` line,
 then one `traffic_light` line per light, one `run` line and one `warmup` line. After that come the ticks: each `tick` line is preceded by an
 `actor` line for every vehicle or walker appearing in it for the first time
 (an ego's followed by a `rear_axle` line, unless its rear axle cannot be read or is not finite) and
-an `actor_gone` line for every one that has gone since the last, and followed
+an `actor_gone` line for every one that has gone since the last, a `prop`
+line for every prop appearing in it for the first time or moved since its
+last `prop` line, and a `prop_gone` line for every prop that has gone since
+the last, and followed
 by a `turn_indicators` line when a vehicle's turn indicators changed on it, a `markers` line when the ego's plan changed on it (and a `plan` line after
 it, the plan timed), a `route` line when the ego's route to its goal changed on it, then an `action` line for each action that moved on (each
 followed by the `adversity`, `waypoint_arrival`, `spawn` and `despawn` lines its
@@ -68,7 +71,9 @@ lines, and last a `condition` line for each condition that changed. A run judged
 {"type":"plan","frame":100,"t":0.0,"actor":1,"step":1,"planned_at_us":3050000,"policy":"resworld","inference_seconds":0.031,"turn_indicator":1,"debug_scalars":{},"points":[[0.1,0.0,1.0,0.0,90.0],[0.2,5.0,1.0,0.0,90.0]]}
 {"type":"action","frame":101,"t":0.05,"phase":"post_tick","index":0,"label":"cut_in","action_type":"LaneChangeAction","state":"startTransition"}
 {"type":"condition","frame":101,"t":0.05,"role":"pass","index":0,"label":"arrived","satisfied":false}
+{"type":"prop","frame":120,"t":1.0,"id":12,"type_id":"static.prop.constructioncone","name":"zone#1/0/0","extent":[0.2,0.2,0.4],"center":[0.0,0.0,0.4],"pose":[30.0,1.5,0.05,0.0,0.0,90.0]}
 {"type":"actor_gone","id":3,"frame":180,"t":4.0}
+{"type":"prop_gone","id":12,"frame":200,"t":5.0}
 {"type":"result","passed":true,"message":"Ego reached the goal","elapsed_seconds":12.3,"conditions":[{"label":"pass[0](arrived)","role":"pass","condition_type":"EntityPositionDistanceCondition","satisfied":true,"message":"..."}]}
 ```
 
@@ -84,6 +89,8 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `warmup` (2) | once, before the first tick | `ticks` (frames of the CARLA recording before the scenario clock started: the warm-up), `start_frame` (the frame the recorder started at, null without a recording), `end_frame` (the frame of the first tick, t = 0) |
 | `rear_axle` (2) | right after an ego's `actor` line; none when its rear axle cannot be read or is not finite | `id`, `offset` (where its rear axle -- Autoware's `base_link`, the driver policy's rig origin -- is from the actor origin along its x axis, metres, negative behind: where the ego put its `base_link` for the run -- a driver policy's entity's rig origin (`driver.rear_axle_offset_m`), a ROS 2 ego's odometry (`rear_axle_offset_m`), an Autoware ego's `base_link` (`AutowareBridgeConfig.base_link_offset_m`) -- else, beside a [T4 dataset](t4_dataset.md), its `driver.rear_axle_offset_m`, else from its wheels, else half its box's half-length behind (`-0.5 * extent.x`, a quarter of its length), else the actor origin (0, for a box of no finite length); the T4 dataset's rule, `t4.ego_rear_axle()`) |
 | `actor_gone` (2) | before the first tick a vehicle/walker is missing from | `id`, and the `frame` and `t` of that tick |
+| `prop` (2) | before the first tick a prop (`static.prop.*`: a cone, a barrier, a sign a `SpawnAction` or a `ConstructionZoneAction` put down) is in, and again before each tick on which it has moved more than 0.05 m or turned more than 1 deg from the pose its last `prop` line holds | `frame`, `t`, `id`, `type_id` (blueprint), `name` (the one the action gave it; null for a prop no action added), `extent`, `center` (as an `actor`'s), `pose` `[x,y,z,roll,pitch,yaw]` (its origin's, world frame); it holds until the next `prop` line of its `id` |
+| `prop_gone` (2) | before the first tick a recorded prop is missing from | `id`, and the `frame` and `t` of that tick |
 | `turn_indicators` (2) | after a tick on which a recorded vehicle's turn indicators changed (every vehicle's on the first tick it is in) | `frame`, `t`, `states` `{id: state}`, each `off`, `left`, `right` or `hazard` (only the vehicles whose indicators changed; the blinker bits of their CARLA light state, both being `hazard`); a vehicle's hold until the next line that names it |
 | `markers` (2) | after a tick on which the ego's debug markers changed | `frame`, `t`, `actor` (the ego, or null), `polylines` `[{points [[x,y,z]], color [r,g,b], thickness, point_size}]`; they hold until the next `markers` line, and none (`[]`) clears them |
 | `plan` (2) | right after the `markers` line of a driver's plan (a driver policy's, `CarlaDriverEntity`, or an Autoware ego's trajectory command, `Ros2EgoEntity`; `ego_plan.PlanMarkers`), once per plan, even an empty one | `frame`, `t`, `actor` (the ego, or null), `step` (the plan's number in the driver's session, from 1), `planned_at_us` (when it was made, on the driver's clock -- a policy's microseconds since its session began, an Autoware command's stamp -- not `t`), `policy`, `inference_seconds` (0 when not said, null for NaN or infinity), `turn_indicator` (0 no command, 1 off, 2 left, 3 right), `debug_scalars` `{name: value}` (null for NaN or infinity), `points` `[[dt,x,y,z,yaw]]` (the rig's planned poses, `dt` seconds after the plan was made; world frame, not lifted as the markers are; a pose that is not finite left out) |
@@ -94,7 +101,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `waypoint_arrival` (2) | when a routed entity has reached a waypoint with a time or a departure condition (`RoutingAction`, any mode), and its target is known | `frame`, `t`, `label` (the action's), `entity`, `vertex` (0-based), `kind` (`time`, or `condition`: the target is when it first held), `mode` (`driver`, `follow`, `position`), `target_t`, `actual_t`, `error_s` (`actual_t - target_t`) |
 | `collision` (2) | when a vehicle other than the ego begins a contact with a vehicle or a walker, and when it ends (no event from the pair for a second, or the run ended with it still going) (`npc_collisions`) | `frame`, `t` (one tick's: at the start, the tick that took the contact up; at the end, the tick that saw it end), `actors` `[role, role]` (type ids where an actor has no role), `ids` `[id, id]`, `impulse` (N*s; at the end, the strongest), `ego` (one side is the ego), `phase` (`start`/`end`), `duration` (s, at the end; null at the start), `start_frame` (optional: the frame of the contact's first event, as the sensor heard it) |
 | `walker_fallen` (2) | once per walker seen fallen over (tipped beyond 50 deg, or dropped more than a quarter of its height, and at least 0.2 m, below the lowest it stood over its last four looks -- a quarter second apart, so about the last second -- while barely moving sideways; a look at a non-finite pose is skipped, not taken for a fall) | `frame`, `t`, `id`, `role`, `drop` (m, below that lowest), `tilt` (deg) |
-| `spawn` (2) | on the tick a `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule; not for a prop) | `frame`, `t`, `label` (the action's), `entity` (role), `id` (its actor's, or null) |
+| `spawn` (2) | on the tick a `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule; a prop it adds has a `prop` line instead) | `frame`, `t`, `label` (the action's), `entity` (role), `id` (its actor's, or null) |
 | `despawn` (2) | on the tick a `DespawnAction` removed an entity, or the run a walker that lay fallen 5 s | `frame`, `t`, `label` (the action's), `entity` (role; a fallen walker with none, its blueprint id), `id` (its actor's, or null), `reason` (`action`/`fallen`) |
 | `metric` (2) | after the last tick, a run judged on a `MetricCondition`, for each frame its metrics were computed for (every tick; CriMe's and CommonRoad-Reach's on the frames at least `period_s` apart, 0.1 s by default, `crime_ttr_s` every 0.5 s -- see `metric_periods_s` in [Metrics](metrics.md)) | `frame`, `t`, `values` `{key: value}` (the metrics computed for that tick: a number in the metric's unit, a boolean for a yes/no metric, or a string for one that names its state; null where one read nothing or no finite number) |
 | `result` (2) | last, when the run reached a verdict | `passed`, `message`, `elapsed_seconds`, `conditions` `[{label, role, condition_type, satisfied, message}]` (_result.json's, without the details) |
@@ -163,6 +170,11 @@ SHA-256, so a reader can load the very map the run was on.
 - **Actors that go are marked.** A vehicle or walker that is destroyed or
   despawned stops appearing in `actors`, and from version 2 an `actor_gone`
   line says so before the first tick it is missing from.
+- **Props are not in ticks.** A prop is static, so its pose is written once,
+  in its `prop` line, and again only when it has moved (knocked aside), not
+  in every tick's `actors`; a `prop_gone` line says when it went. A reader
+  drawing the scene at a tick draws each prop at the pose of its last `prop`
+  line by then, until its `prop_gone` line.
 - **Markers, conditions and actions are deltas too.** A `markers` line holds
   until the next one, and a `plan` line until the next `plan` line (markers
   that carry no plan clear the drawing, not the plan); a `route` line until the

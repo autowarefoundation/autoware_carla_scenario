@@ -41,6 +41,18 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   which the file leaves out.
 * ``{"type": "actor_gone", "id", "frame", "t"}`` -- before the first tick a
   recorded vehicle/walker is missing from.
+* ``{"type": "prop", "frame", "t", "id", "type_id", "name", "extent",
+  "center", "pose": [x, y, z, roll, pitch, yaw]}`` -- a prop
+  (``static.prop.*``: a cone, a barrier, a sign a ``SpawnAction`` or a
+  ``ConstructionZoneAction`` put down), before the first tick it is in, and
+  again whenever it has moved more than :data:`PROP_MOVED_M` or turned more
+  than :data:`PROP_TURNED_DEG` from the pose its last ``prop`` record holds:
+  a prop is static, so it is in no tick, and each ``prop`` record holds until
+  the next of its ``id``.  ``name`` is the one the action gave it (null for a
+  prop no action added).
+* ``{"type": "prop_gone", "id", "frame", "t"}`` -- before the first tick a
+  recorded prop is missing from (removed by a ``DespawnAction``, or the
+  zone's end).
 * ``{"type": "tick", "frame", "t", "actors": [[id, x, y, z, roll, pitch, yaw,
   vx, vy, vz], ...], "control": {id: [throttle, steer, brake, gear]},
   "lights": {id: "Red"|"Yellow"|"Green"|"Off"|"Unknown"}}`` -- ``t`` is the
@@ -160,6 +172,15 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "trajectory.schema.j
 DRAFT7_SCHEMA_PATH = Path(__file__).resolve().parent / "trajectory_recorder.schema.json"
 #: Actor type prefixes whose motion is recorded.
 RECORDED_KINDS = ("vehicle.", "walker.")
+#: The actor type prefix of a prop (a cone, a barrier, a sign): static, so
+#: recorded in ``prop`` records -- its pose when it appears and whenever it
+#: has moved -- rather than in every tick.
+PROP_KIND = "static.prop."
+#: How far (m) a prop must move, or turn (deg), from the pose its last
+#: ``prop`` record holds for a new one to be written: a prop knocked aside
+#: is, one settling on its physics is not, tick after tick.
+PROP_MOVED_M = 0.05
+PROP_TURNED_DEG = 1.0
 
 
 def _rear_axle(actor: Any) -> Optional[float]:
@@ -187,6 +208,24 @@ def _rear_axle(actor: Any) -> Optional[float]:
 
 def _r(value: float) -> float:
     return round(value, 3)
+
+
+def _moved(old: list[float], new: list[float]) -> bool:
+    """Whether a prop at pose *new* ``[x, y, z, roll, pitch, yaw]`` has moved
+    from *old*, the pose its last ``prop`` record holds, enough to write it
+    again; a value finite on one side only counts as a move."""
+    for index, (a, b) in enumerate(zip(old, new)):
+        if math.isfinite(a) != math.isfinite(b):
+            return True
+        if not math.isfinite(a):
+            continue
+        if index < 3:
+            moved = abs(a - b) > PROP_MOVED_M
+        else:  # an angle: the turn between the two, wrapped to [-180, 180)
+            moved = abs((a - b + 180.0) % 360.0 - 180.0) > PROP_TURNED_DEG
+        if moved:
+            return True
+    return False
 
 
 def _metric_value(
@@ -241,6 +280,22 @@ def _light_record(tl: Any) -> dict[str, Any]:
         "location": [_r(loc.x), _r(loc.y), _r(loc.z)],
         "boxes": boxes,
         "stops": stops,
+    }
+
+
+def _prop_fields(actor: Any) -> dict[str, Any]:
+    """A prop's ``prop`` record fields that do not change: what it is, its
+    name (the one a ``SpawnAction`` gave it, if any) and its box."""
+    # Inside: the actions are a large import a log of no prop never needs.
+    from .actions.spawn import prop_name  # noqa: PLC0415
+
+    box = actor.bounding_box
+    return {
+        "id": int(actor.id),
+        "type_id": actor.type_id,
+        "name": prop_name(int(actor.id)),
+        "extent": [_r(box.extent.x), _r(box.extent.y), _r(box.extent.z)],
+        "center": [_r(box.location.x), _r(box.location.y), _r(box.location.z)],
     }
 
 
@@ -407,6 +462,10 @@ class TrajectoryRecorder:
         # which then reports 0 (#924).
         self._walker_ids: set[int] = set()
         self._walkers = WalkerVelocities()
+        # The props seen, by id: their record's fields but the pose; and the
+        # pose the last ``prop`` record of each standing one holds.
+        self._props: dict[int, dict[str, Any]] = {}
+        self._prop_poses: dict[int, list[float]] = {}
 
     @property
     def active(self) -> bool:
@@ -966,6 +1025,8 @@ class TrajectoryRecorder:
             for actor in world.get_actors(new):
                 if not actor.type_id.startswith(RECORDED_KINDS):
                     self._known[actor.id] = None
+                    if actor.type_id.startswith(PROP_KIND):
+                        self._props[int(actor.id)] = _prop_fields(actor)
                     continue
                 role = actor.attributes.get("role_name", "")
                 box = actor.bounding_box
@@ -1046,6 +1107,7 @@ class TrajectoryRecorder:
                 }
             )
         self._present = present
+        self._record_props(snapshot, elapsed)
         if not rows:
             return
         for actor_id in [i for i in self._egos if i not in present]:
@@ -1078,6 +1140,54 @@ class TrajectoryRecorder:
             record["lights"] = changed
         self._emit(record)
         self._record_turn_indicators(world, present, elapsed)
+
+    def _record_props(self, snapshot: Any, elapsed: float) -> None:
+        """Write a ``prop`` record for each prop on its first tick and on each
+        it has moved on, and a ``prop_gone`` for each that has gone."""
+        present: set[int] = set()
+        if self._props:
+            kept = self._state_value
+            for s in snapshot:
+                fields = self._props.get(s.id)
+                if fields is None:
+                    continue
+                present.add(int(s.id))
+                tf = s.get_transform()
+                loc, rot = tf.location, tf.rotation
+                pose = [
+                    kept(loc.x),
+                    kept(loc.y),
+                    kept(loc.z),
+                    kept(rot.roll),
+                    kept(rot.pitch),
+                    kept(rot.yaw),
+                ]
+                last = self._prop_poses.get(int(s.id))
+                if last is not None and not _moved(last, pose):
+                    continue
+                self._prop_poses[int(s.id)] = pose
+                self._emit(
+                    {
+                        "type": "prop",
+                        "frame": self._frame,
+                        "t": _r(elapsed),
+                        **fields,
+                        "pose": pose,
+                    }
+                )
+        for actor_id in sorted(self._prop_poses.keys() - present):
+            del self._prop_poses[actor_id]
+            # An id CARLA may hand a later actor: looked up afresh then.
+            del self._props[actor_id]
+            self._known.pop(actor_id, None)
+            self._emit(
+                {
+                    "type": "prop_gone",
+                    "id": actor_id,
+                    "frame": self._frame,
+                    "t": _r(elapsed),
+                }
+            )
 
     def _record_turn_indicators(
         self, world: carla.World, present: set[int], elapsed: float
@@ -1117,6 +1227,9 @@ class TrajectoryRecorder:
 __all__ = [
     "DRAFT7_SCHEMA_PATH",
     "EGO_ROLES",
+    "PROP_KIND",
+    "PROP_MOVED_M",
+    "PROP_TURNED_DEG",
     "RECORDED_KINDS",
     "SCHEMA_PATH",
     "SCHEMA_VERSION",
