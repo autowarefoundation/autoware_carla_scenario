@@ -2341,6 +2341,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#sides-named-by-the-traffic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sides named by the traffic
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3156,6 +3167,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#sides-named-by-the-traffic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sides named by the traffic
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3775,10 +3797,13 @@ from 0.</p>
   map's junction.</li>
 <li><strong><code>crosswalk</code></strong> -- the crosswalk across the <code>leg</code> (<code>entry</code>/<code>exit</code>) of
   junction <code>junction</code> (of several, the one nearest the junction). <code>side</code> picks
-  its end on the ego's left or right; <code>along</code> is metres from that end towards
+  its end on the ego's left or right, or by the traffic: <code>kerb</code> or <code>opposite</code>
+  (<a href="#sides-named-by-the-traffic">Sides named by the traffic</a>, read on the
+  leg's road lanelet at the junction's end of it); <code>along</code> is metres from that end towards
   the other (negative: behind the end, on the pavement). Faces across.</li>
 <li><strong><code>roadside</code></strong> -- abreast of route s <code>base + ds</code>, beyond the road's edge on
-  <code>side</code> -- past every same-direction lane and, when the opposite road is on
+  <code>side</code> (<code>left</code>, <code>right</code>, or <code>kerb</code> / <code>opposite</code>: <a href="#sides-named-by-the-traffic">Sides named by the
+  traffic</a>) -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
   point (<a href="#lanes-beside">Lanes beside</a>) -- <code>kerb_distance</code> metres out
   (negative: onto the road). The kerb is the outer lane's outer bound --
@@ -4085,9 +4110,10 @@ generated from a requirement asks for -- needs no lanelet of one map:</p>
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="nt">route_pose</span><span class="p">:</span><span class="w"> </span><span class="s">"lane</span><span class="nv"> </span><span class="s">anchor=junction:0:entry</span><span class="nv"> </span><span class="s">ds=-80"</span>
 <a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span><span class="nt">start_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span>
 <a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="nt">end_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="nt">side</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="nt">side</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">kerb</span>
 </code></pre></div>
-<p>A pose with no <code>anchor</code> counts from the ego as the zone appears. A pose
+<p><code>side: kerb</code> closes the lane from its kerb side on either traffic direction
+(<a href="#sides-named-by-the-traffic">Sides named by the traffic</a>). A pose with no <code>anchor</code> counts from the ego as the zone appears. A pose
 the run cannot place (no route, a lane that is not there) is said with a
 warning and the zone is not placed; the run goes on. The validator refuses a
 <code>route_pose</code> that is not one <code>lane</code> vertex, or has an <code>offset</code> or a <code>yaw</code>,
@@ -5178,6 +5204,38 @@ lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
 (opposite road on the right) answers the same way as a right-hand one. For
 the search's <code>opposite_lane</code>, a lanelet "has" an opposite lane when one is
 abreast of its middle.</p>
+<h3 id="sides-named-by-the-traffic">Sides named by the traffic<a class="headerlink" href="#sides-named-by-the-traffic" title="Permanent link">&para;</a></h3>
+<p>A placement's <code>side</code> names a side of the lane: <code>left</code> or <code>right</code> of its
+direction of travel, which ties the document to one traffic direction -- a
+car parked at the kerb is <code>side: left</code> in left-hand traffic and must be
+edited to <code>side: right</code> to run on a right-hand-traffic map (the CARLA towns).
+Two more values name the side by the traffic instead, and the map resolves
+them to <code>left</code> or <code>right</code> where the thing is placed:</p>
+<ul>
+<li><strong><code>kerb</code></strong> -- the side of the lane away from its opposite traffic: the
+  left in left-hand traffic, the right in right-hand traffic;</li>
+<li><strong><code>opposite</code></strong> -- the side towards it: the right in left-hand traffic, the
+  left in right-hand traffic.</li>
+</ul>
+<p>The side is read lane by lane: <code>opposite</code> is the side the opposite road is
+on abreast of the point (<a href="#opposite-lanes">Opposite lanes</a>), <code>kerb</code> the
+other. On a lane with no opposite road beside it (a one-way road) or on a
+junction lanelet, the map's traffic side says: the side most of the map's
+two-way road lanelets (outside junctions) have their opposite lane on --
+asked in id order, until one side leads by <strong>20</strong> or every lanelet has
+answered. A map with no two-way road cannot tell, and refuses the
+placement. <code>left</code> and <code>right</code> keep their meaning.</p>
+<p>They are taken by a <code>roadside</code> route vertex's <code>side</code> (<code>kerb</code> is beyond the
+kerb past the lanes beside the route; <code>opposite</code> past the opposite road), a
+<code>crosswalk</code> vertex's <code>side</code> (read on the leg's road lanelet), a
+<code>construction_zone</code> / <code>urban_construction_zone</code> card's <code>side</code> (read where
+the zone starts, as it is placed), and the sweep's <code>adjacent</code> binding's
+<code>side</code> (read at the pick's middle):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="w">  </span><span class="no">roadside anchor=start ds=40 side=kerb kerb_distance=1.0</span>
+</code></pre></div>
+<p>places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
+alike.</p>
 <h2 id="caps-and-performance">Caps and performance<a class="headerlink" href="#caps-and-performance" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -5221,16 +5279,16 @@ match -- takes about 3.5-4 s. Properties are cached per lanelet.</p>
 read the exported config's <code>sweep.route</code> -- the document's route search as it
 was when the package was exported, not the document's as it is at run time --
 and emit, per match:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>scenario.route.index=0
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
-<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
-<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
-<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
-<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
-<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>scenario.route.junction_turns=[left]
-<a id="__codelineno-22-10" name="__codelineno-22-10" href="#__codelineno-22-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>scenario.route.index=0
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
+<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a>scenario.route.junction_turns=[left]
+<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
 </code></pre></div>
 <p>A match the ego cannot be placed on (spawn past the end, goal not ahead of the
 spawn) is skipped and logged. So is a match that holds a value <code>sweep.exclude</code>
@@ -5240,12 +5298,12 @@ elements is named). Neither is counted in <code>scenario.route.case_count</code>
 export writes the map's exclusion list for those three keys, so a logical
 scenario does not spawn on, drive through or end on a lanelet CARLA does not
 draw:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="nt">sweep</span><span class="p">:</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
 </code></pre></div>
 <p>A route search places the ego itself and derives nothing from a pick, so
 <code>sweep.bindings</code> beside <code>sweep.route</code> is refused, as <code>sweep.constraints</code> is.
@@ -5289,20 +5347,20 @@ and how consistently the ego drives the pattern. Each run records what the
 gate needs (<code>{stem}_gate.json</code>) and <code>scenario-gate</code> judges it afterwards: see
 <a href="../gate/">Gates for Logical Scenarios</a>.</p>
 <h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="p">)</span>
-<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
-<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="p">)</span>
-<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
-<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
-<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
-<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a>
-<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
-<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
-<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="p">)</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="p">)</span>
+<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
+<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
+<a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
+<a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a>
+<a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
+<a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
+<a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
 </code></pre></div>
 <p>Every name imported from the top-level package is annotated, so a
 hand-written scenario using them is checked by the <a href="../typecheck/">static check</a>.</p>
@@ -5348,7 +5406,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 03:58:56 UTC"><span class="timeago" datetime="2026-12-18T03:58:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 03:58:56 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 04:57:46 UTC"><span class="timeago" datetime="2026-12-19T04:57:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 04:57:46 UTC">2026-12-19</span>
   </span>
 
     

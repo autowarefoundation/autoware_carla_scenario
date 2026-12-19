@@ -3076,7 +3076,14 @@ and 0.8 in the buffer. With <code>use_dynamic_spacing</code> and <code>speed_lim
 MUTCD's spacings apply instead. Each zone's objects step from its start and
 stop short of its end, where the next zone's first object stands. A taper can be <code>linear</code> or <code>curved</code> (an
 s-curve). The zone closes in from <code>side</code>, <code>"right"</code> by default; TeraSim instead
-picked the side from the SUMO lane's index.</p>
+picked the side from the SUMO lane's index. <code>side</code> may also be <code>"kerb"</code> -- the
+side of the lane away from its opposite traffic -- or <code>"opposite"</code>, the side
+towards it: the action reads which of left and right that is off the map
+where the zone starts, as it is placed, so one document closes the kerb side
+of the lane in left- and in right-hand traffic (see
+<a href="../logical_scenarios/#sides-named-by-the-traffic">Sides named by the traffic</a>).
+A map that cannot tell (no two-way road on it) leaves the zone unplaced, with
+a warning. <code>construction_layout</code> itself takes only <code>right</code> or <code>left</code>.</p>
 <p>A zone shorter than <code>taper_length_in + buffer_zone_length + taper_length_out</code>
 (100 m by default) has no work zone. The two tapers and the buffer are then
 shortened in proportion so that they fill the zone from <code>start_s</code> to <code>end_s</code>,
@@ -3093,7 +3100,7 @@ length, <code>speed_limit_mph</code> or <code>merge_signs</code>, and a <code>me
 a whole number (<code>2.5</code>, <code>True</code>); a length of 0 means no such zone. Its text
 fields must be spelled exactly as listed, in lower case:
 <code>construction_type</code> one of <code>cone</code>, <code>barrier</code> or <code>mixed</code>; <code>side</code> one of
-<code>right</code> or <code>left</code>; <code>taper_type</code> one of <code>linear</code> or <code>curved</code>; and <code>layout</code>
+<code>right</code>, <code>left</code>, <code>kerb</code> or <code>opposite</code>; <code>taper_type</code> one of <code>linear</code> or <code>curved</code>; and <code>layout</code>
 one of <code>highway</code> or <code>urban</code>. Any other value is refused when the settings
 are built, naming the field and the value (#2263). A zone whose spacing
 would lay out more than <code>MAX_ZONE_OBJECTS</code> (100,000) objects is refused
@@ -3352,7 +3359,7 @@ action starts from these values.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 00:58:09 UTC"><span class="timeago" datetime="2026-12-19T00:58:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 00:58:09 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 04:57:46 UTC"><span class="timeago" datetime="2026-12-19T04:57:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 04:57:46 UTC">2026-12-19</span>
   </span>
 
     
