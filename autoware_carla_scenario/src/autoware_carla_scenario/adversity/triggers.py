@@ -69,6 +69,7 @@ from enum import Enum
 from typing import Optional
 
 from ..route.geometry import MapFeatures
+from ..route.model import other_side
 from ..trajectory.relative_lane import _centreline, _heading_at, _point_at, _turn
 from .checks import check_non_negative, check_number, check_positive
 from .command import AdversarialCommand, _crossing_speed, _times, drift_path
@@ -439,11 +440,6 @@ def head_on(
     return command
 
 
-def _other_side(side: str) -> str:
-    """The side opposite *side*."""
-    return "left" if side == "right" else "right"
-
-
 def _merging(features: MapFeatures, side: Optional[SideLane], into: str) -> bool:
     """Whether *side* is a lane merging into the lane on its *into* side,
     with a vehicle on it, near."""
@@ -487,7 +483,7 @@ def merge(
     if near is None or lane is None:
         return None
     beside: SideLane = near
-    toward = _other_side(side)
+    toward = other_side(side)
     on: LanePosition = lane
     if abs(math.degrees(on.heading)) >= limits.lane_changing_angle:
         return None  # already changing lanes
@@ -715,7 +711,7 @@ def adversity_command(
                 # lane merges toward the agent (a cached map answer); nearly
                 # everywhere it does not.
                 far = scene.features.neighbour(near.lanelet, side)
-                if far is not None and scene.features.merges(far, _other_side(side)):
+                if far is not None and scene.features.merges(far, other_side(side)):
                     beyond = scene.lane_beside(name, near.lanelet, side)
             command = merge(seen, beyond, scene.features, limits, side)
             if command is not None:
