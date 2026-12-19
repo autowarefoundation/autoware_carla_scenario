@@ -81,8 +81,11 @@ __all__ = [
 #: and the Hydra config inside the package module, so that they reach the wheel,
 #: and added the ``wheelhouse`` section.  Version 3 turned that section's
 #: ``python`` into a list: a wheelhouse is built for every interpreter the
-#: package supports, not just the exporting one.
-MANIFEST_FORMAT_VERSION = 3
+#: package supports, not just the exporting one.  Version 4 added
+#: ``generated``: every file the export wrote, so that an upgrade
+#: (:mod:`.package_upgrade`) knows which files are the generator's to replace
+#: or remove and which are the package author's own.
+MANIFEST_FORMAT_VERSION = 4
 
 #: Directory holding the ``*.jinja`` templates for a generated package.
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -246,9 +249,11 @@ def _template_context(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: Optional[str] = None,
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
-    generated_at = utc_timestamp()
+    if generated_at is None:
+        generated_at = utc_timestamp()
     # The template takes a list; the framework is the only pinned distribution.
     pins = [pin]
     sources = [(p.distribution, _render_source_entry(p)) for p in pins]
@@ -291,15 +296,18 @@ def _write_readme(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: str,
 ) -> None:
     """Render the package's ``README.md`` with the caveats in *warnings*.
 
     :func:`export_package` renders it again once the self check and the
     wheelhouse step have added theirs, so that its caveats are the manifest's
-    ``notes`` (#2733).
+    ``notes`` (#2733), and its time is the manifest's ``generated_at``.
     """
     env = code_environment(TEMPLATES_DIR)
-    context = _template_context(document, names, pin, uv_version, warnings)
+    context = _template_context(
+        document, names, pin, uv_version, warnings, generated_at
+    )
     (root / "README.md").write_text(
         env.get_template("README.md.jinja").render(**context), encoding="utf-8"
     )
@@ -395,6 +403,7 @@ def _build_manifest(
     files: dict[str, str],
     wheelhouse: Optional[Wheelhouse],
     warnings: list[str],
+    generated: list[str],
 ) -> dict[str, Any]:
     """Return the machine-readable manifest for the exported package.
 
@@ -442,6 +451,7 @@ def _build_manifest(
             "generated_at": utc_timestamp(),
         },
         "files": files,
+        "generated": generated,
         "notes": notes,
     }
 
@@ -568,6 +578,17 @@ def _strip_build_output(root: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _generated_files(root: Path, files: dict[str, str]) -> list[str]:
+    """Every file of the package under *root* the export writes, as sorted
+    POSIX paths relative to it: what is there once the build output is
+    stripped, plus the README and the manifest, written last."""
+    found = {
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    }
+    found.update(("README.md", files["manifest"]))
+    return sorted(found)
+
+
 def _self_check(
     staging: Path,
     *,
@@ -624,7 +645,8 @@ def _wheelhouse_manifest(
     package is a build input the editor deletes.  Whoever reads the copy that
     travels is standing in the wheelhouse, where none of those paths resolve --
     the manifest is at the root, and the document and Hydra config are inside
-    the scenario's own wheel rather than files of their own.
+    the scenario's own wheel rather than files of their own.  Its list of
+    generated files is the package's, so it is left out.
     """
     prefix = wheelhouse.distribution.replace("-", "_")
     wheel = next(
@@ -639,6 +661,8 @@ def _wheelhouse_manifest(
         # installed scenario self-contained.
         "scenario_wheel": wheel,
     }
+    # The package's files, which the wheelhouse does not hold.
+    travelling.pop("generated", None)
     return travelling
 
 
@@ -896,13 +920,27 @@ def export_package(
                 "wheels, and this package was exported without a lock."
             )
 
+        _strip_build_output(staging)
         manifest = _build_manifest(
-            document, names, pin, uv_version, files, built, warnings
+            document,
+            names,
+            pin,
+            uv_version,
+            files,
+            built,
+            warnings,
+            _generated_files(staging, files),
         )
         # Rendered first with only the caveats known before the self check;
         # again now that every step has added its own.
         _write_readme(
-            staging, document, names, pin, uv_version, list(manifest["notes"])
+            staging,
+            document,
+            names,
+            pin,
+            uv_version,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -919,8 +957,6 @@ def export_package(
             (wheelhouse_staging / "manifest.yaml").write_text(
                 dump_yaml(_wheelhouse_manifest(manifest, built)), encoding="utf-8"
             )
-
-        _strip_build_output(staging)
 
         log += _put_in_place(
             parent,

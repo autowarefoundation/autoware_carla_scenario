@@ -28,6 +28,13 @@ document means:
     status 1 when the document cannot be read, is in a format newer than this
     framework's, or is no document.
 
+``scenario-document upgrade PACKAGE [-n]``
+    Upgrades an exported Scenario Package to this framework
+    (:mod:`~.package_upgrade`): migrates its document, exports it again, and
+    replaces the files the export generates, leaving the author's own files
+    alone.  ``-n`` lists what would change.  Exit status 1 when the package
+    cannot be read or exported again; the package is then unchanged.
+
 ``scenario-document compile DOC.yaml``
     Prints the Hydra scenario config the document runs as, and its own map
     group when it has one.
@@ -279,6 +286,51 @@ def _migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _upgrade(args: argparse.Namespace) -> int:
+    from .package_upgrade import PackageUpgradeError, upgrade_package  # noqa: PLC0415
+
+    try:
+        result = upgrade_package(
+            args.package,
+            dev_mode=args.dev_mode,
+            verify=args.verify,
+            run_tests=args.run_tests,
+            dry_run=args.dry_run,
+        )
+    except PackageUpgradeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        if args.verbose and exc.log:
+            print(exc.log, file=sys.stderr)  # noqa: T201
+        return 1
+    if args.verbose and result.log:
+        print(result.log, file=sys.stderr)  # noqa: T201
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)  # noqa: T201
+    before, after = result.document_format
+    old, new = result.framework
+    print(  # noqa: T201
+        f"{result.root}: document format {before}"
+        + (" (current)" if before == after else f" -> {after}")
+        + f"; framework {old or 'unknown'} -> {new or 'unknown'}"
+    )
+    verb = "would be " if args.dry_run else ""
+    for label, paths in (
+        ("added", result.added),
+        ("updated", result.updated),
+        ("removed", result.removed),
+    ):
+        for path in paths:
+            print(f"  {verb}{label}: {path}")  # noqa: T201
+    if not result.changed:
+        print("  nothing to change")  # noqa: T201
+    elif not args.dry_run:
+        print(  # noqa: T201
+            "Review the diff, then run `scenario-document export` to build a "
+            "new wheelhouse."
+        )
+    return 0
+
+
 def _schema(args: argparse.Namespace) -> int:
     from .editor_schema import dump_editor_schema  # noqa: PLC0415
 
@@ -298,7 +350,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="scenario-document",
         description="Validate, export, migrate or compile a Scenario IR document "
-        "(the web Scenario Editor's YAML), or write the editor's schema "
+        "(the web Scenario Editor's YAML), upgrade an exported package, or "
+        "write the editor's schema "
         "(docs/scenario_editor.md).",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -371,6 +424,43 @@ def build_parser() -> argparse.ArgumentParser:
         "is left as it is",
     )
     migrate.set_defaults(handler=_migrate)
+
+    upgrade = commands.add_parser(
+        "upgrade",
+        help="re-export an exported Scenario Package with this framework, "
+        "replacing only the files the export generates",
+    )
+    upgrade.add_argument(
+        "package", help="the package's directory (holding scenario/manifest.yaml)"
+    )
+    upgrade.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="list what would change, and change nothing",
+    )
+    upgrade.add_argument(
+        "--dev-mode",
+        action="store_true",
+        help="allow a local-path dependency on the framework (not portable; "
+        "the manifest says so)",
+    )
+    upgrade.add_argument(
+        "--no-verify",
+        dest="verify",
+        action="store_false",
+        help="do not run `uv sync --locked` against the new lockfile",
+    )
+    upgrade.add_argument(
+        "--no-tests",
+        dest="run_tests",
+        action="store_false",
+        help="do not run the package's own tests",
+    )
+    upgrade.add_argument(
+        "-v", "--verbose", action="store_true", help="print the tools' log"
+    )
+    upgrade.set_defaults(handler=_upgrade)
 
     compile_ = commands.add_parser(
         "compile", help="print the Hydra config a document runs as"

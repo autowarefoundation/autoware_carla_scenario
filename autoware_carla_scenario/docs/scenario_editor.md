@@ -265,6 +265,32 @@ newer than the release reading it is refused, by the editor too (a draft a
 newer version of this site saved, for one): open it in that version
 (`<site>/<version>/editor/`), or upgrade the framework.
 
+### Upgrading an exported package
+
+An exported package is generated from its document, so it is upgraded by
+exporting the document again with the newer release -- `scenario-document
+upgrade` does that in place:
+
+```bash
+# Upgrade to the installed release (-n lists what would change first)
+uv run scenario-document upgrade path/to/my_cut_in_scenario -n
+uv run scenario-document upgrade path/to/my_cut_in_scenario
+# ... or to a given one
+uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade path/to/my_cut_in_scenario
+```
+
+It migrates the document to the current format, exports it into a scratch
+directory with the same checks as any export (lock, `uv sync --locked`, the
+package's own tests), then writes each file that export generated into the
+package and removes the ones the old export generated and the new one does
+not. The manifest lists every generated file (`generated`, manifest format
+4); for a package exported before that, only the files its manifest's
+`files` map names are removed. Everything else -- `.git`, a CI workflow,
+files of your own -- is left alone, but a generated file you edited is
+overwritten: commit first, and read the diff. A package with nothing to
+change is left byte for byte as it was. The wheelhouse is not rebuilt:
+`scenario-document export` builds a new one.
+
 ### The scenario id names the package
 
 The package is named after the document's **id** (lower-case letters, digits
