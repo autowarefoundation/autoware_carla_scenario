@@ -12565,12 +12565,6 @@
     "prop_kinds": [
       "prop"
     ],
-    "speed_kinds": [
-      "bicycle",
-      "ego",
-      "motorcycle",
-      "vehicle"
-    ],
     "sized_kinds": [
       "bicycle",
       "ego",

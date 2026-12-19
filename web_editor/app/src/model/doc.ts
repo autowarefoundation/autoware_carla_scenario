@@ -4,7 +4,14 @@
 // this version of the editor does not know -- is carried through untouched.
 
 import { migrateDocument } from "./migrations";
-import { actionSpec, conditionSpec, defaultParams, type EntityKindValue, schema } from "./schema";
+import {
+  actionSpec,
+  conditionSpec,
+  defaultParams,
+  type EntityKindValue,
+  type Size,
+  schema,
+} from "./schema";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -57,7 +64,7 @@ export interface Entity {
   kind: EntityKindValue;
   title?: string;
   vehicle_type?: string | { by: string; choices: string[] };
-  size?: { length: number | string; width: number | string } | null;
+  size?: Size | null;
   initial_speed_kmh?: number | string;
   spawn: SpawnSpec;
   driven_by?: string;

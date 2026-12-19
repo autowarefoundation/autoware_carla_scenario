@@ -77,6 +77,7 @@ from .parameters import (
     document_expression_sites,
     expression_texts,
     has_expression,
+    kind_choice_indices,
     parameter_values,
     parse_expression,
     resolve_document,
@@ -2155,7 +2156,7 @@ def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
     if kind not in SPEED_KINDS and entity.initial_speed_kmh != 0.0:
         out.error(
             f"{path}.initial_speed_kmh",
-            _NO_SPEED.get(kind, f"A {kind} has no initial speed. Set it to 0."),
+            _NO_SPEED[kind],
             entity.id,
         )
     if entity.kind != "ego" and entity.driven_by != "autopilot":
@@ -2253,34 +2254,35 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     Spawn card's prop is held to (``SpawnAction``, #3298); a kind outside
     :data:`SIZED_KINDS` is the blueprint it names, and takes no size.
     """
-    if entity.size is not None and entity.kind not in SIZED_KINDS:
+    kind = entity.concrete_kind
+    if entity.size is not None and kind not in SIZED_KINDS:
         out.error(
             f"{path}.size",
-            f"A {entity.kind} is the blueprint it names, so the size would be "
+            f"A {kind} is the blueprint it names, so the size would be "
             "ignored. Remove it.",
             entity.id,
         )
-    if entity.kind in PROP_KINDS:
+    if kind in PROP_KINDS:
         _check_prop_blueprint(out, f"{path}.vehicle_type", entity.blueprint, entity.id)
         return
     if _checked_walker_age(out, path, entity):
         return
-    wanted = BLUEPRINT_FAMILIES[entity.concrete_kind]
+    wanted = BLUEPRINT_FAMILIES[kind]
     if entity.blueprint == AUTO_MODEL:
-        if entity.kind in ("motorcycle", "bicycle"):
+        if kind in ("motorcycle", "bicycle"):
             if entity.size is not None:
                 out.error(
                     f"{path}.size",
-                    f"A {entity.kind} of vehicle_type: {AUTO_MODEL} is whichever "
-                    f"{entity.kind} the server has, so the size would be ignored. "
+                    f"A {kind} of vehicle_type: {AUTO_MODEL} is whichever "
+                    f"{kind} the server has, so the size would be ignored. "
                     "Remove it.",
                     entity.id,
                 )
-        elif entity.kind != "vehicle":
+        elif kind != "vehicle":
             out.error(
                 f"{path}.vehicle_type",
                 f"Only a vehicle other than the ego is chosen by its size "
-                f"(vehicle_type: {AUTO_MODEL}); a {entity.kind} names its blueprint.",
+                f"(vehicle_type: {AUTO_MODEL}); a {kind} names its blueprint.",
                 entity.id,
             )
         elif entity.size is None:
@@ -2296,14 +2298,14 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
         out.error(
             f"{path}.size",
             f"A size chooses the vehicle of vehicle_type: {AUTO_MODEL}; this "
-            f"{entity.kind} names its blueprint, so the size would be ignored. "
+            f"{kind} names its blueprint, so the size would be ignored. "
             f"Remove it, or set vehicle_type: {AUTO_MODEL}.",
             entity.id,
         )
     if not entity.blueprint.startswith(wanted):
         out.error(
             f"{path}.vehicle_type",
-            f"A {entity.kind} spawns from a {wanted}* blueprint, "
+            f"A {kind} spawns from a {wanted}* blueprint, "
             f"but this one names {entity.blueprint!r}.",
             entity.id,
         )
@@ -3464,19 +3466,18 @@ def _check_expressions(
 
 def _resolved(
     out: _Collector, document: ScenarioDocument, values: dict[str, float], label: str
-) -> tuple[Optional[ScenarioDocument], Callable[[Issue], Issue]]:
+) -> tuple[Optional[ScenarioDocument], dict[int, int]]:
     """*document* at *values* (:func:`~.parameters.resolve_document`, not
     strict), or ``None`` when a value an expression gives is one its field
     refuses -- a negative route length -- which is reported at the field,
-    with *label*; and the case's :func:`_written_paths`, which that report
-    has been through already, for the issues of the case."""
+    with *label*, at the path it has as written (:func:`_written_paths`);
+    and the choice each entity whose kind is chosen takes in the case
+    (:func:`~.parameters.kind_choice_indices`), for :func:`_case_report`."""
     from pydantic import ValidationError  # noqa: PLC0415
 
-    kind_choices: dict[int, int] = {}
+    kind_choices = kind_choice_indices(document, values, strict=False)
     try:
-        resolved = resolve_document(
-            document, values=values, strict=False, kind_choices=kind_choices
-        )
+        resolved = resolve_document(document, values=values, strict=False)
     except ValidationError as exc:
         written = _written_paths(kind_choices)
         for error in exc.errors():
@@ -3488,13 +3489,20 @@ def _resolved(
                     Issue("error", _loc_path(error["loc"]), f"{label}: {error['msg']}.")
                 )
             )
-        return None, written
-    return resolved, _written_paths(kind_choices)
+        return None, kind_choices
+    return resolved, kind_choices
 
 
-def _unmoved(issue: Issue) -> Issue:
-    """*issue*, at its own path (:func:`_written_paths`)."""
-    return issue
+def _case_report(
+    document: ScenarioDocument, concrete: ScenarioDocument, kind_choices: dict[int, int]
+) -> ValidationReport:
+    """Every problem of *concrete*, the case of *document* in which each
+    entity whose kind is chosen takes the choice *kind_choices* gives
+    (:func:`_resolved`), at the path it has in *document* as written."""
+    chosen_kinds = frozenset(document.entities[index].id for index in kind_choices)
+    written = _written_paths(kind_choices)
+    issues = _validate_concrete(concrete, chosen_kinds).issues
+    return ValidationReport(issues=tuple(map(written, issues)))
 
 
 def _written_paths(kind_choices: Mapping[int, int]) -> Callable[[Issue], Issue]:
@@ -3504,9 +3512,7 @@ def _written_paths(kind_choices: Mapping[int, int]) -> Callable[[Issue], Issue]:
     (:func:`~.parameters.resolve_document`): such an entity's model -- its
     ``vehicle_type``, ``size`` and ``color`` -- is that choice's, so an issue
     at it is put at ``entities[i].kind.choices[k]``.  Any other issue is left
-    as it is; with no such entity, every one."""
-    if not kind_choices:
-        return _unmoved
+    as it is."""
     moved = {
         f"entities[{index}].{key}": f"entities[{index}].kind.choices[{taken}].{key}"
         for index, taken in kind_choices.items()
@@ -3621,15 +3627,12 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
             issue.path == path or issue.path.startswith(f"{path}.") for path in bad
         )
 
-    chosen_kinds = frozenset(
-        entity.id for entity in document.entities if isinstance(entity.kind, KindChoice)
-    )
-    resolved, written = _resolved(
+    resolved, kind_choices = _resolved(
         out, document, parameter_values(document), "At the defaults"
     )
     if resolved is None:
         return ValidationReport(issues=tuple(out.issues))
-    base = tuple(map(written, _validate_concrete(resolved, chosen_kinds).issues))
+    base = _case_report(document, resolved, kind_choices).issues
     out.issues.extend(issue for issue in base if not follows(issue))
     seen = {(issue.path, issue.message) for issue in base}
     if not bad:
@@ -3643,18 +3646,21 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
         for point in checked:
             if point.drawn:
                 sink = _Collector()
-                concrete, written = _resolved(sink, document, point.values, point.label)
+                concrete, kind_choices = _resolved(
+                    sink, document, point.values, point.label
+                )
                 for issue in sink.issues:
                     if issue.path not in errored:
                         errored.add(issue.path)
                         out.issues.append(issue)
             else:
-                concrete, written = _resolved(out, document, point.values, point.label)
+                concrete, kind_choices = _resolved(
+                    out, document, point.values, point.label
+                )
                 errored.update(i.path for i in out.issues if i.severity == "error")
             if concrete is None:
                 continue
-            errors = _validate_concrete(concrete, chosen_kinds).errors
-            for issue in map(written, errors):
+            for issue in _case_report(document, concrete, kind_choices).errors:
                 if (issue.path, issue.message) in seen:
                     continue
                 if point.drawn and issue.path in errored:

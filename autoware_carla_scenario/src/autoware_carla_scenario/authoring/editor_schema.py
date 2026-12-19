@@ -36,7 +36,6 @@ from .entity_kinds import (
     PEDESTRIAN_AUTO_MODELS,
     PROP_KINDS,
     SIZED_KINDS,
-    SPEED_KINDS,
     actor_kind,
 )
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
@@ -206,7 +205,6 @@ def _entity_kinds() -> dict[str, Any]:
         "color_kinds": sorted(COLOR_KINDS),
         "blueprint_families": dict(BLUEPRINT_FAMILIES),
         "prop_kinds": sorted(PROP_KINDS),
-        "speed_kinds": sorted(SPEED_KINDS),
         "sized_kinds": sorted(SIZED_KINDS),
     }
 

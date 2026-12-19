@@ -335,9 +335,10 @@ class SpawnAction(BaseAction):
 
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
-    # A prop's name: a prop entity's (actor_prop) is its role, its
-    # _entity_name too.
+    # A Spawn card's prop's own name; "" for an entity (a prop entity too).
     _name: str
+    # The static.prop.* blueprint of a prop entity (actor_prop); None else.
+    _actor_prop: Optional[str]
     # The position, held as a vertex.
     _at: Optional[TrajectoryVertex]
     _shift_max: float
@@ -404,8 +405,6 @@ class SpawnAction(BaseAction):
             if entity_name is None:
                 raise ValueError(f"{label}: a prop entity is put in by its role")
             check_prop_blueprint(label, actor_prop)
-            # Named by its role, as a Spawn card's prop is by its name.
-            prop_name = str(entity_name)
             blueprint = actor_prop
         # As the lookups read it: "ego" and "hero", in any case, are the ego
         # too (#2273).
@@ -462,6 +461,7 @@ class SpawnAction(BaseAction):
         super().__init__(label=label, condition=condition, timing=timing, once=once)
         self._entity_name = "" if entity_name is None else str(entity_name)
         self._name = prop_name
+        self._actor_prop = actor_prop
         at: Optional[TrajectoryVertex] = None
         if position is not None:
             at = TrajectoryVertex(position)
@@ -504,9 +504,12 @@ class SpawnAction(BaseAction):
         return self._entity_name
 
     @property
-    def _prop_entity(self) -> bool:
-        """Whether it puts in an entity that is a prop (*actor_prop*)."""
-        return bool(self._name) and bool(self._entity_name)
+    def _prop_name(self) -> str:
+        """The name the prop it puts in stands under: a Spawn card's prop's
+        own, or a prop entity's role (*actor_prop*); ``""`` for a road user."""
+        if self._actor_prop is not None:
+            return self._entity_name
+        return self._name
 
     def declare_spawn(
         self, pose: Optional[CarlaWorldPose], lane: Optional[Lanelet2Pose] = None
@@ -548,7 +551,7 @@ class SpawnAction(BaseAction):
     def required_blueprints(self) -> Mapping[str, frozenset[str]]:
         """A prop's blueprint, which the server must have; an entity's is
         its own entity's to check."""
-        if not self._name:
+        if not self._prop_name:
             return {}
         return {self.label: frozenset({self._blueprint})}
 
@@ -572,7 +575,7 @@ class SpawnAction(BaseAction):
         (:func:`~..trajectory.resolve.road_height`), and *prop* the prop's
         blueprint found in it, fetched once for them all.
         """
-        if self._name:
+        if self._prop_name:
             return self._add_prop(world, library, ground, prop)
         return self._bring_in(world)
 
@@ -834,17 +837,18 @@ class SpawnAction(BaseAction):
                 logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
                 return False
             prop = found[0]
+        name = self._prop_name
         place = self._place(world, -1, _PROP_HALF_M, _PROP_HALF_M)
         declared = self._declared
-        if place is None and self._prop_entity and declared is not None:
+        if place is None and self._actor_prop is not None and declared is not None:
             # A prop entity: where it was declared to spawn, as an entity is.
             place = self._place_vertex(
                 world, declared, self._declared_lane, -1, _PROP_HALF_M, _PROP_HALF_M
             )
         if place is None:
-            if self._prop_entity:
+            if self._actor_prop is not None:
                 logger.warning(
-                    "%s: prop '%s' has no place to be put at", self.label, self._name
+                    "%s: prop '%s' has no place to be put at", self.label, name
                 )
             return False
         x, y, z, yaw = place
@@ -862,29 +866,29 @@ class SpawnAction(BaseAction):
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )
-        if self._prop_entity and prop.has_attribute("role_name"):
+        if self._actor_prop is not None and prop.has_attribute("role_name"):
             # The role conditions find it by (a collision's target, a
             # distance), as they find a road user.
             prop.set_attribute("role_name", self._entity_name)
         # A name already standing is replaced; taken away first, as it may
         # stand on the very spot.
-        remove_prop(self._name)
+        remove_prop(name)
         actor = world.try_spawn_actor(prop, transform)
         if actor is None:
             logger.warning(
                 "%s: CARLA refused prop '%s' at (%.1f, %.1f)",
                 self.label,
-                self._name,
+                name,
                 x,
                 y,
             )
             return False
         spawned: "carla.Actor" = actor
-        _STANDING[self._name] = spawned
+        _STANDING[name] = spawned
         logger.info(
             "%s: prop '%s' (%s) added at (%.1f, %.1f)",
             self.label,
-            self._name,
+            name,
             self._blueprint,
             x,
             y,
@@ -970,7 +974,7 @@ class SpawnAction(BaseAction):
                 if route_yaw is not None:
                     due_yaw = float(route_yaw)
         due = (x0, y0, due_z, due_yaw)
-        if self._shift_max <= 0.0 and self._name:
+        if self._shift_max <= 0.0 and self._prop_name:
             return due  # a prop not asked to look for a clear place
         x, y, z, yaw = due
         blocker = _taken(

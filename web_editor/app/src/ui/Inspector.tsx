@@ -18,7 +18,15 @@ import {
   type ScenarioDocument,
   setColumn,
 } from "../model/doc";
-import { actionSpec, actsAs, ENTITY_KINDS, groupBy, kindText, schema } from "../model/schema";
+import {
+  actionSpec,
+  actsAs,
+  ENTITY_KINDS,
+  type EntityKinds,
+  groupBy,
+  kindText,
+  schema,
+} from "../model/schema";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import { app, edit, previewStore, select, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
@@ -231,6 +239,20 @@ export function AddEntityMenu({ doc }: { doc: ScenarioDocument }) {
 
 // --- Entity -------------------------------------------------------------------
 
+/** The Blueprint field's hint for an entity of *kind*: its default model,
+ * and the models naming no blueprint its family may take. */
+function blueprintHint(kinds: EntityKinds, kind: string): string {
+  const model = kinds.default_models[kind];
+  const family = kinds.blueprint_families[kind];
+  const autos =
+    family === "walker."
+      ? kinds.pedestrian_auto_models
+      : family === "vehicle."
+        ? [kinds.auto_model]
+        : [];
+  return `e.g. ${[model, ...autos.filter((a) => a !== model)].join(", ")}`;
+}
+
 function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entity }) {
   const [idText, setIdText] = useState(entity.id);
   const idTaken = idText !== entity.id && doc.entities.some((e) => e.id === idText);
@@ -252,8 +274,6 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
   const kindChoice = typeof entity.kind === "object" ? entity.kind : null;
   const kind = typeof entity.kind === "string" ? entity.kind : null;
   const kinds = schema.entity_kinds;
-  const family = kind === null ? null : kinds.blueprint_families[kind];
-  const isProp = kind !== null && kinds.prop_kinds.includes(kind);
   const colored = kind !== null && kinds.color_kinds.includes(kind);
   const sized = kind !== null && kinds.sized_kinds.includes(kind);
   return (
@@ -338,16 +358,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
             )}
           </Row>
           {kind === null ? null : (
-            <Row
-              label="Blueprint"
-              help={
-                isProp
-                  ? `e.g. ${kinds.default_models[kind]}`
-                  : family === "walker."
-                    ? "e.g. walker.pedestrian.0015, auto, auto:child"
-                    : "e.g. vehicle.mini.cooper, or auto"
-              }
-            >
+            <Row label="Blueprint" help={blueprintHint(kinds, kind)}>
               {typeof entity.vehicle_type === "object" ? (
                 <YamlInput
                   value={entity.vehicle_type}

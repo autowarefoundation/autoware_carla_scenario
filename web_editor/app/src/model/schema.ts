@@ -127,7 +127,6 @@ export interface EntityKinds {
   /** The blueprint family each kind spawns from: "vehicle.", "walker.", "static.prop.". */
   blueprint_families: Record<string, string>;
   prop_kinds: string[];
-  speed_kinds: string[];
   sized_kinds: string[];
 }
 
@@ -227,12 +226,19 @@ export function actorKind(kind: string): string {
   return schema.entity_kinds.acts_as[kind] ?? kind;
 }
 
+/** An entity's length and width in metres, each a number or an expression
+ * (models.EntitySize). */
+export interface Size {
+  length: number | string;
+  width: number | string;
+}
+
 /** One choice of a kind chosen for each case (models.KindOption): its kind
  * and the model it is spawned as. */
 export interface KindOption {
   kind: string;
   vehicle_type?: string;
-  size?: { length: number | string; width: number | string };
+  size?: Size;
   color?: string;
 }
 

@@ -1114,9 +1114,8 @@ class DeclarativeScenario(BaseScenario):
             hidden = entity.spawn.hidden
             if entity.id in props:
                 place = props[entity.id]
-                if place is not None and library is not None:
-                    found = library.filter(entity.blueprint)
-                    place.apply(world, library=library, prop=found[0])
+                if place is not None:
+                    place.apply(world, library=library)
                 continue
             made: Union[VehicleEntity, PedestrianEntity]
             if entity.concrete_kind == "pedestrian":

@@ -70,6 +70,7 @@ if TYPE_CHECKING:
 __all__ = [
     "PARAMS_KEY",
     "choice_index",
+    "kind_choice_indices",
     "EXPRESSION_CONSTANTS",
     "EXPRESSION_FUNCTIONS",
     "Expression",
@@ -666,13 +667,40 @@ def choice_index(by: str, count: int, values: Mapping[str, float]) -> int:
     return index
 
 
+def kind_choice_indices(
+    document: "ScenarioDocument", values: Mapping[str, float], *, strict: bool = True
+) -> dict[int, int]:
+    """The index of the choice each entity of *document* whose ``kind`` a
+    parameter chooses (:class:`~.models.KindChoice`) takes at *values*
+    (:func:`choice_index`), by the entity's index.  With *strict* off, one
+    whose ``by`` does not evaluate takes its first choice, as
+    :func:`resolve_document` takes it.
+
+    Raises:
+        ExpressionError: With *strict*, when a ``by`` does not evaluate or is
+            no index of its choices.
+    """
+    taken: dict[int, int] = {}
+    for index, entity in enumerate(document.entities):
+        if isinstance(entity.kind, str):
+            continue
+        try:
+            taken[index] = choice_index(
+                entity.kind.by, len(entity.kind.choices), values
+            )
+        except ExpressionError:
+            if strict:
+                raise
+            taken[index] = 0
+    return taken
+
+
 def resolve_document(
     document: "ScenarioDocument",
     params: Optional[Mapping[str, Any]] = None,
     *,
     values: Optional[Mapping[str, float]] = None,
     strict: bool = True,
-    kind_choices: Optional[dict[int, int]] = None,
 ) -> "ScenarioDocument":
     """*document* with every expression replaced by its number.
 
@@ -688,11 +716,8 @@ def resolve_document(
     (:func:`~.compiler.compile_document`).  A ``vehicle_type`` chosen by a
     parameter (:class:`~.models.ModelChoice`) becomes the choice it makes
     (:func:`choice_index`), and so does a ``kind`` chosen by one
-    (:class:`~.models.KindChoice`): the choice's kind, blueprint, size and
-    colour become the entity's.  *kind_choices*, when given, is filled with
-    the index of the choice each such entity takes, by the entity's index --
-    before the result is validated, so a caller has it for the errors that
-    validation raises too.
+    (:class:`~.models.KindChoice`, :func:`kind_choice_indices`): the
+    choice's kind, blueprint, size and colour become the entity's.
 
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
@@ -745,9 +770,8 @@ def resolve_document(
         return bool(resolved != 0)
 
     def chosen(choice: Mapping[str, Any]) -> int:
-        # The index of a model or a kind choice's pick; one that does not
-        # evaluate (not strict) its first: the validator reports the
-        # expression.
+        # The index of a model choice's pick; one that does not evaluate
+        # (not strict) its first: the validator reports the expression.
         try:
             return choice_index(choice["by"], len(choice["choices"]), numbers)
         except ExpressionError:
@@ -755,13 +779,12 @@ def resolve_document(
                 raise
             return 0
 
+    kinds = kind_choice_indices(document, numbers, strict=strict)
+
     def chosen_kind(index: int, entity: dict[str, Any]) -> None:
         # The choice's kind and model become the entity's; a model it leaves
         # out is the kind's default (the model fills an unset blueprint).
-        taken = chosen(entity["kind"])
-        if kind_choices is not None:
-            kind_choices[index] = taken
-        option = entity["kind"]["choices"][taken]
+        option = entity["kind"]["choices"][kinds[index]]
         entity["kind"] = option["kind"]
         entity["size"] = option["size"]
         entity["color"] = option["color"]

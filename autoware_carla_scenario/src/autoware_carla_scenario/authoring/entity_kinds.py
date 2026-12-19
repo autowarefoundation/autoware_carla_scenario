@@ -75,15 +75,15 @@ BLUEPRINT_FAMILIES: dict[str, str] = {
 PROP_KINDS: frozenset[str] = frozenset(
     kind for kind, family in BLUEPRINT_FAMILIES.items() if family == "static.prop."
 )
-#: The kinds an ``Entity.initial_speed_kmh`` other than 0 may be given: a
-#: pedestrian stands until a walk tells it how fast to go, and a prop is a
-#: static obstacle.
-SPEED_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
-#: The kinds an ``Entity.size`` may be written on: a prop is the blueprint it
-#: names, which no size chooses.
-SIZED_KINDS: frozenset[str] = frozenset(
-    {"ego", "vehicle", "motorcycle", "bicycle", "pedestrian"}
+#: The kinds an ``Entity.initial_speed_kmh`` other than 0 may be given: those
+#: spawned from a ``vehicle.*`` blueprint.  A pedestrian stands until a walk
+#: tells it how fast to go, and a prop is a static obstacle.
+SPEED_KINDS: frozenset[str] = frozenset(
+    kind for kind, family in BLUEPRINT_FAMILIES.items() if family == "vehicle."
 )
+#: The kinds an ``Entity.size`` may be written on: every kind but a prop,
+#: which is the blueprint it names, and which no size chooses.
+SIZED_KINDS: frozenset[str] = frozenset(BLUEPRINT_FAMILIES) - PROP_KINDS
 
 
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
@@ -119,8 +119,9 @@ NAMED_COLORS: dict[str, tuple[int, int, int]] = {
     "orange": (240, 120, 20),
 }
 #: The kinds of entity a colour is applied to: those spawned from a vehicle
-#: blueprint, whose ``color`` attribute it sets.
-COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
+#: blueprint, whose ``color`` attribute it sets -- the kinds that have an
+#: initial speed (:data:`SPEED_KINDS`), by the same family.
+COLOR_KINDS: frozenset[str] = SPEED_KINDS
 
 
 def color_attribute(text: str) -> str:
