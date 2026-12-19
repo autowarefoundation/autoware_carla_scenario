@@ -128,7 +128,7 @@ So that `uv sync` installs the module, give the project a build backend:
 
 ```toml
 [build-system]
-requires = ["uv_build>=0.9.7,<0.10.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 ```
 
