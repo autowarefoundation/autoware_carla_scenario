@@ -33,6 +33,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
+from .sight import SIGHT_SIDES
 
 __all__ = [
     "ANCHOR_PATTERN",
@@ -373,19 +374,16 @@ class JunctionSegmentSpec:
     def sight(self, side: str) -> Range:
         """The wanted sight distance on *side* (``left``, ``right``,
         ``opposite``)."""
-        if side == "left":
-            return self.sight_left
-        if side == "right":
-            return self.sight_right
-        return self.sight_opposite
+        found: Range = getattr(self, f"sight_{side}")
+        return found
 
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
         the map's point cloud map."""
         return any(
-            r.min is not None or r.max is not None
-            for r in (self.sight_left, self.sight_right, self.sight_opposite)
+            self.sight(side).min is not None or self.sight(side).max is not None
+            for side in SIGHT_SIDES
         )
 
     def crossing(self, approach: str) -> str:
@@ -443,8 +441,8 @@ _JUNCTION_KEYS = {
     "sight_right",
     "sight_opposite",
 }
-#: The junction keys that are a sight distance (:data:`.sight.SIGHT_SIDES`).
-_SIGHT_KEYS = ("sight_left", "sight_right", "sight_opposite")
+#: The junction keys that are a sight distance.
+_SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES)
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:

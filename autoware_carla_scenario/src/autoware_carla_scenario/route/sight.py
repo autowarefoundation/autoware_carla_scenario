@@ -34,7 +34,6 @@ import bisect
 import importlib
 import logging
 import math
-import weakref
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Protocol
@@ -49,6 +48,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "EYE_HEIGHT_M",
     "Occlusion",
+    "Point3",
     "SIGHT_MAX_M",
     "SIGHT_SIDES",
     "SIGHT_STEP_M",
@@ -59,8 +59,6 @@ __all__ = [
     "lane_sight",
     "occlusion_for",
     "pack_occlusion",
-    "pack_pointcloud_of",
-    "register_map_source",
 ]
 
 #: The driver's eye above the lane (m).
@@ -80,12 +78,16 @@ VIEWPOINT_M = 2.0
 SIGHT_MAX_M = 100.0
 #: The spacing of the points looked at along an approach (m).
 SIGHT_STEP_M = 1.0
+#: How many steps along an approach are tested at a time.
+_SIGHT_CHUNK = 10
 #: The sides a sight distance is measured on (``approach`` of
 #: :class:`~autoware_carla_scenario.route.geometry.JunctionMember`).
 SIGHT_SIDES = ("left", "right", "opposite")
 
 
-_Point = tuple[float, float, float]
+#: A point in three dimensions.
+Point3 = tuple[float, float, float]
+_Point = Point3
 
 
 class Occlusion(Protocol):
@@ -120,59 +122,12 @@ def _occlusion_module() -> Any:
     return occlusion
 
 
-# -- which map came from where --------------------------------------------------
+# -- which map's point cloud -----------------------------------------------------
 
-_SOURCES: weakref.WeakKeyDictionary[LaneletMap, Path] = weakref.WeakKeyDictionary()
-_OCCLUSIONS: dict[Path, Occlusion] = {}
-
-
-def register_map_source(lanelet_map: LaneletMap, lanelet2_path: str | Path) -> None:
-    """Record that *lanelet_map* was read from *lanelet2_path*, so that
-    :func:`occlusion_for` finds its point cloud map.
-    (:func:`~autoware_carla_scenario.coordinate.projection.load_lanelet2`
-    records every map it reads.)"""
-    try:
-        _SOURCES[lanelet_map] = Path(lanelet2_path).absolute()
-    except TypeError:  # a map type that takes no weak reference
-        logger.debug("Cannot record where %r was read from", lanelet_map)
-
-
-def pack_pointcloud_of(lanelet2_path: str | Path) -> Optional[Path]:
-    """The point cloud map of the content pack's Autoware map directory
-    *lanelet2_path* lies in, or ``None`` when it is not one (or mini-carla's
-    static background is not installed)."""
-    try:
-        occlusion = _occlusion_module()
-    except ValueError:
-        return None
-    found: Optional[Path] = occlusion.autoware_pointcloud(Path(lanelet2_path))
-    return found
-
-
-def occlusion_for(lanelet_map: LaneletMap) -> Occlusion:
-    """The static background of *lanelet_map*: its content pack's point cloud
-    map, read once per process.
-
-    Raises:
-        ValueError: If mini-carla's static background is not installed, where
-            the map was read from is not known, or it is not a content pack's
-            Autoware map with a point cloud map.
-    """
-    occlusion = _occlusion_module()
-    source = _SOURCES.get(lanelet_map)
-    if source is None:
-        raise ValueError(
-            "a sight distance needs the map's point cloud map, but where this "
-            "Lanelet2 map was read from is not known"
-        )
-    pcd: Optional[Path] = occlusion.autoware_pointcloud(source)
-    if pcd is None:
-        raise ValueError(
-            f"a sight distance needs the point cloud map of a content pack's "
-            f"Autoware map (map.pack; its Content/Config/roadgen_asset.json "
-            f"lists it), and {source} is not one"
-        )
-    return _read(occlusion, Path(pcd))
+#: The static background of each Lanelet2 map file asked for (``None``: it
+#: has none), and of each point cloud map read.
+_BY_SOURCE: dict[Path, Optional[Occlusion]] = {}
+_BY_POINTCLOUD: dict[Path, Occlusion] = {}
 
 
 def pack_occlusion(lanelet2_path: str | Path) -> Optional[Occlusion]:
@@ -181,25 +136,54 @@ def pack_occlusion(lanelet2_path: str | Path) -> Optional[Occlusion]:
     content pack's Autoware map with one, or mini-carla's static background is
     not installed.  What ``driver.actor_occlusion`` hides road users behind
     (:mod:`~autoware_carla_scenario.driver.actor_visibility`)."""
+    source = Path(lanelet2_path).absolute()
+    if source in _BY_SOURCE:
+        return _BY_SOURCE[source]
     try:
         occlusion = _occlusion_module()
     except ValueError:
         return None
-    pcd: Optional[Path] = occlusion.autoware_pointcloud(Path(lanelet2_path))
-    if pcd is None:
-        return None
-    return _read(occlusion, Path(pcd))
+    found: Optional[Occlusion] = None
+    pcd: Optional[Path] = occlusion.autoware_pointcloud(source)
+    if pcd is not None:
+        pcd = Path(pcd).resolve()
+        found = _BY_POINTCLOUD.get(pcd)
+        if found is None:
+            found = occlusion.Occlusion.from_files([pcd])
+            logger.info(
+                "Read the point cloud map %s: %d occupied voxels", pcd, len(found)
+            )
+            _BY_POINTCLOUD[pcd] = found
+    _BY_SOURCE[source] = found
+    return found
 
 
-def _read(occlusion: Any, pcd: Path) -> Occlusion:
-    """The point cloud map *pcd*, read through *occlusion*, once per process."""
-    pcd = pcd.resolve()
-    known = _OCCLUSIONS.get(pcd)
-    if known is None:
-        known = occlusion.Occlusion.from_files([pcd])
-        logger.info("Read the point cloud map %s: %d occupied voxels", pcd, len(known))
-        _OCCLUSIONS[pcd] = known
-    return known
+def occlusion_for(lanelet_map: LaneletMap) -> Occlusion:
+    """The static background of *lanelet_map* (:func:`pack_occlusion` of the
+    file it was read from).
+
+    Raises:
+        ValueError: If mini-carla's static background is not installed, where
+            the map was read from is not known, or it is not a content pack's
+            Autoware map with a point cloud map.
+    """
+    from ..coordinate.projection import lanelet2_source  # noqa: PLC0415
+
+    _occlusion_module()  # its own refusal first
+    source = lanelet2_source(lanelet_map)
+    if source is None:
+        raise ValueError(
+            "a sight distance needs the map's point cloud map, but where this "
+            "Lanelet2 map was read from is not known"
+        )
+    found = pack_occlusion(source)
+    if found is None:
+        raise ValueError(
+            f"a sight distance needs the point cloud map of a content pack's "
+            f"Autoware map (map.pack; its Content/Config/roadgen_asset.json "
+            f"lists it), and {source} is not one"
+        )
+    return found
 
 
 # -- sight distances -----------------------------------------------------------
@@ -208,10 +192,10 @@ def _read(occlusion: Any, pcd: Path) -> Occlusion:
 class _Polyline:
     """A lane's centreline, walked by arc length."""
 
-    points: list[tuple[float, float, float]]
+    points: list[_Point]
     _cumulative: list[float]
 
-    def __init__(self, points: list[tuple[float, float, float]]) -> None:
+    def __init__(self, points: list[_Point]) -> None:
         self.points = points
         self._cumulative = [0.0]
         for a, b in zip(points, points[1:]):
@@ -223,7 +207,7 @@ class _Polyline:
     def length(self) -> float:
         return self._cumulative[-1]
 
-    def at(self, s: float) -> tuple[float, float, float]:
+    def at(self, s: float) -> _Point:
         """The point *s* metres along (clamped)."""
         pts = self.points
         i = bisect.bisect_right(self._cumulative, s) - 1
@@ -236,7 +220,7 @@ class _Polyline:
         return x0 + f * (x1 - x0), y0 + f * (y1 - y0), z0 + f * (z1 - z0)
 
 
-def _centreline3(lanelet: ConstLanelet) -> list[tuple[float, float, float]]:
+def _centreline3(lanelet: ConstLanelet) -> list[_Point]:
     return [(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline]
 
 
@@ -250,7 +234,8 @@ def _behind(
     start backwards (reversed: s=0 at the junction), up to *reach* metres:
     back through *before*, else the straightest predecessor, and on through
     the straightest predecessors."""
-    points: list[tuple[float, float, float]] = [_centreline3(entry)[0]]
+    start = entry.centerline[0]
+    points: list[_Point] = [(float(start.x), float(start.y), float(start.z))]
     travelled = 0.0
     current = before if before is not None else features.straightest_previous(entry)
     seen: set[int] = {int(entry.id)}
@@ -264,7 +249,7 @@ def _behind(
     return _Polyline(points)
 
 
-def _height(occlusion: Occlusion, point: tuple[float, float, float]) -> float:
+def _height(occlusion: Occlusion, point: _Point) -> float:
     """The ground under a lane point: the point cloud's, else the lane's."""
     ground = occlusion.ground_at(point[0], point[1])
     return point[2] if ground is None else ground
@@ -272,7 +257,7 @@ def _height(occlusion: Occlusion, point: tuple[float, float, float]) -> float:
 
 def lane_sight(
     occlusion: Occlusion,
-    eye: tuple[float, float, float],
+    eye: _Point,
     lane: _Polyline,
     reach: float = SIGHT_MAX_M,
 ) -> float:
@@ -280,16 +265,19 @@ def lane_sight(
     without a break, up to *reach* or the lane's end."""
     end = min(reach, lane.length)
     steps = [i * SIGHT_STEP_M for i in range(int(end / SIGHT_STEP_M + 1e-9) + 1)]
-    targets = []
-    for s in steps:
-        for offset in TARGET_SPAN_M:
-            x, y, z = lane.at(max(0.0, s + offset))
-            targets.append((x, y, _height(occlusion, (x, y, z)) + TARGET_HEIGHT_M))
-    seen = occlusion.visible(eye, targets)
     span = len(TARGET_SPAN_M)
-    for i, s in enumerate(steps):
-        if not any(seen[i * span : (i + 1) * span]):
-            return s
+    # A chunk of steps at a time: most lanes break long before the end.
+    for first in range(0, len(steps), _SIGHT_CHUNK):
+        chunk = steps[first : first + _SIGHT_CHUNK]
+        targets = []
+        for s in chunk:
+            for offset in TARGET_SPAN_M:
+                x, y, z = lane.at(max(0.0, s + offset))
+                targets.append((x, y, _height(occlusion, (x, y, z)) + TARGET_HEIGHT_M))
+        seen = occlusion.visible(eye, targets)
+        for i, s in enumerate(chunk):
+            if not any(seen[i * span : (i + 1) * span]):
+                return s
     return float(end)
 
 

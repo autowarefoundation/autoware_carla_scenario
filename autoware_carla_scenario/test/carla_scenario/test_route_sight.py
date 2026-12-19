@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from autoware_carla_scenario.authoring.models import RouteSearch
+from autoware_carla_scenario.coordinate import projection
 from autoware_carla_scenario.route import sight
 from autoware_carla_scenario.route.geometry import MapFeatures
 from autoware_carla_scenario.route.model import (
@@ -214,8 +215,7 @@ class TestThePacksPointCloud:
     ) -> None:
         lanelet_map, graph = road
         osm = _pack(tmp_path)
-        assert sight.pack_pointcloud_of(osm) == osm.parent / "pointcloud_map.pcd"
-        sight.register_map_source(lanelet_map, osm)
+        projection._SOURCES[lanelet_map] = osm
         try:
             assert len(sight.occlusion_for(lanelet_map)) > 0
             spec = parse_route_search(
@@ -234,20 +234,19 @@ class TestThePacksPointCloud:
             )
             assert _from_west(find_route_matches(spec, lanelet_map, graph))
         finally:
-            sight._SOURCES.pop(lanelet_map, None)
+            projection._SOURCES.pop(lanelet_map, None)
 
     def test_a_point_cloud_outside_a_pack_s_autoware_map_is_not_read(
         self, road: tuple[Any, Any], tmp_path: Path
     ) -> None:
         lanelet_map, _graph = road
         osm = _pack(tmp_path, asset=False)
-        assert sight.pack_pointcloud_of(osm) is None
-        sight.register_map_source(lanelet_map, osm)
+        projection._SOURCES[lanelet_map] = osm
         try:
             with pytest.raises(ValueError, match="content pack"):
                 sight.occlusion_for(lanelet_map)
         finally:
-            sight._SOURCES.pop(lanelet_map, None)
+            projection._SOURCES.pop(lanelet_map, None)
 
     def test_pack_occlusion_reads_a_pack_s_and_nothing_else(
         self, tmp_path: Path

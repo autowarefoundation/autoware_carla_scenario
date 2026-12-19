@@ -34,12 +34,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Sequence
 
 from ..kinematics.angle import normalize_angle_rad
 from ..number_settings import finite_number_setting, number_setting
 from ..utils.polygon import Point, cross, oriented_box, point_segment_distance
 from .geometry import Pose
+
+if TYPE_CHECKING:
+    from ..route.sight import Occlusion, Point3
 
 __all__ = [
     "DEFAULT_ACTOR_SENSOR_LOGICAL_ID",
@@ -272,25 +275,12 @@ class _Occluder:
         return _inside(((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0), corners)
 
 
-#: A point in three dimensions.
-Point3 = Tuple[float, float, float]
-
-
-class _Background(Protocol):
-    """A static background seen through, as ``mini_carla.occlusion.Occlusion``
-    is one (:class:`~autoware_carla_scenario.route.sight.Occlusion`)."""
-
-    def visible(self, eye: Point3, targets: Sequence[Point3]) -> List[bool]:
-        """Whether each of *targets* is seen from *eye*, in the map frame."""
-        ...
-
-
 @dataclass(frozen=True)
 class StaticBackground:
     """A map's static background (a content pack's point cloud map), placed
     relative to the local frame."""
 
-    occlusion: _Background
+    occlusion: Occlusion
     offset: Point3 = (0.0, 0.0, 0.0)
     """The local frame's origin in the background's (the map frame): CARLA's
     world is the map's with y flipped, shifted by the projector's offset and
@@ -350,13 +340,12 @@ def visible_actors(
         )
 
     def seen_by(index: int, sensor: SensorView) -> bool:
-        points = [
-            point
-            for point in _samples(occluders[index].corners, occluders[index].centre)
-            if seen(index, sensor, point)
-        ]
-        if not points or background is None or not occlusion:
-            return bool(points)
+        samples = _samples(occluders[index].corners, occluders[index].centre)
+        if background is None or not occlusion:
+            return any(seen(index, sensor, point) for point in samples)
+        points = [point for point in samples if seen(index, sensor, point)]
+        if not points:
+            return False
         # Last, and in one call per sensor: the sight lines no road user cut.
         height = footprints[index].z
         return any(

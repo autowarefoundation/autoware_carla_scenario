@@ -422,6 +422,12 @@ class _Wall:
         self.y_from = y_from
         self.eyes: list[tuple[float, float, float]] = []
 
+    def ground_at(self, x: float, y: float) -> Optional[float]:
+        return 0.0
+
+    def __len__(self) -> int:
+        return 1
+
     def visible(
         self,
         eye: tuple[float, float, float],

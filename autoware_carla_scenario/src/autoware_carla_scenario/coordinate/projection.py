@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import weakref
 from pathlib import Path
 from typing import Any, Optional, cast
 
@@ -43,7 +44,6 @@ import lanelet2.io
 import lanelet2.projection
 
 from ..number_settings import finite_number_setting
-from ..route.sight import register_map_source
 
 logger = logging.getLogger(__name__)
 
@@ -660,7 +660,7 @@ def load_lanelet2(
     projector, name = resolve_projector(path, origin, projector_type)
     lanelet_map = lanelet2.io.load(str(path), projector)
     if name != LOCAL_XY:
-        register_map_source(lanelet_map, path)
+        _record_source(lanelet_map, path)
         return lanelet_map, projector, name
     worst = _worst_local_offset(lanelet_map)
     if worst > LOCAL_READINGS_TOLERANCE:
@@ -671,7 +671,25 @@ def load_lanelet2(
         # readings agree (every official CARLA town).
         lanelet_map = lanelet2.io.load(str(path), projector, parser=AUTOWARE_PARSER)
     lanelet_map = _read_local_tags(lanelet_map, path, worst)
-    # Where it came from: a route search's sight distances read the point
-    # cloud map beside it (route/sight.py).
-    register_map_source(lanelet_map, path)
+    _record_source(lanelet_map, path)
     return lanelet_map, projector, name
+
+
+#: Where each map :func:`load_lanelet2` read came from.
+_SOURCES: "weakref.WeakKeyDictionary[lanelet2.core.LaneletMap, Path]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _record_source(lanelet_map: lanelet2.core.LaneletMap, path: Path) -> None:
+    try:
+        _SOURCES[lanelet_map] = path.absolute()
+    except TypeError:  # a map type that takes no weak reference
+        logger.debug("Cannot record where %r was read from", lanelet_map)
+
+
+def lanelet2_source(lanelet_map: lanelet2.core.LaneletMap) -> Optional[Path]:
+    """The file :func:`load_lanelet2` read *lanelet_map* from, or ``None``
+    for a map it did not read: what finds the point cloud map beside it, for a
+    route search's sight distances (route/sight.py)."""
+    return _SOURCES.get(lanelet_map)

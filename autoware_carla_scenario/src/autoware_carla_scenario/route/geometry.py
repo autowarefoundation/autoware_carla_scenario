@@ -1266,20 +1266,17 @@ class MapFeatures:
         self, way: Sequence[ConstLanelet], entry: Optional[ConstLanelet] = None
     ) -> dict[str, float]:
         """The sight distance on each side of the junction *way* drives
-        through, from *entry* (:func:`~.sight.junction_sight`); read from
-        the map's point cloud map (:func:`~.sight.occlusion_for`) the first
-        time.
-
-        Raises:
-            ValueError: If the map has no point cloud map.
+        through, from *entry* (:func:`~.sight.junction_sight`), against
+        :attr:`occlusion`, which must be set
+        (:func:`~.search.find_route_matches` sets it).
         """
-        from .sight import junction_sight, occlusion_for  # noqa: PLC0415
+        from .sight import junction_sight  # noqa: PLC0415
 
+        if self.occlusion is None:
+            raise ValueError("a sight distance needs the map's static background")
         key = (-1 if entry is None else int(entry.id), *(int(ll.id) for ll in way))
         known = self._sight.get(key)
         if known is None:
-            if self.occlusion is None:
-                self.occlusion = occlusion_for(self.map)
             known = junction_sight(self, self.occlusion, way, entry)
             self._sight[key] = known
         return known
