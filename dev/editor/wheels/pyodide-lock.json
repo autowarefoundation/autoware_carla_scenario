@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "d3903c7b5e7996f518cf77d68e662a00752dbba1dd373002011eaf9c17545cf3",
+   "sha256": "033ba97799f4d45e2f40548e419bc4ef7167bccad87d435fca10afaa8299f786",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -54,7 +54,7 @@
     "simple-lanelet2",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-34.9.2-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-34.9.3-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -62,9 +62,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "1e0f186d531f91df1be10f7aa36cc1a674928e8b1aa5f0ad306e5ef1d0f6fddd",
+   "sha256": "198d81f1ec6906a85440832d05afe643342f4e3c71e46cd7270ec5a0718b6bb2",
    "unvendored_tests": false,
-   "version": "34.9.2"
+   "version": "34.9.3"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -86,16 +86,16 @@
     "protobuf",
     "scipy"
    ],
-   "file_name": "https://files.pythonhosted.org/packages/bd/dc/b088afe1d074d3dd1230245248626d8af4fbcde6c8baaa1811465e8ce074/carla_driver_interface-2.9.0-py3-none-any.whl",
+   "file_name": "https://files.pythonhosted.org/packages/40/bc/319d6b9c68abf292645bbebcb97103cfce9c5caf3ba3947d2c3d7b6aab42/carla_driver_interface-2.10.1-py3-none-any.whl",
    "imports": [
     "carla_driver_interface"
    ],
    "install_dir": "site",
    "name": "carla-driver-interface",
    "package_type": "package",
-   "sha256": "c7e263a5fe604494ea75810d44ed0b6e7bda9c5a9b63347e772234bfbfdd4936",
+   "sha256": "7094fb276723eb6d55502d6a2010133a93dc215638a9cedb87ad747a1524996c",
    "unvendored_tests": false,
-   "version": "2.9.0"
+   "version": "2.10.1"
   },
   "certifi": {
    "depends": [],
@@ -429,7 +429,7 @@
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "bbdaaa496d052568d9b37a2681ff0db29bfd5918cace545ebee67c563bdaa11a",
+   "sha256": "14e49a149f0ad71badedde17710183cac9ae3c740e6f61e4c6a40525fb80eae2",
    "unvendored_tests": false,
    "version": "0.1.0"
   },
