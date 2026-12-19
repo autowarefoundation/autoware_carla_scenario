@@ -177,8 +177,13 @@ the desktop viewer, their eyes in the blueprint panel do the same).
 this run*; run it again to see the change.
 
 The first run downloads the bundle (Pyodide, the framework and every wheel
-its run installs, about 65 MB, from this site: nothing is fetched from
-elsewhere) and takes a minute; later runs in the same tab reuse it.
+its run installs, about 46 MB, from this site, PyPI and Pyodide's CDN) and
+takes a minute; later runs in the same tab reuse it. What a run derives from
+the map -- its OpenDRIVE roads, its Lanelet2 height -- is kept in the
+browser's IndexedDB, so the first run after the page is opened again does not
+build it again (a few seconds on a large map). The browser keeps up to 64 MiB
+of it, the maps run least recently dropped first; a private window keeps it
+for the tab only.
 
 The preview's backend is fixed, and it is **not CARLA**: mini-carla, a
 kinematic simulator that speaks CARLA's client API. So:
