@@ -1357,6 +1357,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#upgrading-an-exported-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading an exported package
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-scenario-id-names-the-package" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2638,6 +2649,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#upgrading-an-exported-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading an exported package
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-scenario-id-names-the-package" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2911,6 +2933,27 @@ in a scenario package for example:</p>
 newer than the release reading it is refused, by the editor too (a draft a
 newer version of this site saved, for one): open it in that version
 (<code>&lt;site&gt;/&lt;version&gt;/editor/</code>), or upgrade the framework.</p>
+<h3 id="upgrading-an-exported-package">Upgrading an exported package<a class="headerlink" href="#upgrading-an-exported-package" title="Permanent link">&para;</a></h3>
+<p>An exported package is generated from its document, so it is upgraded by
+exporting the document again with the newer release -- <code>scenario-document
+upgrade</code> does that in place:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Upgrade to the installed release (-n lists what would change first)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario<span class="w"> </span>-n
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># ... or to a given one</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>uvx<span class="w"> </span>--from<span class="w"> </span>autoware-carla-scenario<span class="o">==</span>X.Y.Z<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
+</code></pre></div>
+<p>It migrates the document to the current format, exports it into a scratch
+directory with the same checks as any export (lock, <code>uv sync --locked</code>, the
+package's own tests), then writes each file that export generated into the
+package and removes the ones the old export generated and the new one does
+not. The manifest lists every generated file (<code>generated</code>, manifest format
+4); for a package exported before that, only the files its manifest's
+<code>files</code> map names are removed. Everything else -- <code>.git</code>, a CI workflow,
+files of your own -- is left alone, but a generated file you edited is
+overwritten: commit first, and read the diff. A package with nothing to
+change is left byte for byte as it was. The wheelhouse is not rebuilt:
+<code>scenario-document export</code> builds a new one.</p>
 <h3 id="the-scenario-id-names-the-package">The scenario id names the package<a class="headerlink" href="#the-scenario-id-names-the-package" title="Permanent link">&para;</a></h3>
 <p>The package is named after the document's <strong>id</strong> (lower-case letters, digits
 and <code>_</code>, starting with a letter), with <code>_scenario</code> added: <code>my_cut_in</code> exports
@@ -2923,12 +2966,12 @@ refuses an id whose package would be the framework's own
 <p>An exported scenario plugs in through the entry point every scenario package
 uses (see <a href="../architecture/">Architecture</a>); installed from its wheelhouse, the
 <code>scenario</code> command is on the venv's <code>PATH</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>.venv/bin/scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="c1"># For a document whose entity is spawned by a constraint search, sweep</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># every lanelet its constraints match (the starter's spawns are fixed):</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>.venv/bin/scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>.venv/bin/scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="c1"># For a document whose entity is spawned by a constraint search, sweep</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># every lanelet its constraints match (the starter's spawns are fixed):</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>.venv/bin/scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
 </code></pre></div>
 <p><code>map=nishishinjuku</code> is the starter's <strong>Hydra map group</strong>. A document whose map
 is named by a <code>source</code> or a <code>directory</code> is on no built-in group, so its package
@@ -2957,7 +3000,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 03:27:44 UTC"><span class="timeago" datetime="2026-12-19T03:27:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 03:27:44 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 04:25:33 UTC"><span class="timeago" datetime="2026-12-19T04:25:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 04:25:33 UTC">2026-12-19</span>
   </span>
 
     

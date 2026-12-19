@@ -7551,8 +7551,14 @@ says. <code>scenario-document</code> is what the framework does with such a docu
 <a id="__codelineno-42-16" name="__codelineno-42-16" href="#__codelineno-42-16"></a><span class="c1"># ... or the wheelhouse alone, zipped under its own directory</span>
 <a id="__codelineno-42-17" name="__codelineno-42-17" href="#__codelineno-42-17"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_scenario.yaml<span class="w"> </span>-o<span class="w"> </span>my_scenario.zip
 <a id="__codelineno-42-18" name="__codelineno-42-18" href="#__codelineno-42-18"></a>
-<a id="__codelineno-42-19" name="__codelineno-42-19" href="#__codelineno-42-19"></a><span class="c1"># Write the schema the web editor generates its forms from</span>
-<a id="__codelineno-42-20" name="__codelineno-42-20" href="#__codelineno-42-20"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>schema<span class="w"> </span>-o<span class="w"> </span>editor_schema.json
+<a id="__codelineno-42-19" name="__codelineno-42-19" href="#__codelineno-42-19"></a><span class="c1"># Upgrade an exported package to this release: migrate its document, export</span>
+<a id="__codelineno-42-20" name="__codelineno-42-20" href="#__codelineno-42-20"></a><span class="c1"># it again, and replace only the files the export generates (-n: list what</span>
+<a id="__codelineno-42-21" name="__codelineno-42-21" href="#__codelineno-42-21"></a><span class="c1"># would change). To upgrade to a given release, run that one:</span>
+<a id="__codelineno-42-22" name="__codelineno-42-22" href="#__codelineno-42-22"></a><span class="c1">#   uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade PKG</span>
+<a id="__codelineno-42-23" name="__codelineno-42-23" href="#__codelineno-42-23"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>exports/my_scenario_scenario<span class="w"> </span>-n
+<a id="__codelineno-42-24" name="__codelineno-42-24" href="#__codelineno-42-24"></a>
+<a id="__codelineno-42-25" name="__codelineno-42-25" href="#__codelineno-42-25"></a><span class="c1"># Write the schema the web editor generates its forms from</span>
+<a id="__codelineno-42-26" name="__codelineno-42-26" href="#__codelineno-42-26"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>schema<span class="w"> </span>-o<span class="w"> </span>editor_schema.json
 </code></pre></div>
 <p><code>export</code> locks the package, checks the lock with <code>uv sync --locked</code> and runs
 the package's own tests before it builds the wheelhouse
@@ -7773,7 +7779,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 03:27:44 UTC"><span class="timeago" datetime="2026-12-19T03:27:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 03:27:44 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 04:25:33 UTC"><span class="timeago" datetime="2026-12-19T04:25:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 04:25:33 UTC">2026-12-19</span>
   </span>
 
     
