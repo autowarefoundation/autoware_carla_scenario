@@ -1,0 +1,86 @@
+name: Scenario upgrade
+
+# Proves the upgrade-scenario-package action end to end: export a package
+# with an older release from PyPI, upgrade it with the action to the newest
+# release (a dry run: no pull request), and check that it upgraded and that
+# the scenario's preview agrees before and after. The pull request it would
+# open is covered by test_upgrade_action.py. A pull request runs it when it
+# changes the action; the nightly run catches a release that breaks it.
+on:
+  pull_request:
+    branches: [ master, main, develop ]
+    paths:
+      - ".github/actions/upgrade-scenario-package/**"
+      - ".github/workflows/scenario-upgrade.yml"
+  schedule:
+    - cron: '40 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The release the package is exported with: the first whose preview runs
+  # from PyPI, so the oldest the action compares.
+  FROM_RELEASE: "34.12.0"
+
+jobs:
+  upgrade:
+    name: upgrade a package (dry run)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: latest
+          enable-cache: false
+
+      - name: Export a package with ${{ env.FROM_RELEASE }}
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}"
+          tool=(uvx --from "autoware-carla-scenario==${FROM_RELEASE}")
+          "${tool[@]}" python -c "
+          from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+          from autoware_carla_scenario.authoring.starter import new_document
+          print(dump_document_yaml(new_document()), end='')
+          " > doc.yaml
+          SCENARIO_EXPORT_FRAMEWORK_VERSION="${FROM_RELEASE}" \
+            "${tool[@]}" scenario-document export doc.yaml -o packages --no-tests
+          cd packages/my_cut_in_scenario
+          git init -q -b main
+          git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -q -m "Exported with ${FROM_RELEASE}"
+
+      - name: Upgrade it
+        id: upgrade
+        uses: ./.github/actions/upgrade-scenario-package
+        with:
+          package-path: ${{ runner.temp }}/packages/my_cut_in_scenario
+          xodr: data/nishishinjuku_carla.xodr
+          osm: data/nishishinjuku.osm
+          create-pr: "false"
+
+      - name: Check the outcome
+        env:
+          UPGRADED: ${{ steps.upgrade.outputs.upgraded }}
+          FROM: ${{ steps.upgrade.outputs.from }}
+          TO: ${{ steps.upgrade.outputs.to }}
+          COMPATIBLE: ${{ steps.upgrade.outputs.compatible }}
+        run: |
+          set -euo pipefail
+          echo "upgraded=${UPGRADED} from=${FROM} to=${TO} compatible=${COMPATIBLE}"
+          test "${UPGRADED}" = true
+          test "${FROM}" = "${FROM_RELEASE}"
+          test "${COMPATIBLE}" = true
+          cd "${RUNNER_TEMP}/packages/my_cut_in_scenario"
+          grep -q "autoware-carla-scenario==${TO}" pyproject.toml
+          git status --short
