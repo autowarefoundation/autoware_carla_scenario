@@ -121,9 +121,9 @@ class DespawnAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Hand the entity back, stop hearing it, destroy it, forget it; or
         take the prop away."""
-        if self._name:
-            from .spawn import remove_prop  # noqa: PLC0415
+        from .spawn import remove_prop  # noqa: PLC0415
 
+        if self._name:
             if remove_prop(self._name):
                 logger.info("%s: prop '%s' removed", self.label, self._name)
             elif self._report_missing():
@@ -131,8 +131,6 @@ class DespawnAction(BaseAction):
                 # firing, said once (#2719).
                 logger.warning("%s: no prop '%s' to remove", self.label, self._name)
             return
-        from .spawn import remove_prop  # noqa: PLC0415
-
         if remove_prop(self._entity_name):
             # A prop entity, which a SpawnAction put in under its role
             # (SpawnAction.as_prop).

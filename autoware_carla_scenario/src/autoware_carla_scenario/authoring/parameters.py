@@ -755,16 +755,20 @@ def resolve_document(
         resolved = number(value, 1)
         return bool(resolved != 0)
 
-    def chosen_kind(entity: dict[str, Any]) -> None:
-        # The choice's kind and model become the entity's; a model it leaves
-        # out is the kind's default (the model fills an unset blueprint).
-        choice = entity["kind"]
+    def chosen(choice: Mapping[str, Any]) -> Any:
+        # A model or a kind choice's pick; one that does not evaluate (not
+        # strict) its first: the validator reports the expression.
         try:
-            option = choose_model(choice["by"], choice["choices"], numbers)
+            return choose_model(choice["by"], choice["choices"], numbers)
         except ExpressionError:
             if strict:
                 raise
-            option = choice["choices"][0]
+            return choice["choices"][0]
+
+    def chosen_kind(entity: dict[str, Any]) -> None:
+        # The choice's kind and model become the entity's; a model it leaves
+        # out is the kind's default (the model fills an unset blueprint).
+        option = chosen(entity["kind"])
         entity["kind"] = option["kind"]
         entity["size"] = option["size"]
         entity["color"] = option["color"]
@@ -788,15 +792,7 @@ def resolve_document(
                 # reports the expression.
                 entity["size"][key] = number(entity["size"][key], 1.0)
         if isinstance(entity.get("vehicle_type"), Mapping):
-            choice = entity["vehicle_type"]
-            try:
-                entity["vehicle_type"] = choose_model(
-                    choice["by"], choice["choices"], numbers
-                )
-            except ExpressionError:
-                if strict:
-                    raise
-                entity["vehicle_type"] = choice["choices"][0]
+            entity["vehicle_type"] = chosen(entity["vehicle_type"])
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])

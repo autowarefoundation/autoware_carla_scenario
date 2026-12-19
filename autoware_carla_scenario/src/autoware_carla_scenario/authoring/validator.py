@@ -1513,19 +1513,27 @@ def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
         )
     # The prop it names, as SpawnAction asks: one static.prop.* id, not a
     # glob or a vehicle (#3298).  A ``${...}`` reference is Hydra's to resolve.
-    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
-
     blueprint = _value(node, "blueprint")
     if isinstance(blueprint, str) and "${" not in blueprint:
-        try:
-            check_prop_blueprint("prop", blueprint)
-        except ValueError:
-            out.error(
-                f"{path}.blueprint",
-                "A prop is one CARLA prop blueprint (static.prop.*, no "
-                f"wildcards), not {blueprint!r}.",
-                node.id,
-            )
+        _check_prop_blueprint(out, f"{path}.blueprint", blueprint, node.id)
+
+
+def _check_prop_blueprint(
+    out: _Collector, path: str, blueprint: str, object_id: str
+) -> None:
+    """A prop's *blueprint* -- a Spawn card's, a prop entity's -- is one
+    ``static.prop.*`` id, as :class:`~..actions.spawn.SpawnAction` asks."""
+    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
+
+    try:
+        check_prop_blueprint("prop", blueprint)
+    except ValueError:
+        out.error(
+            path,
+            "A prop is one CARLA prop blueprint (static.prop.*, no "
+            f"wildcards), not {blueprint!r}.",
+            object_id,
+        )
 
 
 def _has_place(node: ActionNode | ConditionNode) -> bool:
@@ -2281,17 +2289,7 @@ def _check_prop_model(out: _Collector, path: str, entity: Entity) -> None:
     """Check a ``prop`` entity's model: one ``static.prop.*`` blueprint,
     as a Spawn card's prop is held to (``SpawnAction``, #3298), and no size,
     which nothing reads -- a prop is the blueprint it names."""
-    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
-
-    try:
-        check_prop_blueprint("prop", entity.blueprint)
-    except ValueError:
-        out.error(
-            f"{path}.vehicle_type",
-            "A prop is one CARLA prop blueprint (static.prop.*, no "
-            f"wildcards), not {entity.blueprint!r}.",
-            entity.id,
-        )
+    _check_prop_blueprint(out, f"{path}.vehicle_type", entity.blueprint, entity.id)
     if entity.size is not None:
         out.error(
             f"{path}.size",

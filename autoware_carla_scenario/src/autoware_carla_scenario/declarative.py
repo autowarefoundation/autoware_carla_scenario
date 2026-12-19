@@ -27,7 +27,7 @@ from .authoring.models import Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
 from .action_state import ActionState
-from .actions.base import TickTiming
+from .actions.base import TickTiming, check_required_blueprints
 from .conditions import TimeoutCondition
 from .signals import (
     build_controllers,
@@ -1155,8 +1155,6 @@ class DeclarativeScenario(BaseScenario):
                 role,
             )
             return
-        from .actions.base import check_required_blueprints  # noqa: PLC0415
-
         place = SpawnAction(
             role,
             label=entity.id,
