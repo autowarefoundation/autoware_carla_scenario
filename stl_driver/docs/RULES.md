@@ -639,10 +639,37 @@ clear of traffic in the lane the shift moves into.
 Until the ego has left its lane (moved `lane_change_settled_m` off where it
 last kept to it), the route is shifted only while the way round is clear:
 no road user moving faster than `stopped_speed_mps` is forecast, at
-constant velocity over the horizon, on the far side of the ego's own
-footprint and within `collision_margin_m` of the band the ego sweeps moving
-out, anywhere from beside the ego to past the vehicle -- a car coming up
-behind in that lane, or one coming the other way (`pass_way_blocked`).
+constant velocity until the ego is back in its lane, on the far side of the
+ego's own footprint and within `collision_margin_m` of the band the ego
+sweeps moving out, anywhere from beside the ego to as far as it can have
+got by then -- a car coming up behind in that lane, or one coming the other
+way (`pass_way_blocked`).
+
+How long the ego is out of its lane follows from the pass itself
+(`PassSweep`), not from a fixed time.  The pass lets go of the vehicle once
+the ego's rear is past its front, and the plans then bring the ego back onto
+the route over `max(8 m, cruise_speed_mps x horizon)` (32 m by default, how
+far a plan's lateral offset takes to settle).  The time to cover that from
+where the ego is, at the pace `makes_progress` expects (speeding up at
+`pace_accel_mps2` to the target speed, never reckoned below
+`creep_speed_mps`), is the time looked over, plus one plan horizon: until
+then the plans see whatever comes within that horizon, and an ego still
+out of its lane stops for it there rather than get back.  How far the ego
+can have got by a time is reckoned as fast as a plan may go (the envelope's
+highest acceleration, to `speed_tolerance_mps` over the target).  With the
+default settings, from rest just behind a parked car, the time is about
+12.5 s and the band reaches about 52 m ahead, so an oncoming car holds the
+pass while its centre is within about `55 m + 12.5 s x its speed`: 155 m at
+8 m/s, 230 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+asserts these).  A blocked pass reports the time as `pass_horizon_s` and
+how far ahead the ego is back in its lane as `pass_back_m`.
+
+The check sees only the road users the runtime reports, and the driver is
+not told how far that is: road it cannot see counts as empty.  The
+runtime's `actor_horizon_m` (150 m by default, less with `actor_sensors`)
+covers the distance above only for oncoming traffic slower than about
+7.5 m/s; a faster car beyond it is not held for, and can still meet the ego
+in the oncoming lane (#3721).
 Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
 far back as it follows a lead; and the shift ramps out from where the ego
 is, not from where the pass was first called for.  The plans alone did not

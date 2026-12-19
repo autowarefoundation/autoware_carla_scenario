@@ -843,3 +843,43 @@ fn waits_in_its_lane_for_oncoming_traffic_then_goes_round_a_parked_car() {
         assert!(run.final_x > 55.0, "never went round: {case}");
     }
 }
+
+/// Going round a car parked in its lane, from rest, into the lane of an
+/// oncoming car that never gives way, started at a sweep of distances: the
+/// ego goes round only if the car cannot reach it before it is back in its
+/// lane, and otherwise waits in its lane until the car has come by. (The way
+/// round was looked over a fixed 4 s: an oncoming car farther off than that
+/// when the pass set out still met the ego, which was slower getting past
+/// the parked car and back than 4 s, in the oncoming lane.)
+#[test]
+fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_it() {
+    let config = StlDriverConfig::default();
+    // Straight away: once the passing rules have waited and the indicator
+    // has been on for its lead.
+    let straight_away = config.passing.wait_s + config.signalling.lane_change_lead_s;
+    for (speed, starts) in [
+        (8.0, vec![60.0, 80.0, 100.0, 120.0, 140.0, 160.0, 200.0]),
+        (13.9, vec![100.0, 160.0, 220.0, 300.0]),
+    ] {
+        for &start in &starts {
+            let parked = Vehicle::at(12.0, -0.7, 0.0, 0.0);
+            let oncoming = vec![Vehicle::at(start, 3.6, std::f64::consts::PI, speed)];
+            // Come by once its rear is behind the ego's rear axle.
+            let clear = |traffic: &[Vehicle], x: f64| traffic[0].xy[0] + 2.25 < x;
+            let run = round_a_parked_car(0.0, parked, oncoming, 400, clear);
+            let case = format!("oncoming at {speed} m/s from {start} m: {run:?}");
+            assert!(run.nearest > 0.3, "{case}");
+            assert!(run.final_x > 30.0, "never went round: {case}");
+            if start == *starts.last().unwrap() {
+                // Far enough off to go round before it comes by.
+                let moved = run.moved_out_s.unwrap();
+                assert!(moved < straight_away, "waited for it: {case}");
+            } else {
+                assert!(
+                    run.out_before_clear < 0.5,
+                    "moved out into the oncoming car's way: {case}"
+                );
+            }
+        }
+    }
+}

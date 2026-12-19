@@ -423,6 +423,35 @@ pub struct Kinematics<R> {
     pub offset_ss: Vec<R>,
 }
 
+/// Distance over which a plan's lateral offset settles from the ego's to
+/// where the plan takes it, m: `max(8 m, cruise x horizon)`.
+pub fn offset_settle_m(config: &StlDriverConfig) -> f64 {
+    8.0f64.max(config.cruise_speed_mps * config.horizon.duration_s())
+}
+
+/// Distance covered in `duration_s` speeding up from `speed0_mps` at
+/// `accel_mps2` to `top_mps` and holding it there, m: the motion
+/// `makes_progress`'s pace and a pass's look ahead are reckoned with.
+/// `speed0_mps` is at most `top_mps`.
+pub fn ramp_distance_m(speed0_mps: f64, top_mps: f64, accel_mps2: f64, duration_s: f64) -> f64 {
+    let ramp_s = duration_s.min((top_mps - speed0_mps) / accel_mps2);
+    let ramp_m = speed0_mps * ramp_s + 0.5 * accel_mps2 * ramp_s.powi(2);
+    let end_speed = speed0_mps + accel_mps2 * ramp_s;
+    ramp_m + end_speed * (duration_s - ramp_s)
+}
+
+/// How long the motion of [`ramp_distance_m`] takes to cover `distance_m`,
+/// s: its inverse. `top_mps` is positive.
+pub fn ramp_time_s(speed0_mps: f64, top_mps: f64, accel_mps2: f64, distance_m: f64) -> f64 {
+    let distance = distance_m.max(0.0);
+    let ramp_s = (top_mps - speed0_mps) / accel_mps2;
+    let ramp_m = (top_mps * top_mps - speed0_mps * speed0_mps) / (2.0 * accel_mps2);
+    if distance >= ramp_m {
+        return ramp_s + (distance - ramp_m) / top_mps;
+    }
+    ((speed0_mps * speed0_mps + 2.0 * accel_mps2 * distance).sqrt() - speed0_mps) / accel_mps2
+}
+
 /// The integrated plan of `params` in `bounds`.
 pub fn kinematics<R: Real>(
     params: &[R; N_PARAMS],
@@ -435,7 +464,7 @@ pub fn kinematics<R: Real>(
     let n = horizon.n_steps;
     let (knots, offsets) = map_params(params, inputs.accel0_mps2, bounds);
     let times = bounds.times;
-    let reference = 8.0f64.max(config.cruise_speed_mps * horizon.duration_s());
+    let reference = offset_settle_m(config);
     let d0 = inputs.offset0_m;
     let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
     let mut k = Kinematics {
@@ -994,4 +1023,29 @@ fn headway_slack<R: Real>(
         .clamp_min(limits.standstill_gap_m);
     let gap = -station + lead - limits.ego_front_m();
     saturate(gap - required, cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ramp_time_is_the_inverse_of_the_ramp_distance() {
+        // From rest to 8 m/s at 1.5 m/s^2: 5.33 s and 21.3 m of speeding up.
+        for (speed0, distance) in [
+            (0.0, 5.0),
+            (0.0, 21.0),
+            (0.0, 47.0),
+            (3.0, 30.0),
+            (8.0, 40.0),
+        ] {
+            let t = ramp_time_s(speed0, 8.0, 1.5, distance);
+            assert!((ramp_distance_m(speed0, 8.0, 1.5, t) - distance).abs() < 1e-9);
+        }
+        assert!(
+            (ramp_time_s(0.0, 8.0, 1.5, 47.0) - (16.0 / 3.0 + (47.0 - 64.0 / 3.0) / 8.0)).abs()
+                < 1e-12
+        );
+        assert_eq!(ramp_time_s(5.0, 8.0, 1.5, -1.0), 0.0);
+    }
 }
