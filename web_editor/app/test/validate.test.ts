@@ -60,7 +60,10 @@ describe("browser validation", () => {
       id: "obstacle",
       kind: {
         by: "${obstacle_kind}",
-        choices: [{ kind: "pedestrian" }, { kind: "prop", vehicle_type: "static.prop.creasedbox01" }],
+        choices: [
+          { kind: "pedestrian" },
+          { kind: "prop", vehicle_type: "static.prop.creasedbox01" },
+        ],
       },
     };
     delete obstacle.vehicle_type;
