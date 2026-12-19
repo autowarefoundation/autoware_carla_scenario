@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import weakref
 from pathlib import Path
 from typing import Any, Optional, cast
 
@@ -659,6 +660,7 @@ def load_lanelet2(
     projector, name = resolve_projector(path, origin, projector_type)
     lanelet_map = lanelet2.io.load(str(path), projector)
     if name != LOCAL_XY:
+        _record_source(lanelet_map, path)
         return lanelet_map, projector, name
     worst = _worst_local_offset(lanelet_map)
     if worst > LOCAL_READINGS_TOLERANCE:
@@ -668,4 +670,26 @@ def load_lanelet2(
         # read of a map that is wrong without it, and nothing for one whose
         # readings agree (every official CARLA town).
         lanelet_map = lanelet2.io.load(str(path), projector, parser=AUTOWARE_PARSER)
-    return _read_local_tags(lanelet_map, path, worst), projector, name
+    lanelet_map = _read_local_tags(lanelet_map, path, worst)
+    _record_source(lanelet_map, path)
+    return lanelet_map, projector, name
+
+
+#: Where each map :func:`load_lanelet2` read came from.
+_SOURCES: "weakref.WeakKeyDictionary[lanelet2.core.LaneletMap, Path]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _record_source(lanelet_map: lanelet2.core.LaneletMap, path: Path) -> None:
+    try:
+        _SOURCES[lanelet_map] = path.absolute()
+    except TypeError:  # a map type that takes no weak reference
+        logger.debug("Cannot record where %r was read from", lanelet_map)
+
+
+def lanelet2_source(lanelet_map: lanelet2.core.LaneletMap) -> Optional[Path]:
+    """The file :func:`load_lanelet2` read *lanelet_map* from, or ``None``
+    for a map it did not read: what finds the point cloud map beside it, for a
+    route search's sight distances (route/sight.py)."""
+    return _SOURCES.get(lanelet_map)

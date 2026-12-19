@@ -144,7 +144,7 @@ Autoware publishes, and the one the editor's Map library looks for:
 autoware_maps/Town10HD_Opt
 ├── lanelet2_map.osm          # the map
 ├── map_projector_info.yaml   # the projection it is read with
-└── pointcloud_map.pcd        # not read by this framework, and not downloaded
+└── pointcloud_map.pcd        # downloaded only for a sight distance or actor occlusion
 ```
 
 Only the files this framework reads are pulled out of git-lfs — the `.osm`, the
@@ -155,7 +155,13 @@ repository root, after the repository): that is the one
 `map.overwrite_xodr` installs into CARLA. Otherwise the map is ambiguous and
 refused, naming the files, rather than read from whichever sorts first. The point cloud stays a
 pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
-from costing 22 MB. `git lfs pull` runs only while one of those files is still
+from costing 22 MB. The exception is a content pack's Autoware map
+(`<pack>/Content/HDMaps/<Map>/autoware`): a route search with a
+`sight_left` / `sight_right` / `sight_opposite` range or
+`driver.actor_occlusion` reads its point cloud as the static background
+(logical_scenarios.md, *Sight distances*), so then, and only then, the pack's
+own `carla-pack.json` and `Content/Config/roadgen_asset.json` are checked out
+too, and the point cloud is pulled out of git-lfs. `git lfs pull` runs only while one of those files is still
 a pointer -- not for a repository without LFS, and not on **Refresh** or **Pin
 to commit** when nothing changed -- so git-lfs is needed only for a map that
 keeps its files in LFS, and then a missing one is reported as such. A `.osm`,

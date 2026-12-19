@@ -8,6 +8,7 @@ only when one of them sees it.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any, Optional
 
 import pytest
@@ -16,10 +17,13 @@ from autoware_carla_scenario.driver.actor_visibility import (
     ActorFootprint,
     ActorSensorConfig,
     SensorView,
+    StaticBackground,
     visible_actors,
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
 from autoware_carla_scenario.driver.geometry import Pose
+from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.driver import renderer
 from autoware_carla_scenario.driver.renderer import RendererDataBuilder
 from autoware_carla_scenario.perception_fault import (
     PerceivedCategory,
@@ -401,3 +405,150 @@ def test_a_fault_and_the_sensors_each_take_their_rows() -> None:
     # 106 as it is, 108 with the fault, 110 missed by the sensors.
     assert list(_numeric(annotations.box_offsets)) == [0, 1, 2, 2]
     assert list(_numeric(annotations.values.boxes.labels)) == [1, 7]
+
+
+# ---------------------------------------------------------------------------
+# The static background: a content pack's point cloud map
+# ---------------------------------------------------------------------------
+
+
+class _Wall:
+    """A background with a wall across x = *x* from y = *y_from* up, up to
+    *top* m high, in its own frame; records the sight lines it was asked."""
+
+    def __init__(self, x: float, top: float = 3.0, y_from: float = -math.inf) -> None:
+        self.x = x
+        self.top = top
+        self.y_from = y_from
+        self.eyes: list[tuple[float, float, float]] = []
+
+    def ground_at(self, x: float, y: float) -> Optional[float]:
+        return 0.0
+
+    def __len__(self) -> int:
+        return 1
+
+    def visible(
+        self,
+        eye: tuple[float, float, float],
+        targets: Sequence[tuple[float, float, float]],
+    ) -> list[bool]:
+        self.eyes.append(eye)
+        flags = []
+        for target in targets:
+            if (eye[0] - self.x) * (target[0] - self.x) >= 0.0:
+                flags.append(True)
+                continue
+            t = (self.x - eye[0]) / (target[0] - eye[0])
+            y = eye[1] + t * (target[1] - eye[1])
+            z = eye[2] + t * (target[2] - eye[2])
+            flags.append(not (y >= self.y_from and z <= self.top))
+        return flags
+
+
+def test_the_background_hides_what_is_behind_it() -> None:
+    background = StaticBackground(_Wall(15.0))
+    cars = [_car(10.0), _car(25.0)]
+    seen = visible_actors([_front()], cars, occlusion=True, background=background)
+    assert seen == [True, False]
+
+
+def test_the_background_needs_occlusion() -> None:
+    background = StaticBackground(_Wall(15.0))
+    cars = [_car(10.0), _car(25.0)]
+    assert visible_actors([_front()], cars, occlusion=False, background=background) == [
+        True,
+        True,
+    ]
+
+
+def test_a_car_half_behind_the_background_is_still_seen() -> None:
+    # The wall covers y >= 0 only: the car's right half is in sight.
+    background = StaticBackground(_Wall(15.0, y_from=0.0))
+    seen = visible_actors(
+        [_front()], [_car(25.0)], occlusion=True, background=background
+    )
+    assert seen == [True]
+
+
+def test_the_sensor_looks_over_a_low_wall_from_its_height() -> None:
+    wall = _Wall(15.0, top=1.0)
+    car = ActorFootprint(x=25.0, y=0.0, yaw=0.0, length=4.8, width=2.0, z=0.8)
+    background = StaticBackground(wall)
+    high = ActorSensorConfig(position_z=1.6).view(Pose.identity())
+    low = ActorSensorConfig(position_z=0.5).view(Pose.identity())
+    assert visible_actors([high], [car], occlusion=True, background=background) == [
+        True
+    ]
+    assert wall.eyes[-1] == pytest.approx((0.0, 0.0, 1.6))
+    assert visible_actors([low], [car], occlusion=True, background=background) == [
+        False
+    ]
+
+
+def test_the_background_is_placed_by_its_offset() -> None:
+    # The wall is at x = 1015 in the map frame: x = 15 in the local one.
+    background = StaticBackground(_Wall(1015.0), offset=(1000.0, 0.0, 0.0))
+    seen = visible_actors(
+        [_front()], [_car(10.0), _car(25.0)], occlusion=True, background=background
+    )
+    assert seen == [True, False]
+
+
+def test_a_sight_line_a_road_user_cuts_is_not_asked_of_the_background() -> None:
+    wall = _Wall(100.0)
+    sensor = ActorSensorConfig(position_x=2.0).view(Pose.identity())
+    visible_actors(
+        [sensor],
+        [_car(10.0), _car(25.0)],
+        occlusion=True,
+        background=StaticBackground(wall),
+    )
+    # The car at 25 is wholly behind the one at 10: one call, the near car's.
+    assert len(wall.eyes) == 1
+
+
+def test_mini_carlas_static_background_hides_a_road_user() -> None:
+    occlusion = pytest.importorskip("mini_carla.occlusion")
+    # Flat ground, and a 3 m wall 4 m long across x = 15.
+    ground = [(x, y, 0.0) for x in range(-10, 40, 2) for y in range(-10, 11, 2)]
+    wall = [(15.0, -2.0 + 0.25 * j, 0.25 * k) for j in range(17) for k in range(13)]
+    background = StaticBackground(occlusion.Occlusion.from_points(ground + wall))
+    car = ActorFootprint(x=25.0, y=0.0, yaw=0.0, length=4.8, width=2.0, z=0.8)
+    aside = ActorFootprint(x=25.0, y=8.0, yaw=0.0, length=4.8, width=2.0, z=0.8)
+    seen = visible_actors(
+        [_front(fov=120.0)], [car, aside], occlusion=True, background=background
+    )
+    assert seen == [False, True]
+
+
+def test_the_payload_leaves_out_what_the_background_hides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        renderer, "static_background", lambda: StaticBackground(_Wall(15.0))
+    )
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=180.0)
+    actors = [_vehicle(2, x=10.0), _walker(3, x=25.0, y=6.0)]
+    overrides: dict[str, Any] = {"actor_sensors": (sensor,), "actor_occlusion": True}
+    message = _build(_world(actors=actors), _ego(), **overrides)
+    assert [a.track_id for a in message.actors] == ["2"]
+    assert _unseen(actors, **overrides) == {3}
+
+
+def test_without_occlusion_the_background_is_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse() -> None:
+        raise AssertionError("read without driver.actor_occlusion")
+
+    monkeypatch.setattr(renderer, "static_background", refuse)
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=180.0)
+    actors = [_vehicle(2, x=10.0), _walker(3, x=25.0, y=6.0)]
+    message = _build(_world(actors=actors), _ego(), actor_sensors=(sensor,))
+    assert sorted(a.track_id for a in message.actors) == ["2", "3"]
+
+
+def test_a_map_not_loaded_has_no_background(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MapManager, "_instance", None)
+    assert renderer.static_background() is None

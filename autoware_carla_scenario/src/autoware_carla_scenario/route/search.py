@@ -68,6 +68,7 @@ from .model import (
     RouteSegmentMatch,
     tristate_holds,
 )
+from .sight import SIGHT_SIDES, occlusion_for, sight_cache_for
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
@@ -416,6 +417,14 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
+        if seg.needs_sight:
+            sight = f.junction_sight(way, entry)
+            for side in SIGHT_SIDES:
+                wanted = seg.sight(side)
+                if wanted.min is None and wanted.max is None:
+                    continue
+                if side not in sight or not wanted.contains(sight[side]):
+                    return False
         if seg.paths or any(
             seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
         ):
@@ -564,6 +573,11 @@ def find_route_matches(
         routing_graph = create_routing_graph(lanelet_map)
     if features is None:
         features = MapFeatures(lanelet_map, routing_graph)
+    if spec.needs_sight and features.occlusion is None:
+        # Read up front: a map without a point cloud map is refused before
+        # the search, not by whichever junction it meets first.
+        features.occlusion = occlusion_for(lanelet_map)
+        features.sight_cache = sight_cache_for(lanelet_map)
     search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.

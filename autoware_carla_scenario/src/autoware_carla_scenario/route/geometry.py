@@ -75,6 +75,8 @@ if TYPE_CHECKING:
     )
     from lanelet2.routing import RoutingGraph
 
+    from .sight import Occlusion, SightCache
+
 __all__ = [
     "APPROACH_OPPOSITE_MIN_DEG",
     "APPROACH_SAME_MAX_DEG",
@@ -415,8 +417,16 @@ class MapFeatures:
     _routable_known: bool
     _barriers: list[tuple[float, float, float, float, list[tuple[float, float]]]]
     _barriers_known: bool
+    occlusion: Optional[Occlusion]
+    sight_cache: Optional[SightCache]
+    _sight: dict[tuple[int, ...], dict[str, float]]
 
-    def __init__(self, lanelet_map: LaneletMap, routing_graph: RoutingGraph) -> None:
+    def __init__(
+        self,
+        lanelet_map: LaneletMap,
+        routing_graph: RoutingGraph,
+        occlusion: Optional[Occlusion] = None,
+    ) -> None:
         self.map = lanelet_map
         self.graph = routing_graph
         self._lengths = {}
@@ -431,6 +441,13 @@ class MapFeatures:
         self._routable_known = False
         self._barriers = []
         self._barriers_known = False
+        # The map's static background (route/sight.py), for sight distances:
+        # read when a search first asks for one.
+        self.occlusion = occlusion
+        # Where the sight distances measured are kept between processes
+        # (route/sight.py); set with the occlusion.
+        self.sight_cache = None
+        self._sight = {}
 
     # -- lanelets ------------------------------------------------------------
 
@@ -1248,6 +1265,30 @@ class MapFeatures:
         paths = {oid: self._path_through(members[oid]) for oid in sorted(members)}
         self._junction_paths[own] = paths
         return paths
+
+    def junction_sight(
+        self, way: Sequence[ConstLanelet], entry: Optional[ConstLanelet] = None
+    ) -> dict[str, float]:
+        """The sight distance on each side of the junction *way* drives
+        through, from *entry* (:func:`~.sight.junction_sight`), against
+        :attr:`occlusion`, which must be set
+        (:func:`~.search.find_route_matches` sets it).
+        """
+        from .sight import junction_sight  # noqa: PLC0415
+
+        if self.occlusion is None:
+            raise ValueError("a sight distance needs the map's static background")
+        key = (-1 if entry is None else int(entry.id), *(int(ll.id) for ll in way))
+        known = self._sight.get(key)
+        if known is None:
+            stored = self.sight_cache
+            known = stored.get(key) if stored is not None else None
+            if known is None:
+                known = junction_sight(self, self.occlusion, way, entry)
+                if stored is not None:
+                    stored.put(key, known)
+            self._sight[key] = known
+        return known
 
     def junction_arms(self, way: Sequence[ConstLanelet]) -> list[float]:
         """The directions (rad) of the roads meeting the junction *way* (the

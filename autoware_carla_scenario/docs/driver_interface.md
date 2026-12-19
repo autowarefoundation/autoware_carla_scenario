@@ -719,7 +719,8 @@ driver:
 ```
 
 Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle's
-origin (`position_x` forward, `position_y` right, `yaw` in degrees, positive turning
+origin (`position_x` forward, `position_y` right, `position_z` up -- read only
+against a static background, below -- `yaw` in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of `horizontal_fov_deg`
 (more than 0, at most 360, the default: all round) out to `range_m` (positive, or
 `.inf`). It renders nothing: it only decides what the policy is told -- in
@@ -734,9 +735,21 @@ sensor to it crosses no other road user's or prop's footprint. So a pedestrian b
 parked truck is not reported until it steps out, and a car half behind another still
 is. `actor_occlusion` needs `actor_sensors`; logical ids must be unique.
 
-The check is planar and knows only the road users and props: there is no vertical
-field of view, and buildings, terrain and the ego's own body hide nothing -- neither
-CARLA's actor list nor mini-carla gives their geometry. An actor hides another by its
+The check is planar: there is no vertical field of view, and road users and props
+hide one another by their footprints. Buildings, walls, hedges and trees hide road
+users too, with `actor_occlusion: true`, but only where the run's map has a static
+background: a content pack's Autoware map with a point cloud map (`map.pack`; the
+pack's `Content/Config/roadgen_asset.json` lists the map's `autoware` directory). Its
+point cloud is read once, through mini-carla's model of it (`mini_carla.occlusion`,
+the static background mini-carla's `sensor.other.obstacle` does not see through
+either, [mini-carla](mini_carla.md)), and a point then counts only when the
+three-dimensional line from the sensor -- `position_z` (default 1.6 m) above the
+ego's origin -- to it, at the height of the road user's box centre, crosses no
+occupied voxel. The model keeps what stands 0.5-3.0 m above the ground and is at
+least 2 m across, so a pole or a kerb hides nothing and a sensor sees over a low
+wall. On any other map, or without a mini-carla that has `mini_carla.occlusion`,
+only road users and props hide one another (logged once at the start); terrain and
+the ego's own body never do. An actor hides another by its
 true box, whatever a [perception fault](#perception-faults) has the policy told of it;
 a fault then applies to what is seen as before. `actor_sensors: []`, the default,
 keeps the circle.
@@ -1190,6 +1203,7 @@ drift from the `.proto` files (`compile_protos.py --check` runs the same check).
   walk starts), there is nothing to measure from and it is the one CARLA reports.
 * With `actor_sensors` set, an actor within `actor_horizon_m` is reported only when
   one of those sensors sees it, and with `actor_occlusion` only when another road user
-  does not hide it: see [Reporting only what the sensors see](#reporting-only-what-the-sensors-see).
+  -- or, on a content pack's Autoware map with a point cloud map, the static
+  background -- does not hide it: see [Reporting only what the sensors see](#reporting-only-what-the-sensors-see).
 * Actor `dynamic_state` carries linear velocity; angular velocity and acceleration are
   left zero, matching the reference runtime.

@@ -200,6 +200,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
+| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Set, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default, read only when set. |
 | `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
@@ -443,9 +444,12 @@ Which to use:
 
 ### Blind corners: an obstruction the scenario places
 
-A Lanelet2 map has no buildings, walls or hedges, so a route search cannot
-pick a junction by what hides it, and a CARLA map's own buildings differ from
-map to map. A scenario that needs the ego's view blocked -- a car or a
+A Lanelet2 map has no buildings, walls or hedges. A content pack built for
+Autoware carries its map's point cloud map, and a route search on it can pick
+a junction by what its own buildings hide: a junction segment's
+`sight_left` / `sight_right` / `sight_opposite` (see *Sight distances*
+below). On any other map, a CARLA map's own buildings differ from map to
+map. A scenario that needs the ego's view blocked -- a car or a
 pedestrian coming out from behind a corner -- places the obstruction itself,
 against the route, so it stands at the corner on any map: an entity spawned
 hidden and brought in, standing still, by a Spawn card whose `route_pose` is a
@@ -1686,6 +1690,57 @@ uses them without it). A `crossing` *pose* takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the `path`-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.
+
+### Sight distances
+
+`sight_left`, `sight_right` and `sight_opposite` are measured against the
+map's **static background**: the point cloud map of a content pack built for
+Autoware. Such a pack carries its map's Autoware map directory -- the Lanelet2
+map, `map_projector_info.yaml`, `pointcloud_map.pcd` -- and lists it in its
+`Content/Config/roadgen_asset.json` (the map's `autoware` format, as roadgen's
+`carla_pack_assets` writes it); a `map.pack` run reads its Lanelet2 map from
+there ([content_packs.md](content_packs.md)). A `map.directory` or a
+`map.source` naming that directory inside a pack reads it too: a
+`map.source` checkout fetches the pack's `carla-pack.json`,
+`roadgen_asset.json` and point cloud only when a search asks for a sight
+distance ([maps.md](maps.md)), as a run with `driver.actor_occlusion` does.
+Any other map -- a directory not in a pack, a pack without that file -- has
+none, and a search asking for a sight distance on it is refused. The model is
+mini-carla's (`mini_carla.occlusion`, in its wheel on Linux x86_64 and
+aarch64: the one its `sensor.other.obstacle` does not see through,
+[mini_carla.md](mini_carla.md)), read once per process when a search first
+asks for a sight distance (`route/sight.py`):
+
+* The ground is the lowest point of each **4 m** cell. Every point between
+  **0.5 m** and **3 m** above it occupies its **0.5 m** voxel. Voxels are
+  grouped by the cells they stand on, touching cells (sides or corners) in one
+  group, and a group whose box is under **2 m** on its longer side is dropped:
+  poles, posts, hydrants, sign boxes and tree trunks hide no car; buildings,
+  walls, hedges and low tree crowns do.
+* The driver's eye is **1.2 m** above the ground, on the lane the ego enters
+  on, **2 m** before the junction entry (the start of its first junction
+  lanelet).
+* Each member of that approach (see *Junctions* above) is walked back from
+  where it enters the junction, along the lane leading in (the straightest
+  predecessors), **1 m** at a time, up to **100 m**. An approaching car there
+  is seen when the straight line from the eye to one of three points of it --
+  **1.3 m** above the ground at its middle and **1.5 m** ahead and behind --
+  crosses no occupied voxel (the metre next to either end is not tested).
+* A lane's sight distance is how far back along it a car is seen without a
+  break (100 m when seen all the way, or the lane's length when it is shorter);
+  the side's is the shortest of its lanes'. A side with no member has none:
+  a sight range on it matches nothing.
+
+The measure is the map's own: it differs from map to map. Run the search with
+`max_matches` high to see where a map's blind corners are.
+
+The sight distances measured are kept on disk, so a junction is measured once,
+not again by the next search, a sweep's other workers or the next run: one
+file per Lanelet2 map, point cloud map and measure (both files' contents, the
+constants above and mini-carla's version name it, so a changed one starts
+another), under `.derived/sight` in the map cache root
+([maps.md](maps.md)). `AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE` names another
+directory, or `0` keeps none.
 
 ### Junction forms
 

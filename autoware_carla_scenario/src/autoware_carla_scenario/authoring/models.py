@@ -1506,6 +1506,9 @@ class JunctionSegment(_Node):
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
     private: Tristate = "any"
+    sight_left: LengthRange = Field(default_factory=LengthRange)
+    sight_right: LengthRange = Field(default_factory=LengthRange)
+    sight_opposite: LengthRange = Field(default_factory=LengthRange)
 
     _yes_no = field_validator(
         "traffic_light",
@@ -1529,6 +1532,10 @@ class JunctionSegment(_Node):
             parts.append(f"form {self.form}")
         if self.length.min is not None or self.length.max is not None:
             parts.append(f"length {_range_text(self.length, 'm')}")
+        for side in ("left", "right", "opposite"):
+            sight = _range_text(getattr(self, f"sight_{side}"), "m")
+            if sight != "any":
+                parts.append(f"sight {side} {sight}")
         for name, label in (
             ("traffic_light", "traffic light"),
             ("traffic_light_arrow", "arrow for the turn"),

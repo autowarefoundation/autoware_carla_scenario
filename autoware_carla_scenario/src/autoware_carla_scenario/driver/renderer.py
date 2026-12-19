@@ -42,7 +42,7 @@ from typing import (
 import numpy as np
 import numpy.typing as npt
 
-from ..coordinate.map_manager import run_carla_map
+from ..coordinate.map_manager import MapManager, run_carla_map
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
 from ..perception_fault import PerceivedCategory, perception_fault, renderer_type_id
@@ -50,7 +50,7 @@ from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
 from carla_driver_interface.protocol import carla_driver_pb2, common_pb2
 
-from .actor_visibility import ActorFootprint, visible_actors
+from .actor_visibility import ActorFootprint, StaticBackground, visible_actors
 from .base import DriverClientConfig
 from .geometry import Pose
 from .observation import to_local_pose, to_local_vector
@@ -170,6 +170,13 @@ class RendererDataBuilder:
         self._walker_ids: set[int] = set()
         # Whether unseen_actor_ids has warned that CARLA failed it.
         self._warned_unseen = False
+        # What hides road users besides one another: the map's static
+        # background, where it has one.
+        self._background = (
+            static_background()
+            if config.actor_sensors and config.actor_occlusion
+            else None
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -617,11 +624,48 @@ class RendererDataBuilder:
                 yaw=candidate.pose.yaw,
                 length=candidate.size[0],
                 width=candidate.size[1],
+                z=float(candidate.pose.position[2]),
             )
             for candidate in candidates
         ]
-        seen = visible_actors(views, footprints, occlusion=self._config.actor_occlusion)
+        seen = visible_actors(
+            views,
+            footprints,
+            occlusion=self._config.actor_occlusion,
+            background=self._background,
+        )
         return [candidate for candidate, flag in zip(candidates, seen) if flag]
+
+
+def static_background() -> Optional[StaticBackground]:
+    """The run's static background, for ``driver.actor_occlusion``: the point
+    cloud map of the content pack's Autoware map :class:`MapManager` read,
+    placed in the local frame; ``None`` on any other map (or none loaded), or
+    without mini-carla's static background (``mini_carla.occlusion``)."""
+    from ..route.sight import pack_occlusion  # noqa: PLC0415 -- lanelet2
+
+    manager = MapManager.get_instance()
+    try:
+        source = manager.lanelet2_path
+        offset_x, offset_y = manager.mgrs_offset
+        offset_z = manager.z_offset
+    except RuntimeError:
+        return None
+    occlusion = pack_occlusion(source)
+    if occlusion is None:
+        logger.info(
+            "driver.actor_occlusion: %s is not a content pack's Autoware map with "
+            "a point cloud map, so only road users hide one another",
+            source,
+        )
+        return None
+    logger.info(
+        "driver.actor_occlusion: road users are hidden behind the static "
+        "background of %s too (%d occupied voxels)",
+        source,
+        len(occlusion),
+    )
+    return StaticBackground(occlusion, (offset_x, offset_y, offset_z))
 
 
 def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:
