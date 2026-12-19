@@ -1133,6 +1133,36 @@ def test_a_sight_range_is_resolved_with_the_runs_values() -> None:
         assert (sight.min, sight.max) == (pytest.approx(low), pytest.approx(high))
 
 
+def test_a_sight_min_no_case_can_meet_is_an_error() -> None:
+    # #3730: a sight distance is measured 100 m down an approach at most; a
+    # case asking for more measured every junction and matched none.
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][1]["sight_left"] = {"min": 150}
+    assert (
+        "route",
+        "Route search: segments[1].sight_left.min 150 m is above the 100 m a "
+        "sight distance is measured to.",
+    ) in _issues(ScenarioDocument.model_validate(raw))
+    raw["route"]["segments"][1]["sight_left"] = {"min": 100}
+    assert _issues(ScenarioDocument.model_validate(raw)) == []
+
+
+def test_a_sight_min_one_case_cannot_meet_is_named_with_its_grid_point() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["parameters"].append({"name": "gap", "default": 40, "unit": "m"})
+    raw["sweep"]["constraints"]["gap"] = [{"type": "values", "values": [40, 120]}]
+    raw["route"]["segments"][1]["sight_left"] = {"min": "${gap}"}
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(
+        p == "route"
+        and m.startswith("At ")
+        and "gap=120" in m
+        and "sight_left.min 120 m is above the 100 m" in m
+        for p, m in errors
+    ), errors
+    assert not any("gap=40" in m for _, m in errors), errors
+
+
 def test_a_sight_bound_naming_no_parameter_is_an_error() -> None:
     raw = yaml.safe_load(ROUTED)
     raw["route"]["segments"][1]["sight_left"] = {"max": "${nope}"}
