@@ -11,7 +11,13 @@ and :mod:`stl_driver.policy` wires the result into ``carla_driver_interface``.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    # The distribution's version (pyproject.toml), released with the framework.
+    __version__ = version("stl-driver")
+except PackageNotFoundError:  # pragma: no cover - run from a source tree
+    __version__ = "0+unknown"
 
 __all__ = ["EgoPolicy", "STLDriverConfig", "__version__"]
 
