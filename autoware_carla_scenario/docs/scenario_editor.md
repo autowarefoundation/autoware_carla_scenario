@@ -324,29 +324,42 @@ change is left byte for byte as it was. The wheelhouse is not rebuilt:
 
 #### Upgrading on a schedule, in a pull request
 
-The `upgrade-scenario-package` GitHub Action does all of this in the
-package's own repository:
+An exported package carries a GitHub workflow,
+`.github/workflows/upgrade-scenario-package.yml`, that keeps it on the
+newest release. Commit it with the package. Once a week it runs the
+framework's `upgrade-scenario-package` action, which does all of the above
+in the package's repository:
 
 1. the preview before the upgrade;
 2. the upgrade itself;
 3. the preview after it;
 4. the comparison.
 
-It opens a pull request with the result, and labels it
-`scenario-behavior-changed` when the scenario's behaviour changed. Run it
-weekly and the package follows the releases:
+The action opens a pull request with the result, and labels it
+`scenario-behavior-changed` when the scenario's behaviour changed.
 
-```yaml
-- uses: actions/checkout@v4
-- uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
-  with:
-    xodr: maps/my_map.xodr
-    osm: maps/my_map.osm
-```
+How the workflow behaves:
 
-Its README (`.github/actions/upgrade-scenario-package/README.md`) gives the
-whole workflow, with its permissions and the token a pull request needs to
-start CI.
+- **Pinning.** It runs the action of the release the package was exported
+  with, and each upgrade pins it to the new release.
+- **Maps.** The previews run on the files the document's map section names
+  (`map.xodr_path`, `map.lanelet2_path`) when those files are in the
+  repository. Without them, the upgrade is not compared.
+- **Generated file.** The workflow is generated: an upgrade writes it again.
+
+Before it can open pull requests, allow GitHub Actions to create them
+(*Settings → Actions → General*). A pull request opened with the workflow's
+own token starts no workflows: to run the package's CI on it, store a GitHub
+App's or a personal access token as the `SCENARIO_UPGRADE_TOKEN` secret.
+
+The workflow is only written for a package pinned to a release, not for a
+git or path dependency. To leave it out, export with `--no-upgrade-workflow`;
+the manifest records the choice and an upgrade keeps it. `scenario-document
+upgrade --upgrade-workflow` adds the workflow, and `--no-upgrade-workflow`
+removes it.
+
+The action's README (`.github/actions/upgrade-scenario-package/README.md`)
+gives its inputs, to use it in a workflow of your own.
 
 #### Checking that the upgrade kept the scenario
 

@@ -65,8 +65,8 @@ jobs:
         uses: ./.github/actions/upgrade-scenario-package
         with:
           package-path: ${{ runner.temp }}/packages/my_cut_in_scenario
-          xodr: data/nishishinjuku_carla.xodr
-          osm: data/nishishinjuku.osm
+          # No maps given: the action finds the files the document's map
+          # section names (data/nishishinjuku*, in this checkout).
           create-pr: "false"
 
       - name: Check the outcome

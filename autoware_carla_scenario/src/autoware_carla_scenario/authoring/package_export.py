@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -90,6 +91,10 @@ __all__ = [
 #: (:mod:`.package_upgrade`) knows which files are the generator's to replace
 #: or remove and which are the package author's own.
 MANIFEST_FORMAT_VERSION = 4
+
+#: Where an exported package's upgrade workflow goes: the
+#: upgrade-scenario-package action, on a schedule (templates/upgrade_workflow.yml.jinja).
+UPGRADE_WORKFLOW_PATH = ".github/workflows/upgrade-scenario-package.yml"
 
 #: Directory holding the ``*.jinja`` templates for a generated package.
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -262,6 +267,7 @@ def _template_context(
     uv_version: Optional[str],
     warnings: list[str],
     generated_at: Optional[str] = None,
+    upgrade_workflow: bool = False,
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
     if generated_at is None:
@@ -297,6 +303,7 @@ def _template_context(
         "pass_count": len(document.assertions.pass_conditions),
         "fail_count": len(document.assertions.fail_conditions),
         "warnings": warnings,
+        "upgrade_workflow": UPGRADE_WORKFLOW_PATH if upgrade_workflow else None,
     }
     return context
 
@@ -309,6 +316,7 @@ def _write_readme(
     uv_version: Optional[str],
     warnings: list[str],
     generated_at: str,
+    upgrade_workflow: bool = False,
 ) -> None:
     """Render the package's ``README.md`` with the caveats in *warnings*.
 
@@ -318,11 +326,22 @@ def _write_readme(
     """
     env = code_environment(TEMPLATES_DIR)
     context = _template_context(
-        document, names, pin, uv_version, warnings, generated_at
+        document, names, pin, uv_version, warnings, generated_at, upgrade_workflow
     )
     (root / "README.md").write_text(
         env.get_template("README.md.jinja").render(**context), encoding="utf-8"
     )
+
+
+def _upgrade_cron(scenario_id: str) -> str:
+    """A weekly schedule for the upgrade workflow, at a time of its own per
+    scenario (so the packages of one organisation do not all run at once,
+    and none on the hour, when GitHub's scheduler is busiest)."""
+    spread = zlib.crc32(scenario_id.encode("utf-8"))
+    minute = 1 + spread % 58
+    hour = (spread // 58) % 24
+    weekday = 1 + (spread // (58 * 24)) % 5
+    return f"{minute} {hour} * * {weekday}"
 
 
 def _write_package_tree(
@@ -332,12 +351,21 @@ def _write_package_tree(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    upgrade_workflow: bool = True,
 ) -> dict[str, str]:
-    """Render every file of the package under *root*.  Returns the file map."""
+    """Render every file of the package under *root*.  Returns the file map.
+
+    *upgrade_workflow* adds the workflow that upgrades the package on a
+    schedule (:data:`UPGRADE_WORKFLOW_PATH`), for a package pinned to a
+    release: the action it runs is that release's.
+    """
     env = code_environment(TEMPLATES_DIR)
     package_name = names["package_name"]
     scenario_id = names["scenario_id"]
-    context = _template_context(document, names, pin, uv_version, warnings)
+    with_workflow = upgrade_workflow and pin.kind == "version" and bool(pin.version)
+    context = _template_context(
+        document, names, pin, uv_version, warnings, upgrade_workflow=with_workflow
+    )
 
     files = {
         "pyproject.toml.jinja": "pyproject.toml",
@@ -385,6 +413,18 @@ def _write_package_tree(
         map_path.write_text(map_config, encoding="utf-8")
         map_files["map_config"] = map_rel
 
+    if with_workflow:
+        workflow_path = root / UPGRADE_WORKFLOW_PATH
+        workflow_path.parent.mkdir(parents=True, exist_ok=True)
+        workflow_path.write_text(
+            env.get_template("upgrade_workflow.yml.jinja").render(
+                framework_version=pin.version,
+                upgrade_cron=_upgrade_cron(scenario_id),
+            ),
+            encoding="utf-8",
+        )
+        map_files["upgrade_workflow"] = UPGRADE_WORKFLOW_PATH
+
     (root / ".gitignore").write_text(
         "# uv.lock is intentionally tracked: it is what makes this package\n"
         "# reproducible. Everything below is build output.\n"
@@ -416,6 +456,7 @@ def _build_manifest(
     wheelhouse: Optional[Wheelhouse],
     warnings: list[str],
     generated: list[str],
+    upgrade_workflow: bool = True,
 ) -> dict[str, Any]:
     """Return the machine-readable manifest for the exported package.
 
@@ -464,6 +505,9 @@ def _build_manifest(
         },
         "files": files,
         "generated": generated,
+        # Whether the export was asked for the upgrade workflow: an upgrade
+        # keeps the choice (package_upgrade).
+        "upgrade_workflow": upgrade_workflow,
         "notes": notes,
     }
 
@@ -830,6 +874,7 @@ def _export_from_template(
     parent: Path,
     target: Path,
     force: bool,
+    upgrade_workflow: bool = True,
 ) -> ExportResult:
     """:func:`export_package` with a *template* (its *lock_template*)."""
     from .package_lock import LockTemplateError, relock  # noqa: PLC0415
@@ -856,7 +901,7 @@ def _export_from_template(
     staging = _staging_dir(parent, f".{names['package_name']}.export-")
     try:
         files = _write_package_tree(
-            staging, document, names, pin, template.uv, warnings
+            staging, document, names, pin, template.uv, warnings, upgrade_workflow
         )
         (staging / "uv.lock").write_text(lock_text, encoding="utf-8")
         manifest = _build_manifest(
@@ -868,6 +913,7 @@ def _export_from_template(
             None,
             warnings,
             _generated_files(staging, files),
+            upgrade_workflow,
         )
         _write_readme(
             staging,
@@ -877,6 +923,7 @@ def _export_from_template(
             template.uv,
             list(manifest["notes"]),
             manifest["generated_by"]["generated_at"],
+            "upgrade_workflow" in files,
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -911,6 +958,7 @@ def export_package(
     pin_uv_version: bool = True,
     force: bool = False,
     lock_template: Optional[LockTemplate] = None,
+    upgrade_workflow: bool = True,
 ) -> ExportResult:
     """Export *document* as a reproducible Scenario Package under *destination*.
 
@@ -939,6 +987,12 @@ def export_package(
             template's renamed.  Nothing is verified or tested and no
             wheelhouse is built (*verify* and *run_tests* are ignored): there
             is no uv to do it with.
+        upgrade_workflow: Add the GitHub workflow that upgrades the package
+            to each new release in a pull request
+            (``.github/workflows/upgrade-scenario-package.yml``, running the
+            framework's ``upgrade-scenario-package`` action), for a package
+            pinned to a release.  The manifest records the choice, which an
+            upgrade keeps.
 
     Returns:
         An :class:`ExportResult` describing what was produced.
@@ -981,7 +1035,14 @@ def export_package(
         token = _RECORDED_PYTHON.set(lock_template.python)
         try:
             return _export_from_template(
-                document, names, report, lock_template, parent, target, force
+                document,
+                names,
+                report,
+                lock_template,
+                parent,
+                target,
+                force,
+                upgrade_workflow,
             )
         finally:
             _RECORDED_PYTHON.reset(token)
@@ -1015,7 +1076,9 @@ def export_package(
     log = ""
     built: Optional[Wheelhouse] = None
     try:
-        files = _write_package_tree(staging, document, names, pin, uv_version, warnings)
+        files = _write_package_tree(
+            staging, document, names, pin, uv_version, warnings, upgrade_workflow
+        )
 
         checks, check_log = _self_check(
             staging, lock=lock, verify=verify, run_tests=run_tests, warnings=warnings
@@ -1053,6 +1116,7 @@ def export_package(
             built,
             warnings,
             _generated_files(staging, files),
+            upgrade_workflow,
         )
         # Rendered first with only the caveats known before the self check;
         # again now that every step has added its own.
@@ -1064,6 +1128,7 @@ def export_package(
             uv_version,
             list(manifest["notes"]),
             manifest["generated_by"]["generated_at"],
+            "upgrade_workflow" in files,
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)

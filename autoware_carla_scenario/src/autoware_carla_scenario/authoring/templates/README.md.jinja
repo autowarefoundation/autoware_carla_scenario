@@ -71,6 +71,9 @@ build on the target, and it needs no C compiler.
 
 ```
 {{ package_name }}/
+{% if upgrade_workflow %}
+|-- {{ upgrade_workflow }}   # upgrade pull requests
+{% endif %}
 |-- pyproject.toml              # dependencies, pinned exactly
 |-- uv.lock                     # the resolved dependency graph (commit this)
 |-- .python-version             # {{ python_version }}
@@ -91,6 +94,20 @@ build on the target, and it needs no C compiler.
     `-- test_package.py
 ```
 
+{% if upgrade_workflow %}
+## Keep it up to date
+
+`{{ upgrade_workflow }}` opens a pull request that upgrades this
+package to each new autoware-carla-scenario release, with the scenario's
+preview before and after compared (the `upgrade-scenario-package` action).
+Commit it, and allow GitHub Actions to open pull requests (Settings ->
+Actions -> General). The preview runs on the map the document names, when
+those files are in the repository. A pull request opened with the workflow's
+own token starts no workflows: store a token as the `SCENARIO_UPGRADE_TOKEN`
+secret to have this package's CI run on it. `scenario-document upgrade
+--no-upgrade-workflow` removes the workflow.
+
+{% endif %}
 ## Reproducibility
 
 | What | Pinned to |

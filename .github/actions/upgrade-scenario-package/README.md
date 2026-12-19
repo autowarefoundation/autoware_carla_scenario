@@ -21,7 +21,11 @@ what it did. An upgrade that changed the scenario's behaviour is labelled
 `scenario-behavior-changed`, or, with `on-behavior-change: fail`, it fails
 the step and opens no pull request.
 
-In the package's repository:
+`scenario-document export` writes this workflow into the package
+(`.github/workflows/upgrade-scenario-package.yml`, pinned to the exporting
+release; every upgrade pins it to the new one). Commit it with the package,
+or export with `--no-upgrade-workflow` to leave it out. By hand, in the
+package's repository:
 
 ```yaml
 name: Upgrade the scenario package
@@ -39,7 +43,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
         with:
-          # The scenario's map: without it the upgrade is not compared.
+          # The scenario's map. Optional: by default, the files the
+          # document's map section names, if they are in the repository.
           xodr: maps/my_map.xodr
           osm: maps/my_map.osm
 ```
