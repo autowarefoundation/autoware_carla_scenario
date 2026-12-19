@@ -18,7 +18,9 @@ with exit status 2: every case after it would be refused for the same reason.
 A sweep whose config sets a value its runs refuse (``t4scene.step_s`` that is
 not a multiple of the tick, a negative ``server.cooldown_max_retries``, ...),
 or asks for an extra that is not installed, exits 2 before any case is forked
-(:func:`_refuse_before_forking`).
+(:func:`_refuse_before_forking`).  So does one whose command line sweeps a
+value the Hydra way (``seed=1,2``), which every case would be given and none
+would compose with (:func:`_refuse_hydra_sweep_overrides`, #3740).
 A sweep with no case to run (nothing expanded, or ``--resume-from`` past the
 last case) raises :class:`SweepFailedError` too, before anything runs.
 
@@ -92,6 +94,7 @@ from .expand import (
     environment_rules,
     SweepMap,
     expand_sweep,
+    hydra_sweep_overrides,
     load_sweep_map,
     config_lookup,
     scenario_name,
@@ -447,6 +450,29 @@ def _refuse_before_forking(cfg: DictConfig) -> None:
         sys.exit(_REFUSED_EXIT_CODE)
 
 
+def _refuse_hydra_sweep_overrides(arguments: list[str]) -> None:
+    """Exit :data:`_REFUSED_EXIT_CODE`, naming them, when *arguments* (the
+    command line's overrides) hold a Hydra sweep (``seed=1,2``,
+    ``'seed=range(0,8)'``; :func:`.expand.hydra_sweep_overrides`).
+
+    The sweeper expands the scenario's ``sweep:``, not the command line's
+    values: each case would be given the override as it is, and every one
+    would fail to compose, asking for the ``--multirun`` already given
+    (#3740).  Refused as ``scenario-expand`` refuses it (#3493), with one
+    line on stderr, before any map is loaded or case forked.
+    """
+    swept = hydra_sweep_overrides(arguments)
+    if swept:
+        print(  # noqa: T201
+            "Error: the lanelet_constraint sweeper does not expand Hydra sweep "
+            f"overrides ({', '.join(swept)}): enumerate the values in the "
+            "scenario's sweep (sweep.constraints: {<key>: [{type: values, "
+            "values: [...]}]}) or run each value with its own command",
+            file=sys.stderr,
+        )
+        sys.exit(_REFUSED_EXIT_CODE)
+
+
 def _read_sweep_section(cfg: DictConfig) -> dict[str, Any]:
     """The config's ``sweep`` section, resolved, its constraint keys checked.
 
@@ -675,8 +701,10 @@ class LaneletConstraintSweeper(Sweeper):
                 them failed or timed out; or at once, when the sweep has no
                 case to run (none expanded, or ``--resume-from`` past the
                 last).
-            SystemExit: With status 2, at once, when the sweep sets a config
-                value its runs refuse, a ``sweep.job_timeout_seconds`` or
+            SystemExit: With status 2, at once, when the command line holds
+                a Hydra sweep override (``seed=1,2``), which every case would
+                be given, or when the sweep sets a config value its runs
+                refuse, a ``sweep.job_timeout_seconds`` or
                 ``sweep.resume_from`` (or ``SWEEP_RESUME_FROM``) it refuses,
                 or asks for Rerun recordings or T4 datasets without the
                 extra, or when a case is refused;
@@ -725,6 +753,11 @@ class LaneletConstraintSweeper(Sweeper):
         assert self.launcher is not None
 
         cfg = self.config
+
+        # A Hydra sweep on the command line (`seed=1,2`) is no case of the
+        # scenario's sweep: given to every case, it would fork each to fail
+        # composing (#3740).  Refused first, as it needs no config.
+        _refuse_hydra_sweep_overrides(arguments)
 
         # A `sweep` that is not a mapping is the sweep's own refusal, as in
         # step 1, before step 0 refuses it as a config value a run refuses

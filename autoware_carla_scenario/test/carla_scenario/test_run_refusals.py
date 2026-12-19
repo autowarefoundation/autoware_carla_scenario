@@ -299,6 +299,29 @@ def test_a_lanelet_sweep_refuses_them_before_any_case(
     assert "Unknown ego.entity: 'bogus'" in capsys.readouterr().err
 
 
+def test_a_lanelet_sweep_refuses_a_hydra_sweep_override_with_one_line(
+    capsys: Any,
+) -> None:
+    """#3740: given to every case as it is, it would fail each to compose."""
+    from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as sweeper
+
+    with pytest.raises(SystemExit) as exited:
+        sweeper._refuse_hydra_sweep_overrides(
+            ["scenario=lane_change/left", "seed=1,2", "a=range(0,2)"]
+        )
+    assert exited.value.code == 2
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(
+        "Error: the lanelet_constraint sweeper does not expand Hydra sweep "
+        "overrides (seed=1,2, a=range(0,2)): "
+    )
+    assert "sweep.constraints" in lines[0]
+    # Overrides that sweep nothing pass.
+    sweeper._refuse_hydra_sweep_overrides(["scenario=lane_change/left", "seed=1"])
+    sweeper._refuse_hydra_sweep_overrides([])
+
+
 def test_a_glob_batch_refuses_them_before_anything_is_built(
     monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:

@@ -498,6 +498,19 @@ configured) and the scenario has a `sweep:`, it warns, pointing to
 `hydra/sweeper=lanelet_constraint` or a glob; a command line that sweeps a
 value itself (`seed=1,2`, `'seed=range(0,32)'`, the rollouts of
 [WOSAC](wosac.md)) runs those jobs of the scenario as configured, unwarned.
+The lanelet sweeper does the reverse: it expands the scenario's `sweep:` and
+not the command line's own sweeps. A Hydra sweep override given with
+`hydra/sweeper=lanelet_constraint` (`seed=1,2`, `'seed=range(0,8)'`) would be
+given to every case as it is, and no case would compose with it, so it is
+refused before any map is loaded or case runs, with one line, `Error: the
+lanelet_constraint sweeper does not expand Hydra sweep overrides (seed=1,2):
+...`, and exit 2, as `scenario-expand` (below)
+refuses it. To run a sweep's cases for several values of a key, enumerate them
+in the scenario's sweep ([A grid of cases](#a-grid-of-cases): `sweep.constraints:
+{<key>: [{type: values, values: [...]}]}`), or run each value with its own
+command (`seed=1`, `seed=2`). `expand_sweep` and `expand_config`
+(`autoware_carla_scenario.sweeper`) refuse one among their overrides the same
+way, with a `ValueError` naming it.
 
 `sweep.constraints` sweeps **one** parameter: it holds a single target key
 (such as `ego.spawn_lanelet_id`) with its list of constraints, and every other
@@ -2442,7 +2455,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 |------|---------|
 | 0 | All scenarios passed |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
-| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
+| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a Hydra sweep override on its command line (`seed=1,2`) or a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |
 
 The same codes hold however the cases run: a single run, a glob batch, a

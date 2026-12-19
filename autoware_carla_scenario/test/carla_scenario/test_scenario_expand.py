@@ -1014,6 +1014,46 @@ def test_the_cli_refuses_a_hydra_sweep_override(
     )
 
 
+@pytest.mark.parametrize(
+    ("overrides", "swept"),
+    [
+        ([], []),
+        (["seed=1", "map=town10hd_opt", "+a=[1,2]"], []),
+        (["seed=1,2", "map=x"], ["seed=1,2"]),
+        (["seed=range(0,8)", "a=choice(1,2)"], ["seed=range(0,8)", "a=choice(1,2)"]),
+        # One that does not parse is left to composing to report.
+        (["=bad"], []),
+    ],
+)
+def test_hydra_sweep_overrides_are_those_hydra_sweeps(
+    overrides: list[str], swept: list[str]
+) -> None:
+    from autoware_carla_scenario.sweeper.expand import hydra_sweep_overrides
+
+    assert hydra_sweep_overrides(overrides) == swept
+
+
+# A Hydra sweep among a sweep's overrides was appended to every case, none
+# of which composed (#3740): the expansion refuses it, naming it, before it
+# searches or draws anything.
+@pytest.mark.parametrize("where", ["arguments", "composed"])
+def test_expand_sweep_refuses_a_hydra_sweep_override(where: str) -> None:
+    sweep = {"constraints": {"ego.spawn_lanelet_id": [{"type": "is_junction"}]}}
+    with pytest.raises(ValueError, match=re.escape("Hydra sweep override (seed=1,2)")):
+        # No map: refused before one is searched.
+        if where == "arguments":
+            expand_sweep(sweep, None, arguments=["map=x", "seed=1,2"])
+        else:
+            expand_sweep(sweep, None, composed=["map=x", "seed=1,2"])
+
+
+def test_expand_config_refuses_a_hydra_sweep_override_of_a_concrete_config() -> None:
+    cfg = OmegaConf.create({"seed": 0})
+    with pytest.raises(ValueError, match=re.escape("(seed=range(0,2))")):
+        expand_config(cfg, ["seed=range(0,2)"])
+    assert expand_config(cfg, ["seed=1"]) == [["seed=1"]]
+
+
 def test_the_cli_ctrl_c_prints_one_line_and_exits_130(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

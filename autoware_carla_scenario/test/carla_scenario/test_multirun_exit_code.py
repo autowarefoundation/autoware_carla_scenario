@@ -882,6 +882,64 @@ def test_lanelet_sweeper_refuses_a_bad_config_value_before_any_case(
     assert output.count(message) == 1, output
 
 
+@pytest.mark.parametrize(
+    "swept", [("seed=1,2",), ("+a=range(0,2)", "+b=choice(x,y)")], ids=["one", "two"]
+)
+def test_lanelet_sweeper_refuses_a_hydra_sweep_override_before_any_case(
+    tmp_path: Path, swept: tuple[str, ...]
+) -> None:
+    """#3740: a sweep of the command line's own was given to every case as
+    it is, each of which was forked to fail composing it.  It is refused
+    once, with one line and 2, before any case is forked."""
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        *swept,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 2, output
+    assert proc.stderr.splitlines() == [
+        "Error: the lanelet_constraint sweeper does not expand Hydra sweep "
+        f"overrides ({', '.join(swept)}): enumerate the values in the "
+        "scenario's sweep (sweep.constraints: {<key>: [{type: values, "
+        "values: [...]}]}) or run each value with its own command"
+    ], output
+    assert "case 1" not in output, output
+    assert "Launching" not in output, output
+    assert "Ambiguous value" not in output, output
+
+
+def test_scenario_lanelet_sweep_refuses_a_hydra_sweep_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3740's reproduction: ``scenario --multirun`` of a shipped scenario
+    with ``seed=1,2`` exits 2 before its map is loaded or a case runs (no
+    CARLA needed: the refusal comes before any fork)."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    proc = _run(
+        _BASIC_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "scenario=lane_change/left",
+        "++sweep.case_index=0",
+        "server.cooldown_seconds=0",
+        "+verdict=pass",
+        "seed=1,2",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 2, output
+    assert (
+        "Error: the lanelet_constraint sweeper does not expand Hydra sweep "
+        "overrides (seed=1,2): "
+    ) in proc.stderr, output
+    assert "case verdict=" not in output, output
+    assert "Launching" not in output, output
+    assert "Ambiguous value" not in output, output
+    assert "Traceback" not in output, output
+
+
 #: The stubs of :data:`_SWEEPER_APP` that stand in for the sweeper's checks
 #: before it expands the sweep: without them the real ones run.
 _PRE_EXPANSION_STUBS = (
