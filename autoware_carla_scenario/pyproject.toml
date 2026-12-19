@@ -37,7 +37,7 @@ dependencies = [
     # typesafe-carla under the same version and tested against that client
     # alone, so the two pins move together (test_mini_carla.py checks they
     # agree, and the run refuses a mismatch: server.py).
-    "typesafe-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==1.5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # mini-carla (hakuturu583/typesafe_carla's simulator/): a CARLA-compatible
     # traffic simulator without rendering, selected with
     # `server.backend=mini_carla` (docs/mini_carla.md). It speaks LibCarla
@@ -46,7 +46,7 @@ dependencies = [
     # distribution, no extras, and a 1-2 MB wheel with no dependencies of its
     # own is cheap enough that `server.backend=mini_carla` should work out of
     # the box. Same version and platforms as typesafe-carla, above.
-    "mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # roadgen (hakuturu583/hdmap_generator): converts the world's OpenDRIVE into
     # the map files a driver policy reads (`driver.map_dir`, written by default
     # since #3621 so a policy always sees the junctions and the lights), and
@@ -291,7 +291,7 @@ viewer = [
 # docs written before mini-carla became a core dependency (above) request: it
 # repeats the core requirement, so it adds nothing and still resolves.
 mini-carla = [
-    "mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [build-system]
