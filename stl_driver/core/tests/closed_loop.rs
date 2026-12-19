@@ -701,6 +701,11 @@ fn round_a_parked_car(
         moved_out_s: None,
     };
     let side = -parked.xy[1].signum();
+    let toward = if side > 0.0 {
+        TurnIndicator::EnableLeft
+    } else {
+        TurnIndicator::EnableRight
+    };
     for _ in 0..steps {
         let mut input = world.input();
         let (sin, cos) = yaw.sin_cos();
@@ -729,11 +734,6 @@ fn round_a_parked_car(
         if output.turn_indicator != TurnIndicator::NoCommand {
             lit = output.turn_indicator;
         }
-        let toward = if side > 0.0 {
-            TurnIndicator::EnableLeft
-        } else {
-            TurnIndicator::EnableRight
-        };
         if lit == toward && run.signalled_s.is_none() {
             run.signalled_s = Some(world.time_s());
         }

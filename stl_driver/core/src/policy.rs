@@ -670,16 +670,16 @@ impl StlDriver {
         let in_lane = memory
             .lane_anchor_m
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
-        let to_rig = anchor.inverse();
-        let velocities: Vec<P2> = input
-            .actors
-            .iter()
-            .map(|a| {
-                let v = to_rig.rotate(a.velocity_mps);
-                [v[0], v[1]]
-            })
-            .collect();
         let clear = |o: &Obstacle| {
+            let to_rig = anchor.inverse();
+            let velocities: Vec<P2> = input
+                .actors
+                .iter()
+                .map(|a| {
+                    let v = to_rig.rotate(a.velocity_mps);
+                    [v[0], v[1]]
+                })
+                .collect();
             way_round_is_clear(
                 &actors,
                 &velocities,
@@ -694,7 +694,7 @@ impl StlDriver {
             )
         };
         let going = obstacle.filter(|o| go && (!in_lane || clear(o)));
-        let blocked = go && going.is_none();
+        let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
             Some(_) if memory.pass_start_xy.is_none() || in_lane => {
