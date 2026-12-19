@@ -713,14 +713,15 @@ between. `driver.actor_sensors` narrows that to what the ego's sensors would see
 driver:
   actor_horizon_m: 150.0
   actor_sensors:
-    - {logical_id: front, position_x: 2.0, horizontal_fov_deg: 120.0, range_m: 120.0}
+    - {logical_id: front, position_x: 2.0, position_z: 1.6, horizontal_fov_deg: 120.0, range_m: 120.0}
     - {logical_id: rear, position_x: -1.0, yaw: 180.0, horizontal_fov_deg: 90.0, range_m: 40.0}
   actor_occlusion: true
 ```
 
 Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle's
 origin (`position_x` forward, `position_y` right, `position_z` up -- read only
-against a static background, below -- `yaw` in degrees, positive turning
+against a static background, below; `driver.actor_sensors.0.position_z=2.0`
+on the command line -- `yaw` in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of `horizontal_fov_deg`
 (more than 0, at most 360, the default: all round) out to `range_m` (positive, or
 `.inf`). It renders nothing: it only decides what the policy is told -- in

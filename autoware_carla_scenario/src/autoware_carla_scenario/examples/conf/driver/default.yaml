@@ -41,9 +41,10 @@ driver:
   # Sensors on the ego whose view limits the road users reported: one within the
   # horizon is reported only when one of them sees it (range and horizontal
   # FOV, mount in CARLA's convention).  [] reports every one in the horizon.
-  #   - {logical_id: front, position_x: 2.0, yaw: 0.0, horizontal_fov_deg: 120.0, range_m: 80.0}
+  #   - {logical_id: front, position_x: 2.0, position_z: 1.6, yaw: 0.0, horizontal_fov_deg: 120.0, range_m: 80.0}
   actor_sensors: []
-  # Hide a road user behind another from every sensor (planar; needs actor_sensors).
+  # Hide a road user behind another from every sensor (needs actor_sensors): road
+  # users and props by their footprints, and a content pack's point cloud map too.
   actor_occlusion: false
   # The policy's session seed; null hands it the run's seed (`seed`).
   random_seed: null

@@ -552,3 +552,31 @@ def test_without_occlusion_the_background_is_not_read(
 def test_a_map_not_loaded_has_no_background(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(MapManager, "_instance", None)
     assert renderer.static_background() is None
+
+
+# ---------------------------------------------------------------------------
+# The Hydra schema
+# ---------------------------------------------------------------------------
+
+
+def test_the_hydra_schema_takes_every_field_of_a_sensor() -> None:
+    # `driver.actor_sensors.0.position_z=2.0` was refused by struct mode: the
+    # schema had no position_z, though the static background reads it.
+    import dataclasses
+
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.scenario_config import (
+        DriverActorSensorSpec,
+        DriverConfig,
+    )
+
+    def defaults(cls: Any) -> dict[str, Any]:
+        return {f.name: f.default for f in dataclasses.fields(cls)}
+
+    assert defaults(DriverActorSensorSpec) == defaults(ActorSensorConfig)
+    merged = OmegaConf.merge(
+        OmegaConf.structured(DriverConfig),
+        {"actor_sensors": [{"logical_id": "roof", "position_z": 2.0}]},
+    )
+    assert merged.actor_sensors[0].position_z == 2.0

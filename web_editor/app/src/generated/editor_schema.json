@@ -973,6 +973,12 @@
           },
           "sight_opposite": {
             "$ref": "#/$defs/LengthRange"
+          },
+          "sight_kerb": {
+            "$ref": "#/$defs/LengthRange"
+          },
+          "sight_offside": {
+            "$ref": "#/$defs/LengthRange"
           }
         },
         "title": "JunctionSegment",

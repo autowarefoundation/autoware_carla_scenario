@@ -491,6 +491,7 @@ class DriverActorSensorSpec:
     logical_id: str = "actor_sensor"
     position_x: float = 0.0
     position_y: float = 0.0
+    position_z: float = 1.6
     yaw: float = 0.0
     horizontal_fov_deg: float = 360.0
     range_m: float = 100.0
@@ -715,7 +716,9 @@ class DriverConfig:
     actor_sensors: list[DriverActorSensorSpec] = field(default_factory=list)
 
     #: Whether a road user hidden behind another from every sensor of
-    #: ``actor_sensors`` goes unreported (planar; buildings hide nothing).
+    #: ``actor_sensors`` goes unreported: road users and props hide one
+    #: another by their footprints, and the map's static background (a content
+    #: pack's point cloud map), where it has one, hides them too.
     actor_occlusion: bool = False
 
     #: Seed handed to the policy in ``start_session``; ``null`` hands it the

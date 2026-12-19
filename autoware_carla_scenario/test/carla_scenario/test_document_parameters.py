@@ -30,7 +30,7 @@ from autoware_carla_scenario.authoring.hydra_config import (
     build_scenario_config,
     document_sweep_dict,
 )
-from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.models import JunctionSegment, ScenarioDocument
 from autoware_carla_scenario.authoring.parameters import (
     ExpressionError,
     evaluate_expression,
@@ -1100,6 +1100,66 @@ def test_the_export_keeps_the_route_expressions_escaped() -> None:
     resolved = OmegaConf.to_container(OmegaConf.create({"route": route}), resolve=True)
     assert isinstance(resolved, dict)
     assert resolved["route"]["ego_spawn_s"] == "${min(5, vut_speed_kmh / 10)}"
+
+
+def _sighted(*cases: int) -> ScenarioDocument:
+    """A blind corner by the map's buildings (``view_blocked`` 1), with the
+    view clear (0) or left to a placed obstruction (2) in the other cases."""
+    raw = yaml.safe_load(ROUTED)
+    raw["parameters"] += [
+        {"name": "view_blocked", "default": 1},
+        {"name": "sight_m", "default": 22.2, "unit": "m"},
+    ]
+    raw["sweep"]["constraints"] = {
+        "view_blocked": [{"type": "values", "values": list(cases)}]
+    }
+    raw["route"]["segments"][1]["sight_kerb"] = {
+        "min": "${sight_m if view_blocked == 0 else 0}",
+        "max": "${sight_m if view_blocked == 1 else 100}",
+    }
+    return ScenarioDocument.model_validate(raw)
+
+
+def test_a_sight_range_is_resolved_with_the_runs_values() -> None:
+    # The sight keys' bounds were copied as written: "must be a number".
+    document = _sighted(0, 1, 2)
+    assert validate_document(document).ok, _issues(document)
+    for blocked, (low, high) in {0: (22.2, 100), 1: (0, 22.2), 2: (0, 100)}.items():
+        resolved = resolve_document(document, {"view_blocked": blocked})
+        assert resolved.route is not None
+        junction = resolved.route.segments[1]
+        assert isinstance(junction, JunctionSegment)
+        sight = junction.sight_kerb
+        assert (sight.min, sight.max) == (pytest.approx(low), pytest.approx(high))
+
+
+def test_a_sight_bound_naming_no_parameter_is_an_error() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][1]["sight_left"] = {"max": "${nope}"}
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(
+        p == "route.segments[1].sight_left.max" and "'nope'" in m for p, m in errors
+    )
+
+
+def test_only_the_cases_measuring_a_sight_need_a_point_cloud() -> None:
+    from . import _route_maps as rm
+
+    def expanded(*cases: int) -> list[list[str]]:
+        exported = {
+            k: v
+            for k, v in build_scenario_config(_sighted(*cases))["sweep"].items()
+            if k != "exclude"
+        }
+        sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+        assert isinstance(sweep, dict)
+        return expand_sweep(sweep, rm.crossroads())
+
+    # The placed obstruction's case asks for no sight distance: it runs on a
+    # map with no point cloud map, on the matches it has without the key.
+    assert len(expanded(2)) == 4
+    with pytest.raises(ValueError, match="point cloud map"):
+        expanded(1, 2)
 
 
 def test_each_combination_runs_on_its_own_routes_matches() -> None:

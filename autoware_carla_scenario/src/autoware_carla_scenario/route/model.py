@@ -33,7 +33,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
-from .sight import SIGHT_SIDES
+from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
 __all__ = [
     "ANCHOR_PATTERN",
@@ -60,6 +60,7 @@ __all__ = [
     "SIDES",
     "STRAIGHT_MAX_TURN_DEG",
     "TRAFFIC_SIDES",
+    "TRAFFIC_SIGHT_SIDES",
     "TRISTATE",
     "TURNS",
     "anchor_needs_map",
@@ -67,6 +68,7 @@ __all__ = [
     "parse_anchor",
     "parse_cross",
     "parse_route_search",
+    "side_by_traffic",
 ]
 
 # ---------------------------------------------------------------------------
@@ -123,6 +125,20 @@ OPPOSITE_SIDE = "opposite"
 TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
 #: What a placement's ``side`` may be: :data:`SIDES` or :data:`TRAFFIC_SIDES`.
 PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
+#: The side of a junction its sight distance is asked for by the traffic, as
+#: :data:`TRAFFIC_SIDES` name them: the ego's kerb side, and the side its
+#: opposite traffic keeps to -- ``offside``, since ``opposite`` is an
+#: approach.  The map's traffic side says which of :data:`SIDES` each is
+#: (:meth:`JunctionSegmentSpec.sight_ranges`).
+TRAFFIC_SIGHT_SIDES: tuple[str, ...] = (KERB_SIDE, "offside")
+
+
+def side_by_traffic(side: str, traffic_side: str) -> str:
+    """*side*, one of :data:`TRAFFIC_SIDES`, as one of :data:`SIDES`, where
+    opposite traffic keeps to *traffic_side*."""
+    if side == OPPOSITE_SIDE:
+        return traffic_side
+    return "right" if traffic_side == "left" else "left"
 
 
 def _tristate(name: str, value: Any) -> str:
@@ -366,8 +382,13 @@ class JunctionSegmentSpec:
             lane segment's ``private``.
         sight_left / sight_right / sight_opposite: The sight distance (m) on
             that side (:func:`~.sight.junction_sight`).  A blind corner is a
-            short one.  Set, the side must have an approach, and the map a
-            static background (:func:`~.sight.require_background`).
+            short one.  Asked for (:meth:`asks_sight`), the side must have an
+            approach, and the map a static background
+            (:func:`~.sight.require_background`).
+        sight_kerb / sight_offside: The same on the ego's kerb side and on
+            the side its opposite traffic keeps to: ``sight_right`` and
+            ``sight_left`` in right-hand traffic, the other way round in
+            left-hand traffic (:meth:`sight_ranges`).
     """
 
     turn: str = "any"
@@ -388,18 +409,66 @@ class JunctionSegmentSpec:
     sight_left: Range = field(default_factory=Range)
     sight_right: Range = field(default_factory=Range)
     sight_opposite: Range = field(default_factory=Range)
+    sight_kerb: Range = field(default_factory=Range)
+    sight_offside: Range = field(default_factory=Range)
     kind: str = "junction"
 
     def sight(self, side: str) -> Range:
-        """The wanted sight distance on *side* (``left``, ``right``,
-        ``opposite``)."""
+        """The wanted sight distance on *side* (one of :data:`SIGHT_SIDES`
+        or :data:`TRAFFIC_SIGHT_SIDES`)."""
         return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
+
+    @staticmethod
+    def asks_sight(wanted: Range) -> bool:
+        """Whether *wanted* rules a sight distance out: a ``min`` above 0 or
+        a ``max`` below :data:`~.sight.SIGHT_MAX_M`.  One holding every sight
+        distance (``{min: 0}``, ``{max: 100}``) asks for nothing, so that an
+        expression can turn it off."""
+        return (wanted.min is not None and wanted.min > 0.0) or (
+            wanted.max is not None and wanted.max < SIGHT_MAX_M
+        )
 
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
         the map's point cloud map."""
-        return any(self.sight(side).is_set for side in SIGHT_SIDES)
+        return any(
+            self.asks_sight(self.sight(side))
+            for side in SIGHT_SIDES + TRAFFIC_SIGHT_SIDES
+        )
+
+    @property
+    def needs_traffic_side(self) -> bool:
+        """Whether a sight distance is asked for by the traffic
+        (:data:`TRAFFIC_SIGHT_SIDES`): the search needs the map's traffic
+        side."""
+        return any(self.asks_sight(self.sight(side)) for side in TRAFFIC_SIGHT_SIDES)
+
+    def sight_ranges(self, traffic_side: Optional[str]) -> list[tuple[str, Range]]:
+        """The sight distances asked for (:meth:`asks_sight`), as
+        ``(side, range)`` with each side one of :data:`SIGHT_SIDES`: the
+        offside is *traffic_side* -- the side opposite traffic keeps to,
+        :meth:`~.geometry.MapFeatures.traffic_side` -- and the kerb the other.
+
+        Raises:
+            ValueError: A side is asked for by the traffic and
+                *traffic_side* is ``None``.
+        """
+        out = [
+            (side, self.sight(side))
+            for side in SIGHT_SIDES
+            if self.asks_sight(self.sight(side))
+        ]
+        if self.needs_traffic_side:
+            if traffic_side is None:
+                raise ValueError(
+                    "sight_kerb / sight_offside need the map's traffic side, "
+                    "which no two-way road on the map tells"
+                )
+            for side, named in zip(TRAFFIC_SIGHT_SIDES, TRAFFIC_SIDES):
+                if self.asks_sight(self.sight(side)):
+                    out.append((side_by_traffic(named, traffic_side), self.sight(side)))
+        return out
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
@@ -454,7 +523,7 @@ _JUNCTION_KEYS = {
     "private",
 }
 #: The junction keys that are a sight distance.
-_SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES)
+_SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES + TRAFFIC_SIGHT_SIDES)
 _JUNCTION_KEYS.update(_SIGHT_KEYS)
 
 
