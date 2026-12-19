@@ -18,6 +18,7 @@ import pytest
 from autoware_carla_scenario.conditions import ScenarioResult
 from autoware_carla_scenario.rerun import (
     INSTALL_HINT,
+    MAX_JOBS,
     RerunConversion,
     RerunConverter,
     RerunStrictUnsupportedError,
@@ -820,10 +821,13 @@ class _FakeModule(_FakeConverter):
     def __init__(self, *, unreadable: tuple[str, ...] = (), **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.unreadable = unreadable
+        #: The ``jobs`` of each call: the threads the converter would start.
+        self.jobs: list[Any] = []
 
     def convert_dir(
         self, output_dir: str, *, jobs: Any = None, strict: bool = False, out_dir: str
     ) -> list[dict]:
+        self.jobs.append(jobs)
         if Path(output_dir).name in self.unreadable:
             raise self.ConversionError(f"{output_dir}: Permission denied (os error 13)")
         entries = []
@@ -945,6 +949,75 @@ def test_the_command_line_refuses_jobs_below_one(
     assert f"argument --jobs: must be at least 1, got {jobs}" in err
     assert "Traceback" not in err
     assert not (good / "A.rrd").exists()
+
+
+@pytest.mark.parametrize("jobs", [str(MAX_JOBS + 1), "100000", "99999999999999999999"])
+def test_the_command_line_refuses_jobs_above_the_cap(
+    tmp_path: Path,
+    no_sdk_cli: _FakeModule,
+    capsys: pytest.CaptureFixture[str],
+    jobs: str,
+) -> None:
+    """#3735: ``--jobs 100000`` started that many threads (on a directory
+    without a log too), and ``--jobs 99999999999999999999`` ended the run
+    with the converter's OverflowError."""
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "A.trajectory.jsonl").write_text("{}\n")
+    with pytest.raises(SystemExit) as exited:
+        main(["--jobs", jobs, str(good)])
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument --jobs: must be at most {MAX_JOBS}, got {jobs}" in err
+    assert "Traceback" not in err
+    assert no_sdk_cli.jobs == []
+    assert not (good / "A.rrd").exists()
+
+
+def test_the_command_line_takes_jobs_up_to_the_cap(
+    tmp_path: Path, no_sdk_cli: _FakeModule
+) -> None:
+    (tmp_path / "A.trajectory.jsonl").write_text("{}\n")
+    assert main(["--jobs", str(MAX_JOBS), str(tmp_path)]) == 0
+    # One log: one thread, however many were asked for.
+    assert no_sdk_cli.jobs == [1]
+    assert (tmp_path / "A.rrd").read_bytes() == b"RRD"
+
+
+@pytest.mark.parametrize(
+    ("logs", "jobs", "workers"),
+    [
+        (0, 100_000, 1),
+        (0, 99999999999999999999, 1),
+        (3, 100_000, 3),
+        (3, 2, 2),
+        (3, None, None),
+    ],
+)
+def test_convert_outputs_starts_no_more_threads_than_there_are_logs(
+    tmp_path: Path, no_sdk_cli: _FakeModule, logs: int, jobs: Any, workers: Any
+) -> None:
+    """#3735: the converter starts exactly *jobs* threads, so a large one is
+    cut down to the logs there are (one at least), and one past the
+    converter's integer type is no OverflowError."""
+    for i in range(logs):
+        sub = tmp_path / f"case-{i}"
+        sub.mkdir()
+        (sub / f"C{i}.trajectory.jsonl").write_text("{}\n")
+    conversions = convert_outputs(tmp_path, jobs=jobs)
+    assert no_sdk_cli.jobs == [workers]
+    assert len(conversions) == logs and all(c.ok for c in conversions)
+
+
+@pytest.mark.parametrize("jobs", [0, -1])
+def test_convert_outputs_refuses_jobs_below_one(
+    tmp_path: Path, no_sdk_cli: _FakeModule, jobs: int
+) -> None:
+    (tmp_path / "A.trajectory.jsonl").write_text("{}\n")
+    with pytest.raises(ValueError, match=f"jobs must be at least 1, got {jobs}"):
+        convert_outputs(tmp_path, jobs=jobs)
+    assert no_sdk_cli.jobs == []
+    assert not (tmp_path / "A.rrd").exists()
 
 
 @pytest.mark.parametrize("radius", ["-1", "nan", "inf", "-inf", "1e400"])
