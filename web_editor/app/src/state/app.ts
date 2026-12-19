@@ -10,6 +10,7 @@ import { schema } from "../model/schema";
 import { type Issue, validateDocument } from "../model/validate";
 import { dumpDocumentYaml, loadYaml } from "../model/yaml";
 import type { PreviewOutcome } from "../preview/types";
+import type { PackageFolder } from "../upgrade/folder";
 import { createStore } from "./createStore";
 import {
   type DraftMeta,
@@ -53,6 +54,8 @@ export interface AppState {
   mapDialogOpen: boolean;
   /** An exported package's manifest, read to show how to upgrade it. */
   upgradePackage: PackageManifest | null;
+  /** That package's folder, when the user chose it (src/upgrade/). */
+  upgradeFolder: PackageFolder | null;
   theme: "light" | "dark";
   toast: { text: string; level: "info" | "error" } | null;
   /** Map focus request: the map view centres on it once. */
@@ -85,6 +88,7 @@ export const app = createStore<AppState>({
   draftsOpen: false,
   mapDialogOpen: false,
   upgradePackage: null,
+  upgradeFolder: null,
   theme: initialTheme(),
   toast: null,
   focus: null,
@@ -306,7 +310,7 @@ export function importYaml(text: string, fileName = "draft.yaml"): void {
     const data = loadYaml(text);
     const manifest = readManifest(data);
     if (manifest) {
-      app.set({ upgradePackage: manifest, draftsOpen: false });
+      app.set({ upgradePackage: manifest, upgradeFolder: null, draftsOpen: false });
       return;
     }
     const format = formatOf(data);

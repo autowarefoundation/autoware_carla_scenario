@@ -33,10 +33,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..templating import code_environment
 from ..text_escape import toml_string
@@ -66,6 +67,9 @@ from .wheelhouse import (
     build_wheelhouse,
     pythons_admitted_by,
 )
+
+if TYPE_CHECKING:
+    from .package_lock import LockTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -192,11 +196,19 @@ def _requires_python() -> str:
     return f">={major}.{minor},<{major}.{minor + 1}"
 
 
+#: The interpreter an export records, when it is not this one: an export
+#: from a lock template records the one that locked the template.
+_RECORDED_PYTHON: ContextVar[Optional[str]] = ContextVar(
+    "_RECORDED_PYTHON", default=None
+)
+
+
 def _python_version() -> str:
-    """Return the exporting interpreter's exact version, e.g. ``3.10.20``."""
+    """Return the exporting interpreter's exact version, e.g. ``3.10.20``
+    (the template's, for an export from a lock template)."""
     import platform  # noqa: PLC0415
 
-    return platform.python_version()
+    return _RECORDED_PYTHON.get() or platform.python_version()
 
 
 def _required_environments() -> list[str]:
@@ -794,6 +806,100 @@ def _put_in_place(
     return log
 
 
+def _pin_from_manifest(entry: dict[str, Any]) -> Pin:
+    kind = entry.get("source")
+    if kind not in ("version", "git"):
+        raise PackageExportError(
+            f"the lock template pins the framework by {kind!r}, which does not "
+            "travel to another machine"
+        )
+    return Pin(
+        kind=kind,
+        version=entry.get("version"),
+        repository=entry.get("repository"),
+        commit=entry.get("commit"),
+        subdirectory=entry.get("subdirectory"),
+    )
+
+
+def _export_from_template(
+    document: ScenarioDocument,
+    names: dict[str, str],
+    report: Any,
+    template: LockTemplate,
+    parent: Path,
+    target: Path,
+    force: bool,
+) -> ExportResult:
+    """:func:`export_package` with a *template* (its *lock_template*)."""
+    from .package_lock import LockTemplateError, relock  # noqa: PLC0415
+
+    installed = _installed_version()
+    if template.framework_version != installed:
+        raise PackageExportError(
+            f"the lock template is {template.framework_version}'s, and this "
+            f"framework is {installed}: a package is locked with its own "
+            "release's template"
+        )
+    pin = _pin_from_manifest(template.pin)
+    try:
+        lock_text = relock(template, names["distribution_name"])
+    except LockTemplateError as exc:
+        raise PackageExportError(str(exc)) from exc
+    warnings = [f"{i.path}: {i.message}" for i in report.warnings]
+    warnings.append(
+        "Locked from the release's lock template, without uv (the Scenario "
+        "Editor): run `uv sync --locked` and the package's tests to check it, "
+        "and `scenario-document export` for a wheelhouse."
+    )
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = _staging_dir(parent, f".{names['package_name']}.export-")
+    try:
+        files = _write_package_tree(
+            staging, document, names, pin, template.uv, warnings
+        )
+        (staging / "uv.lock").write_text(lock_text, encoding="utf-8")
+        manifest = _build_manifest(
+            document,
+            names,
+            pin,
+            template.uv,
+            files,
+            None,
+            warnings,
+            _generated_files(staging, files),
+        )
+        _write_readme(
+            staging,
+            document,
+            names,
+            pin,
+            template.uv,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
+        )
+        manifest_path = staging / files["manifest"]
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(dump_yaml(manifest), encoding="utf-8")
+        if force and _occupied(target):
+            shutil.rmtree(target)
+        shutil.move(str(staging), str(target))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return ExportResult(
+        root=target,
+        manifest=manifest,
+        pin=pin,
+        locked=True,
+        verified=False,
+        tests_run=False,
+        tested=False,
+        wheelhouse=None,
+        warnings=warnings,
+        log="",
+    )
+
+
 def export_package(
     document: ScenarioDocument,
     destination: str | Path,
@@ -804,6 +910,7 @@ def export_package(
     run_tests: bool = True,
     pin_uv_version: bool = True,
     force: bool = False,
+    lock_template: Optional[LockTemplate] = None,
 ) -> ExportResult:
     """Export *document* as a reproducible Scenario Package under *destination*.
 
@@ -825,6 +932,13 @@ def export_package(
         pin_uv_version: Write ``[tool.uv] required-version`` when the uv version
             could be determined.
         force: Replace existing directories of the same names.
+        lock_template: Lock without uv, from this release's lock template
+            (:mod:`.package_lock`), as the Scenario Editor does in the
+            browser: the framework is pinned, and the interpreter and uv
+            versions recorded, as the template's, and the lock is the
+            template's renamed.  Nothing is verified or tested and no
+            wheelhouse is built (*verify* and *run_tests* are ignored): there
+            is no uv to do it with.
 
     Returns:
         An :class:`ExportResult` describing what was produced.
@@ -862,6 +976,15 @@ def export_package(
         # must resolve to a directory.
         if occupied.exists() and not occupied.is_dir():
             raise PackageExportError(f"{occupied} exists and is not a directory.")
+
+    if lock_template is not None:
+        token = _RECORDED_PYTHON.set(lock_template.python)
+        try:
+            return _export_from_template(
+                document, names, report, lock_template, parent, target, force
+            )
+        finally:
+            _RECORDED_PYTHON.reset(token)
 
     try:
         pin = resolve_framework_pin(dev_mode=dev_mode)

@@ -505,6 +505,39 @@ jobs:
         with:
           skip-existing: true
 
+  # The Scenario Editor upgrades exported packages in the browser, locking
+  # them from the release's lock template (authoring/package_lock.py), which
+  # pins the framework as a PyPI release: made once the release is on PyPI,
+  # and committed beside the release's editor on Pages.
+  editor-lock-template:
+    name: publish the editor's lock template
+    needs: [release, pypi-publish]
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # As the pypi-* jobs: no cache, as this job syncs no lockfile (#2206).
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Publish it
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .github/scripts/publish-lock-template.sh "${VERSION}"
+
   # stl-driver, the STL policy (stl_driver/), is released with the framework,
   # under its version: the bump above sets both. Its wheels carry a compiled
   # Rust core (an abi3 PyO3 binding, one wheel per platform for every Python),

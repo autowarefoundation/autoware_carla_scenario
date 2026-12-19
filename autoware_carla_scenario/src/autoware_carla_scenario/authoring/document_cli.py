@@ -35,6 +35,12 @@ document means:
     alone.  ``-n`` lists what would change.  Exit status 1 when the package
     cannot be read or exported again; the package is then unchanged.
 
+``scenario-document lock-template -o FILE.json``
+    Locks a package of this release with uv and writes it as the template
+    the Scenario Editor locks the packages it upgrades from, in the browser,
+    without uv (:mod:`~.package_lock`); ``upgrade --lock-template FILE``
+    does the same natively.
+
 ``scenario-document compare-runs BEFORE AFTER``
     Compares two runs of a scenario -- its preview before and after an
     upgrade -- (:mod:`~.run_comparison`): exit status 0 when they are the
@@ -293,8 +299,18 @@ def _migrate(args: argparse.Namespace) -> int:
 
 
 def _upgrade(args: argparse.Namespace) -> int:
+    from .package_lock import LockTemplate, LockTemplateError  # noqa: PLC0415
     from .package_upgrade import PackageUpgradeError, upgrade_package  # noqa: PLC0415
 
+    template = None
+    if args.lock_template is not None:
+        try:
+            template = LockTemplate.from_json(
+                Path(args.lock_template).read_text(encoding="utf-8")
+            )
+        except (OSError, LockTemplateError) as exc:
+            print(f"Error: {args.lock_template}: {exc}", file=sys.stderr)  # noqa: T201
+            return 1
     try:
         result = upgrade_package(
             args.package,
@@ -302,6 +318,7 @@ def _upgrade(args: argparse.Namespace) -> int:
             verify=args.verify,
             run_tests=args.run_tests,
             dry_run=args.dry_run,
+            lock_template=template,
         )
     except PackageUpgradeError as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
@@ -334,6 +351,30 @@ def _upgrade(args: argparse.Namespace) -> int:
             "Review the diff, then run `scenario-document export` to build a "
             "new wheelhouse."
         )
+    return 0
+
+
+def _lock_template(args: argparse.Namespace) -> int:
+    from .package_export import PackageExportError  # noqa: PLC0415
+    from .package_lock import make_lock_template  # noqa: PLC0415
+
+    scratch = Path(tempfile.mkdtemp(prefix="scenario-lock-template-"))
+    try:
+        template = make_lock_template(str(scratch))
+    except PackageExportError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        if exc.log:
+            print(exc.log, file=sys.stderr)  # noqa: T201
+        return 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    out = Path(args.output).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomically(out, template.to_json())
+    print(  # noqa: T201
+        f"Wrote {out} ({template.distribution}, framework "
+        f"{template.framework_version}, pinned by {template.pin['source']})"
+    )
     return 0
 
 
@@ -495,9 +536,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not run the package's own tests",
     )
     upgrade.add_argument(
+        "--lock-template",
+        metavar="FILE",
+        default=None,
+        help="lock without uv, from this release's lock template (what the "
+        "Scenario Editor does in the browser; see lock-template)",
+    )
+    upgrade.add_argument(
         "-v", "--verbose", action="store_true", help="print the tools' log"
     )
     upgrade.set_defaults(handler=_upgrade)
+
+    template = commands.add_parser(
+        "lock-template",
+        help="lock a package of this release, as the template the Scenario "
+        "Editor locks upgraded packages from",
+    )
+    template.add_argument(
+        "-o", "--output", required=True, help="the template file to write (JSON)"
+    )
+    template.set_defaults(handler=_lock_template)
 
     compare = commands.add_parser(
         "compare-runs",
