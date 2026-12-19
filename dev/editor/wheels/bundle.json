@@ -11,7 +11,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "34.19.2"
+   "version": "34.20.0"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
@@ -111,7 +111,7 @@
   },
   "stl-driver": {
    "source": "local",
-   "version": "34.19.2"
+   "version": "34.20.0"
   },
   "tqdm": {
    "source": "pyodide",
@@ -119,7 +119,7 @@
   },
   "typesafe-carla": {
    "source": "pypi",
-   "version": "1.4.0"
+   "version": "1.6.0"
   },
   "typing-extensions": {
    "source": "pyodide",

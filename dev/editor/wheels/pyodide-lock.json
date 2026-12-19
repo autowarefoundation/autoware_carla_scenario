@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "5cc3c1d10d00a197471b990c533790f24d11bab139fe314811d706d2382064bf",
+   "sha256": "94fb123113ad584638bec7f4784702f7b230a4c286396acf859bd267ab4cbfa4",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -54,7 +54,7 @@
     "simple-lanelet2",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-34.19.2-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-34.20.0-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -62,9 +62,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "76c05f72ba91c68b1655fe64f324b37e6b59115f636339570507879cf8fd4109",
+   "sha256": "38f36a91fc4051d881e80ecbda9b71eff55c617bd4b46a7ec88079635b92855f",
    "unvendored_tests": false,
-   "version": "34.19.2"
+   "version": "34.20.0"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -422,16 +422,16 @@
     "carla-driver-interface",
     "numpy"
    ],
-   "file_name": "stl_driver-34.19.2-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "stl_driver-34.20.0-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "stl_driver"
    ],
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "554d49b5c79e43335b74d2c396b7e7d142fd7f2da0c3ff33dc84897259a25d89",
+   "sha256": "7e4db2aded97e7426b16075f0bb05b92dd2effacb817701abd2bef559b167134",
    "unvendored_tests": false,
-   "version": "34.19.2"
+   "version": "34.20.0"
   },
   "tqdm": {
    "depends": [],
@@ -450,16 +450,16 @@
    "depends": [
     "typing-extensions"
    ],
-   "file_name": "https://files.pythonhosted.org/packages/27/37/a948bbebef6f85f0193412de1ab82a2dc4f43fca2ab49fa0a6f393cdf2e0/typesafe_carla-1.4.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "https://files.pythonhosted.org/packages/09/0f/bdcbc2b9e393c0b98816a83d46a28226043d3dc1f409a41616fb2aabf2f8/typesafe_carla-1.6.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "typesafe_carla"
    ],
    "install_dir": "site",
    "name": "typesafe-carla",
    "package_type": "package",
-   "sha256": "ef0e6a17221817c638dc5172b989726ed3183ac914ba6a95c36fc40b8134e487",
+   "sha256": "b4dd2854f7502d6acd7b897c27a579828c5cd4199431427783154abf405b97ec",
    "unvendored_tests": false,
-   "version": "1.4.0"
+   "version": "1.6.0"
   },
   "typing-extensions": {
    "depends": [],

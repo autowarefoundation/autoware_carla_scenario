@@ -2309,6 +2309,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sight-distances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sight distances
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#junction-forms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3146,6 +3157,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sight-distances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sight distances
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#junction-forms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3601,6 +3623,11 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 <td>The length of the ego's way through the junction (its junction lanelets' centrelines); open by default.</td>
 </tr>
 <tr>
+<td><code>sight_left</code> / <code>_right</code> / <code>_opposite</code></td>
+<td><code>{min, max}</code> (m)</td>
+<td>The <strong>sight distance</strong> on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's <strong>point cloud map</strong> (see <em>Sight distances</em> below). A blind corner is a short one: <code>sight_left: {max: 20}</code>. Set, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default, read only when set.</td>
+</tr>
+<tr>
 <td><code>paths</code></td>
 <td>list of <code>{approach, turn, before, after, path, crosses, private}</code> (default none)</td>
 <td>Other paths through the junction it must have: a member entering from <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>) whose path turns <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>). It need not conflict with the ego's way. <code>before</code> / <code>after</code> (ranges, m, open by default) bound the road the path runs on before the junction and after it (see <em>Junctions</em> below). What a <code>crossing</code> pose with that approach and turn needs. With <code>path</code> (from 1) the junction has at least that many such paths, and <code>before</code> / <code>after</code> bound the <code>path</code>-th from the left: what a crossing pose naming that <code>path</code> needs. <code>crosses</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's centreline crosses the ego's way: what a crossing pose with <code>origin=cross</code> or a <code>cross:</code> anchor on it needs (see <em>Junctions</em> below). <code>private</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's first junction lanelet is tagged <code>location=private</code>: a car leaving a car park across the ego's way is <code>private: yes</code> there; what a crossing pose with <code>private=yes</code> needs.</td>
@@ -3917,9 +3944,12 @@ Which to use:</p>
   <code>junction:K:entry</code> / <code>exit</code> as before.</li>
 </ul>
 <h3 id="blind-corners-an-obstruction-the-scenario-places">Blind corners: an obstruction the scenario places<a class="headerlink" href="#blind-corners-an-obstruction-the-scenario-places" title="Permanent link">&para;</a></h3>
-<p>A Lanelet2 map has no buildings, walls or hedges, so a route search cannot
-pick a junction by what hides it, and a CARLA map's own buildings differ from
-map to map. A scenario that needs the ego's view blocked -- a car or a
+<p>A Lanelet2 map has no buildings, walls or hedges. A content pack built for
+Autoware carries its map's point cloud map, and a route search on it can pick
+a junction by what its own buildings hide: a junction segment's
+<code>sight_left</code> / <code>sight_right</code> / <code>sight_opposite</code> (see <em>Sight distances</em>
+below). On any other map, a CARLA map's own buildings differ from map to
+map. A scenario that needs the ego's view blocked -- a car or a
 pedestrian coming out from behind a corner -- places the obstruction itself,
 against the route, so it stands at the corner on any map: an entity spawned
 hidden and brought in, standing still, by a Spawn card whose <code>route_pose</code> is a
@@ -5245,6 +5275,47 @@ uses them without it). A <code>crossing</code> <em>pose</em> takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the <code>path</code>-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.</p>
+<h3 id="sight-distances">Sight distances<a class="headerlink" href="#sight-distances" title="Permanent link">&para;</a></h3>
+<p><code>sight_left</code>, <code>sight_right</code> and <code>sight_opposite</code> are measured against the
+map's <strong>static background</strong>: the point cloud map of a content pack built for
+Autoware. Such a pack carries its map's Autoware map directory -- the Lanelet2
+map, <code>map_projector_info.yaml</code>, <code>pointcloud_map.pcd</code> -- and lists it in its
+<code>Content/Config/roadgen_asset.json</code> (the map's <code>autoware</code> format, as roadgen's
+<code>carla_pack_assets</code> writes it); a <code>map.pack</code> run reads its Lanelet2 map from
+there (<a href="../content_packs/">content_packs.md</a>). A <code>map.directory</code> or a
+<code>map.source</code> naming that directory inside a pack reads it too: a
+<code>map.source</code> checkout fetches the pack's <code>carla-pack.json</code>,
+<code>roadgen_asset.json</code> and point cloud only when a search asks for a sight
+distance (<a href="../maps/">maps.md</a>), as a run with <code>driver.actor_occlusion</code> does.
+Any other map -- a directory not in a pack, a pack without that file -- has
+none, and a search asking for a sight distance on it is refused. The model of
+what hides a car is mini-carla's
+(<a href="../mini_carla/#static-background">mini_carla.md</a>), read once per process when
+a search first asks for a sight distance (<code>route/sight.py</code>):</p>
+<ul>
+<li>The driver's eye is <strong>1.2 m</strong> above the ground, on the lane the ego enters
+  on, <strong>2 m</strong> before the junction entry (the start of its first junction
+  lanelet).</li>
+<li>Each member of that approach (see <em>Junctions</em> above) is walked back from
+  where it enters the junction, along the lane leading in (the straightest
+  predecessors), <strong>1 m</strong> at a time, up to <strong>100 m</strong>. An approaching car there
+  is seen when the straight line from the eye to one of three points of it --
+  <strong>1.3 m</strong> above the ground at its middle and <strong>1.5 m</strong> ahead and behind --
+  crosses no occupied voxel (the metre next to either end is not tested).</li>
+<li>A lane's sight distance is how far back along it a car is seen without a
+  break (100 m when seen all the way, or the lane's length when it is shorter);
+  the side's is the shortest of its lanes'. A side with no member has none:
+  a sight range on it matches nothing.</li>
+</ul>
+<p>The measure is the map's own: it differs from map to map. Run the search with
+<code>max_matches</code> high to see where a map's blind corners are.</p>
+<p>The sight distances measured are kept on disk, so a junction is measured once,
+not again by the next search, a sweep's other workers or the next run: one
+file per Lanelet2 map, point cloud map and measure (both files' contents, the
+constants above and mini-carla's version name it, so a changed one starts
+another), under <code>.derived/sight</code> in the map cache root
+(<a href="../maps/">maps.md</a>). <code>AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE</code> names another
+directory, or <code>0</code> keeps none.</p>
 <h3 id="junction-forms">Junction forms<a class="headerlink" href="#junction-forms" title="Permanent link">&para;</a></h3>
 <p>A junction's <strong>arms</strong> are the roads meeting it. Each path through it -- the
 ego's, and each member's -- enters from one, pointing opposite its heading
@@ -5527,7 +5598,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 08:15:53 UTC"><span class="timeago" datetime="2026-12-19T08:15:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 08:15:53 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:19:48 UTC"><span class="timeago" datetime="2026-12-19T21:19:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:19:48 UTC">2026-12-19</span>
   </span>
 
     

@@ -3774,7 +3774,8 @@ between. <code>driver.actor_sensors</code> narrows that to what the ego's sensor
 <a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">  </span><span class="nt">actor_occlusion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 </code></pre></div>
 <p>Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle's
-origin (<code>position_x</code> forward, <code>position_y</code> right, <code>yaw</code> in degrees, positive turning
+origin (<code>position_x</code> forward, <code>position_y</code> right, <code>position_z</code> up -- read only
+against a static background, below -- <code>yaw</code> in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of <code>horizontal_fov_deg</code>
 (more than 0, at most 360, the default: all round) out to <code>range_m</code> (positive, or
 <code>.inf</code>). It renders nothing: it only decides what the policy is told -- in
@@ -3787,9 +3788,16 @@ of the four sides -- within that sensor's range and field of view.</p>
 sensor to it crosses no other road user's or prop's footprint. So a pedestrian behind a
 parked truck is not reported until it steps out, and a car half behind another still
 is. <code>actor_occlusion</code> needs <code>actor_sensors</code>; logical ids must be unique.</p>
-<p>The check is planar and knows only the road users and props: there is no vertical
-field of view, and buildings, terrain and the ego's own body hide nothing -- neither
-CARLA's actor list nor mini-carla gives their geometry. An actor hides another by its
+<p>The check is planar: there is no vertical field of view, and road users and props
+hide one another by their footprints. With <code>actor_occlusion: true</code>, the map's static
+background -- the point cloud map of a content pack's Autoware map
+(<a href="../logical_scenarios/#sight-distances">logical_scenarios.md</a>, the model
+<a href="../mini_carla/#static-background">mini_carla.md</a>) -- hides them too: a point then
+counts only when the three-dimensional line from the sensor, <code>position_z</code> (default
+1.6 m) above the ego's origin, to it, at the height of the road user's box centre,
+crosses no occupied voxel. On any other map only road users and props hide one
+another (logged once at the start); terrain and the ego's own body never do. An
+actor hides another by its
 true box, whatever a <a href="#perception-faults">perception fault</a> has the policy told of it;
 a fault then applies to what is seen as before. <code>actor_sensors: []</code>, the default,
 keeps the circle.</p>
@@ -4250,7 +4258,8 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
   walk starts), there is nothing to measure from and it is the one CARLA reports.</li>
 <li>With <code>actor_sensors</code> set, an actor within <code>actor_horizon_m</code> is reported only when
   one of those sensors sees it, and with <code>actor_occlusion</code> only when another road user
-  does not hide it: see <a href="#reporting-only-what-the-sensors-see">Reporting only what the sensors see</a>.</li>
+  -- or, on a content pack's Autoware map with a point cloud map, the static
+  background -- does not hide it: see <a href="#reporting-only-what-the-sensors-see">Reporting only what the sensors see</a>.</li>
 <li>Actor <code>dynamic_state</code> carries linear velocity; angular velocity and acceleration are
   left zero, matching the reference runtime.</li>
 </ul>
@@ -4276,7 +4285,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 09:01:24 UTC"><span class="timeago" datetime="2026-12-18T09:01:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 09:01:24 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:19:48 UTC"><span class="timeago" datetime="2026-12-19T21:19:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:19:48 UTC">2026-12-19</span>
   </span>
 
     

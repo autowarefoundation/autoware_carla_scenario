@@ -1676,6 +1676,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#static-background" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Static background
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#in-this-interpreter-in_process" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2543,6 +2554,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#static-background" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Static background
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#in-this-interpreter-in_process" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2734,6 +2756,24 @@ default) works as on CARLA.</p>
 CARLA: a prop stays where it is put, stops a vehicle or pedestrian that runs
 into it, which the collision sensor reports, and is seen by
 <code>sensor.other.obstacle</code>.</p>
+<h2 id="static-background">Static background<a class="headerlink" href="#static-background" title="Permanent link">&para;</a></h2>
+<p>mini-carla has no buildings, except for a content pack built for Autoware:
+its map's point cloud map
+(<a href="../logical_scenarios/#sight-distances">logical_scenarios.md</a> says which) is
+the map's static background, and <code>sensor.other.obstacle</code> does not see an
+actor behind it, as CARLA's does not see through the meshes. A route search's
+sight distances and <code>driver.actor_occlusion</code>
+(<a href="../driver_interface/#reporting-only-what-the-sensors-see">driver_interface.md</a>)
+read the same model, <code>mini_carla.occlusion</code> (in its wheel on Linux x86_64 and
+aarch64). Any other map has no background. The model:</p>
+<ul>
+<li>The ground is the lowest point of each <strong>4 m</strong> cell. Every point between
+  <strong>0.5 m</strong> and <strong>3 m</strong> above it occupies its <strong>0.5 m</strong> voxel.</li>
+<li>Voxels are grouped by the cells they stand on, touching cells (sides or
+  corners) in one group, and a group whose box is under <strong>2 m</strong> on its longer
+  side is dropped: poles, posts, hydrants, sign boxes and tree trunks
+  hide nothing; buildings, walls, hedges and low tree crowns do.</li>
+</ul>
 <h2 id="in-this-interpreter-in_process">In this interpreter (<code>in_process</code>)<a class="headerlink" href="#in-this-interpreter-in_process" title="Permanent link">&para;</a></h2>
 <p><code>server.backend: in_process</code> runs mini-carla inside the Python interpreter
 itself, for the Scenario Editor's in-browser preview, where the framework
@@ -2795,7 +2835,7 @@ what <code>scenario-difftest</code> compares two versions of a scenario package 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 00:58:09 UTC"><span class="timeago" datetime="2026-12-19T00:58:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 00:58:09 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:19:48 UTC"><span class="timeago" datetime="2026-12-19T21:19:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:19:48 UTC">2026-12-19</span>
   </span>
 
     
