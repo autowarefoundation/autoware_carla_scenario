@@ -68,7 +68,7 @@ from .model import (
     RouteSegmentMatch,
     tristate_holds,
 )
-from .sight import SIGHT_SIDES, occlusion_for
+from .sight import SIGHT_SIDES, occlusion_for, sight_cache_for
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
@@ -577,6 +577,7 @@ def find_route_matches(
         # Read up front: a map without a point cloud map is refused before
         # the search, not by whichever junction it meets first.
         features.occlusion = occlusion_for(lanelet_map)
+        features.sight_cache = sight_cache_for(lanelet_map)
     search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.

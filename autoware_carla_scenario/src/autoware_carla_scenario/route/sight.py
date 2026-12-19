@@ -31,9 +31,12 @@ the shortest of its lanes'.  A side no lane approaches from has none.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import importlib
+import json
 import logging
 import math
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Protocol
@@ -51,7 +54,9 @@ __all__ = [
     "Point3",
     "SIGHT_MAX_M",
     "SIGHT_SIDES",
+    "SIGHT_CACHE_ENV",
     "SIGHT_STEP_M",
+    "SightCache",
     "TARGET_HEIGHT_M",
     "TARGET_SPAN_M",
     "VIEWPOINT_M",
@@ -59,6 +64,7 @@ __all__ = [
     "lane_sight",
     "occlusion_for",
     "pack_occlusion",
+    "sight_cache_for",
 ]
 
 #: The driver's eye above the lane (m).
@@ -156,6 +162,7 @@ def pack_occlusion(lanelet2_path: str | Path) -> Optional[Occlusion]:
                 "Read the point cloud map %s: %d occupied voxels", pcd, len(found)
             )
             _BY_POINTCLOUD[pcd] = found
+        _POINTCLOUD_OF[source] = pcd
     _BY_SOURCE[source] = found
     return found
 
@@ -205,6 +212,172 @@ def _checkout(paths: list[Path]) -> None:
         checkout_files(paths)
     except MapCacheError as exc:
         raise ValueError(f"cannot fetch the content pack's files: {exc}") from exc
+
+
+# -- the sight distances measured, kept on disk -----------------------------------
+
+#: Environment variable naming the directory sight distances are kept in
+#: (:class:`SightCache`); ``0`` (or ``off``, ``false``, ``no``) keeps none.
+#: Default: ``.derived/sight`` under the map cache root
+#: (:func:`~autoware_carla_scenario.maps.cache.map_root`).
+SIGHT_CACHE_ENV = "AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE"
+
+#: Bumped when how a sight distance is measured changes in a way the
+#: constants below do not show: a file of another version is never read.
+_SIGHT_CACHE_VERSION = 1
+
+#: The point cloud map each Lanelet2 map file asked for was read from.
+_POINTCLOUD_OF: dict[Path, Path] = {}
+#: The SHA-256 of each file hashed, by (path, size, mtime).
+_DIGESTS: dict[tuple[Path, int, int], str] = {}
+#: The cache of each Lanelet2 map file (``None``: it keeps none).
+_CACHES: dict[Path, Optional[SightCache]] = {}
+
+
+class SightCache:
+    """The sight distances measured on one map against one static
+    background, kept on disk so that another process -- the next search, a
+    sweep's other workers, the next run -- does not measure them again.
+
+    One file per (Lanelet2 map, point cloud map, measure): its name is a
+    digest of both files' contents, the constants of the measure
+    (:data:`EYE_HEIGHT_M`, ...), mini-carla's version (its occupancy model)
+    and :data:`_SIGHT_CACHE_VERSION`, so a changed map, point cloud or
+    measure starts a new file.  Each measure is one JSON line appended to
+    it: lines appended by several processes at once stay whole, and a line
+    that does not read (a process killed while writing) is skipped.  Measures
+    of one key by two processes at once are the same: either is read.
+    """
+
+    path: Path
+    _known: dict[str, dict[str, float]]
+    _broken: bool
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._known = {}
+        self._broken = False
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            return
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+                key = str(entry["key"])
+                sight = {str(k): float(v) for k, v in entry["sight"].items()}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            self._known[key] = sight
+
+    @staticmethod
+    def _key(key: Sequence[int]) -> str:
+        return ",".join(str(int(part)) for part in key)
+
+    def get(self, key: Sequence[int]) -> Optional[dict[str, float]]:
+        """The sight distances measured for *key*, if any (a copy)."""
+        known = self._known.get(self._key(key))
+        return None if known is None else dict(known)
+
+    def put(self, key: Sequence[int], sight: dict[str, float]) -> None:
+        """Keep *sight* for *key*.  A cache that cannot be written is said
+        once, and the measure is kept in memory only."""
+        text = self._key(key)
+        self._known[text] = dict(sight)
+        if self._broken:
+            return
+        # Led by its newline: after a line a killed process left unfinished
+        # it still starts a line of its own.
+        line = "\n" + json.dumps({"key": text, "sight": sight}, sort_keys=True)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # One write of one line, appended: whole, whoever else appends.
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            self._broken = True
+            logger.warning(
+                "Cannot keep sight distances in %s (%s): measuring them again "
+                "in every process",
+                self.path,
+                exc,
+            )
+
+
+def _digest(path: Path) -> str:
+    """The SHA-256 of the file *path*, hashed once per process per version
+    of the file."""
+    status = path.stat()
+    key = (path, status.st_size, status.st_mtime_ns)
+    known = _DIGESTS.get(key)
+    if known is None:
+        hasher = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                hasher.update(block)
+        known = hasher.hexdigest()
+        _DIGESTS[key] = known
+    return known
+
+
+def _sight_cache_dir() -> Optional[Path]:
+    """Where sight distances are kept (:data:`SIGHT_CACHE_ENV`), or ``None``."""
+    configured = os.environ.get(SIGHT_CACHE_ENV, "").strip()
+    if configured.lower() in ("0", "off", "false", "no"):
+        return None
+    if configured:
+        return Path(configured).expanduser()
+    from ..maps.cache import DERIVED_SUBDIR, map_root  # noqa: PLC0415
+
+    return map_root() / DERIVED_SUBDIR / "sight"
+
+
+def sight_cache_for(lanelet_map: LaneletMap) -> Optional[SightCache]:
+    """The :class:`SightCache` of *lanelet_map* against its static background
+    (:func:`occlusion_for`, called first), or ``None`` when sight distances
+    are not kept (:data:`SIGHT_CACHE_ENV`) or where the map or its point
+    cloud was read from is not known."""
+    from ..coordinate.projection import lanelet2_source  # noqa: PLC0415
+
+    source = lanelet2_source(lanelet_map)
+    if source is None:
+        return None
+    source = Path(source).absolute()
+    if source in _CACHES:
+        return _CACHES[source]
+    found: Optional[SightCache] = None
+    directory = _sight_cache_dir()
+    pcd = _POINTCLOUD_OF.get(source)
+    if directory is not None and pcd is not None:
+        try:
+            occlusion_version = str(
+                getattr(importlib.import_module("mini_carla"), "__version__", "")
+            )
+        except ImportError:
+            occlusion_version = ""
+        measure = {
+            "version": _SIGHT_CACHE_VERSION,
+            "occlusion": occlusion_version,
+            "lanelet2": _digest(source),
+            "pointcloud": _digest(pcd),
+            "eye_height_m": EYE_HEIGHT_M,
+            "target_height_m": TARGET_HEIGHT_M,
+            "target_span_m": list(TARGET_SPAN_M),
+            "viewpoint_m": VIEWPOINT_M,
+            "sight_max_m": SIGHT_MAX_M,
+            "sight_step_m": SIGHT_STEP_M,
+        }
+        name = hashlib.sha256(
+            json.dumps(measure, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:24]
+        found = SightCache(directory / f"{name}.jsonl")
+    _CACHES[source] = found
+    return found
 
 
 def occlusion_for(lanelet_map: LaneletMap) -> Occlusion:

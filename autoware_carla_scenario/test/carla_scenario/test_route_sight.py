@@ -311,3 +311,85 @@ def test_a_pack_from_a_map_source_fetches_its_files_and_point_cloud(
     assert background is not None and len(background) > 0
     assert not is_lfs_pointer(pcd)
     assert (pack / "Content/Config/roadgen_asset.json").is_file()
+
+
+class TestTheSightCache:
+    """Sight distances are kept on disk (route/sight.py's SightCache): another
+    process measures none of them again."""
+
+    def _search(self, road: tuple[Any, Any]) -> list[Any]:
+        lanelet_map, graph = road
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane"},
+                    {"kind": "junction", "turn": "straight", "sight_left": {"max": 20}},
+                    {"kind": "lane"},
+                ],
+                "max_matches": 1000,
+            }
+        )
+        return _from_west(find_route_matches(spec, lanelet_map, graph))
+
+    def test_a_second_process_reads_what_the_first_measured(
+        self, road: tuple[Any, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lanelet_map, _graph = road
+        monkeypatch.setenv(sight.SIGHT_CACHE_ENV, str(tmp_path / "sight"))
+        projection._SOURCES[lanelet_map] = _pack(tmp_path)
+        try:
+            first = self._search(road)
+            assert first
+            files = list((tmp_path / "sight").glob("*.jsonl"))
+            assert len(files) == 1 and files[0].read_text().strip()
+
+            # Another process: nothing in memory, and no measuring.
+            monkeypatch.setattr(sight, "_CACHES", {})
+
+            def measured(*_args: Any, **_kwargs: Any) -> dict[str, float]:
+                raise AssertionError("measured again")
+
+            monkeypatch.setattr(sight, "junction_sight", measured)
+            assert len(self._search(road)) == len(first)
+        finally:
+            projection._SOURCES.pop(lanelet_map, None)
+
+    def test_another_point_cloud_is_another_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(sight.SIGHT_CACHE_ENV, str(tmp_path / "sight"))
+        one = _pack(tmp_path / "one")
+        two = _pack(tmp_path / "two")
+        pcd = two.parent / "pointcloud_map.pcd"
+        _write_pcd(pcd, _ground())
+        caches = []
+        for osm in (one, two):
+            lanelet_map: Any = type("FakeMap", (), {})()
+            projection._SOURCES[lanelet_map] = osm
+            assert sight.pack_occlusion(osm) is not None
+            caches.append(sight.sight_cache_for(lanelet_map))
+            projection._SOURCES.pop(lanelet_map, None)
+        assert caches[0] is not None and caches[1] is not None
+        assert caches[0].path != caches[1].path
+
+    def test_off_keeps_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, road: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, _graph = road
+        monkeypatch.setenv(sight.SIGHT_CACHE_ENV, "0")
+        monkeypatch.setattr(sight, "_CACHES", {})
+        projection._SOURCES[lanelet_map] = _pack(tmp_path)
+        try:
+            sight.occlusion_for(lanelet_map)
+            assert sight.sight_cache_for(lanelet_map) is None
+        finally:
+            projection._SOURCES.pop(lanelet_map, None)
+
+    def test_a_broken_line_is_skipped(self, tmp_path: Path) -> None:
+        path = tmp_path / "c.jsonl"
+        path.write_text('{"key": "1,2", "sight": {"left": 12.0}}\n{"key": "3,')
+        cache = sight.SightCache(path)
+        assert cache.get((1, 2)) == {"left": 12.0}
+        assert cache.get((3,)) is None
+        cache.put((3,), {"right": 4.0})
+        assert sight.SightCache(path).get((3,)) == {"right": 4.0}

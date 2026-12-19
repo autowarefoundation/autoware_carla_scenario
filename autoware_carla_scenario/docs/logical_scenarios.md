@@ -1734,6 +1734,14 @@ asks for a sight distance (`route/sight.py`):
 The measure is the map's own: it differs from map to map. Run the search with
 `max_matches` high to see where a map's blind corners are.
 
+The sight distances measured are kept on disk, so a junction is measured once,
+not again by the next search, a sweep's other workers or the next run: one
+file per Lanelet2 map, point cloud map and measure (both files' contents, the
+constants above and mini-carla's version name it, so a changed one starts
+another), under `.derived/sight` in the map cache root
+([maps.md](maps.md)). `AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE` names another
+directory, or `0` keeps none.
+
 ### Junction forms
 
 A junction's **arms** are the roads meeting it. Each path through it -- the
