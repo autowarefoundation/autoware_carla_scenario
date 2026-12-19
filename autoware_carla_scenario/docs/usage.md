@@ -2705,6 +2705,7 @@ uv run scenario-document lock-template -o lock-template.json
 
 # Compare two runs of a scenario (its preview before and after an upgrade):
 # exit status 1 when they differ as scenarios, 2 when one cannot be read
+# or a tolerance (--position-tolerance, --time-tolerance) is not a number >= 0
 uv run scenario-document compare-runs before/run after/run
 
 # Write the schema the web editor generates its forms from

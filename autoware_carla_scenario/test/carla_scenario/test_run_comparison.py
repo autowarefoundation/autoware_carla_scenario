@@ -159,6 +159,26 @@ def test_a_directory_without_a_run_is_refused(tmp_path: Path) -> None:
         compare_runs(tmp_path / "empty", _run(tmp_path / "b"))
 
 
+@pytest.mark.parametrize("name", ["position_tolerance", "time_tolerance"])
+@pytest.mark.parametrize("value", [float("nan"), -1.0, -1, True, "0.5", None])
+def test_a_tolerance_that_is_no_number_ge_0_is_refused(
+    tmp_path: Path, name: str, value: Any
+) -> None:
+    # NaN let every drift through; a negative tolerance broke identical
+    # runs, and raised formatting a drift of 0 (#3728).
+    a, b = _run(tmp_path / "a"), _run(tmp_path / "b")
+    with pytest.raises(ValueError, match=f"{name} must be a number >= 0"):
+        compare_runs(a, b, **{name: value})
+
+
+def test_an_infinite_tolerance_ignores_that_change(tmp_path: Path) -> None:
+    a, b = _run(tmp_path / "a"), _run(tmp_path / "b", npc_speed=11.0)
+    comparison = compare_runs(a, b, position_tolerance=float("inf"))
+    assert comparison.compatible
+    assert any("actor npc: drifted at most" in n for n in comparison.notes)
+    assert compare_runs(a, b, position_tolerance=0).breaking
+
+
 class TestTheCommand:
     def test_compatible_runs_exit_0(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -186,3 +206,24 @@ class TestTheCommand:
         (tmp_path / "empty").mkdir()
         assert main(["compare-runs", str(tmp_path / "empty"), str(tmp_path)]) == 2
         assert "Error:" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("flag", ["--position-tolerance", "--time-tolerance"])
+    @pytest.mark.parametrize("value", ["nan", "-1", "-0.5", "x"])
+    def test_a_bad_tolerance_is_a_usage_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str, value: str
+    ) -> None:
+        a, b = _run(tmp_path / "a"), _run(tmp_path / "b", npc_speed=11.0)
+        with pytest.raises(SystemExit) as exc:
+            main(["compare-runs", str(a), str(b), f"{flag}={value}"])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert f"argument {flag}:" in err
+        assert "compatible" not in err
+
+    def test_an_infinite_tolerance_is_accepted(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        a, b = _run(tmp_path / "a"), _run(tmp_path / "b", npc_speed=11.0)
+        argv = ["compare-runs", str(a), str(b), "--position-tolerance", "inf"]
+        assert main(argv) == 0
+        assert "compatible" in capsys.readouterr().out
