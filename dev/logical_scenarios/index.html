@@ -3630,7 +3630,7 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 <tr>
 <td><code>sight_kerb</code> / <code>sight_offside</code></td>
 <td><code>{min, max}</code> (m)</td>
-<td>The same, named by the traffic rather than the direction: <code>sight_kerb</code> on the ego's kerb side, <code>sight_offside</code> on the side its opposite traffic keeps to (<code>side=kerb</code> / <code>side=opposite</code> of a route vertex; <code>offside</code> because <code>sight_opposite</code> is the opposite approach). In right-hand traffic they are <code>sight_right</code> and <code>sight_left</code>, in left-hand traffic <code>sight_left</code> and <code>sight_right</code>, by the map's traffic side (see <em>Sight distances</em> below), so one document asks for the same corner on either.</td>
+<td>The same, named by the traffic rather than the direction: the ego's kerb side and the side its opposite traffic keeps to, <code>left</code> or <code>right</code> by the map's traffic side (see <em>Sight distances</em> below), so one document asks for the same corner on either.</td>
 </tr>
 <tr>
 <td><code>paths</code></td>
@@ -5317,8 +5317,10 @@ a search first asks for a sight distance (<code>route/sight.py</code>):</p>
 </ul>
 <p>The measure is the map's own: it differs from map to map. Run the search with
 <code>max_matches</code> high to see where a map's blind corners are.</p>
-<p><code>sight_kerb</code> and <code>sight_offside</code> are measured as <code>sight_left</code> and
-<code>sight_right</code>; which is which is the map's <strong>traffic side</strong> (see <em>Sides named
+<p><code>sight_kerb</code> and <code>sight_offside</code> name a side by the traffic, as a
+placement's <code>side=kerb</code> / <code>side=opposite</code> do (<code>offside</code> because
+<code>sight_opposite</code> is the opposite approach), and are measured as <code>sight_left</code>
+and <code>sight_right</code>; which is which is the map's <strong>traffic side</strong> (see <em>Sides named
 by the traffic</em> below), read for the whole map, not at the junction, whose
 mouth a turn pocket or a median often leaves without an opposite lane abreast.
 Where opposite traffic keeps to the left (right-hand traffic) <code>sight_offside</code>
@@ -5327,9 +5329,10 @@ traffic. A map that does not tell its traffic side refuses a search asking
 for either key. Both a direction key and a traffic
 key on the same side must hold.</p>
 <p>A sight range is <strong>asked for</strong> only when it rules a sight distance out: a
-<code>min</code> above 0, or a <code>max</code> below 100 m, the most a sight distance can be. One
-holding every sight distance -- <code>{min: 0}</code>, <code>{max: 100}</code> or more -- is not
-read: the side need not have a way in (ask for that with
+<code>min</code> above 0, or a <code>max</code> below 100 m, the most a sight distance can be. A
+bound holding every sight distance -- <code>min: 0</code>, <code>max: 100</code> or more -- is
+read as left open, so a range of only such bounds is not read (nor shown by
+the editor's summary): the side need not have a way in (ask for that with
 <code>approach_from_&lt;side&gt;</code>) and the map need not have a point cloud map. One no
 sight distance can be in -- a <code>min</code> above 100 m, or a <code>max</code> below 0, a bare
 number being both -- is refused, in every case of the grid: the search would
@@ -5652,7 +5655,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 22:59:46 UTC"><span class="timeago" datetime="2026-12-19T22:59:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 22:59:46 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 23:32:08 UTC"><span class="timeago" datetime="2026-12-19T23:32:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 23:32:08 UTC">2026-12-19</span>
   </span>
 
     
