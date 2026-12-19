@@ -78,11 +78,15 @@ describe("the upgrade script", () => {
       expect(i, needle).toBeGreaterThanOrEqual(0);
       return i;
     };
-    const before = at("autoware-carla-scenario[mini-carla,rerun]==34.12.0' --with 'stl-driver==34.12.0'");
+    const before = at(
+      "autoware-carla-scenario[mini-carla,rerun]==34.12.0' --with 'stl-driver==34.12.0'",
+    );
     const upgrade = at(
       "uvx --from 'autoware-carla-scenario==34.13.0' scenario-document upgrade my_cut_in_scenario\n",
     );
-    const after = at("autoware-carla-scenario[mini-carla,rerun]==34.13.0' --with 'stl-driver==34.13.0'");
+    const after = at(
+      "autoware-carla-scenario[mini-carla,rerun]==34.13.0' --with 'stl-driver==34.13.0'",
+    );
     const compare = at("scenario-document compare-runs before/run after/run");
     expect(before).toBeLessThan(upgrade);
     expect(upgrade).toBeLessThan(after);
