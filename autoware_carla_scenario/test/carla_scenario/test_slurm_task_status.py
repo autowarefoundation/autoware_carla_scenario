@@ -506,7 +506,7 @@ def test_status_prints_each_task_s_line(
 
 
 def _old_missing_message(
-    layout: BatchLayout, case: int, target: str
+    layout: BatchLayout, case: int, target: str, force: bool | None = None
 ) -> tuple[str, str, int | None]:
     """collect._missing_message as it read the task's status as a dict."""
     where = _last_submission_of(layout, case)
