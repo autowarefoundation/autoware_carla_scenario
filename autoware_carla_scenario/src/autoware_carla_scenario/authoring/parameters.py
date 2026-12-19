@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
 
 from ..nesting import NestedTooDeep, check_expression_depth
+from ..route.model import SEGMENT_LENGTH_KEYS
 from .expression_math import (
     _ARITY,
     _arity_text,
@@ -585,29 +586,40 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 _ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin")
 
 
+def _segment_range_items(
+    segment: Mapping[str, Any],
+) -> Iterator[tuple[str, Any, str]]:
+    """Each range of the route *segment* an expression may be written in --
+    its ranges of metres (:data:`~..route.model.SEGMENT_LENGTH_KEYS`) and its
+    paths' ``before`` / ``after`` -- as ``(path, holder, key)``: *path* the
+    range's path in the segment (``paths[0].before``), the range
+    ``holder[key]``."""
+    for key in SEGMENT_LENGTH_KEYS:
+        if isinstance(segment.get(key), Mapping):
+            yield key, segment, key
+    paths = segment.get("paths")
+    if isinstance(paths, list):
+        for index, junction_path in enumerate(paths):
+            if not isinstance(junction_path, Mapping):
+                continue
+            for reach in ("before", "after"):
+                if isinstance(junction_path.get(reach), Mapping):
+                    yield f"paths[{index}].{reach}", junction_path, reach
+
+
 def _segment_ranges(
     segment: Mapping[str, Any], fn: Callable[[str, Mapping[str, Any]], Any]
 ) -> dict[str, Any]:
-    """A copy of the route *segment* with each range an expression may be
-    written in -- its ``length``, its sight distances (``sight_*``) and its
-    paths' ``before`` / ``after`` -- replaced by ``fn(key, range)``, *key*
-    the range's path in the segment (``paths[0].before``)."""
+    """A copy of the route *segment* with each of its ranges
+    (:func:`_segment_range_items`) replaced by ``fn(path, range)``."""
     out = dict(segment)
-    for key, value in segment.items():
-        if (key == "length" or key.startswith("sight_")) and isinstance(value, Mapping):
-            out[key] = fn(key, value)
-    if isinstance(segment.get("paths"), list):
-        paths = []
-        for index, junction_path in enumerate(segment["paths"]):
-            if isinstance(junction_path, Mapping):
-                junction_path = dict(junction_path)
-                for reach in ("before", "after"):
-                    if isinstance(junction_path.get(reach), Mapping):
-                        junction_path[reach] = fn(
-                            f"paths[{index}].{reach}", junction_path[reach]
-                        )
-            paths.append(junction_path)
-        out["paths"] = paths
+    if isinstance(out.get("paths"), list):
+        out["paths"] = [
+            dict(junction_path) if isinstance(junction_path, Mapping) else junction_path
+            for junction_path in out["paths"]
+        ]
+    for path, holder, key in _segment_range_items(out):
+        holder[key] = fn(path, holder[key])
     return out
 
 
@@ -619,16 +631,11 @@ def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
     for index, segment in enumerate(route.get("segments") or []):
         if not isinstance(segment, Mapping):
             continue
-
-        def site(key: str, bounds: Mapping[str, Any], index: int = index) -> Any:
+        for path, holder, key in _segment_range_items(segment):
             for bound in ("min", "max"):
-                if bounds.get(bound) is not None:
-                    sites.append(
-                        (f"route.segments[{index}].{key}.{bound}", bounds[bound])
-                    )
-            return bounds
-
-        _segment_ranges(segment, site)
+                value = holder[key].get(bound)
+                if value is not None:
+                    sites.append((f"route.segments[{index}].{path}.{bound}", value))
     return sites
 
 
@@ -647,10 +654,12 @@ def resolve_route_dict(
         if key in out:
             out[key] = substitute(out[key], values)
     if "segments" in route:
+
+        def resolved(_path: str, bounds: Mapping[str, Any]) -> Any:
+            return substitute(dict(bounds), values)
+
         out["segments"] = [
-            _segment_ranges(
-                segment, lambda _key, bounds: substitute(dict(bounds), values)
-            )
+            _segment_ranges(segment, resolved)
             if isinstance(segment, Mapping)
             else segment
             for segment in route.get("segments") or []
@@ -841,15 +850,16 @@ def resolve_document(
         # Not evaluating: the distance's own default, a bound left open.
         for key in _ROUTE_DISTANCE_KEYS:
             route[key] = number(route.get(key), 0.0)
+
+        def bounds_open(_path: str, bounds: Mapping[str, Any]) -> dict[str, Any]:
+            return {
+                **bounds,
+                "min": number(bounds.get("min"), None),
+                "max": number(bounds.get("max"), None),
+            }
+
         route["segments"] = [
-            _segment_ranges(
-                segment,
-                lambda _key, bounds: {
-                    **bounds,
-                    "min": number(bounds.get("min"), None),
-                    "max": number(bounds.get("max"), None),
-                },
-            )
+            _segment_ranges(segment, bounds_open)
             for segment in route.get("segments") or []
         ]
     return ScenarioDocument.model_validate(data)

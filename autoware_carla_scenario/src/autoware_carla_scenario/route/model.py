@@ -56,8 +56,10 @@ __all__ = [
     "RouteMatch",
     "RouteSearchSpec",
     "RouteSegmentMatch",
+    "SEGMENT_LENGTH_KEYS",
     "SHAPES",
     "SIDES",
+    "SIGHT_KEYS",
     "STRAIGHT_MAX_TURN_DEG",
     "TRAFFIC_SIDES",
     "TRAFFIC_SIGHT_SIDES",
@@ -67,8 +69,10 @@ __all__ = [
     "anchor_problem",
     "parse_anchor",
     "parse_cross",
+    "other_side",
     "parse_route_search",
     "side_by_traffic",
+    "sight_bounds",
 ]
 
 # ---------------------------------------------------------------------------
@@ -125,20 +129,37 @@ OPPOSITE_SIDE = "opposite"
 TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
 #: What a placement's ``side`` may be: :data:`SIDES` or :data:`TRAFFIC_SIDES`.
 PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
-#: The side of a junction its sight distance is asked for by the traffic, as
-#: :data:`TRAFFIC_SIDES` name them: the ego's kerb side, and the side its
-#: opposite traffic keeps to -- ``offside``, since ``opposite`` is an
-#: approach.  The map's traffic side says which of :data:`SIDES` each is
-#: (:meth:`JunctionSegmentSpec.sight_ranges`).
-TRAFFIC_SIGHT_SIDES: tuple[str, ...] = (KERB_SIDE, "offside")
+#: The sides of a junction a sight distance is asked for by the traffic,
+#: each the :data:`TRAFFIC_SIDES` side it is (``offside``, since ``opposite``
+#: is an approach); docs/logical_scenarios.md, "Sight distances".
+TRAFFIC_SIGHT_SIDES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
+
+
+def other_side(side: str) -> str:
+    """The one of :data:`SIDES` that *side* is not."""
+    return "left" if side == "right" else "right"
 
 
 def side_by_traffic(side: str, traffic_side: str) -> str:
     """*side*, one of :data:`TRAFFIC_SIDES`, as one of :data:`SIDES`, where
     opposite traffic keeps to *traffic_side*."""
-    if side == OPPOSITE_SIDE:
-        return traffic_side
-    return "right" if traffic_side == "left" else "left"
+    return traffic_side if side == OPPOSITE_SIDE else other_side(traffic_side)
+
+
+def sight_bounds(low: Any, high: Any) -> tuple[Any, Any]:
+    """A sight range's bounds ``(min, max)`` with each that holds every sight
+    distance -- a ``min`` of 0 or less, a ``max`` of :data:`~.sight.SIGHT_MAX_M`
+    or more -- left open (``None``): the range is set only when it rules a
+    sight distance out, so an expression can turn it off.  A bound that is
+    not a number (an expression not yet evaluated) is kept."""
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    return (
+        None if number(low) and low <= 0.0 else low,
+        None if number(high) and high >= SIGHT_MAX_M else high,
+    )
 
 
 def _tristate(name: str, value: Any) -> str:
@@ -382,13 +403,12 @@ class JunctionSegmentSpec:
             lane segment's ``private``.
         sight_left / sight_right / sight_opposite: The sight distance (m) on
             that side (:func:`~.sight.junction_sight`).  A blind corner is a
-            short one.  Asked for (:meth:`asks_sight`), the side must have an
+            short one.  Set (a range holding every sight distance is
+            parsed as unset, :func:`sight_bounds`), the side must have an
             approach, and the map a static background
             (:func:`~.sight.require_background`).
-        sight_kerb / sight_offside: The same on the ego's kerb side and on
-            the side its opposite traffic keeps to: ``sight_right`` and
-            ``sight_left`` in right-hand traffic, the other way round in
-            left-hand traffic (:meth:`sight_ranges`).
+        sight_kerb / sight_offside: The same, the side named by the traffic
+            (:data:`TRAFFIC_SIGHT_SIDES`, :meth:`sight_ranges`).
     """
 
     turn: str = "any"
@@ -418,23 +438,12 @@ class JunctionSegmentSpec:
         or :data:`TRAFFIC_SIGHT_SIDES`)."""
         return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
 
-    @staticmethod
-    def asks_sight(wanted: Range) -> bool:
-        """Whether *wanted* rules a sight distance out: a ``min`` above 0 or
-        a ``max`` below :data:`~.sight.SIGHT_MAX_M`.  One holding every sight
-        distance (``{min: 0}``, ``{max: 100}``) asks for nothing, so that an
-        expression can turn it off."""
-        return (wanted.min is not None and wanted.min > 0.0) or (
-            wanted.max is not None and wanted.max < SIGHT_MAX_M
-        )
-
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
         the map's point cloud map."""
         return any(
-            self.asks_sight(self.sight(side))
-            for side in SIGHT_SIDES + TRAFFIC_SIGHT_SIDES
+            self.sight(side).is_set for side in (*SIGHT_SIDES, *TRAFFIC_SIGHT_SIDES)
         )
 
     @property
@@ -442,32 +451,31 @@ class JunctionSegmentSpec:
         """Whether a sight distance is asked for by the traffic
         (:data:`TRAFFIC_SIGHT_SIDES`): the search needs the map's traffic
         side."""
-        return any(self.asks_sight(self.sight(side)) for side in TRAFFIC_SIGHT_SIDES)
+        return any(self.sight(side).is_set for side in TRAFFIC_SIGHT_SIDES)
 
     def sight_ranges(self, traffic_side: Optional[str]) -> list[tuple[str, Range]]:
-        """The sight distances asked for (:meth:`asks_sight`), as
-        ``(side, range)`` with each side one of :data:`SIGHT_SIDES`: the
-        offside is *traffic_side* -- the side opposite traffic keeps to,
-        :meth:`~.geometry.MapFeatures.traffic_side` -- and the kerb the other.
+        """The sight distances asked for, as ``(side, range)`` with each side
+        one of :data:`SIGHT_SIDES`: the offside is *traffic_side* -- the side
+        opposite traffic keeps to, :meth:`~.geometry.MapFeatures.traffic_side`
+        -- and the kerb the other.
 
         Raises:
             ValueError: A side is asked for by the traffic and
                 *traffic_side* is ``None``.
         """
         out = [
-            (side, self.sight(side))
-            for side in SIGHT_SIDES
-            if self.asks_sight(self.sight(side))
+            (side, self.sight(side)) for side in SIGHT_SIDES if self.sight(side).is_set
         ]
-        if self.needs_traffic_side:
+        for side, named in TRAFFIC_SIGHT_SIDES.items():
+            wanted = self.sight(side)
+            if not wanted.is_set:
+                continue
             if traffic_side is None:
                 raise ValueError(
                     "sight_kerb / sight_offside need the map's traffic side, "
                     "which no two-way road on the map tells"
                 )
-            for side, named in zip(TRAFFIC_SIGHT_SIDES, TRAFFIC_SIDES):
-                if self.asks_sight(self.sight(side)):
-                    out.append((side_by_traffic(named, traffic_side), self.sight(side)))
+            out.append((side_by_traffic(named, traffic_side), wanted))
         return out
 
     def crossing(self, approach: str) -> str:
@@ -523,8 +531,13 @@ _JUNCTION_KEYS = {
     "private",
 }
 #: The junction keys that are a sight distance.
-_SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES + TRAFFIC_SIGHT_SIDES)
-_JUNCTION_KEYS.update(_SIGHT_KEYS)
+SIGHT_KEYS: tuple[str, ...] = tuple(
+    f"sight_{side}" for side in (*SIGHT_SIDES, *TRAFFIC_SIGHT_SIDES)
+)
+_JUNCTION_KEYS.update(SIGHT_KEYS)
+#: The keys of a route segment that are a range of metres, whose bounds may
+#: be expressions over a document's parameters.
+SEGMENT_LENGTH_KEYS: tuple[str, ...] = ("length", *SIGHT_KEYS)
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
@@ -628,13 +641,13 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
         values: dict[str, Any] = {
             key: _tristate(f"{where}.{key}", raw.get(key))
             for key in _JUNCTION_KEYS
-            - {"kind", "turn", "form", "paths", "length", *_SIGHT_KEYS}
+            - {"kind", "turn", "form", "paths", "length", *SIGHT_KEYS}
         }
-        for key in _SIGHT_KEYS:
+        for key in SIGHT_KEYS:
             sight = Range.parse(f"{where}.{key}", raw.get(key))
             if (sight.min or 0.0) < 0.0:
                 raise ValueError(f"{where}.{key}.min must not be negative")
-            values[key] = sight
+            values[key] = Range(*sight_bounds(sight.min, sight.max))
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
             raise ValueError(f"{where}.length.min must not be negative")

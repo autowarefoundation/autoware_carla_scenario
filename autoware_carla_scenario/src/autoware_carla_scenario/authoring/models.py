@@ -1599,6 +1599,7 @@ class JunctionSegment(_Node):
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
     private: Tristate = "any"
+    # One per route.model.SIGHT_KEYS (test_route_sight checks they agree).
     sight_left: LengthRange = Field(default_factory=LengthRange)
     sight_right: LengthRange = Field(default_factory=LengthRange)
     sight_opposite: LengthRange = Field(default_factory=LengthRange)
@@ -1625,12 +1626,18 @@ class JunctionSegment(_Node):
         parts = [f"junction, turn {self.turn}"]
         if self.form != "any":
             parts.append(f"form {self.form}")
+        from ..route.model import SIGHT_KEYS, sight_bounds  # noqa: PLC0415
+
         if self.length.is_set:
             parts.append(f"length {_range_text(self.length, 'm')}")
-        for side in ("left", "right", "opposite", "kerb", "offside"):
-            sight: LengthRange = getattr(self, f"sight_{side}")
-            if sight.is_set:
-                parts.append(f"sight {side} {_range_text(sight, 'm')}")
+        for key in SIGHT_KEYS:
+            # As the search reads it: a range holding every sight distance
+            # asks for nothing.
+            wanted: LengthRange = getattr(self, key)
+            low, high = sight_bounds(wanted.min, wanted.max)
+            if low is not None or high is not None:
+                shown = _range_text(LengthRange(min=low, max=high), "m")
+                parts.append(f"sight {key.removeprefix('sight_')} {shown}")
         for name, label in (
             ("traffic_light", "traffic light"),
             ("traffic_light_arrow", "arrow for the turn"),
