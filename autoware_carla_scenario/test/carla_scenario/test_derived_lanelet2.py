@@ -120,7 +120,7 @@ def _sweep_map(xodr: Path) -> object:
 
     return load_sweep_map(
         OmegaConf.create({"xodr_path": str(xodr), "lanelet2_path": None})
-    )
+    ).lanelet_map
 
 
 def test_a_sweep_loads_the_converted_map_of_an_opendrive_only_map(
