@@ -1,10 +1,10 @@
-async function e(e){let t=new Uint8Array(e,0,Math.min(2,e.byteLength));if(t[0]===31&&t[1]===139){let t=new Blob([e]).stream().pipeThrough(new DecompressionStream(`gzip`));return new Uint8Array(await new Response(t).arrayBuffer())}return new Uint8Array(e)}let t=[];function n(e){t.push(e),t.length>800&&(t=t.slice(-400))}let r=null;async function i(e,t){t(`Loading Python (Pyodide)…`);let r=await fetch(`${e}bundle.json`);if(!r.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${r.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let i=await r.json(),a=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,i),{loadPyodide:o}=await import(
-/* @vite-ignore */
-`${a.indexURL}pyodide.mjs`),s=await o({...a,stdout:n,stderr:n});t(`Installing the framework and its dependencies…`),await s.loadPackage(i.roots,{messageCallback:e=>{n(e),e.startsWith(`Loading `)&&t(e)}}),s.FS.mkdirTree(`/preview/maps`),s.FS.writeFile(`/preview/boot.py`,`"""The preview worker's side of Python: set up once, then run documents.
+async function e(e){let t=new Uint8Array(e,0,Math.min(2,e.byteLength));if(t[0]===31&&t[1]===139){let t=new Blob([e]).stream().pipeThrough(new DecompressionStream(`gzip`));return new Uint8Array(await new Response(t).arrayBuffer())}return new Uint8Array(e)}const t=64*2**20;function n(e,t){return new Promise((n,r)=>e.syncfs(t,e=>e?r(e):n()))}var r=class e{fs;log;saving=Promise.resolve();constructor(e,t){this.fs=e,this.log=t}static async open(t,r,i){let a=t.filesystems.IDBFS;if(!a||typeof indexedDB>`u`)return i(`derived cache: no IndexedDB, kept in memory`),null;let o=!1;try{t.mkdirTree(r),t.mount(a,{},r),o=!0,await n(t,!0)}catch(e){if(i(`derived cache: IndexedDB not used (${String(e)}), kept in memory`),o)try{t.unmount(r)}catch{}return null}return i(`derived cache: ${r} read from IndexedDB`),new e(t,i)}save(e){return this.saving=this.saving.then(async()=>{try{this.log(`derived cache: pruned ${e()}`),await n(this.fs,!1)}catch(e){this.log(`derived cache: not saved (${String(e)})`)}}),this.saving}settled(){return this.saving}},i=`"""The preview worker's side of Python: set up once, then run documents.
 
 The worker (\`\`worker.ts\`\`) loads Pyodide and the bundled wheels, writes this
 file, \`\`grpc_stub.py\`\` and \`\`matplotlib_stub.py\`\` into \`\`/preview/\`\` and runs it; then each run calls
-:func:\`run\` with the document and the map files it wrote.  The run itself is
+:func:\`run\` with the document and the map files it wrote, and
+:func:\`prune_derived\` before the worker saves :func:\`derived_dir\` to
+IndexedDB.  The run itself is
 the framework's (:mod:\`autoware_carla_scenario.authoring.preview\`): this file
 only prepares the interpreter for it.  \`\`web_editor/pyodide/run.mjs\`\` runs
 the same file under Node.
@@ -68,6 +68,38 @@ def setup() -> str:
     )
 
 
+def derived_dir() -> str:
+    """Where the framework keeps what it derives from a map (the OpenDRIVE
+    roads pyxodr builds, the Lanelet2 z offset), which the worker keeps in
+    IndexedDB across page loads.  Read after :func:\`setup\`, which sets the
+    home it lies under."""
+    from autoware_carla_scenario.maps.cache import DERIVED_SUBDIR, map_root
+
+    return str(map_root() / DERIVED_SUBDIR)
+
+
+def prune_derived(budget_bytes: int) -> str:
+    """Keep :func:\`derived_dir\` within *budget_bytes*: remove the least
+    recently used files (the oldest mtime: a cache entry read is touched)
+    until the rest fit.  What it kept and removed, as JSON."""
+    root = Path(derived_dir())
+    files = sorted(
+        (path for path in root.rglob("*") if path.is_file()),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    kept = 0
+    removed: list[str] = []
+    for path in files:
+        size = path.stat().st_size
+        if kept + size <= budget_bytes:
+            kept += size
+        else:
+            path.unlink()
+            removed.append(str(path.relative_to(root)))
+    return json.dumps({"kept_bytes": kept, "removed": removed})
+
+
 def relabel(trajectory_path: str, light_labels: bool) -> str:
     """Convert the last run's trajectory log at *trajectory_path* again, with
     the traffic lights' labels shown in the 3D view as the recording opens,
@@ -98,7 +130,7 @@ def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
         lanelet2_path=lanelet2_path,
     )
     return result.to_json()
-`),s.FS.writeFile(`/preview/grpc_stub.py`,`"""TEMPORARY: the part of grpcio's Python API the in-process driver channel uses.
+`,a=`"""TEMPORARY: the part of grpcio's Python API the in-process driver channel uses.
 
 grpcio has no Pyodide build.  The preview reaches the STL driver directly
 (\`\`driver.transport=direct\`\`: carla_driver_interface's \`\`InProcessChannel\`\`),
@@ -288,7 +320,7 @@ class _Experimental:
 
 
 experimental = _Experimental()
-`),s.FS.writeFile(`/preview/matplotlib_stub.py`,`"""matplotlib, as far as the preview needs it: names, and nothing to draw.
+`,o=`"""matplotlib, as far as the preview needs it: names, and nothing to draw.
 
 pyxodr, which the framework reads OpenDRIVE maps with, imports
 \`\`matplotlib.pyplot\`\` (and \`\`patches\`\` and \`\`text\`\`) at the top of its road
@@ -355,7 +387,9 @@ for _sub in SUBMODULES:
     _full = f"{__name__}.{_sub}"
     sys.modules[_full] = _module(_full)
     globals()[_sub] = sys.modules[_full]
-`),s.runPython(`import sys; sys.path.insert(0, '/preview')`);let c=s.pyimport(`boot`);return n(`setup: ${c.setup()}`),{py:s,boot:c}}async function a(e){if(!r)throw Error(`no run to convert again`);let{py:t,boot:n}=await r;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function o(n,a){r??=i(n.wheels,a);let o;try{o=await r}catch(e){throw r=null,e}let{py:s,boot:c}=o;t=[],s.FS.writeFile(`/preview/document.yaml`,n.document),s.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),s.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),a(`Running the scenario…`);let l=JSON.parse(c.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`));return{result:l,recording:l.recording?s.FS.readFile(l.recording).slice():null,log:t.slice(-400).join(`
-`)}}function s(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let n=e.data,r=(e,t=[])=>self.postMessage(e,t);try{if(n.type===`relabel`){let e=await a(n);r({type:`recording`,id:n.id,recording:e},[e.buffer]);return}let e=await o(n,e=>r({type:`progress`,id:n.id,message:e}));r({type:`ok`,id:n.id,...e},e.recording?[e.recording.buffer]:[])}catch(e){r({type:`error`,id:n.id,message:`${s(e)}
-${t.slice(-40).join(`
+`;let s=[];function c(e){s.push(e),s.length>800&&(s=s.slice(-400))}let l=null;async function u(e,t){t(`Loading Python (Pyodide)…`);let n=await fetch(`${e}bundle.json`);if(!n.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${n.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let s=await n.json(),l=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,s),{loadPyodide:u}=await import(
+/* @vite-ignore */
+`${l.indexURL}pyodide.mjs`),d=await u({...l,stdout:c,stderr:c});t(`Installing the framework and its dependencies…`),await d.loadPackage(s.roots,{messageCallback:e=>{c(e),e.startsWith(`Loading `)&&t(e)}}),d.FS.mkdirTree(`/preview/maps`),d.FS.writeFile(`/preview/boot.py`,i),d.FS.writeFile(`/preview/grpc_stub.py`,a),d.FS.writeFile(`/preview/matplotlib_stub.py`,o),d.runPython(`import sys; sys.path.insert(0, '/preview')`);let f=d.pyimport(`boot`);return c(`setup: ${f.setup()}`),t(`Reading the map's cached data…`),{py:d,boot:f,cache:await r.open(d.FS,f.derived_dir(),c)}}async function d(e){if(!l)throw Error(`no run to convert again`);let{py:t,boot:n}=await l;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function f(n,r){l??=u(n.wheels,r);let i;try{i=await l}catch(e){throw l=null,e}let{py:a,boot:o,cache:c}=i;await c?.settled(),s=[],a.FS.writeFile(`/preview/document.yaml`,n.document),a.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),a.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),r(`Running the scenario…`);let d=JSON.parse(o.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`)),f=d.recording?a.FS.readFile(d.recording).slice():null;return c?.save(()=>o.prune_derived(t)),{result:d,recording:f,log:s.slice(-400).join(`
+`)}}function p(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let t=e.data,n=(e,t=[])=>self.postMessage(e,t);try{if(t.type===`relabel`){let e=await d(t);n({type:`recording`,id:t.id,recording:e},[e.buffer]);return}let e=await f(t,e=>n({type:`progress`,id:t.id,message:e}));n({type:`ok`,id:t.id,...e},e.recording?[e.recording.buffer]:[])}catch(e){n({type:`error`,id:t.id,message:`${p(e)}
+${s.slice(-40).join(`
 `)}`})}};
