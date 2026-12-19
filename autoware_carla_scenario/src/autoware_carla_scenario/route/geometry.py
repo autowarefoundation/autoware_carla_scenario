@@ -51,7 +51,7 @@ import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
-from .model import OPPOSITE_SIDE, PLACEMENT_SIDES, SIDES
+from .model import PLACEMENT_SIDES, SIDES, side_by_traffic
 from ..trajectory.relative_lane import (
     _arc,
     _centreline,
@@ -990,9 +990,7 @@ class MapFeatures:
                 "beside it and no road on the map has one, so nothing tells "
                 "which side its kerb is on"
             )
-        if side == OPPOSITE_SIDE:
-            return towards
-        return "right" if towards == "left" else "left"
+        return side_by_traffic(side, towards)
 
     @staticmethod
     def gap_to(lanelet: ConstLanelet, x: float, y: float) -> float:

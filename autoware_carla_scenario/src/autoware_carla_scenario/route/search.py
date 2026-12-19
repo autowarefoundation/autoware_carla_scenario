@@ -68,7 +68,7 @@ from .model import (
     RouteSegmentMatch,
     tristate_holds,
 )
-from .sight import SIGHT_SIDES, require_background
+from .sight import require_background
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -421,11 +421,8 @@ class _Search:
             return False
         if seg.needs_sight:
             sight = f.junction_sight(way, entry)
-            for side in SIGHT_SIDES:
-                wanted = seg.sight(side)
-                if wanted.is_set and (
-                    side not in sight or not wanted.contains(sight[side])
-                ):
+            for side, wanted in seg.sight_ranges(f.traffic_side()):
+                if side not in sight or not wanted.contains(sight[side]):
                     return False
         if seg.paths or any(
             seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
@@ -576,7 +573,8 @@ def find_route_matches(
 
     Raises:
         ValueError: If a sight distance is asked for on a map without a
-            static background.
+            static background, or by the traffic (``sight_kerb``,
+            ``sight_offside``) on a map whose traffic side is not told.
     """
     if routing_graph is None:
         from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
@@ -592,6 +590,11 @@ def find_route_matches(
             "a sight distance needs the map's point cloud map, and the map "
             "features given carry no static background"
         )
+    # A sight distance asked for by the traffic on a map that does not tell
+    # it is refused before the search too.
+    for seg in spec.segments:
+        if isinstance(seg, JunctionSegmentSpec) and seg.needs_traffic_side:
+            seg.sight_ranges(features.traffic_side())
     search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.

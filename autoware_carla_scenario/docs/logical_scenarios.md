@@ -200,7 +200,8 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Set, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default, read only when set. |
+| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Asked for -- a `min` above 0 or a `max` below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (`{min: 0}`, `{max: 100}`) asks for nothing, so an expression can turn it off (see *Sight distances* below). |
+| `sight_kerb` / `sight_offside` | `{min, max}` (m) | The same, named by the traffic rather than the direction: `sight_kerb` on the ego's kerb side, `sight_offside` on the side its opposite traffic keeps to (`side=kerb` / `side=opposite` of a route vertex; `offside` because `sight_opposite` is the opposite approach). In right-hand traffic they are `sight_right` and `sight_left`, in left-hand traffic `sight_left` and `sight_right`, by the map's traffic side (see *Sight distances* below), so one document asks for the same corner on either. |
 | `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
@@ -450,8 +451,10 @@ Which to use:
 A Lanelet2 map has no buildings, walls or hedges. A content pack built for
 Autoware carries its map's point cloud map, and a route search on it can pick
 a junction by what its own buildings hide: a junction segment's
-`sight_left` / `sight_right` / `sight_opposite` (see *Sight distances*
-below). On any other map, a CARLA map's own buildings differ from map to
+`sight_left` / `sight_right` / `sight_opposite`, or `sight_kerb` /
+`sight_offside` by the traffic (see *Sight distances* below), and one
+document can ask for that where a case runs on such a map and place an
+obstruction in the other cases. On any other map, a CARLA map's own buildings differ from map to
 map. A scenario that needs the ego's view blocked -- a car or a
 pedestrian coming out from behind a corner -- places the obstruction itself,
 against the route, so it stands at the corner on any map: an entity spawned
@@ -1425,7 +1428,8 @@ many `samples` run, and the gate keys a run by its combination alone
 A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
 and over 200 m at the high one: a fixed `length.min` either drops every fast
 case or lets slow cases start where no test track would. So a route search's
-distances and lengths may be expressions too:
+distances, lengths and sight distances (the bounds of `length`, `sight_*` and
+a path's `before` / `after`) may be expressions too:
 
 ```text
 route:
@@ -1835,6 +1839,50 @@ a search first asks for a sight distance (`route/sight.py`):
 The measure is the map's own: it differs from map to map. Run the search with
 `max_matches` high to see where a map's blind corners are.
 
+`sight_kerb` and `sight_offside` are measured as `sight_left` and
+`sight_right`; which is which is the map's **traffic side** (see *Sides named
+by the traffic* below), read for the whole map, not at the junction, whose
+mouth a turn pocket or a median often leaves without an opposite lane abreast.
+Where opposite traffic keeps to the left (right-hand traffic) `sight_offside`
+is the left and `sight_kerb` the right, and the other way round in left-hand
+traffic. A map that does not tell its traffic side refuses a search asking
+for either key. Both a direction key and a traffic
+key on the same side must hold.
+
+A sight range is **asked for** only when it rules a sight distance out: a
+`min` above 0, or a `max` below 100 m, the most a sight distance can be. One
+holding every sight distance -- `{min: 0}`, `{max: 100}` or more -- is not
+read: the side need not have a way in (ask for that with
+`approach_from_<side>`) and the map need not have a point cloud map. Its
+bounds may be expressions over the document's parameters, as a length's may
+(see *Parameters and the grid*), so one document can pick the junction by
+its sight distance in some cases and leave it to the map in others -- the
+map's own buildings hiding the corner where a case asks for it, an
+obstruction the scenario places (*Blind corners* above, its Spawn cards
+`enabled` by the same parameter) in the rest:
+
+```yaml
+parameters:
+  # 0: the view is clear; 1: the map's buildings hide the corner;
+  # 2: a placed wall does (any map).
+  - {name: view_blocked, default: 1}
+  # The sight distance a driver needs: 40 km/h for 2.0 s.
+  - {name: sight_m, default: 22.2}
+route:
+  segments:
+    - {kind: lane, length: {min: 40}}
+    - kind: junction
+      turn: straight
+      crossing_from_left: "yes"
+      sight_kerb:
+        min: "${sight_m if view_blocked == 0 else 0}"
+        max: "${sight_m if view_blocked == 1 else 100}"
+    - {kind: lane, length: {max: 30}}
+```
+
+Only the cases with `view_blocked` 0 or 1 read the point cloud map; a sweep's
+case 2 runs on any map.
+
 The sight distances measured are kept on disk, so a junction is measured once,
 not again by the next search, a sweep's other workers or the next run: one
 file per Lanelet2 map, point cloud map and measure (both files' contents, the
@@ -1950,6 +1998,10 @@ route_vertices: |
 
 places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
 alike.
+
+A junction segment's `sight_kerb` and `sight_offside` are the same two sides
+of the ego's approach, read by the map's traffic side
+([Sight distances](#sight-distances)).
 
 ## Caps and performance
 

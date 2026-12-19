@@ -1602,6 +1602,8 @@ class JunctionSegment(_Node):
     sight_left: LengthRange = Field(default_factory=LengthRange)
     sight_right: LengthRange = Field(default_factory=LengthRange)
     sight_opposite: LengthRange = Field(default_factory=LengthRange)
+    sight_kerb: LengthRange = Field(default_factory=LengthRange)
+    sight_offside: LengthRange = Field(default_factory=LengthRange)
 
     _yes_no = field_validator(
         "traffic_light",
@@ -1625,7 +1627,7 @@ class JunctionSegment(_Node):
             parts.append(f"form {self.form}")
         if self.length.is_set:
             parts.append(f"length {_range_text(self.length, 'm')}")
-        for side in ("left", "right", "opposite"):
+        for side in ("left", "right", "opposite", "kerb", "offside"):
             sight: LengthRange = getattr(self, f"sight_{side}")
             if sight.is_set:
                 parts.append(f"sight {side} {_range_text(sight, 'm')}")

@@ -143,6 +143,38 @@ class TestJunctionSight:
         with pytest.raises(ValueError, match="point cloud map"):
             find_route_matches(spec, lanelet_map, graph)
 
+    def test_the_traffic_keys_follow_the_maps_traffic_side(
+        self, road: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Right-hand traffic: the building on the left hides the offside.
+        points = np.concatenate([_ground(), _corner_building()])
+        assert _from_west(_find(road, points, sight_offside={"max": 20}))
+        assert not _from_west(_find(road, points, sight_kerb={"max": 20}))
+        assert _from_west(_find(road, points, sight_kerb={"min": 50}))
+        # The same map read as left-hand traffic: the left is the kerb.
+        monkeypatch.setattr(MapFeatures, "traffic_side", lambda self: "right")
+        assert _from_west(_find(road, points, sight_kerb={"max": 20}))
+        assert not _from_west(_find(road, points, sight_offside={"max": 20}))
+
+    def test_a_map_that_does_not_tell_its_traffic_side_refuses_the_traffic_keys(
+        self, road: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(MapFeatures, "traffic_side", lambda self: None)
+        with pytest.raises(ValueError, match="traffic side"):
+            _find(road, _ground(), sight_kerb={"max": 20})
+        # A direction key does not need it.
+        assert _from_west(_find(road, _ground(), sight_left={"min": 50}))
+
+    def test_a_range_holding_every_sight_reads_no_point_cloud(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = road
+        for wanted in ({"min": 0}, {"max": 100}, {"min": 0, "max": 250}):
+            spec = parse_route_search(
+                {"segments": [{"kind": "junction", "sight_kerb": wanted}]}
+            )
+            assert find_route_matches(spec, lanelet_map, graph)
+
     def test_no_sight_asked_reads_no_point_cloud(self, road: tuple[Any, Any]) -> None:
         lanelet_map, graph = road
         spec = parse_route_search({"segments": [{"kind": "junction"}]})
@@ -172,6 +204,64 @@ class TestTheSightKeys:
     def test_unset_needs_none(self) -> None:
         assert not parse_route_search({"segments": [{"kind": "junction"}]}).needs_sight
 
+    @pytest.mark.parametrize(
+        ("wanted", "asked"),
+        [
+            ({"min": 0}, False),
+            ({"max": 100}, False),
+            ({"min": 0, "max": 1000}, False),
+            ({"min": 0.5}, True),
+            ({"max": 99.5}, True),
+            (100, True),
+            (0, True),
+        ],
+    )
+    def test_only_a_range_ruling_a_sight_out_asks_for_it(
+        self, wanted: Any, asked: bool
+    ) -> None:
+        for key in ("sight_left", "sight_kerb"):
+            spec = parse_route_search({"segments": [{"kind": "junction", key: wanted}]})
+            assert spec.needs_sight is asked
+
+    @pytest.mark.parametrize(
+        ("traffic_side", "kerb", "offside"),
+        [("left", "right", "left"), ("right", "left", "right")],
+    )
+    def test_the_traffic_keys_are_sides_by_the_traffic(
+        self, traffic_side: str, kerb: str, offside: str
+    ) -> None:
+        seg = _junction_of(
+            parse_route_search(
+                {
+                    "segments": [
+                        {
+                            "kind": "junction",
+                            "sight_kerb": {"max": 20},
+                            "sight_offside": {"min": 40},
+                            "sight_left": {"max": 90},
+                        }
+                    ]
+                }
+            )
+        )
+        assert seg.needs_traffic_side
+        ranges = seg.sight_ranges(traffic_side)
+        assert ("left", seg.sight_left) in ranges
+        assert (kerb, seg.sight_kerb) in ranges
+        assert (offside, seg.sight_offside) in ranges
+        assert len(ranges) == 3
+        with pytest.raises(ValueError, match="traffic side"):
+            seg.sight_ranges(None)
+
+    def test_a_direction_key_needs_no_traffic_side(self) -> None:
+        seg = _junction_of(
+            parse_route_search(
+                {"segments": [{"kind": "junction", "sight_right": {"max": 20}}]}
+            )
+        )
+        assert not seg.needs_traffic_side
+        assert seg.sight_ranges(None) == [("right", seg.sight_right)]
+
     def test_a_negative_sight_is_refused(self) -> None:
         with pytest.raises(ValueError, match="sight_left.min"):
             parse_route_search(
@@ -185,6 +275,14 @@ class TestTheSightKeys:
         assert route.segments[0].summary().endswith("sight opposite >= 40 m")
         spec = parse_route_search(route.to_sweep_dict())
         assert _junction_of(spec).sight("opposite").min == pytest.approx(40.0)
+
+    def test_the_document_carries_the_traffic_keys(self) -> None:
+        route = RouteSearch.model_validate(
+            {"segments": [{"kind": "junction", "sight_kerb": {"max": 20}}]}
+        )
+        assert route.segments[0].summary().endswith("sight kerb <= 20 m")
+        spec = parse_route_search(route.to_sweep_dict())
+        assert _junction_of(spec).sight("kerb").max == pytest.approx(20.0)
 
 
 def _write_pcd(path: Path, points: np.ndarray) -> None:

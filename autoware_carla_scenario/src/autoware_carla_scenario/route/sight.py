@@ -1,8 +1,8 @@
 """Sight distances at junctions, against a content pack's point cloud map.
 
 How far a driver waiting at a junction sees down each road that crosses it:
-what a route search's ``sight_left`` / ``sight_right`` / ``sight_opposite``
-keys select on (``route.segments``, a junction segment).  Which maps have a
+what a route search's ``sight_*`` keys (``sight_left``, ``sight_kerb``, ...)
+select on (``route.segments``, a junction segment).  Which maps have a
 static background, and the measure, are in docs/logical_scenarios.md
 ("Sight distances"); its constants are :data:`EYE_HEIGHT_M`,
 :data:`VIEWPOINT_M`, :data:`TARGET_HEIGHT_M`, :data:`TARGET_SPAN_M`,
