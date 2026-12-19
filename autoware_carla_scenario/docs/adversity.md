@@ -458,8 +458,7 @@ reopened and the runner takes the props away with every other.
 A kind of object whose prop the server does not have is skipped: one
 warning names the action and the missing blueprints, and the zone's other
 objects are placed. A zone none of whose props the server has, such as on
-mini-carla before 1.4.0, which had no `static.prop.*` blueprint (1.4.0 has
-all of CARLA's, [mini-carla](mini_carla.md)), would leave the road empty, and the run would
+a server without `static.prop.*`, would leave the road empty, and the run would
 pass or fail on a scene without what it was written to test. So the scenario
 is refused at setup, before the warm-up and whether or not the zone's trigger
 ever holds: a `ValueError` names the action and the blueprints, and the run

@@ -823,6 +823,7 @@ _ON_MINI_CARLA = textwrap.dedent(
     import typesafe_carla.carla as carla
     from mini_carla import free_port
 
+    from autoware_carla_scenario.actions.construction_zone import DEFAULT_PROP_BLUEPRINTS
     from autoware_carla_scenario.scenario_queue import ScenarioQueue
     from autoware_carla_scenario.server import CarlaServerManager
 
@@ -862,6 +863,10 @@ _ON_MINI_CARLA = textwrap.dedent(
         world = client.load_world("NishishinjukuMap")
         assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
         assert len(world.get_map().get_spawn_points()) > 0
+        # A construction zone's props are there (docs/mini_carla.md).
+        library = world.get_blueprint_library()
+        for prop in DEFAULT_PROP_BLUEPRINTS.values():
+            assert library.filter(prop), prop
     assert not manager.is_alive()
 
     # A started manager handed to a queue (#3555): the map it serves is given

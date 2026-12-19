@@ -145,10 +145,11 @@ for the details.
   A driver policy with sensors, `t4.enabled` and carla_canvas need CARLA.
 - No replayer: the recorder writes CARLA's recorder file (the run's replay
   log), which `show_recorder_file_info` reads, but mini-carla cannot replay it.
-- Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
-  `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
-  names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
-  `--legacy-blueprints`.
+- Its blueprint library is CARLA 1.0's vehicles, pedestrians and props
+  (every `static.prop.*`, 83, each with the box CARLA reports for its
+  mesh), so `vehicle.mini.cooper`, the framework's default ego, is there;
+  CARLA 0.9's names (`vehicle.mini.cooper_s`, ...) are only with
+  mini-carla's `--legacy-blueprints`.
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
@@ -163,14 +164,10 @@ for the details.
 The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
 default) works as on CARLA.
 
-From mini-carla 1.4.0 the library also has every CARLA `static.prop.*`
-blueprint (83, each with the box CARLA reports for its mesh), so a prop
-`SpawnAction` and a construction zone place their objects as on CARLA. A
-prop stays where it is put, stops a vehicle or pedestrian that runs into
-it, which the collision sensor reports, and is seen by
-`sensor.other.obstacle`. Before 1.4.0 mini-carla had no props, and a
-scenario with one was refused at setup ([Construction zones](adversity.md#construction-zones)),
-as it still is on any server without them.
+A prop `SpawnAction` and a construction zone place their objects as on
+CARLA: a prop stays where it is put, stops a vehicle or pedestrian that runs
+into it, which the collision sensor reports, and is seen by
+`sensor.other.obstacle`.
 
 ## In this interpreter (`in_process`)
 
