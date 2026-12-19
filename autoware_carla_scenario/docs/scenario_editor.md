@@ -291,6 +291,36 @@ overwritten: commit first, and read the diff. A package with nothing to
 change is left byte for byte as it was. The wheelhouse is not rebuilt:
 `scenario-document export` builds a new one.
 
+#### Checking that the upgrade kept the scenario
+
+An upgrade must not change what the scenario does. Run its preview -- the
+framework on mini-carla with the STL driver as the ego, deterministic --
+on the old release and on the new one, and compare the two runs:
+
+```bash
+PKG=path/to/my_cut_in_scenario
+DOC=$PKG/src/my_cut_in_scenario/document.yaml
+MAPS="--xodr map.xodr --osm map.osm"
+# Before: the release the package was exported with (the STL driver is
+# released with the framework, under its version)
+uvx --from 'autoware-carla-scenario[mini-carla,rerun]==34.12.0' --with stl-driver==34.12.0 \
+  python -m autoware_carla_scenario.authoring.preview $DOC -o before $MAPS
+uv run scenario-document upgrade $PKG
+uv run python -m autoware_carla_scenario.authoring.preview $DOC -o after $MAPS
+uv run scenario-document compare-runs before/run after/run
+```
+
+`compare-runs` matches actors by role and conditions by label (ids and
+frames are each run's own) and exits 1 when the runs differ as scenarios:
+the verdict changed, a condition held in one run and not the other, a
+condition first held, or the run ended, more than `--time-tolerance` seconds
+apart, or an actor drifted more than `--position-tolerance` metres at the
+same simulated time (both 0.5 by default). What changed without changing
+the scenario -- a condition's message, drift within tolerance -- is printed
+as a note. `--json` prints the comparison as JSON. The two runs need not be
+previews: any two runs' output directories, each holding one
+`*_result.json` and one `*.trajectory.jsonl`, compare.
+
 ### The scenario id names the package
 
 The package is named after the document's **id** (lower-case letters, digits

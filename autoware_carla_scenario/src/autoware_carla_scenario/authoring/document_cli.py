@@ -35,6 +35,12 @@ document means:
     alone.  ``-n`` lists what would change.  Exit status 1 when the package
     cannot be read or exported again; the package is then unchanged.
 
+``scenario-document compare-runs BEFORE AFTER``
+    Compares two runs of a scenario -- its preview before and after an
+    upgrade -- (:mod:`~.run_comparison`): exit status 0 when they are the
+    same scenario (verdict, conditions, when they held, the actors' paths
+    within tolerance), 1 when they differ, 2 when a run cannot be read.
+
 ``scenario-document compile DOC.yaml``
     Prints the Hydra scenario config the document runs as, and its own map
     group when it has one.
@@ -331,6 +337,37 @@ def _upgrade(args: argparse.Namespace) -> int:
     return 0
 
 
+def _compare_runs(args: argparse.Namespace) -> int:
+    from .run_comparison import RunReadError, compare_runs  # noqa: PLC0415
+
+    tolerances = {
+        name: value
+        for name, value in (
+            ("position_tolerance", args.position_tolerance),
+            ("time_tolerance", args.time_tolerance),
+        )
+        if value is not None
+    }
+    try:
+        comparison = compare_runs(args.before, args.after, **tolerances)
+    except RunReadError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 2
+    if args.json:
+        print(comparison.to_json())  # noqa: T201
+    else:
+        for line in comparison.breaking:
+            print(f"breaking: {line}")  # noqa: T201
+        for line in comparison.notes:
+            print(f"note: {line}")  # noqa: T201
+        print(  # noqa: T201
+            "compatible: the runs are the same scenario"
+            if comparison.compatible
+            else "incompatible: the runs differ as scenarios"
+        )
+    return 0 if comparison.compatible else 1
+
+
 def _schema(args: argparse.Namespace) -> int:
     from .editor_schema import dump_editor_schema  # noqa: PLC0415
 
@@ -461,6 +498,34 @@ def build_parser() -> argparse.ArgumentParser:
         "-v", "--verbose", action="store_true", help="print the tools' log"
     )
     upgrade.set_defaults(handler=_upgrade)
+
+    compare = commands.add_parser(
+        "compare-runs",
+        help="compare two runs of a scenario (before and after an upgrade): "
+        "exit status 1 when they differ as scenarios",
+    )
+    compare.add_argument("before", help="the first run's output directory")
+    compare.add_argument("after", help="the second run's output directory")
+    compare.add_argument(
+        "--position-tolerance",
+        type=float,
+        default=None,
+        metavar="M",
+        help="how far an actor may drift at the same simulated time, metres "
+        "(default: 0.5)",
+    )
+    compare.add_argument(
+        "--time-tolerance",
+        type=float,
+        default=None,
+        metavar="S",
+        help="how far apart a condition may first hold, and the runs end, "
+        "seconds (default: 0.5)",
+    )
+    compare.add_argument(
+        "--json", action="store_true", help="print the comparison as JSON"
+    )
+    compare.set_defaults(handler=_compare_runs)
 
     compile_ = commands.add_parser(
         "compile", help="print the Hydra config a document runs as"
