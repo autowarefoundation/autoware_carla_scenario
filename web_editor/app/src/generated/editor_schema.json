@@ -2338,10 +2338,18 @@
             {
               "value": "left",
               "label": "The left"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -3305,10 +3313,18 @@
             {
               "value": "left",
               "label": "The left"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -6516,7 +6532,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= yaw= anchor= | opposite ds= lane= offset= yaw= anchor= | crossing junction= approach=same|left|right|opposite distance= turn= offset= yaw= d_lane= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right along= yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  Placed when the action starts.",
+          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= yaw= anchor= | opposite ds= lane= offset= yaw= anchor= | crossing junction= approach=same|left|right|opposite distance= turn= offset= yaw= d_lane= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  Placed when the action starts.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -12216,10 +12232,18 @@
             {
               "value": "right",
               "label": "Right"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],

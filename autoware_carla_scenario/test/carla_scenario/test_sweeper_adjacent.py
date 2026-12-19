@@ -9,6 +9,8 @@ import pytest
 
 from autoware_carla_scenario.sweeper.bindings import AdjacentBinding, parse_binding
 
+from . import _route_maps as rm
+
 
 class _Graph:
     """A routing graph that knows only who is beside whom."""
@@ -55,5 +57,36 @@ def test_it_is_reachable_from_the_yaml_form() -> None:
 
 
 def test_an_unknown_side_is_refused() -> None:
-    with pytest.raises(ValueError, match="'left' or 'right'"):
+    with pytest.raises(ValueError, match="left, right, kerb, opposite"):
         AdjacentBinding(target_key="k", side="up")
+
+
+@pytest.mark.parametrize("traffic", ["right_hand", "left_hand"])
+def test_the_kerb_side_is_read_off_the_map(traffic: str) -> None:
+    """On the crossroads' W approach (two lanes, the opposite road beside the
+    inner one) the kerb is the outer lane's side: the right in right-hand
+    traffic, the left on the mirror image, left-hand traffic.  Either way
+    ``side: kerb`` binds the outer lane, and ``opposite`` has none."""
+    lanelet_map = rm.crossroads()
+    if traffic == "left_hand":
+        lanelet_map = rm.mirrored(lanelet_map)
+    graph = rm.routing_graph(lanelet_map)
+    kerb = AdjacentBinding(target_key="k", side="kerb")
+    assert kerb.resolve(rm.W_IN2, lanelet_map, graph).value == rm.W_OUT_LANE2
+    named = "right" if traffic == "right_hand" else "left"
+    by_name = AdjacentBinding(target_key="k", side=named)
+    assert by_name.resolve(rm.W_IN2, lanelet_map, graph).value == rm.W_OUT_LANE2
+    other = "left" if named == "right" else "right"
+    with pytest.raises(
+        ValueError, match=rf"no lane to change into on its opposite side \({other}\)"
+    ):
+        AdjacentBinding(target_key="k", side="opposite").resolve(
+            rm.W_IN2, lanelet_map, graph
+        )
+
+
+def test_the_kerb_side_is_reachable_from_the_yaml_form() -> None:
+    binding = parse_binding(
+        "scenario.npc_lanelet_id", {"type": "adjacent", "side": "kerb"}
+    )
+    assert binding == AdjacentBinding(target_key="scenario.npc_lanelet_id", side="kerb")

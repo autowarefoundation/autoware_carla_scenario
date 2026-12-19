@@ -36,6 +36,7 @@ a zone with none of its props is refused at setup
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import operator
@@ -259,6 +260,9 @@ class ConstructionZoneAction(_BackendAction):
         so every kind's prop counts."""
         kinds = set(self._blueprints)
         if self._route_pose is None:
+            # Which side it closes from does not change its kinds; a kerb or
+            # opposite side is not known before the map is.
+            settings = dataclasses.replace(self._settings, side="right")
             try:
                 kinds = {
                     item.kind
@@ -266,7 +270,7 @@ class ConstructionZoneAction(_BackendAction):
                         self._start_s,
                         self._end_s,
                         _DEFAULT_LANE_WIDTH_M,
-                        self._settings,
+                        settings,
                     )
                 }
             except ValueError:
@@ -387,7 +391,15 @@ class ConstructionZoneAction(_BackendAction):
         features = MapFeatures(manager.lanelet_map, manager.routing_graph)
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
-        objects = construction_layout(start_s, end_s, width, self._settings)
+        try:
+            # A kerb or opposite side is the map's, where the zone starts.
+            side = features.placement_side(self._settings.side, start, start_s)
+        except ValueError as exc:
+            logger.warning("%s: not placed -- %s", self.label, exc)
+            self._cleared = True
+            return
+        settings = dataclasses.replace(self._settings, side=side)
+        objects = construction_layout(start_s, end_s, width, settings)
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
