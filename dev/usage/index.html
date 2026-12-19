@@ -7541,14 +7541,18 @@ says. <code>scenario-document</code> is what the framework does with such a docu
 <a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="c1"># group, when it names a map of its own)</span>
 <a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>compile<span class="w"> </span>my_scenario.yaml
 <a id="__codelineno-42-8" name="__codelineno-42-8" href="#__codelineno-42-8"></a>
-<a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a><span class="c1"># Export it as a reproducible Scenario Package and the wheelhouse built from</span>
-<a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a><span class="c1"># its lockfile: both side by side in a directory ...</span>
-<a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_scenario.yaml<span class="w"> </span>-o<span class="w"> </span>exports/
-<a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a><span class="c1"># ... or the wheelhouse alone, zipped under its own directory</span>
-<a id="__codelineno-42-13" name="__codelineno-42-13" href="#__codelineno-42-13"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_scenario.yaml<span class="w"> </span>-o<span class="w"> </span>my_scenario.zip
-<a id="__codelineno-42-14" name="__codelineno-42-14" href="#__codelineno-42-14"></a>
-<a id="__codelineno-42-15" name="__codelineno-42-15" href="#__codelineno-42-15"></a><span class="c1"># Write the schema the web editor generates its forms from</span>
-<a id="__codelineno-42-16" name="__codelineno-42-16" href="#__codelineno-42-16"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>schema<span class="w"> </span>-o<span class="w"> </span>editor_schema.json
+<a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a><span class="c1"># Rewrite a document an older release wrote in the current format: to</span>
+<a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a><span class="c1"># standard output, -o a file, or -i the document itself</span>
+<a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>migrate<span class="w"> </span>-i<span class="w"> </span>my_scenario.yaml
+<a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a>
+<a id="__codelineno-42-13" name="__codelineno-42-13" href="#__codelineno-42-13"></a><span class="c1"># Export it as a reproducible Scenario Package and the wheelhouse built from</span>
+<a id="__codelineno-42-14" name="__codelineno-42-14" href="#__codelineno-42-14"></a><span class="c1"># its lockfile: both side by side in a directory ...</span>
+<a id="__codelineno-42-15" name="__codelineno-42-15" href="#__codelineno-42-15"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_scenario.yaml<span class="w"> </span>-o<span class="w"> </span>exports/
+<a id="__codelineno-42-16" name="__codelineno-42-16" href="#__codelineno-42-16"></a><span class="c1"># ... or the wheelhouse alone, zipped under its own directory</span>
+<a id="__codelineno-42-17" name="__codelineno-42-17" href="#__codelineno-42-17"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_scenario.yaml<span class="w"> </span>-o<span class="w"> </span>my_scenario.zip
+<a id="__codelineno-42-18" name="__codelineno-42-18" href="#__codelineno-42-18"></a>
+<a id="__codelineno-42-19" name="__codelineno-42-19" href="#__codelineno-42-19"></a><span class="c1"># Write the schema the web editor generates its forms from</span>
+<a id="__codelineno-42-20" name="__codelineno-42-20" href="#__codelineno-42-20"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>schema<span class="w"> </span>-o<span class="w"> </span>editor_schema.json
 </code></pre></div>
 <p><code>export</code> locks the package, checks the lock with <code>uv sync --locked</code> and runs
 the package's own tests before it builds the wheelhouse
@@ -7769,7 +7773,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 13:59:54 UTC"><span class="timeago" datetime="2026-12-18T13:59:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 13:59:54 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 03:27:44 UTC"><span class="timeago" datetime="2026-12-19T03:27:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 03:27:44 UTC">2026-12-19</span>
   </span>
 
     
