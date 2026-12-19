@@ -36,6 +36,10 @@ DEFAULT_MODELS: dict[str, str] = {
     "bicycle": "auto",
     # 0001-0014 are gone from CARLA 0.10; 0015 is in every release.
     "pedestrian": "walker.pedestrian.0015",
+    # A static obstacle: one ``static.prop.*`` blueprint, placed and named as
+    # an entity (``actions.spawn.SpawnAction``'s prop, under the entity's
+    # role); the Spawn card's own default prop.
+    "prop": "static.prop.constructioncone",
 }
 #: A kind that performs actions as another kind does: an action spec names the
 #: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle or a

@@ -18,7 +18,7 @@ import {
   trackOf,
   walkConditions,
 } from "../model/doc";
-import { actionSpec, conditionSpec } from "../model/schema";
+import { actionSpec, conditionSpec, kindText } from "../model/schema";
 import { app, edit, previewStore, select } from "../state/app";
 import { useSelector } from "../state/createStore";
 import { ConditionTypeSelect } from "./ConditionTree";
@@ -94,7 +94,7 @@ export function Timeline() {
               <div class="tl-head-title">
                 <span class="dot" />
                 <b>{entity ? entity.title || entity.id : "Environment"}</b>
-                {entity ? <span class="muted small"> {entity.kind}</span> : null}
+                {entity ? <span class="muted small"> {kindText(entity.kind)}</span> : null}
               </div>
               {entity ? (
                 <div class="muted small">

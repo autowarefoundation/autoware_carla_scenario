@@ -1219,6 +1219,24 @@ straight ahead of it).
   ```yaml
   - {id: cyclist, kind: bicycle, spawn: {hidden: true}}
   ```
+* A `prop` (`kind: prop`) is a static obstacle -- a box, a barrier, a cone
+  -- that a condition names by its id as it names a road user: a
+  `collision`'s `target`, an `entity_distance`'s `source` or `target`, and
+  any other condition that takes an entity. Its `vehicle_type` is one
+  `static.prop.*` blueprint (`static.prop.constructioncone` by default; no
+  wildcards). It is put in the scene as a Spawn card's prop is
+  (`SpawnAction`): under the entity's role (`npc<N>`, set as the actor's
+  `role_name`), on the road surface, the server checked at setup for its
+  blueprint, and recorded in the trajectory log as a `prop` record named by
+  the role. Not hidden, it stands at its spawn from the start; hidden, its
+  Spawn card puts it at the card's place (none: where it was declared to
+  spawn), and a Despawn card on it takes it away. Nothing drives it, so
+  those are the only cards it takes (any other is a validation error), and
+  it has no size, no colour and no initial speed (each a validation error).
+
+  ```yaml
+  - {id: box, kind: prop, vehicle_type: static.prop.creasedbox01, spawn: {hidden: true}}
+  ```
 
 ## Parameters and the grid
 
@@ -1490,11 +1508,16 @@ actions:
   construction zone, ...) is no entity's own: an `actor` written on one is
   ignored -- the validator warns of it, the editor clears it -- and does not
   take the action out with that entity.
+* A disabled action is not held to the kind of its actor -- it is never
+  built -- so a card only the cases of one kind have may be written for an
+  entity whose kind each case chooses
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
 * The validator warns of each condition (or card field) that names an action
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
   actions, or in an action switched by the same `enabled`, is not warned of.
-  A disabled entity's or action's card is still validated as any card is.
+  A disabled entity's or action's card is still validated as any card is,
+  but for the kind of its actor.
 * The editor offers *Enabled* on every action card and on every entity card
   but the ego's, with *Enabled when* for an expression once the document has
   parameters; a card the parameters' defaults leave out is drawn greyed, its
@@ -1549,6 +1572,86 @@ entities:
   sweep sets it as any config key.
 * The editor shows a choice on the entity's card as written, and leaves it
   as it is; it is edited in the document's YAML.
+* A model choice stays within the entity's kind; to vary the kind too -- a
+  pedestrian in one case, a box in another -- choose the kind
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
+
+### A road user's kind in each case
+
+A model choice stays within one kind. A test such as "the ego stops before
+whatever stands in its lane" asks the same question of a pedestrian, a car,
+a bicycle and a box -- four kinds, one of them a static obstacle. Rather
+than one document per kind, or one entity per kind each `enabled` in its
+cases with every card and condition repeated, a swept parameter chooses the
+entity's kind, and its model with it:
+
+```yaml
+parameters:
+  - {name: obstacle_kind, default: 0, min: 0, max: 3, description: "0 adult, 1 car, 2 bicycle, 3 box"}
+sweep:
+  constraints:
+    obstacle_kind: [{type: values, values: [0, 1, 2, 3]}]
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware, initial_speed_kmh: 30}
+  - id: obstacle
+    kind:
+      by: "${obstacle_kind}"            # the index of the choice, in every case
+      choices:
+        - {kind: pedestrian, vehicle_type: "auto:adult"}
+        - {kind: vehicle, vehicle_type: auto, size: {length: 4.5, width: 1.8}, color: dark_grey}
+        - {kind: bicycle}                # the kind's default model
+        - {kind: prop, vehicle_type: static.prop.creasedbox01}
+    spawn: {hidden: true}
+
+actions:
+  - id: obstacle_enters
+    type: spawn                          # a card every choice's kind takes
+    actor: obstacle
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {route_pose: "lane ds=40"}
+  - id: obstacle_walks
+    type: walk_straight                  # only the pedestrian's cases have it
+    actor: obstacle
+    enabled: "${obstacle_kind == 0}"
+    trigger: {type: action_state, params: {action: obstacle_enters, state: completeState}}
+    params: {speed_ms: 1.0}
+
+assertions:
+  fail:
+    - {type: collision, params: {target: obstacle}}   # whichever it is
+```
+
+* `kind` is a kind, or `{by, choices}`, as a model choice is: `by` is an
+  expression whose value is a whole number from 0 to the number of choices
+  less one, and the choice at that index is the entity's in the case. A
+  choice is `{kind, vehicle_type, size, color}`: `kind` is any kind but
+  `ego` (whose kind is never chosen), and the others are the entity's model
+  in the cases that choose it, as an entity of that kind writes them --
+  left out, the kind's default blueprint, no size, the blueprint's own
+  colour. A choice's `size` may be an expression. The choice is resolved
+  when the document is compiled, as every expression is, so a run sees a
+  plain `kind` and `vehicle_type`.
+* The entity's model is its choices': a `vehicle_type`, `size` or `color`
+  written on the entity itself is a validation error. Everything else on
+  the entity -- its spawn, its initial speed, `enabled` -- is the same in
+  every case, and is checked in each as that case's kind's.
+* The entity keeps one id and one role (`npc<N>`) in every case, so a
+  condition naming it -- a collision's `target`, an `entity_distance` --
+  is written once and watches whatever the case spawned.
+* Each case is validated as the concrete scenario it is
+  ([What the validator checks](#what-the-validator-checks)): its choice must
+  suit its kind (a prop's one `static.prop.*` blueprint, a pedestrian's a
+  `walker.*` one or an age, ...), and every card the case builds on the
+  entity must be one its kind takes. An error a choice makes is reported at
+  the choice (`entities[1].kind.choices[3].vehicle_type: At
+  obstacle_kind=3: A prop is one CARLA prop blueprint ...`), one a card
+  makes at the card, naming the case. A card only some kinds take is
+  switched by `enabled` to those cases: a disabled card is not held to its
+  actor's kind. A `by` whose value is no index of the choices is an error at
+  `kind.by`, naming the point.
+* The editor shows a chosen kind on the entity's card as written, and its
+  model in the choices; it is edited in the document's YAML.
 
 ### What the validator checks
 

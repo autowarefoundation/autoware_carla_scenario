@@ -98,6 +98,8 @@ def test_the_tables_are_unchanged() -> None:
         "motorcycle": "auto",
         "bicycle": "auto",
         "pedestrian": "walker.pedestrian.0015",
+        # A static obstacle placed and named as an entity.
+        "prop": "static.prop.constructioncone",
     }
     assert AUTO_MODEL == "auto"
     assert PEDESTRIAN_AUTO_MODELS == ("auto", "auto:child", "auto:adult")

@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { stringify } from "yaml";
 import type { ScenarioDocument } from "../model/doc";
-import { actorKind, type FieldSpec } from "../model/schema";
+import { actsAs, type FieldSpec } from "../model/schema";
 import { loadYaml } from "../model/yaml";
 import { app } from "../state/app";
 
@@ -261,7 +261,7 @@ export function FieldControl(props: {
     case "entity": {
       const v = value == null ? "" : String(value);
       const entities = env.doc.entities.filter(
-        (e) => !env.entityKinds || env.entityKinds.includes(actorKind(e.kind)),
+        (e) => !env.entityKinds || actsAs(env.entityKinds, e.kind),
       );
       return (
         <select value={v} onChange={(e) => onChange((e.target as HTMLSelectElement).value || null)}>

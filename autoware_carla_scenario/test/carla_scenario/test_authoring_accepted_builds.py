@@ -190,7 +190,7 @@ def test_spawn_and_despawn_refuse_the_ego(
         (
             "actions[0].actor",
             f"{spec.title} cannot be performed by a ego; it is for "
-            "vehicle or pedestrian.",
+            "vehicle or pedestrian or prop.",
         )
     ]
     monkeypatch.setattr(compiler, "validate_document", lambda _: ValidationReport())
