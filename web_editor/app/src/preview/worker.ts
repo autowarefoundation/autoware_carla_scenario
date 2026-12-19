@@ -3,12 +3,14 @@
 // lock may name a wheel by the URL PyPI or Pyodide's CDN publishes it at,
 // and a run of the document on the in-process mini-carla with the STL driver
 // as the ego (autoware_carla_scenario.authoring.preview). Off the main thread:
-// a run takes seconds to minutes, and loading Python more.
+// a run takes seconds to minutes, and loading Python more. What the run
+// derives from the map is kept in IndexedDB (derivedCache.ts).
 
 /// <reference lib="webworker" />
 
 import { inflate } from "../map/bytes";
 import { type BundleManifest, pyodideLocation } from "./bundle";
+import { DERIVED_BUDGET_BYTES, DerivedCache, type IdbFS } from "./derivedCache";
 import bootPy from "./python/boot.py?raw";
 import grpcStubPy from "./python/grpc_stub.py?raw";
 import matplotlibStubPy from "./python/matplotlib_stub.py?raw";
@@ -49,7 +51,7 @@ export type WorkerResponse =
 
 /** The part of Pyodide's API the worker uses (`pyodide.mjs` is loaded at run
  *  time from the bundle, so its types are not imported). */
-interface PyodideFS {
+interface PyodideFS extends IdbFS {
   mkdirTree(path: string): void;
   writeFile(path: string, data: string | Uint8Array): void;
   readFile(path: string): Uint8Array;
@@ -59,6 +61,8 @@ interface PyProxyModule {
   setup(): string;
   run(document: string, xodr: string, osm: string): string;
   relabel(trajectory: string, lightLabels: boolean): string;
+  derived_dir(): string;
+  prune_derived(budgetBytes: number): string;
 }
 interface Pyodide {
   FS: PyodideFS;
@@ -81,7 +85,7 @@ function record(line: string) {
   if (log.length > 2 * LOG_LINES) log = log.slice(-LOG_LINES);
 }
 
-let ready: Promise<{ py: Pyodide; boot: PyProxyModule }> | null = null;
+let ready: Promise<{ py: Pyodide; boot: PyProxyModule; cache: DerivedCache | null }> | null = null;
 
 async function start(base: string, progress: (m: string) => void) {
   progress("Loading Python (Pyodide)…");
@@ -111,7 +115,9 @@ async function start(base: string, progress: (m: string) => void) {
   py.runPython("import sys; sys.path.insert(0, '/preview')");
   const boot = py.pyimport("boot") as PyProxyModule;
   record(`setup: ${boot.setup()}`);
-  return { py, boot };
+  progress("Reading the map's cached data…");
+  const cache = await DerivedCache.open(py.FS, boot.derived_dir(), record);
+  return { py, boot, cache };
 }
 
 async function relabel(req: Extract<WorkerRequest, { type: "relabel" }>) {
@@ -129,7 +135,9 @@ async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: s
     ready = null; // try again on the next run
     throw e;
   }
-  const { py, boot } = env;
+  const { py, boot, cache } = env;
+  // The last run's save is written before this run changes the directory.
+  await cache?.settled();
   log = [];
   py.FS.writeFile("/preview/document.yaml", req.document);
   py.FS.writeFile("/preview/maps/map.xodr", req.xodr);
@@ -139,6 +147,8 @@ async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: s
     boot.run("/preview/document.yaml", "/preview/maps/map.xodr", "/preview/maps/map.osm"),
   ) as PreviewResult;
   const recording = result.recording ? py.FS.readFile(result.recording).slice() : null;
+  // Saved while the result is shown; the next run waits for it.
+  void cache?.save(() => boot.prune_derived(DERIVED_BUDGET_BYTES));
   return { result, recording, log: log.slice(-LOG_LINES).join("\n") };
 }
 

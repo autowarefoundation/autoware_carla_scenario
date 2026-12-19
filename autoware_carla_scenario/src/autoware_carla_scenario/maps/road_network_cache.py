@@ -6,7 +6,8 @@ lanes: on a large map (Odaiba, 3,890 roads) that is some 15 seconds of every
 run, for objects that only change with the map. They are kept under the map
 cache's ``.derived`` directory, keyed by the content of the OpenDRIVE file and
 by what pyxodr was asked to build from it, so an edited map file is a new key
-rather than a stale value.
+rather than a stale value. Reading an entry touches it, so its mtime says
+when it was last used.
 
 An entry is a pickle of the network's roads that refers to the XML by position:
 each lxml element is stored as its index in the document's ``root.iter()``,
@@ -379,6 +380,11 @@ def load_roads(network: RoadNetwork, *, root: Path | None = None) -> None:
         logger.warning("Could not read the cached roads at %s", entry, exc_info=True)
     else:
         network.road_ids_to_object = roads
+        # An entry's mtime is when it was last used, so a cache kept within a
+        # budget (the Scenario Editor's preview, #3692) drops the least
+        # recently used entries first.
+        with contextlib.suppress(OSError):
+            os.utime(entry)
         logger.info(
             "Loaded %d OpenDRIVE roads from the cache in %.1f s (%s)",
             len(roads),

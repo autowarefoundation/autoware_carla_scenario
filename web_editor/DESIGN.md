@@ -61,7 +61,16 @@ STL driver's rules). The preview runs the framework itself:
    `loadPackage(bundle.json's roots)` installs the closure from the URLs the
    lock names, a relative one from the bundle (no micropip). It writes
    `app/src/preview/python/boot.py` into the in-memory file system and
-   calls its `setup()`; this is done once per tab.
+   calls its `setup()`; this is done once per tab. It then mounts
+   Emscripten's IDBFS on the framework's derived-data directory
+   (`boot.derived_dir()`, `~/autoware_data/maps/.derived`) and reads it in
+   (`app/src/preview/derivedCache.ts`): the OpenDRIVE roads pyxodr built and
+   the Lanelet2 z offset of a map run before, keyed by the map's content, so
+   a page loaded again does not build them again. After each run
+   `boot.prune_derived()` keeps it within 64 MiB, the least recently used
+   files dropped first (a road-network entry read is touched), and the
+   worker writes it back to IndexedDB while the result is shown; the next
+   run waits for that. Where IndexedDB cannot be used it stays in memory.
 2. Each run writes the document (YAML) and the map loaded in the editor
    (`.xodr`, and the `.osm`, inflated) into `/preview/`, and calls
    `boot.run()`, which calls
