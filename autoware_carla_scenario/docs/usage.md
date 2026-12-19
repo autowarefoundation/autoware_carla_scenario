@@ -2697,6 +2697,10 @@ uv run scenario-document export my_scenario.yaml -o my_scenario.zip
 #   uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade PKG
 uv run scenario-document upgrade exports/my_scenario_scenario -n
 
+# Compare two runs of a scenario (its preview before and after an upgrade):
+# exit status 1 when they differ as scenarios, 2 when one cannot be read
+uv run scenario-document compare-runs before/run after/run
+
 # Write the schema the web editor generates its forms from
 uv run scenario-document schema -o editor_schema.json
 ```
