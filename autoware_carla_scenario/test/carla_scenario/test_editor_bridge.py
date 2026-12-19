@@ -408,19 +408,32 @@ def test_editor_in_a_repository_installs_the_skills_too(
     assert "--mcp-config" in executed[0]
 
 
-def test_a_bad_editor_url_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _refuse_to_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Fail a test that installs skills or starts the agent, and keep a
+    regression from installing skills into the checkout."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "install", lambda *_: pytest.fail("installed skills"))
     monkeypatch.setattr(cli.os, "execv", lambda *_: pytest.fail("started the agent"))
+
+
+def test_a_bad_editor_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _refuse_to_start(monkeypatch, tmp_path)
     assert cli.main(["claude", "--editor", "http://example.org"]) == 2
     assert "--editor" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("port", ["0", "70000", "abc"])
 def test_an_editor_url_with_a_bad_port_is_a_usage_error(
-    port: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    port: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(cli.os, "execv", lambda *_: pytest.fail("started the agent"))
+    _refuse_to_start(monkeypatch, tmp_path)
     url = f"ws://127.0.0.1:{port}/#{TOKEN}"
     assert cli.main(["claude", "--editor", url]) == 2
     assert "--editor" in capsys.readouterr().err
