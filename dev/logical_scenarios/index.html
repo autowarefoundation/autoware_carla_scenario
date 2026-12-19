@@ -3625,7 +3625,7 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 <tr>
 <td><code>sight_left</code> / <code>_right</code> / <code>_opposite</code></td>
 <td><code>{min, max}</code> (m)</td>
-<td>The <strong>sight distance</strong> on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's <strong>point cloud map</strong> (see <em>Sight distances</em> below). A blind corner is a short one: <code>sight_left: {max: 20}</code>. Asked for -- a <code>min</code> above 0 or a <code>max</code> below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (<code>{min: 0}</code>, <code>{max: 100}</code>) asks for nothing, so an expression can turn it off (see <em>Sight distances</em> below).</td>
+<td>The <strong>sight distance</strong> on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's <strong>point cloud map</strong> (see <em>Sight distances</em> below). A blind corner is a short one: <code>sight_left: {max: 20}</code>. Asked for -- a <code>min</code> above 0 or a <code>max</code> below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (<code>{min: 0}</code>, <code>{max: 100}</code>) asks for nothing, so an expression can turn it off; one no sight distance can be in -- a <code>min</code> above 100 or a negative <code>max</code> (a bare number is both) -- is refused (see <em>Sight distances</em> below).</td>
 </tr>
 <tr>
 <td><code>sight_kerb</code> / <code>sight_offside</code></td>
@@ -5330,10 +5330,14 @@ key on the same side must hold.</p>
 <code>min</code> above 0, or a <code>max</code> below 100 m, the most a sight distance can be. One
 holding every sight distance -- <code>{min: 0}</code>, <code>{max: 100}</code> or more -- is not
 read: the side need not have a way in (ask for that with
-<code>approach_from_&lt;side&gt;</code>) and the map need not have a point cloud map. Its
-bounds may be expressions over the document's parameters, as a length's may
-(see <em>Parameters and the grid</em>), so one document can pick the junction by
-its sight distance in some cases and leave it to the map in others -- the
+<code>approach_from_&lt;side&gt;</code>) and the map need not have a point cloud map. One no
+sight distance can be in -- a <code>min</code> above 100 m, or a <code>max</code> below 0, a bare
+number being both -- is refused, in every case of the grid: the search would
+measure every junction and match none. A <code>min</code> of exactly 100 m is taken: a
+lane seen all the way measures 100 m. A sight range's bounds may be
+expressions over the document's parameters, as a length's may (see
+<em>Parameters and the grid</em>), so one document can pick the junction by its
+sight distance in some cases and leave it to the map in others -- the
 map's own buildings hiding the corner where a case asks for it, an
 obstruction the scenario places (<em>Blind corners</em> above, its Spawn cards
 <code>enabled</code> by the same parameter) in the rest:</p>
@@ -5648,7 +5652,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:58:08 UTC"><span class="timeago" datetime="2026-12-19T21:58:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:58:08 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 22:59:46 UTC"><span class="timeago" datetime="2026-12-19T22:59:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 22:59:46 UTC">2026-12-19</span>
   </span>
 
     
