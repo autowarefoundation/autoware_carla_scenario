@@ -184,10 +184,11 @@ def test_a_rebound_name_is_not_taken_for_the_builtin() -> None:
             "'right', 'opposite'], got 'Left'",
         ),
         (
-            'RouteRoadsidePose(side="kerb")',
-            "RouteRoadsidePose.side must be one of ['left', 'right'], got 'kerb'",
+            'RouteRoadsidePose(side="verge")',
+            "RouteRoadsidePose.side must be one of ['left', 'right', 'kerb', "
+            "'opposite'], got 'verge'",
         ),
-        ('acs.RouteRoadsidePose(side="kerb")', "got 'kerb'"),
+        ('acs.RouteRoadsidePose(side="verge")', "got 'verge'"),
         ('acs.RouteLanePose(anchor="")', "RouteLanePose.anchor"),
         ("acs.RouteOppositePose(lane=0)", "RouteOppositePose.lane counts from 1"),
         # An int for a float parameter fits, as Python takes it.
@@ -242,7 +243,7 @@ def test_a_class_not_listed_or_not_the_frameworks_is_not_built() -> None:
         "class RouteRoadsidePose:\n"
         "    def __init__(self, side: str) -> None:\n"
         "        pass\n"
-        "RouteRoadsidePose(side='kerb')\n"
+        "RouteRoadsidePose(side='verge')\n"
         "SpeedCondition(label='')\n"
     )
     assert literal_argument_refusals(tree) == []
@@ -259,7 +260,7 @@ def test_a_name_two_imports_bind_is_not_resolved() -> None:
             f"    from {first} import RouteRoadsidePose\n"
             "except ImportError:\n"
             f"    from {second} import RouteRoadsidePose\n"
-            "RouteRoadsidePose(side='kerb')\n"
+            "RouteRoadsidePose(side='verge')\n"
         )
         assert literal_argument_refusals(tree) == []
     # Nor is a builtin name an import binds twice taken for the builtin.
@@ -295,7 +296,7 @@ def test_a_class_that_imports_carla_is_checked_too() -> None:
     tree = ast.parse(
         "from autoware_carla_scenario import MetricCondition, RouteRoadsidePose\n"
         "MetricCondition('nope', label='m')\n"
-        "RouteRoadsidePose(side='kerb')\n"
+        "RouteRoadsidePose(side='verge')\n"
     )
     assert [f.line for f in literal_argument_refusals(tree)] == [2, 3]
 

@@ -6,12 +6,13 @@
 
 mod common;
 
+use common::comfort::{accel_params, rollout};
 use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::optimizer::{
-    accel_params, Clock, Optimizer, PlanSolution, BRAKE_ROW, HOLD_ROW, WARM_START_ROW,
+    Clock, Optimizer, PlanSolution, BRAKE_ROW, HOLD_ROW, WARM_START_ROW,
 };
 use stl_driver_core::perception::{read_traffic_light, LightObservation, LightState};
-use stl_driver_core::rollout::{rollout, RolloutInputs, N_PARAMS};
+use stl_driver_core::rollout::{Envelope, RolloutInputs, N_PARAMS};
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
 use stl_driver_core::signals::{col, signal_from_columns};
@@ -284,6 +285,95 @@ fn even_when_failing_it_prefers_slowing_down() {
     assert!(last(&speed) < speed[0]);
 }
 
+/// The comfort limit on braking of a bus: 2 m/s^2.
+fn gentle() -> StlDriverConfig {
+    let mut config = config();
+    config.limits.max_decel_mps2 = 2.0;
+    config
+}
+
+fn least(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn it_brakes_beyond_comfort_when_no_comfortable_plan_keeps_clear() {
+    // At 10 m/s a stop at 2 m/s^2 takes 25 m; the obstacle is 18 m ahead.
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let inputs = Scenario::at(10.0).obstacle(18.0).inputs(&config);
+    for params in optimizer.candidates(Envelope::Comfort, None, &inputs) {
+        let signal = rollout(&params, &inputs, &config);
+        assert!(optimizer.rules.hard_kept_rows(&signal).unwrap() < signal.rows());
+    }
+    let solution = optimizer.solve(&inputs, None, None);
+    assert_eq!(solution.plan.envelope, Envelope::Emergency);
+    assert!(rule(&solution, "collision_free") >= 0.0);
+    assert!(rule(&solution, "comfort") < 0.0);
+    assert!(!solution.needs_fallback);
+    assert_eq!(solution.worst_rule.as_deref(), Some("comfort"));
+    assert!(least(&solution.signal.column(col::ACCEL)) < -config.limits.max_decel_mps2);
+}
+
+#[test]
+fn it_keeps_to_comfort_when_a_comfortable_plan_keeps_clear() {
+    let config = gentle();
+    for scenario in [Scenario::at(10.0).obstacle(45.0), Scenario::at(10.0)] {
+        let solution = optimizer_for(&config).solve(&scenario.inputs(&config), None, None);
+        assert_eq!(solution.plan.envelope, Envelope::Comfort);
+        assert!(rule(&solution, "collision_free") >= 0.0);
+    }
+}
+
+#[test]
+fn a_plan_beyond_comfort_is_carried_on_in_its_own_envelope() {
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let inputs = Scenario::at(10.0).obstacle(18.0).inputs(&config);
+    let first = optimizer.solve(&inputs, None, None);
+    let again = optimizer.solve(&inputs, Some(&first.plan), None);
+    assert_eq!(again.plan.envelope, Envelope::Emergency);
+    assert!(rule(&again, "collision_free") >= 0.0);
+}
+
+#[test]
+fn the_fallback_window_covers_a_comfortable_stop() {
+    let bus = optimizer_for(&gentle());
+    let window = |speed: f64| bus.fallback_rows(&Scenario::at(speed).inputs(&gentle()));
+    // `fallback_window_s` (1.2 s) at a crawl; the time a 2 m/s^2 stop takes,
+    // with its jerk-limited ramp, above that; never past the horizon.
+    assert_eq!(window(0.0), 12);
+    assert_eq!(window(5.0), 28);
+    assert_eq!(window(9.0), 40);
+    let at_four = optimizer();
+    assert_eq!(
+        at_four.fallback_rows(&Scenario::at(9.0).inputs(&config())),
+        28
+    );
+}
+
+#[test]
+fn an_unavoidable_violation_beyond_the_fixed_window_summons_the_emergency_stop() {
+    // A collision 1.2 s to 3 s out that no plan avoids at 2 m/s^2, nor at
+    // the emergency rate: a disc closing in at 6 m/s.
+    let config = gentle();
+    let optimizer = optimizer_for(&config);
+    let mut inputs = Scenario::at(10.0).obstacle(30.0).inputs(&config);
+    let dt = config.horizon.step_s;
+    for (i, row) in inputs.actor_centres.iter_mut().enumerate() {
+        row[0][0] = 30.0 - 6.0 * dt * (i + 1) as f64;
+    }
+    let solution = optimizer.solve(&inputs, None, None);
+    assert!(rule(&solution, "collision_free") < 0.0);
+    let kept = optimizer.rules.hard_kept_rows(&solution.signal).unwrap();
+    assert!(
+        kept >= config.horizon.rows_within(1.2),
+        "broken after {kept} rows"
+    );
+    assert!(solution.needs_fallback);
+    assert_eq!(solution.imminent_rule.as_deref(), Some("collision_free"));
+}
+
 #[test]
 fn a_soft_violation_alone_does_not_trigger_the_fallback() {
     let (_, solution) = solve(&Scenario {
@@ -370,7 +460,7 @@ fn the_same_inputs_give_the_same_plan() {
     let inputs = Scenario::at(6.0).inputs(&config());
     let first = optimizer.solve(&inputs, None, None);
     let second = optimizer.solve(&inputs, None, None);
-    assert_eq!(first.params, second.params);
+    assert_eq!(first.plan, second.plan);
     assert_eq!(first.robustness, second.robustness);
 }
 
@@ -380,7 +470,7 @@ fn refinement_improves_on_the_best_sample() {
     let optimizer = optimizer();
     let inputs = Scenario::at(4.0).inputs(&config);
     let sampled = optimizer
-        .candidates(None, 0.0)
+        .candidates(Envelope::Comfort, None, &inputs)
         .iter()
         .map(|p| {
             optimizer
@@ -400,11 +490,8 @@ fn the_search_never_returns_a_worse_plan_than_its_seed() {
     for speed in [0.0, 3.0, 7.0, 12.0] {
         let inputs = Scenario::at(speed).inputs(&config);
         let solution = optimizer.solve(&inputs, None, None);
-        let braking = rollout(
-            &optimizer.candidates(None, 0.0)[optimizer.candidates(None, 0.0).len() - BRAKE_ROW],
-            &inputs,
-            &config,
-        );
+        let candidates = optimizer.candidates(Envelope::Comfort, None, &inputs);
+        let braking = rollout(&candidates[candidates.len() - BRAKE_ROW], &inputs, &config);
         assert!(
             solution.robustness >= optimizer.rules.spec_robustness(&braking) - 1e-6,
             "at {speed}"
@@ -417,7 +504,7 @@ fn a_warm_start_is_accepted_and_helps() {
     let optimizer = optimizer();
     let inputs = Scenario::at(6.0).inputs(&config());
     let cold = optimizer.solve(&inputs, None, None);
-    let warm = optimizer.solve(&inputs, Some(&cold.params), None);
+    let warm = optimizer.solve(&inputs, Some(&cold.plan), None);
     let objective = |s: &PlanSolution| optimizer.rules.objective(&s.signal, Eval::Exact);
     assert!(objective(&warm) >= objective(&cold) - 1e-6);
 }
@@ -457,12 +544,12 @@ fn the_objective_never_prefers_dawdling() {
 fn the_continuity_rule_finds_last_step_s_plan() {
     let config = config();
     let optimizer = optimizer();
-    let warm = accel_params(1.234, &config.limits, 0.0, &config.horizon);
-    let candidates = optimizer.candidates(Some(&warm), 0.0);
+    let warm = accel_params(1.234, &config, 0.0);
+    let inputs = Scenario::at(6.0).inputs(&config);
+    let candidates = optimizer.candidates(Envelope::Comfort, Some(&warm), &inputs);
     let n = candidates.len();
     assert_eq!(candidates[n - WARM_START_ROW], warm);
     assert_ne!(candidates[n - BRAKE_ROW], warm);
-    let inputs = Scenario::at(6.0).inputs(&config);
     let braking = rollout(&candidates[n - BRAKE_ROW], &inputs, &config).column(col::SPEED);
     let holding = rollout(&candidates[n - HOLD_ROW], &inputs, &config).column(col::SPEED);
     assert!(last(&braking) < last(&holding) - 2.0);
@@ -478,7 +565,7 @@ fn the_hold_speed_candidate_holds_speed() {
             ..Scenario::at(6.0)
         }
         .inputs(&config);
-        let candidates = optimizer.candidates(None, accel0);
+        let candidates = optimizer.candidates(Envelope::Comfort, None, &inputs);
         let hold = candidates[candidates.len() - HOLD_ROW];
         let speed = rollout(&hold, &inputs, &config).column(col::SPEED);
         assert!((last(&speed) - 6.0).abs() < 1.6, "from {accel0} m/s^2");
@@ -523,7 +610,7 @@ fn nothing_the_search_can_try_breaks_the_comfort_bounds() {
             ..Scenario::at(5.0)
         }
         .inputs(&config);
-        for params in optimizer.candidates(Some(&[0.0; N_PARAMS]), accel0) {
+        for params in optimizer.candidates(Envelope::Comfort, Some(&[0.0; N_PARAMS]), &inputs) {
             let signal = rollout(&params, &inputs, &config);
             assert!(max(&signal.column(col::ACCEL)) <= limits.max_accel_mps2);
             assert!(min(&signal.column(col::ACCEL)) >= -limits.max_decel_mps2);
@@ -536,11 +623,47 @@ fn nothing_the_search_can_try_breaks_the_comfort_bounds() {
 }
 
 #[test]
+fn fixed_plans_close_the_batch() {
+    let config = config();
+    let optimizer = optimizer();
+    let inputs = Scenario {
+        accel0_mps2: 0.5,
+        ..Scenario::at(6.0)
+    }
+    .inputs(&config);
+    let warm = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+    let batch = optimizer.candidates(Envelope::Comfort, Some(&warm), &inputs);
+    let n = batch.len();
+    assert_eq!(n, config.optimizer.n_samples + 3);
+    assert_eq!(batch[n - WARM_START_ROW], warm);
+    assert_eq!(batch[n - HOLD_ROW], accel_params(0.0, &config, 0.5));
+    let brake = -config.limits.max_decel_mps2 * 0.9;
+    assert_eq!(batch[n - BRAKE_ROW], accel_params(brake, &config, 0.5));
+    // Without a warm start, holding speed stands in for it.
+    let batch = optimizer.candidates(Envelope::Comfort, None, &inputs);
+    assert_eq!(batch[n - WARM_START_ROW], batch[n - HOLD_ROW]);
+    // Beyond comfort, the brake levels join the sweep and the stop is the
+    // emergency stop.
+    let batch = optimizer.candidates(Envelope::Emergency, None, &inputs);
+    let n = batch.len();
+    assert_eq!(n, config.optimizer.n_samples + 3 + 3);
+    assert_eq!(
+        batch[n - BRAKE_ROW],
+        optimizer.emergency_stop_params(&inputs)
+    );
+    let levels = optimizer.brake_levels();
+    assert!(levels.windows(2).all(|w| w[0] > w[1]));
+    assert!(levels[0] < -config.limits.max_decel_mps2);
+    assert!(levels[2] > -config.limits.emergency_decel_mps2);
+}
+
+#[test]
 fn the_candidate_batch_is_the_same_width_with_or_without_a_warm_start() {
     let config = config();
     let optimizer = optimizer();
-    let cold = optimizer.candidates(None, 0.0);
-    let warm = optimizer.candidates(Some(&[0.0; N_PARAMS]), 0.0);
+    let inputs = Scenario::at(6.0).inputs(&config);
+    let cold = optimizer.candidates(Envelope::Comfort, None, &inputs);
+    let warm = optimizer.candidates(Envelope::Comfort, Some(&[0.0; N_PARAMS]), &inputs);
     assert_eq!(cold.len(), config.optimizer.n_samples + 3);
     assert_eq!(warm.len(), cold.len());
     assert_eq!(cold.last(), warm.last());
@@ -554,7 +677,7 @@ fn alternatives_are_reported_for_inspection() {
         config().optimizer.n_reported_candidates
     );
     // The runners-up to the plan driven, never the plan itself.
-    assert!(!solution.alternatives.contains(&solution.params));
+    assert!(!solution.alternatives.contains(&solution.plan));
 }
 
 #[test]

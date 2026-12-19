@@ -6248,14 +6248,17 @@ def _select_backend_client(scenario: str | None, overrides: list[str]) -> None:
     started again that still has another client goes on, and the server
     manager says what to set.
     """
-    wanted = client_ref_for_backend(_configured_backend(scenario, overrides))
-    if wanted is None or os.environ.get(CARLA_REF_ENV, "").strip() == wanted:
-        return
+    # What rules a new start out first: composing the config to find the
+    # backend takes a second, more than a whole run of the editor's preview
+    # (which calls main() with an argv of its own).
     if os.environ.get(_BACKEND_CLIENT_ENV):
         return
     original = list(getattr(sys, "orig_argv", []))
     tail = _process_argv[1:]
     if not original or (tail and original[-len(tail) :] != tail):
+        return
+    wanted = client_ref_for_backend(_configured_backend(scenario, overrides))
+    if wanted is None or os.environ.get(CARLA_REF_ENV, "").strip() == wanted:
         return
     logger.info(
         "server.backend needs the %s client: starting again with %s=%s",

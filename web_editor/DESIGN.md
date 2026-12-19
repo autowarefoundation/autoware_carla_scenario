@@ -32,14 +32,21 @@ STL driver's rules). The preview runs the framework itself:
   `rerun.enabled=true` does natively, with the same converter, and the
   editor shows it in Rerun's web viewer (`@rerun-io/web-viewer`, the same
   minor version as the recording, which an `.rrd` requires).
-- **The wheels ship with the site.** The docs build puts every wheel the
-  worker installs under `<site>/editor/wheels/` with a lock of their
-  versions, and the worker installs only from there: no request leaves the
-  site at run time, and a published editor keeps working whatever PyPI
-  serves later. The same Pyodide wheels are also published to PyPI with
-  each package's release. Pyodide's own core and packages are bundled too
-  (decided: self-contained), from the same release the wheels are built
-  for, so the site depends on no CDN either.
+- **The site holds a lock, and only the wheels nobody else serves.** The
+  docs build puts the bundle's lock under `<site>/editor/wheels/`, with the
+  wheels only it has: the framework's and `stl_driver`'s. Every other wheel
+  is named by the URL it is published at -- PyPI's for the wheels
+  `pins.json` pins (our own Pyodide wheels among them, published to PyPI
+  with each package's release), Pyodide's CDN for Pyodide's core and
+  packages -- and installed from there, checked against the lock's SHA-256.
+  Both serve immutable files, so a published editor keeps installing the
+  same wheels. Rerun's viewer loads its wasm from the CDN that publishes its
+  npm package, in the version the app is built with. This was
+  self-contained at first; with every version of the docs holding a copy
+  (137 MiB a version), the site grew past what GitHub Pages serves (#3675).
+  The price: the preview needs `files.pythonhosted.org` and
+  `cdn.jsdelivr.net` to be reachable. `bundle.py` without `--remote` still
+  writes a self-contained bundle (the `preview` job runs one under Node).
 - **The same, not bit for bit.** Emscripten's libm rounds differently from
   glibc's, so a run in the browser and a native run agree to a tolerance,
   not to the bit. CI runs a set of scenarios both ways (Pyodide and native
@@ -48,12 +55,22 @@ STL driver's rules). The preview runs the framework itself:
 ### How a run goes
 
 1. `app/src/preview/worker.ts` (a module Web Worker) fetches
-   `<base>/wheels/bundle.json`, imports `<base>/wheels/pyodide.mjs` and
-   starts Pyodide with `indexURL` there: Pyodide reads the bundle's
-   `pyodide-lock.json`, and `loadPackage(bundle.json's roots)` installs the
-   closure from the same directory (no micropip). It writes
+   `<base>/wheels/bundle.json`, imports `pyodide.mjs` from its `index_url`
+   (Pyodide's CDN; the bundle itself when it names none) and starts Pyodide
+   with `indexURL` there and `lockFileURL` the bundle's `pyodide-lock.json`:
+   `loadPackage(bundle.json's roots)` installs the closure from the URLs the
+   lock names, a relative one from the bundle (no micropip). It writes
    `app/src/preview/python/boot.py` into the in-memory file system and
-   calls its `setup()`; this is done once per tab.
+   calls its `setup()`; this is done once per tab. It then mounts
+   Emscripten's IDBFS on the framework's derived-data directory
+   (`boot.derived_dir()`, `~/autoware_data/maps/.derived`) and reads it in
+   (`app/src/preview/derivedCache.ts`): the OpenDRIVE roads pyxodr built and
+   the Lanelet2 z offset of a map run before, keyed by the map's content, so
+   a page loaded again does not build them again. After each run
+   `boot.prune_derived()` keeps it within 64 MiB, the least recently used
+   files dropped first (a road-network entry read is touched), and the
+   worker writes it back to IndexedDB while the result is shown; the next
+   run waits for that. Where IndexedDB cannot be used it stays in memory.
 2. Each run writes the document (YAML) and the map loaded in the editor
    (`.xodr`, and the `.osm`, inflated) into `/preview/`, and calls
    `boot.run()`, which calls
@@ -84,6 +101,16 @@ What Pyodide changes, and how the framework copes:
   stands `python/grpc_stub.py` in for it (the base classes, `StatusCode`,
   `RpcError`, the generated stubs' helpers; anything that would open a
   channel raises). Remove it once those modules import without grpcio.
+- **No plotting, no solver, no tests.** The bundle leaves out what a
+  preview never imports (`bundle.py`'s `EXCLUDED`, and with each what only
+  it needs): `z3-solver` (the sweeper's), `pytest` and its closure, and
+  matplotlib, which pyxodr imports at module level for its `plot*` methods
+  and `plt.Axes` annotations only. The worker stands
+  `python/matplotlib_stub.py` in for matplotlib: its names serve as
+  annotations and base classes, and drawing raises. scipy stays (pyxodr's
+  `interp1d`, carla-driver-interface's `Rotation` and `Slerp`). About 18 MiB
+  and 20 packages less (#3683); the `preview` job compares the run with a
+  native one, so a package left out that a run needs fails there.
 - **orjson** is Pyodide's own 3.11 (the framework's `orjson` requirement
   has an emscripten marker).
 - A run takes about 30 s for the starter scenario after a 7-9 s load, in a
@@ -93,7 +120,7 @@ What Pyodide changes, and how the framework copes:
 ### The bundle (`pyodide/bundle.py`)
 
 `uv run web_editor/pyodide/bundle.py --wheels DIR ... -o OUT` writes one
-directory, served as `<site>/editor/wheels/`:
+directory, served as `<site>/editor/wheels/`. Self-contained, it holds:
 
 ```
 OUT/
@@ -114,8 +141,18 @@ pure-Python project published only as an sdist is built with `uv build`.
 `--require SPEC` holds a package to a version (CI holds the native run's);
 it does not override a pin, so a pinned version it rules out stops the run
 until `--update` pins the version it allows.
-The starter's closure is about 53 packages, 63 MiB; the Rerun web viewer
-adds about 51 MB of wasm (16 MB gzipped) to the app.
+The starter's closure is about 33 packages, 46 MiB; the Rerun web viewer
+adds about 51 MB of wasm (16 MB gzipped).
+
+With `--remote` (what the docs and release workflows build) the directory
+holds only `pyodide-lock.json`, `bundle.json` and the wheels nothing else
+serves (the local ones, and a wheel built from an sdist), about 3.5 MiB: the
+lock names Pyodide's packages by their URL on Pyodide's CDN
+(`PYODIDE_CDN`, the same release) and the pinned PyPI wheels by their URL on
+PyPI, and `bundle.json`'s `index_url` names the CDN for Pyodide's core. The
+bundle still downloads every file and checks its SHA-256; Pyodide checks it
+again as it installs it. `npm run build:site` leaves out the viewer's wasm,
+which a built site loads from the CDN (`app/src/preview/rerunViewer.ts`).
 
 ### Checked against a native run
 
@@ -129,6 +166,34 @@ wall-clock timings), comparing a tick's actors as a multiset, and floats
 within a relative 1e-12 (libm's last bits, times counted from another
 start).
 
+### Upgrading a package in the browser (`app/src/upgrade/`)
+
+The Upgrade dialog runs `scenario-document upgrade` and `compare-runs` in
+Pyodide on a package folder the user chooses (the File System Access API
+where the browser has it, so the changes can be written back; a directory
+`<input>` and a zip of the changes elsewhere). The worker gains two
+requests: `upgrade` (the package's files into its file system,
+`boot.upgrade`, the changed files back) and `compare` (a run's files beside
+the worker's last run, `boot.compare`). The run before the upgrade is the
+old release's: a second worker on that release's bundle, which every
+released site keeps (`<site>/<old>/editor/wheels/`), runs the document with
+this release's `boot.py` (`run_preview`'s signature has not changed since
+the bundles began) and without the derived-map cache, whose data is this
+release's. Only its result and trajectory log come back.
+
+uv cannot run in Pyodide, so the upgraded package is locked from the
+release's lock template (`authoring/package_lock.py`): two packages exported
+with one release lock identically but for their own `[[package]]` entry, so
+a template exported once and renamed is the lock `uv lock` would write (a
+slow test checks it against uv). The release workflow's
+`editor-lock-template` job writes it to `<site>/<version>/editor/
+lock-template.json` after the release reaches PyPI
+(`.github/scripts/publish-lock-template.sh`; a `mike` redeploy of the
+version drops it: run the script again). An export from a template is
+otherwise an export (`export_package(lock_template=...)`) without `uv sync
+--locked`, the package's tests and the wheelhouse, which the manifest and
+README say.
+
 ## Layout of this directory
 
 ```
@@ -137,7 +202,8 @@ web_editor/
   app/                 TypeScript SPA (Vite), no framework server
     src/generated/editor_schema.json   generated by `scenario-document schema`
     src/preview/       the preview: worker.ts (Pyodide), client.ts, controller.ts
-      python/          boot.py and grpc_stub.py, which the worker runs
+    src/upgrade/       a package's upgrade in the browser: folder.ts, upgrade.ts
+      python/          boot.py, grpc_stub.py and matplotlib_stub.py, which the worker runs
     public/maps/       (build time) the sample map copied from /data
     public/wheels/     (local only, git-ignored) a bundle for `npm run dev`
     dist/              (build time) the site; copied to docs/editor/ for Pages

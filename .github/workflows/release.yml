@@ -134,6 +134,9 @@ jobs:
             echo "New version: ${new_version}"
 
             sed -i "s/^version = \".*\"/version = \"${new_version}\"/" autoware_carla_scenario/pyproject.toml
+            # stl-driver is released with the framework, under its version
+            # (the stl-driver-* jobs below).
+            sed -i "s/^version = \".*\"/version = \"${new_version}\"/" stl_driver/pyproject.toml
             # Keep uv.lock in sync with the bumped version. The editable
             # package entry in uv.lock records the version, so bumping
             # pyproject.toml without re-locking leaves uv.lock stale and makes
@@ -142,7 +145,7 @@ jobs:
             # other pin as it is.
             uv lock
 
-            git add autoware_carla_scenario/pyproject.toml uv.lock
+            git add autoware_carla_scenario/pyproject.toml stl_driver/pyproject.toml uv.lock
             git commit --quiet -m "chore: bump version to ${new_version}"
             if git push origin master; then
               echo "new_version=${new_version}" >> "$GITHUB_OUTPUT"
@@ -321,6 +324,9 @@ jobs:
         uses: ./.github/actions/build-preview-bundle
         with:
           output: ${{ runner.temp }}/preview-bundle
+          # PyPI's and Pyodide's wheels by URL: each version of the site
+          # holds only the framework's and stl_driver's (#3675).
+          remote: "true"
 
       - name: Build carla-scenario documentation with PDF
         if: steps.version.outputs.release == 'true'
@@ -495,6 +501,203 @@ jobs:
       # PyPI never replaces a file, so skipping what is already there makes a
       # manual re-run of a release (workflow_dispatch) upload only what an
       # earlier attempt did not.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  # The Scenario Editor upgrades exported packages in the browser, locking
+  # them from the release's lock template (authoring/package_lock.py), which
+  # pins the framework as a PyPI release: made once the release is on PyPI,
+  # and committed beside the release's editor on Pages.
+  editor-lock-template:
+    name: publish the editor's lock template
+    needs: [release, pypi-publish]
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # As the pypi-* jobs: no cache, as this job syncs no lockfile (#2206).
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Publish it
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .github/scripts/publish-lock-template.sh "${VERSION}"
+
+  # stl-driver, the STL policy (stl_driver/), is released with the framework,
+  # under its version: the bump above sets both. Its wheels carry a compiled
+  # Rust core (an abi3 PyO3 binding, one wheel per platform for every Python),
+  # built here for Linux in the manylinux_2_28 image; the sdist builds it
+  # anywhere else with a Rust toolchain. Its own jobs, so that a failure here
+  # never holds back the framework's release.
+  stl-driver-build:
+    name: build stl-driver (${{ matrix.target }})
+    needs: release
+    if: needs.release.outputs.release == 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64, runner: ubuntu-24.04 }
+          - { target: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+
+      # A release cut again (workflow_dispatch) from before stl-driver was
+      # released with the framework carries another version: it fails here,
+      # and the framework's own jobs go on.
+      - name: Check the package version matches the release
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          pkg=$(sed -n 's/^version = "\(.*\)"/\1/p' stl_driver/pyproject.toml)
+          echo "release=${VERSION} stl_driver=${pkg}"
+          test "${pkg}" = "${VERSION}"
+
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: stl_driver
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          args: --release --locked --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stl-driver-dist-${{ matrix.target }}
+          path: stl_driver/dist
+          if-no-files-found: error
+
+  stl-driver-sdist:
+    name: build the stl-driver sdist
+    needs: release
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Check the package version matches the release
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          pkg=$(sed -n 's/^version = "\(.*\)"/\1/p' stl_driver/pyproject.toml)
+          echo "release=${VERSION} stl_driver=${pkg}"
+          test "${pkg}" = "${VERSION}"
+
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: stl_driver
+          command: sdist
+          args: --out dist
+
+      - name: Check the metadata
+        run: uvx twine check --strict stl_driver/dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stl-driver-dist-sdist
+          path: stl_driver/dist
+          if-no-files-found: error
+
+  stl-driver-install:
+    name: install stl-driver on Python ${{ matrix.python-version }} (${{ matrix.runner }})
+    needs: [release, stl-driver-build]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor and the ceiling of requires-python, on both wheels.
+        python-version: ["3.10", "3.14"]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stl-driver-dist-*
+          merge-multiple: true
+          path: dist
+
+      # From PyPI's dependencies alone (carla-driver-interface, numpy), the
+      # way a user installs it: the wheel for this platform, from dist/.
+      - name: Install the wheel into a clean environment
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          uv venv --python "${{ matrix.python-version }}" "${RUNNER_TEMP}/fresh"
+          uv pip install --python "${RUNNER_TEMP}/fresh" --find-links dist \
+            --only-binary stl-driver "stl-driver==${VERSION}"
+
+      - name: Import the policy and step the core
+        env:
+          VERSION: ${{ needs.release.outputs.new_version }}
+        run: |
+          "${RUNNER_TEMP}/fresh/bin/python" - <<'PY'
+          import os
+          import sys
+
+          import stl_driver
+          from stl_driver import _core
+          from stl_driver.policy import EgoPolicy
+
+          print(sys.version, stl_driver.__version__, _core.__name__, EgoPolicy.__name__)
+          assert stl_driver.__version__ == os.environ["VERSION"], stl_driver.__version__
+          PY
+
+  # Trusted Publishing, as pypi-publish: add a (pending) publisher on PyPI for
+  # the project `stl-driver` too -- owner `autowarefoundation`, repository
+  # `autoware_carla_scenario`, workflow `release.yml`, environment `pypi`.
+  # Until then this job fails and the distributions remain available as the
+  # `stl-driver-dist-*` artifacts.
+  stl-driver-publish:
+    name: publish stl-driver to PyPI
+    needs: [release, stl-driver-build, stl-driver-sdist, stl-driver-install]
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/stl-driver
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stl-driver-dist-*
+          merge-multiple: true
+          path: dist
+
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true

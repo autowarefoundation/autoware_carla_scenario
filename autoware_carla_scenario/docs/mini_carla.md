@@ -145,10 +145,11 @@ for the details.
   A driver policy with sensors, `t4.enabled` and carla_canvas need CARLA.
 - No replayer: the recorder writes CARLA's recorder file (the run's replay
   log), which `show_recorder_file_info` reads, but mini-carla cannot replay it.
-- Its blueprint library is CARLA 1.0's vehicles and pedestrians, so
-  `vehicle.mini.cooper`, the framework's default ego, is there; CARLA 0.9's
-  names (`vehicle.mini.cooper_s`, ...) are only with mini-carla's
-  `--legacy-blueprints`.
+- Its blueprint library is CARLA 1.0's vehicles, pedestrians and props
+  (every `static.prop.*`, 83, each with the box CARLA reports for its
+  mesh), so `vehicle.mini.cooper`, the framework's default ego, is there;
+  CARLA 0.9's names (`vehicle.mini.cooper_s`, ...) are only with
+  mini-carla's `--legacy-blueprints`.
 - No physics engine: vehicles follow a kinematic bicycle model, so dynamics
   (tire grip, collisions' impulses) are approximate. Use it to iterate on a
   scenario's logic and sweeps, and CARLA for the verdicts that depend on
@@ -162,6 +163,30 @@ for the details.
 
 The Traffic Manager runs in the client, so `traffic=traffic_manager` (the
 default) works as on CARLA.
+
+A prop `SpawnAction` and a construction zone place their objects as on
+CARLA: a prop stays where it is put, stops a vehicle or pedestrian that runs
+into it, which the collision sensor reports, and is seen by
+`sensor.other.obstacle`.
+
+## Static background
+
+mini-carla has no buildings, except for a content pack built for Autoware:
+its map's point cloud map
+([logical_scenarios.md](logical_scenarios.md#sight-distances) says which) is
+the map's static background, and `sensor.other.obstacle` does not see an
+actor behind it, as CARLA's does not see through the meshes. A route search's
+sight distances and `driver.actor_occlusion`
+([driver_interface.md](driver_interface.md#reporting-only-what-the-sensors-see))
+read the same model, `mini_carla.occlusion` (in its wheel on Linux x86_64 and
+aarch64). Any other map has no background. The model:
+
+* The ground is the lowest point of each **4 m** cell. Every point between
+  **0.5 m** and **3 m** above it occupies its **0.5 m** voxel.
+* Voxels are grouped by the cells they stand on, touching cells (sides or
+  corners) in one group, and a group whose box is under **2 m** on its longer
+  side is dropped: poles, posts, hydrants, sign boxes and tree trunks
+  hide nothing; buildings, walls, hedges and low tree crowns do.
 
 ## In this interpreter (`in_process`)
 

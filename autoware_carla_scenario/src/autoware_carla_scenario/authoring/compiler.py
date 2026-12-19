@@ -29,6 +29,7 @@ from typing import Any, Optional
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
 from .models import (
+    PROP_KINDS,
     ActionNode,
     ConditionNode,
     Entity,
@@ -178,6 +179,10 @@ class CompiledAction:
     params: dict[str, Any]
     actor_role: Optional[str]
     trigger: Optional[CompiledCondition] = None
+    #: The ``static.prop.*`` blueprint of the actor when it is a prop entity
+    #: (:data:`~.models.PROP_KINDS`), which a Spawn or a Despawn card puts in
+    #: or takes away as a prop; ``None`` for a road user or no actor.
+    actor_prop: Optional[str] = None
     #: Waypoint conditions as ``(vertex index from 0, condition)``, in vertex
     #: order.  The document counts vertices from 1; this is where that ends.
     advance_conditions: "tuple[tuple[int, CompiledCondition], ...]" = ()
@@ -290,8 +295,11 @@ def _compile_condition(node: ConditionNode, roles: dict[str, str]) -> CompiledCo
     return CompiledCondition(spec=spec, node=node, params=params, children=children)
 
 
-def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
-    """Compile one action (already validated)."""
+def _compile_action(
+    node: ActionNode, roles: dict[str, str], props: Mapping[str, str]
+) -> CompiledAction:
+    """Compile one action (already validated); *props* is each prop entity's
+    blueprint, by its id."""
     spec = get_action_spec(node.type)
     assert spec is not None  # noqa: S101 -- validate_document enforces this
     params = _resolve_entity_refs(
@@ -313,6 +321,7 @@ def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
         actor_role=actor_role,
         trigger=trigger,
         advance_conditions=advance,
+        actor_prop=props.get(owner) if owner is not None else None,
     )
 
 
@@ -365,6 +374,9 @@ def compile_document(
         document = resolve_document(document)
 
     roles = _assign_roles(document)
+    props = {
+        e.id: e.blueprint for e in document.entities if e.concrete_kind in PROP_KINDS
+    }
     disabled_entities = tuple(
         e.id for e in document.entities if e.kind != "ego" and e.enabled is False
     )
@@ -377,7 +389,7 @@ def compile_document(
         document=document,
         roles=roles,
         actions=tuple(
-            _compile_action(a, roles)
+            _compile_action(a, roles, props)
             for a in document.actions
             if a.id not in disabled_actions
         ),

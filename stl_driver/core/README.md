@@ -191,8 +191,13 @@ Python names and order: `stl_robustness`, `stl_fallback`,
 `plan_mean_speed_mps`, `min_clearance_m`, `min_headway_slack_m`,
 `turn_indicator`, `stl_signal_<candidate>`, `passing`, `stl_pass_stay`,
 `stl_pass_go`, and where they apply `stl_no_route`, `stl_bad_route`,
-`stl_fallback_rule_<rule>`, `pass_shift_m`, `lane_change_m` (the move
-across still to make, when 0.5 m or more), `lane_change_held`,
+`stl_fallback_rule_<rule>`, `stl_beyond_comfort` (the plan brakes harder
+than `comfort` allows: no comfortable plan kept the hard rules as long),
+`pass_shift_m`, `pass_widen_m` (how far a stalled pass has widened its
+shift), `pass_way_blocked` (a pass the passing rules call for waits for
+traffic in the way round), with it `pass_horizon_s` and `pass_back_m` (how
+long and how far ahead the way round was looked over), `lane_change_m`
+(the move across still to make, when 0.5 m or more), `lane_change_held`,
 `junction_ahead_m` and `junction_exit_m` -- each set exactly when the Python
 policy sets it.
 

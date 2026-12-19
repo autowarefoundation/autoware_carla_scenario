@@ -490,6 +490,130 @@ def test_records_without_an_ego_or_a_light_change_follow_the_schema(
     assert "lights" not in second  # the light did not change
 
 
+class _PropSnapshot(_ActorSnapshot):
+    """A prop's snapshot: standing at (*x*, *y*, *z*) facing *yaw*."""
+
+    def __init__(
+        self, actor_id: int, x: float, y: float = 2.0, z: float = 0.05, yaw: float = 0.0
+    ) -> None:
+        super().__init__(actor_id, x, 0.0, z=z)
+        self._y, self._yaw = y, yaw
+
+    def get_transform(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            location=_vec(self._x, self._y, self._z), rotation=_rot(self._yaw)
+        )
+
+
+def _prop(actor_id: int, type_id: str = "static.prop.constructioncone") -> _Actor:
+    prop = _Actor(actor_id, type_id)
+    prop.bounding_box = SimpleNamespace(
+        extent=_vec(0.2, 0.2, 0.4), location=_vec(0.0, 0.0, 0.4)
+    )
+    return prop
+
+
+def test_a_prop_is_written_once_with_its_pose_and_its_going(tmp_path: Path) -> None:
+    from autoware_carla_scenario.actions import spawn
+
+    world = _World()
+    world.actors[5] = _prop(5)
+    world.actors[6] = _prop(6, "static.prop.streetbarrier")
+    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
+    recorder.start(world)
+    # Prop 5 a SpawnAction added (by name); prop 6 no action did.
+    spawn._STANDING["zone#1/0/0"] = world.actors[5]  # type: ignore[assignment]
+    try:
+        world.snapshot = [
+            _ActorSnapshot(1, 0.0, 0.0),
+            _PropSnapshot(5, 30.0, yaw=90.0),
+            _PropSnapshot(6, 32.0),
+        ]
+        recorder.record(world, 0.0)
+        # Standing still, or settling by less than a few centimetres and a
+        # degree, writes nothing more.
+        for x in (30.0, 30.04):
+            world.frame += 1
+            world.snapshot = [
+                _ActorSnapshot(1, 0.5, 0.0),
+                _PropSnapshot(5, x, yaw=90.5),
+                _PropSnapshot(6, 32.0, yaw=-0.5),
+            ]
+            recorder.record(world, 0.05)
+        # Knocked aside, then turned round past 180 deg, then taken away.
+        world.frame += 1
+        world.snapshot = [
+            _ActorSnapshot(1, 1.0, 0.0),
+            _PropSnapshot(5, 30.5, yaw=90.0),
+            _PropSnapshot(6, 32.0, yaw=359.8),
+        ]
+        recorder.record(world, 0.15)
+        world.frame += 1
+        world.snapshot = [_ActorSnapshot(1, 1.5, 0.0), _PropSnapshot(6, 32.0)]
+        recorder.record(world, 0.2)
+    finally:
+        spawn._STANDING.pop("zone#1/0/0", None)
+    recorder.close()
+
+    records = _lines(recorder.path)
+    props = [r for r in records if r["type"] in ("prop", "prop_gone")]
+    assert props == [
+        {
+            "type": "prop",
+            "frame": 100,
+            "t": 0.0,
+            "id": 5,
+            "type_id": "static.prop.constructioncone",
+            "name": "zone#1/0/0",
+            "extent": [0.2, 0.2, 0.4],
+            "center": [0.0, 0.0, 0.4],
+            "pose": [30.0, 2.0, 0.05, 0.0, 0.0, 90.0],
+        },
+        {
+            "type": "prop",
+            "frame": 100,
+            "t": 0.0,
+            "id": 6,
+            "type_id": "static.prop.streetbarrier",
+            "name": None,
+            "extent": [0.2, 0.2, 0.4],
+            "center": [0.0, 0.0, 0.4],
+            "pose": [32.0, 2.0, 0.05, 0.0, 0.0, 0.0],
+        },
+        {
+            **props[0],
+            "frame": 103,
+            "t": 0.15,
+            "pose": [30.5, 2.0, 0.05, 0.0, 0.0, 90.0],
+        },
+        {"type": "prop_gone", "id": 5, "frame": 104, "t": 0.2},
+    ]
+    # Each before the tick it belongs to; no prop is in a tick's actors.
+    assert records.index(props[0]) < records.index(
+        next(r for r in records if r["type"] == "tick")
+    )
+    for tick in (r for r in records if r["type"] == "tick"):
+        assert [row[0] for row in tick["actors"]] == [1]
+
+
+def test_props_are_written_on_a_tick_without_vehicles(tmp_path: Path) -> None:
+    # The tick itself is left out; the prop's record is not.
+    world = _World()
+    world.actors = {5: _prop(5)}
+    recorder = TrajectoryRecorder(tmp_path / "s.trajectory.jsonl")
+    recorder.start(world)
+    world.snapshot = [_PropSnapshot(5, 1.0, z=float("nan"))]
+    recorder.record(world, 0.0)
+    world.frame += 1
+    world.snapshot = [_PropSnapshot(5, 1.0)]
+    recorder.record(world, 0.05)
+    recorder.close()
+
+    records = [r for r in _lines(recorder.path) if r["type"] == "prop"]
+    # A value that is not finite is null; becoming finite is a move.
+    assert [r["pose"][2] for r in records] == [None, 0.05]
+
+
 _TICK = {
     "type": "tick",
     "frame": 101,
@@ -512,6 +636,28 @@ _TICK = {
         {**_TICK, "frame": 2**53},  # an integer a double cannot hold exactly
         {**_TICK, "frame": -1},  # LibCarla's frame is unsigned
         {"type": "world", "map": "m", "episode": 2**64},  # past a uint64
+        {
+            "type": "prop",
+            "frame": 1,
+            "t": 0.0,
+            "id": 5,
+            "type_id": "vehicle.tesla.model3",
+            "name": None,
+            "extent": [0.2, 0.2, 0.4],
+            "center": [0.0, 0.0, 0.4],
+            "pose": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },  # a vehicle is no prop
+        {
+            "type": "prop",
+            "frame": 1,
+            "t": 0.0,
+            "id": 5,
+            "type_id": "static.prop.constructioncone",
+            "name": None,
+            "extent": [0.2, 0.2, 0.4],
+            "center": [0.0, 0.0, 0.4],
+            "pose": [0.0, 0.0, 0.0],
+        },  # a pose with no rotation
         {"type": "world", "map": "m", "episode": 1, "schema_version": 0},
         {
             "type": "condition",

@@ -26,7 +26,11 @@ from autoware_carla_scenario.sweeper.distributions import (
     is_distribution,
     parse_distribution,
 )
-from autoware_carla_scenario.sweeper.expand import check_constraint_keys, expand_sweep
+from autoware_carla_scenario.sweeper.expand import (
+    SweepMap,
+    check_constraint_keys,
+    expand_sweep,
+)
 from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
@@ -617,7 +621,7 @@ def test_the_hydra_sweeper_loads_the_map_only_when_the_sweep_reads_it(
 
     def load(map_cfg: Any, **_: Any) -> Any:
         loaded.append(map_cfg)
-        return the_map
+        return SweepMap(the_map, None)
 
     def expand(sweep: Any, lanelet_map: Any, *_: Any, **__: Any) -> list[list[str]]:
         given.append(lanelet_map)

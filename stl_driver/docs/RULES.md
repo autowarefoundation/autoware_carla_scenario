@@ -41,10 +41,11 @@ replaces the optimizer's.  That fired on 0.6% of steps, measured before the
 ranking below was added.  Where no plan satisfies every rule, one that keeps
 the `hard` rules over those 1.2 s is now ranked above the rest before the
 objective decides, so the emergency plan is summoned only when no plan the
-search found avoids the breach.  A rule with a `priority` is ranked higher
-still, after satisfying every rule and before the `hard` rules: a plan keeping
-it comes before one that does not, and between two that do not, the one
-breaking it least -- so no other rule can buy its breach.  `speed_zone`
+search found avoids the breach.  A rule with a `priority` is ranked next,
+after the `hard` rules and before the objective: a plan keeping it comes
+before one that does not, and between two that do not, the one breaking it
+least -- so no rule without one can buy its breach, and it cannot buy a
+breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
@@ -456,7 +457,11 @@ saturate as soon as the plan was inside the corridor.
 ```
 □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lateral_accel| < 2.5)
 ```
-All in SI units.  Only the emergency fallback exceeds these.
+All in SI units.  A plan keeps inside them unless no plan that does keeps
+the hard rules over the horizon: the search then tries plans braking down to
+`emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
+the hard rules for longer -- the rule is soft, so it is broken, and reported,
+rather than a hard one.  The emergency fallback exceeds them too.
 
 Lateral acceleration is the curvature the plan follows times the speed
 squared, read in the road's own frame rather than by differencing the planned
@@ -602,8 +607,12 @@ corner.
 
 **Lane changes.**  The policy measures how far the ego has to move across:
 from its place on the route to where it is asked to drive -- the route
-itself, or the route shifted by the runtime's `lateral_offset_m`.  Going
-round a stopped vehicle is not a lane change.  `left_lane_change` is
+itself, or the route shifted by the runtime's `lateral_offset_m` -- or,
+round a parked vehicle, where the pass takes it beside the vehicle (below),
+from the moment the vehicle counts as parked: moving out into the next lane
+is signalled like any other move across, and the indicator is on while the
+pass is waited out, so the move is not held back again once it may go.
+`left_lane_change` is
 `+gate_deg` while that is `lane_change_min_m` (1.5 m) or more to the left;
 `left_across` while it is still more than `lane_change_settled_m` (0.5 m).
 So the indicator goes on for a lane's worth of move, not for a wobble about
@@ -627,6 +636,51 @@ instead; the route is then shifted sideways round the vehicle and the
 driving rules plan on the shifted route, so `collision_free` still keeps
 clear of traffic in the lane the shift moves into.
 
+Until the ego has left its lane (moved `lane_change_settled_m` off where it
+last kept to it), the route is shifted only while the way round is clear:
+no road user moving faster than `stopped_speed_mps` is forecast, at
+constant velocity until the ego is back in its lane, on the far side of the
+ego's own footprint and within `collision_margin_m` of the band the ego
+sweeps moving out, anywhere from beside the ego to as far as it can have
+got by then -- a car coming up behind in that lane, or one coming the other
+way (`pass_way_blocked`).
+
+How long the ego is out of its lane follows from the pass itself
+(`PassSweep`), not from a fixed time.  The pass lets go of the vehicle once
+the ego's rear is past its front, and the plans then bring the ego back onto
+the route over `max(8 m, cruise_speed_mps x horizon)` (32 m by default, how
+far a plan's lateral offset takes to settle).  The time to cover that from
+where the ego is, at the pace `makes_progress` expects (speeding up at
+`pace_accel_mps2` to the target speed, never reckoned below
+`creep_speed_mps`), is the time looked over, plus one plan horizon: until
+then the plans see whatever comes within that horizon, and an ego still
+out of its lane stops for it there rather than get back.  How far the ego
+can have got by a time is reckoned as fast as a plan may go (the envelope's
+highest acceleration, to `speed_tolerance_mps` over the target).  With the
+default settings, from rest just behind a parked car, the time is about
+12.5 s and the band reaches about 52 m ahead, so an oncoming car holds the
+pass while its centre is within about `55 m + 12.5 s x its speed`: 155 m at
+8 m/s, 230 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+asserts these).  A blocked pass reports the time as `pass_horizon_s` and
+how far ahead the ego is back in its lane as `pass_back_m`.
+
+The check sees only the road users the runtime reports, and the driver is
+not told how far that is: road it cannot see counts as empty.  The
+runtime's `actor_horizon_m` (150 m by default, less with `actor_sensors`)
+covers the distance above only for oncoming traffic slower than about
+7.5 m/s; a faster car beyond it is not held for, and can still meet the ego
+in the oncoming lane (#3721).
+Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
+far back as it follows a lead; and the shift ramps out from where the ego
+is, not from where the pass was first called for.  The plans alone did not
+keep the ego back: a plan's lateral offset is bounded and settles slowly,
+so on a route already shifted it could only stand still or move out, a
+little at a time.  A car coming up behind is left out of `collision_free`
+until a plan moves half `lane_half_width_m` towards it, and a slow plan
+never did; the ego crept out in front of it.  Held up by oncoming traffic, the
+ego crept on along its lane instead, leaving the move out behind it, until
+it stood so close behind the vehicle that no plan could get round.
+
 The signal is the ego's recent past, one row per 0.1 s back to `wait_s`
 (3 s): whether a stopped vehicle blocks the corridor, whether it is parked,
 whether a red light governs us, the candidate, and whether a pass is under
@@ -645,6 +699,36 @@ whose heading the runtime could not report (a non-finite quaternion, read as
 the identity with a square footprint) never counts as along the lane, so
 never as parked: the stand-in heading would otherwise decide by how the map
 happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
+
+"Blocks" is anything that would hold the ego up on its route: its box
+reaches across the ego's side, or -- though the boxes clear -- beside it
+`collision_free` could not hold, or perception takes it for a vehicle to
+follow (the same per-disc test as lead capture: a disc's centre within
+`lead_capture_half_width_m`).  Either way
+the ego would otherwise queue behind it for ever.
+
+The shift is sized by the clearance `collision_free` judges a plan by, not
+by the boxes alone: the ego's centreline keeps the larger of
+`ego_disc_radius + obstacle_disc_reach + collision_margin_m + 0.05 m`
+(the obstacle's discs as perception lays them out -- at the disc count it
+shares across every actor in view -- and at its angle to the route) and `ego_half_width + obstacle_half_width +
+side_margin_m` from the obstacle's centre.  So `side_margin_m` (0.6 m) is
+the least edge-to-edge gap of a pass -- set it to 1.0 for a metre -- and the
+shifted route never leaves the ego beside the obstacle with every plan
+forward breaking `collision_free` (sized by the boxes alone, a pedestrian
+at the lane's edge was passed 0.2 m short of the rule, and the ego stopped
+behind it for good).
+
+A plan's lateral offset settles over `max(8 m, cruise × horizon)`, so an
+ego already close behind its obstacle may still find no plan that gets by.
+When a pass stalls -- the ego and its plan standing still for longer than
+1 s, with no light holding it and no traffic (`ActorRole::Obstacle`) in
+view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
+`max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
+an opposite lane included) allow, until a plan gets by; it keeps that width
+until the pass ends, and starts again from none when the obstacle changes.
+This is a last resort: the pass commits only a few metres before the
+obstacle, so no plan ramp could be short enough on its own.
 
 ## Two evaluations, deliberately different
 

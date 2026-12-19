@@ -40,6 +40,16 @@ script writes everything that worker loads into one directory, served as
 - ``bundle.json``: what the worker installs (``roots``), and where each
   wheel came from.
 
+With ``--remote`` the bundle copies only the wheels nothing else serves (the
+local ones, and a wheel built from an sdist): the lock names every other
+wheel by the URL it is published at -- PyPI's for a pinned wheel, Pyodide's
+CDN (``PYODIDE_CDN``) for Pyodide's own packages -- and ``bundle.json``'s
+``index_url`` names the CDN as where Pyodide's core loads from.  The files
+are still downloaded and checked against their SHA-256 here, and Pyodide
+checks each against the lock's SHA-256 as it installs it.  A site serving
+several versions of the editor then holds Pyodide and PyPI's wheels once per
+version no more (#3675); the preview needs both hosts to be reachable.
+
 Usage (from the repository root)::
 
     uv run web_editor/pyodide/bundle.py \\
@@ -93,6 +103,9 @@ PYODIDE_ARCHIVE_SHA256 = (
 PYODIDE_RELEASE = (
     f"https://github.com/pyodide/pyodide/releases/download/{PYODIDE_VERSION}"
 )
+#: Where Pyodide's CDN serves the same release's core and packages
+#: (``--remote``): the files of the release archive, with CORS headers.
+PYODIDE_CDN = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/"
 
 #: Pyodide's core: what ``loadPyodide`` fetches before any package.
 CORE_FILES = (
@@ -118,10 +131,18 @@ ROOTS = (
 )
 
 #: Requirements left out of the closure, and why: a dependency no preview
-#: run imports and no Pyodide build exists of.  None today: grpcio, which
+#: run imports, or one the worker stands a stub in for (boot.py).  Leaving
+#: one out leaves out what only it needs.  (grpcio, which
 #: carla-driver-interface needs for its gRPC transport, carries the marker
-#: ``sys_platform != 'emscripten'`` since 2.9.0.
-EXCLUDED: dict[str, str] = {}
+#: ``sys_platform != 'emscripten'`` since 2.9.0.)  CI's ``preview`` job runs
+#: the starter with this bundle and compares it with a native run.
+EXCLUDED: dict[str, str] = {
+    "z3-solver": "the sweeper's constraint solver: a preview runs one "
+    "concrete document, and never imports it",
+    "pytest": "the framework's pytest fixtures: never imported by a run",
+    "matplotlib": "pyxodr's plotting only: the worker stands "
+    "matplotlib_stub.py in for it",
+}
 
 #: Projects whose PyPI release is an sdist only, known to be pure Python:
 #: the bundle builds their wheel with ``uv build``.  Any other project needs
@@ -639,11 +660,34 @@ def _pyodide_packages(dist: Path) -> tuple[Target, dict[str, Candidate], dict]:
 # -- the output ----------------------------------------------------------------
 
 
-def _lock_entry(cand: Candidate, path: Path, depends: Iterable[str]) -> dict:
+def _remote_url(cand: Candidate) -> str | None:
+    """Where *cand*'s wheel is published, for a ``--remote`` bundle's lock;
+    ``None`` for a wheel only the bundle has (a local one, or one built from
+    an sdist)."""
+    if cand.source == "pyodide":
+        return PYODIDE_CDN + cand.filename
+    if cand.source == "pypi" and not cand.sdist and cand.url:
+        return cand.url
+    return None
+
+
+def _place(cand: Candidate, path: Path, out: Path, remote: bool) -> str:
+    """The lock's ``file_name`` for *cand* (whose wheel is at *path*): its
+    published URL in a ``--remote`` bundle, else the copy put in *out*."""
+    url = _remote_url(cand) if remote else None
+    if url is not None:
+        return url
+    shutil.copy2(path, out / cand.filename)
+    return cand.filename
+
+
+def _lock_entry(
+    cand: Candidate, path: Path, depends: Iterable[str], file_name: str
+) -> dict:
     return {
         "name": cand.name,
         "version": str(cand.version),
-        "file_name": cand.filename,
+        "file_name": file_name,
         "install_dir": "site",
         "sha256": _sha256(path),
         "package_type": "package",
@@ -734,7 +778,13 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="SPEC",
         help="hold a package of the closure to SPEC (repeatable), e.g. "
-        "typesafe-carla==1.3.0 to match a native run's",
+        "typesafe-carla==1.6.0 to match a native run's",
+    )
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        help="copy only the wheels nothing else serves: name PyPI's and "
+        "Pyodide's CDN's by URL, and load Pyodide's core from the CDN",
     )
     parser.add_argument(
         "--update",
@@ -774,12 +824,13 @@ def main(argv: list[str] | None = None) -> int:
             path = resolver.fetch(cand)
             if cand.source == "pyodide" and _sha256(path) != cand.sha256:
                 raise SystemExit(f"{path}: not the file Pyodide's lock lists")
-            shutil.copy2(path, out / cand.filename)
+            file_name = _place(cand, path, out, args.remote)
             depends = res.depends.get(name, set())
             if cand.source == "pyodide":
                 # Pyodide's lock knows the shared libraries a wheel needs.
                 depends = {canonicalize_name(d) for d in plock[name]["depends"]}
-            packages[name] = _lock_entry(cand, out / cand.filename, depends)
+                depends -= EXCLUDED.keys()
+            packages[name] = _lock_entry(cand, path, depends, file_name)
             sources[name] = {"version": str(cand.version), "source": cand.source}
             if cand.source == "pypi":
                 new_pins[name] = {
@@ -793,20 +844,26 @@ def main(argv: list[str] | None = None) -> int:
         while todo:
             for dep in plock[todo.pop()]["depends"]:
                 dname = canonicalize_name(dep)
-                if dname in packages:
+                if dname in packages or dname in EXCLUDED:
                     continue
                 entry = dict(plock[dname])
-                shutil.copy2(dist / entry["file_name"], out / entry["file_name"])
+                if args.remote:
+                    entry["file_name"] = PYODIDE_CDN + entry["file_name"]
+                else:
+                    shutil.copy2(dist / entry["file_name"], out / entry["file_name"])
                 entry["name"] = dname
                 entry["depends"] = sorted(
-                    canonicalize_name(d) for d in entry["depends"]
+                    canonicalize_name(d)
+                    for d in entry["depends"]
+                    if canonicalize_name(d) not in EXCLUDED
                 )
                 packages[dname] = entry
                 sources[dname] = {"version": entry["version"], "source": "pyodide"}
                 todo.append(dname)
 
-    for name in CORE_FILES:
-        shutil.copy2(dist / name, out / name)
+    if not args.remote:
+        for name in CORE_FILES:
+            shutil.copy2(dist / name, out / name)
     lock = {"info": pyodide_lock["info"], "packages": packages}
     (out / "pyodide-lock.json").write_text(
         json.dumps(lock, indent=1, sort_keys=True) + "\n"
@@ -817,6 +874,9 @@ def main(argv: list[str] | None = None) -> int:
         "packages": sources,
         "skipped": res.skipped,
     }
+    if args.remote:
+        # Pyodide's core, from the CDN serving its packages.
+        bundle["index_url"] = PYODIDE_CDN
     (out / "bundle.json").write_text(
         json.dumps(bundle, indent=1, sort_keys=True) + "\n"
     )

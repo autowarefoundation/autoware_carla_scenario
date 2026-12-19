@@ -389,3 +389,60 @@ def test_the_committed_pins_name_a_file_and_its_sha256(bundle: ModuleType) -> No
             project, version = parse_sdist_filename(file)
         assert canonicalize_name(project) == name
         assert str(version) == pin["version"], name
+
+
+# -- --remote: wheels named by the URL they are published at (#3675) -----------
+
+
+def _candidate(bundle: ModuleType, source: str, **kwargs: Any) -> Any:
+    from packaging.version import Version
+
+    return bundle.Candidate(
+        "foo", Version("1.0"), "foo-1.0-py3-none-any.whl", source, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "kwargs", "expected"),
+    [
+        ("pyodide", {}, "cdn"),
+        ("pypi", {"url": "https://files.invalid/foo-1.0-py3-none-any.whl"}, "pypi"),
+        # A wheel built from an sdist, and a local one, are nowhere else.
+        (
+            "pypi",
+            {"url": "https://files.invalid/foo-1.0.tar.gz", "sdist": True},
+            None,
+        ),
+        ("local", {}, None),
+    ],
+)
+def test_remote_url_names_where_a_wheel_is_published(
+    bundle: ModuleType, source: str, kwargs: dict[str, Any], expected: str | None
+) -> None:
+    url = bundle._remote_url(_candidate(bundle, source, **kwargs))
+    if expected == "cdn":
+        assert url == bundle.PYODIDE_CDN + "foo-1.0-py3-none-any.whl"
+        assert bundle.PYODIDE_VERSION in url
+    elif expected == "pypi":
+        assert url == kwargs["url"]
+    else:
+        assert url is None
+
+
+def test_place_copies_only_what_a_remote_bundle_cannot_name(
+    bundle: ModuleType, tmp_path: Path
+) -> None:
+    wheel = tmp_path / "foo-1.0-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    out = tmp_path / "out"
+    out.mkdir()
+    pypi = _candidate(bundle, "pypi", url="https://files.invalid/" + wheel.name)
+    assert bundle._place(pypi, wheel, out, remote=True) == pypi.url
+    assert not (out / wheel.name).exists()
+    local = _candidate(bundle, "local", path=wheel)
+    assert bundle._place(local, wheel, out, remote=True) == wheel.name
+    assert (out / wheel.name).read_bytes() == b"wheel"
+    (out / wheel.name).unlink()
+    # Without --remote every wheel is copied.
+    assert bundle._place(pypi, wheel, out, remote=False) == wheel.name
+    assert (out / wheel.name).exists()

@@ -68,8 +68,11 @@ from .model import (
     RouteSegmentMatch,
     tristate_holds,
 )
+from .sight import SIGHT_SIDES, require_background
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import RoutingGraph
 
@@ -416,6 +419,14 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
+        if seg.needs_sight:
+            sight = f.junction_sight(way, entry)
+            for side in SIGHT_SIDES:
+                wanted = seg.sight(side)
+                if wanted.is_set and (
+                    side not in sight or not wanted.contains(sight[side])
+                ):
+                    return False
         if seg.paths or any(
             seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
         ):
@@ -549,6 +560,7 @@ def find_route_matches(
     routing_graph: Optional[RoutingGraph] = None,
     *,
     features: Optional[MapFeatures] = None,
+    lanelet2_path: Optional[Path] = None,
 ) -> list[RouteMatch]:
     """Every route of *lanelet_map* that matches *spec*, up to ``spec.max_matches``.
 
@@ -557,13 +569,29 @@ def find_route_matches(
     first.  Each match's :attr:`~.model.RouteMatch.index` is its position in
     the list returned.  When the search runs out of steps
     (:data:`~.model.MAX_EXPANSIONS`) it returns what it found, and logs that.
+
+    A search asking for a sight distance reads the static background of the
+    file the map was read from, *lanelet2_path*
+    (:func:`~.sight.require_background`), unless *features* carries one.
+
+    Raises:
+        ValueError: If a sight distance is asked for on a map without a
+            static background.
     """
     if routing_graph is None:
         from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
 
         routing_graph = create_routing_graph(lanelet_map)
+    # Read up front: a map without a point cloud map is refused before the
+    # search, not by whichever junction it meets first.
     if features is None:
-        features = MapFeatures(lanelet_map, routing_graph)
+        background = require_background(lanelet2_path) if spec.needs_sight else None
+        features = MapFeatures(lanelet_map, routing_graph, background)
+    elif spec.needs_sight and features.background is None:
+        raise ValueError(
+            "a sight distance needs the map's point cloud map, and the map "
+            "features given carry no static background"
+        )
     search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.

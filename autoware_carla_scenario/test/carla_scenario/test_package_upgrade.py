@@ -1,0 +1,236 @@
+"""``scenario-document upgrade``: re-export a package, replacing what the
+export generates and nothing else."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from autoware_carla_scenario.authoring import package_upgrade
+from autoware_carla_scenario.authoring.document_cli import main
+from autoware_carla_scenario.authoring.models import DOCUMENT_FORMAT_VERSION
+from autoware_carla_scenario.authoring.package_export import (
+    MANIFEST_FORMAT_VERSION,
+    export_package,
+)
+from autoware_carla_scenario.authoring.package_upgrade import (
+    MANIFEST_PATH,
+    PackageUpgradeError,
+    upgrade_package,
+)
+from autoware_carla_scenario.authoring.starter import new_document
+
+#: An export that needs no network (test_authoring_export's OFFLINE).
+OFFLINE: dict[str, Any] = {
+    "dev_mode": True,
+    "lock": False,
+    "verify": False,
+    "run_tests": False,
+}
+
+DOCUMENT = "src/my_cut_in_scenario/document.yaml"
+
+
+@pytest.fixture
+def package(tmp_path: Path) -> Path:
+    return export_package(new_document(), tmp_path / "exported", **OFFLINE).root
+
+
+def _manifest(package: Path) -> dict[str, Any]:
+    return yaml.safe_load((package / MANIFEST_PATH).read_text())
+
+
+def _write_manifest(package: Path, manifest: dict[str, Any]) -> None:
+    (package / MANIFEST_PATH).write_text(yaml.safe_dump(manifest))
+
+
+def _age(package: Path) -> None:
+    """Make *package* look exported by an older framework: an unversioned
+    document, a format 3 manifest (no ``generated``) naming a file this
+    generator no longer writes, and a stale ``scenario.py``."""
+    document = package / DOCUMENT
+    data = yaml.safe_load(document.read_text())
+    del data["version"]
+    document.write_text(yaml.safe_dump(data))
+    manifest = _manifest(package)
+    manifest["format_version"] = 3
+    del manifest["generated"]
+    manifest["autoware_carla_scenario"] = {"source": "version", "version": "34.0.0"}
+    manifest["files"]["old_tests"] = "tests/test_scenario.py"
+    _write_manifest(package, manifest)
+    (package / "tests/test_scenario.py").write_text("# written by an old export\n")
+    (package / "src/my_cut_in_scenario/scenario.py").write_text("# stale\n")
+
+
+class TestTheManifest:
+    def test_it_lists_every_file_the_export_wrote(self, package: Path) -> None:
+        manifest = _manifest(package)
+        assert manifest["format_version"] == MANIFEST_FORMAT_VERSION == 4
+        on_disk = sorted(
+            p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()
+        )
+        assert manifest["generated"] == on_disk
+        assert MANIFEST_PATH in manifest["generated"]
+        assert "README.md" in manifest["generated"]
+
+
+class TestUpgrade:
+    def test_a_current_package_is_left_as_it_is(self, package: Path) -> None:
+        result = upgrade_package(package, **OFFLINE)
+        assert result.document_format == (
+            DOCUMENT_FORMAT_VERSION,
+            DOCUMENT_FORMAT_VERSION,
+        )
+        # Not even the time it was generated, which the README and the
+        # manifest record, changes.
+        assert not result.changed
+        assert DOCUMENT in result.unchanged
+
+    def test_an_old_package_is_brought_to_this_framework(self, package: Path) -> None:
+        _age(package)
+        notes = package / "NOTES.md"
+        notes.write_text("the author's own\n")
+        git = package / ".git" / "HEAD"
+        git.parent.mkdir()
+        git.write_text("ref: refs/heads/main\n")
+
+        result = upgrade_package(package, **OFFLINE)
+
+        assert result.document_format == (1, DOCUMENT_FORMAT_VERSION)
+        assert result.framework[0] == "34.0.0"
+        assert DOCUMENT in result.updated
+        assert "src/my_cut_in_scenario/scenario.py" in result.updated
+        assert MANIFEST_PATH in result.updated
+        assert result.removed == ["tests/test_scenario.py"]
+        assert not (package / "tests/test_scenario.py").exists()
+        assert yaml.safe_load((package / DOCUMENT).read_text())["version"] == (
+            DOCUMENT_FORMAT_VERSION
+        )
+        assert (
+            "stale" not in (package / "src/my_cut_in_scenario/scenario.py").read_text()
+        )
+        manifest = _manifest(package)
+        assert manifest["format_version"] == MANIFEST_FORMAT_VERSION
+        assert "NOTES.md" not in manifest["generated"]
+        # What the export did not write is the author's.
+        assert notes.read_text() == "the author's own\n"
+        assert git.read_text() == "ref: refs/heads/main\n"
+
+    def test_a_dry_run_changes_nothing(self, package: Path) -> None:
+        _age(package)
+        before = {p: p.read_bytes() for p in package.rglob("*") if p.is_file()}
+        result = upgrade_package(package, dry_run=True, **OFFLINE)
+        assert result.changed
+        assert "tests/test_scenario.py" in result.removed
+        after = {p: p.read_bytes() for p in package.rglob("*") if p.is_file()}
+        assert after == before
+
+    def test_a_file_the_new_export_adds_is_reported(self, package: Path) -> None:
+        (package / "src/my_cut_in_scenario/py.typed").unlink()
+        result = upgrade_package(package, **OFFLINE)
+        assert "src/my_cut_in_scenario/py.typed" in result.added
+        assert (package / "src/my_cut_in_scenario/py.typed").exists()
+
+    def test_without_a_manifest_the_document_is_found(self, package: Path) -> None:
+        (package / MANIFEST_PATH).unlink()
+        result = upgrade_package(package, **OFFLINE)
+        assert result.framework[0] is None
+        assert MANIFEST_PATH in result.added
+        assert result.removed == []
+
+    def test_a_directory_without_a_document_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(PackageUpgradeError, match="not an exported scenario"):
+            upgrade_package(tmp_path, **OFFLINE)
+
+    def test_a_manifest_path_outside_the_package_is_refused(
+        self, package: Path
+    ) -> None:
+        manifest = _manifest(package)
+        manifest["files"]["document"] = "../elsewhere.yaml"
+        _write_manifest(package, manifest)
+        with pytest.raises(PackageUpgradeError, match="outside the package"):
+            upgrade_package(package, **OFFLINE)
+
+    def test_a_removal_outside_the_package_is_refused(self, package: Path) -> None:
+        outside = package.parent / "victim.txt"
+        outside.write_text("keep\n")
+        manifest = _manifest(package)
+        manifest["generated"].append("../victim.txt")
+        _write_manifest(package, manifest)
+        with pytest.raises(PackageUpgradeError, match="outside the package"):
+            upgrade_package(package, **OFFLINE)
+        assert outside.read_text() == "keep\n"
+
+    def test_a_newer_document_is_refused_unchanged(self, package: Path) -> None:
+        document = package / DOCUMENT
+        data = yaml.safe_load(document.read_text())
+        data["version"] = DOCUMENT_FORMAT_VERSION + 1
+        document.write_text(yaml.safe_dump(data))
+        text = document.read_text()
+        with pytest.raises(PackageUpgradeError, match="newer"):
+            upgrade_package(package, **OFFLINE)
+        assert document.read_text() == text
+
+
+class TestTheCommand:
+    @pytest.fixture(autouse=True)
+    def _offline(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def offline(*args: Any, **kwargs: Any) -> Any:
+            return export_package(*args, **{**kwargs, "lock": False})
+
+        monkeypatch.setattr(package_upgrade, "export_package", offline)
+
+    def test_it_lists_the_changes(
+        self, package: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _age(package)
+        args = ["upgrade", str(package), "--dev-mode", "--no-verify", "--no-tests"]
+        assert main([*args, "-n"]) == 0
+        out = capsys.readouterr().out
+        assert (
+            "document format 1"
+            + (
+                " (current)"
+                if DOCUMENT_FORMAT_VERSION == 1
+                else f" -> {DOCUMENT_FORMAT_VERSION}"
+            )
+            in out
+        )
+        assert "framework 34.0.0 -> " in out
+        assert "would be removed: tests/test_scenario.py" in out
+        assert (package / "tests/test_scenario.py").exists()
+
+        assert main(args) == 0
+        out = capsys.readouterr().out
+        assert "  removed: tests/test_scenario.py" in out
+        assert not (package / "tests/test_scenario.py").exists()
+
+    def test_a_failure_exits_1(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert main(["upgrade", str(tmp_path)]) == 1
+        assert "not an exported scenario" in capsys.readouterr().err
+
+
+#: The manifest the web editor reads to explain an upgrade
+#: (web_editor/app/src/model/packageManifest.ts).
+EDITOR_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "web_editor/app/test/fixtures/package_manifest.yaml"
+)
+
+
+def test_the_editors_manifest_fixture_has_the_exports_shape(package: Path) -> None:
+    """What the editor reads of a manifest is where an export writes it."""
+    fixture = yaml.safe_load(EDITOR_FIXTURE.read_text())
+    written = _manifest(package)
+    assert fixture["format_version"] == written["format_version"]
+    assert fixture.keys() == written.keys()
+    for section in ("scenario", "generated_by"):
+        assert fixture[section].keys() == written[section].keys(), section
+    # This export is offline: no lock, so no lockfile to name.
+    assert fixture["files"].keys() - {"lockfile"} == written["files"].keys()
+    assert {"source", "version"} <= written["autoware_carla_scenario"].keys()

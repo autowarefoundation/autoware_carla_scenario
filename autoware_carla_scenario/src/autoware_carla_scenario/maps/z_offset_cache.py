@@ -22,7 +22,7 @@ from .cache import DERIVED_SUBDIR, map_root
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["cached_z_offset", "z_offset_key"]
+__all__ = ["cached_z_offset", "file_sha256", "z_offset_key"]
 
 #: Bumped whenever the computation changes, so values from the old one are not reused.
 #: 2: the Lanelet2 map is anchored at the origin's altitude too, which moves a
@@ -38,7 +38,9 @@ _METHOD_VERSION = 3
 _DIGESTS: dict[tuple[str, int, int, int, int], str] = {}
 
 
-def _file_sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
+    """The SHA-256 of the file *path*, hashed once per process per version of
+    the file (a route search's sight distances key their cache by it too)."""
     stat = path.stat()
     key = (
         str(path.resolve()),
@@ -71,8 +73,8 @@ def z_offset_key(
     digest = hashlib.sha256()
     for part in (
         f"v{_METHOD_VERSION}",
-        _file_sha256(lanelet2_path),
-        _file_sha256(xodr_path),
+        file_sha256(lanelet2_path),
+        file_sha256(xodr_path),
         carla_map_name,
         projection,
     ):

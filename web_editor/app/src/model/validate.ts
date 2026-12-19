@@ -14,12 +14,13 @@ import {
 } from "./doc";
 import {
   actionSpec,
-  actorKind,
+  actsAs,
   bindingSpec,
   conditionSpec,
   constraintSpec,
   type FieldSpec,
   type JsonSchema,
+  kindText,
   schema,
 } from "./schema";
 
@@ -336,11 +337,11 @@ function checkAction(
       const entity = doc.entities.find((e) => e.id === a.actor);
       if (!entity)
         out.push({ level: "error", path, message: `no entity '${a.actor}'`, target: a.id });
-      else if (!spec.actor_kinds.includes(actorKind(entity.kind)))
+      else if (!actsAs(spec.actor_kinds, entity.kind))
         out.push({
           level: "error",
           path,
-          message: `${spec.title} cannot be performed by a ${entity.kind} (only ${spec.actor_kinds.join(", ")})`,
+          message: `${spec.title} cannot be performed by a ${kindText(entity.kind)} (only ${spec.actor_kinds.join(", ")})`,
           target: a.id,
         });
     }

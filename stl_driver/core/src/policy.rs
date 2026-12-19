@@ -17,17 +17,20 @@ use crate::geometry::Pose;
 use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, PassingHistory,
+    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_back_m, pass_offsets,
+    pass_shift, way_round_is_clear, Obstacle, PassGeometry, PassSweep, PassingHistory,
+    STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy, speed_reference, ActorRole, Params, RolloutInputs};
+use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
+use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
 use crate::turning::{turn_span, turn_zone, JunctionSpan};
 use crate::Error;
@@ -140,11 +143,24 @@ pub struct StepTrace {
     pub solution: Option<PlanSolution>,
 }
 
+/// What [`StlDriver::pass_offsets`] makes of a stopped vehicle in the way.
+enum Pass {
+    /// Nothing to go round.
+    None,
+    /// A parked vehicle the passing rules have not yet called for going
+    /// round, `shift` m off the route (positive left).
+    Pending { shift: f64 },
+    /// Going round: the offset at each route waypoint, and the waypoint
+    /// where the ego is headed.
+    Going { offsets: Vec<f64>, target: usize },
+}
+
 /// What one rollout carries from one step to the next (`_RolloutMemory`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Last step's answer, to start this step's search from.
-    pub warm_start: Option<Params>,
+    #[serde(default)]
+    pub warm_start: Option<Plan>,
     /// The acceleration the last plan was anchored at, and when.
     pub anchor_accel_mps2: Option<f64>,
     pub anchor_time_us: Option<i64>,
@@ -165,9 +181,23 @@ pub struct Memory {
     /// The box being gone round, local frame: `(centre, heading, length,
     /// width)`.
     pub passed_box: Option<(P2, P2, f64, f64)>,
+    /// How far the pass under way has widened its shift since it stalled
+    /// ([`StlDriver::track_pass_stall`]), m.
+    #[serde(default)]
+    pub pass_widen_m: f64,
+    /// Since when, s, the pass under way has stood still; `None` while it
+    /// moves.
+    #[serde(default)]
+    pub pass_stalled_since: Option<f64>,
     /// Whether the ego is making a turn through a junction ([`turn_span`]).
     #[serde(default)]
     pub turning: bool,
+    /// The ego's offset from the route as published when it last kept to
+    /// its lane -- not moving across, not going round anything -- m: until
+    /// it is `lane_change_settled_m` off it, a pass may still wait for the
+    /// way round to clear.
+    #[serde(default)]
+    pub lane_anchor_m: Option<f64>,
 }
 
 impl StepTrace {
@@ -209,6 +239,8 @@ pub struct StlDriver {
     signalling_rules: RuleSet,
     passing_rules: RuleSet,
     optimizer: Optimizer,
+    /// The ego as passing sees it: fixed by the config.
+    pass_geometry: PassGeometry,
     memory: Memory,
     clock: Option<Box<dyn Clock + Send>>,
 }
@@ -263,6 +295,7 @@ impl StlDriver {
             signalling_rules: RuleSet::new(signalling, &SIGNALLING_COLUMNS)?,
             passing_rules: RuleSet::new(passing, &crate::passing::PASSING_COLUMNS)?,
             optimizer: Optimizer::new(RuleSet::new(rules, &DRIVING_COLUMNS)?, config.clone()),
+            pass_geometry: PassGeometry::new(&config),
             config,
             memory: Memory::default(),
             clock: None,
@@ -363,6 +396,7 @@ impl StlDriver {
         };
 
         let velocity_limit = input.velocity_limit_mps.filter(|v| v.is_finite());
+        let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
         let offset = if input.lateral_offset_m.is_finite() {
             input.lateral_offset_m
         } else {
@@ -376,6 +410,8 @@ impl StlDriver {
         let mut shifted: Option<Vec<[f64; 3]>> = None;
         let mut unshifted: Option<Frame> = None;
         let mut passing = false;
+        // Where a pass round a stopped vehicle takes the ego, off the route.
+        let mut pass_target: Option<f64> = None;
         if offset != 0.0 {
             let asked = vec![offset; route.len()];
             let offsets = self.offsets_on_road(
@@ -387,29 +423,38 @@ impl StlDriver {
             offset_here = offsets[0];
             shifted = Some(shift_route(route, &offsets));
         } else if let Some(frame) = published.clone() {
-            let (passed, scalars) = self.pass_offsets(route, &anchor, input, &frame);
+            let (pass, scalars) = self.pass_offsets(route, &anchor, input, &frame, target_speed);
             pass_scalars = scalars;
-            match passed {
-                Some(passed) => {
+            match pass {
+                Pass::Going { offsets, target } => {
                     passing = true;
                     let offsets = self.offsets_on_road(
                         route,
                         &anchor,
-                        &passed,
+                        &offsets,
                         road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
                     );
+                    pass_target = Some(offsets[target]);
                     shifted = Some(shift_route(route, &offsets));
                 }
-                None => unshifted = Some(frame),
+                Pass::Pending { shift } => {
+                    pass_target = Some(shift);
+                    unshifted = Some(frame);
+                }
+                Pass::None => unshifted = Some(frame),
             }
         }
 
         // How far the ego has to move across to where it is asked to drive:
-        // a lane change, unless it is going round a stopped vehicle.
-        let lane_change_m = match ego_offset {
-            Some(here) if !passing => offset_here - here,
-            _ => 0.0,
+        // a lane change, or out round a stopped vehicle -- the indicator
+        // goes on while the pass waits, so it has been lit for as long as a
+        // lane change's by the time the pass sets out.
+        let lane_change_m = match (ego_offset, pass_target) {
+            (Some(here), Some(target)) => target - here,
+            (Some(here), None) => offset_here - here,
+            (None, _) => 0.0,
         };
+        let pending = pass_target.is_some() && !passing;
         // Read off the route as published: a side shift is not a turn.
         // Where the next junction starts: as the map says, else at the stop
         // line of a light that governs the ego.
@@ -427,13 +472,24 @@ impl StlDriver {
                 indicator_scalars.set(name, v);
             }
         }
-        if let Some(here) = ego_offset.filter(|_| self.holds_lane(lane_change_m, input.time_now_us))
-        {
+        let held =
+            ego_offset.filter(|_| !pending && self.holds_lane(lane_change_m, input.time_now_us));
+        if let Some(here) = held {
             // Not across before the indicator has been lit for
-            // `lane_change_lead_s`: keep to where the ego is meanwhile.
+            // `lane_change_lead_s`: keep to where the ego is meanwhile. A
+            // pass held so sets out from where the ego is once it may.
             shifted = Some(shift_route(route, &vec![here; route.len()]));
             unshifted = None;
             indicator_scalars.set("lane_change_held", 1.0);
+        }
+        // The ego's own lane: where it last kept to one, held while it moves
+        // across or goes round something.
+        if let Some(here) = ego_offset {
+            let across =
+                passing || lane_change_m.abs() >= self.config.signalling.lane_change_settled_m;
+            if !across || self.memory.lane_anchor_m.is_none() {
+                self.memory.lane_anchor_m = Some(here);
+            }
         }
         let route: Vec<[f64; 3]> = shifted.unwrap_or_else(|| route.clone());
 
@@ -462,6 +518,9 @@ impl StlDriver {
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
         let solution = self.optimizer.solve(&inputs, warm_start.as_ref(), clock);
+        if passing && held.is_none() {
+            self.track_pass_stall(input, &inputs, &solution);
+        }
 
         let mut scalars = self.debug_scalars(&solution, &inputs, speed_mps);
         scalars.extend(indicator_scalars);
@@ -495,13 +554,13 @@ impl StlDriver {
                 solution: Some(solution),
             };
         }
-        self.memory.warm_start = Some(solution.params);
+        self.memory.warm_start = Some(solution.plan);
         let output = StepOutput {
-            trajectory: self.to_trajectory(&solution.params, &inputs, input.time_now_us),
+            trajectory: self.to_trajectory(&solution.plan, &inputs, input.time_now_us),
             sampled_trajectories: solution
                 .alternatives
                 .iter()
-                .map(|p| self.to_trajectory(p, &inputs, input.time_now_us))
+                .map(|plan| self.to_trajectory(plan, &inputs, input.time_now_us))
                 .collect(),
             turn_indicator: indicator,
             debug_scalars: scalars.0,
@@ -571,29 +630,24 @@ impl StlDriver {
     }
 
     /// The shift round a stopped vehicle when the passing rules call for one
-    /// (`_pass_offsets`): offsets per route waypoint, or `None`.
+    /// (`_pass_offsets`), or the one they are waiting to call for.
     fn pass_offsets(
         &mut self,
         route: &[[f64; 3]],
         anchor: &Pose,
         input: &StepInput,
         frame: &Frame,
-    ) -> (Option<Vec<f64>>, Scalars) {
-        let limits = &self.config.limits;
+        target_speed: f64,
+    ) -> (Pass, Scalars) {
         let passing = &self.config.passing;
-        let half_width = limits.ego_width_m / 2.0;
-        let (table, station0, _) = frame;
-        let obstacle = find_stopped_obstacle(
-            &actors_in_rig(&input.actors, anchor),
-            table,
-            *station0,
-            limits.ego_front_m(),
-            limits.ego_rear_m(),
-            half_width,
-            passing,
-        );
+        let geometry = &self.pass_geometry;
+        let (table, station0, here) = frame;
+        let actors = actors_in_rig(&input.actors, anchor);
+        let obstacle = find_stopped_obstacle(&actors, table, *station0, geometry, passing);
         let red = light_requires_stop(input.traffic_light.as_ref());
-        let parked = obstacle.is_some_and(|o| is_parked(&o, half_width, passing));
+        // Judged without the widening: a stall must not turn the obstacle
+        // into one too far out to go round.
+        let parked = obstacle.is_some_and(|o| is_parked(&o, geometry, passing));
         let now_s = input.time_now_us as f64 * 1e-6;
         let memory = &mut self.memory;
         memory
@@ -607,25 +661,83 @@ impl StlDriver {
             was_passing,
             passing,
         );
-        let going = if go { obstacle } else { None };
+        // Where going round takes the ego, off the route.
+        let shift = |o: &Obstacle, widen: f64| {
+            let max = passing.max_shift_m;
+            pass_shift(o, geometry, widen, passing).clamp(-max, max)
+        };
+        // Until the ego has left its lane, the pass sets out only once the
+        // way round is clear of traffic, and from where the ego is: held
+        // up, it keeps to its lane behind the vehicle, as far back as a
+        // lead is followed, with the whole move still ahead of it.
+        let in_lane = memory
+            .lane_anchor_m
+            .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
+        // How long and how far going round keeps the ego out of its lane.
+        let sweep = obstacle.map(|o| {
+            let back = pass_back_m(&self.config, geometry, *station0, &o);
+            PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
+        });
+        let clear = |o: &Obstacle, sweep: &PassSweep| {
+            let to_rig = anchor.inverse();
+            let velocities: Vec<P2> = input
+                .actors
+                .iter()
+                .map(|a| {
+                    let v = to_rig.rotate(a.velocity_mps);
+                    [v[0], v[1]]
+                })
+                .collect();
+            way_round_is_clear(
+                &actors,
+                &velocities,
+                table,
+                *here,
+                Some(o),
+                shift(o, memory.pass_widen_m),
+                sweep,
+                geometry,
+                passing,
+            )
+        };
+        let going =
+            obstacle.filter(|o| go && (!in_lane || sweep.is_some_and(|sweep| clear(o, &sweep))));
+        let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
-            Some(_) if memory.pass_start_xy.is_none() => {
+            Some(_) if memory.pass_start_xy.is_none() || in_lane => {
                 let p = anchor.transform_point([0.0; 3]);
                 memory.pass_start_xy = Some([p[0], p[1]]);
             }
             Some(_) => {}
         }
         let start_xy = memory.pass_start_xy;
-        memory.passed_box = going.map(|g| {
+        let passed_box = going.map(|g| {
             let c = anchor.transform_point([g.centre_xy[0], g.centre_xy[1], 0.0]);
             let h = anchor.rotate([g.heading_xy[0], g.heading_xy[1], 0.0]);
             ([c[0], c[1]], [h[0], h[1]], g.length_m, g.width_m)
         });
+        // A widening belongs to the obstacle it was won against.
+        let same = match (memory.passed_box, passed_box) {
+            (Some((a, ..)), Some((b, ..))) => (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0,
+            _ => false,
+        };
+        if !same {
+            memory.pass_widen_m = 0.0;
+            memory.pass_stalled_since = None;
+        }
+        memory.passed_box = passed_box;
         let mut scalars = Scalars::default();
         scalars.set("passing", if going.is_some() { 1.0 } else { 0.0 });
         scalars.set("stl_pass_stay", stay_score);
         scalars.set("stl_pass_go", go_score);
+        if blocked {
+            scalars.set("pass_way_blocked", 1.0);
+            if let Some(sweep) = &sweep {
+                scalars.set("pass_horizon_s", sweep.horizon_s);
+                scalars.set("pass_back_m", sweep.back_m - station0);
+            }
+        }
         if let Some(o) = &obstacle {
             scalars.set("pass_obstacle_offset_m", o.offset_m);
             scalars.set("pass_obstacle_half_width_m", o.half_width_m);
@@ -634,7 +746,13 @@ impl StlDriver {
             scalars.set("pass_obstacle_parked", if parked { 1.0 } else { 0.0 });
         }
         let (Some(going), Some(start_xy)) = (going, start_xy) else {
-            return (None, scalars);
+            // A parked vehicle the passing rules are waiting out: where going
+            // round it takes the ego, for the indicator.
+            let pending = obstacle.filter(|_| parked && !red).map(|o| shift(&o, 0.0));
+            return (
+                pending.map_or(Pass::None, |shift| Pass::Pending { shift }),
+                scalars,
+            );
         };
         let start_rig = anchor
             .inverse()
@@ -644,15 +762,11 @@ impl StlDriver {
             .iter()
             .map(|p| table.project([p[0], p[1]]).0)
             .collect();
-        let offsets = pass_offsets(
-            &stations,
-            ramp_from,
-            &going,
-            half_width,
-            limits.ego_front_m(),
-            limits.ego_rear_m(),
-            passing,
-        );
+        let widen = self.memory.pass_widen_m;
+        if widen > 0.0 {
+            scalars.set("pass_widen_m", widen);
+        }
+        let offsets = pass_offsets(&stations, ramp_from, &going, geometry, widen, passing);
         let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
         let sum: f64 = offsets.iter().sum();
         let sign = if sum > 0.0 {
@@ -663,7 +777,64 @@ impl StlDriver {
             0.0
         };
         scalars.set("pass_shift_m", largest * sign);
-        (Some(offsets), scalars)
+        // Where the ego is headed: beside the vehicle, until it is there.
+        let target_m = going.rear_m.max(*station0);
+        let target = stations
+            .iter()
+            .position(|s| *s >= target_m)
+            .unwrap_or(stations.len() - 1);
+        (Pass::Going { offsets, target }, scalars)
+    }
+
+    /// Widen a pass that has stalled, a last resort: the ego has stood
+    /// still for longer than `STALL_WAIT_S`, and the plan chosen does not
+    /// move either, with nothing else to wait for -- no light holding it,
+    /// no [`ActorRole::Obstacle`] in view (traffic in the lane it moves
+    /// into, a queue ahead). The shift is sized for `collision_free` beside
+    /// the obstacle, but a plan's lateral offset settles over
+    /// `max(8 m, cruise x horizon)` (`rollout::kinematics`), and a pass
+    /// decided only a few metres short of the obstacle can leave the ego
+    /// behind it with every plan forward breaking the rule. The shift then grows at
+    /// `STALL_WIDEN_MPS`, as far as `max_shift_m` and the road allow, until
+    /// a plan gets by, and keeps that width until the pass (or its
+    /// obstacle) changes.
+    fn track_pass_stall(
+        &mut self,
+        input: &StepInput,
+        inputs: &RolloutInputs,
+        solution: &PlanSolution,
+    ) {
+        let passing = &self.config.passing;
+        let stopped = passing.stopped_speed_mps;
+        let memory = &mut self.memory;
+        if inputs.speed0_mps >= stopped {
+            memory.pass_stalled_since = None;
+            return;
+        }
+        let traffic = inputs
+            .actor_role
+            .iter()
+            .take(inputs.n_forecast_discs)
+            .any(|role| *role == ActorRole::Obstacle);
+        let stalled = (solution.needs_fallback || plan_mean_speed(&solution.signal) < stopped)
+            && !traffic
+            && !light_requires_stop(input.traffic_light.as_ref());
+        if !stalled {
+            memory.pass_stalled_since = None;
+            return;
+        }
+        let now_s = input.time_now_us as f64 * 1e-6;
+        let since = *memory.pass_stalled_since.get_or_insert(now_s);
+        // This step's length, from the passing history it just recorded.
+        let entries = &memory.passing_history.entries;
+        let dt = match entries.len() {
+            n if n >= 2 => (entries[n - 1].0 - entries[n - 2].0).clamp(0.0, 0.5),
+            _ => 0.0,
+        };
+        if now_s - since > STALL_WAIT_S {
+            memory.pass_widen_m =
+                (memory.pass_widen_m + STALL_WIDEN_MPS * dt).min(passing.max_shift_m);
+        }
     }
 
     /// The lateral offset at each waypoint, kept on the road the map shows
@@ -847,11 +1018,12 @@ impl StlDriver {
 
     fn to_trajectory(
         &self,
-        params: &Params,
+        plan: &Plan,
         inputs: &RolloutInputs,
         time_now_us: i64,
     ) -> Vec<PlanPoint> {
-        let (positions, headings) = plan_xy(params, inputs, &self.config);
+        let bounds = self.optimizer.bounds(plan.envelope);
+        let (positions, headings) = plan_xy(&plan.params, inputs, &self.config, bounds);
         trajectory(time_now_us, &positions, &headings, &self.config)
     }
 
@@ -893,8 +1065,12 @@ impl StlDriver {
         if let Some(rule) = &solution.imminent_rule {
             s.set(format!("stl_fallback_rule_{rule}"), 1.0);
         }
+        if solution.plan.envelope == Envelope::Emergency {
+            // No comfortable plan kept the hard rules: this one brakes
+            // harder than comfort allows to.
+            s.set("stl_beyond_comfort", 1.0);
+        }
         let signal = &solution.signal;
-        let rows = signal.rows().max(1) as f64;
         s.set("target_speed_mps", inputs.speed_limit_mps);
         if !inputs.speed_zones.is_empty() {
             s.set(
@@ -902,10 +1078,7 @@ impl StlDriver {
                 inputs.limit_at(inputs.station0_m, self.config.limits.speed_tolerance_mps),
             );
         }
-        s.set(
-            "plan_mean_speed_mps",
-            signal.column(col::SPEED).iter().sum::<f64>() / rows,
-        );
+        s.set("plan_mean_speed_mps", plan_mean_speed(signal));
         s.set(
             "min_clearance_m",
             signal
@@ -954,4 +1127,10 @@ pub fn route_end_station_m(table: &RouteTable, station0_m: f64, config: &StlDriv
     } else {
         f64::INFINITY
     }
+}
+
+/// The plan's mean speed over the horizon, m/s.
+fn plan_mean_speed(signal: &Signal<f64>) -> f64 {
+    let speeds = signal.column(col::SPEED);
+    speeds.iter().sum::<f64>() / speeds.len().max(1) as f64
 }

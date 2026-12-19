@@ -2022,6 +2022,7 @@ def build_despawn_action(
         label=compiled.label,
         once=compiled.node.once,
         name=(str(params["name"]) if params["name"] is not None else None),
+        actor_prop=compiled.actor_prop,
     )
 
 
@@ -2200,6 +2201,7 @@ def build_spawn_action(
         lanes=params["lanes"],
         length=params["length"],
         width=params["width"],
+        actor_prop=compiled.actor_prop,
     )
 
 

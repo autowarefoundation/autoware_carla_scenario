@@ -10,11 +10,20 @@
 //!
 //! Throughout, the *scoring* function is the weighted objective while the
 //! *acceptance* test is the plain specification (see [`crate::ruleset`]).
+//!
+//! **Then, if need be, brake harder.** Plans keep to the comfort envelope
+//! ([`Envelope::Comfort`]). When none of them keeps the hard rules over the
+//! horizon and the vehicle is moving, the same search runs again over plans
+//! that may brake down to `emergency_decel_mps2`, reached within a plan step
+//! ([`Envelope::Emergency`]), and one of those is driven if it keeps the
+//! hard rules longer: `comfort` is a soft rule, and breaking it is the right
+//! price for keeping one that is hard.
 
-use crate::config::{Horizon, Limits, StlDriverConfig};
+use crate::config::StlDriverConfig;
 use crate::real::Dual;
 use crate::rollout::{
-    atanh_clamped, knot_params, knot_times_s, rollout, Params, RolloutInputs, N_PARAMS,
+    atanh_clamped, knot_params, offset_params, rollout, Envelope, EnvelopeBounds, Params, Plan,
+    RolloutInputs, N_PARAMS,
 };
 use crate::ruleset::{RuleSet, Scores};
 use crate::signals::Signal;
@@ -39,17 +48,20 @@ pub trait Clock {
 /// (`PlanSolution`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanSolution {
-    pub params: Params,
+    /// [`Envelope::Emergency`] when no comfortable plan kept the hard rules
+    /// as long as this one does.
+    pub plan: Plan,
     pub signal: Signal<f64>,
     pub robustness: f64,
     /// Each rule's exact robustness, in rule order.
     pub per_rule: Vec<(String, f64)>,
     /// Best candidates from the sampling stage, for the sampled trajectories.
-    pub alternatives: Vec<Params>,
+    pub alternatives: Vec<Plan>,
     pub n_refine_steps: usize,
     pub solve_seconds: f64,
     /// Set when the chosen plan violates a hard rule within the fallback
-    /// window and braking can still help.
+    /// window ([`Optimizer::fallback_rows`]), the vehicle is moving, and the
+    /// emergency stop keeps the hard rules at least as long.
     pub needs_fallback: bool,
     /// Which hard rule that was, if any.
     pub imminent_rule: Option<String>,
@@ -64,6 +76,8 @@ pub struct Optimizer {
     pub config: StlDriverConfig,
     pub rules: RuleSet,
     seeds: Vec<Params>,
+    comfort: EnvelopeBounds,
+    emergency: EnvelopeBounds,
 }
 
 /// One candidate's exact scores.
@@ -73,31 +87,53 @@ struct Scored {
 }
 
 /// Where a plan ranks before its objective is compared (`_tier`), lowest
-/// first: satisfying the whole specification; then, priority by priority,
-/// keeping the rules with one ([`crate::ruleset::Rule::priority`]) or
-/// breaking them least; then, when no plan satisfies the specification,
-/// keeping every hard rule over the fallback window.
+/// first: satisfying the whole specification; then, when no plan does,
+/// keeping every hard rule for longest ([`RuleSet::hard_kept_rows`]); then,
+/// priority by priority, keeping the rules with one
+/// ([`crate::ruleset::Rule::priority`]) or breaking them least.
+///
+/// Keeping the hard rules longest is what a plan that must break one is
+/// judged by before its objective: the objective prefers the plan that breaks
+/// it least deeply *as forecast*, which, for a road user about to cross, is
+/// the one racing past it. The plan that puts the violation off longest --
+/// shedding speed before the conflict -- is the one the next replan, with a
+/// fresh forecast, can still turn into one that keeps the rule, and the one
+/// that arrives at the conflict slowest. It comes before the priorities
+/// because a hard rule outranks any soft one, a soft one with a priority
+/// included.
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 struct Rank {
     satisfies: bool,
+    hard_rows: usize,
     priorities: Vec<f64>,
-    keeps_hard: bool,
+}
+
+/// One search's answer, in one envelope.
+struct Searched {
+    plan: Plan,
+    signal: Signal<f64>,
+    rank: Rank,
+    alternatives: Vec<Plan>,
+    completed: usize,
+    /// The emergency stop's rank in the sampling batch, in the emergency
+    /// envelope.
+    stop: Option<Rank>,
+    /// How long the sampling stage took, with a clock.
+    sampling_s: Option<f64>,
 }
 
 impl Optimizer {
     pub fn new(rules: RuleSet, config: StlDriverConfig) -> Optimizer {
         let seeds = build_seeds(&config);
-        Optimizer {
-            config,
-            rules,
-            seeds,
-        }
+        Optimizer::with_seeds(rules, config, seeds)
     }
 
     /// An optimizer whose sampling sweep is `seeds` rather than the Sobol
     /// draw: for reproducing another implementation's search.
     pub fn with_seeds(rules: RuleSet, config: StlDriverConfig, seeds: Vec<Params>) -> Optimizer {
         Optimizer {
+            comfort: Envelope::Comfort.bounds(&config),
+            emergency: Envelope::Emergency.bounds(&config),
             config,
             rules,
             seeds,
@@ -109,29 +145,75 @@ impl Optimizer {
         &self.seeds
     }
 
-    /// The sampling stage's batch: the sweep, then the warm start (hold
-    /// speed when there is none), hold speed and a comfortable stop.
-    pub fn candidates(&self, warm_start: Option<&Params>, accel0_mps2: f64) -> Vec<Params> {
-        let limits = &self.config.limits;
-        let horizon = &self.config.horizon;
-        let hold = accel_params(0.0, limits, accel0_mps2, horizon);
-        let brake = accel_params(-limits.max_decel_mps2 * 0.9, limits, accel0_mps2, horizon);
+    /// `envelope` made concrete for this optimizer's config.
+    pub fn bounds(&self, envelope: Envelope) -> &EnvelopeBounds {
+        match envelope {
+            Envelope::Comfort => &self.comfort,
+            Envelope::Emergency => &self.emergency,
+        }
+    }
+
+    /// The sampling stage's batch in `envelope`: the sweep, then the warm
+    /// start (hold speed when there is none), hold speed and a stop.
+    ///
+    /// In comfort, the stop is a comfortable one, and the plan settling at a
+    /// hard speed zone's limit joins the sweep. Beyond comfort, the stop is
+    /// the emergency stop ([`Optimizer::emergency_stop_params`]), and
+    /// braking at [`Optimizer::brake_levels`] joins the sweep: what the
+    /// search there is for is how hard.
+    pub fn candidates(
+        &self,
+        envelope: Envelope,
+        warm_start: Option<&Params>,
+        inputs: &RolloutInputs,
+    ) -> Vec<Params> {
+        let bounds = self.bounds(envelope);
+        let accel0 = inputs.accel0_mps2;
+        let hold = accel_params(0.0, bounds, accel0);
         let mut out = self.seeds.clone();
+        let stop = match envelope {
+            Envelope::Comfort => {
+                out.extend(self.zone_params(inputs));
+                accel_params(-self.config.limits.max_decel_mps2 * 0.9, bounds, accel0)
+            }
+            Envelope::Emergency => {
+                out.extend(
+                    self.brake_levels()
+                        .map(|level| accel_params(level, bounds, accel0)),
+                );
+                self.emergency_stop_params(inputs)
+            }
+        };
         out.push(*warm_start.unwrap_or(&hold));
         out.push(hold);
-        out.push(brake);
+        out.push(stop);
         out
     }
 
-    fn fallback_rows(&self) -> usize {
+    /// The braking rates between comfort's hardest and the emergency rate
+    /// that the search beyond comfort starts from.
+    pub fn brake_levels(&self) -> [f64; 3] {
+        let (comfortable, hardest) = (self.comfort.lowest, self.emergency.lowest);
+        std::array::from_fn(|k| comfortable + (hardest - comfortable) * (k + 1) as f64 / 4.0)
+    }
+
+    /// How many opening rows a hard-rule violation must fall within to
+    /// count as imminent -- to summon the emergency plan, and the search
+    /// beyond comfort before it: those of `fallback_window_s`, or of the
+    /// stop a comfortable plan can make from the current speed
+    /// (`Limits::stopping_time_s`), whichever is longer. Within that time
+    /// comfortable braking cannot be relied on to prevent the violation,
+    /// however early it is seen; beyond it, later replans can.
+    pub fn fallback_rows(&self, inputs: &RolloutInputs) -> usize {
+        let stopping_s = self.config.limits.stopping_time_s(inputs.speed0_mps);
         self.config
             .horizon
-            .rows_within(self.config.optimizer.fallback_window_s)
+            .rows_within(self.config.optimizer.fallback_window_s.max(stopping_s))
             .max(2)
     }
 
-    fn score(&self, params: &Params, inputs: &RolloutInputs) -> Scored {
-        self.scored(rollout(params, inputs, &self.config))
+    fn score(&self, params: &Params, inputs: &RolloutInputs, bounds: &EnvelopeBounds) -> Scored {
+        self.scored(rollout(params, inputs, &self.config, bounds))
     }
 
     fn scored(&self, signal: Signal<f64>) -> Scored {
@@ -143,26 +225,33 @@ impl Optimizer {
 
     /// Each of `scored`'s [`Rank`].
     fn ranks(&self, scored: &[Scored]) -> Vec<Rank> {
-        let keeps_hard = if scored.iter().any(|s| s.scores.robustness >= 0.0) {
+        let hard_rows = if scored.iter().any(|s| s.scores.robustness >= 0.0) {
             // Some plan satisfies the specification: this cannot change the
             // pick.
             None
         } else {
-            let rows = self.fallback_rows();
             Some(
                 scored
                     .iter()
-                    .map(
-                        |s| match self.rules.hard_window_robustness(&s.signal, rows) {
-                            Ok(r) => r >= 0.0,
-                            // No hard rule: every plan keeps them all.
-                            Err(_) => true,
-                        },
-                    )
+                    // No hard rule: every plan keeps them all.
+                    .map(|s| {
+                        self.rules
+                            .hard_kept_rows(&s.signal)
+                            .unwrap_or(s.signal.rows())
+                    })
                     .collect::<Vec<_>>(),
             )
         };
-        ranks(scored, keeps_hard.as_deref())
+        ranks(scored, hard_rows.as_deref())
+    }
+
+    /// How many opening rows a plan of `rank` keeps the hard rules over.
+    fn kept_rows(&self, rank: &Rank) -> usize {
+        if rank.satisfies {
+            self.config.horizon.n_steps
+        } else {
+            rank.hard_rows
+        }
     }
 
     /// The plan that settles at the hard speed zones' limit a knot interval
@@ -170,8 +259,7 @@ impl Optimizer {
     /// to a speed exactly; `None` where no hard zone binds.
     fn zone_params(&self, inputs: &RolloutInputs) -> Option<Params> {
         let limits = &self.config.limits;
-        let horizon = &self.config.horizon;
-        let spacing = knot_times_s(horizon)[1];
+        let spacing = self.comfort.times[1];
         let ahead = inputs.station0_m + inputs.speed0_mps.max(0.0) * spacing;
         let target: f64 = inputs.hard_limit_at(ahead, limits.speed_tolerance_mps)?;
         if target >= inputs.speed_limit_mps {
@@ -183,41 +271,140 @@ impl Optimizer {
             .clamp(-limits.pace_accel_mps2, limits.pace_accel_mps2);
         Some(knot_params(
             [accel, 0.0, 0.0, 0.0],
-            limits,
+            &self.comfort,
             inputs.accel0_mps2,
-            horizon,
         ))
     }
 
-    /// Whether stopping harder can change anything: only while moving.
-    fn braking_can_help(&self, inputs: &RolloutInputs) -> bool {
+    /// Whether braking harder could change anything: only while moving.
+    fn moving(&self, inputs: &RolloutInputs) -> bool {
         inputs.speed0_mps > self.config.limits.creep_speed_mps
     }
 
-    /// Search for the plan that best satisfies the specification (`solve`).
+    /// The emergency stop as a plan beyond comfort: braking at
+    /// `emergency_decel_mps2` from the first step, holding the measured
+    /// lateral offset ([`crate::fallback::emergency_brake_plan`]).
+    pub fn emergency_stop_params(&self, inputs: &RolloutInputs) -> Params {
+        let bounds = &self.emergency;
+        let mut params = accel_params(bounds.lowest, bounds, inputs.accel0_mps2);
+        params[4..].copy_from_slice(&offset_params(inputs.offset0_m, bounds));
+        params
+    }
+
+    /// Search for the plan that best satisfies the specification (`solve`),
+    /// from last step's plan.
     ///
     /// `clock`, when given, times the solve and lets
-    /// `OptimizerConfig::time_budget_s` cut refinement short; without one
-    /// every refinement step is taken.
+    /// `OptimizerConfig::time_budget_s` cut refinement short, and the search
+    /// beyond comfort with it; without one every refinement step is taken.
     pub fn solve(
         &self,
         inputs: &RolloutInputs,
-        warm_start: Option<&Params>,
+        warm_start: Option<&Plan>,
         mut clock: Option<&mut dyn Clock>,
     ) -> PlanSolution {
         let started = clock.as_mut().map(|c| c.now_s());
-        let settings = &self.config.optimizer;
+        let budget = match (&started, self.config.optimizer.time_budget_s) {
+            (Some(s), Some(b)) => Some((*s, b)),
+            _ => None,
+        };
+        let warm_in = |envelope: Envelope| {
+            warm_start
+                .filter(|w| w.envelope == envelope)
+                .map(|w| &w.params)
+        };
+        let rows = self.fallback_rows(inputs);
 
-        let mut candidates = self.candidates(warm_start, inputs.accel0_mps2);
-        if let Some(params) = self.zone_params(inputs) {
-            // Among the sweep: the fixed plans keep their places at the end.
-            candidates.insert(candidates.len() - WARM_START_ROW, params);
+        let mut best = self.search(
+            Envelope::Comfort,
+            inputs,
+            warm_in(Envelope::Comfort),
+            clock.as_mut().map(|c| &mut **c as &mut dyn Clock),
+            (started, budget),
+        );
+        let mut stop = None;
+        if self.kept_rows(&best.rank) < rows && self.moving(inputs) {
+            // No comfortable plan keeps the hard rules for as long as a
+            // comfortable stop takes: brake harder, if that keeps them
+            // longer -- time allowing.
+            let now = clock.as_mut().map(|c| c.now_s());
+            if self.has_time_for(&best, budget, now) {
+                let escalated = self.search(
+                    Envelope::Emergency,
+                    inputs,
+                    warm_in(Envelope::Emergency),
+                    clock.as_mut().map(|c| &mut **c as &mut dyn Clock),
+                    (now, budget),
+                );
+                stop = escalated.stop.clone();
+                if escalated.rank > best.rank {
+                    best = escalated;
+                }
+            }
         }
+
+        let per_rule: Vec<(String, f64)> = self.rules.per_rule(&best.signal, Eval::Exact);
+        let robustness = self.rules.spec_robustness(&best.signal);
+        let kept = self.kept_rows(&best.rank);
+        // Stopping can help only while moving, and only if the emergency
+        // stop keeps the hard rules at least as long: as a candidate beyond
+        // comfort it was ranked with the rest (unless the time budget left
+        // no room for that search).
+        let braking_helps =
+            self.moving(inputs) && stop.as_ref().is_none_or(|s| self.kept_rows(s) >= kept);
+        let imminent = (kept < rows && braking_helps)
+            .then(|| self.rules.imminent_hard_violation(&best.signal, rows))
+            .flatten();
+        let solve_seconds = match (started, clock) {
+            (Some(s), Some(c)) => c.now_s() - s,
+            _ => 0.0,
+        };
+        let worst_rule = RuleSet::worst_violated(&per_rule);
+        PlanSolution {
+            plan: best.plan,
+            signal: best.signal,
+            robustness,
+            per_rule,
+            alternatives: best.alternatives,
+            n_refine_steps: best.completed,
+            solve_seconds,
+            needs_fallback: imminent.is_some(),
+            imminent_rule: imminent,
+            worst_rule,
+        }
+    }
+
+    /// Whether the time budget, if any, leaves room at `now` for a second
+    /// search: at least as long as `first`'s sampling stage took.
+    fn has_time_for(&self, first: &Searched, budget: Option<(f64, f64)>, now: Option<f64>) -> bool {
+        match (budget, first.sampling_s, now) {
+            (Some((started, limit)), Some(sampling), Some(now)) => {
+                limit - (now - started) >= sampling
+            }
+            _ => true,
+        }
+    }
+
+    /// Sample, then descend, over plans in `envelope`; `started` is when
+    /// the search began, by `clock`.
+    fn search(
+        &self,
+        envelope: Envelope,
+        inputs: &RolloutInputs,
+        warm_start: Option<&Params>,
+        clock: Option<&mut dyn Clock>,
+        (started, budget): (Option<f64>, Option<(f64, f64)>),
+    ) -> Searched {
+        let settings = &self.config.optimizer;
+        let bounds = self.bounds(envelope);
+        let plan = |params: Params| Plan { params, envelope };
+
+        let candidates = self.candidates(envelope, warm_start, inputs);
         let smoothed = Eval::Softmax(settings.temperature_start);
         let mut scores = Vec::with_capacity(candidates.len());
         let mut scored = Vec::with_capacity(candidates.len());
         for params in &candidates {
-            let s = self.score(params, inputs);
+            let s = self.score(params, inputs, bounds);
             scores.push(self.rules.objective(&s.signal, smoothed));
             scored.push(s);
         }
@@ -228,6 +415,8 @@ impl Optimizer {
         // The plan driven is the best *exact* objective among the best
         // ranked ([`Rank`]).
         let ranks = self.ranks(&scored);
+        let stop =
+            (envelope == Envelope::Emergency).then(|| ranks[candidates.len() - BRAKE_ROW].clone());
         let mut best_sample = lexicographic_pick(&scored, &ranks);
         let mut best_rank = ranks[best_sample].clone();
         let mut best_merit = scored[best_sample].scores.merit;
@@ -251,59 +440,36 @@ impl Optimizer {
         let mut best_params = candidates[best_sample];
         let mut best_signal = scored[best_sample].signal.clone();
 
-        let alternatives: Vec<Params> = order
+        let alternatives: Vec<Plan> = order
             .iter()
             .filter(|i| **i != best_sample)
             .take(settings.n_reported_candidates)
-            .map(|i| candidates[*i])
+            .map(|i| plan(candidates[*i]))
             .collect();
-
-        let budget = match (&started, settings.time_budget_s) {
-            (Some(s), Some(b)) => Some((*s, b)),
+        let refined = self.refine(bounds, &seeds, inputs, clock, budget);
+        // Sampling ends where refinement first reads the clock.
+        let sampling_s = match (started, refined.started) {
+            (Some(s), Some(r)) => Some(r - s),
             _ => None,
         };
-        let refined = self.refine(
-            &seeds,
-            inputs,
-            clock.as_mut().map(|c| &mut **c as &mut dyn Clock),
-            budget,
-        );
         // Refinement clears the continuity margin too when the carried plan
         // was preferred, or it would drift a little every step.
         let bar = if carried_chosen { margin } else { 0.0 };
         if let Some(r) = refined.best {
-            if (r.rank, r.merit) > (best_rank, best_merit + bar) {
+            if (&r.rank, r.merit) > (&best_rank, best_merit + bar) {
                 best_params = r.params;
                 best_signal = r.signal;
+                best_rank = r.rank;
             }
         }
-
-        let per_rule: Vec<(String, f64)> = self.rules.per_rule(&best_signal, Eval::Exact);
-        let robustness = self.rules.spec_robustness(&best_signal);
-        let mut imminent = self
-            .rules
-            .imminent_hard_violation(&best_signal, self.fallback_rows());
-        if imminent.is_some() && !self.braking_can_help(inputs) {
-            // Braking changes nothing for a conflict our speed never caused;
-            // the violation is still reported.
-            imminent = None;
-        }
-        let solve_seconds = match (started, clock) {
-            (Some(s), Some(c)) => c.now_s() - s,
-            _ => 0.0,
-        };
-        let worst_rule = RuleSet::worst_violated(&per_rule);
-        PlanSolution {
-            params: best_params,
+        Searched {
+            plan: plan(best_params),
             signal: best_signal,
-            robustness,
-            per_rule,
+            rank: best_rank,
             alternatives,
-            n_refine_steps: refined.completed,
-            solve_seconds,
-            needs_fallback: imminent.is_some(),
-            imminent_rule: imminent,
-            worst_rule,
+            completed: refined.completed,
+            stop,
+            sampling_s,
         }
     }
 
@@ -313,6 +479,7 @@ impl Optimizer {
     /// seeds themselves scored exactly and the best kept.
     fn refine(
         &self,
+        bounds: &EnvelopeBounds,
         seeds: &[Params],
         inputs: &RolloutInputs,
         mut clock: Option<&mut dyn Clock>,
@@ -325,6 +492,7 @@ impl Optimizer {
         let mut best_key: Option<(Rank, f64)> = None;
         let mut completed = 0;
         let mut step_cost = 0.0f64;
+        let mut refine_started = None;
         let consider = |scored: &[Scored],
                         params: &[Params],
                         best: &mut Option<RefinedBest>,
@@ -344,6 +512,7 @@ impl Optimizer {
         };
         for step in 0..settings.n_refine_steps {
             let step_started = clock.as_mut().map(|c| c.now_s());
+            refine_started = refine_started.or(step_started);
             if let (Some((started, limit)), Some(now)) = (budget, step_started) {
                 // Degrade by taking fewer steps rather than by missing the
                 // deadline: predict the step about to be allowed.
@@ -361,7 +530,7 @@ impl Optimizer {
             let mut iterates = Vec::with_capacity(params.len());
             for p in &params {
                 let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(p[i], i));
-                let signal = rollout(&dual, inputs, &self.config);
+                let signal = rollout(&dual, inputs, &self.config, bounds);
                 let objective = self.rules.objective(&signal, eval);
                 // The loss is `-objective`.
                 gradients.push(objective.d.map(|g| -g));
@@ -382,10 +551,17 @@ impl Optimizer {
         }
         // The final step moved the parameters somewhere never scored.
         if completed > 0 {
-            let finals: Vec<Scored> = params.iter().map(|p| self.score(p, inputs)).collect();
+            let finals: Vec<Scored> = params
+                .iter()
+                .map(|p| self.score(p, inputs, bounds))
+                .collect();
             consider(&finals, &params, &mut best, &mut best_key);
         }
-        Refined { best, completed }
+        Refined {
+            best,
+            completed,
+            started: refine_started,
+        }
     }
 }
 
@@ -399,6 +575,8 @@ struct RefinedBest {
 struct Refined {
     best: Option<RefinedBest>,
     completed: usize,
+    /// When the first step began, by the clock.
+    started: Option<f64>,
 }
 
 /// torch's Adam (no weight decay, no AMSGrad), one moment pair per seed.
@@ -449,16 +627,16 @@ fn argsort_descending(values: &[f64]) -> Vec<usize> {
     order
 }
 
-/// Each plan's [`Rank`], with whether it keeps the hard rules over the
-/// fallback window where that was asked.
-fn ranks(scored: &[Scored], keeps_hard: Option<&[bool]>) -> Vec<Rank> {
+/// Each plan's [`Rank`], with how many opening rows it keeps the hard
+/// rules over where that was asked.
+fn ranks(scored: &[Scored], hard_rows: Option<&[usize]>) -> Vec<Rank> {
     scored
         .iter()
         .enumerate()
         .map(|(i, s)| Rank {
             satisfies: s.scores.robustness >= 0.0,
             priorities: s.scores.priorities.clone(),
-            keeps_hard: keeps_hard.is_some_and(|k| k[i]),
+            hard_rows: hard_rows.map_or(0, |k| k[i]),
         })
         .collect()
 }
@@ -497,13 +675,8 @@ pub fn build_seeds(config: &StlDriverConfig) -> Vec<Params> {
 
 /// Parameters that walk the acceleration profile to a requested value
 /// (`_accel_params`), one jerk-bounded step per knot.
-pub fn accel_params(
-    accel_mps2: f64,
-    limits: &Limits,
-    accel0_mps2: f64,
-    horizon: &Horizon,
-) -> Params {
-    knot_params([accel_mps2; 4], limits, accel0_mps2, horizon)
+pub fn accel_params(accel_mps2: f64, bounds: &EnvelopeBounds, accel0_mps2: f64) -> Params {
+    knot_params([accel_mps2; 4], bounds, accel0_mps2)
 }
 
 #[cfg(test)]
@@ -526,8 +699,8 @@ mod tests {
             .collect()
     }
 
-    fn pick(scored: &[Scored], keeps_hard: Option<&[bool]>) -> usize {
-        lexicographic_pick(scored, &ranks(scored, keeps_hard))
+    fn pick(scored: &[Scored], hard_rows: Option<&[usize]>) -> usize {
+        lexicographic_pick(scored, &ranks(scored, hard_rows))
     }
 
     // test_optimizer.py, "Which plan gets driven".
@@ -553,28 +726,34 @@ mod tests {
     #[test]
     fn when_nothing_satisfies_a_plan_keeping_the_hard_rules_comes_first() {
         let s = scored(&[10.0, 1.0, 3.0], &[-0.2, -0.5, -0.1]);
-        let keeps = Some(&[false, true, false][..]);
-        assert_eq!(pick(&s, keeps), 1);
-        let r = ranks(&s, keeps);
+        let kept = Some(&[12, 40, 12][..]);
+        assert_eq!(pick(&s, kept), 1);
+        let r = ranks(&s, kept);
         assert!(r[1] > r[0] && r[0] == r[2]);
+    }
+
+    #[test]
+    fn when_every_plan_breaks_a_hard_rule_the_one_breaking_it_latest_comes_first() {
+        // The highest objective breaks it soonest: racing past what it
+        // conflicts with.
+        let s = scored(&[10.0, 1.0, 3.0], &[-0.2, -0.5, -0.4]);
+        assert_eq!(pick(&s, Some(&[20, 31, 25])), 1);
+        // Breaking it in the same row, the objective decides.
+        assert_eq!(pick(&s, Some(&[20, 20, 20])), 0);
     }
 
     #[test]
     fn the_hard_rule_tier_does_not_override_a_satisfying_plan() {
         let s = scored(&[10.0, 1.0, 3.0], &[-0.2, -0.5, 0.1]);
-        assert_eq!(pick(&s, Some(&[true, true, false])), 2);
+        assert_eq!(pick(&s, Some(&[40, 40, 0])), 2);
         let s = scored(&[10.0, 1.0, 3.0], &[-0.2, -0.5, -0.1]);
-        for keeps in [
-            Some(&[false, false, false][..]),
-            Some(&[true, true, true][..]),
-            None,
-        ] {
-            assert_eq!(pick(&s, keeps), 0);
+        for kept in [Some(&[0, 0, 0][..]), Some(&[40, 40, 40][..]), None] {
+            assert_eq!(pick(&s, kept), 0);
         }
     }
 
     #[test]
-    fn a_rule_with_a_priority_outranks_all_but_satisfying_the_rules() {
+    fn a_rule_with_a_priority_outranks_the_objective_but_not_the_hard_rules() {
         let with = |merit: &[f64], robustness: &[f64], priority: &[f64]| {
             let mut s = scored(merit, robustness);
             for (s, p) in s.iter_mut().zip(priority) {
@@ -585,12 +764,16 @@ mod tests {
         // Satisfying beats keeping the rule...
         let s = with(&[1.0, 10.0], &[0.1, -0.1], &[0.0, 0.0]);
         assert_eq!(pick(&s, None), 0);
-        // ...which beats the objective and the hard rules over the fallback
-        // window; and where no plan keeps it, breaking it least does.
+        // ...which beats the objective; and where no plan keeps it, breaking
+        // it least does...
         for priority in [[0.0, -0.1], [-0.2, -0.3]] {
             let s = with(&[1.0, 10.0], &[-0.5, -0.4], &priority);
-            assert_eq!(pick(&s, Some(&[false, true])), 0);
+            assert_eq!(pick(&s, Some(&[25, 25])), 0);
         }
+        // ...but not keeping the hard rules longer: a hard rule outranks
+        // any soft one.
+        let s = with(&[1.0, 10.0], &[-0.5, -0.4], &[0.0, -0.1]);
+        assert_eq!(pick(&s, Some(&[25, 40])), 1);
     }
 
     #[test]
@@ -606,34 +789,6 @@ mod tests {
             assert!(control.abs() <= target.abs() + 1e-12);
         }
         assert_eq!(seeds, build_seeds(&config));
-    }
-
-    #[test]
-    fn fixed_plans_close_the_batch() {
-        let config = StlDriverConfig::default();
-        let rules = RuleSet::new(
-            crate::rules::build_rules(&config).unwrap(),
-            &crate::signals::DRIVING_COLUMNS,
-        )
-        .unwrap();
-        let optimizer = Optimizer::new(rules, config.clone());
-        let warm = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
-        let batch = optimizer.candidates(Some(&warm), 0.5);
-        let n = batch.len();
-        assert_eq!(n, config.optimizer.n_samples + 3);
-        assert_eq!(batch[n - WARM_START_ROW], warm);
-        assert_eq!(
-            batch[n - HOLD_ROW],
-            accel_params(0.0, &config.limits, 0.5, &config.horizon)
-        );
-        let brake = -config.limits.max_decel_mps2 * 0.9;
-        assert_eq!(
-            batch[n - BRAKE_ROW],
-            accel_params(brake, &config.limits, 0.5, &config.horizon)
-        );
-        // Without a warm start, holding speed stands in for it.
-        let batch = optimizer.candidates(None, 0.5);
-        assert_eq!(batch[n - WARM_START_ROW], batch[n - HOLD_ROW]);
     }
 
     #[test]

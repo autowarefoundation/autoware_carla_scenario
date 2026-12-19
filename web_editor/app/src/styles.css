@@ -1122,3 +1122,29 @@ code {
 .yaml-diff .gap {
   color: var(--muted);
 }
+pre.script {
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre;
+  overflow-x: auto;
+  user-select: all;
+}
+.upgrade-result {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 4px;
+}
+.upgrade-result .ok {
+  color: var(--good);
+}
+.dialog .error {
+  color: var(--bad);
+}
+.dialog details {
+  margin-top: 12px;
+}

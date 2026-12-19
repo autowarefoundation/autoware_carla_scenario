@@ -23,11 +23,11 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
-from .authoring.models import Entity, ScenarioDocument, color_attribute
+from .authoring.models import PROP_KINDS, Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
 from .action_state import ActionState
-from .actions.base import TickTiming
+from .actions.base import TickTiming, check_required_blueprints
 from .conditions import TimeoutCondition
 from .signals import (
     build_controllers,
@@ -563,7 +563,12 @@ class DeclarativeScenario(BaseScenario):
         if match is None:
             from .route.search import find_route_matches  # noqa: PLC0415
 
-            matches = find_route_matches(spec, lanelet_map, routing_graph)
+            matches = find_route_matches(
+                spec,
+                lanelet_map,
+                routing_graph,
+                lanelet2_path=manager.lanelet2_path if spec.needs_sight else None,
+            )
             if not matches:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': no route of "
@@ -1055,7 +1060,7 @@ class DeclarativeScenario(BaseScenario):
             return None
         pose = _spawn_pose(entity)
         try:
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 at = to_carla_world(pose)
             else:
                 at = snap_to_carla_road(
@@ -1092,14 +1097,33 @@ class DeclarativeScenario(BaseScenario):
         :meth:`~.entity.vehicle_entity.VehicleEntity.defer`).  Its box is
         read now (:func:`~.entity.fit.blueprint_sizes`), while the world can
         still be ticked, for the place it is brought in at to be cleared for.
+
+        A prop entity (:data:`~.authoring.models.PROP_KINDS`) is put in as a
+        prop (:meth:`_place_prop`), every one's blueprint checked against the
+        server before any entity is spawned.
         """
         world = self.world
         self._declared = {}
+        npcs = self._compiled.npcs
+        props = {
+            entity.id: self._place_prop(entity, world)
+            for entity in npcs
+            if entity.concrete_kind in PROP_KINDS
+        }
+        placed = [place for place in props.values() if place is not None]
+        library = world.get_blueprint_library() if placed else None
+        # As the runner checks the actions' props, but now: they are put now.
+        check_required_blueprints(placed, world, library)
         deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
-        for entity in self._compiled.npcs:
+        for entity in npcs:
             hidden = entity.spawn.hidden
+            if entity.id in props:
+                place = props[entity.id]
+                if place is not None:
+                    place.apply(world, library=library)
+                continue
             made: Union[VehicleEntity, PedestrianEntity]
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 made = self._build_pedestrian(entity, world)
             else:
                 made = self._build_npc(entity, world)
@@ -1114,7 +1138,7 @@ class DeclarativeScenario(BaseScenario):
             logger.info(
                 "%s %s %s (%s) on lanelet %d at s=%.1f",
                 "Declared, not spawned until brought in," if hidden else "Spawned",
-                entity.kind,
+                entity.concrete_kind,
                 entity.id,
                 self._compiled.role_of(entity.id),
                 entity.spawn.lanelet_id,
@@ -1126,6 +1150,32 @@ class DeclarativeScenario(BaseScenario):
             sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+
+    def _place_prop(
+        self, entity: Entity, world: "carla.World"
+    ) -> Optional[SpawnAction]:
+        """Declare the prop *entity* -- a static obstacle no traffic drives
+        and no entity registry holds -- and, unless it is spawned hidden,
+        return the action that puts it at its spawn, on the road surface
+        under it.  Either way it is put in as a Spawn card's prop is
+        (:class:`SpawnAction`'s *actor_prop*), under its role, by which a
+        condition finds it as it finds a road user; hidden, its Spawn card
+        puts it in."""
+        role = self._compiled.role_of(entity.id)
+        transform = self._declare(entity, world, snapped=False)
+        if entity.spawn.hidden:
+            logger.info(
+                "Declared, not spawned until brought in, prop %s (%s)",
+                entity.id,
+                role,
+            )
+            return None
+        return SpawnAction(
+            role,
+            label=entity.id,
+            position=CarlaWorldPose.from_carla_transform(transform),
+            actor_prop=entity.blueprint,
+        )
 
     def _build_pedestrian(
         self, entity: Entity, world: "carla.World"
@@ -1157,7 +1207,7 @@ class DeclarativeScenario(BaseScenario):
         a :class:`MotorcycleEntity` for a ``motorcycle``, a
         :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
-        npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
+        npc_class = _NPC_CLASSES.get(entity.concrete_kind, VehicleEntity)
         return npc_class(
             VehicleEntityConfig(
                 # The role the compiler already resolved every condition to.
@@ -1223,10 +1273,10 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
 
     if entity.blueprint != AUTO_MODEL:
         return entity.blueprint
-    if entity.kind == "motorcycle":
+    if entity.concrete_kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
-    if entity.kind == "bicycle":
+    if entity.concrete_kind == "bicycle":
         # BicycleEntity picks the server's bicycle when it spawns.
         return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415
@@ -1243,7 +1293,7 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
                 width,
             )
             return chosen
-    fallback = DEFAULT_MODELS[entity.kind]
+    fallback = DEFAULT_MODELS[entity.concrete_kind]
     logger.warning(
         "%s: no vehicle of this server fits its size; spawned as %s",
         entity.id,

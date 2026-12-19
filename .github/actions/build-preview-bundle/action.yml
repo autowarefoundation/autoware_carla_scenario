@@ -17,10 +17,18 @@ inputs:
       PyPI does not have in the version the framework asks for. Optional.
     required: false
     default: ""
+  remote:
+    description: >
+      "true" for a bundle that names the wheels PyPI and Pyodide's CDN
+      publish by URL instead of copying them (bundle.py --remote): what a
+      published site serves, so that its versions do not each hold a copy.
+      A bundle run.mjs runs under Node is self-contained (the default).
+    required: false
+    default: "false"
   require:
     description: >
       Space-separated requirements the bundle's packages must meet (bundle.py
-      --require), e.g. "typesafe-carla==1.3.0" to match a native run's.
+      --require), e.g. "typesafe-carla==1.6.0" to match a native run's.
     required: false
     default: ""
 
@@ -58,11 +66,15 @@ runs:
         OUT: ${{ inputs.output }}
         MORE: ${{ inputs.wheels }}
         REQUIRE: ${{ inputs.require }}
+        REMOTE: ${{ inputs.remote }}
       run: |
         set -euo pipefail
         args=(--wheels "${PREVIEW_LOCAL_WHEELS}")
         if [ -n "${MORE}" ]; then
           args+=(--wheels "${MORE}")
+        fi
+        if [ "${REMOTE}" = "true" ]; then
+          args+=(--remote)
         fi
         for spec in ${REQUIRE}; do
           args+=(--require "${spec}")

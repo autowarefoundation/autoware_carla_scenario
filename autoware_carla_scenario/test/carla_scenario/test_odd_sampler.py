@@ -1698,7 +1698,7 @@ def test_drawn_cases_take_route_matches_in_turn(monkeypatch) -> None:
     monkeypatch.setattr(
         expand_module,
         "expand_route",
-        lambda route, lanelet_map, arguments=(), exclude=None: [
+        lambda route, lanelet_map, arguments=(), **_: [
             ["route=a"],
             ["route=b"],
         ],

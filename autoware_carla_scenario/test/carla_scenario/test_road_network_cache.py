@@ -121,6 +121,19 @@ def test_hit_loads_without_building(
     assert lane.successor_data[0][0] is second.lane_sections[0].get_lane_from_id(-1)
 
 
+def test_a_hit_marks_the_entry_used(
+    xodr: Path, tmp_path: Path, builds: list[RoadNetwork]
+) -> None:
+    """Reading an entry touches it: its mtime is when it was last used, which
+    the editor's preview prunes its persisted cache by (#3692)."""
+    _load(xodr, tmp_path / "cache")
+    (entry,) = (tmp_path / "cache").glob("*.pickle")
+    os.utime(entry, (1_000_000, 1_000_000))
+    _load(xodr, tmp_path / "cache")
+    assert len(builds) == 1
+    assert entry.stat().st_mtime > 1_000_000
+
+
 def test_changed_content_is_a_miss(
     xodr: Path, tmp_path: Path, builds: list[RoadNetwork]
 ) -> None:

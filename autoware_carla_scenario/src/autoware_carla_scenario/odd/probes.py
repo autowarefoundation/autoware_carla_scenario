@@ -447,20 +447,24 @@ def _read_nearby(world: carla.World) -> Optional[tuple[int, int]]:
         return None
     here = ego.get_location()
     limit = NEARBY_RADIUS_M**2
-    vehicles = walkers = 0
-    for actor in world.get_actors():
-        kind = actor.type_id
-        if actor.id == ego.id or not (
-            kind.startswith("vehicle.") or kind.startswith("walker.")
-        ):
-            continue
-        at = actor.get_location()
-        if (at.x - here.x) ** 2 + (at.y - here.y) ** 2 + (at.z - here.z) ** 2 <= limit:
-            if kind.startswith("vehicle."):
-                vehicles += 1
-            else:
-                walkers += 1
-    return vehicles, walkers
+    actors = world.get_actors()
+
+    def near(pattern: str) -> int:
+        # The client filters (the traffic lights and signs, most of a city
+        # map's actors, are never made Python objects): a probe read every
+        # tick.
+        count = 0
+        for actor in actors.filter(pattern):
+            if actor.id == ego.id:
+                continue
+            at = actor.get_location()
+            if (at.x - here.x) ** 2 + (at.y - here.y) ** 2 + (
+                at.z - here.z
+            ) ** 2 <= limit:
+                count += 1
+        return count
+
+    return near("vehicle.*"), near("walker.*")
 
 
 def _nearby(world: carla.World) -> Optional[tuple[int, int]]:
