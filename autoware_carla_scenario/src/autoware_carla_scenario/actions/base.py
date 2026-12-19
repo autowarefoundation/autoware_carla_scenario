@@ -854,10 +854,10 @@ def check_required_blueprints(
     """Refuse a scenario, at setup, one of whose *actions* needs blueprints
     none of which the server has (:meth:`BaseAction.required_blueprints`).
 
-    Such an action -- a prop, a construction zone, on mini-carla, which has
-    no ``static.prop.*`` -- would put nothing in the scene, and the run would
-    be judged, passed or failed, on a scene without what it was written to
-    test.  It errors instead, with no verdict, as a run does whose route
+    Such an action -- a prop, a construction zone, on a server without
+    ``static.prop.*`` (mini-carla before 1.4.0) -- would put nothing in the
+    scene, and the run would be judged, passed or failed, on a scene without
+    what it was written to test.  It errors instead, with no verdict, as a run does whose route
     search matches nothing on the map or whose vehicle has no blueprint on
     the server: the scenario cannot be run on this server.  Checked at setup,
     before the warm-up and the drive up to the action's trigger, and whether
