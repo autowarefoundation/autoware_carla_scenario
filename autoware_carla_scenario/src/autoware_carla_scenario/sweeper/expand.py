@@ -56,7 +56,18 @@ import difflib
 import logging
 import math
 import random
-from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence, cast
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Collection,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    cast,
+)
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -165,8 +176,13 @@ def expand_sweep(
     composed: Sequence[str] = (),
     scenario: str = "",
     config_value: Callable[[str], Any] | None = None,
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """The override list of every concrete scenario ``sweep`` describes on ``lanelet_map``.
+
+    *lanelet2_path* is the file the map was read from: what a route search's
+    sight distances read the map's point cloud map by
+    (:func:`~autoware_carla_scenario.route.search.find_route_matches`).
 
     ``arguments`` are appended to every list, so they win. A lanelet whose
     binding cannot be resolved is skipped (and logged).
@@ -276,6 +292,7 @@ def expand_sweep(
             run_overrides,
             config_value,
             distributions,
+            lanelet2_path,
         )
         route_cases = base_cases
         # A route case is on its spawn.
@@ -438,6 +455,7 @@ def _route_cases(
     arguments: Sequence[str],
     config_value: Callable[[str], Any] | None,
     drawn: Mapping[str, Any],
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """Every combination of the grid on every route match of the map:
     combinations outer, each followed by its matches.  Every case says how
@@ -469,7 +487,9 @@ def _route_cases(
     route = sweep["route"]
     exclude = sweep.get("exclude")
     if not has_expression(route):
-        matches = expand_route(route, lanelet_map, exclude=exclude)
+        matches = expand_route(
+            route, lanelet_map, exclude=exclude, lanelet2_path=lanelet2_path
+        )
         searches = [matches for _ in combos]
     else:
         names = sorted(expression_names(route))
@@ -507,7 +527,9 @@ def _route_cases(
                 raise ValueError(f"sweep.route at {where}: {exc}") from None
             identity = repr(sorted(resolved.items(), key=lambda item: item[0]))
             if identity not in found:
-                found[identity] = expand_route(resolved, lanelet_map, exclude=exclude)
+                found[identity] = expand_route(
+                    resolved, lanelet_map, exclude=exclude, lanelet2_path=lanelet2_path
+                )
             searches.append(found[identity])
         logger.info(
             "sweep.route: %d combination(s) searched as %d distinct route search(es).",
@@ -1899,6 +1921,7 @@ def expand_route(
     arguments: Sequence[str] = (),
     *,
     exclude: Mapping[Any, Any] | None = None,
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """The override list of every route of ``lanelet_map`` a route search matches.
 
@@ -1922,7 +1945,9 @@ def expand_route(
 
     spec = parse_route_search(route)
     routing_graph = create_routing_graph(lanelet_map)
-    matches = find_route_matches(spec, lanelet_map, routing_graph)
+    matches = find_route_matches(
+        spec, lanelet_map, routing_graph, lanelet2_path=lanelet2_path
+    )
     if not matches:
         logger.warning("No route of the map matches the route search.")
         return []
@@ -2061,10 +2086,10 @@ def expand_config(
             config_value=config_lookup(cfg),
         )
 
-    lanelet_map = load_sweep_map(OmegaConf.select(cfg, "map"))
+    loaded = load_sweep_map(OmegaConf.select(cfg, "map"))
     return expand_sweep(
         sweep,
-        lanelet_map,
+        loaded.lanelet_map,
         arguments,
         odd=odd,
         controls=controls,
@@ -2075,10 +2100,21 @@ def expand_config(
         composed=composed,
         scenario=scenario,
         config_value=config_lookup(cfg),
+        lanelet2_path=loaded.lanelet2_path,
     )
 
 
-def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
+class SweepMap(NamedTuple):
+    """A sweep's map (:func:`load_sweep_map`)."""
+
+    lanelet_map: Any
+    """The Lanelet2 map read."""
+    lanelet2_path: Optional[Path]
+    """The file it was read from; ``None`` for one converted from an
+    OpenDRIVE file."""
+
+
+def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> SweepMap:
     """Resolve and load the Lanelet2 map a sweep's ``map`` config names.
 
     ``scenario-expand``, a ``--multirun`` batch (:func:`expand_config`) and
@@ -2137,7 +2173,7 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
             f"{prefix}Could not resolve the map{_map_label(map_cfg)}: {exc}"
         ) from exc
     try:
-        return load_map(paths)
+        return SweepMap(load_map(paths), paths.lanelet2_path)
     except FileNotFoundError as exc:  # names the file, or says none is named
         raise ValueError(f"{prefix}{exc}") from exc
     except ValueError as exc:  # a bad map_origin (#3311) or geoReference
@@ -2240,6 +2276,7 @@ def environment_rules(cfg: DictConfig) -> Any:
 __all__ = [
     "EMPTY_SWEEP_MESSAGE",
     "SWEEP_KEYS",
+    "SweepMap",
     "check_constraint_keys",
     "check_sweep_keys",
     "environment_rules",

@@ -33,6 +33,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
+from .sight import SIGHT_SIDES
 
 __all__ = [
     "ANCHOR_PATTERN",
@@ -179,6 +180,11 @@ class Range:
                 raise ValueError("a range bound must be finite")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"range min {self.min:g} is above its max {self.max:g}")
+
+    @property
+    def is_set(self) -> bool:
+        """Whether either bound is set: the range selects anything."""
+        return self.min is not None or self.max is not None
 
     def contains(self, value: float) -> bool:
         """Whether *value* lies in the range."""
@@ -358,6 +364,10 @@ class JunctionSegmentSpec:
             lanelets' centrelines.
         private: Whether its junction lanelets lie in a private area, as a
             lane segment's ``private``.
+        sight_left / sight_right / sight_opposite: The sight distance (m) on
+            that side (:func:`~.sight.junction_sight`).  A blind corner is a
+            short one.  Set, the side must have an approach, and the map a
+            static background (:func:`~.sight.require_background`).
     """
 
     turn: str = "any"
@@ -375,7 +385,21 @@ class JunctionSegmentSpec:
     paths: tuple[JunctionPathSpec, ...] = ()
     length: Range = field(default_factory=Range)
     private: str = "any"
+    sight_left: Range = field(default_factory=Range)
+    sight_right: Range = field(default_factory=Range)
+    sight_opposite: Range = field(default_factory=Range)
     kind: str = "junction"
+
+    def sight(self, side: str) -> Range:
+        """The wanted sight distance on *side* (``left``, ``right``,
+        ``opposite``)."""
+        return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
+
+    @property
+    def needs_sight(self) -> bool:
+        """Whether the segment asks for a sight distance: the search needs
+        the map's point cloud map."""
+        return any(self.sight(side).is_set for side in SIGHT_SIDES)
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
@@ -429,6 +453,9 @@ _JUNCTION_KEYS = {
     "length",
     "private",
 }
+#: The junction keys that are a sight distance.
+_SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES)
+_JUNCTION_KEYS.update(_SIGHT_KEYS)
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
@@ -529,10 +556,16 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             raise ValueError(f"{where}: a junction segment does not take {unknown}")
         turn = _choice(f"{where}.turn", raw.get("turn"), TURNS, "any")
         form = _choice(f"{where}.form", raw.get("form"), FORMS, "any")
-        values = {
+        values: dict[str, Any] = {
             key: _tristate(f"{where}.{key}", raw.get(key))
-            for key in _JUNCTION_KEYS - {"kind", "turn", "form", "paths", "length"}
+            for key in _JUNCTION_KEYS
+            - {"kind", "turn", "form", "paths", "length", *_SIGHT_KEYS}
         }
+        for key in _SIGHT_KEYS:
+            sight = Range.parse(f"{where}.{key}", raw.get(key))
+            if (sight.min or 0.0) < 0.0:
+                raise ValueError(f"{where}.{key}.min must not be negative")
+            values[key] = sight
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
             raise ValueError(f"{where}.length.min must not be negative")
@@ -660,6 +693,13 @@ class RouteSearchSpec:
     max_matches: int = DEFAULT_MAX_MATCHES
     seed: Optional[int] = None
     ego_stops: tuple[EgoStopSpec, ...] = ()
+
+    @property
+    def needs_sight(self) -> bool:
+        """Whether a junction segment asks for a sight distance."""
+        return any(
+            isinstance(s, JunctionSegmentSpec) and s.needs_sight for s in self.segments
+        )
 
     @property
     def junction_count(self) -> int:

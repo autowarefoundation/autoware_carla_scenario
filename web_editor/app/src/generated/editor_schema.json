@@ -964,6 +964,15 @@
             ],
             "title": "Private",
             "type": "string"
+          },
+          "sight_left": {
+            "$ref": "#/$defs/LengthRange"
+          },
+          "sight_right": {
+            "$ref": "#/$defs/LengthRange"
+          },
+          "sight_opposite": {
+            "$ref": "#/$defs/LengthRange"
           }
         },
         "title": "JunctionSegment",

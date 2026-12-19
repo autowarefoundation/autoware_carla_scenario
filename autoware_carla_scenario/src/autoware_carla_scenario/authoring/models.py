@@ -1493,6 +1493,11 @@ class LengthRange(_Node):
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
+    @property
+    def is_set(self) -> bool:
+        """Whether either bound is set: the range selects anything."""
+        return self.min is not None or self.max is not None
+
 
 class CountRange(_Node):
     """An inclusive range of lane counts; an unset bound is open."""
@@ -1594,6 +1599,9 @@ class JunctionSegment(_Node):
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
     private: Tristate = "any"
+    sight_left: LengthRange = Field(default_factory=LengthRange)
+    sight_right: LengthRange = Field(default_factory=LengthRange)
+    sight_opposite: LengthRange = Field(default_factory=LengthRange)
 
     _yes_no = field_validator(
         "traffic_light",
@@ -1615,8 +1623,12 @@ class JunctionSegment(_Node):
         parts = [f"junction, turn {self.turn}"]
         if self.form != "any":
             parts.append(f"form {self.form}")
-        if self.length.min is not None or self.length.max is not None:
+        if self.length.is_set:
             parts.append(f"length {_range_text(self.length, 'm')}")
+        for side in ("left", "right", "opposite"):
+            sight: LengthRange = getattr(self, f"sight_{side}")
+            if sight.is_set:
+                parts.append(f"sight {side} {_range_text(sight, 'm')}")
         for name, label in (
             ("traffic_light", "traffic light"),
             ("traffic_light_arrow", "arrow for the turn"),

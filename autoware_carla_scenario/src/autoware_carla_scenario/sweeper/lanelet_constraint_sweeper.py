@@ -90,6 +90,7 @@ from .expand import (
     check_constraint_keys,
     check_sweep_shape,
     environment_rules,
+    SweepMap,
     expand_sweep,
     load_sweep_map,
     config_lookup,
@@ -778,13 +779,13 @@ class LaneletConstraintSweeper(Sweeper):
         # (#1447), in one line (#1705).  Only a lanelet constraint or a route
         # search reads it: a sweep drawing from the ODD or from distributions
         # alone needs none, as expand_config does not load one (#2607).
-        lanelet_map: Any = None
+        loaded = SweepMap(None, None)
         if sweep_dict.get("route") or any(
             not is_distribution(constraint_list)
             for constraint_list in (sweep_dict.get("constraints") or {}).values()
         ):
             try:
-                lanelet_map = load_sweep_map(
+                loaded = load_sweep_map(
                     OmegaConf.select(cfg, "map"), prefix="LaneletConstraintSweeper: "
                 )
             except ValueError as exc:
@@ -798,7 +799,7 @@ class LaneletConstraintSweeper(Sweeper):
                 tuple(case)
                 for case in expand_sweep(
                     sweep_dict,
-                    lanelet_map,
+                    loaded.lanelet_map,
                     arguments,
                     odd=odd,
                     controls=controls,
@@ -807,6 +808,7 @@ class LaneletConstraintSweeper(Sweeper):
                     environment_rules=environment_rules(cfg),
                     scenario=scenario_name(cfg),
                     config_value=config_lookup(cfg),
+                    lanelet2_path=loaded.lanelet2_path,
                 )
             ]
         except ValueError as exc:

@@ -169,6 +169,25 @@ CARLA: a prop stays where it is put, stops a vehicle or pedestrian that runs
 into it, which the collision sensor reports, and is seen by
 `sensor.other.obstacle`.
 
+## Static background
+
+mini-carla has no buildings, except for a content pack built for Autoware:
+its map's point cloud map
+([logical_scenarios.md](logical_scenarios.md#sight-distances) says which) is
+the map's static background, and `sensor.other.obstacle` does not see an
+actor behind it, as CARLA's does not see through the meshes. A route search's
+sight distances and `driver.actor_occlusion`
+([driver_interface.md](driver_interface.md#reporting-only-what-the-sensors-see))
+read the same model, `mini_carla.occlusion` (in its wheel on Linux x86_64 and
+aarch64). Any other map has no background. The model:
+
+* The ground is the lowest point of each **4 m** cell. Every point between
+  **0.5 m** and **3 m** above it occupies its **0.5 m** voxel.
+* Voxels are grouped by the cells they stand on, touching cells (sides or
+  corners) in one group, and a group whose box is under **2 m** on its longer
+  side is dropped: poles, posts, hydrants, sign boxes and tree trunks
+  hide nothing; buildings, walls, hedges and low tree crowns do.
+
 ## In this interpreter (`in_process`)
 
 `server.backend: in_process` runs mini-carla inside the Python interpreter
