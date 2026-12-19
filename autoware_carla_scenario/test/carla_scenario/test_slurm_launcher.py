@@ -3910,8 +3910,10 @@ def test_collect_advises_on_a_job_on_another_cluster(
     """#3673: a case whose job is on another cluster is advised to be
     checked there (`squeue --me` does not list it, and `wait` does not
     follow it), collected once it has ended, then resubmitted with --force
-    (a plain resubmit is refused) -- whatever its task's state -- and the
-    hint on the cases with no outcome says so first."""
+    (a plain resubmit is refused) -- whatever its task's state.  The other
+    cases of the batch are advised --force too, after this batch's jobs on
+    the default cluster have ended; and a case that may still run there is
+    the hint's first concern, as it is resubmit's (``cli._busy``)."""
     from autoware_carla_scenario.slurm import collect as collect_mod
     from autoware_carla_scenario.slurm.manifest import write_json
 
@@ -3923,11 +3925,27 @@ def test_collect_advises_on_a_job_on_another_cluster(
     layout.task(1, 1).parent.mkdir(parents=True)
     write_json(layout.task(1, 1), {"state": "failed"})
     target = shlex.quote(str(layout.batch_dir))
+    forced = (
+        f"scenario-slurm resubmit --force {target} (once this batch's jobs on "
+        "the default cluster have ended: --force skips the check that none is "
+        "queued or running, and a resubmit needs it while the batch has a job "
+        f"on another cluster; see the batch's jobs with: scenario-slurm status "
+        f"{target})"
+    )
+    # A task that may still run on the default cluster comes first, as it
+    # does for resubmit (cli._busy): --force would run cases under it.
+    hint = collect_mod._missing_hint(
+        layout, target, {collect_mod._RUNNING: {0}, collect_mod._OTHER_CLUSTER: {1}}
+    )
+    assert hint.startswith(
+        "Some may still be queued or running: if `squeue --me` lists their "
+        f"tasks, wait for them with: scenario-slurm wait --submission 0 {target}"
+    )
+    assert hint.endswith(f"run them again with: {forced}")
     steps = (
         "check it with: squeue -M other -j 4242; once it has ended, collect "
         f"the batch: scenario-slurm collect {target}; then run the case again "
-        f"with: scenario-slurm resubmit --force {target} (a resubmit needs "
-        "--force while the batch has a job on another cluster)"
+        f"with: {forced}"
     )
     message, kind, about = collect_mod._missing_message(layout, 0, target)
     assert message == (
@@ -3940,17 +3958,57 @@ def test_collect_advises_on_a_job_on_another_cluster(
     assert "(task 1 of job 4242 on cluster other failed)" in message
     assert message.endswith(steps) and kind == collect_mod._OTHER_CLUSTER
     assert "squeue --me" not in message and "wait" not in message
-    _message, running, _about = collect_mod._missing_message(layout, 1, target)
-    hint = collect_mod._missing_hint(
-        layout, target, {running: {0}, collect_mod._OTHER_CLUSTER: {1}}
-    )
-    assert hint == (
-        "Some ran under a job on another cluster, which launcher=slurm does "
-        "not follow: check it with: squeue -M other -j 4242; once it has "
+    # Case 1's job, 77, is on the default cluster and may still run.
+    message, running, about = collect_mod._missing_message(layout, 1, target)
+    assert (running, about) == (collect_mod._RUNNING, 0)
+    assert message.endswith(f"once it has ended, run the case again with: {forced}")
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._OTHER_CLUSTER: {1}}
+    ) == (
+        "Some were given to a job on another cluster, which launcher=slurm "
+        "does not follow: check it with: squeue -M other -j 4242; once it has "
         f"ended, collect the batch: scenario-slurm collect {target}; then run "
-        f"them again with: scenario-slurm resubmit --force {target} (a "
-        "resubmit needs --force while the batch has a job on another cluster)"
+        f"them again with: {forced}"
     )
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._RESUBMIT: set()}
+    ) == (f"Run them again with: {forced}")
+    # A record gone since its cases were read: no empty command to run.
+    layout.submission(1).unlink()
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._OTHER_CLUSTER: {1}}, force=True
+    ).startswith(
+        "Some were given to a job on another cluster, which launcher=slurm "
+        f"does not follow: check it with: scenario-slurm status {target}, "
+        "which names it; "
+    )
+
+
+def test_collect_says_resubmit_force_in_a_batch_with_a_job_on_another_cluster(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3673: while a record names a job on another cluster, a plain
+    resubmit is refused, so no line `collect` prints advises one."""
+    from autoware_carla_scenario.slurm import cli
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path)
+    write_json(
+        layout.submission(0), {"index": 0, "job_id": "77", "chunks": [[0, 1, 2]]}
+    )
+    layout.task(0, 0).parent.mkdir(parents=True)
+    write_json(layout.task(0, 0), {"state": "failed"})
+    write_json(
+        layout.submission(1),
+        {"index": 1, "job_id": "4242", "cluster": "other", "chunks": [[2]]},
+    )
+    target = shlex.quote(str(layout.batch_dir))
+    capsys.readouterr()
+    cli.main(["collect", str(layout.batch_dir)])
+    out = capsys.readouterr().out
+    assert f"resubmit --force {target}" in out
+    assert f"resubmit {target}" not in out
+    assert "squeue -M other -j 4242" in out
 
 
 def test_a_collect_job_on_another_cluster_is_named_in_the_record(

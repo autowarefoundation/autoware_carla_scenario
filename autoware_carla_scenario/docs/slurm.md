@@ -195,18 +195,25 @@ as it starts, a task removes the outcome and outputs an earlier submission
 left for each of its cases (#2418), so such a case has none, not the earlier
 one counted as current. Where the case's job is on another cluster
 ([Configuration](#configuration)), whatever its task's state, `collect`
-advises to check it with `squeue -M <cluster> -j <job>`, to `collect` once
-it has ended, and then to `resubmit --force`; and the hint on all the cases
-with no outcome says so first. Where the case's task may still be queued
-or running (it has a job, and it has no status yet, or its status says
-`starting`, `waiting`, `building` or `running` -- or `cancelled`, which a
-task preempted and requeued says too), to wait for it with
-`scenario-slurm wait` (with `--submission <k>` when its submission is not the
-latest) if `squeue --me` still lists it and to `resubmit` once it has ended;
-where its submission is in flight, to try again once sbatch returns; where its
-sbatch timed out less than 600 s ago, to `collect` once the job ends if
-`squeue --me` lists it, and otherwise to `resubmit`, which is refused until
-those 600 s have passed unless with `--force`; and otherwise to `resubmit`. So
+advises to check it with `squeue -M <cluster> -j <job>`, to `collect` once it
+has ended, and then to `resubmit --force`. Where the case's task may still be
+queued or running (it has a job, and it has no status yet, or its status says
+`starting`, `waiting`, `building` or `running` -- or `cancelled`, which a task
+preempted and requeued says too), to wait for it with `scenario-slurm wait`
+(with `--submission <k>` when its submission is not the latest) if
+`squeue --me` still lists it and to `resubmit` once it has ended; where its
+submission is in flight, to try again once sbatch returns; where its sbatch
+timed out less than 600 s ago, to `collect` once the job ends if `squeue --me`
+lists it, and otherwise to `resubmit`, which is refused until those 600 s have
+passed unless with `--force`; and otherwise to `resubmit`. The hint on all the
+cases with no outcome gives the first of these that applies to any of them, in
+that order: a task that may still be queued or running, a submission in
+flight, an sbatch that timed out, a job on another cluster, a `resubmit` --
+the order in which `resubmit` names what refuses it. While the batch has a job
+on another cluster, every `resubmit` these messages and hints advise (and
+those on a stale outcome or one with no verdict) is a `resubmit --force`, to
+run once the batch's jobs on the default cluster have ended, since `--force`
+skips that check. So
 is a case whose recorded outcome holds no verdict -- no `result` object, or a
 `passed` that is not `true` or `false` (`"false"` and `1` are none) -- or a
 result that cannot be reported: a `message` that is missing or not a string,
@@ -370,12 +377,13 @@ as something else:
   batch needs `--force` for as long as the record exists -- pass it once
   the job has ended or been cancelled. No command retires the record:
   removing it would give its index, and the job script its tasks ran, to
-  the next submission. `status` shows the submission as `job <job> on cluster <cluster>`, with
-  the `squeue -M` and `scancel -M` commands; `cancel` and Ctrl-C skip the
-  job, saying `scancel -M <cluster> <job>` cancels it; `wait` does not
-  follow it and exits non-zero; and `collect` names it as `job <job> on
-  cluster <cluster>`, advising to check it with `squeue -M`, `collect` once
-  it has ended, then `resubmit --force`. A collect job `sbatch` sent to another cluster is
+  the next submission. `status` shows the submission as
+  `job <job> on cluster <cluster>`, with the `squeue -M` and `scancel -M`
+  commands; `cancel` and Ctrl-C skip the job, saying
+  `scancel -M <cluster> <job>` cancels it; `wait` does not follow it and exits
+  non-zero; and `collect` names it as `job <job> on cluster <cluster>`,
+  advising to check it with `squeue -M`, `collect` once it has ended, then
+  `resubmit --force`. A collect job `sbatch` sent to another cluster is
   recorded likewise (`collect_job_id`, `collect_cluster`, beside
   `collect_error`; `scenario` says it went to that cluster), and `cancel`
   skips it the same way.
