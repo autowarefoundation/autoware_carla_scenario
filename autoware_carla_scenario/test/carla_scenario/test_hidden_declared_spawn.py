@@ -134,7 +134,6 @@ def _scenario(
     scenario._ground_projection = None  # type: ignore[assignment]
     scenario._spawn_pose = Lanelet2Pose(1, 0.0)
     scenario._declared = {}
-    scenario._props = {}
     scenario.ego_config = mock.Mock(  # type: ignore[assignment]
         spawn_retry_max_count=0, spawn_retry_t_step=0.0, spawn_retry_z_step=0.0
     )

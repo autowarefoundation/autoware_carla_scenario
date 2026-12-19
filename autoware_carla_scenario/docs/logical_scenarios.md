@@ -1508,10 +1508,11 @@ actions:
   construction zone, ...) is no entity's own: an `actor` written on one is
   ignored -- the validator warns of it, the editor clears it -- and does not
   take the action out with that entity.
-* A disabled action is not held to the kind of its actor -- it is never
-  built -- so a card only the cases of one kind have may be written for an
-  entity whose kind each case chooses
-  ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
+* A disabled action of an entity whose kind each case chooses is not held
+  to that entity's kind in the case -- it is never built -- so a card only
+  the cases of one kind have may be written for it
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)). An
+  entity of one kind is held to it whether or not its card is enabled.
 * The validator warns of each condition (or card field) that names an action
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
@@ -1647,8 +1648,8 @@ assertions:
   the choice (`entities[1].kind.choices[3].vehicle_type: At
   obstacle_kind=3: A prop is one CARLA prop blueprint ...`), one a card
   makes at the card, naming the case. A card only some kinds take is
-  switched by `enabled` to those cases: a disabled card is not held to its
-  actor's kind. A `by` whose value is no index of the choices is an error at
+  switched by `enabled` to those cases: a card a case disables is not held
+  to the kind the actor has in that case. A `by` whose value is no index of the choices is an error at
   `kind.by`, naming the point.
 * The editor shows a chosen kind on the entity's card as written, and its
   model in the choices; it is edited in the document's YAML.

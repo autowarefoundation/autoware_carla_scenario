@@ -25,7 +25,9 @@ from pydantic import ValidationError
 from autoware_carla_scenario import DespawnAction, SpawnAction
 from autoware_carla_scenario.actions import spawn as prop_module
 from autoware_carla_scenario.actions.base import check_required_blueprints
+from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import (
+    BuildContext,
     CompilationError,
     compile_document,
 )
@@ -269,6 +271,33 @@ def test_an_action_is_held_to_the_kind_of_each_case_it_is_built_in() -> None:
     assert not [e for e in _errors(_document(raw)) if e[0] == "actions[1].actor"]
 
 
+def test_a_disabled_action_of_an_entity_whose_kind_is_not_chosen_is_held_to_it() -> (
+    None
+):
+    """Only an entity whose kind a case chooses has cards some of its cases
+    leave out for their kind: on any other, a card it cannot perform is a
+    mistake whether or not it is enabled."""
+    raw = _raw()
+    raw["entities"][1] = {"id": "obstacle", "kind": "pedestrian", "spawn": {}}
+    raw["actions"] = [
+        {
+            "id": "obstacle_changes_lane",
+            "type": "lane_change",
+            "actor": "obstacle",
+            "enabled": False,
+            "trigger": {"type": "elapsed_time", "params": {"value": 1.0}},
+            "params": {"direction": "left"},
+        }
+    ]
+    assert (
+        "actions[0].actor",
+        "Lane Change cannot be performed by a pedestrian; it is for ego or vehicle.",
+    ) in _errors(_document(raw))
+    # Nor when a parameter leaves it out.
+    raw["actions"][0]["enabled"] = "${obstacle_kind == 0}"
+    assert any(path == "actions[0].actor" for path, _ in _errors(_document(raw)))
+
+
 # -- a prop entity -----------------------------------------------------------------
 
 
@@ -351,6 +380,31 @@ def test_a_prop_entity_is_spawned_and_despawned_and_does_nothing_else() -> None:
         compile_document(_document(raw))
 
 
+def test_a_spawn_and_a_despawn_card_on_a_prop_entity_are_built_for_a_prop() -> None:
+    """Whether a card puts in or takes away a prop is decided when it is
+    built, from its actor's kind in the case."""
+    raw = yaml.safe_load(dump_document_yaml(_document()))
+    raw["actions"].append(
+        {
+            "id": "obstacle_leaves",
+            "type": "despawn",
+            "actor": "obstacle",
+            "trigger": {"type": "elapsed_time", "params": {"value": 10.0}},
+            "params": {},
+        }
+    )
+    for index, prop in [(0, None), (3, "static.prop.creasedbox01")]:
+        compiled = compile_document(_document(raw), params={"obstacle_kind": index})
+        assert [a.actor_prop for a in compiled.actions] == [prop, prop]
+        ctx = BuildContext(scenario=None)
+        spawn, despawn = (instantiate_action(a, ctx) for a in compiled.actions)
+        assert isinstance(spawn, SpawnAction) and isinstance(despawn, DespawnAction)
+        assert spawn.entity_name == despawn.entity_name == "npc1"
+        assert spawn.required_blueprints() == (
+            {} if prop is None else {"spawn:obstacle_enters": frozenset({prop})}
+        )
+
+
 # -- the runtime: a prop under the entity's role ---------------------------------
 
 
@@ -414,11 +468,15 @@ def _no_props_standing() -> Iterator[None]:
     prop_module._STANDING.clear()
 
 
+_BOX = "static.prop.creasedbox01"
+
+
 def test_a_prop_entity_is_put_in_under_its_role_and_taken_away() -> None:
     world = _World()
-    spawn = SpawnAction("npc1", position=CarlaWorldPose(10.0, -3.0, 0.0, yaw=0.0))
-    spawn.as_prop("static.prop.creasedbox01")
-    assert spawn.entity_name == ""
+    spawn = SpawnAction(
+        "npc1", position=CarlaWorldPose(10.0, -3.0, 0.0, yaw=0.0), actor_prop=_BOX
+    )
+    assert spawn.entity_name == "npc1"
     assert spawn.required_blueprints() == {
         "spawn": frozenset({"static.prop.creasedbox01"})
     }
@@ -430,15 +488,28 @@ def test_a_prop_entity_is_put_in_under_its_role_and_taken_away() -> None:
     assert box.attributes["role_name"] == "npc1"
     assert prop_module.standing_props() == ["npc1"]
     # A Despawn card on the entity takes it away.
-    DespawnAction("npc1").tick(world, 0.1)  # type: ignore[arg-type]
+    DespawnAction("npc1", actor_prop=_BOX).tick(world, 0.1)  # type: ignore[arg-type]
     assert box.destroyed and prop_module.standing_props() == []
+
+
+def test_a_despawn_of_a_road_user_takes_away_no_prop_of_its_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A Spawn card's prop and a road user's role are two names: a Despawn
+    card on the road user ``npc1`` leaves a prop named ``npc1`` standing."""
+    world = _World()
+    added = SpawnAction(name="npc1", position=CarlaWorldPose(1.0, 1.0, 0.0, 0.0))
+    added.tick(world, 0.0)  # type: ignore[arg-type]
+    (box,) = world.spawned
+    DespawnAction("npc1").tick(world, 0.1)  # type: ignore[arg-type]
+    assert not box.destroyed and prop_module.standing_props() == ["npc1"]
+    assert "'npc1' is not in the world" in caplog.text
 
 
 def test_a_prop_entity_with_no_place_of_its_own_stands_where_it_was_declared() -> None:
     world = _World()
-    spawn = SpawnAction("npc1")
+    spawn = SpawnAction("npc1", actor_prop=_BOX)
     spawn.declare_spawn(CarlaWorldPose(4.0, 2.0, 0.0, yaw=90.0))
-    spawn.as_prop("static.prop.creasedbox01")
     spawn.tick(world, 0.0)  # type: ignore[arg-type]
     (box,) = world.spawned
     location = box.transform.location
@@ -450,9 +521,8 @@ def test_a_prop_entity_with_no_place_at_all_is_not_put_in(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     world = _World()
-    spawn = SpawnAction("npc1")
+    spawn = SpawnAction("npc1", actor_prop=_BOX)
     spawn.declare_spawn(None)
-    spawn.as_prop("static.prop.creasedbox01")
     spawn.tick(world, 0.0)  # type: ignore[arg-type]
     assert world.spawned == []
     assert "has no place" in caplog.text
@@ -461,13 +531,15 @@ def test_a_prop_entity_with_no_place_at_all_is_not_put_in(
 @pytest.mark.parametrize("blueprint", ["vehicle.audi.tt", "static.prop.*"])
 def test_a_prop_entity_is_one_prop_blueprint(blueprint: str) -> None:
     with pytest.raises(ValueError, match="static.prop"):
-        SpawnAction("npc1").as_prop(blueprint)
+        SpawnAction("npc1", actor_prop=blueprint)
 
 
-def test_a_prop_spawn_is_no_prop_entity() -> None:
-    added = SpawnAction(name="box", position=CarlaWorldPose(0.0, 0.0, 0.0, 0.0))
-    with pytest.raises(ValueError, match="adds a prop already"):
-        added.as_prop("static.prop.creasedbox01")
+def test_a_prop_entity_is_put_in_and_taken_away_by_its_role() -> None:
+    at = CarlaWorldPose(0.0, 0.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match="by its role"):
+        SpawnAction(name="box", position=at, actor_prop=_BOX)
+    with pytest.raises(ValueError, match="by its role"):
+        DespawnAction(name="box", actor_prop=_BOX)
 
 
 # -- on mini-carla -------------------------------------------------------------------

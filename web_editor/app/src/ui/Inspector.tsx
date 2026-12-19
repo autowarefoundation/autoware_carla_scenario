@@ -18,7 +18,15 @@ import {
   type ScenarioDocument,
   setColumn,
 } from "../model/doc";
-import { actionSpec, actsAs, ENTITY_KINDS, groupBy, kindText, schema } from "../model/schema";
+import {
+  actionSpec,
+  actsAs,
+  ENTITY_KINDS,
+  type EntityKinds,
+  groupBy,
+  kindText,
+  schema,
+} from "../model/schema";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import { app, edit, previewStore, select, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
@@ -231,6 +239,20 @@ export function AddEntityMenu({ doc }: { doc: ScenarioDocument }) {
 
 // --- Entity -------------------------------------------------------------------
 
+/** The Blueprint field's hint for an entity of *kind*: its default model,
+ * and the models naming no blueprint its family may take. */
+function blueprintHint(kinds: EntityKinds, kind: string): string {
+  const model = kinds.default_models[kind];
+  const family = kinds.blueprint_families[kind];
+  const autos =
+    family === "walker."
+      ? kinds.pedestrian_auto_models
+      : family === "vehicle."
+        ? [kinds.auto_model]
+        : [];
+  return `e.g. ${[model, ...autos.filter((a) => a !== model)].join(", ")}`;
+}
+
 function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entity }) {
   const [idText, setIdText] = useState(entity.id);
   const idTaken = idText !== entity.id && doc.entities.some((e) => e.id === idText);
@@ -249,8 +271,11 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
       ? spawn.s
       : { mode: "fixed", value: Number(spawn.s ?? 0), binding: null };
   // A kind chosen for each case keeps its model in its choices (YAML).
-  const chosen = typeof entity.kind === "object";
-  const isVehicle = entity.kind !== "pedestrian" && entity.kind !== "prop" && !chosen;
+  const kindChoice = typeof entity.kind === "object" ? entity.kind : null;
+  const kind = typeof entity.kind === "string" ? entity.kind : null;
+  const kinds = schema.entity_kinds;
+  const colored = kind !== null && kinds.color_kinds.includes(kind);
+  const sized = kind !== null && kinds.sized_kinds.includes(kind);
   return (
     <>
       <Section
@@ -301,12 +326,14 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
           <Row
             label="Kind"
             help={
-              chosen ? "chosen for each case: {by, choices: [{kind, vehicle_type, …}]}" : undefined
+              kindChoice
+                ? "chosen for each case: {by, choices: [{kind, vehicle_type, …}]}"
+                : undefined
             }
           >
-            {typeof entity.kind === "object" ? (
+            {kindChoice ? (
               <YamlInput
-                value={entity.kind}
+                value={kindChoice}
                 onChange={(v) =>
                   set((e) => {
                     e.kind = v as Entity["kind"];
@@ -315,7 +342,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             ) : (
               <select
-                value={entity.kind}
+                value={kind ?? ""}
                 onChange={(ev) =>
                   set((e) => {
                     e.kind = (ev.target as HTMLSelectElement).value;
@@ -330,17 +357,8 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               </select>
             )}
           </Row>
-          {chosen ? null : (
-            <Row
-              label="Blueprint"
-              help={
-                entity.kind === "prop"
-                  ? "e.g. static.prop.constructioncone"
-                  : isVehicle
-                    ? "e.g. vehicle.mini.cooper, or auto"
-                    : "e.g. walker.pedestrian.0015, auto, auto:child"
-              }
-            >
+          {kind === null ? null : (
+            <Row label="Blueprint" help={blueprintHint(kinds, kind)}>
               {typeof entity.vehicle_type === "object" ? (
                 <YamlInput
                   value={entity.vehicle_type}
@@ -386,7 +404,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             </Row>
           ) : null}
-          {isVehicle ? (
+          {colored ? (
             <Row label="Colour" help="R,G,B or a name (red, dark_grey, …)">
               <TextInput
                 value={entity.color ?? ""}
@@ -399,7 +417,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             </Row>
           ) : null}
-          {chosen || entity.kind === "prop" ? null : (
+          {!sized ? null : (
             <Row label="Size" unit="m" help="Length × width; empty for the blueprint's own">
               <span class="inline">
                 <NumberInput

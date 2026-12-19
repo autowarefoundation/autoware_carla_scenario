@@ -3,9 +3,11 @@
 What :mod:`authoring.models` says of an entity's kind that reads no
 pydantic model: the blueprint each kind gets when nothing says otherwise
 (:data:`DEFAULT_MODELS`, :data:`AUTO_MODEL`, :data:`PEDESTRIAN_AUTO_MODELS`),
-the kind an entity performs actions as (:func:`actor_kind`), and the colours
-an entity may name and the blueprint ``color`` attribute each stands for
-(:data:`NAMED_COLORS`, :data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
+the kind an entity performs actions as (:func:`actor_kind`), what each kind
+may be given (:data:`BLUEPRINT_FAMILIES`, :data:`PROP_KINDS`,
+:data:`SPEED_KINDS`, :data:`SIZED_KINDS`), and the colours an entity may name
+and the blueprint ``color`` attribute each stands for (:data:`NAMED_COLORS`,
+:data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
 apart from the models, which import pydantic; :mod:`authoring.models`
 re-exports every name here.
 """
@@ -14,10 +16,14 @@ from __future__ import annotations
 
 __all__ = [
     "AUTO_MODEL",
+    "BLUEPRINT_FAMILIES",
     "COLOR_KINDS",
     "DEFAULT_MODELS",
     "NAMED_COLORS",
     "PEDESTRIAN_AUTO_MODELS",
+    "PROP_KINDS",
+    "SIZED_KINDS",
+    "SPEED_KINDS",
     "actor_kind",
     "color_attribute",
 ]
@@ -53,6 +59,33 @@ def actor_kind(kind: str) -> str:
     return _ACTS_AS.get(kind, kind)
 
 
+#: The CARLA blueprint family an entity of each kind spawns from: its
+#: ``vehicle_type`` names a blueprint of it.
+BLUEPRINT_FAMILIES: dict[str, str] = {
+    "ego": "vehicle.",
+    "vehicle": "vehicle.",
+    "motorcycle": "vehicle.",
+    "bicycle": "vehicle.",
+    "pedestrian": "walker.",
+    "prop": "static.prop.",
+}
+#: The kinds put in the scene as a Spawn card's prop is
+#: (``actions.spawn.SpawnAction``, under the entity's role): those spawned from
+#: a ``static.prop.*`` blueprint, which nothing drives.
+PROP_KINDS: frozenset[str] = frozenset(
+    kind for kind, family in BLUEPRINT_FAMILIES.items() if family == "static.prop."
+)
+#: The kinds an ``Entity.initial_speed_kmh`` other than 0 may be given: those
+#: spawned from a ``vehicle.*`` blueprint.  A pedestrian stands until a walk
+#: tells it how fast to go, and a prop is a static obstacle.
+SPEED_KINDS: frozenset[str] = frozenset(
+    kind for kind, family in BLUEPRINT_FAMILIES.items() if family == "vehicle."
+)
+#: The kinds an ``Entity.size`` may be written on: every kind but a prop,
+#: which is the blueprint it names, and which no size chooses.
+SIZED_KINDS: frozenset[str] = frozenset(BLUEPRINT_FAMILIES) - PROP_KINDS
+
+
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
 #: vehicle of the running CARLA nearest the entity's ``Entity.size``,
 #: chosen when it is spawned (:mod:`autoware_carla_scenario.entity.fit`); for a
@@ -86,8 +119,9 @@ NAMED_COLORS: dict[str, tuple[int, int, int]] = {
     "orange": (240, 120, 20),
 }
 #: The kinds of entity a colour is applied to: those spawned from a vehicle
-#: blueprint, whose ``color`` attribute it sets.
-COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
+#: blueprint, whose ``color`` attribute it sets -- the kinds that have an
+#: initial speed (:data:`SPEED_KINDS`), by the same family.
+COLOR_KINDS: frozenset[str] = SPEED_KINDS
 
 
 def color_attribute(text: str) -> str:

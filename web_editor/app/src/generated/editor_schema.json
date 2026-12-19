@@ -12452,12 +12452,12 @@
   ],
   "entity_kinds": {
     "kinds": [
-      "bicycle",
       "ego",
+      "vehicle",
       "motorcycle",
+      "bicycle",
       "pedestrian",
-      "prop",
-      "vehicle"
+      "prop"
     ],
     "default_models": {
       "ego": "vehicle.mini.cooper",
@@ -12552,6 +12552,24 @@
       "bicycle",
       "ego",
       "motorcycle",
+      "vehicle"
+    ],
+    "blueprint_families": {
+      "ego": "vehicle.",
+      "vehicle": "vehicle.",
+      "motorcycle": "vehicle.",
+      "bicycle": "vehicle.",
+      "pedestrian": "walker.",
+      "prop": "static.prop."
+    },
+    "prop_kinds": [
+      "prop"
+    ],
+    "sized_kinds": [
+      "bicycle",
+      "ego",
+      "motorcycle",
+      "pedestrian",
       "vehicle"
     ]
   },

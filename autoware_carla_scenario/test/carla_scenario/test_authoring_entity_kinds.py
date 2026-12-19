@@ -106,6 +106,34 @@ def test_the_tables_are_unchanged() -> None:
     assert COLOR_KINDS == frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
 
 
+def test_the_capability_tables_cover_the_kinds() -> None:
+    assert list(entity_kinds.BLUEPRINT_FAMILIES) == list(DEFAULT_MODELS)
+    assert entity_kinds.PROP_KINDS == frozenset({"prop"})
+    for kind in entity_kinds.PROP_KINDS:
+        assert DEFAULT_MODELS[kind].startswith("static.prop.")
+    for table in (
+        COLOR_KINDS,
+        entity_kinds.SPEED_KINDS,
+        entity_kinds.SIZED_KINDS,
+        entity_kinds.PROP_KINDS,
+    ):
+        assert table <= set(DEFAULT_MODELS)
+    # A prop is the blueprint it names, and nothing drives it.
+    assert not entity_kinds.PROP_KINDS & entity_kinds.SIZED_KINDS
+    assert not entity_kinds.PROP_KINDS & entity_kinds.SPEED_KINDS
+    # Derived from the families: held to what each kind may be given.
+    assert entity_kinds.SPEED_KINDS == frozenset(
+        {"ego", "vehicle", "motorcycle", "bicycle"}
+    )
+    assert entity_kinds.SIZED_KINDS == frozenset(
+        {"ego", "vehicle", "motorcycle", "bicycle", "pedestrian"}
+    )
+    # Every kind with no initial speed has the validator's reason why.
+    from autoware_carla_scenario.authoring.validator import _NO_SPEED
+
+    assert set(_NO_SPEED) == set(DEFAULT_MODELS) - entity_kinds.SPEED_KINDS
+
+
 @pytest.mark.parametrize(
     ("kind", "acts_as"),
     [

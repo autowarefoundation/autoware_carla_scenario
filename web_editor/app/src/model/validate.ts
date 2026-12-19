@@ -337,7 +337,7 @@ function checkAction(
       const entity = doc.entities.find((e) => e.id === a.actor);
       if (!entity)
         out.push({ level: "error", path, message: `no entity '${a.actor}'`, target: a.id });
-      else if (a.enabled !== false && !actsAs(spec.actor_kinds, entity.kind))
+      else if (!actsAs(spec.actor_kinds, entity.kind))
         out.push({
           level: "error",
           path,

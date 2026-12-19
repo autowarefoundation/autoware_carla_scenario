@@ -48,10 +48,14 @@ from .parameters import is_expression
 # An entity's default blueprints, the kind it acts as and its colours are
 # authoring.entity_kinds', re-exported here.
 from .entity_kinds import AUTO_MODEL as AUTO_MODEL
+from .entity_kinds import BLUEPRINT_FAMILIES as BLUEPRINT_FAMILIES
 from .entity_kinds import COLOR_KINDS as COLOR_KINDS
 from .entity_kinds import DEFAULT_MODELS as DEFAULT_MODELS
 from .entity_kinds import NAMED_COLORS as NAMED_COLORS
 from .entity_kinds import PEDESTRIAN_AUTO_MODELS as PEDESTRIAN_AUTO_MODELS
+from .entity_kinds import PROP_KINDS as PROP_KINDS
+from .entity_kinds import SIZED_KINDS as SIZED_KINDS
+from .entity_kinds import SPEED_KINDS as SPEED_KINDS
 from .entity_kinds import actor_kind as actor_kind
 from .entity_kinds import color_attribute as color_attribute
 from .registry import FieldSpec, LaneletPlace, get_action_spec, read_bool
@@ -114,6 +118,10 @@ __all__ = [
     "FlagOrExpression",
     "NAMED_COLORS",
     "COLOR_KINDS",
+    "BLUEPRINT_FAMILIES",
+    "PROP_KINDS",
+    "SIZED_KINDS",
+    "SPEED_KINDS",
     "can_be_disabled",
     "color_attribute",
     "new_object_id",
@@ -834,7 +842,9 @@ class Entity(_Node):
     @property
     def concrete_kind(self) -> EntityKind:
         """The ``kind`` of a concrete document's entity (one
-        :func:`~.parameters.resolve_document` has made its choice for).
+        :func:`~.parameters.resolve_document` has made its choice for): what
+        the compiler and the run read an entity's kind as, other than whether
+        it is the ego, which no case chooses.
 
         Raises:
             ValueError: When a parameter still chooses it (:class:`KindChoice`).
