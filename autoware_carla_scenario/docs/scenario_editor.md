@@ -322,6 +322,32 @@ overwritten: commit first, and read the diff. A package with nothing to
 change is left byte for byte as it was. The wheelhouse is not rebuilt:
 `scenario-document export` builds a new one.
 
+#### Upgrading on a schedule, in a pull request
+
+The `upgrade-scenario-package` GitHub Action does all of this in the
+package's own repository:
+
+1. the preview before the upgrade;
+2. the upgrade itself;
+3. the preview after it;
+4. the comparison.
+
+It opens a pull request with the result, and labels it
+`scenario-behavior-changed` when the scenario's behaviour changed. Run it
+weekly and the package follows the releases:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
+  with:
+    xodr: maps/my_map.xodr
+    osm: maps/my_map.osm
+```
+
+Its README (`.github/actions/upgrade-scenario-package/README.md`) gives the
+whole workflow, with its permissions and the token a pull request needs to
+start CI.
+
 #### Checking that the upgrade kept the scenario
 
 An upgrade must not change what the scenario does. Run its preview -- the
