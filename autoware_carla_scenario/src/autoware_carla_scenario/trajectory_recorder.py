@@ -156,6 +156,7 @@ from .coordinate.map_manager import MapManager, run_carla_map
 from .ego_plan import PlanMarkers
 from .ego_route import EgoRoute
 from .maps.source import redacted_url
+from .kinematics.angle import normalize_angle_deg
 from .kinematics.walker_motion import WalkerVelocities, is_walker
 from .utils.traffic_light import traffic_light_state_name
 from .utils.turn_indicator import turn_indicator_state
@@ -221,8 +222,8 @@ def _moved(old: list[float], new: list[float]) -> bool:
             continue
         if index < 3:
             moved = abs(a - b) > PROP_MOVED_M
-        else:  # an angle: the turn between the two, wrapped to [-180, 180)
-            moved = abs((a - b + 180.0) % 360.0 - 180.0) > PROP_TURNED_DEG
+        else:  # an angle: the turn between the two
+            moved = abs(normalize_angle_deg(a - b)) > PROP_TURNED_DEG
         if moved:
             return True
     return False
@@ -1148,10 +1149,11 @@ class TrajectoryRecorder:
         if self._props:
             kept = self._state_value
             for s in snapshot:
-                fields = self._props.get(s.id)
+                prop_id = int(s.id)
+                fields = self._props.get(prop_id)
                 if fields is None:
                     continue
-                present.add(int(s.id))
+                present.add(prop_id)
                 tf = s.get_transform()
                 loc, rot = tf.location, tf.rotation
                 pose = [
@@ -1162,10 +1164,10 @@ class TrajectoryRecorder:
                     kept(rot.pitch),
                     kept(rot.yaw),
                 ]
-                last = self._prop_poses.get(int(s.id))
+                last = self._prop_poses.get(prop_id)
                 if last is not None and not _moved(last, pose):
                     continue
-                self._prop_poses[int(s.id)] = pose
+                self._prop_poses[prop_id] = pose
                 self._emit(
                     {
                         "type": "prop",
