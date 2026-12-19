@@ -2681,6 +2681,10 @@ uv run scenario-document validate my_scenario.yaml
 # group, when it names a map of its own)
 uv run scenario-document compile my_scenario.yaml
 
+# Rewrite a document an older release wrote in the current format: to
+# standard output, -o a file, or -i the document itself
+uv run scenario-document migrate -i my_scenario.yaml
+
 # Export it as a reproducible Scenario Package and the wheelhouse built from
 # its lockfile: both side by side in a directory ...
 uv run scenario-document export my_scenario.yaml -o exports/

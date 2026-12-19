@@ -245,6 +245,26 @@ the wheelhouse, zipped, with `-o archive.zip`). The wheelhouse holds every
 wheel the run needs, the framework and the CARLA client included, so the
 scenario installs offline.
 
+### Document formats
+
+A document records the format it is written in (`version`). When a release
+changes the shape of a document incompatibly, the format version goes up and
+the release brings documents in the older formats to the new one as it reads
+them -- the framework (`authoring/document_migrations.py`) and the editor
+(`src/model/migrations.ts`) alike, with the same migrations, checked against
+the same documents. So a document an earlier release wrote opens and runs
+in a later one, and is saved in the current format. To rewrite one on disk,
+in a scenario package for example:
+
+```bash
+uv run scenario-document migrate -i src/my_cut_in_scenario/document.yaml
+```
+
+A document already in the current format is left as it is. One in a format
+newer than the release reading it is refused, by the editor too (a draft a
+newer version of this site saved, for one): open it in that version
+(`<site>/<version>/editor/`), or upgrade the framework.
+
 ### The scenario id names the package
 
 The package is named after the document's **id** (lower-case letters, digits

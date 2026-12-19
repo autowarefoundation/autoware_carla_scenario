@@ -4,6 +4,7 @@
 
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
+import { DocumentFormatError } from "../model/migrations";
 import { type Issue, validateDocument } from "../model/validate";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import type { PreviewOutcome } from "../preview/types";
@@ -195,15 +196,23 @@ function mapSourceFor(doc: ScenarioDocument): MapSource | null {
   return builtin ? { kind: "builtin", key: builtin.key } : null;
 }
 
-export function openDraft(id: string): void {
+/** Open draft *id*; whether it could be read. */
+export function openDraft(id: string): boolean {
   saveNow();
   const meta = listDrafts().find((d) => d.id === id);
   const data = loadDraft(id);
   if (!meta || !data) {
     toast("That draft could not be read", "error");
-    return;
+    return false;
   }
-  const doc = normaliseDocument(data.document);
+  let doc: ScenarioDocument;
+  try {
+    // A draft a newer version of the editor saved may be in a newer format.
+    doc = normaliseDocument(data.document);
+  } catch (e) {
+    toast(`${meta.name}: ${e instanceof Error ? e.message : String(e)}`, "error");
+    return false;
+  }
   app.set({
     draft: meta,
     doc,
@@ -221,6 +230,7 @@ export function openDraft(id: string): void {
     /* private mode */
   }
   ensureMap(meta.mapSource ?? mapSourceFor(doc));
+  return true;
 }
 
 export function createDraft(doc: ScenarioDocument, mapSource?: MapSource | null): void {
@@ -297,8 +307,13 @@ export async function boot(): Promise<void> {
       createDraft(doc);
       toast("Opened the shared scenario as a new draft");
       return;
-    } catch {
-      toast("The shared link could not be read", "error");
+    } catch (e) {
+      toast(
+        e instanceof DocumentFormatError
+          ? `The shared scenario: ${e.message}`
+          : "The shared link could not be read",
+        "error",
+      );
     }
   }
   let last: string | null = null;
@@ -309,8 +324,8 @@ export async function boot(): Promise<void> {
   }
   const drafts = listDrafts();
   const pick = drafts.find((d) => d.id === last) ?? drafts[0];
-  if (pick) openDraft(pick.id);
-  else newFromTemplate("starter");
+  if (pick && openDraft(pick.id)) return;
+  newFromTemplate("starter");
 }
 
 // --- Map --------------------------------------------------------------------------

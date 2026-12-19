@@ -414,6 +414,7 @@ compiled and exported anywhere.
 | `export_package` -> `ExportResult` | Write a reproducible Scenario Package and the wheelhouse built from it; raises `PackageExportError` (leaving nothing behind) when locking, verification or the wheelhouse fails. |
 | `build_wheelhouse` -> `Wheelhouse` | Resolve a locked package's whole dependency graph into wheels that `pip install --no-index --find-links` can install with no uv, git or network; raises `WheelhouseError`. |
 | `DraftStore`, `Draft`, `load_document`, `save_document` | YAML persistence for drafts and exported documents. |
+| `authoring.document_migrations.migrate_document`, `DocumentFormatError` | Bring a document written in an older format (`version`, `DOCUMENT_FORMAT_VERSION`) to the current one; `ScenarioDocument` reads every document through it and refuses a newer format ([Document formats](scenario_editor.md#document-formats)). |
 | `new_document`, `blank_document` | Starter documents. |
 | `authoring.editor_schema.editor_schema` | The schema the web Scenario Editor generates its forms from: the document's JSON Schema and every registered action, condition, constraint and binding with all of its `FieldSpec` metadata (`scenario-document schema`). |
 
@@ -454,7 +455,7 @@ Defined in `pyproject.toml`'s `[project.scripts]`, in that order:
 | `scenario-new` | `autoware_carla_scenario.scaffold.generator:main` | Generate a standalone scenario package. See [Tutorial](tutorial.md). |
 | `scenario-setup` | `autoware_carla_scenario.carla_install:main` | Download a CARLA server (CARLA 1.0 by default) for the runner to launch. See [Installation](installation.md). |
 | `detect-no-3d-model` | `autoware_carla_scenario.tools.detect_no_3d_model_lanelets:main` | Detect lanelets without a matching 3D ground model in CARLA. See [Usage](usage.md#detect-no-3d-model-3d-model-detection). |
-| `scenario-document` | `autoware_carla_scenario.authoring.document_cli:main` | Validate, compile or export a Scenario IR document (the web Scenario Editor's YAML), or write the editor's schema. See [Usage](usage.md#scenario-document-scenario-documents). |
+| `scenario-document` | `autoware_carla_scenario.authoring.document_cli:main` | Validate, compile, migrate or export a Scenario IR document (the web Scenario Editor's YAML), or write the editor's schema. See [Usage](usage.md#scenario-document-scenario-documents). |
 | `scenario-agent` | `autoware_carla_scenario.agent.cli:main` | Install the scenario-writing skills into Claude Code or Codex, in the Git repository holding the working directory, and start the agent; needs the `agent` extra. See [Writing Scenarios with a Coding Agent](coding_agents.md). |
 | `scenario-editor-mcp` | `autoware_carla_scenario.agent.editor_bridge:main` | The MCP server (stdio) that connects a coding agent to the web Scenario Editor open in a browser, relaying its tool calls to the page over a WebSocket on 127.0.0.1; `scenario-agent --editor` starts it; needs the `agent` extra. See [Writing Scenarios with a Coding Agent](coding_agents.md#with-the-web-scenario-editor). |
 | `scenario-hils` | `autoware_carla_scenario.hils.cli:main` | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra. See [HILS Bridge](hils.md). |

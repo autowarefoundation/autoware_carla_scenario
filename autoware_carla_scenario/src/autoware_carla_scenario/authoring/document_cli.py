@@ -21,6 +21,13 @@ document means:
     handed back for download.  A map named by a source or a directory is
     written into the package as a map group of its own, as every export does.
 
+``scenario-document migrate DOC.yaml [-o PATH | -i]``
+    Rewrites a document written in an older format in the current one
+    (:mod:`~.document_migrations`), to standard output, *PATH*, or the file
+    itself (``-i``: a document already current is left as it is).  Exit
+    status 1 when the document cannot be read, is in a format newer than this
+    framework's, or is no document.
+
 ``scenario-document compile DOC.yaml``
     Prints the Hydra scenario config the document runs as, and its own map
     group when it has one.
@@ -211,6 +218,67 @@ def _compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _migrate(args: argparse.Namespace) -> int:
+    import yaml  # type: ignore[import-untyped]  # noqa: PLC0415
+
+    from .document_migrations import (  # noqa: PLC0415
+        DocumentFormatError,
+        document_format,
+    )
+    from .models import DOCUMENT_FORMAT_VERSION  # noqa: PLC0415
+    from .persistence import dump_document_yaml, dump_yaml, load_yaml  # noqa: PLC0415
+
+    path = Path(args.document)
+    try:
+        raw = load_yaml(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"Error: {path}: no such file", file=sys.stderr)  # noqa: T201
+        return 1
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        print(f"Error: {path}: cannot be read: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    if not isinstance(raw, dict):
+        print(f"Error: {path}: not a scenario document mapping", file=sys.stderr)  # noqa: T201
+        return 1
+    # A draft wrapper keeps its other keys; its document is migrated.
+    wrapped = isinstance(raw.get("document"), dict)
+    data = raw["document"] if wrapped else raw
+    try:
+        found = document_format(data)
+        document = ScenarioDocument.model_validate(data)
+    except DocumentFormatError as exc:
+        print(f"Error: {path}: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    except ValidationError as exc:
+        print(f"Error: {path}: not a scenario document:\n{exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    print(  # noqa: T201
+        f"{path}: document format {found}"
+        + (
+            " (current)"
+            if found == DOCUMENT_FORMAT_VERSION
+            else f" -> {DOCUMENT_FORMAT_VERSION}"
+        ),
+        file=sys.stderr,
+    )
+    if args.in_place and found == DOCUMENT_FORMAT_VERSION:
+        return 0
+    if wrapped:
+        raw["document"] = document.to_yaml_dict()
+        text = dump_yaml(raw)
+    else:
+        text = dump_document_yaml(document)
+    if args.in_place:
+        write_text_atomically(path, text)
+    elif args.output in (None, "-"):
+        sys.stdout.write(text)
+    else:
+        out = Path(args.output).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomically(out, text)
+    return 0
+
+
 def _schema(args: argparse.Namespace) -> int:
     from .editor_schema import dump_editor_schema  # noqa: PLC0415
 
@@ -229,8 +297,8 @@ def build_parser() -> argparse.ArgumentParser:
     """The ``scenario-document`` argument parser."""
     parser = argparse.ArgumentParser(
         prog="scenario-document",
-        description="Validate, export or compile a Scenario IR document (the "
-        "web Scenario Editor's YAML), or write the editor's schema "
+        description="Validate, export, migrate or compile a Scenario IR document "
+        "(the web Scenario Editor's YAML), or write the editor's schema "
         "(docs/scenario_editor.md).",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -282,6 +350,27 @@ def build_parser() -> argparse.ArgumentParser:
         "-v", "--verbose", action="store_true", help="print the tools' log"
     )
     export.set_defaults(handler=_export)
+
+    migrate = commands.add_parser(
+        "migrate",
+        help="rewrite a document written in an older format in the current one",
+    )
+    migrate.add_argument("document", help=document_help)
+    where = migrate.add_mutually_exclusive_group()
+    where.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help="the file to write (default: standard output)",
+    )
+    where.add_argument(
+        "-i",
+        "--in-place",
+        action="store_true",
+        help="rewrite the document itself; one already in the current format "
+        "is left as it is",
+    )
+    migrate.set_defaults(handler=_migrate)
 
     compile_ = commands.add_parser(
         "compile", help="print the Hydra config a document runs as"
