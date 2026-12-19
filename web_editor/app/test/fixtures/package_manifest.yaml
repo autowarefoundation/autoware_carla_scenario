@@ -40,4 +40,5 @@ generated:
 - scenario/manifest.yaml
 - src/my_cut_in_scenario/document.yaml
 - uv.lock
+upgrade_workflow: true
 notes: []

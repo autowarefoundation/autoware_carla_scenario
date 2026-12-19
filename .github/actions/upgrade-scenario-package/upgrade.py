@@ -94,6 +94,37 @@ def read_package(root: Path) -> Package:
     )
 
 
+def document_maps(package: Package) -> Optional[tuple[Path, Path]]:
+    """The maps the package's document names (``map.xodr_path`` and
+    ``map.lanelet2_path``), when both are files under the package or the
+    working directory (the repository's checkout)."""
+    try:
+        data = yaml.safe_load(package.document.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    section = data.get("map") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return None
+    found: list[Path] = []
+    for key in ("xodr_path", "lanelet2_path"):
+        value = section.get(key)
+        if not isinstance(value, str) or not value:
+            return None
+        candidates = (
+            [Path(value)]
+            if Path(value).is_absolute()
+            else [
+                package.root / value,
+                Path.cwd() / value,
+            ]
+        )
+        hit = next((c for c in candidates if c.is_file()), None)
+        if hit is None:
+            return None
+        found.append(hit.resolve())
+    return found[0], found[1]
+
+
 class Shell:
     """Runs the commands; the tests replace it."""
 
@@ -219,9 +250,16 @@ def upgrade(shell: Shell, opts: Options) -> Outcome:
 
     # 1. Before.
     work = opts.work
+    if opts.xodr is None and opts.osm is None:
+        maps = document_maps(package)
+        if maps is not None:
+            opts.xodr, opts.osm = maps
     before_dir = work / "before"
     if opts.xodr is None or opts.osm is None:
-        out.uncompared = "no maps were given (the action's xodr and osm inputs)"
+        out.uncompared = (
+            "no maps: the action's xodr and osm inputs are not set, and the "
+            "files the document's map section names are not in the repository"
+        )
     elif (
         package.source != "version"
         or not package.release

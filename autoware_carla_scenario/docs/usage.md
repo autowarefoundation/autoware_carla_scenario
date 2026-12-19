@@ -2686,7 +2686,9 @@ uv run scenario-document compile my_scenario.yaml
 uv run scenario-document migrate -i my_scenario.yaml
 
 # Export it as a reproducible Scenario Package and the wheelhouse built from
-# its lockfile: both side by side in a directory ...
+# its lockfile: both side by side in a directory. The package carries a
+# GitHub workflow that opens upgrade pull requests (--no-upgrade-workflow:
+# without it) ...
 uv run scenario-document export my_scenario.yaml -o exports/
 # ... or the wheelhouse alone, zipped under its own directory
 uv run scenario-document export my_scenario.yaml -o my_scenario.zip

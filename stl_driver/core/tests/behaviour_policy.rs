@@ -10,8 +10,8 @@ use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
-    find_stopped_obstacle, is_parked, pass_offsets, pass_shift, way_round_is_clear, Obstacle,
-    PassGeometry, Passing, VehicleBox, CLEARANCE_EPSILON_M,
+    find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, way_round_is_clear,
+    Obstacle, PassGeometry, PassSweep, Passing, VehicleBox, CLEARANCE_EPSILON_M,
 };
 use stl_driver_core::perception::{
     disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
@@ -510,16 +510,21 @@ fn a_pass_waits_for_a_car_coming_up_in_the_lane_it_moves_into() {
     let waiting = wait_with_a_car_coming_up(15.0, seconds);
     assert_eq!(scalar(&waiting, "passing"), 0.0);
     assert_eq!(scalar(&waiting, "pass_way_blocked"), 1.0);
+    // How long and how far ahead the way round was looked over.
+    assert!(scalar(&waiting, "pass_horizon_s") > config().horizon.duration_s());
+    assert!(scalar(&waiting, "pass_back_m") > 32.0);
     assert!(scalar(&waiting, "stl_pass_go") > scalar(&waiting, "stl_pass_stay"));
     assert_eq!(
         scalar(&waiting, "turn_indicator"),
         TurnIndicator::EnableRight as i32 as f64
     );
     assert!(plan_end_y(&waiting).abs() < 0.3, "{}", plan_end_y(&waiting));
-    // Far enough back to be past before the ego could be beside it.
-    let going = wait_with_a_car_coming_up(80.0, seconds);
+    // Far enough back not to reach the ego before it is back in its lane
+    // past the parked car, a plan horizon on.
+    let going = wait_with_a_car_coming_up(150.0, seconds);
     assert_eq!(scalar(&going, "passing"), 1.0);
     assert!(going.scalar("pass_way_blocked").is_none());
+    assert!(going.scalar("pass_horizon_s").is_none());
 }
 
 /// While a parked car's pass is waited out, the indicator shows the side
@@ -544,7 +549,7 @@ fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
     let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
     let parked = Obstacle {
         centre_xy: [12.0, 0.9],
-        ..obstacle(10.0, 14.0, 0.9, 0.9, 1.0)
+        ..parked_from_10_m(14.0)
     };
     let shift = pass_shift(&parked, &geometry, 0.0, &config.passing);
     assert!(shift < -1.5, "{shift}");
@@ -552,16 +557,16 @@ fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
         heading: [velocity[0].signum(), 0.0],
         ..vehicle([x, y], velocity[0].hypot(velocity[1]))
     };
-    let horizon = config.horizon.duration_s();
+    // From rest, the target speed the cruise speed.
+    let sweep = pass_sweep_from(&config, 0.0, 14.0);
     way_round_is_clear(
         &[car],
         &[velocity],
         &table,
         0.0,
-        0.0,
-        &parked,
+        Some(&parked),
         shift,
-        horizon,
+        &sweep,
         &geometry,
         &config.passing,
     )
@@ -573,9 +578,9 @@ fn the_way_round_is_clear_only_of_traffic_that_stays_out_of_it() {
     // along it: in the way.
     assert!(!way_round_clear_of(-20.0, -3.2, [8.3, 0.0]));
     assert!(!way_round_clear_of(40.0, -3.2, [-8.3, 0.0]));
-    // Too far behind to reach the ego within the horizon, or already past
-    // the parked car going away: clear.
-    assert!(way_round_clear_of(-60.0, -3.2, [8.3, 0.0]));
+    // Too far behind to reach the ego before it is back in its lane, or
+    // already past the parked car going away: clear.
+    assert!(way_round_clear_of(-120.0, -3.2, [8.3, 0.0]));
     assert!(way_round_clear_of(25.0, -3.2, [8.3, 0.0]));
     // On the other side, or behind the ego in its own lane: not where the
     // pass goes.
@@ -584,6 +589,81 @@ fn the_way_round_is_clear_only_of_traffic_that_stays_out_of_it() {
     // Standing still is `collision_free`'s business; the parked car itself
     // is what is gone round.
     assert!(way_round_clear_of(20.0, -3.2, [0.0, 0.0]));
+}
+
+/// A car parked 0.9 m left of the route, from 10 m ahead to `front_m`.
+fn parked_from_10_m(front_m: f64) -> Obstacle {
+    obstacle(10.0, front_m, 0.9, 0.9, 1.0)
+}
+
+/// How long and how far going round a car parked from 10 m ahead to
+/// `front_m` keeps an ego starting at `speed` out of its lane, the target
+/// speed `config`'s cruise speed.
+fn pass_sweep_from(config: &StlDriverConfig, speed: f64, front_m: f64) -> PassSweep {
+    let geometry = PassGeometry::new(config);
+    let back = pass_back_m(config, &geometry, 0.0, &parked_from_10_m(front_m));
+    PassSweep::new(config, 0.0, back, speed, config.cruise_speed_mps)
+}
+
+#[test]
+fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
+    let config = config();
+    let geometry = PassGeometry::new(&config);
+    let plan_s = config.horizon.duration_s();
+    // From rest: back in its lane once its rear is past the car and its
+    // plans have settled back onto the route, 32 m on (8 m/s x 4 s); got
+    // to speeding up at the pace to the cruise speed; and a plan horizon
+    // on, as far as its plans see.
+    let sweep = pass_sweep_from(&config, 0.0, 14.0);
+    let back = 14.0 + geometry.ego_rear_m + 32.0;
+    close(sweep.back_m, back, 1e-12);
+    let pace = config.limits.pace_accel_mps2;
+    let ramp_s = 8.0 / pace;
+    let ramp_m = 0.5 * pace * ramp_s * ramp_s;
+    close(
+        sweep.horizon_s,
+        ramp_s + (back - ramp_m) / 8.0 + plan_s,
+        1e-9,
+    );
+    // Well over the plan horizon it used to look over.
+    assert!(sweep.horizon_s > 2.0 * plan_s, "{}", sweep.horizon_s);
+    // Under way, or with less to get past, sooner.
+    assert!(pass_sweep_from(&config, 5.0, 14.0).horizon_s < sweep.horizon_s);
+    assert!(pass_sweep_from(&config, 0.0, 12.0).horizon_s < sweep.horizon_s);
+    assert!(pass_sweep_from(&config, 0.0, 20.0).horizon_s > sweep.horizon_s);
+    // At a standstill imposed on it, the ego is reckoned to creep round.
+    let mut stopped = config.clone();
+    stopped.cruise_speed_mps = 0.0;
+    let held = pass_sweep_from(&stopped, 0.0, 14.0);
+    assert!(held.horizon_s.is_finite() && held.horizon_s > sweep.horizon_s);
+    // Where the ego can have got by a time: from where it is, as fast as a
+    // plan may go, and no farther than back in its lane.
+    close(sweep.reach_m(0.0), 0.0, 1e-12);
+    assert!(sweep.reach_m(2.0) > 0.0 && sweep.reach_m(2.0) < 4.0 + 1e-9);
+    close(sweep.reach_m(sweep.horizon_s), back, 1e-12);
+    // The numbers `docs/RULES.md` quotes, with the default settings: about
+    // 12.5 s looked over, and a 4.6 m car's centre held within about 55 m
+    // ahead (the band's 52 m, half the car and `collision_margin_m`).
+    close(sweep.horizon_s, 12.5, 0.05);
+    close(back + geometry.ego_ahead_m, 52.0, 0.1);
+    close(
+        back + geometry.ego_ahead_m + 2.3 + config.limits.collision_margin_m,
+        55.0,
+        0.2,
+    );
+}
+
+#[test]
+fn traffic_further_off_than_a_plan_horizon_can_still_block_the_way_round() {
+    // 8 m/s from 100 m: more than 4 s off the parked car, but it reaches
+    // the ego while the ego is still out of its lane.
+    assert!(!way_round_clear_of(100.0, -3.2, [-8.0, 0.0]));
+    // From 200 m it does not; faster, it does again.
+    assert!(way_round_clear_of(200.0, -3.2, [-8.0, 0.0]));
+    assert!(!way_round_clear_of(200.0, -3.2, [-13.9, 0.0]));
+    // The same for a car coming up behind in the lane the pass moves into.
+    assert!(!way_round_clear_of(-100.0, -3.2, [13.9, 0.0]));
+    assert!(way_round_clear_of(-200.0, -3.2, [13.9, 0.0]));
 }
 
 /// A pedestrian-sized obstacle standing still `offset_m` left of the

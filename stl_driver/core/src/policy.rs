@@ -17,8 +17,9 @@ use crate::geometry::Pose;
 use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, pass_shift,
-    way_round_is_clear, Obstacle, PassGeometry, PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
+    choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_back_m, pass_offsets,
+    pass_shift, way_round_is_clear, Obstacle, PassGeometry, PassSweep, PassingHistory,
+    STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -395,6 +396,7 @@ impl StlDriver {
         };
 
         let velocity_limit = input.velocity_limit_mps.filter(|v| v.is_finite());
+        let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
         let offset = if input.lateral_offset_m.is_finite() {
             input.lateral_offset_m
         } else {
@@ -421,7 +423,7 @@ impl StlDriver {
             offset_here = offsets[0];
             shifted = Some(shift_route(route, &offsets));
         } else if let Some(frame) = published.clone() {
-            let (pass, scalars) = self.pass_offsets(route, &anchor, input, &frame);
+            let (pass, scalars) = self.pass_offsets(route, &anchor, input, &frame, target_speed);
             pass_scalars = scalars;
             match pass {
                 Pass::Going { offsets, target } => {
@@ -635,6 +637,7 @@ impl StlDriver {
         anchor: &Pose,
         input: &StepInput,
         frame: &Frame,
+        target_speed: f64,
     ) -> (Pass, Scalars) {
         let passing = &self.config.passing;
         let geometry = &self.pass_geometry;
@@ -670,7 +673,12 @@ impl StlDriver {
         let in_lane = memory
             .lane_anchor_m
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
-        let clear = |o: &Obstacle| {
+        // How long and how far going round keeps the ego out of its lane.
+        let sweep = obstacle.map(|o| {
+            let back = pass_back_m(&self.config, geometry, *station0, &o);
+            PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
+        });
+        let clear = |o: &Obstacle, sweep: &PassSweep| {
             let to_rig = anchor.inverse();
             let velocities: Vec<P2> = input
                 .actors
@@ -684,16 +692,16 @@ impl StlDriver {
                 &actors,
                 &velocities,
                 table,
-                *station0,
                 *here,
-                o,
+                Some(o),
                 shift(o, memory.pass_widen_m),
-                self.config.horizon.duration_s(),
+                sweep,
                 geometry,
                 passing,
             )
         };
-        let going = obstacle.filter(|o| go && (!in_lane || clear(o)));
+        let going =
+            obstacle.filter(|o| go && (!in_lane || sweep.is_some_and(|sweep| clear(o, &sweep))));
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
@@ -725,6 +733,10 @@ impl StlDriver {
         scalars.set("stl_pass_go", go_score);
         if blocked {
             scalars.set("pass_way_blocked", 1.0);
+            if let Some(sweep) = &sweep {
+                scalars.set("pass_horizon_s", sweep.horizon_s);
+                scalars.set("pass_back_m", sweep.back_m - station0);
+            }
         }
         if let Some(o) = &obstacle {
             scalars.set("pass_obstacle_offset_m", o.offset_m);

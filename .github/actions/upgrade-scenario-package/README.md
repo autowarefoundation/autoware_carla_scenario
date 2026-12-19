@@ -21,7 +21,11 @@ what it did. An upgrade that changed the scenario's behaviour is labelled
 `scenario-behavior-changed`, or, with `on-behavior-change: fail`, it fails
 the step and opens no pull request.
 
-In the package's repository:
+`scenario-document export` writes this workflow into the package
+(`.github/workflows/upgrade-scenario-package.yml`, pinned to the exporting
+release; every upgrade pins it to the new one). Commit it with the package,
+or export with `--no-upgrade-workflow` to leave it out. By hand, in the
+package's repository:
 
 ```yaml
 name: Upgrade the scenario package
@@ -39,7 +43,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
         with:
-          # The scenario's map: without it the upgrade is not compared.
+          # The scenario's map. Optional: by default, the files the
+          # document's map section names, if they are in the repository.
           xodr: maps/my_map.xodr
           osm: maps/my_map.osm
 ```
@@ -55,6 +60,16 @@ What to know before using it:
   be 34.12.0 or later, the first whose STL driver is on PyPI. It also needs a
   package that depends on a release, not on a git commit or a local path.
   Otherwise the upgrade runs uncompared, and the pull request says why.
+- **Allow Actions to open pull requests.** By default the workflow's
+  `GITHUB_TOKEN` may not open pull requests. Turn on *Settings → Actions →
+  General → Allow GitHub Actions to create and approve pull requests* (for an
+  organization's repository, the organization may have to allow it first).
+  Otherwise the branch is pushed but opening the pull request fails with 403.
+  A token passed as `token` does not need the setting.
+- **Schedule.** GitHub turns off a public repository's scheduled workflows
+  after 60 days without activity; `workflow_dispatch` runs the upgrade by
+  hand. Run it by hand once after adding the workflow, to see the first pull
+  request open.
 - **Token.** A pull request opened with the workflow's own `GITHUB_TOKEN`
   starts no workflows. To have the package's CI run on the pull request,
   pass a GitHub App's or a personal access token (contents and pull-requests

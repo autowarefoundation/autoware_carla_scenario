@@ -714,11 +714,13 @@ impl StlDriverConfig {
         let l = &self.limits;
         let target = target_speed_mps.max(0.0);
         let v0 = current_speed_mps.max(0.0).min(target);
-        let duration = self.horizon.duration_s();
-        let ramp_s = duration.min((target - v0) / l.pace_accel_mps2);
-        let ramp_m = v0 * ramp_s + 0.5 * l.pace_accel_mps2 * ramp_s.powi(2);
-        let end_speed = v0 + l.pace_accel_mps2 * ramp_s;
-        l.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
+        l.pace_fraction
+            * crate::rollout::ramp_distance_m(
+                v0,
+                target,
+                l.pace_accel_mps2,
+                self.horizon.duration_s(),
+            )
     }
 
     /// Distance `makes_progress` asks the plan to cover: scaled by the speed
