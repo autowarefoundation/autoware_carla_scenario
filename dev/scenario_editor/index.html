@@ -2968,13 +2968,35 @@ newer than the release reading it is refused, by the editor too (a draft a
 newer version of this site saved, for one): open it in that version
 (<code>&lt;site&gt;/&lt;version&gt;/editor/</code>), or upgrade the framework.</p>
 <h3 id="upgrading-an-exported-package">Upgrading an exported package<a class="headerlink" href="#upgrading-an-exported-package" title="Permanent link">&para;</a></h3>
-<p>The editor explains it for a given package: import the package's
-<code>scenario/manifest.yaml</code> (<em>Drafts</em> → <em>Upgrade a package…</em>, or drop it on the
-page). It shows which release exported the package and which this editor is,
-and the script that upgrades it -- and, for a package exported with 34.12.0 or
-later, previews it before and after on mini-carla and compares the two runs
-(below). A document imported in an older format is converted to the current
-one, and the editor says so.</p>
+<p>The editor does it in the browser: <em>Drafts</em> → <em>Upgrade a package…</em>, then
+choose the package's folder. It shows which release exported the package and
+which this editor is, and <em>Upgrade</em> then</p>
+<ol>
+<li>runs the scenario's preview on the release the package was exported with
+   (that release's editor bundle on this site, <code>&lt;site&gt;/&lt;old&gt;/editor/wheels/</code>),</li>
+<li>upgrades the package -- <code>scenario-document upgrade</code>, in Pyodide --,</li>
+<li>runs the upgraded scenario's preview on this release, and</li>
+<li>compares the two runs (<code>compare-runs</code>, below),</li>
+</ol>
+<p>and lists what the upgrade changes and whether the scenario still does what
+it did. Nothing is written until you say so: in Chromium-based browsers the
+changes are written into the folder; elsewhere they download as a zip to
+extract over it. The preview runs on the map the document names when the
+site ships it, or on the map loaded in the editor if it is that one; without
+one, the upgrade still runs, uncompared. Dropping a package's
+<code>scenario/manifest.yaml</code> on the page opens the same dialog. A document
+imported in an older format is converted to the current one, and the editor
+says so.</p>
+<p>uv does not run in a browser, so the upgraded package is locked from the
+release's <strong>lock template</strong> (<code>&lt;site&gt;/&lt;version&gt;/editor/lock-template.json</code>,
+<code>scenario-document lock-template</code>): the <code>uv.lock</code> of a package exported with
+that release, which differs from any other package's only in the package's
+own name. The release workflow publishes it once the release is on PyPI. The
+lock is the one <code>uv lock</code> writes; run <code>uv sync --locked</code> and the package's
+tests after the upgrade, and <code>scenario-document export</code> for a new wheelhouse.
+A development build of the editor (<code>&lt;site&gt;/dev/editor/</code>) has no lock
+template: there, and on the command line, the dialog's script does the same
+with the CLI:</p>
 <p>An exported package is generated from its document, so it is upgraded by
 exporting the document again with the newer release -- <code>scenario-document
 upgrade</code> does that in place:</p>
@@ -3066,7 +3088,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 05:14:15 UTC"><span class="timeago" datetime="2026-12-19T05:14:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 05:14:15 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 05:45:21 UTC"><span class="timeago" datetime="2026-12-19T05:45:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 05:45:21 UTC">2026-12-19</span>
   </span>
 
     
