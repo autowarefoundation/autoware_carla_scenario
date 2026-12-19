@@ -218,6 +218,18 @@ def _max_drift(
     return worst, when, shared
 
 
+def _check_tolerance(name: str, value: float) -> float:
+    """*value*, the tolerance *name*, checked: a number >= 0 (#3728).
+
+    Every comparison with NaN is false, so a NaN tolerance let any drift
+    through; a negative one broke identical runs.  ``inf`` is kept, as
+    ``scenario-difftest`` keeps it: a tolerance that ignores that change.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+        raise ValueError(f"{name} must be a number >= 0, not {value!r}")
+    return value
+
+
 def compare_runs(
     before: str | Path,
     after: str | Path,
@@ -231,8 +243,11 @@ def compare_runs(
     ``*_result.json`` and one ``*.trajectory.jsonl``).
 
     Raises:
+        ValueError: A tolerance is not a number >= 0 (NaN, negative, a bool).
         RunReadError: Either directory does not hold one readable run.
     """
+    _check_tolerance("position_tolerance", position_tolerance)
+    _check_tolerance("time_tolerance", time_tolerance)
     a, b = _read(Path(before)), _read(Path(after))
     comparison = RunComparison(before=str(a.directory), after=str(b.directory))
     breaking, notes = comparison.breaking, comparison.notes
@@ -289,7 +304,8 @@ def compare_runs(
         if drift > position_tolerance:
             breaking.append(
                 f"actor {role}: drifted {drift:.2f} m (more than "
-                f"{position_tolerance:g} m) at {when:.2f} s"
+                f"{position_tolerance:g} m)"
+                + (f" at {when:.2f} s" if when is not None else "")
             )
         elif drift > 0:
             notes.append(f"actor {role}: drifted at most {drift:.3f} m")
