@@ -63,6 +63,7 @@ from .model import (
     STRAIGHT_MAX_TURN_DEG,
     JunctionSegmentSpec,
     LaneSegmentSpec,
+    Range,
     RouteMatch,
     RouteSearchSpec,
     RouteSegmentMatch,
@@ -134,6 +135,9 @@ def _net_heading_change(
 class _Search:
     spec: RouteSearchSpec
     features: MapFeatures
+    #: Each junction segment's sight distances asked for, by its index in
+    #: ``spec.segments`` (:meth:`~.model.JunctionSegmentSpec.sight_ranges`).
+    sights: dict[int, list[tuple[str, Range]]] = field(default_factory=dict)
     expansions: int = 0
     # Set by __post_init__; declared, but no part of what the dataclass
     # compares or shows.
@@ -381,7 +385,9 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
+            self._junction_ok[key] = self._junction_fits(
+                seg, way, entry, exit_, self.sights.get(k)
+            )
         return self._junction_ok[key]
 
     def _junction_fits(
@@ -390,6 +396,7 @@ class _Search:
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
         exit_: Optional[ConstLanelet],
+        sights: Optional[list[tuple[str, Range]]],
     ) -> bool:
         f = self.features
         if seg.turn != "any" and junction_turn(f, way) != seg.turn:
@@ -419,9 +426,9 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        if seg.needs_sight:
+        if sights:
             sight = f.junction_sight(way, entry)
-            for side, wanted in seg.sight_ranges(f.traffic_side()):
+            for side, wanted in sights:
                 if side not in sight or not wanted.contains(sight[side]):
                     return False
         if seg.paths or any(
@@ -590,12 +597,14 @@ def find_route_matches(
             "a sight distance needs the map's point cloud map, and the map "
             "features given carry no static background"
         )
-    # A sight distance asked for by the traffic on a map that does not tell
-    # it is refused before the search too.
-    for seg in spec.segments:
-        if isinstance(seg, JunctionSegmentSpec) and seg.needs_traffic_side:
-            seg.sight_ranges(features.traffic_side())
-    search = _Search(spec, features)
+    # Each segment's sight sides by the map's traffic side, once: a map that
+    # does not tell it is refused before the search too.
+    sights = {
+        k: seg.sight_ranges(features.traffic_side() if seg.needs_traffic_side else None)
+        for k, seg in enumerate(spec.segments)
+        if isinstance(seg, JunctionSegmentSpec) and seg.needs_sight
+    }
+    search = _Search(spec, features, sights)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.
     stop_after = spec.max_matches if spec.seed is None else None

@@ -17,12 +17,13 @@ from typing import Any
 import numpy as np
 import pytest
 
-from autoware_carla_scenario.authoring.models import RouteSearch
+from autoware_carla_scenario.authoring.models import JunctionSegment, RouteSearch
 from autoware_carla_scenario.maps.cache import GitMapCache, is_lfs_pointer
 from autoware_carla_scenario.maps.resolver import resolve_map
 from autoware_carla_scenario.route import sight
 from autoware_carla_scenario.route.geometry import MapFeatures
 from autoware_carla_scenario.route.model import (
+    SIGHT_KEYS,
     JunctionSegmentSpec,
     RouteSearchSpec,
     parse_route_search,
@@ -283,6 +284,35 @@ class TestTheSightKeys:
         assert route.segments[0].summary().endswith("sight kerb <= 20 m")
         spec = parse_route_search(route.to_sweep_dict())
         assert _junction_of(spec).sight("kerb").max == pytest.approx(20.0)
+
+    def test_the_document_has_every_sight_key(self) -> None:
+        assert {
+            key for key in JunctionSegment.model_fields if key.startswith("sight_")
+        } == set(SIGHT_KEYS)
+
+    @pytest.mark.parametrize(
+        ("wanted", "bounds", "shown"),
+        [
+            ({"min": 0}, (None, None), None),
+            ({"min": 0, "max": 250}, (None, None), None),
+            ({"min": 0, "max": 20}, (None, 20.0), "<= 20 m"),
+            ({"min": 30, "max": 100}, (30.0, None), ">= 30 m"),
+        ],
+    )
+    def test_a_bound_holding_every_sight_is_parsed_open(
+        self, wanted: dict[str, float], bounds: tuple[Any, Any], shown: Any
+    ) -> None:
+        # The search and the editor's summary read the range alike.
+        route = RouteSearch.model_validate(
+            {"segments": [{"kind": "junction", "sight_offside": wanted}]}
+        )
+        sight = _junction_of(parse_route_search(route.to_sweep_dict())).sight_offside
+        assert (sight.min, sight.max) == bounds
+        summary = route.segments[0].summary()
+        if shown is None:
+            assert "sight" not in summary
+        else:
+            assert summary.endswith(f"sight offside {shown}")
 
 
 def _write_pcd(path: Path, points: np.ndarray) -> None:

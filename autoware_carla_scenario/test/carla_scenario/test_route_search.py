@@ -212,16 +212,26 @@ class TestParsing:
         assert str(error.value) == "segments[0].sight_right.max must not be negative"
 
     @pytest.mark.parametrize(
-        "sight", [{"min": 100}, 100, {"max": 0}, 0, {"min": 0, "max": 150}]
+        ("sight", "asked"),
+        [
+            ({"min": 100}, True),
+            (100, True),
+            ({"max": 0}, True),
+            (0, True),
+            # Holds every sight distance: taken, and parsed as asking nothing.
+            ({"min": 0, "max": 150}, False),
+        ],
     )
-    def test_a_sight_the_search_can_meet_is_taken(self, sight: Any) -> None:
+    def test_a_sight_the_search_can_meet_is_taken(
+        self, sight: Any, asked: bool
+    ) -> None:
         # A lane seen all the way measures exactly 100 m, a corner blind
         # from the start 0 m (lane_sight).
         (junction,) = parse_route_search(
             {"segments": [_junction(sight_left=sight)]}
         ).segments
         assert isinstance(junction, JunctionSegmentSpec)
-        assert junction.sight_left.is_set
+        assert junction.sight_left.is_set is asked
 
     @pytest.mark.parametrize(
         "length", [{"min": 300}, {"min": 400, "max": 500}, {"min": 0}, {}]
