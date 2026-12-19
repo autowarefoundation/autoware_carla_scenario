@@ -2691,6 +2691,12 @@ uv run scenario-document export my_scenario.yaml -o exports/
 # ... or the wheelhouse alone, zipped under its own directory
 uv run scenario-document export my_scenario.yaml -o my_scenario.zip
 
+# Upgrade an exported package to this release: migrate its document, export
+# it again, and replace only the files the export generates (-n: list what
+# would change). To upgrade to a given release, run that one:
+#   uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade PKG
+uv run scenario-document upgrade exports/my_scenario_scenario -n
+
 # Write the schema the web editor generates its forms from
 uv run scenario-document schema -o editor_schema.json
 ```
