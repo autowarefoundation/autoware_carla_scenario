@@ -497,7 +497,9 @@ class RouteCrosswalkPose:
     Args:
         junction: Which junction of the route, from 0.
         leg: ``entry`` or ``exit``.
-        side: ``left`` or ``right`` of the ego's path.
+        side: ``left`` or ``right`` of the ego's path; ``kerb`` the side away
+            from its opposite traffic, ``opposite`` the side towards it, as
+            the map has them on the leg's lane.
         along: Metres along the crosswalk from that end; negative is behind it.
         yaw: Heading relative to facing across; ``None`` faces along the
             trajectory.
@@ -510,7 +512,7 @@ class RouteCrosswalkPose:
     yaw: Optional[float] = None
 
     def __post_init__(self) -> None:
-        from ..route.model import CROSSWALK_LEGS, SIDES  # noqa: PLC0415
+        from ..route.model import CROSSWALK_LEGS, PLACEMENT_SIDES  # noqa: PLC0415
 
         object.__setattr__(
             self, "along", _finite("RouteCrosswalkPose", "along", self.along)
@@ -523,7 +525,7 @@ class RouteCrosswalkPose:
             raise ValueError("RouteCrosswalkPose.junction counts from 0")
         object.__setattr__(self, "junction", junction)
         _one_of("RouteCrosswalkPose", "leg", self.leg, CROSSWALK_LEGS)
-        _one_of("RouteCrosswalkPose", "side", self.side, SIDES)
+        _one_of("RouteCrosswalkPose", "side", self.side, PLACEMENT_SIDES)
 
 
 @dataclass(frozen=True)
@@ -537,7 +539,9 @@ class RouteRoadsidePose:
 
     Args:
         ds: Metres along the route from the base.
-        side: ``left`` or ``right`` of the route's direction.
+        side: ``left`` or ``right`` of the route's direction; ``kerb`` the
+            side away from its opposite traffic, ``opposite`` the side towards
+            it, as the map has them on the route's lane there.
         kerb_distance: Metres beyond the road's edge.
         yaw: Heading relative to the route's direction; ``None`` faces along
             the trajectory.
@@ -551,7 +555,7 @@ class RouteRoadsidePose:
     anchor: Optional[str] = None
 
     def __post_init__(self) -> None:
-        from ..route.model import SIDES  # noqa: PLC0415
+        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
 
         object.__setattr__(self, "ds", _finite("RouteRoadsidePose", "ds", self.ds))
         object.__setattr__(
@@ -562,7 +566,7 @@ class RouteRoadsidePose:
         object.__setattr__(
             self, "yaw", _finite_or_none("RouteRoadsidePose", "yaw", self.yaw)
         )
-        _one_of("RouteRoadsidePose", "side", self.side, SIDES)
+        _one_of("RouteRoadsidePose", "side", self.side, PLACEMENT_SIDES)
         _check_anchor("RouteRoadsidePose", self.anchor)
 
 

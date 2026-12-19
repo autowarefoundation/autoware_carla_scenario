@@ -351,7 +351,7 @@ directly from Python:
 | `StopLineOffsetBinding` | `type: stop_line_offset`: the `s` `offset` metres (default 15) before the nearest stop line ahead (e.g. `ego.spawn_s`), walked back onto a predecessor lanelet (one that is not a left or right turn, then the straightest) where the line is nearer than that, and forward onto the lanelet after the pick that holds the spawn where the line is more than that past the pick's end; with `through_junction: false` never onto a junction lanelet (the pick is dropped instead). |
 | `StopLineApproachBinding` | `type: stop_line_approach`: the ID of the lanelet a `stop_line_offset` spawn with the same `offset` is on (the pick, the predecessor it walks back to, or the lanelet after the pick it walks forward to). |
 | `RouteThroughBinding` | `type: route_through`: the pick and the `depth` lanelets after it (lowest ID at a fork), or only the last one's ID with `last_only: true`; `through_junction: true` walks on out of a junction. |
-| `AdjacentBinding` | `type: adjacent`: the ID of the lanelet beside the pick, on its `side` (`left` or `right`), that a vehicle may change into. |
+| `AdjacentBinding` | `type: adjacent`: the ID of the lanelet beside the pick, on its `side` (`left` or `right`; or `kerb` / `opposite`, the side away from / towards the pick's opposite traffic, read off the map -- see [Sides named by the traffic](logical_scenarios.md#sides-named-by-the-traffic)), that a vehicle may change into. |
 | `MatchedBinding` | `type: matched`: the ID of the picked lanelet itself, for a second slot that follows the pick. |
 | `load_lanelet2_map` | Lightweight Lanelet2 loader used outside of CARLA. |
 

@@ -566,7 +566,11 @@ class AdjacentBinding:
             side: left
 
     The lane ``has_adjacent`` asks about, from the routing graph's ``left`` /
-    ``right``. A pick with no such lane on that side raises, and the case is
+    ``right``. ``side: kerb`` is the side away from the pick's opposite
+    traffic and ``side: opposite`` the side towards it, read off the map at
+    the pick's middle (:meth:`~..route.geometry.MapFeatures.placement_side`),
+    so one sweep binds the lane on the kerb side in left- and right-hand
+    traffic.  A pick with no such lane on that side raises, and the case is
     dropped.
     """
 
@@ -574,9 +578,12 @@ class AdjacentBinding:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        if self.side not in ("left", "right"):
+        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
+
+        if self.side not in PLACEMENT_SIDES:
             raise ValueError(
-                f"adjacent side must be 'left' or 'right', got {self.side!r}"
+                f"adjacent side must be one of {', '.join(PLACEMENT_SIDES)}, "
+                f"got {self.side!r}"
             )
 
     def resolve(
@@ -591,18 +598,50 @@ class AdjacentBinding:
         if routing_graph is None:
             routing_graph = create_routing_graph(lanelet_map)
         lanelet = lanelet_map.laneletLayer[lanelet_id]
+        side = _placement_side(self.side, lanelet, lanelet_map, routing_graph)
         beside: Optional[ConstLanelet] = None
-        if self.side == "left":
+        if side == "left":
             beside = routing_graph.left(lanelet)
         else:
             beside = routing_graph.right(lanelet)
         if beside is None:
             raise ValueError(
                 f"[{self.target_key}] lanelet {lanelet_id} has no lane to change "
-                f"into on its {self.side}."
+                f"into on its {_named(self.side, side)}."
             )
         found: ConstLanelet = beside
         return BindingResult(value=found.id)
+
+
+def _placement_side(
+    side: str,
+    lanelet: ConstLanelet,
+    lanelet_map: LaneletMap,
+    routing_graph: RoutingGraph,
+) -> str:
+    """*side* of *lanelet* at its middle as ``left`` or ``right``."""
+    if side in ("left", "right"):
+        return side
+    from ..route.geometry import MapFeatures  # noqa: PLC0415
+    from ..trajectory.relative_lane import _centreline, _point_at  # noqa: PLC0415
+
+    features = _FEATURES.get(id(lanelet_map))
+    if features is None or features.map is not lanelet_map:
+        features = MapFeatures(lanelet_map, routing_graph)
+        _FEATURES.clear()
+        _FEATURES[id(lanelet_map)] = features
+    x, y = _point_at(_centreline(lanelet), features.length(lanelet) / 2.0)
+    return features.placement_side(side, lanelet, x, y)
+
+
+def _named(side: str, resolved: str) -> str:
+    """How an error names *side*: ``kerb side (right)``, or ``left``."""
+    return resolved if side == resolved else f"{side} side ({resolved})"
+
+
+#: The last map's :class:`~..route.geometry.MapFeatures`, so a sweep's cases
+#: read its traffic side once, not once a case.
+_FEATURES: dict[int, Any] = {}
 
 
 @dataclass

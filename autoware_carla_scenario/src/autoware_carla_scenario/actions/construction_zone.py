@@ -36,6 +36,7 @@ a zone with none of its props is refused at setup
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import operator
@@ -259,6 +260,9 @@ class ConstructionZoneAction(_BackendAction):
         so every kind's prop counts."""
         kinds = set(self._blueprints)
         if self._route_pose is None:
+            # Which side it closes from does not change its kinds; a kerb or
+            # opposite side is not known before the map is.
+            settings = dataclasses.replace(self._settings, side="right")
             try:
                 kinds = {
                     item.kind
@@ -266,7 +270,7 @@ class ConstructionZoneAction(_BackendAction):
                         self._start_s,
                         self._end_s,
                         _DEFAULT_LANE_WIDTH_M,
-                        self._settings,
+                        settings,
                     )
                 }
             except ValueError:
@@ -387,7 +391,13 @@ class ConstructionZoneAction(_BackendAction):
         features = MapFeatures(manager.lanelet_map, manager.routing_graph)
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
-        objects = construction_layout(start_s, end_s, width, self._settings)
+        try:
+            settings = _sided(self._settings, features, start, start_s)
+        except ValueError as exc:
+            logger.warning("%s: not placed -- %s", self.label, exc)
+            self._cleared = True
+            return
+        objects = construction_layout(start_s, end_s, width, settings)
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
@@ -595,6 +605,26 @@ def _bound_distance(
             ).distance
         )
     )
+
+
+def _sided(
+    settings: ConstructionSettings,
+    features: MapFeatures,
+    lanelet: "ConstLanelet",
+    s: float,
+) -> ConstructionSettings:
+    """*settings* with a ``kerb`` or ``opposite`` side resolved to ``left`` or
+    ``right`` on *lanelet* at *s* (:meth:`~..route.geometry.MapFeatures.placement_side`).
+
+    Raises:
+        ValueError: If the map cannot tell which side that is.
+    """
+    if settings.side in ("left", "right"):
+        return settings
+    points = _centreline(lanelet)
+    x, y = _point_at(points, min(max(s, 0.0), features.length(lanelet)))
+    side = features.placement_side(settings.side, lanelet, x, y)
+    return dataclasses.replace(settings, side=side)
 
 
 def _lane_width(lanelet: "ConstLanelet", s: float) -> float:

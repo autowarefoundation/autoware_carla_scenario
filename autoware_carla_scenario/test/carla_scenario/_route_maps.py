@@ -470,3 +470,51 @@ def routing_graph(lanelet_map: Any) -> Any:
         lanelet2.traffic_rules.Participants.Vehicle,
     )
     return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+
+
+def mirrored(lanelet_map: Any) -> Any:
+    """*lanelet_map* reflected across the x axis (``y`` negated): a map of
+    right-hand traffic becomes one of left-hand traffic, and the other way.
+
+    Every lanelet keeps its id, and the bounds that two lanelets share stay
+    shared; each lanelet's left and right bounds swap, as its left is now its
+    right, and so do its ``turn_direction``'s ``left`` and ``right``.
+    Regulatory elements are left out.
+    """
+    out = LaneletMap()
+    points: dict[int, Any] = {}
+    lines: dict[tuple[int, ...], Any] = {}
+
+    def point(p: Any) -> Any:
+        found = points.get(int(p.id))
+        if found is None:
+            found = Point3d(int(p.id), p.x, -p.y, p.z)
+            points[int(p.id)] = found
+        return found
+
+    def line(bound: Any) -> Any:
+        ids = tuple(int(p.id) for p in bound)
+        if ids in lines:
+            return lines[ids]
+        if ids[::-1] in lines:
+            return lines[ids[::-1]].invert()
+        made = LineString3d(
+            int(bound.id), [point(p) for p in bound], AttributeMap(bound.attributes)
+        )
+        lines[ids] = made
+        return made
+
+    swap = {"left": "right", "right": "left"}
+    for each in sorted(lanelet_map.laneletLayer, key=lambda ll: int(ll.id)):
+        attributes = {key: str(value) for key, value in each.attributes.items()}
+        if attributes.get("turn_direction") in swap:
+            attributes["turn_direction"] = swap[attributes["turn_direction"]]
+        out.add(
+            Lanelet(
+                int(each.id),
+                line(each.rightBound),
+                line(each.leftBound),
+                AttributeMap(attributes),
+            )
+        )
+    return out

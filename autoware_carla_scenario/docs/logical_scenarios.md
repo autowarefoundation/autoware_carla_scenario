@@ -368,10 +368,13 @@ from 0.
   map's junction.
 * **`crosswalk`** -- the crosswalk across the `leg` (`entry`/`exit`) of
   junction `junction` (of several, the one nearest the junction). `side` picks
-  its end on the ego's left or right; `along` is metres from that end towards
+  its end on the ego's left or right, or by the traffic: `kerb` or `opposite`
+  ([Sides named by the traffic](#sides-named-by-the-traffic), read on the
+  leg's road lanelet at the junction's end of it); `along` is metres from that end towards
   the other (negative: behind the end, on the pavement). Faces across.
 * **`roadside`** -- abreast of route s `base + ds`, beyond the road's edge on
-  `side` -- past every same-direction lane and, when the opposite road is on
+  `side` (`left`, `right`, or `kerb` / `opposite`: [Sides named by the
+  traffic](#sides-named-by-the-traffic)) -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
   point ([Lanes beside](#lanes-beside)) -- `kerb_distance` metres out
   (negative: onto the road). The kerb is the outer lane's outer bound --
@@ -680,10 +683,11 @@ generated from a requirement asks for -- needs no lanelet of one map:
     route_pose: "lane anchor=junction:0:entry ds=-80"
     start_s: 0
     end_s: 40
-    side: right
+    side: kerb
 ```
 
-A pose with no `anchor` counts from the ego as the zone appears. A pose
+`side: kerb` closes the lane from its kerb side on either traffic direction
+([Sides named by the traffic](#sides-named-by-the-traffic)). A pose with no `anchor` counts from the ego as the zone appears. A pose
 the run cannot place (no route, a lane that is not there) is said with a
 warning and the zone is not placed; the run goes on. The validator refuses a
 `route_pose` that is not one `lane` vertex, or has an `offset` or a `yaw`,
@@ -1756,6 +1760,44 @@ lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
 (opposite road on the right) answers the same way as a right-hand one. For
 the search's `opposite_lane`, a lanelet "has" an opposite lane when one is
 abreast of its middle.
+
+### Sides named by the traffic
+
+A placement's `side` names a side of the lane: `left` or `right` of its
+direction of travel, which ties the document to one traffic direction -- a
+car parked at the kerb is `side: left` in left-hand traffic and must be
+edited to `side: right` to run on a right-hand-traffic map (the CARLA towns).
+Two more values name the side by the traffic instead, and the map resolves
+them to `left` or `right` where the thing is placed:
+
+* **`kerb`** -- the side of the lane away from its opposite traffic: the
+  left in left-hand traffic, the right in right-hand traffic;
+* **`opposite`** -- the side towards it: the right in left-hand traffic, the
+  left in right-hand traffic.
+
+The side is read lane by lane: `opposite` is the side the opposite road is
+on abreast of the point ([Opposite lanes](#opposite-lanes)), `kerb` the
+other. On a lane with no opposite road beside it (a one-way road) or on a
+junction lanelet, the map's traffic side says: the side most of the map's
+two-way road lanelets (outside junctions) have their opposite lane on --
+asked in id order, until one side leads by **20** or every lanelet has
+answered. A map with no two-way road cannot tell, and refuses the
+placement. `left` and `right` keep their meaning.
+
+They are taken by a `roadside` route vertex's `side` (`kerb` is beyond the
+kerb past the lanes beside the route; `opposite` past the opposite road), a
+`crosswalk` vertex's `side` (read on the leg's road lanelet), a
+`construction_zone` / `urban_construction_zone` card's `side` (read where
+the zone starts, as it is placed), and the sweep's `adjacent` binding's
+`side` (read at the pick's middle):
+
+```yaml
+route_vertices: |
+  roadside anchor=start ds=40 side=kerb kerb_distance=1.0
+```
+
+places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
+alike.
 
 ## Caps and performance
 
