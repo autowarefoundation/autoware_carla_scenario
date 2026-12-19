@@ -423,6 +423,12 @@ pub struct Kinematics<R> {
     pub offset_ss: Vec<R>,
 }
 
+/// Distance over which a plan's lateral offset settles from the ego's to
+/// where the plan takes it, m: `max(8 m, cruise x horizon)`.
+pub fn offset_settle_m(config: &StlDriverConfig) -> f64 {
+    8.0f64.max(config.cruise_speed_mps * config.horizon.duration_s())
+}
+
 /// The integrated plan of `params` in `bounds`.
 pub fn kinematics<R: Real>(
     params: &[R; N_PARAMS],
@@ -435,7 +441,7 @@ pub fn kinematics<R: Real>(
     let n = horizon.n_steps;
     let (knots, offsets) = map_params(params, inputs.accel0_mps2, bounds);
     let times = bounds.times;
-    let reference = 8.0f64.max(config.cruise_speed_mps * horizon.duration_s());
+    let reference = offset_settle_m(config);
     let d0 = inputs.offset0_m;
     let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
     let mut k = Kinematics {

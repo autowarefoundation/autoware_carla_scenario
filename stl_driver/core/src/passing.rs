@@ -495,28 +495,98 @@ pub fn is_parked(obstacle: &Obstacle, geometry: &PassGeometry, passing: &Passing
         && pass_shift(obstacle, geometry, 0.0, passing).abs() <= passing.max_shift_m
 }
 
-/// How often over the horizon [`way_round_is_clear`] looks, s.
+/// How often over its horizon [`way_round_is_clear`] looks, s.
 const WAY_ROUND_STEP_S: f64 = 0.5;
 
-/// Whether the way round `obstacle` is clear of moving traffic over the next
-/// `horizon_s` (`docs/RULES.md`, passing): no road user moving at more than
-/// `stopped_speed_mps` -- in the lane the pass moves into, coming up behind
-/// in it or coming the other way -- is forecast, at constant velocity, to
-/// be on the ego's side of where it is now and within `collision_margin_m`
-/// of the band the ego sweeps moving `shift_m` across from `here_m`,
-/// anywhere from beside the ego to past the obstacle. `velocities` are the
-/// actors' velocities in the rig frame, in `actors`' order; the obstacle
-/// itself is not traffic.
+/// How long and how far a pass round an obstacle keeps the ego out of its
+/// lane (`docs/RULES.md`, passing): what [`way_round_is_clear`] has to
+/// look over.
+///
+/// The pass ends once the ego's rear is past the obstacle's front, where
+/// [`find_stopped_obstacle`] lets go of it; the ego is back in its lane
+/// once the plans' lateral offset has settled onto the route again, over
+/// [`crate::rollout::offset_settle_m`] more. The time to get there is
+/// reckoned as `makes_progress` paces the ego: speeding up from its speed
+/// at `pace_accel_mps2` to the target speed (never below `creep_speed_mps`)
+/// and holding it ([`crate::config::ramp_time_s`]) -- plus one plan
+/// horizon: until it is back, its plans see what comes within that horizon,
+/// and an ego still out of its lane stops for it there rather than get
+/// back. How far the ego can have got by a time is reckoned the other way,
+/// as fast as a plan may go: speeding up at the plan envelope's highest
+/// acceleration to `speed_tolerance_mps` over the target.
+///
+/// Only road users the runtime reports are looked at: an oncoming one
+/// farther off than its actor range is not held for (`docs/RULES.md`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassSweep {
+    /// Station of the ego's rig now, and where it is back in its lane, m.
+    pub station0_m: f64,
+    pub back_m: f64,
+    /// How long until the ego is back in its lane, and a plan horizon on, s.
+    pub horizon_s: f64,
+    speed0_mps: f64,
+    top_mps: f64,
+    accel_mps2: f64,
+}
+
+impl PassSweep {
+    pub fn new(
+        config: &StlDriverConfig,
+        geometry: &PassGeometry,
+        station0_m: f64,
+        obstacle: &Obstacle,
+        speed_mps: f64,
+        target_speed_mps: f64,
+    ) -> PassSweep {
+        let limits = &config.limits;
+        let back_m = (obstacle.front_m + geometry.ego_rear_m).max(station0_m)
+            + crate::rollout::offset_settle_m(config);
+        let paced = target_speed_mps.max(limits.creep_speed_mps);
+        let horizon_s = crate::config::ramp_time_s(
+            speed_mps.clamp(0.0, paced),
+            paced,
+            limits.pace_accel_mps2,
+            back_m - station0_m,
+        ) + config.horizon.duration_s();
+        let top_mps = target_speed_mps.max(0.0) + limits.speed_tolerance_mps;
+        PassSweep {
+            station0_m,
+            back_m,
+            horizon_s,
+            speed0_mps: speed_mps.clamp(0.0, top_mps),
+            top_mps,
+            accel_mps2: limits.plan_accel_envelope().1,
+        }
+    }
+
+    /// The farthest along the route the ego's rig can be `t_s` from now,
+    /// out of its lane, m.
+    pub fn reach_m(&self, t_s: f64) -> f64 {
+        let ahead =
+            crate::config::ramp_distance_m(self.speed0_mps, self.top_mps, self.accel_mps2, t_s);
+        (self.station0_m + ahead).min(self.back_m)
+    }
+}
+
+/// Whether the way round `obstacle` is clear of moving traffic until the
+/// ego is back in its lane (`docs/RULES.md`, passing): no road user moving
+/// at more than `stopped_speed_mps` -- in the lane the pass moves into,
+/// coming up behind in it or coming the other way -- is forecast, at
+/// constant velocity over `sweep.horizon_s`, to be on the ego's side of
+/// where it is now and within `collision_margin_m` of the band the ego
+/// sweeps moving `shift_m` across from `here_m`, anywhere from beside the
+/// ego to as far as it can have got by then ([`PassSweep::reach_m`]).
+/// `velocities` are the actors' velocities in the rig frame, in `actors`'
+/// order; the obstacle itself is not traffic.
 #[allow(clippy::too_many_arguments)]
 pub fn way_round_is_clear(
     actors: &[VehicleBox],
     velocities: &[P2],
     table: &RouteTable,
-    station0_m: f64,
     here_m: f64,
     obstacle: &Obstacle,
     shift_m: f64,
-    horizon_s: f64,
+    sweep: &PassSweep,
     geometry: &PassGeometry,
     passing: &Passing,
 ) -> bool {
@@ -525,10 +595,8 @@ pub fn way_round_is_clear(
     let margin = geometry.collision_margin_m;
     // Across, measured from where the ego is towards the side it moves to.
     let swept = side * (shift_m - here_m) + ego;
-    let (from, to) = (
-        station0_m - geometry.ego_behind_m,
-        obstacle.front_m + geometry.ego_behind_m,
-    );
+    let from = sweep.station0_m - geometry.ego_behind_m;
+    let horizon_s = sweep.horizon_s;
     let steps = (horizon_s / WAY_ROUND_STEP_S).ceil() as usize;
     actors.iter().zip(velocities).all(|(a, v)| {
         let itself =
@@ -539,6 +607,7 @@ pub fn way_round_is_clear(
         let (half_length, half_width) = (a.length_m / 2.0, a.width_m / 2.0);
         (0..=steps).all(|k| {
             let t = (k as f64 * WAY_ROUND_STEP_S).min(horizon_s);
+            let to = sweep.reach_m(t) + geometry.ego_ahead_m;
             let (s, d) = table.project([a.centre[0] + v[0] * t, a.centre[1] + v[1] * t]);
             let across = side * (d - here_m);
             let in_band = across > ego && across - half_width - margin < swept;

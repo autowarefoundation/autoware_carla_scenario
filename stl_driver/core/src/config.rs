@@ -38,6 +38,29 @@ impl Default for Horizon {
     }
 }
 
+/// Distance covered in `duration_s` speeding up from `speed0_mps` at
+/// `accel_mps2` to `top_mps` and holding it there, m: the motion
+/// `makes_progress`'s pace and a pass's look ahead are reckoned with.
+/// `speed0_mps` is at most `top_mps`.
+pub fn ramp_distance_m(speed0_mps: f64, top_mps: f64, accel_mps2: f64, duration_s: f64) -> f64 {
+    let ramp_s = duration_s.min((top_mps - speed0_mps) / accel_mps2);
+    let ramp_m = speed0_mps * ramp_s + 0.5 * accel_mps2 * ramp_s.powi(2);
+    let end_speed = speed0_mps + accel_mps2 * ramp_s;
+    ramp_m + end_speed * (duration_s - ramp_s)
+}
+
+/// How long the motion of [`ramp_distance_m`] takes to cover `distance_m`,
+/// s: its inverse. `top_mps` is positive.
+pub fn ramp_time_s(speed0_mps: f64, top_mps: f64, accel_mps2: f64, distance_m: f64) -> f64 {
+    let distance = distance_m.max(0.0);
+    let ramp_s = (top_mps - speed0_mps) / accel_mps2;
+    let ramp_m = ramp_distance_m(speed0_mps, top_mps, accel_mps2, ramp_s);
+    if distance >= ramp_m {
+        return ramp_s + (distance - ramp_m) / top_mps;
+    }
+    ((speed0_mps * speed0_mps + 2.0 * accel_mps2 * distance).sqrt() - speed0_mps) / accel_mps2
+}
+
 /// Python's `round`: half to even.
 pub(crate) fn round_half_even(x: f64) -> f64 {
     x.round_ties_even()
@@ -714,11 +737,7 @@ impl StlDriverConfig {
         let l = &self.limits;
         let target = target_speed_mps.max(0.0);
         let v0 = current_speed_mps.max(0.0).min(target);
-        let duration = self.horizon.duration_s();
-        let ramp_s = duration.min((target - v0) / l.pace_accel_mps2);
-        let ramp_m = v0 * ramp_s + 0.5 * l.pace_accel_mps2 * ramp_s.powi(2);
-        let end_speed = v0 + l.pace_accel_mps2 * ramp_s;
-        l.pace_fraction * (ramp_m + end_speed * (duration - ramp_s))
+        l.pace_fraction * ramp_distance_m(v0, target, l.pace_accel_mps2, self.horizon.duration_s())
     }
 
     /// Distance `makes_progress` asks the plan to cover: scaled by the speed
@@ -1106,6 +1125,26 @@ mod tests {
         assert_eq!(round_half_even(3.5), 4.0);
         assert_eq!(round_half_even(-2.5), -2.0);
         assert_eq!(round_half_even(2.4), 2.0);
+    }
+
+    #[test]
+    fn the_ramp_time_is_the_inverse_of_the_ramp_distance() {
+        // From rest to 8 m/s at 1.5 m/s^2: 5.33 s and 21.3 m of speeding up.
+        for (speed0, distance) in [
+            (0.0, 5.0),
+            (0.0, 21.0),
+            (0.0, 47.0),
+            (3.0, 30.0),
+            (8.0, 40.0),
+        ] {
+            let t = ramp_time_s(speed0, 8.0, 1.5, distance);
+            assert!((ramp_distance_m(speed0, 8.0, 1.5, t) - distance).abs() < 1e-9);
+        }
+        assert!(
+            (ramp_time_s(0.0, 8.0, 1.5, 47.0) - (16.0 / 3.0 + (47.0 - 64.0 / 3.0) / 8.0)).abs()
+                < 1e-12
+        );
+        assert_eq!(ramp_time_s(5.0, 8.0, 1.5, -1.0), 0.0);
     }
 
     #[test]

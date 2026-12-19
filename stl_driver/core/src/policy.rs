@@ -18,7 +18,8 @@ use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_offsets, pass_shift,
-    way_round_is_clear, Obstacle, PassGeometry, PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
+    way_round_is_clear, Obstacle, PassGeometry, PassSweep, PassingHistory, STALL_WAIT_S,
+    STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -670,6 +671,21 @@ impl StlDriver {
         let in_lane = memory
             .lane_anchor_m
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
+        // How long and how far going round keeps the ego out of its lane.
+        let target_speed = self.config.target_speed_mps(
+            input.speed_limit_mps,
+            input.velocity_limit_mps.filter(|v| v.is_finite()),
+        );
+        let sweep = |o: &Obstacle| {
+            PassSweep::new(
+                &self.config,
+                geometry,
+                *station0,
+                o,
+                input.speed_mps,
+                target_speed,
+            )
+        };
         let clear = |o: &Obstacle| {
             let to_rig = anchor.inverse();
             let velocities: Vec<P2> = input
@@ -684,11 +700,10 @@ impl StlDriver {
                 &actors,
                 &velocities,
                 table,
-                *station0,
                 *here,
                 o,
                 shift(o, memory.pass_widen_m),
-                self.config.horizon.duration_s(),
+                &sweep(o),
                 geometry,
                 passing,
             )
