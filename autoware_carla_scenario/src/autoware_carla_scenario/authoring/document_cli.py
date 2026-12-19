@@ -56,9 +56,11 @@ document means:
     Writes the schema the web editor generates its forms from
     (:func:`~.editor_schema.editor_schema`), as JSON.
 
-An output that cannot be written (a directory, a path under a file, no
-permission) is reported as ``Error: PATH: REASON`` with exit status 1, and
-an empty ``-o`` is refused as a usage error (exit status 2).  Ctrl-C prints
+An output that ``export``, ``migrate``, ``lock-template`` or ``schema``
+cannot write (a directory, a path under a file, no permission) is reported
+as ``Error: PATH: REASON`` with exit status 1 -- where it is cheap, before
+the slow work -- and an empty ``-o`` is refused as a usage error (exit
+status 2).  Ctrl-C prints
 one line, not a traceback, and exits 130.
 """
 
@@ -99,8 +101,27 @@ def _writing(path: Path) -> Iterator[None]:
         raise _OutputError(f"{path}: {exc.strerror or exc}") from None
 
 
+def _check_directory(directory: Path, output: Path) -> None:
+    """Refuse *output* when *directory*, which it is written into, cannot be
+    one: an existing component of it is no directory.  ``mkdir`` would say
+    "File exists" of that, and an export only after all its work (#3736)."""
+    for part in (*reversed(directory.parents), directory):
+        if not part.exists():
+            return
+        if not part.is_dir():
+            raise _OutputError(f"{output}: Not a directory")
+
+
+def _check_file(path: Path) -> None:
+    """Refuse *path* up front when it cannot be written as a file."""
+    _check_directory(path.parent, path)
+    if path.is_dir():
+        raise _OutputError(f"{path}: Is a directory")
+
+
 def _write(path: Path, text: str) -> None:
     """Write *text* to *path* in one rename, making its directory."""
+    _check_file(path)
     with _writing(path):
         path.parent.mkdir(parents=True, exist_ok=True)
         write_text_atomically(path, text)
@@ -189,6 +210,10 @@ def _export(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    if to_archive:
+        _check_file(output)
+    else:
+        _check_directory(output, output)
     options = {
         "dev_mode": args.dev_mode,
         "verify": args.verify,
@@ -198,6 +223,10 @@ def _export(args: argparse.Namespace) -> int:
     build_dir = (
         Path(tempfile.mkdtemp(prefix="scenario-export-")) if to_archive else None
     )
+    if build_dir is None:
+        # export_package makes it too, but reports no OSError as the output's.
+        with _writing(output):
+            output.mkdir(parents=True, exist_ok=True)
     try:
         try:
             result = export_package(
@@ -395,6 +424,8 @@ def _lock_template(args: argparse.Namespace) -> int:
     from .package_export import PackageExportError  # noqa: PLC0415
     from .package_lock import make_lock_template  # noqa: PLC0415
 
+    out = Path(args.output).expanduser()
+    _check_file(out)
     scratch = Path(tempfile.mkdtemp(prefix="scenario-lock-template-"))
     try:
         template = make_lock_template(str(scratch))
@@ -405,7 +436,6 @@ def _lock_template(args: argparse.Namespace) -> int:
         return 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    out = Path(args.output).expanduser()
     _write(out, template.to_json())
     print(  # noqa: T201
         f"Wrote {out} ({template.distribution}, framework "

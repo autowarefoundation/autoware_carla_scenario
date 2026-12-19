@@ -250,12 +250,43 @@ class TestExport:
         assert archive.is_dir()
 
     def test_an_empty_output_is_a_usage_error(
-        self, starter: Path, capsys: pytest.CaptureFixture[str]
+        self,
+        starter: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
+        monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit) as raised:
             main(["export", str(starter), "-o", "", "--dev-mode"])
         assert raised.value.code == 2
         assert "must not be empty" in capsys.readouterr().err
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["starter.yaml"]
+
+    def test_into_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        output = tmp_path / "file"
+        output.write_text("kept", encoding="utf-8")
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
+        assert output.read_text(encoding="utf-8") == "kept"
+
+    def test_under_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        output = tmp_path / "file" / "out"
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
+
+    def test_an_archive_under_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        archive = tmp_path / "file" / "scenario.zip"
+        assert main(["export", str(starter), "-o", str(archive), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {archive}: Not a directory\n"
 
 
 class TestUnwritableOutput:
@@ -281,7 +312,7 @@ class TestUnwritableOutput:
         (tmp_path / "file").write_text("kept", encoding="utf-8")
         output = tmp_path / "file" / "schema.json"
         assert main(["schema", "-o", str(output)]) == 1
-        assert capsys.readouterr().err.startswith(f"Error: {output}: ")
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
         assert (tmp_path / "file").read_text(encoding="utf-8") == "kept"
 
     def test_migrate_into_a_directory(
@@ -305,12 +336,24 @@ class TestUnwritableOutput:
         ],
     )
     def test_an_empty_output_is_a_usage_error(
-        self, command: list[str], capsys: pytest.CaptureFixture[str]
+        self,
+        command: list[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
+        from autoware_carla_scenario.authoring import package_lock  # noqa: PLC0415
+
+        def _no_lock(_scratch: str) -> Any:
+            raise AssertionError("an empty -o must be refused before locking")
+
+        monkeypatch.setattr(package_lock, "make_lock_template", _no_lock)
+        monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit) as raised:
             main(command)
         assert raised.value.code == 2
         assert "must not be empty" in capsys.readouterr().err
+        assert list(tmp_path.iterdir()) == []
 
     def test_lock_template_into_a_directory(
         self,
