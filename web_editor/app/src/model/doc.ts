@@ -3,6 +3,7 @@
 // the parts the editor reads are typed; everything else -- including keys
 // this version of the editor does not know -- is carried through untouched.
 
+import { migrateDocument } from "./migrations";
 import { actionSpec, conditionSpec, defaultParams, schema } from "./schema";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -100,7 +101,8 @@ export function normaliseDocument(input: unknown): ScenarioDocument {
   if (doc.document && typeof doc.document === "object" && !("entities" in doc)) {
     doc = doc.document;
   }
-  const out = doc as ScenarioDocument;
+  // An older format brought to the current one; a newer one refused.
+  const out = migrateDocument(doc) as ScenarioDocument;
   if (!Array.isArray(out.entities)) out.entities = [];
   if (!Array.isArray(out.actions)) out.actions = [];
   if (!out.assertions || typeof out.assertions !== "object") {

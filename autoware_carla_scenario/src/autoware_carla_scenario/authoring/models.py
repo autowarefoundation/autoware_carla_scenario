@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
@@ -41,6 +42,7 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+from .document_migrations import document_format, migrate_document
 from .parameters import is_expression
 
 # An entity's default blueprints, the kind it acts as and its colours are
@@ -113,7 +115,8 @@ __all__ = [
     "new_object_id",
 ]
 
-#: Bumped whenever the on-disk shape of a document changes incompatibly.
+#: Bumped whenever the on-disk shape of a document changes incompatibly, with
+#: a migration from the previous format (:mod:`.document_migrations`).
 DOCUMENT_FORMAT_VERSION = 1
 
 EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"]
@@ -1962,6 +1965,17 @@ class ScenarioDocument(_Node):
     ui: UiLayout = Field(default_factory=UiLayout)
 
     _version_not_a_bool = field_validator("version", mode="before")(_refuse_bool)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, data: Any) -> Any:
+        """A document in an older format, brought to the current one
+        (:mod:`.document_migrations`); one in a newer format is refused."""
+        if not isinstance(data, Mapping):
+            return data
+        if document_format(data) == DOCUMENT_FORMAT_VERSION:
+            return data
+        return migrate_document(data, DOCUMENT_FORMAT_VERSION)
 
     @field_validator("id")
     @classmethod
