@@ -55,17 +55,23 @@ document means:
 ``scenario-document schema [-o PATH]``
     Writes the schema the web editor generates its forms from
     (:func:`~.editor_schema.editor_schema`), as JSON.
+
+An output that cannot be written (a directory, a path under a file, no
+permission) is reported as ``Error: PATH: REASON`` with exit status 1, and
+an empty ``-o`` is refused as a usage error (exit status 2).  Ctrl-C prints
+one line, not a traceback, and exits 130.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import shutil
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Iterator, Optional, Sequence
 
 from pydantic import ValidationError
 
@@ -77,6 +83,34 @@ __all__ = ["main"]
 
 class _DocumentError(Exception):
     """A document that cannot be read as a :class:`ScenarioDocument`."""
+
+
+class _OutputError(Exception):
+    """An output that cannot be written; :func:`main` reports it."""
+
+
+@contextlib.contextmanager
+def _writing(path: Path) -> Iterator[None]:
+    """Turn an :class:`OSError` writing *path* into an :class:`_OutputError`
+    naming it -- a directory, a path under a file, no permission (#3736)."""
+    try:
+        yield
+    except OSError as exc:
+        raise _OutputError(f"{path}: {exc.strerror or exc}") from None
+
+
+def _write(path: Path, text: str) -> None:
+    """Write *text* to *path* in one rename, making its directory."""
+    with _writing(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomically(path, text)
+
+
+def _output(text: str) -> str:
+    """An ``-o`` value: refused when empty, which would name ``.`` (#3736)."""
+    if not text:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
 
 
 def _load(path: str) -> ScenarioDocument:
@@ -195,7 +229,8 @@ def _export(args: argparse.Namespace) -> int:
             )
             return 1
         if to_archive:
-            _zip_directory(result.wheelhouse.root, output)
+            with _writing(output):
+                _zip_directory(result.wheelhouse.root, output)
             print(f"Wrote {output}")  # noqa: T201
         else:
             print(f"Wrote {result.root}")  # noqa: T201
@@ -290,13 +325,12 @@ def _migrate(args: argparse.Namespace) -> int:
     else:
         text = dump_document_yaml(document)
     if args.in_place:
-        write_text_atomically(path, text)
+        with _writing(path):
+            write_text_atomically(path, text)
     elif args.output in (None, "-"):
         sys.stdout.write(text)
     else:
-        out = Path(args.output).expanduser()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomically(out, text)
+        _write(Path(args.output).expanduser(), text)
     return 0
 
 
@@ -372,8 +406,7 @@ def _lock_template(args: argparse.Namespace) -> int:
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     out = Path(args.output).expanduser()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(out, template.to_json())
+    _write(out, template.to_json())
     print(  # noqa: T201
         f"Wrote {out} ({template.distribution}, framework "
         f"{template.framework_version}, pinned by {template.pin['source']})"
@@ -435,8 +468,7 @@ def _schema(args: argparse.Namespace) -> int:
         sys.stdout.write(text)
         return 0
     path = Path(args.output).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(path, text)
+    _write(path, text)
     print(f"Wrote {path}", file=sys.stderr)  # noqa: T201
     return 0
 
@@ -467,6 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=".",
         help="a directory to write the package and its wheelhouse into "
         "(default: the current directory), or a .zip to write the wheelhouse "
@@ -517,6 +550,7 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=None,
         help="the file to write (default: standard output)",
     )
@@ -586,7 +620,11 @@ def build_parser() -> argparse.ArgumentParser:
         "Editor locks upgraded packages from",
     )
     template.add_argument(
-        "-o", "--output", required=True, help="the template file to write (JSON)"
+        "-o",
+        "--output",
+        type=_output,
+        required=True,
+        help="the template file to write (JSON)",
     )
     template.set_defaults(handler=_lock_template)
 
@@ -630,6 +668,7 @@ def build_parser() -> argparse.ArgumentParser:
     schema.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=None,
         help="the file to write (default: standard output)",
     )
@@ -638,10 +677,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Entry point of ``scenario-document``."""
-    args = build_parser().parse_args(argv)
-    handler = args.handler
-    status: int = handler(args)
+    """Entry point of ``scenario-document``.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        args = build_parser().parse_args(argv)
+        handler = args.handler
+        status: int = handler(args)
+    except _OutputError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    except KeyboardInterrupt:
+        print("scenario-document: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
     return status
 
 

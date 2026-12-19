@@ -238,3 +238,106 @@ class TestExport:
         output = tmp_path / "out"
         assert main(["export", str(path), "-o", str(output), "--dev-mode"]) == 1
         assert "export failed" in capsys.readouterr().err
+
+    def test_an_archive_that_cannot_be_written_is_an_error_not_a_traceback(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        archive = tmp_path / "scenario.zip"
+        archive.mkdir()
+        command = ["export", str(starter), "-o", str(archive), "--dev-mode"]
+        assert main([*command, "--force"]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {archive}: Is a directory\n")
+        assert archive.is_dir()
+
+    def test_an_empty_output_is_a_usage_error(
+        self, starter: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as raised:
+            main(["export", str(starter), "-o", "", "--dev-mode"])
+        assert raised.value.code == 2
+        assert "must not be empty" in capsys.readouterr().err
+
+
+class TestUnwritableOutput:
+    """An output that cannot be written is ``Error: PATH: REASON`` and exit 1,
+    not a traceback; an empty ``-o`` (``.``) is a usage error (#3736)."""
+
+    @pytest.fixture
+    def old_document(self, tmp_path: Path) -> Path:
+        source = tmp_path / "doc.yaml"
+        source.write_text("id: unversioned\ntitle: Unversioned\n", encoding="utf-8")
+        return source
+
+    def test_schema_into_a_directory(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert main(["schema", "-o", str(tmp_path)]) == 1
+        assert capsys.readouterr().err == f"Error: {tmp_path}: Is a directory\n"
+        assert list(tmp_path.iterdir()) == []
+
+    def test_schema_under_a_file(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        output = tmp_path / "file" / "schema.json"
+        assert main(["schema", "-o", str(output)]) == 1
+        assert capsys.readouterr().err.startswith(f"Error: {output}: ")
+        assert (tmp_path / "file").read_text(encoding="utf-8") == "kept"
+
+    def test_migrate_into_a_directory(
+        self,
+        old_document: Path,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = tmp_path / "out"
+        output.mkdir()
+        assert main(["migrate", str(old_document), "-o", str(output)]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {output}: Is a directory\n")
+        assert list(output.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["schema", "-o", ""],
+            ["migrate", "doc.yaml", "-o", ""],
+            ["lock-template", "-o", ""],
+        ],
+    )
+    def test_an_empty_output_is_a_usage_error(
+        self, command: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as raised:
+            main(command)
+        assert raised.value.code == 2
+        assert "must not be empty" in capsys.readouterr().err
+
+    def test_lock_template_into_a_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from autoware_carla_scenario.authoring import package_lock  # noqa: PLC0415
+
+        class _Template:
+            def to_json(self) -> str:
+                return "{}"
+
+        monkeypatch.setattr(
+            package_lock, "make_lock_template", lambda _scratch: _Template()
+        )
+        assert main(["lock-template", "-o", str(tmp_path)]) == 1
+        assert capsys.readouterr().err == f"Error: {tmp_path}: Is a directory\n"
+
+    def test_ctrl_c_exits_130(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from autoware_carla_scenario.authoring import editor_schema  # noqa: PLC0415
+
+        def _interrupt() -> str:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(editor_schema, "dump_editor_schema", _interrupt)
+        assert main(["schema"]) == 130
+        assert capsys.readouterr().err == "scenario-document: interrupted\n"
