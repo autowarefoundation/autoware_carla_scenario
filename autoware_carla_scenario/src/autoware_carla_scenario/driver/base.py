@@ -592,10 +592,9 @@ class DriverClientConfig:
 
     actor_occlusion: bool = False
     """Whether a road user hidden behind another, from every sensor of
-    :attr:`actor_sensors`, goes unreported.  Planar: road users and props hide
-    one another by their footprints.  On a content pack's Autoware map with a
-    point cloud map, its static background (buildings, walls, trees) hides
-    them too (:mod:`~.actor_visibility`); not terrain.  Needs
+    :attr:`actor_sensors`, goes unreported.  Road users and props hide one
+    another by their footprints, and the map's static background, where it
+    has one, hides them too (:mod:`~.actor_visibility`).  Needs
     :attr:`actor_sensors`."""
 
     random_seed: Optional[int] = None

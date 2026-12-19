@@ -810,8 +810,9 @@ class GitMapCache:
         pack around a content pack's Autoware map (its ``carla-pack.json``
         and ``Content/Config/roadgen_asset.json``) and its point cloud map,
         which only a sight distance or ``driver.actor_occlusion`` reads
-        (:func:`~autoware_carla_scenario.route.sight.pack_occlusion`).  Like
-        :meth:`_materialise`, the sparse checkout only grows.
+        (:func:`~autoware_carla_scenario.route.sight.pack_background`).  Like
+        :meth:`_materialise`, the sparse checkout only grows, and
+        ``meta.json`` records the files checked out.
 
         Args:
             worktree: A checkout of this cache (``<entry>/repo``).
@@ -825,30 +826,13 @@ class GitMapCache:
             return
         entry = worktree.parent
         with _EntryLock(entry):
-            missing = [path for path in wanted if not (worktree / path).exists()]
-            if missing:
-                if not self._is_sparse(worktree):
-                    self._sparse_nothing(worktree)
-                self._git_waiting(
-                    worktree,
-                    "sparse-checkout",
-                    "add",
-                    "--",
-                    *[_sparse_pattern(path) for path in missing],
-                )
-                self._git_waiting(worktree, "checkout")
-            pointers = [path for path in wanted if is_lfs_pointer(worktree / path)]
-            if pointers:
-                try:
-                    self._git(worktree, "lfs", "version", capture=True)
-                except MapCacheError as exc:
-                    raise MapCacheError(
-                        f"{', '.join(pointers)} in {worktree} are git-lfs "
-                        "pointers, and git-lfs is not installed (or not on PATH) "
-                        "to fetch them: install git-lfs (https://git-lfs.com)."
-                    ) from exc
-                include = _lfs_include(["/" + _literal_pattern(p) for p in pointers])
-                self._git(worktree, "lfs", "pull", f"--include={include}")
+            self._check_out(
+                entry,
+                worktree,
+                [path for path in wanted if not (worktree / path).exists()],
+                ["/" + _literal_pattern(path) for path in wanted],
+                f"{', '.join(wanted)} in {worktree} hold git-lfs pointers",
+            )
 
     # -- git ------------------------------------------------------------
 
@@ -1058,28 +1042,61 @@ class GitMapCache:
             if not wanted or self._content_present(worktree, wanted):
                 return replace(cached, materialised=done)
 
-        pattern = _sparse_pattern(path)
-        if not self._is_sparse(worktree):
-            self._sparse_nothing(worktree)
-        # The map's path may begin with '-' (a directory may be named so);
-        # `--` keeps it a pattern (#1848).
-        self._git_waiting(worktree, "sparse-checkout", "add", "--", pattern)
-        self._git_waiting(worktree, "checkout")
+        materialised = self._check_out(
+            cached.root,
+            worktree,
+            [path],
+            wanted,
+            f"{source.redacted_uri} holds git-lfs pointers in place of its map files",
+        )
+        return replace(cached, materialised=materialised)
+
+    def _check_out(
+        self,
+        entry: Path,
+        worktree: Path,
+        paths: Sequence[str],
+        lfs: Sequence[str],
+        what: str,
+    ) -> tuple[str, ...]:
+        """Add *paths* (repository-relative) to the sparse checkout of the
+        entry's *worktree* and check them out, pull the LFS content of the
+        patterns *lfs* that is still pointers, and record *paths* in the
+        entry's ``meta.json``.  Under the entry's lock.
+
+        *what* says, for :meth:`_require_lfs`, which pointers git-lfs is
+        missing for.
+
+        Returns:
+            Every path now recorded as checked out.
+        """
+        if paths:
+            if not self._is_sparse(worktree):
+                self._sparse_nothing(worktree)
+            # A path may begin with '-' (a directory may be named so); `--`
+            # keeps it a pattern (#1848).
+            self._git_waiting(
+                worktree,
+                "sparse-checkout",
+                "add",
+                "--",
+                *[_sparse_pattern(path) for path in paths],
+            )
+            self._git_waiting(worktree, "checkout")
 
         # Only for content that is still a pointer, refreshed or not: a fetch
         # that changed a file leaves it a pointer again, and one it did not
         # change has nothing to pull -- nor does a repository with no LFS.
-        if wanted and not self._content_present(worktree, wanted):
-            self._require_lfs(worktree, source)
-            self._git(worktree, "lfs", "pull", f"--include={_lfs_include(wanted)}")
+        if lfs and not self._content_present(worktree, lfs):
+            self._require_lfs(worktree, what)
+            self._git(worktree, "lfs", "pull", f"--include={_lfs_include(lfs)}")
         # Re-read again: what was recorded is still checked out, whoever
         # recorded it, since nothing here takes a directory away.
-        recorded = self._read_meta(cached.root)
-        materialised = _sorted_paths(list(recorded.materialised) + [path])
-        self._write_entry_meta(
-            cached.root, replace(recorded, materialised=materialised)
-        )
-        return replace(cached, materialised=materialised)
+        recorded = self._read_meta(entry)
+        materialised = _sorted_paths(list(recorded.materialised) + list(paths))
+        if paths:
+            self._write_entry_meta(entry, replace(recorded, materialised=materialised))
+        return materialised
 
     def _is_sparse(self, worktree: Path) -> bool:
         """Whether the checkout at *worktree* has sparse checkout turned on."""
@@ -1114,8 +1131,9 @@ class GitMapCache:
             time.sleep(delay)
             delay *= 2
 
-    def _require_lfs(self, worktree: Path, source: MapSource) -> None:
-        """Say plainly that git-lfs is missing, if it is.
+    def _require_lfs(self, worktree: Path, what: str) -> None:
+        """Say plainly that git-lfs is missing, if it is, for the pointers
+        *what* names (``<what>, and git-lfs is not installed ...``).
 
         Without it ``git lfs pull`` fails with git's "not a git command" and a
         list of commands it might have meant.
@@ -1127,8 +1145,7 @@ class GitMapCache:
             self._git(worktree, "lfs", "version", capture=True)
         except MapCacheError as exc:
             raise MapCacheError(
-                f"{source.redacted_uri} holds git-lfs pointers in place of its "
-                "map files, and git-lfs is not installed (or not on PATH) to "
+                f"{what}, and git-lfs is not installed (or not on PATH) to "
                 "fetch them: install git-lfs (https://git-lfs.com)."
             ) from exc
 

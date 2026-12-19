@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 
 from autoware_carla_scenario.authoring.models import RouteSearch
-from autoware_carla_scenario.coordinate import projection
 from autoware_carla_scenario.maps.cache import GitMapCache, is_lfs_pointer
 from autoware_carla_scenario.maps.resolver import resolve_map
 from autoware_carla_scenario.route import sight
@@ -39,6 +38,10 @@ _occlusion = pytest.importorskip("mini_carla.occlusion")
 def StaticOcclusion(points: np.ndarray) -> Any:  # noqa: N802 -- reads as a class
     """mini-carla's static background of *points*."""
     return _occlusion.Occlusion.from_points([tuple(p) for p in points.tolist()])
+
+
+def _background(points: np.ndarray) -> sight.Background:
+    return sight.Background(StaticOcclusion(points))
 
 
 def _ground(half: float = 120.0, step: float = 1.0) -> np.ndarray:
@@ -74,7 +77,7 @@ def road() -> tuple[Any, Any]:
 
 def _find(road: tuple[Any, Any], points: np.ndarray, **junction: Any) -> list[Any]:
     lanelet_map, graph = road
-    features = MapFeatures(lanelet_map, graph, StaticOcclusion(points))
+    features = MapFeatures(lanelet_map, graph, _background(points))
     spec = parse_route_search(
         {
             "segments": [
@@ -94,7 +97,7 @@ def _from_west(matches: list[Any]) -> list[Any]:
 
 def _sight(road: tuple[Any, Any], points: np.ndarray) -> dict[str, float]:
     lanelet_map, graph = road
-    features = MapFeatures(lanelet_map, graph, StaticOcclusion(points))
+    features = MapFeatures(lanelet_map, graph, _background(points))
     way = [lanelet_map.laneletLayer[rm.J[("W", "E")]]]
     return features.junction_sight(way, lanelet_map.laneletLayer[rm.W_IN2])
 
@@ -220,48 +223,40 @@ class TestThePacksPointCloud:
     ) -> None:
         lanelet_map, graph = road
         osm = _pack(tmp_path)
-        projection._SOURCES[lanelet_map] = osm
-        try:
-            assert len(sight.occlusion_for(lanelet_map)) > 0
-            spec = parse_route_search(
-                {
-                    "segments": [
-                        {"kind": "lane"},
-                        {
-                            "kind": "junction",
-                            "turn": "straight",
-                            "sight_left": {"max": 20},
-                        },
-                        {"kind": "lane"},
-                    ],
-                    "max_matches": 1000,
-                }
-            )
-            assert _from_west(find_route_matches(spec, lanelet_map, graph))
-        finally:
-            projection._SOURCES.pop(lanelet_map, None)
+        assert len(sight.require_background(osm).occlusion) > 0
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane"},
+                    {
+                        "kind": "junction",
+                        "turn": "straight",
+                        "sight_left": {"max": 20},
+                    },
+                    {"kind": "lane"},
+                ],
+                "max_matches": 1000,
+            }
+        )
+        assert _from_west(
+            find_route_matches(spec, lanelet_map, graph, lanelet2_path=osm)
+        )
 
     def test_a_point_cloud_outside_a_pack_s_autoware_map_is_not_read(
-        self, road: tuple[Any, Any], tmp_path: Path
+        self, tmp_path: Path
     ) -> None:
-        lanelet_map, _graph = road
-        osm = _pack(tmp_path, asset=False)
-        projection._SOURCES[lanelet_map] = osm
-        try:
-            with pytest.raises(ValueError, match="content pack"):
-                sight.occlusion_for(lanelet_map)
-        finally:
-            projection._SOURCES.pop(lanelet_map, None)
+        with pytest.raises(ValueError, match="content pack"):
+            sight.require_background(_pack(tmp_path, asset=False))
 
-    def test_pack_occlusion_reads_a_pack_s_and_nothing_else(
+    def test_pack_background_reads_a_pack_s_and_nothing_else(
         self, tmp_path: Path
     ) -> None:
         osm = _pack(tmp_path / "with")
-        background = sight.pack_occlusion(osm)
-        assert background is not None and len(background) > 0
+        background = sight.pack_background(osm)
+        assert background is not None and len(background.occlusion) > 0
         # Read once per process.
-        assert sight.pack_occlusion(osm) is background
-        assert sight.pack_occlusion(_pack(tmp_path / "without", asset=False)) is None
+        assert sight.pack_background(osm) is background
+        assert sight.pack_background(_pack(tmp_path / "without", asset=False)) is None
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -306,9 +301,9 @@ def test_a_pack_from_a_map_source_fetches_its_files_and_point_cloud(
     assert is_lfs_pointer(pcd)
     assert not (pack / "carla-pack.json").exists()
 
-    background = sight.pack_occlusion(osm)
+    background = sight.pack_background(osm)
 
-    assert background is not None and len(background) > 0
+    assert background is not None and len(background.occlusion) > 0
     assert not is_lfs_pointer(pcd)
     assert (pack / "Content/Config/roadgen_asset.json").is_file()
 
@@ -317,7 +312,7 @@ class TestTheSightCache:
     """Sight distances are kept on disk (route/sight.py's SightCache): another
     process measures none of them again."""
 
-    def _search(self, road: tuple[Any, Any]) -> list[Any]:
+    def _search(self, road: tuple[Any, Any], osm: Path) -> list[Any]:
         lanelet_map, graph = road
         spec = parse_route_search(
             {
@@ -329,30 +324,28 @@ class TestTheSightCache:
                 "max_matches": 1000,
             }
         )
-        return _from_west(find_route_matches(spec, lanelet_map, graph))
+        return _from_west(
+            find_route_matches(spec, lanelet_map, graph, lanelet2_path=osm)
+        )
 
     def test_a_second_process_reads_what_the_first_measured(
         self, road: tuple[Any, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        lanelet_map, _graph = road
         monkeypatch.setenv(sight.SIGHT_CACHE_ENV, str(tmp_path / "sight"))
-        projection._SOURCES[lanelet_map] = _pack(tmp_path)
-        try:
-            first = self._search(road)
-            assert first
-            files = list((tmp_path / "sight").glob("*.jsonl"))
-            assert len(files) == 1 and files[0].read_text().strip()
+        osm = _pack(tmp_path)
+        first = self._search(road, osm)
+        assert first
+        files = list((tmp_path / "sight").glob("*.jsonl"))
+        assert len(files) == 1 and files[0].read_text().strip()
 
-            # Another process: nothing in memory, and no measuring.
-            monkeypatch.setattr(sight, "_CACHES", {})
+        # Another process: nothing in memory, and no measuring.
+        monkeypatch.setattr(sight, "_BY_SOURCE", {})
 
-            def measured(*_args: Any, **_kwargs: Any) -> dict[str, float]:
-                raise AssertionError("measured again")
+        def measured(*_args: Any, **_kwargs: Any) -> dict[str, float]:
+            raise AssertionError("measured again")
 
-            monkeypatch.setattr(sight, "junction_sight", measured)
-            assert len(self._search(road)) == len(first)
-        finally:
-            projection._SOURCES.pop(lanelet_map, None)
+        monkeypatch.setattr(sight, "junction_sight", measured)
+        assert len(self._search(road, osm)) == len(first)
 
     def test_another_point_cloud_is_another_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -362,28 +355,27 @@ class TestTheSightCache:
         two = _pack(tmp_path / "two")
         pcd = two.parent / "pointcloud_map.pcd"
         _write_pcd(pcd, _ground())
-        caches = []
-        for osm in (one, two):
-            lanelet_map: Any = type("FakeMap", (), {})()
-            projection._SOURCES[lanelet_map] = osm
-            assert sight.pack_occlusion(osm) is not None
-            caches.append(sight.sight_cache_for(lanelet_map))
-            projection._SOURCES.pop(lanelet_map, None)
-        assert caches[0] is not None and caches[1] is not None
+        caches = [sight.require_background(osm).sight_cache for osm in (one, two)]
+        assert caches[0].path is not None and caches[1].path is not None
         assert caches[0].path != caches[1].path
 
-    def test_off_keeps_none(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, road: tuple[Any, Any]
+    def test_off_keeps_them_in_memory_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        lanelet_map, _graph = road
-        monkeypatch.setenv(sight.SIGHT_CACHE_ENV, "0")
-        monkeypatch.setattr(sight, "_CACHES", {})
-        projection._SOURCES[lanelet_map] = _pack(tmp_path)
-        try:
-            sight.occlusion_for(lanelet_map)
-            assert sight.sight_cache_for(lanelet_map) is None
-        finally:
-            projection._SOURCES.pop(lanelet_map, None)
+        monkeypatch.setenv(sight.SIGHT_CACHE_ENV, "off")
+        cache = sight.require_background(_pack(tmp_path)).sight_cache
+        assert cache.path is None
+        cache.put((1, 2), {"left": 3.0})
+        assert cache.get((1, 2)) == {"left": 3.0}
+
+    def test_what_another_process_appended_is_read_on_a_miss(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "c.jsonl"
+        mine = sight.SightCache(path)
+        theirs = sight.SightCache(path)
+        theirs.put((5,), {"left": 7.0})
+        assert mine.get((5,)) == {"left": 7.0}
 
     def test_a_broken_line_is_skipped(self, tmp_path: Path) -> None:
         path = tmp_path / "c.jsonl"

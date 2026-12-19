@@ -181,6 +181,11 @@ class Range:
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"range min {self.min:g} is above its max {self.max:g}")
 
+    @property
+    def is_set(self) -> bool:
+        """Whether either bound is set: the range selects anything."""
+        return self.min is not None or self.max is not None
+
     def contains(self, value: float) -> bool:
         """Whether *value* lies in the range."""
         if self.min is not None and value < self.min - 1e-9:
@@ -360,12 +365,9 @@ class JunctionSegmentSpec:
         private: Whether its junction lanelets lie in a private area, as a
             lane segment's ``private``.
         sight_left / sight_right / sight_opposite: The sight distance (m) on
-            that side: how far down the roads entering the junction from it
-            a driver waiting to enter sees an approaching car, past the
-            static background of the map's point cloud map
-            (:func:`~.sight.junction_sight`).  A blind corner is a short one.
-            Set, the side must have an approach; and the map, a point cloud
-            map beside its Lanelet2 map.
+            that side (:func:`~.sight.junction_sight`).  A blind corner is a
+            short one.  Set, the side must have an approach, and the map a
+            static background (:func:`~.sight.require_background`).
     """
 
     turn: str = "any"
@@ -391,17 +393,13 @@ class JunctionSegmentSpec:
     def sight(self, side: str) -> Range:
         """The wanted sight distance on *side* (``left``, ``right``,
         ``opposite``)."""
-        found: Range = getattr(self, f"sight_{side}")
-        return found
+        return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
 
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
         the map's point cloud map."""
-        return any(
-            self.sight(side).min is not None or self.sight(side).max is not None
-            for side in SIGHT_SIDES
-        )
+        return any(self.sight(side).is_set for side in SIGHT_SIDES)
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
@@ -454,12 +452,10 @@ _JUNCTION_KEYS = {
     "paths",
     "length",
     "private",
-    "sight_left",
-    "sight_right",
-    "sight_opposite",
 }
 #: The junction keys that are a sight distance.
 _SIGHT_KEYS = tuple(f"sight_{side}" for side in SIGHT_SIDES)
+_JUNCTION_KEYS.update(_SIGHT_KEYS)
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
@@ -560,17 +556,16 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             raise ValueError(f"{where}: a junction segment does not take {unknown}")
         turn = _choice(f"{where}.turn", raw.get("turn"), TURNS, "any")
         form = _choice(f"{where}.form", raw.get("form"), FORMS, "any")
-        values = {
+        values: dict[str, Any] = {
             key: _tristate(f"{where}.{key}", raw.get(key))
             for key in _JUNCTION_KEYS
             - {"kind", "turn", "form", "paths", "length", *_SIGHT_KEYS}
         }
-        sights: dict[str, Range] = {}
         for key in _SIGHT_KEYS:
             sight = Range.parse(f"{where}.{key}", raw.get(key))
             if (sight.min or 0.0) < 0.0:
                 raise ValueError(f"{where}.{key}.min must not be negative")
-            sights[key] = sight
+            values[key] = sight
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
             raise ValueError(f"{where}.length.min must not be negative")
@@ -581,9 +576,6 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             form=form,
             paths=_parse_paths(f"{where}.paths", raw.get("paths")),
             length=length,
-            sight_left=sights["sight_left"],
-            sight_right=sights["sight_right"],
-            sight_opposite=sights["sight_opposite"],
             **values,
         )
     raise ValueError(f"{where}.kind must be 'lane' or 'junction', got {kind_value!r}")

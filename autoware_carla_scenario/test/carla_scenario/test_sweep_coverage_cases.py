@@ -55,7 +55,12 @@ def two_matches(monkeypatch: pytest.MonkeyPatch) -> None:
     """A map on which the route search finds two matches."""
 
     def fake_route(
-        route: Any, lanelet_map: Any, arguments: Any = (), *, exclude: Any = None
+        route: Any,
+        lanelet_map: Any,
+        arguments: Any = (),
+        *,
+        exclude: Any = None,
+        lanelet2_path: Any = None,
     ) -> list[list[str]]:
         matches = [
             ["ego.spawn_lanelet_id=1", "scenario.route.index=0"],

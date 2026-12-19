@@ -15,16 +15,12 @@ an actor counts as seen when any of nine points on it is: its centre, its four
 corners and the middles of its four sides.  So a car half hidden behind a
 truck is still seen, as a detector would see it, and one wholly behind is not.
 
-Buildings, walls, hedges and trees hide road users too, with
-``driver.actor_occlusion``, where the run's map has a static background: a
-content pack's Autoware map with a point cloud map
-(:func:`~autoware_carla_scenario.route.sight.pack_occlusion`), read through
-mini-carla's model of it (``mini_carla.occlusion``), the one its
-``sensor.other.obstacle`` does not see through either.  There the sight line
-is three-dimensional: from the sensor, :attr:`ActorSensorConfig.position_z`
-above the ego's origin, to each of the nine points at the height of the
-actor's box centre (:class:`StaticBackground`).  On any other map nothing but
-road users and props hides one -- not terrain or the ego's own body.
+With ``driver.actor_occlusion``, the map's static background hides road users
+too (:class:`StaticBackground`, :func:`~autoware_carla_scenario.route.sight.pack_background`;
+docs/driver_interface.md): the sight line is then three-dimensional, from the
+sensor, :attr:`ActorSensorConfig.position_z` above the ego's origin, to each of
+the nine points at the height of the actor's box centre.  Terrain and the
+ego's own body never hide one.
 
 This module holds no CARLA: it works on poses and sizes, so it is tested
 without a world.
@@ -313,7 +309,7 @@ def visible_actors(
         occlusion: Whether another actor between a sensor and a point hides
             the point.
         background: A static background that hides a point too, with
-            *occlusion*: from the sensor's height to the footprint's.
+            *occlusion* only: from the sensor's height to the footprint's.
 
     Returns:
         One flag per footprint.
@@ -339,23 +335,34 @@ def visible_actors(
             if other_index != index
         )
 
-    def seen_by(index: int, sensor: SensorView) -> bool:
-        samples = _samples(occluders[index].corners, occluders[index].centre)
-        if background is None or not occlusion:
-            return any(seen(index, sensor, point) for point in samples)
-        points = [point for point in samples if seen(index, sensor, point)]
-        if not points:
-            return False
-        # Last, and in one call per sensor: the sight lines no road user cut.
-        height = footprints[index].z
-        return any(
-            background.visible(
-                (sensor.x, sensor.y, sensor.z),
-                [(x, y, height) for x, y in points],
+    if not occlusion:
+        background = None
+    samples = [_samples(o.corners, o.centre) for o in occluders]
+    flags = [False] * len(occluders)
+    for sensor in sensors:
+        # Only the actors no sensor before has seen.
+        pending = [index for index, flag in enumerate(flags) if not flag]
+        if background is None:
+            for index in pending:
+                flags[index] = any(
+                    seen(index, sensor, point) for point in samples[index]
+                )
+            continue
+        # The sight lines no road user cut, of every actor, asked of the
+        # background last and in one call.
+        spans: list[tuple[int, int, int]] = []
+        targets: list[Point3] = []
+        for index in pending:
+            height = footprints[index].z
+            start = len(targets)
+            targets.extend(
+                (x, y, height) for x, y in samples[index] if seen(index, sensor, (x, y))
             )
-        )
-
-    return [
-        any(seen_by(index, sensor) for sensor in sensors)
-        for index in range(len(occluders))
-    ]
+            if len(targets) > start:
+                spans.append((index, start, len(targets)))
+        if not spans:
+            continue
+        visible = background.visible((sensor.x, sensor.y, sensor.z), targets)
+        for index, start, end in spans:
+            flags[index] = any(visible[start:end])
+    return flags

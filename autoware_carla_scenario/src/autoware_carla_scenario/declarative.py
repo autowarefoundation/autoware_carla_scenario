@@ -563,7 +563,12 @@ class DeclarativeScenario(BaseScenario):
         if match is None:
             from .route.search import find_route_matches  # noqa: PLC0415
 
-            matches = find_route_matches(spec, lanelet_map, routing_graph)
+            matches = find_route_matches(
+                spec,
+                lanelet_map,
+                routing_graph,
+                lanelet2_path=manager.lanelet2_path if spec.needs_sight else None,
+            )
             if not matches:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': no route of "

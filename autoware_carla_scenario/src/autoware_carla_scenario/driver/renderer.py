@@ -638,21 +638,20 @@ class RendererDataBuilder:
 
 
 def static_background() -> Optional[StaticBackground]:
-    """The run's static background, for ``driver.actor_occlusion``: the point
-    cloud map of the content pack's Autoware map :class:`MapManager` read,
-    placed in the local frame; ``None`` on any other map (or none loaded), or
-    without mini-carla's static background (``mini_carla.occlusion``)."""
-    from ..route.sight import pack_occlusion  # noqa: PLC0415 -- lanelet2
+    """The run's static background, for ``driver.actor_occlusion``: that of
+    the Lanelet2 map :class:`MapManager` read
+    (:func:`~autoware_carla_scenario.route.sight.pack_background`), placed in
+    the local frame; ``None`` on a map without one (or none loaded)."""
+    from ..route.sight import pack_background  # noqa: PLC0415 -- lanelet2
 
     manager = MapManager.get_instance()
     try:
         source = manager.lanelet2_path
-        offset_x, offset_y = manager.mgrs_offset
-        offset_z = manager.z_offset
+        offset = (*manager.mgrs_offset, manager.z_offset)
     except RuntimeError:
         return None
-    occlusion = pack_occlusion(source)
-    if occlusion is None:
+    background = pack_background(source)
+    if background is None:
         logger.info(
             "driver.actor_occlusion: %s is not a content pack's Autoware map with "
             "a point cloud map, so only road users hide one another",
@@ -663,9 +662,9 @@ def static_background() -> Optional[StaticBackground]:
         "driver.actor_occlusion: road users are hidden behind the static "
         "background of %s too (%d occupied voxels)",
         source,
-        len(occlusion),
+        len(background.occlusion),
     )
-    return StaticBackground(occlusion, (offset_x, offset_y, offset_z))
+    return StaticBackground(background.occlusion, offset)
 
 
 def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:

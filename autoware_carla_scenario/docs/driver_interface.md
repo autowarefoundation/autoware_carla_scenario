@@ -736,20 +736,15 @@ parked truck is not reported until it steps out, and a car half behind another s
 is. `actor_occlusion` needs `actor_sensors`; logical ids must be unique.
 
 The check is planar: there is no vertical field of view, and road users and props
-hide one another by their footprints. Buildings, walls, hedges and trees hide road
-users too, with `actor_occlusion: true`, but only where the run's map has a static
-background: a content pack's Autoware map with a point cloud map (`map.pack`; the
-pack's `Content/Config/roadgen_asset.json` lists the map's `autoware` directory). Its
-point cloud is read once, through mini-carla's model of it (`mini_carla.occlusion`,
-the static background mini-carla's `sensor.other.obstacle` does not see through
-either, [mini-carla](mini_carla.md)), and a point then counts only when the
-three-dimensional line from the sensor -- `position_z` (default 1.6 m) above the
-ego's origin -- to it, at the height of the road user's box centre, crosses no
-occupied voxel. The model keeps what stands 0.5-3.0 m above the ground and is at
-least 2 m across, so a pole or a kerb hides nothing and a sensor sees over a low
-wall. On any other map, or without a mini-carla that has `mini_carla.occlusion`,
-only road users and props hide one another (logged once at the start); terrain and
-the ego's own body never do. An actor hides another by its
+hide one another by their footprints. With `actor_occlusion: true`, the map's static
+background -- the point cloud map of a content pack's Autoware map
+([logical_scenarios.md](logical_scenarios.md#sight-distances), the model
+[mini_carla.md](mini_carla.md#static-background)) -- hides them too: a point then
+counts only when the three-dimensional line from the sensor, `position_z` (default
+1.6 m) above the ego's origin, to it, at the height of the road user's box centre,
+crosses no occupied voxel. On any other map only road users and props hide one
+another (logged once at the start); terrain and the ego's own body never do. An
+actor hides another by its
 true box, whatever a [perception fault](#perception-faults) has the policy told of it;
 a fault then applies to what is seen as before. `actor_sensors: []`, the default,
 keeps the circle.

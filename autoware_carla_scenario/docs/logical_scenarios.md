@@ -1813,18 +1813,11 @@ there ([content_packs.md](content_packs.md)). A `map.directory` or a
 `roadgen_asset.json` and point cloud only when a search asks for a sight
 distance ([maps.md](maps.md)), as a run with `driver.actor_occlusion` does.
 Any other map -- a directory not in a pack, a pack without that file -- has
-none, and a search asking for a sight distance on it is refused. The model is
-mini-carla's (`mini_carla.occlusion`, in its wheel on Linux x86_64 and
-aarch64: the one its `sensor.other.obstacle` does not see through,
-[mini_carla.md](mini_carla.md)), read once per process when a search first
-asks for a sight distance (`route/sight.py`):
+none, and a search asking for a sight distance on it is refused. The model of
+what hides a car is mini-carla's
+([mini_carla.md](mini_carla.md#static-background)), read once per process when
+a search first asks for a sight distance (`route/sight.py`):
 
-* The ground is the lowest point of each **4 m** cell. Every point between
-  **0.5 m** and **3 m** above it occupies its **0.5 m** voxel. Voxels are
-  grouped by the cells they stand on, touching cells (sides or corners) in one
-  group, and a group whose box is under **2 m** on its longer side is dropped:
-  poles, posts, hydrants, sign boxes and tree trunks hide no car; buildings,
-  walls, hedges and low tree crowns do.
 * The driver's eye is **1.2 m** above the ground, on the lane the ego enters
   on, **2 m** before the junction entry (the start of its first junction
   lanelet).
