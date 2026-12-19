@@ -3625,7 +3625,12 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 <tr>
 <td><code>sight_left</code> / <code>_right</code> / <code>_opposite</code></td>
 <td><code>{min, max}</code> (m)</td>
-<td>The <strong>sight distance</strong> on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's <strong>point cloud map</strong> (see <em>Sight distances</em> below). A blind corner is a short one: <code>sight_left: {max: 20}</code>. Set, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default, read only when set.</td>
+<td>The <strong>sight distance</strong> on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's <strong>point cloud map</strong> (see <em>Sight distances</em> below). A blind corner is a short one: <code>sight_left: {max: 20}</code>. Asked for -- a <code>min</code> above 0 or a <code>max</code> below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (<code>{min: 0}</code>, <code>{max: 100}</code>) asks for nothing, so an expression can turn it off (see <em>Sight distances</em> below).</td>
+</tr>
+<tr>
+<td><code>sight_kerb</code> / <code>sight_offside</code></td>
+<td><code>{min, max}</code> (m)</td>
+<td>The same, named by the traffic rather than the direction: <code>sight_kerb</code> on the ego's kerb side, <code>sight_offside</code> on the side its opposite traffic keeps to (<code>side=kerb</code> / <code>side=opposite</code> of a route vertex; <code>offside</code> because <code>sight_opposite</code> is the opposite approach). In right-hand traffic they are <code>sight_right</code> and <code>sight_left</code>, in left-hand traffic <code>sight_left</code> and <code>sight_right</code>, by the map's traffic side (see <em>Sight distances</em> below), so one document asks for the same corner on either.</td>
 </tr>
 <tr>
 <td><code>paths</code></td>
@@ -3947,8 +3952,10 @@ Which to use:</p>
 <p>A Lanelet2 map has no buildings, walls or hedges. A content pack built for
 Autoware carries its map's point cloud map, and a route search on it can pick
 a junction by what its own buildings hide: a junction segment's
-<code>sight_left</code> / <code>sight_right</code> / <code>sight_opposite</code> (see <em>Sight distances</em>
-below). On any other map, a CARLA map's own buildings differ from map to
+<code>sight_left</code> / <code>sight_right</code> / <code>sight_opposite</code>, or <code>sight_kerb</code> /
+<code>sight_offside</code> by the traffic (see <em>Sight distances</em> below), and one
+document can ask for that where a case runs on such a map and place an
+obstruction in the other cases. On any other map, a CARLA map's own buildings differ from map to
 map. A scenario that needs the ego's view blocked -- a car or a
 pedestrian coming out from behind a corner -- places the obstruction itself,
 against the route, so it stands at the corner on any map: an entity spawned
@@ -4904,7 +4911,8 @@ many <code>samples</code> run, and the gate keys a run by its combination alone
 <p>A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
 and over 200 m at the high one: a fixed <code>length.min</code> either drops every fast
 case or lets slow cases start where no test track would. So a route search's
-distances and lengths may be expressions too:</p>
+distances, lengths and sight distances (the bounds of <code>length</code>, <code>sight_*</code> and
+a path's <code>before</code> / <code>after</code>) may be expressions too:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>route:
 <a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>  segments:
 <a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>    - kind: lane
@@ -5309,6 +5317,45 @@ a search first asks for a sight distance (<code>route/sight.py</code>):</p>
 </ul>
 <p>The measure is the map's own: it differs from map to map. Run the search with
 <code>max_matches</code> high to see where a map's blind corners are.</p>
+<p><code>sight_kerb</code> and <code>sight_offside</code> are measured as <code>sight_left</code> and
+<code>sight_right</code>; which is which is the map's <strong>traffic side</strong> (see <em>Sides named
+by the traffic</em> below), read for the whole map, not at the junction, whose
+mouth a turn pocket or a median often leaves without an opposite lane abreast.
+Where opposite traffic keeps to the left (right-hand traffic) <code>sight_offside</code>
+is the left and <code>sight_kerb</code> the right, and the other way round in left-hand
+traffic. A map that does not tell its traffic side refuses a search asking
+for either key. Both a direction key and a traffic
+key on the same side must hold.</p>
+<p>A sight range is <strong>asked for</strong> only when it rules a sight distance out: a
+<code>min</code> above 0, or a <code>max</code> below 100 m, the most a sight distance can be. One
+holding every sight distance -- <code>{min: 0}</code>, <code>{max: 100}</code> or more -- is not
+read: the side need not have a way in (ask for that with
+<code>approach_from_&lt;side&gt;</code>) and the map need not have a point cloud map. Its
+bounds may be expressions over the document's parameters, as a length's may
+(see <em>Parameters and the grid</em>), so one document can pick the junction by
+its sight distance in some cases and leave it to the map in others -- the
+map's own buildings hiding the corner where a case asks for it, an
+obstruction the scenario places (<em>Blind corners</em> above, its Spawn cards
+<code>enabled</code> by the same parameter) in the rest:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="nt">parameters</span><span class="p">:</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="w">  </span><span class="c1"># 0: the view is clear; 1: the map's buildings hide the corner;</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="w">  </span><span class="c1"># 2: a placed wall does (any map).</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">view_blocked</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">1</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="w">  </span><span class="c1"># The sight distance a driver needs: 40 km/h for 2.0 s.</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">sight_m</span><span class="p p-Indicator">,</span><span class="nt"> default</span><span class="p">:</span><span class="w"> </span><span class="nv">22.2</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="nt">route</span><span class="p">:</span>
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="w">  </span><span class="nt">segments</span><span class="p">:</span>
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> length</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">junction</span>
+<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a><span class="w">      </span><span class="nt">turn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">straight</span>
+<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a><span class="w">      </span><span class="nt">crossing_from_left</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span>
+<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a><span class="w">      </span><span class="nt">sight_kerb</span><span class="p">:</span>
+<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a><span class="w">        </span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="s">"${sight_m</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">view_blocked</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">0</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">0}"</span>
+<a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a><span class="w">        </span><span class="nt">max</span><span class="p">:</span><span class="w"> </span><span class="s">"${sight_m</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">view_blocked</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">1</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">100}"</span>
+<a id="__codelineno-24-16" name="__codelineno-24-16" href="#__codelineno-24-16"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> length</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">max</span><span class="p">:</span><span class="w"> </span><span class="nv">30</span><span class="p p-Indicator">}}</span>
+</code></pre></div>
+<p>Only the cases with <code>view_blocked</code> 0 or 1 read the point cloud map; a sweep's
+case 2 runs on any map.</p>
 <p>The sight distances measured are kept on disk, so a junction is measured once,
 not again by the next search, a sweep's other workers or the next run: one
 file per Lanelet2 map, point cloud map and measure (both files' contents, the
@@ -5423,11 +5470,14 @@ kerb past the lanes beside the route; <code>opposite</code> past the opposite ro
 <code>construction_zone</code> / <code>urban_construction_zone</code> card's <code>side</code> (read where
 the zone starts, as it is placed), and the sweep's <code>adjacent</code> binding's
 <code>side</code> (read at the pick's middle):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="w">  </span><span class="no">roadside anchor=start ds=40 side=kerb kerb_distance=1.0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="w">  </span><span class="no">roadside anchor=start ds=40 side=kerb kerb_distance=1.0</span>
 </code></pre></div>
 <p>places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
 alike.</p>
+<p>A junction segment's <code>sight_kerb</code> and <code>sight_offside</code> are the same two sides
+of the ego's approach, read by the map's traffic side
+(<a href="#sight-distances">Sight distances</a>).</p>
 <h2 id="caps-and-performance">Caps and performance<a class="headerlink" href="#caps-and-performance" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -5471,16 +5521,16 @@ match -- takes about 3.5-4 s. Properties are cached per lanelet.</p>
 read the exported config's <code>sweep.route</code> -- the document's route search as it
 was when the package was exported, not the document's as it is at run time --
 and emit, per match:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
-<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>scenario.route.index=0
-<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
-<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
-<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
-<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
-<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
-<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a>scenario.route.junction_turns=[left]
-<a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>scenario.route.index=0
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
+<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
+<a id="__codelineno-26-9" name="__codelineno-26-9" href="#__codelineno-26-9"></a>scenario.route.junction_turns=[left]
+<a id="__codelineno-26-10" name="__codelineno-26-10" href="#__codelineno-26-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
 </code></pre></div>
 <p>A match the ego cannot be placed on (spawn past the end, goal not ahead of the
 spawn) is skipped and logged. So is a match that holds a value <code>sweep.exclude</code>
@@ -5490,12 +5540,12 @@ elements is named). Neither is counted in <code>scenario.route.case_count</code>
 export writes the map's exclusion list for those three keys, so a logical
 scenario does not spawn on, drive through or end on a lanelet CARLA does not
 draw:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="nt">sweep</span><span class="p">:</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
-<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
 </code></pre></div>
 <p>A route search places the ego itself and derives nothing from a pick, so
 <code>sweep.bindings</code> beside <code>sweep.route</code> is refused, as <code>sweep.constraints</code> is.
@@ -5539,20 +5589,20 @@ and how consistently the ego drives the pattern. Each run records what the
 gate needs (<code>{stem}_gate.json</code>) and <code>scenario-gate</code> judges it afterwards: see
 <a href="../gate/">Gates for Logical Scenarios</a>.</p>
 <h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
-<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
-<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="p">)</span>
-<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
-<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="p">)</span>
-<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
-<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
-<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
-<a id="__codelineno-27-11" name="__codelineno-27-11" href="#__codelineno-27-11"></a>
-<a id="__codelineno-27-12" name="__codelineno-27-12" href="#__codelineno-27-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
-<a id="__codelineno-27-13" name="__codelineno-27-13" href="#__codelineno-27-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
-<a id="__codelineno-27-14" name="__codelineno-27-14" href="#__codelineno-27-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a><span class="p">)</span>
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="p">)</span>
+<a id="__codelineno-28-8" name="__codelineno-28-8" href="#__codelineno-28-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
+<a id="__codelineno-28-9" name="__codelineno-28-9" href="#__codelineno-28-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
+<a id="__codelineno-28-10" name="__codelineno-28-10" href="#__codelineno-28-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
+<a id="__codelineno-28-11" name="__codelineno-28-11" href="#__codelineno-28-11"></a>
+<a id="__codelineno-28-12" name="__codelineno-28-12" href="#__codelineno-28-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
+<a id="__codelineno-28-13" name="__codelineno-28-13" href="#__codelineno-28-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
+<a id="__codelineno-28-14" name="__codelineno-28-14" href="#__codelineno-28-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
 </code></pre></div>
 <p>Every name imported from the top-level package is annotated, so a
 hand-written scenario using them is checked by the <a href="../typecheck/">static check</a>.</p>
@@ -5598,7 +5648,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:19:48 UTC"><span class="timeago" datetime="2026-12-19T21:19:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:19:48 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 21:58:08 UTC"><span class="timeago" datetime="2026-12-19T21:58:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 21:58:08 UTC">2026-12-19</span>
   </span>
 
     
