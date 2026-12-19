@@ -4,9 +4,11 @@
 
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
-import { DocumentFormatError } from "../model/migrations";
+import { DocumentFormatError, documentFormat } from "../model/migrations";
+import { type PackageManifest, readManifest } from "../model/packageManifest";
+import { schema } from "../model/schema";
 import { type Issue, validateDocument } from "../model/validate";
-import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
+import { dumpDocumentYaml, loadYaml } from "../model/yaml";
 import type { PreviewOutcome } from "../preview/types";
 import { createStore } from "./createStore";
 import {
@@ -49,6 +51,8 @@ export interface AppState {
   previewOpen: boolean;
   draftsOpen: boolean;
   mapDialogOpen: boolean;
+  /** An exported package's manifest, read to show how to upgrade it. */
+  upgradePackage: PackageManifest | null;
   theme: "light" | "dark";
   toast: { text: string; level: "info" | "error" } | null;
   /** Map focus request: the map view centres on it once. */
@@ -80,6 +84,7 @@ export const app = createStore<AppState>({
   previewOpen: false,
   draftsOpen: false,
   mapDialogOpen: false,
+  upgradePackage: null,
   theme: initialTheme(),
   toast: null,
   focus: null,
@@ -230,6 +235,13 @@ export function openDraft(id: string): boolean {
     /* private mode */
   }
   ensureMap(meta.mapSource ?? mapSourceFor(doc));
+  const format = formatOf(data.document);
+  if (format !== null && format < schema.format_version) {
+    toast(
+      `${meta.name} was saved in document format ${format}: it is converted to ` +
+        `${schema.format_version}, and saved so when you edit it.`,
+    );
+  }
   return true;
 }
 
@@ -271,11 +283,43 @@ export function removeDraft(id: string): void {
   }
 }
 
+/** The format a document (or a draft wrapping one) records, when it records
+ *  a valid one. */
+function formatOf(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  let doc = data as Record<string, unknown>;
+  const inner = doc.document;
+  if (inner && typeof inner === "object" && !Array.isArray(inner) && !("entities" in doc)) {
+    doc = inner as Record<string, unknown>;
+  }
+  try {
+    return documentFormat(doc);
+  } catch {
+    return null;
+  }
+}
+
+/** Import *text*: a scenario document, as a new draft, or an exported
+ *  package's manifest, whose upgrade the editor then explains. */
 export function importYaml(text: string, fileName = "draft.yaml"): void {
   try {
-    const doc = loadDocumentYaml(text);
-    createDraft(doc);
-    toast(`Imported ${fileName}`);
+    const data = loadYaml(text);
+    const manifest = readManifest(data);
+    if (manifest) {
+      app.set({ upgradePackage: manifest, draftsOpen: false });
+      return;
+    }
+    const format = formatOf(data);
+    createDraft(normaliseDocument(data));
+    toast(
+      format !== null && format < schema.format_version
+        ? `Imported ${fileName}, converted from document format ${format} to ` +
+            `${schema.format_version}. If it is an exported package's document, ` +
+            "drop the package's scenario/manifest.yaml here to see how to upgrade the package."
+        : `Imported ${fileName}`,
+      "info",
+      format !== null && format < schema.format_version ? 9000 : undefined,
+    );
   } catch (e) {
     toast(`${fileName}: ${e instanceof Error ? e.message : String(e)}`, "error");
   }
