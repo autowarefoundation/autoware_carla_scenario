@@ -158,6 +158,7 @@ def _export(args: argparse.Namespace) -> int:
         "dev_mode": args.dev_mode,
         "verify": args.verify,
         "run_tests": args.run_tests,
+        "upgrade_workflow": args.upgrade_workflow,
     }
     build_dir = (
         Path(tempfile.mkdtemp(prefix="scenario-export-")) if to_archive else None
@@ -319,6 +320,7 @@ def _upgrade(args: argparse.Namespace) -> int:
             run_tests=args.run_tests,
             dry_run=args.dry_run,
             lock_template=template,
+            upgrade_workflow=args.upgrade_workflow,
         )
     except PackageUpgradeError as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
@@ -473,6 +475,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not run the generated package's own tests",
     )
     export.add_argument(
+        "--no-upgrade-workflow",
+        dest="upgrade_workflow",
+        action="store_false",
+        help="leave out .github/workflows/upgrade-scenario-package.yml, the "
+        "workflow that opens a pull request upgrading the package to each new "
+        "release",
+    )
+    export.add_argument(
         "--force",
         action="store_true",
         help="replace what an earlier export left at the output",
@@ -534,6 +544,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="run_tests",
         action="store_false",
         help="do not run the package's own tests",
+    )
+    upgrade.add_argument(
+        "--upgrade-workflow",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="add (or, with --no-upgrade-workflow, remove) the workflow that "
+        "upgrades the package on a schedule (default: as the package has it)",
     )
     upgrade.add_argument(
         "--lock-template",

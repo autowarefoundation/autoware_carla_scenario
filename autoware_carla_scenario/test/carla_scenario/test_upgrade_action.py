@@ -288,3 +288,32 @@ def test_the_action_passes_every_input_to_the_script() -> None:
     (step,) = [s for s in spec["runs"]["steps"] if s.get("id") == "upgrade"]
     for name in inputs:
         assert f"--{name} " in step["run"], name
+
+
+def _with_document(root: Path, maps: dict[str, str]) -> None:
+    document = root / "src" / "my_cut_in_scenario" / "document.yaml"
+    document.parent.mkdir(parents=True)
+    document.write_text(yaml.safe_dump({"version": 1, "id": "my_cut_in", "map": maps}))
+
+
+def test_without_maps_given_the_documents_are_used(tmp_path: Path) -> None:
+    root = _package(tmp_path)
+    _with_document(root, {"xodr_path": "data/m.xodr", "lanelet2_path": "data/m.osm"})
+    (root / "data").mkdir()
+    (root / "data" / "m.xodr").write_text("<OpenDRIVE/>")
+    (root / "data" / "m.osm").write_text("<osm/>")
+    shell = FakeShell()
+    assert action.main(_argv(root, tmp_path, maps=False), shell) == 0
+    before, _after = shell.ran("authoring.preview")
+    assert str(root / "data" / "m.xodr") in before
+    assert str(root / "data" / "m.osm") in before
+
+
+def test_maps_the_repository_does_not_hold_leave_it_uncompared(tmp_path: Path) -> None:
+    root = _package(tmp_path)
+    _with_document(root, {"xodr_path": "data/m.xodr", "lanelet2_path": "data/m.osm"})
+    shell = FakeShell()
+    assert action.main(_argv(root, tmp_path, maps=False), shell) == 0
+    assert not shell.ran("authoring.preview")
+    body = (tmp_path / "work" / "pr-body.md").read_text()
+    assert "not in the repository" in body

@@ -221,6 +221,7 @@ def upgrade_package(
     run_tests: bool = True,
     dry_run: bool = False,
     lock_template: Optional[LockTemplate] = None,
+    upgrade_workflow: Optional[bool] = None,
 ) -> UpgradeResult:
     """Upgrade the exported package at *package* to this framework.
 
@@ -233,6 +234,11 @@ def upgrade_package(
         lock_template: Re-export without uv, locking from this release's
             lock template (:mod:`.package_lock`), as the Scenario Editor
             upgrades a package in the browser.
+        upgrade_workflow: Whether the package carries the workflow that
+            upgrades it on a schedule
+            (:data:`~.package_export.UPGRADE_WORKFLOW_PATH`).  ``None`` keeps
+            what its manifest says, and adds it to a package exported before
+            the manifest said (the export's default).
 
     Raises:
         PackageUpgradeError: The package or its document cannot be read, the
@@ -257,6 +263,11 @@ def upgrade_package(
                 verify=verify,
                 run_tests=run_tests,
                 lock_template=lock_template,
+                upgrade_workflow=(
+                    upgrade_workflow
+                    if upgrade_workflow is not None
+                    else (manifest or {}).get("upgrade_workflow") is not False
+                ),
             )
         except PackageExportError as exc:
             raise PackageUpgradeError(
