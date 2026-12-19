@@ -43,6 +43,7 @@ import lanelet2.io
 import lanelet2.projection
 
 from ..number_settings import finite_number_setting
+from ..route.sight import register_map_source
 
 logger = logging.getLogger(__name__)
 
@@ -659,6 +660,7 @@ def load_lanelet2(
     projector, name = resolve_projector(path, origin, projector_type)
     lanelet_map = lanelet2.io.load(str(path), projector)
     if name != LOCAL_XY:
+        register_map_source(lanelet_map, path)
         return lanelet_map, projector, name
     worst = _worst_local_offset(lanelet_map)
     if worst > LOCAL_READINGS_TOLERANCE:
@@ -668,4 +670,8 @@ def load_lanelet2(
         # read of a map that is wrong without it, and nothing for one whose
         # readings agree (every official CARLA town).
         lanelet_map = lanelet2.io.load(str(path), projector, parser=AUTOWARE_PARSER)
-    return _read_local_tags(lanelet_map, path, worst), projector, name
+    lanelet_map = _read_local_tags(lanelet_map, path, worst)
+    # Where it came from: a route search's sight distances read the point
+    # cloud map beside it (route/sight.py).
+    register_map_source(lanelet_map, path)
+    return lanelet_map, projector, name

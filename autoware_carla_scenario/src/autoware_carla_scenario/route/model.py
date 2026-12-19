@@ -341,6 +341,13 @@ class JunctionSegmentSpec:
             lanelets' centrelines.
         private: Whether its junction lanelets lie in a private area, as a
             lane segment's ``private``.
+        sight_left / sight_right / sight_opposite: The sight distance (m) on
+            that side: how far down the roads entering the junction from it
+            a driver waiting to enter sees an approaching car, past the
+            static background of the map's point cloud map
+            (:func:`~.sight.junction_sight`).  A blind corner is a short one.
+            Set, the side must have an approach; and the map, a point cloud
+            map beside its Lanelet2 map.
     """
 
     turn: str = "any"
@@ -358,7 +365,28 @@ class JunctionSegmentSpec:
     paths: tuple[JunctionPathSpec, ...] = ()
     length: Range = field(default_factory=Range)
     private: str = "any"
+    sight_left: Range = field(default_factory=Range)
+    sight_right: Range = field(default_factory=Range)
+    sight_opposite: Range = field(default_factory=Range)
     kind: str = "junction"
+
+    def sight(self, side: str) -> Range:
+        """The wanted sight distance on *side* (``left``, ``right``,
+        ``opposite``)."""
+        if side == "left":
+            return self.sight_left
+        if side == "right":
+            return self.sight_right
+        return self.sight_opposite
+
+    @property
+    def needs_sight(self) -> bool:
+        """Whether the segment asks for a sight distance: the search needs
+        the map's point cloud map."""
+        return any(
+            r.min is not None or r.max is not None
+            for r in (self.sight_left, self.sight_right, self.sight_opposite)
+        )
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
@@ -411,7 +439,12 @@ _JUNCTION_KEYS = {
     "paths",
     "length",
     "private",
+    "sight_left",
+    "sight_right",
+    "sight_opposite",
 }
+#: The junction keys that are a sight distance (:data:`.sight.SIGHT_SIDES`).
+_SIGHT_KEYS = ("sight_left", "sight_right", "sight_opposite")
 
 
 def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
@@ -514,8 +547,15 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
         form = _choice(f"{where}.form", raw.get("form"), FORMS, "any")
         values = {
             key: _tristate(f"{where}.{key}", raw.get(key))
-            for key in _JUNCTION_KEYS - {"kind", "turn", "form", "paths", "length"}
+            for key in _JUNCTION_KEYS
+            - {"kind", "turn", "form", "paths", "length", *_SIGHT_KEYS}
         }
+        sights: dict[str, Range] = {}
+        for key in _SIGHT_KEYS:
+            sight = Range.parse(f"{where}.{key}", raw.get(key))
+            if (sight.min or 0.0) < 0.0:
+                raise ValueError(f"{where}.{key}.min must not be negative")
+            sights[key] = sight
         length = Range.parse(f"{where}.length", raw.get("length"))
         if (length.min or 0.0) < 0.0:
             raise ValueError(f"{where}.length.min must not be negative")
@@ -526,6 +566,9 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             form=form,
             paths=_parse_paths(f"{where}.paths", raw.get("paths")),
             length=length,
+            sight_left=sights["sight_left"],
+            sight_right=sights["sight_right"],
+            sight_opposite=sights["sight_opposite"],
             **values,
         )
     raise ValueError(f"{where}.kind must be 'lane' or 'junction', got {kind_value!r}")
@@ -643,6 +686,13 @@ class RouteSearchSpec:
     max_matches: int = DEFAULT_MAX_MATCHES
     seed: Optional[int] = None
     ego_stops: tuple[EgoStopSpec, ...] = ()
+
+    @property
+    def needs_sight(self) -> bool:
+        """Whether a junction segment asks for a sight distance."""
+        return any(
+            isinstance(s, JunctionSegmentSpec) and s.needs_sight for s in self.segments
+        )
 
     @property
     def junction_count(self) -> int:

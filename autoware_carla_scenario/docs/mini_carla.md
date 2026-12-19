@@ -169,6 +169,18 @@ CARLA: a prop stays where it is put, stops a vehicle or pedestrian that runs
 into it, which the collision sensor reports, and is seen by
 `sensor.other.obstacle`.
 
+mini-carla has no buildings, except for a content pack built for Autoware:
+its map's point cloud map (the `autoware` format of its
+`Content/Config/roadgen_asset.json`) is the map's static background, and
+`sensor.other.obstacle` does not see an actor behind it, as CARLA's does not
+see through the meshes. A route search's sight distances read the same
+model (`mini_carla.occlusion`;
+[logical_scenarios.md](logical_scenarios.md#sight-distances)), and so does
+`driver.actor_occlusion`, which leaves a road user the background hides out
+of what a policy is told, on CARLA as on mini-carla
+([driver_interface.md](driver_interface.md#reporting-only-what-the-sensors-see)).
+Any other map has no background.
+
 ## In this interpreter (`in_process`)
 
 `server.backend: in_process` runs mini-carla inside the Python interpreter
