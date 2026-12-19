@@ -28,7 +28,7 @@ inputs:
   require:
     description: >
       Space-separated requirements the bundle's packages must meet (bundle.py
-      --require), e.g. "typesafe-carla==1.5.0" to match a native run's.
+      --require), e.g. "typesafe-carla==1.6.0" to match a native run's.
     required: false
     default: ""
 
