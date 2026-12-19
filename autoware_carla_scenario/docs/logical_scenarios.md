@@ -1699,9 +1699,13 @@ Autoware. Such a pack carries its map's Autoware map directory -- the Lanelet2
 map, `map_projector_info.yaml`, `pointcloud_map.pcd` -- and lists it in its
 `Content/Config/roadgen_asset.json` (the map's `autoware` format, as roadgen's
 `carla_pack_assets` writes it); a `map.pack` run reads its Lanelet2 map from
-there ([content_packs.md](content_packs.md)). Any other map -- a
-`map.directory`, a `map.source`, a pack without that file -- has none, and a
-search asking for a sight distance on it is refused. The model is
+there ([content_packs.md](content_packs.md)). A `map.directory` or a
+`map.source` naming that directory inside a pack reads it too: a
+`map.source` checkout fetches the pack's `carla-pack.json`,
+`roadgen_asset.json` and point cloud only when a search asks for a sight
+distance ([maps.md](maps.md)), as a run with `driver.actor_occlusion` does.
+Any other map -- a directory not in a pack, a pack without that file -- has
+none, and a search asking for a sight distance on it is refused. The model is
 mini-carla's (`mini_carla.occlusion`, in its wheel on Linux x86_64 and
 aarch64: the one its `sensor.other.obstacle` does not see through,
 [mini_carla.md](mini_carla.md)), read once per process when a search first

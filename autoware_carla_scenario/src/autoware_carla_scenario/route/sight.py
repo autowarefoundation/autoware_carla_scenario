@@ -144,9 +144,11 @@ def pack_occlusion(lanelet2_path: str | Path) -> Optional[Occlusion]:
     except ValueError:
         return None
     found: Optional[Occlusion] = None
+    _fetch_pack_files(source)
     pcd: Optional[Path] = occlusion.autoware_pointcloud(source)
     if pcd is not None:
         pcd = Path(pcd).resolve()
+        _fetch_pointcloud(pcd)
         found = _BY_POINTCLOUD.get(pcd)
         if found is None:
             found = occlusion.Occlusion.from_files([pcd])
@@ -156,6 +158,53 @@ def pack_occlusion(lanelet2_path: str | Path) -> Optional[Occlusion]:
             _BY_POINTCLOUD[pcd] = found
     _BY_SOURCE[source] = found
     return found
+
+
+#: The files at a content pack's root that say it is one and list its maps'
+#: Autoware map directories, relative to the pack.
+_PACK_FILES = ("carla-pack.json", "Content/Config/roadgen_asset.json")
+
+
+def _fetch_pack_files(lanelet2_path: Path) -> None:
+    """Check the pack around *lanelet2_path* out, when its map came from a
+    ``map.source`` repository (:func:`~...maps.cache.checkout_files`).
+
+    Such a resolve checks out the map's directory only
+    (``<pack>/Content/HDMaps/<Map>/autoware``), not the pack's own files that
+    say where its point cloud map is; and its point cloud stays a git-lfs
+    pointer.  Both are fetched only here, for a use that reads them.  A map
+    read from a local directory is left as it is.
+
+    Raises:
+        ValueError: If git or git-lfs cannot fetch them.
+    """
+    parts = lanelet2_path.parent.parts
+    for index in range(len(parts) - 1, 0, -1):
+        if parts[index - 1 : index + 1] == ("Content", "HDMaps"):
+            pack = Path(*parts[: index - 1])
+            break
+    else:
+        return
+    _checkout([pack / name for name in _PACK_FILES])
+
+
+def _fetch_pointcloud(pcd: Path) -> None:
+    """Pull the point cloud map *pcd* out of git-lfs, if it is a pointer in a
+    ``map.source`` checkout (:func:`_fetch_pack_files`)."""
+    from ..maps.cache import is_lfs_pointer  # noqa: PLC0415
+
+    if is_lfs_pointer(pcd):
+        _checkout([pcd])
+
+
+def _checkout(paths: list[Path]) -> None:
+    """:func:`~...maps.cache.checkout_files`, its failure a ValueError."""
+    from ..maps.cache import MapCacheError, checkout_files  # noqa: PLC0415
+
+    try:
+        checkout_files(paths)
+    except MapCacheError as exc:
+        raise ValueError(f"cannot fetch the content pack's files: {exc}") from exc
 
 
 def occlusion_for(lanelet_map: LaneletMap) -> Occlusion:

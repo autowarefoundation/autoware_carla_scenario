@@ -8,6 +8,9 @@ and nothing hides the one from the south (its right).
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,8 @@ import pytest
 
 from autoware_carla_scenario.authoring.models import RouteSearch
 from autoware_carla_scenario.coordinate import projection
+from autoware_carla_scenario.maps.cache import GitMapCache, is_lfs_pointer
+from autoware_carla_scenario.maps.resolver import resolve_map
 from autoware_carla_scenario.route import sight
 from autoware_carla_scenario.route.geometry import MapFeatures
 from autoware_carla_scenario.route.model import (
@@ -257,3 +262,52 @@ class TestThePacksPointCloud:
         # Read once per process.
         assert sight.pack_occlusion(osm) is background
         assert sight.pack_occlusion(_pack(tmp_path / "without", asset=False)) is None
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        check=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        },
+    )
+
+
+@pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
+def test_a_pack_from_a_map_source_fetches_its_files_and_point_cloud(
+    tmp_path: Path,
+) -> None:
+    """A map.source resolve checks out the map's directory with its point
+    cloud a git-lfs pointer, and not the pack's own files: the static
+    background fetches both, and only then."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "--quiet", "--initial-branch", "main", ".")
+    _git(origin, "lfs", "install", "--local")
+    _git(origin, "lfs", "track", "*.pcd")
+    _pack(origin)
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "--quiet", "-m", "pack")
+
+    resolved = resolve_map(
+        f"git+file://{origin}@main#TownPack/Content/HDMaps/Town/autoware",
+        cache=GitMapCache(tmp_path / "cache"),
+    )
+    osm = resolved.lanelet2_path
+    pack = osm.parents[4]
+    pcd = osm.parent / "pointcloud_map.pcd"
+    assert is_lfs_pointer(pcd)
+    assert not (pack / "carla-pack.json").exists()
+
+    background = sight.pack_occlusion(osm)
+
+    assert background is not None and len(background) > 0
+    assert not is_lfs_pointer(pcd)
+    assert (pack / "Content/Config/roadgen_asset.json").is_file()

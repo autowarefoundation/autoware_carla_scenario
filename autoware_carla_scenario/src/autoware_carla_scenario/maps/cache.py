@@ -79,6 +79,7 @@ __all__ = [
     "CachedRepo",
     "GitMapCache",
     "MapCacheError",
+    "checkout_files",
     "is_lfs_pointer",
     "map_root",
     "LISTED_SUFFIX",
@@ -800,6 +801,54 @@ class GitMapCache:
             if materialise:
                 cached = self._materialise(cached, include=include, refresh=refresh)
             return cached
+
+    def checkout_files(self, worktree: Path, paths: Sequence[str]) -> None:
+        """Check the files *paths* of the cached *worktree* out, with their
+        LFS content.
+
+        For what a map's directory does not hold but a use of it needs: the
+        pack around a content pack's Autoware map (its ``carla-pack.json``
+        and ``Content/Config/roadgen_asset.json``) and its point cloud map,
+        which only a sight distance or ``driver.actor_occlusion`` reads
+        (:func:`~autoware_carla_scenario.route.sight.pack_occlusion`).  Like
+        :meth:`_materialise`, the sparse checkout only grows.
+
+        Args:
+            worktree: A checkout of this cache (``<entry>/repo``).
+            paths: Files, relative to the repository root.
+
+        Raises:
+            MapCacheError: If git or git-lfs fails.
+        """
+        wanted = [path for path in paths if path]
+        if not wanted:
+            return
+        entry = worktree.parent
+        with _EntryLock(entry):
+            missing = [path for path in wanted if not (worktree / path).exists()]
+            if missing:
+                if not self._is_sparse(worktree):
+                    self._sparse_nothing(worktree)
+                self._git_waiting(
+                    worktree,
+                    "sparse-checkout",
+                    "add",
+                    "--",
+                    *[_sparse_pattern(path) for path in missing],
+                )
+                self._git_waiting(worktree, "checkout")
+            pointers = [path for path in wanted if is_lfs_pointer(worktree / path)]
+            if pointers:
+                try:
+                    self._git(worktree, "lfs", "version", capture=True)
+                except MapCacheError as exc:
+                    raise MapCacheError(
+                        f"{', '.join(pointers)} in {worktree} are git-lfs "
+                        "pointers, and git-lfs is not installed (or not on PATH) "
+                        "to fetch them: install git-lfs (https://git-lfs.com)."
+                    ) from exc
+                include = _lfs_include(["/" + _literal_pattern(p) for p in pointers])
+                self._git(worktree, "lfs", "pull", f"--include={include}")
 
     # -- git ------------------------------------------------------------
 
@@ -1745,6 +1794,48 @@ def _json_object(fields: list[tuple[str, str]]) -> str:
 #: The first bytes of a git-lfs pointer file, which is what a checkout made with
 #: ``GIT_LFS_SKIP_SMUDGE=1`` leaves in place of tracked content.
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def checkout_files(paths: Sequence[Path]) -> bool:
+    """Check *paths* out of the cached repository they lie in, with their LFS
+    content (:meth:`GitMapCache.checkout_files`).
+
+    The repository is the one whose checkout holds the first path -- one this
+    cache cloned, under any cache root: ``<root>/.repos/<entry>/repo``.  The
+    paths need not exist yet.
+
+    Returns:
+        Whether they lie in such a checkout; ``False`` (and nothing is done)
+        for a map directory that is not one, such as a local directory.
+
+    Raises:
+        MapCacheError: If git or git-lfs fails.
+    """
+    if not paths:
+        return False
+    worktree = _cached_worktree(Path(paths[0]).absolute())
+    if worktree is None:
+        return False
+    relative: list[str] = []
+    for path in paths:
+        try:
+            relative.append(Path(path).absolute().relative_to(worktree).as_posix())
+        except ValueError:
+            return False
+    GitMapCache(worktree.parent.parent.parent).checkout_files(worktree, relative)
+    return True
+
+
+def _cached_worktree(path: Path) -> Optional[Path]:
+    """The cache checkout (``<root>/.repos/<entry>/repo``) holding *path*."""
+    for parent in path.parents:
+        if (
+            parent.name == "repo"
+            and parent.parent.parent.name == REPOS_SUBDIR
+            and (parent / ".git").exists()
+        ):
+            return parent
+    return None
 
 
 def is_lfs_pointer(path: Path) -> bool:
