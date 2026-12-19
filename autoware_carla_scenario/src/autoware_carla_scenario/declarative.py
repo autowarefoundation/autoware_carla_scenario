@@ -233,6 +233,8 @@ class DeclarativeScenario(BaseScenario):
         # declared to spawn, by role -- None for one with no spawn of its own
         # to bring it in at.
         self._declared: dict[str, Optional[tuple["carla.Transform", Lanelet2Pose]]] = {}
+        # The prop entities (``kind: prop``), by role (_place_prop).
+        self._props: dict[str, Entity] = {}
         self._case_count = 0
         self._gate_probe: Optional[GateProbe] = None
         self._apply_spawn_overrides()
@@ -1074,13 +1076,18 @@ class DeclarativeScenario(BaseScenario):
 
     def _declare_spawn(self, action: SpawnAction) -> None:
         """Tell an entity's *action* where the entity was declared to spawn,
-        which it is brought in at with no place of its own (#2014)."""
-        declared = self._declared.get(action.entity_name)
+        which it is brought in at with no place of its own (#2014); a prop
+        entity's puts it in as a prop (:meth:`SpawnAction.as_prop`)."""
+        role = action.entity_name
+        declared = self._declared.get(role)
         if declared is None:
             action.declare_spawn(None)
-            return
-        transform, lane = declared
-        action.declare_spawn(CarlaWorldPose.from_carla_transform(transform), lane)
+        else:
+            transform, lane = declared
+            action.declare_spawn(CarlaWorldPose.from_carla_transform(transform), lane)
+        prop = self._props.get(role)
+        if prop is not None:
+            action.as_prop(prop.blueprint)
 
     def _spawn_npcs(self) -> None:
         """Spawn every non-ego entity at its document spawn position; declare
@@ -1095,9 +1102,13 @@ class DeclarativeScenario(BaseScenario):
         """
         world = self.world
         self._declared = {}
+        self._props = {}
         deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
         for entity in self._compiled.npcs:
             hidden = entity.spawn.hidden
+            if entity.kind == "prop":
+                self._place_prop(entity, world)
+                continue
             made: Union[VehicleEntity, PedestrianEntity]
             if entity.kind == "pedestrian":
                 made = self._build_pedestrian(entity, world)
@@ -1126,6 +1137,35 @@ class DeclarativeScenario(BaseScenario):
             sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+
+    def _place_prop(self, entity: Entity, world: "carla.World") -> None:
+        """Declare the prop *entity* -- a static obstacle no traffic drives
+        and no entity registry holds -- and, unless it is spawned hidden, put
+        it at its spawn now, on the road surface under it.  Either way it is
+        put in as a Spawn card's prop is (:class:`SpawnAction`), under its
+        role, by which a condition finds it as it finds a road user; hidden,
+        its Spawn card puts it in (:meth:`_declare_spawn`)."""
+        role = self._compiled.role_of(entity.id)
+        self._props[role] = entity
+        transform = self._declare(entity, world, snapped=False)
+        if entity.spawn.hidden:
+            logger.info(
+                "Declared, not spawned until brought in, prop %s (%s)",
+                entity.id,
+                role,
+            )
+            return
+        from .actions.base import check_required_blueprints  # noqa: PLC0415
+
+        place = SpawnAction(
+            role,
+            label=entity.id,
+            position=CarlaWorldPose.from_carla_transform(transform),
+        )
+        place.as_prop(entity.blueprint)
+        # As the runner checks the actions' props, but now: it is put now.
+        check_required_blueprints([place], world)
+        place.apply(world)
 
     def _build_pedestrian(
         self, entity: Entity, world: "carla.World"
@@ -1157,7 +1197,7 @@ class DeclarativeScenario(BaseScenario):
         a :class:`MotorcycleEntity` for a ``motorcycle``, a
         :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
-        npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
+        npc_class = _NPC_CLASSES.get(entity.concrete_kind, VehicleEntity)
         return npc_class(
             VehicleEntityConfig(
                 # The role the compiler already resolved every condition to.
@@ -1243,7 +1283,7 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
                 width,
             )
             return chosen
-    fallback = DEFAULT_MODELS[entity.kind]
+    fallback = DEFAULT_MODELS[entity.concrete_kind]
     logger.warning(
         "%s: no vehicle of this server fits its size; spawned as %s",
         entity.id,

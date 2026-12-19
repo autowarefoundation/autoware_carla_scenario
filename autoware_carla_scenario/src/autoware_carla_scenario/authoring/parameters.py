@@ -47,7 +47,17 @@ import functools
 import math
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterator,
+    Mapping,
+    Optional,
+    Sequence,
+    TypeVar,
+    cast,
+)
 
 from ..nesting import NestedTooDeep, check_expression_depth
 from .expression_math import (
@@ -529,8 +539,9 @@ def parameter_values(
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
-    initial speed, ``enabled``, size and model choice (``vehicle_type.by``),
-    each action's ``enabled``, each action's
+    initial speed, ``enabled``, size, model choice (``vehicle_type.by``) and
+    kind choice (``kind.by``, and each choice's size), each action's
+    ``enabled``, each action's
     and condition's params (triggers, waypoint
     conditions and assertions, nested ones too; at ``<card>.<key>``, as the
     validator's field checks name them, so the follow-on problems of an
@@ -545,6 +556,13 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
             sites.append((f"entities[{index}].size.width", entity.size.width))
         if not isinstance(entity.vehicle_type, str):
             sites.append((f"entities[{index}].vehicle_type.by", entity.vehicle_type.by))
+        if not isinstance(entity.kind, str):
+            sites.append((f"entities[{index}].kind.by", entity.kind.by))
+            for option_index, option in enumerate(entity.kind.choices):
+                if option.size is not None:
+                    path = f"entities[{index}].kind.choices[{option_index}].size"
+                    sites.append((f"{path}.length", option.size.length))
+                    sites.append((f"{path}.width", option.size.width))
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
@@ -640,9 +658,15 @@ def resolve_route_dict(
     return out
 
 
-def choose_model(by: str, choices: "list[str]", values: Mapping[str, float]) -> str:
-    """The choice a :class:`~.models.ModelChoice` (*by*, *choices*) makes
-    at *values*: ``choices[by]``.
+_Choice = TypeVar("_Choice")
+
+
+def choose_model(
+    by: str, choices: Sequence[_Choice], values: Mapping[str, float]
+) -> _Choice:
+    """The choice a :class:`~.models.ModelChoice` or a
+    :class:`~.models.KindChoice` (*by*, *choices*) makes at *values*:
+    ``choices[by]``.
 
     Raises:
         ExpressionError: When *by* does not evaluate, or its value is not a
@@ -677,13 +701,15 @@ def resolve_document(
     or action stays in the document, for the compiler to leave out
     (:func:`~.compiler.compile_document`).  A ``vehicle_type`` chosen by a
     parameter (:class:`~.models.ModelChoice`) becomes the choice it makes
-    (:func:`choose_model`).
+    (:func:`choose_model`), and so does a ``kind`` chosen by one
+    (:class:`~.models.KindChoice`): the choice's kind, blueprint, size and
+    colour become the entity's.
 
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
     entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
     to ``True``, a route distance to 0, a route length's bound left open, a
-    size to 1 m and a model choice to its first choice: the validator reports
+    size to 1 m and a model or kind choice to its first choice: the validator reports
     the expression itself.
 
     Raises:
@@ -729,11 +755,31 @@ def resolve_document(
         resolved = number(value, 1)
         return bool(resolved != 0)
 
+    def chosen_kind(entity: dict[str, Any]) -> None:
+        # The choice's kind and model become the entity's; a model it leaves
+        # out is the kind's default (the model fills an unset blueprint).
+        choice = entity["kind"]
+        try:
+            option = choose_model(choice["by"], choice["choices"], numbers)
+        except ExpressionError:
+            if strict:
+                raise
+            option = choice["choices"][0]
+        entity["kind"] = option["kind"]
+        entity["size"] = option["size"]
+        entity["color"] = option["color"]
+        if option["vehicle_type"] is None:
+            entity.pop("vehicle_type", None)
+        else:
+            entity["vehicle_type"] = option["vehicle_type"]
+
     data = document.model_dump(mode="python", by_alias=True)
     data["parameters"] = []
     data["sweep"] = None
     data["timeout_seconds"] = number(data["timeout_seconds"])
     for entity in data["entities"]:
+        if isinstance(entity["kind"], Mapping):
+            chosen_kind(entity)
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
         entity["enabled"] = flag(entity["enabled"])
         if entity.get("size") is not None:
@@ -741,7 +787,7 @@ def resolve_document(
                 # Not evaluating: a length the field takes; the validator
                 # reports the expression.
                 entity["size"][key] = number(entity["size"][key], 1.0)
-        if isinstance(entity["vehicle_type"], Mapping):
+        if isinstance(entity.get("vehicle_type"), Mapping):
             choice = entity["vehicle_type"]
             try:
                 entity["vehicle_type"] = choose_model(

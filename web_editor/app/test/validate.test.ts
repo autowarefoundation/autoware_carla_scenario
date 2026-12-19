@@ -53,6 +53,41 @@ describe("browser validation", () => {
     ).toBe(true);
   });
 
+  it("holds a kind chosen for each case to the kinds its choices offer", () => {
+    const doc = structuredClone(starter);
+    const obstacle = {
+      ...structuredClone(doc.entities[1]),
+      id: "obstacle",
+      kind: {
+        by: "${obstacle_kind}",
+        choices: [{ kind: "pedestrian" }, { kind: "prop", vehicle_type: "static.prop.creasedbox01" }],
+      },
+    };
+    delete obstacle.vehicle_type;
+    doc.entities.push(obstacle);
+    doc.actions.push(newAction("spawn", "obstacle"));
+    const walk = newAction("walk_straight", "obstacle");
+    doc.actions.push(walk);
+    const refused = (d: typeof doc) =>
+      validateDocument(d, map).filter((i) => i.message.includes("cannot be performed"));
+    expect(refused(doc)).toEqual([]);
+    doc.actions.push(newAction("lane_change", "obstacle"));
+    expect(refused(doc).map((i) => i.message)).toEqual([
+      expect.stringContaining("by a pedestrian | prop"),
+    ]);
+  });
+
+  it("does not hold a disabled action to its actor's kind", () => {
+    const doc = structuredClone(starter);
+    doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
+    const laneChange = newAction("lane_change", "ped1");
+    laneChange.enabled = false;
+    doc.actions.push(laneChange);
+    expect(validateDocument(doc, map).some((i) => i.message.includes("cannot be performed"))).toBe(
+      false,
+    );
+  });
+
   it("warns about lanelets the map does not have", () => {
     const doc = structuredClone(starter);
     doc.entities[0].spawn.lanelet_id = 99999999;

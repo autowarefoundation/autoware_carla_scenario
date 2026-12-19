@@ -53,7 +53,18 @@ export interface SpawnSpec {
 
 export interface Entity {
   id: string;
-  kind: string;
+  /** A kind, or one chosen for each case: `{by, choices: [{kind, vehicle_type?, size?, color?}]}`. */
+  kind:
+    | string
+    | {
+        by: string;
+        choices: {
+          kind: string;
+          vehicle_type?: string;
+          size?: { length: number | string; width: number | string };
+          color?: string;
+        }[];
+      };
   title?: string;
   vehicle_type?: string | { by: string; choices: string[] };
   size?: { length: number | string; width: number | string } | null;
@@ -209,6 +220,7 @@ export function newEntity(doc: ScenarioDocument, kind: string): Entity {
     motorcycle: "auto",
     bicycle: "auto",
     pedestrian: "walker.pedestrian.0015",
+    prop: "static.prop.constructioncone",
   };
   const firstSpawn = doc.entities[0]?.spawn?.lanelet_id ?? 0;
   const entity: Entity = {

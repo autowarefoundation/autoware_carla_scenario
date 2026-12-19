@@ -47,7 +47,9 @@ class DespawnAction(BaseAction):
     Instantaneous.
 
     With *name* instead of *entity_name* it takes away the prop a
-    :class:`~.spawn.SpawnAction` added by that name.
+    :class:`~.spawn.SpawnAction` added by that name; an *entity_name* that
+    names a prop entity (:meth:`~.spawn.SpawnAction.as_prop`) takes that
+    prop away.
 
     Args:
         entity_name: ``role_name`` of the vehicle or pedestrian; or give
@@ -128,6 +130,13 @@ class DespawnAction(BaseAction):
                 # Gone already: a repeating despawn finds it so on every
                 # firing, said once (#2719).
                 logger.warning("%s: no prop '%s' to remove", self.label, self._name)
+            return
+        from .spawn import remove_prop  # noqa: PLC0415
+
+        if remove_prop(self._entity_name):
+            # A prop entity, which a SpawnAction put in under its role
+            # (SpawnAction.as_prop).
+            logger.info("%s: prop '%s' removed", self.label, self._entity_name)
             return
         actor_id = despawn_entity(world, self._entity_name, self.label, warn=False)
         if actor_id is None:

@@ -1912,7 +1912,7 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_despawn_action",
         target="..actions:DespawnAction",
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         fields=(
@@ -1928,7 +1928,8 @@ register_action_spec(
         description=(
             "Take a vehicle or pedestrian out of the world for good: its "
             "traffic backend lets go of it, its actor is destroyed and it is "
-            "forgotten. Trigger it on its Set Goal card's Action state "
+            "forgotten (a prop entity is taken away). Trigger it on its Set "
+            "Goal card's Action state "
             "(Complete) to have a road user leave where its route ends, "
             "rather than drive on wherever its traffic takes it."
         ),
@@ -1943,7 +1944,7 @@ register_action_spec(
         builder="build_spawn_action",
         target="..actions:SpawnAction",
         argmap=(("speed_ms", "speed"),),
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         builds=(
@@ -2032,7 +2033,10 @@ register_action_spec(
                 kind="text",
                 default="static.prop.constructioncone",
                 required=False,
-                help="With no actor: the CARLA prop (static.prop.*) it is.",
+                help=(
+                    "With no actor: the CARLA prop (static.prop.*) it is. A "
+                    "prop entity is its own blueprint (vehicle_type)."
+                ),
             ),
             FieldSpec(
                 name="on_ground",
@@ -2109,7 +2113,8 @@ register_action_spec(
             "Bring a vehicle or pedestrian spawned out of the world (Spawn "
             "hidden) into the scene at a place, facing along its lane, at a "
             "speed -- or, with no actor, add a prop (a cone, a barrier...) by "
-            "name. The counterpart of Despawn. Trigger an entity's Set Goal "
+            "name; a prop entity (kind: prop) is put at the place. The "
+            "counterpart of Despawn. Trigger an entity's Set Goal "
             "card on this card's Action state (Complete) to drive it on."
         ),
     )

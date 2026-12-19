@@ -326,6 +326,8 @@ class SpawnAction(BaseAction):
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
     _name: str
+    # The role a prop entity's actor is spawned under (as_prop); "" for none.
+    _prop_role: str
     # The position, held as a vertex.
     _at: Optional[TrajectoryVertex]
     _shift_max: float
@@ -442,6 +444,7 @@ class SpawnAction(BaseAction):
         super().__init__(label=label, condition=condition, timing=timing, once=once)
         self._entity_name = "" if entity_name is None else str(entity_name)
         self._name = prop_name
+        self._prop_role = ""
         at: Optional[TrajectoryVertex] = None
         if position is not None:
             at = TrajectoryVertex(position)
@@ -502,6 +505,26 @@ class SpawnAction(BaseAction):
             declared: CarlaWorldPose = pose
             self._declared = TrajectoryVertex(declared)
         self._declared_lane = lane
+
+    def as_prop(self, blueprint: str) -> None:
+        """Put the entity in as a prop: the ``static.prop.*`` *blueprint*,
+        named and spawned under the entity's role (its ``role_name``), which
+        a condition names it by -- a document's ``kind: prop`` entity.  Its
+        place is this action's, or, with none of its own (or one that cannot
+        be resolved), where it was declared to spawn (:meth:`declare_spawn`).
+        A :class:`~.despawn.DespawnAction` on the role takes it away; the
+        server must have *blueprint* (:meth:`required_blueprints`).
+
+        Raises:
+            ValueError: A *blueprint* that is not one ``static.prop.*`` id, or
+                an action that adds a prop already.
+        """
+        if not self._entity_name:
+            raise ValueError(f"{self.label}: it adds a prop already")
+        check_prop_blueprint(self.label, blueprint)
+        self._name = self._prop_role = self._entity_name
+        self._entity_name = ""
+        self._blueprint = blueprint
 
     def reset(self) -> None:
         """Enter at the speed given again (:meth:`BaseAction.reset`): an
@@ -809,7 +832,17 @@ class SpawnAction(BaseAction):
                 return False
             prop = found[0]
         place = self._place(world, -1, _PROP_HALF_M, _PROP_HALF_M)
+        declared = self._declared
+        if place is None and self._prop_role and declared is not None:
+            # A prop entity: where it was declared to spawn, as an entity is.
+            place = self._place_vertex(
+                world, declared, self._declared_lane, -1, _PROP_HALF_M, _PROP_HALF_M
+            )
         if place is None:
+            if self._prop_role:
+                logger.warning(
+                    "%s: prop '%s' has no place to be put at", self.label, self._name
+                )
             return False
         x, y, z, yaw = place
         height = z
@@ -826,6 +859,10 @@ class SpawnAction(BaseAction):
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )
+        if self._prop_role and prop.has_attribute("role_name"):
+            # The role conditions find it by (a collision's target, a
+            # distance), as they find a road user.
+            prop.set_attribute("role_name", self._prop_role)
         # A name already standing is replaced; taken away first, as it may
         # stand on the very spot.
         remove_prop(self._name)

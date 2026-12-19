@@ -3,7 +3,8 @@
 What :mod:`authoring.models` says of an entity's kind that reads no
 pydantic model: the blueprint each kind gets when nothing says otherwise
 (:data:`DEFAULT_MODELS`, :data:`AUTO_MODEL`, :data:`PEDESTRIAN_AUTO_MODELS`),
-the kind an entity performs actions as (:func:`actor_kind`), and the colours
+the kind an entity performs actions as (:func:`actor_kind`), the kinds a
+case may choose among (:data:`CHOOSABLE_KINDS`), and the colours
 an entity may name and the blueprint ``color`` attribute each stands for
 (:data:`NAMED_COLORS`, :data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
 apart from the models, which import pydantic; :mod:`authoring.models`
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 __all__ = [
     "AUTO_MODEL",
+    "CHOOSABLE_KINDS",
     "COLOR_KINDS",
     "DEFAULT_MODELS",
     "NAMED_COLORS",
@@ -36,7 +38,14 @@ DEFAULT_MODELS: dict[str, str] = {
     "bicycle": "auto",
     # 0001-0014 are gone from CARLA 0.10; 0015 is in every release.
     "pedestrian": "walker.pedestrian.0015",
+    # A static obstacle: one ``static.prop.*`` blueprint, placed and named as
+    # an entity (``actions.spawn.SpawnAction``'s prop, under the entity's
+    # role); the Spawn card's own default prop.
+    "prop": "static.prop.constructioncone",
 }
+#: The kinds an entity's ``kind`` may choose among for each case
+#: (``KindChoice``): every kind but the ego's, which every run has as itself.
+CHOOSABLE_KINDS: tuple[str, ...] = tuple(k for k in DEFAULT_MODELS if k != "ego")
 #: A kind that performs actions as another kind does: an action spec names the
 #: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle or a
 #: bicycle may do whatever a vehicle may.

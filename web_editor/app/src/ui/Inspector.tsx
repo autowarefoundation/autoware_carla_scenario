@@ -18,7 +18,7 @@ import {
   type ScenarioDocument,
   setColumn,
 } from "../model/doc";
-import { actionSpec, actorKind, ENTITY_KINDS, groupBy, schema } from "../model/schema";
+import { actionSpec, actsAs, ENTITY_KINDS, groupBy, kindText, schema } from "../model/schema";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import { app, edit, previewStore, select, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
@@ -179,7 +179,7 @@ function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
               </button>
               <span class="muted small">
                 {" "}
-                {e.kind} · lanelet {e.spawn?.lanelet_id}
+                {kindText(e.kind)} · lanelet {e.spawn?.lanelet_id}
               </span>
             </li>
           ))}
@@ -248,7 +248,9 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
     typeof spawn.s === "object" && spawn.s
       ? spawn.s
       : { mode: "fixed", value: Number(spawn.s ?? 0), binding: null };
-  const isVehicle = entity.kind !== "pedestrian";
+  // A kind chosen for each case keeps its model in its choices (YAML).
+  const chosen = typeof entity.kind === "object";
+  const isVehicle = entity.kind !== "pedestrian" && entity.kind !== "prop" && !chosen;
   return (
     <>
       <Section
@@ -296,50 +298,70 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               }
             />
           </Row>
-          <Row label="Kind">
-            <select
-              value={entity.kind}
-              onChange={(ev) =>
-                set((e) => {
-                  e.kind = (ev.target as HTMLSelectElement).value;
-                })
-              }
-            >
-              {ENTITY_KINDS.map((k) => (
-                <option value={k} key={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </Row>
           <Row
-            label="Blueprint"
+            label="Kind"
             help={
-              isVehicle
-                ? "e.g. vehicle.mini.cooper, or auto"
-                : "e.g. walker.pedestrian.0015, auto, auto:child"
+              chosen ? "chosen for each case: {by, choices: [{kind, vehicle_type, …}]}" : undefined
             }
           >
-            {typeof entity.vehicle_type === "object" ? (
+            {typeof entity.kind === "object" ? (
               <YamlInput
-                value={entity.vehicle_type}
+                value={entity.kind}
                 onChange={(v) =>
                   set((e) => {
-                    e.vehicle_type = v as Entity["vehicle_type"];
+                    e.kind = v as Entity["kind"];
                   })
                 }
               />
             ) : (
-              <TextInput
-                value={entity.vehicle_type}
-                onInput={(v) =>
+              <select
+                value={entity.kind}
+                onChange={(ev) =>
                   set((e) => {
-                    e.vehicle_type = v;
-                  }, "vt")
+                    e.kind = (ev.target as HTMLSelectElement).value;
+                  })
                 }
-              />
+              >
+                {ENTITY_KINDS.map((k) => (
+                  <option value={k} key={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
             )}
           </Row>
+          {chosen ? null : (
+            <Row
+              label="Blueprint"
+              help={
+                entity.kind === "prop"
+                  ? "e.g. static.prop.constructioncone"
+                  : isVehicle
+                    ? "e.g. vehicle.mini.cooper, or auto"
+                    : "e.g. walker.pedestrian.0015, auto, auto:child"
+              }
+            >
+              {typeof entity.vehicle_type === "object" ? (
+                <YamlInput
+                  value={entity.vehicle_type}
+                  onChange={(v) =>
+                    set((e) => {
+                      e.vehicle_type = v as Entity["vehicle_type"];
+                    })
+                  }
+                />
+              ) : (
+                <TextInput
+                  value={entity.vehicle_type}
+                  onInput={(v) =>
+                    set((e) => {
+                      e.vehicle_type = v;
+                    }, "vt")
+                  }
+                />
+              )}
+            </Row>
+          )}
           <Row label="Initial speed" unit="km/h">
             <NumberInput
               value={entity.initial_speed_kmh}
@@ -377,31 +399,33 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             </Row>
           ) : null}
-          <Row label="Size" unit="m" help="Length × width; empty for the blueprint's own">
-            <span class="inline">
-              <NumberInput
-                value={entity.size?.length ?? null}
-                placeholder="length"
-                onChange={(v) =>
-                  set((e) => {
-                    if (v === null && !e.size?.width) e.size = null;
-                    else e.size = { length: v ?? 4.5, width: e.size?.width ?? 1.9 };
-                  }, "size.l")
-                }
-              />
-              ×
-              <NumberInput
-                value={entity.size?.width ?? null}
-                placeholder="width"
-                onChange={(v) =>
-                  set((e) => {
-                    if (v === null && !e.size?.length) e.size = null;
-                    else e.size = { length: e.size?.length ?? 4.5, width: v ?? 1.9 };
-                  }, "size.w")
-                }
-              />
-            </span>
-          </Row>
+          {chosen || entity.kind === "prop" ? null : (
+            <Row label="Size" unit="m" help="Length × width; empty for the blueprint's own">
+              <span class="inline">
+                <NumberInput
+                  value={entity.size?.length ?? null}
+                  placeholder="length"
+                  onChange={(v) =>
+                    set((e) => {
+                      if (v === null && !e.size?.width) e.size = null;
+                      else e.size = { length: v ?? 4.5, width: e.size?.width ?? 1.9 };
+                    }, "size.l")
+                  }
+                />
+                ×
+                <NumberInput
+                  value={entity.size?.width ?? null}
+                  placeholder="width"
+                  onChange={(v) =>
+                    set((e) => {
+                      if (v === null && !e.size?.length) e.size = null;
+                      else e.size = { length: e.size?.length ?? 4.5, width: v ?? 1.9 };
+                    }, "size.w")
+                  }
+                />
+              </span>
+            </Row>
+          )}
           {entity.kind === "ego" ? (
             <Row
               label="Driven by"
@@ -696,9 +720,7 @@ export function actionsForTrack(doc: ScenarioDocument, track: string) {
     return schema.actions.filter((a) => a.scope === "environment" || a.actor_optional);
   const entity = doc.entities.find((e) => e.id === track);
   if (!entity) return [];
-  return schema.actions.filter(
-    (a) => a.scope === "actor" && a.actor_kinds.includes(actorKind(entity.kind)),
-  );
+  return schema.actions.filter((a) => a.scope === "actor" && actsAs(a.actor_kinds, entity.kind));
 }
 
 export function AddActionMenu({
@@ -860,12 +882,7 @@ function ActionInspector({ doc, action }: { doc: ScenarioDocument; action: Actio
               >
                 <option value="">— none —</option>
                 {doc.entities
-                  .filter(
-                    (e) =>
-                      !spec ||
-                      spec.actor_kinds.includes(actorKind(e.kind)) ||
-                      e.id === action.actor,
-                  )
+                  .filter((e) => !spec || actsAs(spec.actor_kinds, e.kind) || e.id === action.actor)
                   .map((e) => (
                     <option value={e.id} key={e.id}>
                       {e.title || e.id}
