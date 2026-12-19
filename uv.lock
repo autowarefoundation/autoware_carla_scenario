@@ -5069,7 +5069,7 @@ wheels = [
 
 [[package]]
 name = "stl-driver"
-version = "0.1.0"
+version = "34.10.0"
 source = { editable = "stl_driver" }
 dependencies = [
     { name = "carla-driver-interface" },

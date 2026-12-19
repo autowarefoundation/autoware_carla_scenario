@@ -1,4 +1,5 @@
-"""stl_driver must not require an older carla-driver-interface than the framework.
+"""stl_driver must not require an older carla-driver-interface than the framework,
+and is released under the framework's version.
 
 ``stl_driver`` is a member of the workspace, and its policy also loads in the scenario's own process (``driver.transport=direct``), and its
 out-of-process server talks to the framework over the same contract.  Its
@@ -95,3 +96,26 @@ def test_stl_driver_is_a_workspace_member_built_by_maturin() -> None:
     assert not (
         _STL_DRIVER_ROOT / "uv.lock"
     ).exists(), "the workspace's uv.lock is the one lock"
+
+
+def _version(directory: Path) -> str:
+    version: str = tomllib.loads((directory / "pyproject.toml").read_text())["project"][
+        "version"
+    ]
+    return version
+
+
+def test_stl_driver_is_released_under_the_frameworks_version() -> None:
+    """stl-driver is published with the framework, under its version: the
+    release workflow bumps both (``.github/workflows/release.yml``), and its
+    stl-driver jobs refuse a release whose versions differ."""
+    assert _version(_STL_DRIVER_ROOT) == _version(_PACKAGE_ROOT)
+
+
+def test_the_release_bumps_stl_drivers_version_too() -> None:
+    workflow = (_WORKSPACE_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "stl_driver/pyproject.toml" in workflow
+    assert (
+        "git add autoware_carla_scenario/pyproject.toml stl_driver/pyproject.toml uv.lock"
+        in workflow
+    )
