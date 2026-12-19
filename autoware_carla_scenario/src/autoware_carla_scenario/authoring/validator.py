@@ -27,6 +27,7 @@ from .models import (
     BindingRef,
     ConditionNode,
     ConstraintNode,
+    KIND_MODEL_FIELDS,
     Entity,
     KindChoice,
     LaneletSlot,
@@ -3493,7 +3494,7 @@ def _written_paths(
             chosen = choose_model(entity.kind.by, indices, values)
         except ExpressionError:
             chosen = 0  # as resolve_document, not strict, takes it
-        for key in ("vehicle_type", "size", "color"):
+        for key in KIND_MODEL_FIELDS:
             moved[f"entities[{index}].{key}"] = (
                 f"entities[{index}].kind.choices[{chosen}].{key}"
             )
@@ -3748,13 +3749,9 @@ def _check_kind_choices(out: _Collector, document: ScenarioDocument) -> None:
     for index, entity in enumerate(document.entities):
         if not isinstance(entity.kind, KindChoice):
             continue
-        written = {
-            "vehicle_type": "vehicle_type" in entity.model_fields_set,
-            "size": entity.size is not None,
-            "color": entity.color is not None,
-        }
-        for key, given in written.items():
-            if given:
+        for key in KIND_MODEL_FIELDS:
+            # A blueprint is never None: given is what says it was written.
+            if key in entity.model_fields_set and getattr(entity, key) is not None:
                 out.error(
                     f"entities[{index}].{key}",
                     f"{entity.display_name}'s kind is chosen for each case, "

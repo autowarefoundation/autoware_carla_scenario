@@ -48,7 +48,6 @@ from .parameters import is_expression
 # An entity's default blueprints, the kind it acts as and its colours are
 # authoring.entity_kinds', re-exported here.
 from .entity_kinds import AUTO_MODEL as AUTO_MODEL
-from .entity_kinds import CHOOSABLE_KINDS as CHOOSABLE_KINDS
 from .entity_kinds import COLOR_KINDS as COLOR_KINDS
 from .entity_kinds import DEFAULT_MODELS as DEFAULT_MODELS
 from .entity_kinds import NAMED_COLORS as NAMED_COLORS
@@ -66,7 +65,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
-    "CHOOSABLE_KINDS",
+    "KIND_MODEL_FIELDS",
     "PEDESTRIAN_AUTO_MODELS",
     "ChoosableKind",
     "Entity",
@@ -125,8 +124,8 @@ __all__ = [
 DOCUMENT_FORMAT_VERSION = 1
 
 EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
-#: The kinds a :class:`KindChoice` chooses among: every kind but the ego's
-#: (:data:`~.entity_kinds.CHOOSABLE_KINDS`).
+#: The kinds a :class:`KindChoice` chooses among: every kind but the ego's,
+#: which every run has as itself.
 ChoosableKind = Literal["vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
 #: Which stack drives the ego, rendered as the framework's ``ego.entity`` key.
 #:
@@ -682,6 +681,10 @@ class KindOption(_Node):
     vehicle_type: Optional[str] = None
     size: Optional[EntitySize] = None
     color: Optional[str] = None
+
+
+#: The fields of an entity a :class:`KindOption` sets: its model.
+KIND_MODEL_FIELDS: tuple[str, ...] = ("vehicle_type", "size", "color")
 
 
 class KindChoice(_Node):
@@ -2497,7 +2500,7 @@ class ScenarioDocument(_Node):
                 if entity.get("size") is None:
                     entity.pop("size", None)
                 for option in entity["kind"]["choices"]:
-                    for key in ("vehicle_type", "size", "color"):
+                    for key in KIND_MODEL_FIELDS:
                         if option.get(key) is None:
                             option.pop(key, None)
         for action in out["actions"]:
