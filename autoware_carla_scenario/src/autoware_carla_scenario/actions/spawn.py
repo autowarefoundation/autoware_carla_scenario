@@ -80,6 +80,7 @@ __all__ = [
     "SpawnAction",
     "check_prop_blueprint",
     "clear_props",
+    "prop_name",
     "remove_prop",
     "standing_props",
 ]
@@ -153,6 +154,15 @@ _PENDING_LIFT_M: float = 0.5
 def standing_props() -> list[str]:
     """The names of the props standing now."""
     return list(_STANDING.keys())
+
+
+def prop_name(actor_id: int) -> Optional[str]:
+    """The name of the standing prop whose actor is *actor_id*; ``None`` for
+    one no :class:`SpawnAction` added (or one taken away since)."""
+    for name, actor in _STANDING.items():
+        if actor.id == actor_id:
+            return name
+    return None
 
 
 def remove_prop(name: str) -> bool:

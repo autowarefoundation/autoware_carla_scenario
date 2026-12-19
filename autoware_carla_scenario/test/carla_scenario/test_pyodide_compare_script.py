@@ -187,3 +187,42 @@ def test_lights_sharing_an_opendrive_id_are_told_apart_by_location(
     assert compare.compare(native, other) == [
         "trajectory[3](tick).lights.light #0: 'Green' natively, 'Yellow' in Pyodide"
     ]
+
+
+def _prop(prop_id: int, name: str | None, x: float) -> dict[str, Any]:
+    return {
+        "type": "prop",
+        "frame": 1,
+        "t": 0.05,
+        "id": prop_id,
+        "type_id": "static.prop.constructioncone",
+        "name": name,
+        "extent": [0.2, 0.2, 0.4],
+        "center": [0.0, 0.0, 0.4],
+        "pose": [x, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }
+
+
+@pytest.mark.parametrize("names", [("zone#1/0/0", "zone#1/0/1"), (None, None)])
+def test_props_listed_in_another_order_agree(
+    compare: ModuleType, tmp_path: Path, names: tuple[Any, Any]
+) -> None:
+    """A prop is named by its name, or told apart by its pose without one."""
+
+    def records(a: int, b: int, *, reverse: bool, gone_x: float) -> list[Any]:
+        props = [_prop(a, names[0], 0.0), _prop(b, names[1], 5.0)]
+        gone = a if gone_x == 0.0 else b
+        return [
+            _actor(9, "ego"),
+            *(props[::-1] if reverse else props),
+            _tick(1, [_row(9, 0.0)]),
+            {"type": "prop_gone", "id": gone, "frame": 2, "t": 0.1},
+            _tick(2, [_row(9, 0.5)]),
+        ]
+
+    native = _run(tmp_path / "native", records(1, 2, reverse=False, gone_x=0.0))
+    same = _run(tmp_path / "same", records(8, 3, reverse=True, gone_x=0.0))
+    other = _run(tmp_path / "other", records(8, 3, reverse=True, gone_x=5.0))
+    assert compare.compare(native, same) == []
+    differences = compare.compare(native, other)
+    assert len(differences) == 1 and "(prop_gone).id" in differences[0]
