@@ -4,7 +4,7 @@
 // this version of the editor does not know -- is carried through untouched.
 
 import { migrateDocument } from "./migrations";
-import { actionSpec, conditionSpec, defaultParams, schema } from "./schema";
+import { actionSpec, conditionSpec, defaultParams, type EntityKindValue, schema } from "./schema";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -54,17 +54,7 @@ export interface SpawnSpec {
 export interface Entity {
   id: string;
   /** A kind, or one chosen for each case: `{by, choices: [{kind, vehicle_type?, size?, color?}]}`. */
-  kind:
-    | string
-    | {
-        by: string;
-        choices: {
-          kind: string;
-          vehicle_type?: string;
-          size?: { length: number | string; width: number | string };
-          color?: string;
-        }[];
-      };
+  kind: EntityKindValue;
   title?: string;
   vehicle_type?: string | { by: string; choices: string[] };
   size?: { length: number | string; width: number | string } | null;
@@ -214,14 +204,7 @@ export function newEntity(doc: ScenarioDocument, kind: string): Entity {
   const ids = new Set(doc.entities.map((e) => e.id));
   let id = kind === "ego" && !ids.has("ego") ? "ego" : `${base}${n}`;
   while (ids.has(id)) id = `${base}${++n}`;
-  const models: Record<string, string> = {
-    ego: "vehicle.mini.cooper",
-    vehicle: "vehicle.mini.cooper",
-    motorcycle: "auto",
-    bicycle: "auto",
-    pedestrian: "walker.pedestrian.0015",
-    prop: "static.prop.constructioncone",
-  };
+  const models = schema.entity_kinds.default_models;
   const firstSpawn = doc.entities[0]?.spawn?.lanelet_id ?? 0;
   const entity: Entity = {
     id,
@@ -229,7 +212,7 @@ export function newEntity(doc: ScenarioDocument, kind: string): Entity {
     title: id.toUpperCase().startsWith("NPC")
       ? id.toUpperCase()
       : id[0].toUpperCase() + id.slice(1),
-    vehicle_type: models[kind] ?? "vehicle.mini.cooper",
+    vehicle_type: models[kind] ?? models.vehicle,
     size: null,
     initial_speed_kmh: 0.0,
     spawn: {

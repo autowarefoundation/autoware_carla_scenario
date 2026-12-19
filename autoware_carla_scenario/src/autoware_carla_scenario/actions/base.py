@@ -849,7 +849,9 @@ def reset_control_slots() -> None:
 
 
 def check_required_blueprints(
-    actions: Sequence[BaseAction], world: "carla.World"
+    actions: Sequence[BaseAction],
+    world: "carla.World",
+    library: Optional["carla.BlueprintLibrary"] = None,
 ) -> None:
     """Refuse a scenario, at setup, one of whose *actions* needs blueprints
     none of which the server has (:meth:`BaseAction.required_blueprints`).
@@ -863,7 +865,7 @@ def check_required_blueprints(
     before the warm-up and the drive up to the action's trigger, and whether
     or not its trigger ever holds (docs/adversity.md, "Construction zones").
     The world's blueprint library is read once, and only when an action
-    needs a blueprint.
+    needs a blueprint -- or is *library*, read already.
 
     Raises:
         ValueError: Naming the action's label and the blueprints it needs.
@@ -871,7 +873,8 @@ def check_required_blueprints(
     wanted = [needs for needs in (a.required_blueprints() for a in actions) if needs]
     if not wanted:
         return
-    library = world.get_blueprint_library()
+    if library is None:
+        library = world.get_blueprint_library()
     for needs in wanted:
         for label, alternatives in needs.items():
             if any(len(library.filter(name)) > 0 for name in alternatives):

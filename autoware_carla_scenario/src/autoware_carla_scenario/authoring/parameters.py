@@ -47,17 +47,7 @@ import functools
 import math
 import re
 from dataclasses import dataclass
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Callable,
-    Iterator,
-    Mapping,
-    Optional,
-    Sequence,
-    TypeVar,
-    cast,
-)
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
 
 from ..nesting import NestedTooDeep, check_expression_depth
 from .expression_math import (
@@ -79,7 +69,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PARAMS_KEY",
-    "choose_model",
+    "choice_index",
     "EXPRESSION_CONSTANTS",
     "EXPRESSION_FUNCTIONS",
     "Expression",
@@ -658,27 +648,22 @@ def resolve_route_dict(
     return out
 
 
-_Choice = TypeVar("_Choice")
-
-
-def choose_model(
-    by: str, choices: Sequence[_Choice], values: Mapping[str, float]
-) -> _Choice:
-    """The choice a :class:`~.models.ModelChoice` or a
-    :class:`~.models.KindChoice` (*by*, *choices*) makes at *values*:
-    ``choices[by]``.
+def choice_index(by: str, count: int, values: Mapping[str, float]) -> int:
+    """The index of the choice a :class:`~.models.ModelChoice` or a
+    :class:`~.models.KindChoice` of *count* choices, chosen *by*, makes at
+    *values*: *by*'s value.
 
     Raises:
         ExpressionError: When *by* does not evaluate, or its value is not a
-            whole number from 0 to ``len(choices) - 1``.
+            whole number from 0 to ``count - 1``.
     """
     index = substitute(by, values)
-    if not isinstance(index, int) or not 0 <= index < len(choices):
+    if not isinstance(index, int) or not 0 <= index < count:
         raise ExpressionError(
             f"{by} is {format_number(float(index))}, which is no index of the "
-            f"choices: a whole number from 0 to {len(choices) - 1} chooses one"
+            f"choices: a whole number from 0 to {count - 1} chooses one"
         )
-    return choices[index]
+    return index
 
 
 def resolve_document(
@@ -687,6 +672,7 @@ def resolve_document(
     *,
     values: Optional[Mapping[str, float]] = None,
     strict: bool = True,
+    kind_choices: Optional[dict[int, int]] = None,
 ) -> "ScenarioDocument":
     """*document* with every expression replaced by its number.
 
@@ -701,16 +687,19 @@ def resolve_document(
     or action stays in the document, for the compiler to leave out
     (:func:`~.compiler.compile_document`).  A ``vehicle_type`` chosen by a
     parameter (:class:`~.models.ModelChoice`) becomes the choice it makes
-    (:func:`choose_model`), and so does a ``kind`` chosen by one
+    (:func:`choice_index`), and so does a ``kind`` chosen by one
     (:class:`~.models.KindChoice`): the choice's kind, blueprint, size and
-    colour become the entity's.
+    colour become the entity's.  *kind_choices*, when given, is filled with
+    the index of the choice each such entity takes, by the entity's index --
+    before the result is validated, so a caller has it for the errors that
+    validation raises too.
 
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
     entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
     to ``True``, a route distance to 0, a route length's bound left open, a
-    size to 1 m and a model or kind choice to its first choice: the validator reports
-    the expression itself.
+    size to 1 m and a model or kind choice to its first choice: the validator
+    reports the expression itself.
 
     Raises:
         ValueError: From :func:`parameter_values`.
@@ -755,20 +744,24 @@ def resolve_document(
         resolved = number(value, 1)
         return bool(resolved != 0)
 
-    def chosen(choice: Mapping[str, Any]) -> Any:
-        # A model or a kind choice's pick; one that does not evaluate (not
-        # strict) its first: the validator reports the expression.
+    def chosen(choice: Mapping[str, Any]) -> int:
+        # The index of a model or a kind choice's pick; one that does not
+        # evaluate (not strict) its first: the validator reports the
+        # expression.
         try:
-            return choose_model(choice["by"], choice["choices"], numbers)
+            return choice_index(choice["by"], len(choice["choices"]), numbers)
         except ExpressionError:
             if strict:
                 raise
-            return choice["choices"][0]
+            return 0
 
-    def chosen_kind(entity: dict[str, Any]) -> None:
+    def chosen_kind(index: int, entity: dict[str, Any]) -> None:
         # The choice's kind and model become the entity's; a model it leaves
         # out is the kind's default (the model fills an unset blueprint).
-        option = chosen(entity["kind"])
+        taken = chosen(entity["kind"])
+        if kind_choices is not None:
+            kind_choices[index] = taken
+        option = entity["kind"]["choices"][taken]
         entity["kind"] = option["kind"]
         entity["size"] = option["size"]
         entity["color"] = option["color"]
@@ -781,9 +774,9 @@ def resolve_document(
     data["parameters"] = []
     data["sweep"] = None
     data["timeout_seconds"] = number(data["timeout_seconds"])
-    for entity in data["entities"]:
+    for index, entity in enumerate(data["entities"]):
         if isinstance(entity["kind"], Mapping):
-            chosen_kind(entity)
+            chosen_kind(index, entity)
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
         entity["enabled"] = flag(entity["enabled"])
         if entity.get("size") is not None:
@@ -791,8 +784,9 @@ def resolve_document(
                 # Not evaluating: a length the field takes; the validator
                 # reports the expression.
                 entity["size"][key] = number(entity["size"][key], 1.0)
-        if isinstance(entity.get("vehicle_type"), Mapping):
-            entity["vehicle_type"] = chosen(entity["vehicle_type"])
+        model = entity.get("vehicle_type")
+        if isinstance(model, Mapping):
+            entity["vehicle_type"] = model["choices"][chosen(model)]
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])

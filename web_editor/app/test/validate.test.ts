@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseLaneletMap } from "../src/map/osm";
-import { newAction, removeEntity, renameEntity, template } from "../src/model/doc";
+import { newAction, newEntity, removeEntity, renameEntity, template } from "../src/model/doc";
+import { actorKind, ENTITY_KINDS } from "../src/model/schema";
 import { validateDocument } from "../src/model/validate";
 import { loadDocumentYaml } from "../src/model/yaml";
 
@@ -80,15 +81,24 @@ describe("browser validation", () => {
     ]);
   });
 
-  it("does not hold a disabled action to its actor's kind", () => {
+  it("holds a disabled action to the kind of an actor whose kind is not chosen", () => {
     const doc = structuredClone(starter);
     doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
     const laneChange = newAction("lane_change", "ped1");
     laneChange.enabled = false;
     doc.actions.push(laneChange);
     expect(validateDocument(doc, map).some((i) => i.message.includes("cannot be performed"))).toBe(
-      false,
+      true,
     );
+  });
+
+  it("reads the entity kinds from the schema", () => {
+    expect(ENTITY_KINDS).toEqual(["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]);
+    expect(actorKind("bicycle")).toBe("vehicle");
+    expect(actorKind("prop")).toBe("prop");
+    const doc = structuredClone(starter);
+    expect(newEntity(doc, "prop").vehicle_type).toBe("static.prop.constructioncone");
+    expect(newEntity(doc, "pedestrian").vehicle_type).toBe("walker.pedestrian.0015");
   });
 
   it("warns about lanelets the map does not have", () => {

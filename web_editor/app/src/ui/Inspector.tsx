@@ -249,8 +249,13 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
       ? spawn.s
       : { mode: "fixed", value: Number(spawn.s ?? 0), binding: null };
   // A kind chosen for each case keeps its model in its choices (YAML).
-  const chosen = typeof entity.kind === "object";
-  const isVehicle = entity.kind !== "pedestrian" && entity.kind !== "prop" && !chosen;
+  const kindChoice = typeof entity.kind === "object" ? entity.kind : null;
+  const kind = typeof entity.kind === "string" ? entity.kind : null;
+  const kinds = schema.entity_kinds;
+  const family = kind === null ? null : kinds.blueprint_families[kind];
+  const isProp = kind !== null && kinds.prop_kinds.includes(kind);
+  const colored = kind !== null && kinds.color_kinds.includes(kind);
+  const sized = kind !== null && kinds.sized_kinds.includes(kind);
   return (
     <>
       <Section
@@ -301,12 +306,14 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
           <Row
             label="Kind"
             help={
-              chosen ? "chosen for each case: {by, choices: [{kind, vehicle_type, …}]}" : undefined
+              kindChoice
+                ? "chosen for each case: {by, choices: [{kind, vehicle_type, …}]}"
+                : undefined
             }
           >
-            {typeof entity.kind === "object" ? (
+            {kindChoice ? (
               <YamlInput
-                value={entity.kind}
+                value={kindChoice}
                 onChange={(v) =>
                   set((e) => {
                     e.kind = v as Entity["kind"];
@@ -315,7 +322,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             ) : (
               <select
-                value={entity.kind}
+                value={kind ?? ""}
                 onChange={(ev) =>
                   set((e) => {
                     e.kind = (ev.target as HTMLSelectElement).value;
@@ -330,15 +337,15 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               </select>
             )}
           </Row>
-          {chosen ? null : (
+          {kind === null ? null : (
             <Row
               label="Blueprint"
               help={
-                entity.kind === "prop"
-                  ? "e.g. static.prop.constructioncone"
-                  : isVehicle
-                    ? "e.g. vehicle.mini.cooper, or auto"
-                    : "e.g. walker.pedestrian.0015, auto, auto:child"
+                isProp
+                  ? `e.g. ${kinds.default_models[kind]}`
+                  : family === "walker."
+                    ? "e.g. walker.pedestrian.0015, auto, auto:child"
+                    : "e.g. vehicle.mini.cooper, or auto"
               }
             >
               {typeof entity.vehicle_type === "object" ? (
@@ -386,7 +393,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             </Row>
           ) : null}
-          {isVehicle ? (
+          {colored ? (
             <Row label="Colour" help="R,G,B or a name (red, dark_grey, …)">
               <TextInput
                 value={entity.color ?? ""}
@@ -399,7 +406,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               />
             </Row>
           ) : null}
-          {chosen || entity.kind === "prop" ? null : (
+          {!sized ? null : (
             <Row label="Size" unit="m" help="Length × width; empty for the blueprint's own">
               <span class="inline">
                 <NumberInput

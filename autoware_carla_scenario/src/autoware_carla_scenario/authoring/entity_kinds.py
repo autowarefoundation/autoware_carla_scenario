@@ -3,9 +3,11 @@
 What :mod:`authoring.models` says of an entity's kind that reads no
 pydantic model: the blueprint each kind gets when nothing says otherwise
 (:data:`DEFAULT_MODELS`, :data:`AUTO_MODEL`, :data:`PEDESTRIAN_AUTO_MODELS`),
-the kind an entity performs actions as (:func:`actor_kind`), and the colours
-an entity may name and the blueprint ``color`` attribute each stands for
-(:data:`NAMED_COLORS`, :data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
+the kind an entity performs actions as (:func:`actor_kind`), what each kind
+may be given (:data:`BLUEPRINT_FAMILIES`, :data:`PROP_KINDS`,
+:data:`SPEED_KINDS`, :data:`SIZED_KINDS`), and the colours an entity may name
+and the blueprint ``color`` attribute each stands for (:data:`NAMED_COLORS`,
+:data:`COLOR_KINDS`, :func:`color_attribute`).  Kept
 apart from the models, which import pydantic; :mod:`authoring.models`
 re-exports every name here.
 """
@@ -14,10 +16,14 @@ from __future__ import annotations
 
 __all__ = [
     "AUTO_MODEL",
+    "BLUEPRINT_FAMILIES",
     "COLOR_KINDS",
     "DEFAULT_MODELS",
     "NAMED_COLORS",
     "PEDESTRIAN_AUTO_MODELS",
+    "PROP_KINDS",
+    "SIZED_KINDS",
+    "SPEED_KINDS",
     "actor_kind",
     "color_attribute",
 ]
@@ -51,6 +57,33 @@ def actor_kind(kind: str) -> str:
     """The kind an entity of *kind* is matched against an action's
     ``actor_kinds`` as."""
     return _ACTS_AS.get(kind, kind)
+
+
+#: The CARLA blueprint family an entity of each kind spawns from: its
+#: ``vehicle_type`` names a blueprint of it.
+BLUEPRINT_FAMILIES: dict[str, str] = {
+    "ego": "vehicle.",
+    "vehicle": "vehicle.",
+    "motorcycle": "vehicle.",
+    "bicycle": "vehicle.",
+    "pedestrian": "walker.",
+    "prop": "static.prop.",
+}
+#: The kinds put in the scene as a Spawn card's prop is
+#: (``actions.spawn.SpawnAction``, under the entity's role): those spawned from
+#: a ``static.prop.*`` blueprint, which nothing drives.
+PROP_KINDS: frozenset[str] = frozenset(
+    kind for kind, family in BLUEPRINT_FAMILIES.items() if family == "static.prop."
+)
+#: The kinds an ``Entity.initial_speed_kmh`` other than 0 may be given: a
+#: pedestrian stands until a walk tells it how fast to go, and a prop is a
+#: static obstacle.
+SPEED_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
+#: The kinds an ``Entity.size`` may be written on: a prop is the blueprint it
+#: names, which no size chooses.
+SIZED_KINDS: frozenset[str] = frozenset(
+    {"ego", "vehicle", "motorcycle", "bicycle", "pedestrian"}
+)
 
 
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the

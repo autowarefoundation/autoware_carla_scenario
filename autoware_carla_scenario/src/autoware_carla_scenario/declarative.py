@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
-from .authoring.models import Entity, ScenarioDocument, color_attribute
+from .authoring.models import PROP_KINDS, Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
 from .action_state import ActionState
@@ -233,8 +233,6 @@ class DeclarativeScenario(BaseScenario):
         # declared to spawn, by role -- None for one with no spawn of its own
         # to bring it in at.
         self._declared: dict[str, Optional[tuple["carla.Transform", Lanelet2Pose]]] = {}
-        # The prop entities (``kind: prop``), by role (_place_prop).
-        self._props: dict[str, Entity] = {}
         self._case_count = 0
         self._gate_probe: Optional[GateProbe] = None
         self._apply_spawn_overrides()
@@ -1057,7 +1055,7 @@ class DeclarativeScenario(BaseScenario):
             return None
         pose = _spawn_pose(entity)
         try:
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 at = to_carla_world(pose)
             else:
                 at = snap_to_carla_road(
@@ -1076,18 +1074,13 @@ class DeclarativeScenario(BaseScenario):
 
     def _declare_spawn(self, action: SpawnAction) -> None:
         """Tell an entity's *action* where the entity was declared to spawn,
-        which it is brought in at with no place of its own (#2014); a prop
-        entity's puts it in as a prop (:meth:`SpawnAction.as_prop`)."""
-        role = action.entity_name
-        declared = self._declared.get(role)
+        which it is brought in at with no place of its own (#2014)."""
+        declared = self._declared.get(action.entity_name)
         if declared is None:
             action.declare_spawn(None)
-        else:
-            transform, lane = declared
-            action.declare_spawn(CarlaWorldPose.from_carla_transform(transform), lane)
-        prop = self._props.get(role)
-        if prop is not None:
-            action.as_prop(prop.blueprint)
+            return
+        transform, lane = declared
+        action.declare_spawn(CarlaWorldPose.from_carla_transform(transform), lane)
 
     def _spawn_npcs(self) -> None:
         """Spawn every non-ego entity at its document spawn position; declare
@@ -1099,18 +1092,34 @@ class DeclarativeScenario(BaseScenario):
         :meth:`~.entity.vehicle_entity.VehicleEntity.defer`).  Its box is
         read now (:func:`~.entity.fit.blueprint_sizes`), while the world can
         still be ticked, for the place it is brought in at to be cleared for.
+
+        A prop entity (:data:`~.authoring.models.PROP_KINDS`) is put in as a
+        prop (:meth:`_place_prop`), every one's blueprint checked against the
+        server before any entity is spawned.
         """
         world = self.world
         self._declared = {}
-        self._props = {}
+        npcs = self._compiled.npcs
+        props = {
+            entity.id: self._place_prop(entity, world)
+            for entity in npcs
+            if entity.concrete_kind in PROP_KINDS
+        }
+        placed = [place for place in props.values() if place is not None]
+        library = world.get_blueprint_library() if placed else None
+        # As the runner checks the actions' props, but now: they are put now.
+        check_required_blueprints(placed, world, library)
         deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
-        for entity in self._compiled.npcs:
+        for entity in npcs:
             hidden = entity.spawn.hidden
-            if entity.kind == "prop":
-                self._place_prop(entity, world)
+            if entity.id in props:
+                place = props[entity.id]
+                if place is not None and library is not None:
+                    found = library.filter(entity.blueprint)
+                    place.apply(world, library=library, prop=found[0])
                 continue
             made: Union[VehicleEntity, PedestrianEntity]
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 made = self._build_pedestrian(entity, world)
             else:
                 made = self._build_npc(entity, world)
@@ -1125,7 +1134,7 @@ class DeclarativeScenario(BaseScenario):
             logger.info(
                 "%s %s %s (%s) on lanelet %d at s=%.1f",
                 "Declared, not spawned until brought in," if hidden else "Spawned",
-                entity.kind,
+                entity.concrete_kind,
                 entity.id,
                 self._compiled.role_of(entity.id),
                 entity.spawn.lanelet_id,
@@ -1138,15 +1147,17 @@ class DeclarativeScenario(BaseScenario):
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
 
-    def _place_prop(self, entity: Entity, world: "carla.World") -> None:
+    def _place_prop(
+        self, entity: Entity, world: "carla.World"
+    ) -> Optional[SpawnAction]:
         """Declare the prop *entity* -- a static obstacle no traffic drives
-        and no entity registry holds -- and, unless it is spawned hidden, put
-        it at its spawn now, on the road surface under it.  Either way it is
-        put in as a Spawn card's prop is (:class:`SpawnAction`), under its
-        role, by which a condition finds it as it finds a road user; hidden,
-        its Spawn card puts it in (:meth:`_declare_spawn`)."""
+        and no entity registry holds -- and, unless it is spawned hidden,
+        return the action that puts it at its spawn, on the road surface
+        under it.  Either way it is put in as a Spawn card's prop is
+        (:class:`SpawnAction`'s *actor_prop*), under its role, by which a
+        condition finds it as it finds a road user; hidden, its Spawn card
+        puts it in."""
         role = self._compiled.role_of(entity.id)
-        self._props[role] = entity
         transform = self._declare(entity, world, snapped=False)
         if entity.spawn.hidden:
             logger.info(
@@ -1154,16 +1165,13 @@ class DeclarativeScenario(BaseScenario):
                 entity.id,
                 role,
             )
-            return
-        place = SpawnAction(
+            return None
+        return SpawnAction(
             role,
             label=entity.id,
             position=CarlaWorldPose.from_carla_transform(transform),
+            actor_prop=entity.blueprint,
         )
-        place.as_prop(entity.blueprint)
-        # As the runner checks the actions' props, but now: it is put now.
-        check_required_blueprints([place], world)
-        place.apply(world)
 
     def _build_pedestrian(
         self, entity: Entity, world: "carla.World"
@@ -1261,10 +1269,10 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
 
     if entity.blueprint != AUTO_MODEL:
         return entity.blueprint
-    if entity.kind == "motorcycle":
+    if entity.concrete_kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
-    if entity.kind == "bicycle":
+    if entity.concrete_kind == "bicycle":
         # BicycleEntity picks the server's bicycle when it spawns.
         return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415

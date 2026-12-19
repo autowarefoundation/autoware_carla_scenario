@@ -29,10 +29,14 @@ from typing import Any, get_args
 
 from .entity_kinds import (
     AUTO_MODEL,
+    BLUEPRINT_FAMILIES,
     COLOR_KINDS,
     DEFAULT_MODELS,
     NAMED_COLORS,
     PEDESTRIAN_AUTO_MODELS,
+    PROP_KINDS,
+    SIZED_KINDS,
+    SPEED_KINDS,
     actor_kind,
 )
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
@@ -189,16 +193,21 @@ def _template(document: ScenarioDocument) -> dict[str, Any]:
 
 
 def _entity_kinds() -> dict[str, Any]:
-    """Each entity kind's default blueprint and the kind it acts as, and the
-    colours an entity may name."""
+    """Each entity kind's default blueprint, the kind it acts as and what it
+    may be given, and the colours an entity may name."""
     return {
-        "kinds": sorted(DEFAULT_MODELS),
+        # In the order the editor offers them: the ego first, a prop last.
+        "kinds": list(DEFAULT_MODELS),
         "default_models": dict(DEFAULT_MODELS),
         "acts_as": {kind: actor_kind(kind) for kind in DEFAULT_MODELS},
         "auto_model": AUTO_MODEL,
         "pedestrian_auto_models": list(PEDESTRIAN_AUTO_MODELS),
         "named_colors": {name: list(rgb) for name, rgb in NAMED_COLORS.items()},
         "color_kinds": sorted(COLOR_KINDS),
+        "blueprint_families": dict(BLUEPRINT_FAMILIES),
+        "prop_kinds": sorted(PROP_KINDS),
+        "speed_kinds": sorted(SPEED_KINDS),
+        "sized_kinds": sorted(SIZED_KINDS),
     }
 
 

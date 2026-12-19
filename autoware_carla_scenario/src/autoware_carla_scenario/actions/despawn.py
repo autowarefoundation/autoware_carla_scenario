@@ -47,9 +47,9 @@ class DespawnAction(BaseAction):
     Instantaneous.
 
     With *name* instead of *entity_name* it takes away the prop a
-    :class:`~.spawn.SpawnAction` added by that name; an *entity_name* that
-    names a prop entity (:meth:`~.spawn.SpawnAction.as_prop`) takes that
-    prop away.
+    :class:`~.spawn.SpawnAction` added by that name; with *actor_prop* too,
+    the entity *entity_name* is a prop, which it takes away (a
+    :class:`~.spawn.SpawnAction`'s *actor_prop*).
 
     Args:
         entity_name: ``role_name`` of the vehicle or pedestrian; or give
@@ -60,14 +60,19 @@ class DespawnAction(BaseAction):
         once: Whether it fires at most once (the default; a second run finds
             nothing to remove).
         name: The name of a prop to take away.
+        actor_prop: The ``static.prop.*`` blueprint the entity is, when it is
+            a prop (a document's ``kind: prop`` entity), put in under its
+            role; ``None`` (the default): a road user, or a prop by *name*.
 
     Raises:
         ValueError: For the ego (``"Ego"``, or ``"ego"`` or ``"hero"`` in any
             case), which a run is measured on; for neither or
-            both of *entity_name* and *name* (a blank *name* is none).
+            both of *entity_name* and *name* (a blank *name* is none); an
+            *actor_prop* with no *entity_name*.
     """
 
     _entity_name: str
+    # A prop's name: a prop entity's (actor_prop) is its role.
     _name: str
     _despawned: list[tuple[str, int]]
 
@@ -80,6 +85,7 @@ class DespawnAction(BaseAction):
         label: str = "despawn",
         once: bool = True,
         name: Optional[str] = None,
+        actor_prop: Optional[str] = None,
     ) -> None:
         # A blank name (what a card's empty text field may hold) is none.
         prop_name = ""
@@ -97,6 +103,11 @@ class DespawnAction(BaseAction):
             EGO_ROLE_NAME
         ):
             raise ValueError(f"{label}: the ego cannot be despawned")
+        if actor_prop is not None:
+            if entity_name is None:
+                raise ValueError(f"{label}: a prop entity is taken away by its role")
+            # Put in under its role, as a Spawn card's prop is by its name.
+            prop_name = str(entity_name)
         super().__init__(label=label, condition=condition, timing=timing, once=once)
         self._entity_name = "" if entity_name is None else str(entity_name)
         self._name = prop_name
@@ -121,20 +132,15 @@ class DespawnAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Hand the entity back, stop hearing it, destroy it, forget it; or
         take the prop away."""
-        from .spawn import remove_prop  # noqa: PLC0415
-
         if self._name:
+            from .spawn import remove_prop  # noqa: PLC0415
+
             if remove_prop(self._name):
                 logger.info("%s: prop '%s' removed", self.label, self._name)
             elif self._report_missing():
                 # Gone already: a repeating despawn finds it so on every
                 # firing, said once (#2719).
                 logger.warning("%s: no prop '%s' to remove", self.label, self._name)
-            return
-        if remove_prop(self._entity_name):
-            # A prop entity, which a SpawnAction put in under its role
-            # (SpawnAction.as_prop).
-            logger.info("%s: prop '%s' removed", self.label, self._entity_name)
             return
         actor_id = despawn_entity(world, self._entity_name, self.label, warn=False)
         if actor_id is None:

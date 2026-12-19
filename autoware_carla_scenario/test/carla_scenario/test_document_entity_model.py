@@ -27,7 +27,7 @@ from autoware_carla_scenario.authoring.models import (
 )
 from autoware_carla_scenario.authoring.parameters import (
     ExpressionError,
-    choose_model,
+    choice_index,
     resolve_document,
 )
 from autoware_carla_scenario.authoring.validator import (
@@ -146,18 +146,15 @@ def test_a_size_takes_an_expression() -> None:
 # -- resolution and compilation per case -------------------------------------
 
 
-@pytest.mark.parametrize(("index", "chosen"), [(0, "auto:adult"), (1, "auto:child")])
-def test_choose_model_takes_the_choice_at_the_index(index: int, chosen: str) -> None:
-    assert (
-        choose_model("${c}", ["auto:adult", "auto:child"], {"c": float(index)})
-        == chosen
-    )
+@pytest.mark.parametrize("index", [0, 1])
+def test_choice_index_is_the_value_of_by(index: int) -> None:
+    assert choice_index("${c}", 2, {"c": float(index)}) == index
 
 
 @pytest.mark.parametrize("value", [2.0, -1.0, 0.5])
-def test_choose_model_refuses_a_value_that_is_no_index(value: float) -> None:
+def test_choice_index_refuses_a_value_that_is_no_index(value: float) -> None:
     with pytest.raises(ExpressionError, match="no index of the choices"):
-        choose_model("${c}", ["auto:adult", "auto:child"], {"c": value})
+        choice_index("${c}", 2, {"c": value})
 
 
 @pytest.mark.parametrize(
