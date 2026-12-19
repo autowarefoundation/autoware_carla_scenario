@@ -11,6 +11,7 @@ import { inflate } from "../map/bytes";
 import { type BundleManifest, pyodideLocation } from "./bundle";
 import bootPy from "./python/boot.py?raw";
 import grpcStubPy from "./python/grpc_stub.py?raw";
+import matplotlibStubPy from "./python/matplotlib_stub.py?raw";
 import type { PreviewResult } from "./types";
 
 export type WorkerRequest =
@@ -106,6 +107,7 @@ async function start(base: string, progress: (m: string) => void) {
   py.FS.mkdirTree("/preview/maps");
   py.FS.writeFile("/preview/boot.py", bootPy);
   py.FS.writeFile("/preview/grpc_stub.py", grpcStubPy);
+  py.FS.writeFile("/preview/matplotlib_stub.py", matplotlibStubPy);
   py.runPython("import sys; sys.path.insert(0, '/preview')");
   const boot = py.pyimport("boot") as PyProxyModule;
   record(`setup: ${boot.setup()}`);

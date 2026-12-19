@@ -1,7 +1,7 @@
 """The preview worker's side of Python: set up once, then run documents.
 
 The worker (``worker.ts``) loads Pyodide and the bundled wheels, writes this
-file and ``grpc_stub.py`` into ``/preview/`` and runs it; then each run calls
+file, ``grpc_stub.py`` and ``matplotlib_stub.py`` into ``/preview/`` and runs it; then each run calls
 :func:`run` with the document and the map files it wrote.  The run itself is
 the framework's (:mod:`autoware_carla_scenario.authoring.preview`): this file
 only prepares the interpreter for it.  ``web_editor/pyodide/run.mjs`` runs
@@ -30,7 +30,25 @@ def _install_grpc_stub() -> bool:
     stub_dir = ROOT / "stubs" / "grpc"
     stub_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "grpc_stub.py", stub_dir / "__init__.py")
-    sys.path.append(str(ROOT / "stubs"))
+    if str(ROOT / "stubs") not in sys.path:
+        sys.path.append(str(ROOT / "stubs"))
+    return True
+
+
+def _install_matplotlib_stub() -> bool:
+    """Stand matplotlib_stub.py in for ``matplotlib``, which pyxodr imports
+    for plotting only and the bundle leaves out (see matplotlib_stub.py).
+    Whether it did."""
+    if importlib.util.find_spec("matplotlib") is not None:
+        return False
+    stub_dir = ROOT / "stubs" / "matplotlib"
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "matplotlib_stub.py", stub_dir / "__init__.py")
+    if str(ROOT / "stubs") not in sys.path:
+        sys.path.append(str(ROOT / "stubs"))
+    # The finder for stubs/ may have listed it before the directory above
+    # was made (find_spec, within the file system's mtime resolution).
+    importlib.invalidate_caches()
     return True
 
 
@@ -40,7 +58,12 @@ def setup() -> str:
     os.environ.setdefault("HOME", "/home/pyodide")
     # No crash reports leave the browser.
     os.environ["SENTRY_DSN"] = ""
-    return json.dumps({"grpc_stub": _install_grpc_stub()})
+    return json.dumps(
+        {
+            "grpc_stub": _install_grpc_stub(),
+            "matplotlib_stub": _install_matplotlib_stub(),
+        }
+    )
 
 
 def relabel(trajectory_path: str, light_labels: bool) -> str:
