@@ -175,13 +175,21 @@ def test_a_finite_command_is_finite(command: Command) -> None:
         ControlCommand(0.1, 2.0, math.nan),
         ControlCommand(0.1, 2.0, -3.0, jerk_mps3=math.nan),
         _trajectory(x=math.nan),
-        _trajectory(w=math.inf),
         _trajectory(velocity=math.nan),
         _trajectory(acceleration=-math.inf),
     ],
 )
 def test_a_non_finite_command_is_not_finite(command: Command) -> None:
     assert not command_is_finite(command)
+
+
+def test_a_trajectory_pose_cannot_hold_a_non_finite_orientation() -> None:
+    """A ``Pose`` refuses a non-finite quaternion when it is built
+    (carla-driver-interface 2.10), so no trajectory command can carry one; a
+    message that has one is decoded to a NaN position instead, which
+    :func:`command_is_finite` refuses (test_ros2_cyclone.py)."""
+    with pytest.raises(ValueError, match="finite quaternion"):
+        _trajectory(w=math.inf)
 
 
 def test_a_non_finite_command_does_not_keep_its_source_fresh() -> None:
