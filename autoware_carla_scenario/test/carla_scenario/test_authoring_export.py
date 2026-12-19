@@ -73,7 +73,7 @@ from ._searched_starter import searched_cut_in
 
 #: Options that keep an export offline: no lock, so no sync, no tests and no
 #: wheelhouse -- everything those steps would need the network for.
-OFFLINE = {
+OFFLINE: dict[str, Any] = {
     "dev_mode": True,
     "lock": False,
     "verify": False,

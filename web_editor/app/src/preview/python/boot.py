@@ -130,3 +130,34 @@ def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
         lanelet2_path=lanelet2_path,
     )
     return result.to_json()
+
+
+def upgrade(package_dir: str, template_json: str) -> str:
+    """Upgrade the exported package written at *package_dir* to this
+    framework, in place, locking it from the release's lock template
+    (``authoring.package_lock``) as there is no uv here: what changed, as
+    JSON (:class:`~autoware_carla_scenario.authoring.package_upgrade.UpgradeResult`)."""
+    from autoware_carla_scenario.authoring.package_lock import LockTemplate
+    from autoware_carla_scenario.authoring.package_upgrade import upgrade_package
+
+    result = upgrade_package(
+        package_dir, lock_template=LockTemplate.from_json(template_json)
+    )
+    return json.dumps(
+        {
+            "document_format": list(result.document_format),
+            "framework": list(result.framework),
+            "added": result.added,
+            "updated": result.updated,
+            "removed": result.removed,
+            "warnings": result.warnings,
+        }
+    )
+
+
+def compare(before_dir: str, after_dir: str) -> str:
+    """Compare the run in *before_dir* with the one in *after_dir*
+    (``authoring.run_comparison``), as JSON."""
+    from autoware_carla_scenario.authoring.run_comparison import compare_runs
+
+    return compare_runs(before_dir, after_dir).to_json()

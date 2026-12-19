@@ -36,7 +36,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import ValidationError
@@ -46,6 +46,9 @@ from .document_migrations import DocumentFormatError, document_format
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
 from .package_export import PackageExportError, export_package
 from .persistence import load_yaml
+
+if TYPE_CHECKING:
+    from .package_lock import LockTemplate
 
 __all__ = [
     "MANIFEST_PATH",
@@ -217,6 +220,7 @@ def upgrade_package(
     verify: bool = True,
     run_tests: bool = True,
     dry_run: bool = False,
+    lock_template: Optional[LockTemplate] = None,
 ) -> UpgradeResult:
     """Upgrade the exported package at *package* to this framework.
 
@@ -226,6 +230,9 @@ def upgrade_package(
         dev_mode, lock, verify, run_tests: As for
             :func:`~.package_export.export_package`, which re-exports it.
         dry_run: Export and compare, but change nothing in the package.
+        lock_template: Re-export without uv, locking from this release's
+            lock template (:mod:`.package_lock`), as the Scenario Editor
+            upgrades a package in the browser.
 
     Raises:
         PackageUpgradeError: The package or its document cannot be read, the
@@ -249,6 +256,7 @@ def upgrade_package(
                 lock=lock,
                 verify=verify,
                 run_tests=run_tests,
+                lock_template=lock_template,
             )
         except PackageExportError as exc:
             raise PackageUpgradeError(
@@ -296,6 +304,22 @@ def upgrade_package(
                 continue
             writes.append((target, data))
         result.removed = [relative for relative, path in doomed if path.is_file()]
+        # The README and the manifest describe the export -- when, how it was
+        # locked, its wheelhouse -- not the package: when nothing else
+        # changes, there is nothing to upgrade, and they are left as they are.
+        if (
+            not result.removed
+            and not result.added
+            and set(result.updated)
+            <= {
+                "README.md",
+                MANIFEST_PATH,
+            }
+        ):
+            result.unchanged.extend(result.updated)
+            result.unchanged.sort()
+            result.updated = []
+            writes = []
         if not dry_run:
             for target, data in writes:
                 target.parent.mkdir(parents=True, exist_ok=True)

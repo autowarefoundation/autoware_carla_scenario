@@ -267,13 +267,36 @@ newer version of this site saved, for one): open it in that version
 
 ### Upgrading an exported package
 
-The editor explains it for a given package: import the package's
-`scenario/manifest.yaml` (*Drafts* → *Upgrade a package…*, or drop it on the
-page). It shows which release exported the package and which this editor is,
-and the script that upgrades it -- and, for a package exported with 34.12.0 or
-later, previews it before and after on mini-carla and compares the two runs
-(below). A document imported in an older format is converted to the current
-one, and the editor says so.
+The editor does it in the browser: *Drafts* → *Upgrade a package…*, then
+choose the package's folder. It shows which release exported the package and
+which this editor is, and *Upgrade* then
+
+1. runs the scenario's preview on the release the package was exported with
+   (that release's editor bundle on this site, `<site>/<old>/editor/wheels/`),
+2. upgrades the package -- `scenario-document upgrade`, in Pyodide --,
+3. runs the upgraded scenario's preview on this release, and
+4. compares the two runs (`compare-runs`, below),
+
+and lists what the upgrade changes and whether the scenario still does what
+it did. Nothing is written until you say so: in Chromium-based browsers the
+changes are written into the folder; elsewhere they download as a zip to
+extract over it. The preview runs on the map the document names when the
+site ships it, or on the map loaded in the editor if it is that one; without
+one, the upgrade still runs, uncompared. Dropping a package's
+`scenario/manifest.yaml` on the page opens the same dialog. A document
+imported in an older format is converted to the current one, and the editor
+says so.
+
+uv does not run in a browser, so the upgraded package is locked from the
+release's **lock template** (`<site>/<version>/editor/lock-template.json`,
+`scenario-document lock-template`): the `uv.lock` of a package exported with
+that release, which differs from any other package's only in the package's
+own name. The release workflow publishes it once the release is on PyPI. The
+lock is the one `uv lock` writes; run `uv sync --locked` and the package's
+tests after the upgrade, and `scenario-document export` for a new wheelhouse.
+A development build of the editor (`<site>/dev/editor/`) has no lock
+template: there, and on the command line, the dialog's script does the same
+with the CLI:
 
 An exported package is generated from its document, so it is upgraded by
 exporting the document again with the newer release -- `scenario-document
