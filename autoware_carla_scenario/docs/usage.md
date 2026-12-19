@@ -2681,11 +2681,29 @@ uv run scenario-document validate my_scenario.yaml
 # group, when it names a map of its own)
 uv run scenario-document compile my_scenario.yaml
 
+# Rewrite a document an older release wrote in the current format: to
+# standard output, -o a file, or -i the document itself
+uv run scenario-document migrate -i my_scenario.yaml
+
 # Export it as a reproducible Scenario Package and the wheelhouse built from
 # its lockfile: both side by side in a directory ...
 uv run scenario-document export my_scenario.yaml -o exports/
 # ... or the wheelhouse alone, zipped under its own directory
 uv run scenario-document export my_scenario.yaml -o my_scenario.zip
+
+# Upgrade an exported package to this release: migrate its document, export
+# it again, and replace only the files the export generates (-n: list what
+# would change). To upgrade to a given release, run that one:
+#   uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade PKG
+uv run scenario-document upgrade exports/my_scenario_scenario -n
+
+# Write the release's lock template, which the Scenario Editor upgrades a
+# package's lock with (scenario_editor.md, "Upgrading an exported package")
+uv run scenario-document lock-template -o lock-template.json
+
+# Compare two runs of a scenario (its preview before and after an upgrade):
+# exit status 1 when they differ as scenarios, 2 when one cannot be read
+uv run scenario-document compare-runs before/run after/run
 
 # Write the schema the web editor generates its forms from
 uv run scenario-document schema -o editor_schema.json

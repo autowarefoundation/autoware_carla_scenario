@@ -51,6 +51,7 @@ import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from .model import OPPOSITE_SIDE, PLACEMENT_SIDES, SIDES
 from ..trajectory.relative_lane import (
     _arc,
     _centreline,
@@ -141,6 +142,10 @@ _PROBE_M = 1.0
 #: The linestring types that part a road from what is beyond: a lane found
 #: beside another by where it is is not one across one of these.
 _BARRIER_TYPES = {"road_border", "curbstone", "fence", "guard_rail", "wall"}
+#: How many more of a map's two-way lanelets must have their opposite lane on
+#: one side than on the other for that side to be the map's
+#: (:meth:`MapFeatures.traffic_side`), before every lanelet is asked.
+_TRAFFIC_SIDE_LEAD = 20
 #: The most same-direction lanes counted on one side.
 _MAX_LANES = 12
 #: The most lanelets :meth:`MapFeatures.abreast` walks along a lane.
@@ -420,6 +425,8 @@ class MapFeatures:
     occlusion: Optional[Occlusion]
     sight_cache: Optional[SightCache]
     _sight: dict[tuple[int, ...], dict[str, float]]
+    _traffic_side: Optional[str]
+    _traffic_side_known: bool
 
     def __init__(
         self,
@@ -448,6 +455,8 @@ class MapFeatures:
         # (route/sight.py); set with the occlusion.
         self.sight_cache = None
         self._sight = {}
+        self._traffic_side = None
+        self._traffic_side_known = False
 
     # -- lanelets ------------------------------------------------------------
 
@@ -928,6 +937,69 @@ class MapFeatures:
         if best is None:
             return None
         return best[2], best[3]
+
+    def traffic_side(self) -> Optional[str]:
+        """The side of a lane its opposite traffic keeps to on this map:
+        ``"left"`` in right-hand traffic, ``"right"`` in left-hand traffic.
+
+        Read off the map's two-way roads: the side of each road lanelet
+        outside a junction that its :meth:`opposite` is on, in id order,
+        until one side leads by :data:`_TRAFFIC_SIDE_LEAD` or every lanelet
+        has said; the side more of them say.  ``None`` when no road on the
+        map has an opposite lane, or as many say each side.  Asked once.
+        """
+        if not self._traffic_side_known:
+            votes = {"left": 0, "right": 0}
+            for each in sorted(self.map.laneletLayer, key=lambda ll: int(ll.id)):
+                lanelet: ConstLanelet = each
+                if not self.is_road(lanelet) or self.is_junction(lanelet):
+                    continue
+                found = self.opposite(lanelet)
+                if found is None:
+                    continue
+                votes[found[1]] += 1
+                if abs(votes["left"] - votes["right"]) >= _TRAFFIC_SIDE_LEAD:
+                    break
+            if votes["left"] != votes["right"]:
+                self._traffic_side = max(votes, key=lambda side: votes[side])
+            self._traffic_side_known = True
+        return self._traffic_side
+
+    def placement_side(self, side: str, lanelet: ConstLanelet, s: float) -> str:
+        """*side* of *lanelet* *s* metres along it as ``"left"`` or ``"right"``.
+
+        ``left`` and ``right`` are themselves.  ``opposite`` is the side the
+        opposite road is on there (:meth:`opposite_abreast`) and ``kerb`` the
+        other one; where *lanelet* is a junction lanelet or has no opposite
+        road beside it (a one-way road), the map's :meth:`traffic_side`
+        says.
+
+        Raises:
+            ValueError: *side* is none of those, or it is ``kerb`` or
+                ``opposite`` and neither the lane nor the map has opposite
+                traffic to tell it by.
+        """
+        if side in SIDES:
+            return side
+        if side not in PLACEMENT_SIDES:
+            raise ValueError(
+                f"side must be one of {list(PLACEMENT_SIDES)}, got {side!r}"
+            )
+        found = None
+        if not self.is_junction(lanelet):
+            at = min(max(s, 0.0), self.length(lanelet))
+            x, y = _point_at(_centreline(lanelet), at)
+            found = self.opposite_abreast(lanelet, x, y)
+        towards = found[1] if found is not None else self.traffic_side()
+        if towards is None:
+            raise ValueError(
+                f"side {side!r}: lanelet {int(lanelet.id)} has no opposite lane "
+                "beside it and no road on the map has one, so nothing tells "
+                "which side its kerb is on"
+            )
+        if side == OPPOSITE_SIDE:
+            return towards
+        return "right" if towards == "left" else "left"
 
     @staticmethod
     def gap_to(lanelet: ConstLanelet, x: float, y: float) -> float:

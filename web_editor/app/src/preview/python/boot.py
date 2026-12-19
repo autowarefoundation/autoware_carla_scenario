@@ -2,7 +2,9 @@
 
 The worker (``worker.ts``) loads Pyodide and the bundled wheels, writes this
 file, ``grpc_stub.py`` and ``matplotlib_stub.py`` into ``/preview/`` and runs it; then each run calls
-:func:`run` with the document and the map files it wrote.  The run itself is
+:func:`run` with the document and the map files it wrote, and
+:func:`prune_derived` before the worker saves :func:`derived_dir` to
+IndexedDB.  The run itself is
 the framework's (:mod:`autoware_carla_scenario.authoring.preview`): this file
 only prepares the interpreter for it.  ``web_editor/pyodide/run.mjs`` runs
 the same file under Node.
@@ -66,6 +68,38 @@ def setup() -> str:
     )
 
 
+def derived_dir() -> str:
+    """Where the framework keeps what it derives from a map (the OpenDRIVE
+    roads pyxodr builds, the Lanelet2 z offset), which the worker keeps in
+    IndexedDB across page loads.  Read after :func:`setup`, which sets the
+    home it lies under."""
+    from autoware_carla_scenario.maps.cache import DERIVED_SUBDIR, map_root
+
+    return str(map_root() / DERIVED_SUBDIR)
+
+
+def prune_derived(budget_bytes: int) -> str:
+    """Keep :func:`derived_dir` within *budget_bytes*: remove the least
+    recently used files (the oldest mtime: a cache entry read is touched)
+    until the rest fit.  What it kept and removed, as JSON."""
+    root = Path(derived_dir())
+    files = sorted(
+        (path for path in root.rglob("*") if path.is_file()),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    kept = 0
+    removed: list[str] = []
+    for path in files:
+        size = path.stat().st_size
+        if kept + size <= budget_bytes:
+            kept += size
+        else:
+            path.unlink()
+            removed.append(str(path.relative_to(root)))
+    return json.dumps({"kept_bytes": kept, "removed": removed})
+
+
 def relabel(trajectory_path: str, light_labels: bool) -> str:
     """Convert the last run's trajectory log at *trajectory_path* again, with
     the traffic lights' labels shown in the 3D view as the recording opens,
@@ -96,3 +130,34 @@ def run(document_path: str, xodr_path: str, lanelet2_path: str) -> str:
         lanelet2_path=lanelet2_path,
     )
     return result.to_json()
+
+
+def upgrade(package_dir: str, template_json: str) -> str:
+    """Upgrade the exported package written at *package_dir* to this
+    framework, in place, locking it from the release's lock template
+    (``authoring.package_lock``) as there is no uv here: what changed, as
+    JSON (:class:`~autoware_carla_scenario.authoring.package_upgrade.UpgradeResult`)."""
+    from autoware_carla_scenario.authoring.package_lock import LockTemplate
+    from autoware_carla_scenario.authoring.package_upgrade import upgrade_package
+
+    result = upgrade_package(
+        package_dir, lock_template=LockTemplate.from_json(template_json)
+    )
+    return json.dumps(
+        {
+            "document_format": list(result.document_format),
+            "framework": list(result.framework),
+            "added": result.added,
+            "updated": result.updated,
+            "removed": result.removed,
+            "warnings": result.warnings,
+        }
+    )
+
+
+def compare(before_dir: str, after_dir: str) -> str:
+    """Compare the run in *before_dir* with the one in *after_dir*
+    (``authoring.run_comparison``), as JSON."""
+    from autoware_carla_scenario.authoring.run_comparison import compare_runs
+
+    return compare_runs(before_dir, after_dir).to_json()

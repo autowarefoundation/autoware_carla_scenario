@@ -402,23 +402,31 @@
       },
       "Entity": {
         "additionalProperties": false,
-        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and the only\nthing it can be asked to do is walk -- so :attr:`vehicle_type` follows the\nkind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform\nare the ones whose spec names its kind.\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is\nthe same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.",
+        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and the only\nthing it can be asked to do is walk -- so :attr:`vehicle_type` follows the\nkind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform\nare the ones whose spec names its kind.\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is\nthe same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.\n\nA ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its\n:attr:`vehicle_type` -- that a condition names by its id as it names a\nroad user (a collision's ``target``, an ``entity_distance``).  It is put\nin the scene as a Spawn card's prop is\n(:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the\nentity's role: at its spawn when the run starts, or, spawned hidden, by\nits Spawn card; a Despawn card takes it away.  Nothing drives it.\n\n:attr:`kind` may be chosen for each case by a parameter\n(:class:`KindChoice`); the model then goes in each choice, not on the\nentity.",
         "properties": {
           "id": {
             "title": "Id",
             "type": "string"
           },
           "kind": {
-            "default": "vehicle",
-            "enum": [
-              "ego",
-              "vehicle",
-              "motorcycle",
-              "bicycle",
-              "pedestrian"
+            "anyOf": [
+              {
+                "enum": [
+                  "ego",
+                  "vehicle",
+                  "motorcycle",
+                  "bicycle",
+                  "pedestrian",
+                  "prop"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/KindChoice"
+              }
             ],
-            "title": "Kind",
-            "type": "string"
+            "default": "vehicle",
+            "title": "Kind"
           },
           "title": {
             "default": "",
@@ -968,6 +976,87 @@
           }
         },
         "title": "JunctionSegment",
+        "type": "object"
+      },
+      "KindChoice": {
+        "additionalProperties": false,
+        "description": "An entity's ``kind`` chosen for each case: ``choices[by]``.\n\nAs a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an\nexpression over the document's parameters whose value, in every case, is\na whole number from 0 to ``len(choices) - 1``, and the\n:class:`KindOption` at that index -- its kind and its model -- is the\nentity's in that case.  It is resolved with the other expressions when\nthe document is compiled (:func:`~.parameters.resolve_document`), so a\nrun sees a plain ``kind`` and ``vehicle_type``.  The ego's kind is never\nchosen: no choice may be ``ego``.",
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/$defs/KindOption"
+            },
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "choices"
+        ],
+        "title": "KindChoice",
+        "type": "object"
+      },
+      "KindOption": {
+        "additionalProperties": false,
+        "description": "One choice of a :class:`KindChoice`: a kind and the model it is\nspawned as in the cases that choose it.\n\n:attr:`vehicle_type`, :attr:`size` and :attr:`color` are the entity's\nin those cases, as they would be written on an entity of that kind:\n``None`` leaves the kind's default blueprint (:data:`DEFAULT_MODELS`),\nno size and the blueprint's own colour.  Each is checked, in each case\nthat chooses it, as that kind's (``docs/logical_scenarios.md``, \"A road\nuser's kind in each case\").",
+        "properties": {
+          "kind": {
+            "enum": [
+              "vehicle",
+              "motorcycle",
+              "bicycle",
+              "pedestrian",
+              "prop"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "vehicle_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vehicle Type"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EntitySize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Color"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "KindOption",
         "type": "object"
       },
       "LaneSegment": {
@@ -2347,10 +2436,18 @@
             {
               "value": "left",
               "label": "The left"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -3314,10 +3411,18 @@
             {
               "value": "left",
               "label": "The left"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -6233,13 +6338,14 @@
       "scope": "actor",
       "actor_kinds": [
         "vehicle",
-        "pedestrian"
+        "pedestrian",
+        "prop"
       ],
       "visual_kind": "instant",
       "actor_optional": true,
       "default_phase": "pre_tick",
       "vertex_conditions": false,
-      "description": "Take a vehicle or pedestrian out of the world for good: its traffic backend lets go of it, its actor is destroyed and it is forgotten. Trigger it on its Set Goal card's Action state (Complete) to have a road user leave where its route ends, rather than drive on wherever its traffic takes it.",
+      "description": "Take a vehicle or pedestrian out of the world for good: its traffic backend lets go of it, its actor is destroyed and it is forgotten (a prop entity is taken away). Trigger it on its Set Goal card's Action state (Complete) to have a road user leave where its route ends, rather than drive on wherever its traffic takes it.",
       "actor_required": false
     },
     {
@@ -6525,7 +6631,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= yaw= anchor= | opposite ds= lane= offset= yaw= anchor= | crossing junction= approach=same|left|right|opposite distance= turn= offset= yaw= d_lane= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right along= yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  Placed when the action starts.",
+          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= yaw= anchor= | opposite ds= lane= offset= yaw= anchor= | crossing junction= approach=same|left|right|opposite distance= turn= offset= yaw= d_lane= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  Placed when the action starts.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -7013,7 +7119,7 @@
           "default": "static.prop.constructioncone",
           "options": [],
           "unit": "",
-          "help": "With no actor: the CARLA prop (static.prop.*) it is.",
+          "help": "With no actor: the CARLA prop (static.prop.*) it is. A prop entity is its own blueprint (vehicle_type).",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -7115,13 +7221,14 @@
       "scope": "actor",
       "actor_kinds": [
         "vehicle",
-        "pedestrian"
+        "pedestrian",
+        "prop"
       ],
       "visual_kind": "instant",
       "actor_optional": true,
       "default_phase": "pre_tick",
       "vertex_conditions": false,
-      "description": "Bring a vehicle or pedestrian spawned out of the world (Spawn hidden) into the scene at a place, facing along its lane, at a speed -- or, with no actor, add a prop (a cone, a barrier...) by name. The counterpart of Despawn. Trigger an entity's Set Goal card on this card's Action state (Complete) to drive it on.",
+      "description": "Bring a vehicle or pedestrian spawned out of the world (Spawn hidden) into the scene at a place, facing along its lane, at a speed -- or, with no actor, add a prop (a cone, a barrier...) by name; a prop entity (kind: prop) is put at the place. The counterpart of Despawn. Trigger an entity's Set Goal card on this card's Action state (Complete) to drive it on.",
       "actor_required": false
     },
     {
@@ -12225,10 +12332,18 @@
             {
               "value": "right",
               "label": "Right"
+            },
+            {
+              "value": "kerb",
+              "label": "The kerb side"
+            },
+            {
+              "value": "opposite",
+              "label": "The opposite-traffic side"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -12346,25 +12461,28 @@
   ],
   "entity_kinds": {
     "kinds": [
-      "bicycle",
       "ego",
+      "vehicle",
       "motorcycle",
+      "bicycle",
       "pedestrian",
-      "vehicle"
+      "prop"
     ],
     "default_models": {
       "ego": "vehicle.mini.cooper",
       "vehicle": "vehicle.mini.cooper",
       "motorcycle": "auto",
       "bicycle": "auto",
-      "pedestrian": "walker.pedestrian.0015"
+      "pedestrian": "walker.pedestrian.0015",
+      "prop": "static.prop.constructioncone"
     },
     "acts_as": {
       "ego": "ego",
       "vehicle": "vehicle",
       "motorcycle": "vehicle",
       "bicycle": "vehicle",
-      "pedestrian": "pedestrian"
+      "pedestrian": "pedestrian",
+      "prop": "prop"
     },
     "auto_model": "auto",
     "pedestrian_auto_models": [
@@ -12443,6 +12561,24 @@
       "bicycle",
       "ego",
       "motorcycle",
+      "vehicle"
+    ],
+    "blueprint_families": {
+      "ego": "vehicle.",
+      "vehicle": "vehicle.",
+      "motorcycle": "vehicle.",
+      "bicycle": "vehicle.",
+      "pedestrian": "walker.",
+      "prop": "static.prop."
+    },
+    "prop_kinds": [
+      "prop"
+    ],
+    "sized_kinds": [
+      "bicycle",
+      "ego",
+      "motorcycle",
+      "pedestrian",
       "vehicle"
     ]
   },

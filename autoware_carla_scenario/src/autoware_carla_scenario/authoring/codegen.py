@@ -92,12 +92,16 @@ COMPILED_SOURCES: dict[str, tuple[str, str]] = {
     ),
 }
 
-#: Action constructor parameters the dispatcher passes positionally.
+#: Action constructor parameters the dispatcher passes positionally, or that
+#: are filled from the compiled action rather than from a field.
 ACTION_PARAMS: dict[str, str] = {
     "condition": "condition",
     "timing": "timing",
     "once": "compiled.node.once",
     "overrides": "compiled.node.overrides",
+    # The actor's resolved kind decides, when the action is built, whether
+    # it puts in or takes away a prop entity (``CompiledAction.actor_prop``).
+    "actor_prop": "compiled.actor_prop",
 }
 
 

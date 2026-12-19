@@ -363,6 +363,9 @@ def test_no_highway_layout_stacks_objects_at_a_zone_boundary(
 def test_what_the_layout_refuses() -> None:
     with pytest.raises(ValueError):
         construction_layout(50.0, 50.0, 3.5)
+    # A kerb side is the map's to resolve before the zone is laid out.
+    with pytest.raises(ValueError, match="resolved on the map"):
+        construction_layout(0.0, 100.0, 3.5, ConstructionSettings(side="kerb"))
     with pytest.raises(ValueError):
         construction_layout(0.0, 100.0, 3.5, ConstructionSettings(spacing=0.0))
 
@@ -480,6 +483,8 @@ def test_the_settings_refuse_a_text_field_out_of_its_choices(
         ("construction_type", "mixed"),
         ("side", "right"),
         ("side", "left"),
+        ("side", "kerb"),
+        ("side", "opposite"),
         ("taper_type", "linear"),
         ("taper_type", "curved"),
         ("layout", "highway"),
@@ -820,6 +825,45 @@ def test_the_zone_appears_at_its_start_and_is_cleared_away_at_its_end() -> None:
     assert action.cleared
     _run(action, world, [3.2, 3.3])
     assert action.state is ActionState.COMPLETE
+
+
+@pytest.mark.parametrize("traffic", ["right_hand", "left_hand"])
+@pytest.mark.parametrize("side", ["kerb", "opposite"])
+def test_a_zone_closes_from_the_side_the_traffic_names(traffic: str, side: str) -> None:
+    """``kerb`` closes the lane from the side away from its opposite traffic,
+    ``opposite`` from the side towards it: on the crossroads (right-hand
+    traffic) the right and the left, on its mirror image (left-hand traffic)
+    the left and the right -- the same document on either map."""
+    if traffic == "left_hand":
+        manager = MapManager.get_instance()
+        manager._lanelet_map = rm.mirrored(manager._lanelet_map)
+        manager._routing_graph = rm.routing_graph(manager._lanelet_map)
+    kerb = "right" if traffic == "right_hand" else "left"
+    named = kerb if side == "kerb" else {"left": "right", "right": "left"}[kerb]
+    placed = []
+    for each in (side, named):
+        settings = ConstructionSettings(**{**SHORT.__dict__, "side": each})
+        world = _World()
+        action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, settings)
+        action.set_traffic_backend(_Backend())  # type: ignore[arg-type]
+        _run(action, world, [0.0])
+        placed.append(
+            [(p.transform.location.x, p.transform.location.y) for p in world.spawned]
+        )
+        assert action.prop_count == 11
+        # Which side it closes from does not change the props it needs.
+        assert action.required_blueprints() == {
+            "construction_zone": frozenset(
+                DEFAULT_PROP_BLUEPRINTS[kind] for kind in SHORT_KINDS
+            )
+        }
+    assert placed[0] == pytest.approx(placed[1])
+    # The first cone of the entry taper stands at the closed side's edge.
+    # CARLA's y is the map's flipped; W_IN1 is at y -1.75 in right-hand
+    # traffic, +1.75 in left-hand.
+    lane_y = -1.75 if traffic == "right_hand" else 1.75
+    edge = 1.45 if named == "left" else -1.45
+    assert placed[0][2] == pytest.approx((-90.0, -(lane_y + edge)), abs=0.05)
 
 
 def test_the_zone_leaves_a_vehicle_an_adversity_drives_alone() -> None:
@@ -1249,6 +1293,22 @@ def test_a_zone_card_on_a_route_pose_needs_no_lanelet(card: str) -> None:
     action = instantiate_action(built.actions[0], BuildContext(scenario=None))
     assert isinstance(action, ConstructionZoneAction)
     assert action._route_pose == RouteLanePose(ds=20.0, anchor="start")
+
+
+@pytest.mark.parametrize("card", ["construction_zone", "urban_construction_zone"])
+@pytest.mark.parametrize("side", ["kerb", "opposite"])
+def test_a_zone_card_takes_a_side_the_traffic_names(card: str, side: str) -> None:
+    document, errors = _zone_card(type=card, side=side)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._settings.side == side
+
+
+def test_a_zone_card_refuses_a_side_it_does_not_know() -> None:
+    _document, errors = _zone_card(side="verge")
+    assert any("side" in e for e in errors), errors
 
 
 def test_a_zone_card_without_a_route_pose_keeps_its_lanelet() -> None:

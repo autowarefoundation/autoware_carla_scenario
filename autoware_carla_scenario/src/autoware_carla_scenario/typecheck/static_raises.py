@@ -13,7 +13,7 @@ in CPython.  Three kinds are decidable without running the scenario:
 * A call of a framework class whose arguments are all literals and that the
   constructor refuses (#602): ``MetricCondition("no_such_metric", label="m")``,
   ``ElapsedTimeCondition(1.0, label="")``,
-  ``RouteCrossingPose(approach="Left")``, ``RouteRoadsidePose(side="kerb")``.
+  ``RouteCrossingPose(approach="Left")``, ``RouteRoadsidePose(side="verge")``.
   The class is built here, with those literals, and a ``ValueError`` it raises
   is the refusal, in the framework's own words: the validation is the real
   one, so the check refuses exactly what the run would.  Only the classes of

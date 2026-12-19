@@ -73,7 +73,7 @@ from ._searched_starter import searched_cut_in
 
 #: Options that keep an export offline: no lock, so no sync, no tests and no
 #: wheelhouse -- everything those steps would need the network for.
-OFFLINE = {
+OFFLINE: dict[str, Any] = {
     "dev_mode": True,
     "lock": False,
     "verify": False,
@@ -782,7 +782,7 @@ class TestGeneratedPackage:
 
     def test_manifest_records_only_observed_values(self, package: Path) -> None:
         manifest = yaml.safe_load((package / "scenario/manifest.yaml").read_text())
-        assert manifest["format_version"] == 3
+        assert manifest["format_version"] == 4
         assert manifest["scenario"]["id"] == "my_cut_in"
         assert manifest["runtime"]["python"]
         assert "uv" in manifest["runtime"]

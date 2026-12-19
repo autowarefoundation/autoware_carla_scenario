@@ -591,8 +591,14 @@ def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
     def left_of_path(point: tuple[float, float]) -> bool:
         return hx * (point[1] - py) - hy * (point[0] - px) > 0.0
 
+    # A kerb or opposite side is read on the leg's road lanelet, at the
+    # junction's end of it.
+    leg = entry if pose.leg == "entry" else exit_
+    on: ConstLanelet = leg if leg is not None else way[0]
+    at = frame.features.length(on) if pose.leg == "entry" else 0.0
+    side = frame.features.placement_side(pose.side, on, at)
     first_left = left_of_path(line[0])
-    if (pose.side == "left") != first_left:
+    if (side == "left") != first_left:
         line = list(reversed(line))
     total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:]))
     if pose.along >= 0.0:
@@ -617,11 +623,10 @@ def _roadside(
     points = _centreline(lanelet)
     x, y = _point_at(points, along)
     heading = _heading_at(points, along)
-    edge = frame.features.abreast(
-        frame.features.outermost(lanelet, pose.side, x, y), x, y
-    )
+    side = frame.features.placement_side(pose.side, lanelet, along)
+    edge = frame.features.abreast(frame.features.outermost(lanelet, side, x, y), x, y)
     opposite = frame.features.opposite_abreast(lanelet, x, y)
-    if opposite is not None and opposite[1] == pose.side:
+    if opposite is not None and opposite[1] == side:
         # The opposite road is on this side: its outermost lane is the edge.
         edge = opposite[0]
         while True:
@@ -629,11 +634,11 @@ def _roadside(
             if outward is None:
                 break
             edge = outward
-    sign = 1.0 if pose.side == "left" else -1.0
+    sign = 1.0 if side == "left" else -1.0
     best = _outer_bound(frame, edge, x, y, heading, sign)
     if best is None:
         raise ValueError(
-            f"no road edge found on the {pose.side} abreast of route s={s:.1f} m"
+            f"no road edge found on the {side} abreast of route s={s:.1f} m"
         )
     gap, (kx, ky) = best
     nx, ny = (kx - x) / gap, (ky - y) / gap

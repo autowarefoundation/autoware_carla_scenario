@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
@@ -41,15 +42,20 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+from .document_migrations import document_format, migrate_document
 from .parameters import is_expression
 
 # An entity's default blueprints, the kind it acts as and its colours are
 # authoring.entity_kinds', re-exported here.
 from .entity_kinds import AUTO_MODEL as AUTO_MODEL
+from .entity_kinds import BLUEPRINT_FAMILIES as BLUEPRINT_FAMILIES
 from .entity_kinds import COLOR_KINDS as COLOR_KINDS
 from .entity_kinds import DEFAULT_MODELS as DEFAULT_MODELS
 from .entity_kinds import NAMED_COLORS as NAMED_COLORS
 from .entity_kinds import PEDESTRIAN_AUTO_MODELS as PEDESTRIAN_AUTO_MODELS
+from .entity_kinds import PROP_KINDS as PROP_KINDS
+from .entity_kinds import SIZED_KINDS as SIZED_KINDS
+from .entity_kinds import SPEED_KINDS as SPEED_KINDS
 from .entity_kinds import actor_kind as actor_kind
 from .entity_kinds import color_attribute as color_attribute
 from .registry import FieldSpec, LaneletPlace, get_action_spec, read_bool
@@ -63,9 +69,13 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "KIND_MODEL_FIELDS",
     "PEDESTRIAN_AUTO_MODELS",
+    "ChoosableKind",
     "Entity",
     "EntitySize",
+    "KindChoice",
+    "KindOption",
     "ModelChoice",
     "DEFAULT_MODELS",
     "GATE_CRITERIA",
@@ -108,15 +118,23 @@ __all__ = [
     "FlagOrExpression",
     "NAMED_COLORS",
     "COLOR_KINDS",
+    "BLUEPRINT_FAMILIES",
+    "PROP_KINDS",
+    "SIZED_KINDS",
+    "SPEED_KINDS",
     "can_be_disabled",
     "color_attribute",
     "new_object_id",
 ]
 
-#: Bumped whenever the on-disk shape of a document changes incompatibly.
+#: Bumped whenever the on-disk shape of a document changes incompatibly, with
+#: a migration from the previous format (:mod:`.document_migrations`).
 DOCUMENT_FORMAT_VERSION = 1
 
-EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"]
+EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
+#: The kinds a :class:`KindChoice` chooses among: every kind but the ego's,
+#: which every run has as itself.
+ChoosableKind = Literal["vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
 #: Which stack drives the ego, rendered as the framework's ``ego.entity`` key.
 #:
 #: ``autopilot`` is CARLA's TrafficManager, which is driven for the ego and
@@ -653,6 +671,47 @@ class ModelChoice(_Node):
         return stripped
 
 
+class KindOption(_Node):
+    """One choice of a :class:`KindChoice`: a kind and the model it is
+    spawned as in the cases that choose it.
+
+    :attr:`vehicle_type`, :attr:`size` and :attr:`color` are the entity's
+    in those cases, as they would be written on an entity of that kind:
+    ``None`` leaves the kind's default blueprint (:data:`DEFAULT_MODELS`),
+    no size and the blueprint's own colour.  Each is checked, in each case
+    that chooses it, as that kind's (``docs/logical_scenarios.md``, "A road
+    user's kind in each case").
+    """
+
+    kind: ChoosableKind
+    #: The blueprint (or ``auto``, ``auto:child``, ``auto:adult``); for a
+    #: ``prop``, one ``static.prop.*`` id.
+    vehicle_type: Optional[str] = None
+    size: Optional[EntitySize] = None
+    color: Optional[str] = None
+
+
+#: The fields of an entity a :class:`KindOption` sets: its model.
+KIND_MODEL_FIELDS: tuple[str, ...] = ("vehicle_type", "size", "color")
+
+
+class KindChoice(_Node):
+    """An entity's ``kind`` chosen for each case: ``choices[by]``.
+
+    As a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an
+    expression over the document's parameters whose value, in every case, is
+    a whole number from 0 to ``len(choices) - 1``, and the
+    :class:`KindOption` at that index -- its kind and its model -- is the
+    entity's in that case.  It is resolved with the other expressions when
+    the document is compiled (:func:`~.parameters.resolve_document`), so a
+    run sees a plain ``kind`` and ``vehicle_type``.  The ego's kind is never
+    chosen: no choice may be ``ego``.
+    """
+
+    by: ExpressionText
+    choices: list[KindOption] = Field(min_length=1)
+
+
 class Entity(_Node):
     """A vehicle taking part in the scenario.
 
@@ -685,10 +744,24 @@ class Entity(_Node):
     :attr:`size`: it is then the vehicle of the running CARLA whose bounding
     box is nearest that size, chosen when it is spawned -- whatever the
     server's version and assets -- and the kind's default where there is none.
+
+    A ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its
+    :attr:`vehicle_type` -- that a condition names by its id as it names a
+    road user (a collision's ``target``, an ``entity_distance``).  It is put
+    in the scene as a Spawn card's prop is
+    (:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the
+    entity's role: at its spawn when the run starts, or, spawned hidden, by
+    its Spawn card; a Despawn card takes it away.  Nothing drives it.
+
+    :attr:`kind` may be chosen for each case by a parameter
+    (:class:`KindChoice`); the model then goes in each choice, not on the
+    entity.
     """
 
     id: str
-    kind: EntityKind = "vehicle"
+    #: The kind, or one chosen for each case by a parameter
+    #: (:class:`KindChoice`).
+    kind: Union[EntityKind, KindChoice] = "vehicle"
     title: str = ""
     #: The blueprint, or one chosen for each case by a parameter
     #: (:class:`ModelChoice`).
@@ -740,7 +813,8 @@ class Entity(_Node):
         the mistake and change an authored value on a load-and-save round trip.
         ``model_fields_set`` is what distinguishes the two.
         """
-        if "vehicle_type" in self.model_fields_set:
+        if "vehicle_type" in self.model_fields_set or isinstance(self.kind, KindChoice):
+            # A chosen kind's model is each choice's (resolve_document).
             return self
         wanted = DEFAULT_MODELS[self.kind]
         if self.vehicle_type != wanted:
@@ -764,6 +838,23 @@ class Entity(_Node):
                 f"{self.vehicle_type.by}: resolve the document for a case first"
             )
         return self.vehicle_type
+
+    @property
+    def concrete_kind(self) -> EntityKind:
+        """The ``kind`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for): what
+        the compiler and the run read an entity's kind as, other than whether
+        it is the ego, which no case chooses.
+
+        Raises:
+            ValueError: When a parameter still chooses it (:class:`KindChoice`).
+        """
+        if isinstance(self.kind, KindChoice):
+            raise ValueError(
+                f"Entity {self.id!r}'s kind is chosen by {self.kind.by}: "
+                "resolve the document for a case first"
+            )
+        return self.kind
 
     @property
     def display_name(self) -> str:
@@ -1970,6 +2061,17 @@ class ScenarioDocument(_Node):
 
     _version_not_a_bool = field_validator("version", mode="before")(_refuse_bool)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, data: Any) -> Any:
+        """A document in an older format, brought to the current one
+        (:mod:`.document_migrations`); one in a newer format is refused."""
+        if not isinstance(data, Mapping):
+            return data
+        if document_format(data) == DOCUMENT_FORMAT_VERSION:
+            return data
+        return migrate_document(data, DOCUMENT_FORMAT_VERSION)
+
     @field_validator("id")
     @classmethod
     def _check_id(cls, value: str) -> str:
@@ -2402,11 +2504,22 @@ class ScenarioDocument(_Node):
         out = self.model_dump(mode="json", by_alias=True)
         # Written only where it says something: a document from before the
         # switch existed dumps (and digests) as it did.
-        for entity in out["entities"]:
+        for entity, model in zip(out["entities"], self.entities):
             if entity.get("enabled") is True:
                 entity.pop("enabled")
             if entity.get("color") is None:
                 entity.pop("color", None)
+            if isinstance(model.kind, KindChoice):
+                # The model is each choice's: what the entity holds is no
+                # one's, and a choice says only what it sets.
+                if "vehicle_type" not in model.model_fields_set:
+                    entity.pop("vehicle_type", None)
+                if entity.get("size") is None:
+                    entity.pop("size", None)
+                for option in entity["kind"]["choices"]:
+                    for key in KIND_MODEL_FIELDS:
+                        if option.get(key) is None:
+                            option.pop(key, None)
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")

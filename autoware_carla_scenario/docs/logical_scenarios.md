@@ -369,10 +369,13 @@ from 0.
   map's junction.
 * **`crosswalk`** -- the crosswalk across the `leg` (`entry`/`exit`) of
   junction `junction` (of several, the one nearest the junction). `side` picks
-  its end on the ego's left or right; `along` is metres from that end towards
+  its end on the ego's left or right, or by the traffic: `kerb` or `opposite`
+  ([Sides named by the traffic](#sides-named-by-the-traffic), read on the
+  leg's road lanelet at the junction's end of it); `along` is metres from that end towards
   the other (negative: behind the end, on the pavement). Faces across.
 * **`roadside`** -- abreast of route s `base + ds`, beyond the road's edge on
-  `side` -- past every same-direction lane and, when the opposite road is on
+  `side` (`left`, `right`, or `kerb` / `opposite`: [Sides named by the
+  traffic](#sides-named-by-the-traffic)) -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
   point ([Lanes beside](#lanes-beside)) -- `kerb_distance` metres out
   (negative: onto the road). The kerb is the outer lane's outer bound --
@@ -684,10 +687,11 @@ generated from a requirement asks for -- needs no lanelet of one map:
     route_pose: "lane anchor=junction:0:entry ds=-80"
     start_s: 0
     end_s: 40
-    side: right
+    side: kerb
 ```
 
-A pose with no `anchor` counts from the ego as the zone appears. A pose
+`side: kerb` closes the lane from its kerb side on either traffic direction
+([Sides named by the traffic](#sides-named-by-the-traffic)). A pose with no `anchor` counts from the ego as the zone appears. A pose
 the run cannot place (no route, a lane that is not there) is said with a
 warning and the zone is not placed; the run goes on. The validator refuses a
 `route_pose` that is not one `lane` vertex, or has an `offset` or a `yaw`,
@@ -1219,6 +1223,24 @@ straight ahead of it).
   ```yaml
   - {id: cyclist, kind: bicycle, spawn: {hidden: true}}
   ```
+* A `prop` (`kind: prop`) is a static obstacle -- a box, a barrier, a cone
+  -- that a condition names by its id as it names a road user: a
+  `collision`'s `target`, an `entity_distance`'s `source` or `target`, and
+  any other condition that takes an entity. Its `vehicle_type` is one
+  `static.prop.*` blueprint (`static.prop.constructioncone` by default; no
+  wildcards). It is put in the scene as a Spawn card's prop is
+  (`SpawnAction`): under the entity's role (`npc<N>`, set as the actor's
+  `role_name`), on the road surface, the server checked at setup for its
+  blueprint, and recorded in the trajectory log as a `prop` record named by
+  the role. Not hidden, it stands at its spawn from the start; hidden, its
+  Spawn card puts it at the card's place (none: where it was declared to
+  spawn), and a Despawn card on it takes it away. Nothing drives it, so
+  those are the only cards it takes (any other is a validation error), and
+  it has no size, no colour and no initial speed (each a validation error).
+
+  ```yaml
+  - {id: box, kind: prop, vehicle_type: static.prop.creasedbox01, spawn: {hidden: true}}
+  ```
 
 ## Parameters and the grid
 
@@ -1490,11 +1512,17 @@ actions:
   construction zone, ...) is no entity's own: an `actor` written on one is
   ignored -- the validator warns of it, the editor clears it -- and does not
   take the action out with that entity.
+* A disabled action of an entity whose kind each case chooses is not held
+  to that entity's kind in the case -- it is never built -- so a card only
+  the cases of one kind have may be written for it
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)). An
+  entity of one kind is held to it whether or not its card is enabled.
 * The validator warns of each condition (or card field) that names an action
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
   actions, or in an action switched by the same `enabled`, is not warned of.
-  A disabled entity's or action's card is still validated as any card is.
+  A disabled entity's or action's card is still validated as any card is,
+  but for the kind of its actor.
 * The editor offers *Enabled* on every action card and on every entity card
   but the ego's, with *Enabled when* for an expression once the document has
   parameters; a card the parameters' defaults leave out is drawn greyed, its
@@ -1549,6 +1577,86 @@ entities:
   sweep sets it as any config key.
 * The editor shows a choice on the entity's card as written, and leaves it
   as it is; it is edited in the document's YAML.
+* A model choice stays within the entity's kind; to vary the kind too -- a
+  pedestrian in one case, a box in another -- choose the kind
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
+
+### A road user's kind in each case
+
+A model choice stays within one kind. A test such as "the ego stops before
+whatever stands in its lane" asks the same question of a pedestrian, a car,
+a bicycle and a box -- four kinds, one of them a static obstacle. Rather
+than one document per kind, or one entity per kind each `enabled` in its
+cases with every card and condition repeated, a swept parameter chooses the
+entity's kind, and its model with it:
+
+```yaml
+parameters:
+  - {name: obstacle_kind, default: 0, min: 0, max: 3, description: "0 adult, 1 car, 2 bicycle, 3 box"}
+sweep:
+  constraints:
+    obstacle_kind: [{type: values, values: [0, 1, 2, 3]}]
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware, initial_speed_kmh: 30}
+  - id: obstacle
+    kind:
+      by: "${obstacle_kind}"            # the index of the choice, in every case
+      choices:
+        - {kind: pedestrian, vehicle_type: "auto:adult"}
+        - {kind: vehicle, vehicle_type: auto, size: {length: 4.5, width: 1.8}, color: dark_grey}
+        - {kind: bicycle}                # the kind's default model
+        - {kind: prop, vehicle_type: static.prop.creasedbox01}
+    spawn: {hidden: true}
+
+actions:
+  - id: obstacle_enters
+    type: spawn                          # a card every choice's kind takes
+    actor: obstacle
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {route_pose: "lane ds=40"}
+  - id: obstacle_walks
+    type: walk_straight                  # only the pedestrian's cases have it
+    actor: obstacle
+    enabled: "${obstacle_kind == 0}"
+    trigger: {type: action_state, params: {action: obstacle_enters, state: completeState}}
+    params: {speed_ms: 1.0}
+
+assertions:
+  fail:
+    - {type: collision, params: {target: obstacle}}   # whichever it is
+```
+
+* `kind` is a kind, or `{by, choices}`, as a model choice is: `by` is an
+  expression whose value is a whole number from 0 to the number of choices
+  less one, and the choice at that index is the entity's in the case. A
+  choice is `{kind, vehicle_type, size, color}`: `kind` is any kind but
+  `ego` (whose kind is never chosen), and the others are the entity's model
+  in the cases that choose it, as an entity of that kind writes them --
+  left out, the kind's default blueprint, no size, the blueprint's own
+  colour. A choice's `size` may be an expression. The choice is resolved
+  when the document is compiled, as every expression is, so a run sees a
+  plain `kind` and `vehicle_type`.
+* The entity's model is its choices': a `vehicle_type`, `size` or `color`
+  written on the entity itself is a validation error. Everything else on
+  the entity -- its spawn, its initial speed, `enabled` -- is the same in
+  every case, and is checked in each as that case's kind's.
+* The entity keeps one id and one role (`npc<N>`) in every case, so a
+  condition naming it -- a collision's `target`, an `entity_distance` --
+  is written once and watches whatever the case spawned.
+* Each case is validated as the concrete scenario it is
+  ([What the validator checks](#what-the-validator-checks)): its choice must
+  suit its kind (a prop's one `static.prop.*` blueprint, a pedestrian's a
+  `walker.*` one or an age, ...), and every card the case builds on the
+  entity must be one its kind takes. An error a choice makes is reported at
+  the choice (`entities[1].kind.choices[3].vehicle_type: At
+  obstacle_kind=3: A prop is one CARLA prop blueprint ...`), one a card
+  makes at the card, naming the case. A card only some kinds take is
+  switched by `enabled` to those cases: a card a case disables is not held
+  to the kind the actor has in that case. A `by` whose value is no index of the choices is an error at
+  `kind.by`, naming the point.
+* The editor shows a chosen kind on the entity's card as written, and its
+  model in the choices; it is edited in the document's YAML.
 
 ### What the validator checks
 
@@ -1811,6 +1919,44 @@ lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
 (opposite road on the right) answers the same way as a right-hand one. For
 the search's `opposite_lane`, a lanelet "has" an opposite lane when one is
 abreast of its middle.
+
+### Sides named by the traffic
+
+A placement's `side` names a side of the lane: `left` or `right` of its
+direction of travel, which ties the document to one traffic direction -- a
+car parked at the kerb is `side: left` in left-hand traffic and must be
+edited to `side: right` to run on a right-hand-traffic map (the CARLA towns).
+Two more values name the side by the traffic instead, and the map resolves
+them to `left` or `right` where the thing is placed:
+
+* **`kerb`** -- the side of the lane away from its opposite traffic: the
+  left in left-hand traffic, the right in right-hand traffic;
+* **`opposite`** -- the side towards it: the right in left-hand traffic, the
+  left in right-hand traffic.
+
+The side is read lane by lane: `opposite` is the side the opposite road is
+on abreast of the point ([Opposite lanes](#opposite-lanes)), `kerb` the
+other. On a lane with no opposite road beside it (a one-way road) or on a
+junction lanelet, the map's traffic side says: the side most of the map's
+two-way road lanelets (outside junctions) have their opposite lane on --
+asked in id order, until one side leads by **20** or every lanelet has
+answered. A map with no two-way road cannot tell, and refuses the
+placement. `left` and `right` keep their meaning.
+
+They are taken by a `roadside` route vertex's `side` (`kerb` is beyond the
+kerb past the lanes beside the route; `opposite` past the opposite road), a
+`crosswalk` vertex's `side` (read on the leg's road lanelet), a
+`construction_zone` / `urban_construction_zone` card's `side` (read where
+the zone starts, as it is placed), and the sweep's `adjacent` binding's
+`side` (read at the pick's middle):
+
+```yaml
+route_vertices: |
+  roadside anchor=start ds=40 side=kerb kerb_distance=1.0
+```
+
+places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
+alike.
 
 ## Caps and performance
 

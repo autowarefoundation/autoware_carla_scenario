@@ -8,7 +8,11 @@ build-backend = "maturin"
 
 [project]
 name = "stl-driver"
-version = "0.1.0"
+# Released with the framework, under its version: the release workflow
+# (.github/workflows/release.yml) bumps both and publishes both to PyPI, so a
+# release of stl-driver is the policy as it was in that release of the
+# framework (test_stl_driver_dependencies.py checks they agree).
+version = "34.19.0"
 description = "An ego policy whose driving behaviour is written in Signal Temporal Logic and optimised for STL robustness"
 readme = "README.md"
 # autoware_carla_scenario's range, so the policy loads in the scenario's own

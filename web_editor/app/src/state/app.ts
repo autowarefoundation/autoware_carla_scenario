@@ -4,9 +4,13 @@
 
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
+import { DocumentFormatError, documentFormat } from "../model/migrations";
+import { type PackageManifest, readManifest } from "../model/packageManifest";
+import { schema } from "../model/schema";
 import { type Issue, validateDocument } from "../model/validate";
-import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
+import { dumpDocumentYaml, loadYaml } from "../model/yaml";
 import type { PreviewOutcome } from "../preview/types";
+import type { PackageFolder } from "../upgrade/folder";
 import { createStore } from "./createStore";
 import {
   type DraftMeta,
@@ -48,6 +52,10 @@ export interface AppState {
   previewOpen: boolean;
   draftsOpen: boolean;
   mapDialogOpen: boolean;
+  /** An exported package's manifest, read to show how to upgrade it. */
+  upgradePackage: PackageManifest | null;
+  /** That package's folder, when the user chose it (src/upgrade/). */
+  upgradeFolder: PackageFolder | null;
   theme: "light" | "dark";
   toast: { text: string; level: "info" | "error" } | null;
   /** Map focus request: the map view centres on it once. */
@@ -79,6 +87,8 @@ export const app = createStore<AppState>({
   previewOpen: false,
   draftsOpen: false,
   mapDialogOpen: false,
+  upgradePackage: null,
+  upgradeFolder: null,
   theme: initialTheme(),
   toast: null,
   focus: null,
@@ -195,15 +205,23 @@ function mapSourceFor(doc: ScenarioDocument): MapSource | null {
   return builtin ? { kind: "builtin", key: builtin.key } : null;
 }
 
-export function openDraft(id: string): void {
+/** Open draft *id*; whether it could be read. */
+export function openDraft(id: string): boolean {
   saveNow();
   const meta = listDrafts().find((d) => d.id === id);
   const data = loadDraft(id);
   if (!meta || !data) {
     toast("That draft could not be read", "error");
-    return;
+    return false;
   }
-  const doc = normaliseDocument(data.document);
+  let doc: ScenarioDocument;
+  try {
+    // A draft a newer version of the editor saved may be in a newer format.
+    doc = normaliseDocument(data.document);
+  } catch (e) {
+    toast(`${meta.name}: ${e instanceof Error ? e.message : String(e)}`, "error");
+    return false;
+  }
   app.set({
     draft: meta,
     doc,
@@ -221,6 +239,14 @@ export function openDraft(id: string): void {
     /* private mode */
   }
   ensureMap(meta.mapSource ?? mapSourceFor(doc));
+  const format = formatOf(data.document);
+  if (format !== null && format < schema.format_version) {
+    toast(
+      `${meta.name} was saved in document format ${format}: it is converted to ` +
+        `${schema.format_version}, and saved so when you edit it.`,
+    );
+  }
+  return true;
 }
 
 export function createDraft(doc: ScenarioDocument, mapSource?: MapSource | null): void {
@@ -261,11 +287,43 @@ export function removeDraft(id: string): void {
   }
 }
 
+/** The format a document (or a draft wrapping one) records, when it records
+ *  a valid one. */
+function formatOf(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  let doc = data as Record<string, unknown>;
+  const inner = doc.document;
+  if (inner && typeof inner === "object" && !Array.isArray(inner) && !("entities" in doc)) {
+    doc = inner as Record<string, unknown>;
+  }
+  try {
+    return documentFormat(doc);
+  } catch {
+    return null;
+  }
+}
+
+/** Import *text*: a scenario document, as a new draft, or an exported
+ *  package's manifest, whose upgrade the editor then explains. */
 export function importYaml(text: string, fileName = "draft.yaml"): void {
   try {
-    const doc = loadDocumentYaml(text);
-    createDraft(doc);
-    toast(`Imported ${fileName}`);
+    const data = loadYaml(text);
+    const manifest = readManifest(data);
+    if (manifest) {
+      app.set({ upgradePackage: manifest, upgradeFolder: null, draftsOpen: false });
+      return;
+    }
+    const format = formatOf(data);
+    createDraft(normaliseDocument(data));
+    toast(
+      format !== null && format < schema.format_version
+        ? `Imported ${fileName}, converted from document format ${format} to ` +
+            `${schema.format_version}. If it is an exported package's document, ` +
+            "drop the package's scenario/manifest.yaml here to see how to upgrade the package."
+        : `Imported ${fileName}`,
+      "info",
+      format !== null && format < schema.format_version ? 9000 : undefined,
+    );
   } catch (e) {
     toast(`${fileName}: ${e instanceof Error ? e.message : String(e)}`, "error");
   }
@@ -297,8 +355,13 @@ export async function boot(): Promise<void> {
       createDraft(doc);
       toast("Opened the shared scenario as a new draft");
       return;
-    } catch {
-      toast("The shared link could not be read", "error");
+    } catch (e) {
+      toast(
+        e instanceof DocumentFormatError
+          ? `The shared scenario: ${e.message}`
+          : "The shared link could not be read",
+        "error",
+      );
     }
   }
   let last: string | null = null;
@@ -309,8 +372,8 @@ export async function boot(): Promise<void> {
   }
   const drafts = listDrafts();
   const pick = drafts.find((d) => d.id === last) ?? drafts[0];
-  if (pick) openDraft(pick.id);
-  else newFromTemplate("starter");
+  if (pick && openDraft(pick.id)) return;
+  newFromTemplate("starter");
 }
 
 // --- Map --------------------------------------------------------------------------

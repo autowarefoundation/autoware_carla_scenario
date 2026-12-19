@@ -109,8 +109,25 @@ export interface EditorSchema {
   conditions: ConditionSpec[];
   constraints: ConstraintSpec[];
   bindings: BindingSpec[];
-  entity_kinds: unknown;
+  entity_kinds: EntityKinds;
   templates: Record<string, Record<string, unknown>>;
+}
+
+/** The entity kinds and what each may be given
+ * (authoring.editor_schema._entity_kinds, from authoring.entity_kinds). */
+export interface EntityKinds {
+  /** In the order the editor offers them. */
+  kinds: string[];
+  default_models: Record<string, string>;
+  acts_as: Record<string, string>;
+  auto_model: string;
+  pedestrian_auto_models: string[];
+  named_colors: Record<string, number[]>;
+  color_kinds: string[];
+  /** The blueprint family each kind spawns from: "vehicle.", "walker.", "static.prop.". */
+  blueprint_families: Record<string, string>;
+  prop_kinds: string[];
+  sized_kinds: string[];
 }
 
 export interface JsonSchema {
@@ -200,10 +217,54 @@ export const constraintSpec = (type: string): ConstraintSpec | undefined =>
   constraintIndex.get(type);
 export const bindingSpec = (type: string): BindingSpec | undefined => bindingIndex.get(type);
 
+/** The entity kinds, in the order the editor offers them. */
+export const ENTITY_KINDS: readonly string[] = schema.entity_kinds.kinds;
+
 /** The kind an entity acts as when matched against an action's actor_kinds
  * (authoring.entity_kinds.actor_kind). */
 export function actorKind(kind: string): string {
-  return kind === "motorcycle" || kind === "bicycle" ? "vehicle" : kind;
+  return schema.entity_kinds.acts_as[kind] ?? kind;
+}
+
+/** An entity's length and width in metres, each a number or an expression
+ * (models.EntitySize). */
+export interface Size {
+  length: number | string;
+  width: number | string;
+}
+
+/** One choice of a kind chosen for each case (models.KindOption): its kind
+ * and the model it is spawned as. */
+export interface KindOption {
+  kind: string;
+  vehicle_type?: string;
+  size?: Size;
+  color?: string;
+}
+
+/** A kind chosen for each case by a parameter (models.KindChoice). */
+export interface KindChoice {
+  by: string;
+  choices: KindOption[];
+}
+
+/** An entity's kind as a document holds it: a kind, or one chosen for each case. */
+export type EntityKindValue = string | KindChoice;
+
+/** The kinds an entity is in its cases: its kind, or each its choice offers. */
+export function caseKinds(kind: EntityKindValue): string[] {
+  return typeof kind === "string" ? [kind] : kind.choices.map((c) => c.kind);
+}
+
+/** Whether an entity of *kind* may perform an action for *actorKinds* in
+ * some case (each case is held to its own kind by the framework's validator). */
+export function actsAs(actorKinds: readonly string[], kind: EntityKindValue): boolean {
+  return caseKinds(kind).some((k) => actorKinds.includes(actorKind(k)));
+}
+
+/** An entity's kind as text: a chosen one as its choices, "a | b". */
+export function kindText(kind: EntityKindValue): string {
+  return caseKinds(kind).join(" | ");
 }
 
 export function groupBy<T>(items: T[], key: (item: T) => string): [string, T[]][] {
@@ -225,5 +286,3 @@ export function defaultParams(fields: FieldSpec[]): Record<string, unknown> {
   }
   return out;
 }
-
-export const ENTITY_KINDS = ["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"] as const;

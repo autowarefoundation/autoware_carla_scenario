@@ -177,8 +177,13 @@ the desktop viewer, their eyes in the blueprint panel do the same).
 this run*; run it again to see the change.
 
 The first run downloads the bundle (Pyodide, the framework and every wheel
-its run installs, about 65 MB, from this site: nothing is fetched from
-elsewhere) and takes a minute; later runs in the same tab reuse it.
+its run installs, about 46 MB, from this site, PyPI and Pyodide's CDN) and
+takes a minute; later runs in the same tab reuse it. What a run derives from
+the map -- its OpenDRIVE roads, its Lanelet2 height -- is kept in the
+browser's IndexedDB, so the first run after the page is opened again does not
+build it again (a few seconds on a large map). The browser keeps up to 64 MiB
+of it, the maps run least recently dropped first; a private window keeps it
+for the tab only.
 
 The preview's backend is fixed, and it is **not CARLA**: mini-carla, a
 kinematic simulator that speaks CARLA's client API. So:
@@ -239,6 +244,139 @@ uv run scenario-document compile my_cut_in.yaml
 the wheelhouse, zipped, with `-o archive.zip`). The wheelhouse holds every
 wheel the run needs, the framework and the CARLA client included, so the
 scenario installs offline.
+
+### Document formats
+
+A document records the format it is written in (`version`). When a release
+changes the shape of a document incompatibly, the format version goes up and
+the release brings documents in the older formats to the new one as it reads
+them -- the framework (`authoring/document_migrations.py`) and the editor
+(`src/model/migrations.ts`) alike, with the same migrations, checked against
+the same documents. So a document an earlier release wrote opens and runs
+in a later one, and is saved in the current format. To rewrite one on disk,
+in a scenario package for example:
+
+```bash
+uv run scenario-document migrate -i src/my_cut_in_scenario/document.yaml
+```
+
+A document already in the current format is left as it is. One in a format
+newer than the release reading it is refused, by the editor too (a draft a
+newer version of this site saved, for one): open it in that version
+(`<site>/<version>/editor/`), or upgrade the framework.
+
+### Upgrading an exported package
+
+The editor does it in the browser: *Drafts* → *Upgrade a package…*, then
+choose the package's folder. It shows which release exported the package and
+which this editor is, and *Upgrade* then
+
+1. runs the scenario's preview on the release the package was exported with
+   (that release's editor bundle on this site, `<site>/<old>/editor/wheels/`),
+2. upgrades the package -- `scenario-document upgrade`, in Pyodide --,
+3. runs the upgraded scenario's preview on this release, and
+4. compares the two runs (`compare-runs`, below),
+
+and lists what the upgrade changes and whether the scenario still does what
+it did. Nothing is written until you say so: in Chromium-based browsers the
+changes are written into the folder; elsewhere they download as a zip to
+extract over it. The preview runs on the map the document names when the
+site ships it, or on the map loaded in the editor if it is that one; without
+one, the upgrade still runs, uncompared. Dropping a package's
+`scenario/manifest.yaml` on the page opens the same dialog. A document
+imported in an older format is converted to the current one, and the editor
+says so.
+
+uv does not run in a browser, so the upgraded package is locked from the
+release's **lock template** (`<site>/<version>/editor/lock-template.json`,
+`scenario-document lock-template`): the `uv.lock` of a package exported with
+that release, which differs from any other package's only in the package's
+own name. The release workflow publishes it once the release is on PyPI. The
+lock is the one `uv lock` writes; run `uv sync --locked` and the package's
+tests after the upgrade, and `scenario-document export` for a new wheelhouse.
+A development build of the editor (`<site>/dev/editor/`) has no lock
+template: there, and on the command line, the dialog's script does the same
+with the CLI:
+
+An exported package is generated from its document, so it is upgraded by
+exporting the document again with the newer release -- `scenario-document
+upgrade` does that in place:
+
+```bash
+# Upgrade to the installed release (-n lists what would change first)
+uv run scenario-document upgrade path/to/my_cut_in_scenario -n
+uv run scenario-document upgrade path/to/my_cut_in_scenario
+# ... or to a given one
+uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade path/to/my_cut_in_scenario
+```
+
+It migrates the document to the current format, exports it into a scratch
+directory with the same checks as any export (lock, `uv sync --locked`, the
+package's own tests), then writes each file that export generated into the
+package and removes the ones the old export generated and the new one does
+not. The manifest lists every generated file (`generated`, manifest format
+4); for a package exported before that, only the files its manifest's
+`files` map names are removed. Everything else -- `.git`, a CI workflow,
+files of your own -- is left alone, but a generated file you edited is
+overwritten: commit first, and read the diff. A package with nothing to
+change is left byte for byte as it was. The wheelhouse is not rebuilt:
+`scenario-document export` builds a new one.
+
+#### Upgrading on a schedule, in a pull request
+
+The `upgrade-scenario-package` GitHub Action does all of this in the
+package's own repository:
+
+1. the preview before the upgrade;
+2. the upgrade itself;
+3. the preview after it;
+4. the comparison.
+
+It opens a pull request with the result, and labels it
+`scenario-behavior-changed` when the scenario's behaviour changed. Run it
+weekly and the package follows the releases:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
+  with:
+    xodr: maps/my_map.xodr
+    osm: maps/my_map.osm
+```
+
+Its README (`.github/actions/upgrade-scenario-package/README.md`) gives the
+whole workflow, with its permissions and the token a pull request needs to
+start CI.
+
+#### Checking that the upgrade kept the scenario
+
+An upgrade must not change what the scenario does. Run its preview -- the
+framework on mini-carla with the STL driver as the ego, deterministic --
+on the old release and on the new one, and compare the two runs:
+
+```bash
+PKG=path/to/my_cut_in_scenario
+DOC=$PKG/src/my_cut_in_scenario/document.yaml
+MAPS="--xodr map.xodr --osm map.osm"
+# Before: the release the package was exported with (the STL driver is
+# released with the framework, under its version)
+uvx --from 'autoware-carla-scenario[mini-carla,rerun]==34.12.0' --with stl-driver==34.12.0 \
+  python -m autoware_carla_scenario.authoring.preview $DOC -o before $MAPS
+uv run scenario-document upgrade $PKG
+uv run python -m autoware_carla_scenario.authoring.preview $DOC -o after $MAPS
+uv run scenario-document compare-runs before/run after/run
+```
+
+`compare-runs` matches actors by role and conditions by label (ids and
+frames are each run's own) and exits 1 when the runs differ as scenarios:
+the verdict changed, a condition held in one run and not the other, a
+condition first held, or the run ended, more than `--time-tolerance` seconds
+apart, or an actor drifted more than `--position-tolerance` metres at the
+same simulated time (both 0.5 by default). What changed without changing
+the scenario -- a condition's message, drift within tolerance -- is printed
+as a note. `--json` prints the comparison as JSON. The two runs need not be
+previews: any two runs' output directories, each holding one
+`*_result.json` and one `*.trajectory.jsonl`, compare.
 
 ### The scenario id names the package
 

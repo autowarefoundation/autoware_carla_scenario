@@ -26,6 +26,7 @@ import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
 import { Timeline } from "./Timeline";
+import { chooseUpgradeFolder, UpgradeDialog } from "./Upgrade";
 
 function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
@@ -218,6 +219,13 @@ function DraftsDialog() {
           }}
         >
           Import YAML…
+        </button>
+        <button
+          type="button"
+          onClick={chooseUpgradeFolder}
+          title="Choose an exported package's folder to bring it to this release"
+        >
+          Upgrade a package…
         </button>
       </div>
       <ul class="draft-list">
@@ -511,6 +519,7 @@ export function App() {
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
+      <UpgradeDialog Dialog={Dialog} />
       {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
       {changesOpen ? <ChangesDialog Dialog={Dialog} /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}

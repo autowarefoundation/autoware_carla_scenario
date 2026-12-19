@@ -667,6 +667,20 @@ _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("right", "Right"),
 )
 
+#: Mirrors ``route.model.TRAFFIC_SIDES``: sides a placement names by the
+#: traffic, which the map resolves to the left or the right lane by lane.
+_TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = (
+    SelectOption("kerb", "The kerb side"),
+    SelectOption("opposite", "The opposite-traffic side"),
+)
+_TRAFFIC_SIDE_HELP = (
+    "kerb: the side away from the lane's opposite traffic (the left in "
+    "left-hand traffic, the right in right-hand); opposite: the side towards "
+    "it.  Read off the map where it is placed, so the document runs on either."
+)
+#: A placement's side: the left, the right, or by the traffic.
+_PLACEMENT_SIDES: tuple[SelectOption, ...] = (*_DIRECTIONS, *_TRAFFIC_SIDE_OPTIONS)
+
 #: Mirrors ``hils.protocol.LINK_DIRECTIONS`` (same reason as above).
 _LINK_DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("both", "Both ways"),
@@ -1898,7 +1912,7 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_despawn_action",
         target="..actions:DespawnAction",
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         fields=(
@@ -1914,7 +1928,8 @@ register_action_spec(
         description=(
             "Take a vehicle or pedestrian out of the world for good: its "
             "traffic backend lets go of it, its actor is destroyed and it is "
-            "forgotten. Trigger it on its Set Goal card's Action state "
+            "forgotten (a prop entity is taken away). Trigger it on its Set "
+            "Goal card's Action state "
             "(Complete) to have a road user leave where its route ends, "
             "rather than drive on wherever its traffic takes it."
         ),
@@ -1929,7 +1944,7 @@ register_action_spec(
         builder="build_spawn_action",
         target="..actions:SpawnAction",
         argmap=(("speed_ms", "speed"),),
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         builds=(
@@ -2018,7 +2033,10 @@ register_action_spec(
                 kind="text",
                 default="static.prop.constructioncone",
                 required=False,
-                help="With no actor: the CARLA prop (static.prop.*) it is.",
+                help=(
+                    "With no actor: the CARLA prop (static.prop.*) it is. A "
+                    "prop entity is its own blueprint (vehicle_type)."
+                ),
             ),
             FieldSpec(
                 name="on_ground",
@@ -2095,7 +2113,8 @@ register_action_spec(
             "Bring a vehicle or pedestrian spawned out of the world (Spawn "
             "hidden) into the scene at a place, facing along its lane, at a "
             "speed -- or, with no actor, add a prop (a cone, a barrier...) by "
-            "name. The counterpart of Despawn. Trigger an entity's Set Goal "
+            "name; a prop entity (kind: prop) is put at the place. The "
+            "counterpart of Despawn. Trigger an entity's Set Goal "
             "card on this card's Action state (Complete) to drive it on."
         ),
     )
@@ -2528,7 +2547,9 @@ register_action_spec(
                 options=(
                     SelectOption("right", "The right"),
                     SelectOption("left", "The left"),
+                    *_TRAFFIC_SIDE_OPTIONS,
                 ),
+                help=_TRAFFIC_SIDE_HELP,
             ),
             FieldSpec(
                 name="spacing",
@@ -2727,7 +2748,9 @@ register_action_spec(
                 options=(
                     SelectOption("right", "The right"),
                     SelectOption("left", "The left"),
+                    *_TRAFFIC_SIDE_OPTIONS,
                 ),
+                help=_TRAFFIC_SIDE_HELP,
             ),
             FieldSpec(
                 name="spacing",
@@ -3850,8 +3873,9 @@ register_action_spec(
                     "opposite ds= lane= offset= yaw= anchor= | "
                     "crossing junction= approach=same|left|right|opposite distance= "
                     "turn= offset= yaw= d_lane= path= origin=entry|cross|centre | "
-                    "crosswalk junction= leg=entry|exit side=left|right along= "
-                    "yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  "
+                    "crosswalk junction= leg=entry|exit side=left|right|kerb|opposite "
+                    "along= yaw= | roadside ds= side=left|right|kerb|opposite "
+                    "kerb_distance= yaw= anchor=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end, "
                     "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
                     "without one, from the ego.  A crossing's distance counts "
@@ -6563,7 +6587,8 @@ register_binding_spec(
                 label="Side",
                 kind="select",
                 default="left",
-                options=_DIRECTIONS,
+                options=_PLACEMENT_SIDES,
+                help=_TRAFFIC_SIDE_HELP,
             ),
         ),
         description=(

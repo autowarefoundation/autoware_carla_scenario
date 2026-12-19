@@ -33,10 +33,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..templating import code_environment
 from ..text_escape import toml_string
@@ -67,6 +68,9 @@ from .wheelhouse import (
     pythons_admitted_by,
 )
 
+if TYPE_CHECKING:
+    from .package_lock import LockTemplate
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -81,8 +85,11 @@ __all__ = [
 #: and the Hydra config inside the package module, so that they reach the wheel,
 #: and added the ``wheelhouse`` section.  Version 3 turned that section's
 #: ``python`` into a list: a wheelhouse is built for every interpreter the
-#: package supports, not just the exporting one.
-MANIFEST_FORMAT_VERSION = 3
+#: package supports, not just the exporting one.  Version 4 added
+#: ``generated``: every file the export wrote, so that an upgrade
+#: (:mod:`.package_upgrade`) knows which files are the generator's to replace
+#: or remove and which are the package author's own.
+MANIFEST_FORMAT_VERSION = 4
 
 #: Directory holding the ``*.jinja`` templates for a generated package.
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -189,11 +196,19 @@ def _requires_python() -> str:
     return f">={major}.{minor},<{major}.{minor + 1}"
 
 
+#: The interpreter an export records, when it is not this one: an export
+#: from a lock template records the one that locked the template.
+_RECORDED_PYTHON: ContextVar[Optional[str]] = ContextVar(
+    "_RECORDED_PYTHON", default=None
+)
+
+
 def _python_version() -> str:
-    """Return the exporting interpreter's exact version, e.g. ``3.10.20``."""
+    """Return the exporting interpreter's exact version, e.g. ``3.10.20``
+    (the template's, for an export from a lock template)."""
     import platform  # noqa: PLC0415
 
-    return platform.python_version()
+    return _RECORDED_PYTHON.get() or platform.python_version()
 
 
 def _required_environments() -> list[str]:
@@ -246,9 +261,11 @@ def _template_context(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: Optional[str] = None,
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
-    generated_at = utc_timestamp()
+    if generated_at is None:
+        generated_at = utc_timestamp()
     # The template takes a list; the framework is the only pinned distribution.
     pins = [pin]
     sources = [(p.distribution, _render_source_entry(p)) for p in pins]
@@ -291,15 +308,18 @@ def _write_readme(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: str,
 ) -> None:
     """Render the package's ``README.md`` with the caveats in *warnings*.
 
     :func:`export_package` renders it again once the self check and the
     wheelhouse step have added theirs, so that its caveats are the manifest's
-    ``notes`` (#2733).
+    ``notes`` (#2733), and its time is the manifest's ``generated_at``.
     """
     env = code_environment(TEMPLATES_DIR)
-    context = _template_context(document, names, pin, uv_version, warnings)
+    context = _template_context(
+        document, names, pin, uv_version, warnings, generated_at
+    )
     (root / "README.md").write_text(
         env.get_template("README.md.jinja").render(**context), encoding="utf-8"
     )
@@ -395,6 +415,7 @@ def _build_manifest(
     files: dict[str, str],
     wheelhouse: Optional[Wheelhouse],
     warnings: list[str],
+    generated: list[str],
 ) -> dict[str, Any]:
     """Return the machine-readable manifest for the exported package.
 
@@ -442,6 +463,7 @@ def _build_manifest(
             "generated_at": utc_timestamp(),
         },
         "files": files,
+        "generated": generated,
         "notes": notes,
     }
 
@@ -568,6 +590,17 @@ def _strip_build_output(root: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _generated_files(root: Path, files: dict[str, str]) -> list[str]:
+    """Every file of the package under *root* the export writes, as sorted
+    POSIX paths relative to it: what is there once the build output is
+    stripped, plus the README and the manifest, written last."""
+    found = {
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    }
+    found.update(("README.md", files["manifest"]))
+    return sorted(found)
+
+
 def _self_check(
     staging: Path,
     *,
@@ -624,7 +657,8 @@ def _wheelhouse_manifest(
     package is a build input the editor deletes.  Whoever reads the copy that
     travels is standing in the wheelhouse, where none of those paths resolve --
     the manifest is at the root, and the document and Hydra config are inside
-    the scenario's own wheel rather than files of their own.
+    the scenario's own wheel rather than files of their own.  Its list of
+    generated files is the package's, so it is left out.
     """
     prefix = wheelhouse.distribution.replace("-", "_")
     wheel = next(
@@ -639,6 +673,8 @@ def _wheelhouse_manifest(
         # installed scenario self-contained.
         "scenario_wheel": wheel,
     }
+    # The package's files, which the wheelhouse does not hold.
+    travelling.pop("generated", None)
     return travelling
 
 
@@ -770,6 +806,100 @@ def _put_in_place(
     return log
 
 
+def _pin_from_manifest(entry: dict[str, Any]) -> Pin:
+    kind = entry.get("source")
+    if kind not in ("version", "git"):
+        raise PackageExportError(
+            f"the lock template pins the framework by {kind!r}, which does not "
+            "travel to another machine"
+        )
+    return Pin(
+        kind=kind,
+        version=entry.get("version"),
+        repository=entry.get("repository"),
+        commit=entry.get("commit"),
+        subdirectory=entry.get("subdirectory"),
+    )
+
+
+def _export_from_template(
+    document: ScenarioDocument,
+    names: dict[str, str],
+    report: Any,
+    template: LockTemplate,
+    parent: Path,
+    target: Path,
+    force: bool,
+) -> ExportResult:
+    """:func:`export_package` with a *template* (its *lock_template*)."""
+    from .package_lock import LockTemplateError, relock  # noqa: PLC0415
+
+    installed = _installed_version()
+    if template.framework_version != installed:
+        raise PackageExportError(
+            f"the lock template is {template.framework_version}'s, and this "
+            f"framework is {installed}: a package is locked with its own "
+            "release's template"
+        )
+    pin = _pin_from_manifest(template.pin)
+    try:
+        lock_text = relock(template, names["distribution_name"])
+    except LockTemplateError as exc:
+        raise PackageExportError(str(exc)) from exc
+    warnings = [f"{i.path}: {i.message}" for i in report.warnings]
+    warnings.append(
+        "Locked from the release's lock template, without uv (the Scenario "
+        "Editor): run `uv sync --locked` and the package's tests to check it, "
+        "and `scenario-document export` for a wheelhouse."
+    )
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = _staging_dir(parent, f".{names['package_name']}.export-")
+    try:
+        files = _write_package_tree(
+            staging, document, names, pin, template.uv, warnings
+        )
+        (staging / "uv.lock").write_text(lock_text, encoding="utf-8")
+        manifest = _build_manifest(
+            document,
+            names,
+            pin,
+            template.uv,
+            files,
+            None,
+            warnings,
+            _generated_files(staging, files),
+        )
+        _write_readme(
+            staging,
+            document,
+            names,
+            pin,
+            template.uv,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
+        )
+        manifest_path = staging / files["manifest"]
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(dump_yaml(manifest), encoding="utf-8")
+        if force and _occupied(target):
+            shutil.rmtree(target)
+        shutil.move(str(staging), str(target))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return ExportResult(
+        root=target,
+        manifest=manifest,
+        pin=pin,
+        locked=True,
+        verified=False,
+        tests_run=False,
+        tested=False,
+        wheelhouse=None,
+        warnings=warnings,
+        log="",
+    )
+
+
 def export_package(
     document: ScenarioDocument,
     destination: str | Path,
@@ -780,6 +910,7 @@ def export_package(
     run_tests: bool = True,
     pin_uv_version: bool = True,
     force: bool = False,
+    lock_template: Optional[LockTemplate] = None,
 ) -> ExportResult:
     """Export *document* as a reproducible Scenario Package under *destination*.
 
@@ -801,6 +932,13 @@ def export_package(
         pin_uv_version: Write ``[tool.uv] required-version`` when the uv version
             could be determined.
         force: Replace existing directories of the same names.
+        lock_template: Lock without uv, from this release's lock template
+            (:mod:`.package_lock`), as the Scenario Editor does in the
+            browser: the framework is pinned, and the interpreter and uv
+            versions recorded, as the template's, and the lock is the
+            template's renamed.  Nothing is verified or tested and no
+            wheelhouse is built (*verify* and *run_tests* are ignored): there
+            is no uv to do it with.
 
     Returns:
         An :class:`ExportResult` describing what was produced.
@@ -838,6 +976,15 @@ def export_package(
         # must resolve to a directory.
         if occupied.exists() and not occupied.is_dir():
             raise PackageExportError(f"{occupied} exists and is not a directory.")
+
+    if lock_template is not None:
+        token = _RECORDED_PYTHON.set(lock_template.python)
+        try:
+            return _export_from_template(
+                document, names, report, lock_template, parent, target, force
+            )
+        finally:
+            _RECORDED_PYTHON.reset(token)
 
     try:
         pin = resolve_framework_pin(dev_mode=dev_mode)
@@ -896,13 +1043,27 @@ def export_package(
                 "wheels, and this package was exported without a lock."
             )
 
+        _strip_build_output(staging)
         manifest = _build_manifest(
-            document, names, pin, uv_version, files, built, warnings
+            document,
+            names,
+            pin,
+            uv_version,
+            files,
+            built,
+            warnings,
+            _generated_files(staging, files),
         )
         # Rendered first with only the caveats known before the self check;
         # again now that every step has added its own.
         _write_readme(
-            staging, document, names, pin, uv_version, list(manifest["notes"])
+            staging,
+            document,
+            names,
+            pin,
+            uv_version,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -919,8 +1080,6 @@ def export_package(
             (wheelhouse_staging / "manifest.yaml").write_text(
                 dump_yaml(_wheelhouse_manifest(manifest, built)), encoding="utf-8"
             )
-
-        _strip_build_output(staging)
 
         log += _put_in_place(
             parent,

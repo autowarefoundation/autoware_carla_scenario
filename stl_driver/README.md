@@ -237,9 +237,16 @@ cd stl_driver && uv run pytest
 A change to the Rust sources is rebuilt by the next `uv sync` or `uv run`
 (`[tool.uv] cache-keys`).
 
-It is not published to PyPI yet, but nothing stops it any more: the git-commit
-dependency on STLCG++ that kept it off is gone, and `maturin build --release`
-gives an ordinary abi3 wheel.
+It is published to PyPI as `stl-driver`, with the framework and under its
+version (`.github/workflows/release.yml` bumps and releases both): abi3 wheels
+for Linux x86_64 and aarch64 (manylinux_2_28), and an sdist that builds
+anywhere with a Rust toolchain. So a scenario's environment -- an exported
+package's, or a release of the framework other than this checkout's -- gets
+the policy without the repository:
+
+```bash
+uv pip install stl-driver               # or: stl-driver==<framework version>
+```
 
 ### In Pyodide
 

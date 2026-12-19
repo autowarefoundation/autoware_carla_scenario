@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseLaneletMap } from "../src/map/osm";
-import { newAction, removeEntity, renameEntity, template } from "../src/model/doc";
+import { newAction, newEntity, removeEntity, renameEntity, template } from "../src/model/doc";
+import { actorKind, ENTITY_KINDS } from "../src/model/schema";
 import { validateDocument } from "../src/model/validate";
 import { loadDocumentYaml } from "../src/model/yaml";
 
@@ -51,6 +52,53 @@ describe("browser validation", () => {
         i.message.includes("cannot be performed by a pedestrian"),
       ),
     ).toBe(true);
+  });
+
+  it("holds a kind chosen for each case to the kinds its choices offer", () => {
+    const doc = structuredClone(starter);
+    const obstacle = {
+      ...structuredClone(doc.entities[1]),
+      id: "obstacle",
+      kind: {
+        by: "${obstacle_kind}",
+        choices: [
+          { kind: "pedestrian" },
+          { kind: "prop", vehicle_type: "static.prop.creasedbox01" },
+        ],
+      },
+    };
+    delete obstacle.vehicle_type;
+    doc.entities.push(obstacle);
+    doc.actions.push(newAction("spawn", "obstacle"));
+    const walk = newAction("walk_straight", "obstacle");
+    doc.actions.push(walk);
+    const refused = (d: typeof doc) =>
+      validateDocument(d, map).filter((i) => i.message.includes("cannot be performed"));
+    expect(refused(doc)).toEqual([]);
+    doc.actions.push(newAction("lane_change", "obstacle"));
+    expect(refused(doc).map((i) => i.message)).toEqual([
+      expect.stringContaining("by a pedestrian | prop"),
+    ]);
+  });
+
+  it("holds a disabled action to the kind of an actor whose kind is not chosen", () => {
+    const doc = structuredClone(starter);
+    doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
+    const laneChange = newAction("lane_change", "ped1");
+    laneChange.enabled = false;
+    doc.actions.push(laneChange);
+    expect(validateDocument(doc, map).some((i) => i.message.includes("cannot be performed"))).toBe(
+      true,
+    );
+  });
+
+  it("reads the entity kinds from the schema", () => {
+    expect(ENTITY_KINDS).toEqual(["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]);
+    expect(actorKind("bicycle")).toBe("vehicle");
+    expect(actorKind("prop")).toBe("prop");
+    const doc = structuredClone(starter);
+    expect(newEntity(doc, "prop").vehicle_type).toBe("static.prop.constructioncone");
+    expect(newEntity(doc, "pedestrian").vehicle_type).toBe("walker.pedestrian.0015");
   });
 
   it("warns about lanelets the map does not have", () => {
