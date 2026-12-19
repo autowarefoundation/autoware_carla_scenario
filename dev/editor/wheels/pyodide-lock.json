@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "6363a6502f9fd50ca94cc9d187520e5b27c1c12ee02537f27fc8f4790e942f7a",
+   "sha256": "cbe68f55e94c3e1a8977f1b4b537d5e8dbf36ba0fbac77c2e2c1f49bd46dac1f",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -54,7 +54,7 @@
     "simple-lanelet2",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-34.7.2-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-34.8.0-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -62,9 +62,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "35726fdb628774ffaadd979c50329166829d787b316d5d19ac1f70e1d76bdade",
+   "sha256": "f95a5058b9b55074889d6baf7d66815d89e3726b0ef8779a959cb2bd75cc5fe7",
    "unvendored_tests": false,
-   "version": "34.7.2"
+   "version": "34.8.0"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -429,7 +429,7 @@
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "23a8340eb36ac0de499c5d6716101d1579a214903b86d7c041ce5cf9019fe835",
+   "sha256": "3dd776d15fdc014e7171c6baa85c15da796aa661b4c77065bd4bd097292ceb59",
    "unvendored_tests": false,
    "version": "0.1.0"
   },
@@ -450,16 +450,16 @@
    "depends": [
     "typing-extensions"
    ],
-   "file_name": "https://files.pythonhosted.org/packages/d9/6c/3d333241f6f9c9b405ab2b694031f463e3473b5c5b0f9e3f84e8254f85b7/typesafe_carla-1.3.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "https://files.pythonhosted.org/packages/27/37/a948bbebef6f85f0193412de1ab82a2dc4f43fca2ab49fa0a6f393cdf2e0/typesafe_carla-1.4.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "typesafe_carla"
    ],
    "install_dir": "site",
    "name": "typesafe-carla",
    "package_type": "package",
-   "sha256": "1f677e26f506466a588454859ee591ad76830546b1a1f72f2dd07779cbeecc51",
+   "sha256": "ef0e6a17221817c638dc5172b989726ed3183ac914ba6a95c36fc40b8134e487",
    "unvendored_tests": false,
-   "version": "1.3.0"
+   "version": "1.4.0"
   },
   "typing-extensions": {
    "depends": [],
