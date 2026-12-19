@@ -189,6 +189,40 @@ class TestParsing:
         spec = parse_route_search({"segments": [_junction(length={"min": 400})]})
         assert spec.segments[0].length.min == 400.0
 
+    @pytest.mark.parametrize("key", ["sight_left", "sight_offside"])
+    @pytest.mark.parametrize("sight", [{"min": 150}, {"min": 150, "max": 200}, 150])
+    def test_a_sight_min_beyond_the_measured_reach_is_refused(
+        self, key: str, sight: Any
+    ) -> None:
+        """#3730: a sight distance is measured 100 m down an approach at
+        most, so a longer min could never be met -- the search measured
+        every junction's point cloud and matched none.  A bare number is
+        that min too."""
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_lane(), _junction(**{key: sight})]})
+        assert str(error.value) == (
+            f"segments[1].{key}.min 150 m is above the 100 m a sight distance "
+            "is measured to"
+        )
+
+    def test_a_negative_sight_max_is_refused(self) -> None:
+        # #3730: a sight distance is never below 0.
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_junction(sight_right={"max": -5})]})
+        assert str(error.value) == "segments[0].sight_right.max must not be negative"
+
+    @pytest.mark.parametrize(
+        "sight", [{"min": 100}, 100, {"max": 0}, 0, {"min": 0, "max": 150}]
+    )
+    def test_a_sight_the_search_can_meet_is_taken(self, sight: Any) -> None:
+        # A lane seen all the way measures exactly 100 m, a corner blind
+        # from the start 0 m (lane_sight).
+        (junction,) = parse_route_search(
+            {"segments": [_junction(sight_left=sight)]}
+        ).segments
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.sight_left.is_set
+
     @pytest.mark.parametrize(
         "length", [{"min": 300}, {"min": 400, "max": 500}, {"min": 0}, {}]
     )
