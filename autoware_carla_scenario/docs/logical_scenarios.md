@@ -200,7 +200,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Asked for -- a `min` above 0 or a `max` below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (`{min: 0}`, `{max: 100}`) asks for nothing, so an expression can turn it off (see *Sight distances* below). |
+| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Asked for -- a `min` above 0 or a `max` below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (`{min: 0}`, `{max: 100}`) asks for nothing, so an expression can turn it off; one no sight distance can be in -- a `min` above 100 or a negative `max` (a bare number is both) -- is refused (see *Sight distances* below). |
 | `sight_kerb` / `sight_offside` | `{min, max}` (m) | The same, named by the traffic rather than the direction: the ego's kerb side and the side its opposite traffic keeps to, `left` or `right` by the map's traffic side (see *Sight distances* below), so one document asks for the same corner on either. |
 | `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
@@ -1856,10 +1856,14 @@ A sight range is **asked for** only when it rules a sight distance out: a
 bound holding every sight distance -- `min: 0`, `max: 100` or more -- is
 read as left open, so a range of only such bounds is not read (nor shown by
 the editor's summary): the side need not have a way in (ask for that with
-`approach_from_<side>`) and the map need not have a point cloud map. Its
-bounds may be expressions over the document's parameters, as a length's may
-(see *Parameters and the grid*), so one document can pick the junction by
-its sight distance in some cases and leave it to the map in others -- the
+`approach_from_<side>`) and the map need not have a point cloud map. One no
+sight distance can be in -- a `min` above 100 m, or a `max` below 0, a bare
+number being both -- is refused, in every case of the grid: the search would
+measure every junction and match none. A `min` of exactly 100 m is taken: a
+lane seen all the way measures 100 m. A sight range's bounds may be
+expressions over the document's parameters, as a length's may (see
+*Parameters and the grid*), so one document can pick the junction by its
+sight distance in some cases and leave it to the map in others -- the
 map's own buildings hiding the corner where a case asks for it, an
 obstruction the scenario places (*Blind corners* above, its Spawn cards
 `enabled` by the same parameter) in the rest:

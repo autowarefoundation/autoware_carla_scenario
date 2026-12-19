@@ -385,7 +385,9 @@ frames are each run's own) and exits 1 when the runs differ as scenarios:
 the verdict changed, a condition held in one run and not the other, a
 condition first held, or the run ended, more than `--time-tolerance` seconds
 apart, or an actor drifted more than `--position-tolerance` metres at the
-same simulated time (both 0.5 by default). What changed without changing
+same simulated time (both 0.5 by default). A tolerance is a number >= 0
+(`inf` ignores that kind of change); NaN or a negative one is a usage error,
+exit status 2. What changed without changing
 the scenario -- a condition's message, drift within tolerance -- is printed
 as a note. `--json` prints the comparison as JSON. The two runs need not be
 previews: any two runs' output directories, each holding one

@@ -45,7 +45,8 @@ document means:
     Compares two runs of a scenario -- its preview before and after an
     upgrade -- (:mod:`~.run_comparison`): exit status 0 when they are the
     same scenario (verdict, conditions, when they held, the actors' paths
-    within tolerance), 1 when they differ, 2 when a run cannot be read.
+    within tolerance), 1 when they differ, 2 when a run cannot be read or
+    a tolerance is not a number >= 0.
 
 ``scenario-document compile DOC.yaml``
     Prints the Hydra scenario config the document runs as, and its own map
@@ -380,6 +381,21 @@ def _lock_template(args: argparse.Namespace) -> int:
     return 0
 
 
+def _tolerance(text: str) -> float:
+    """A ``compare-runs`` tolerance: a number >= 0, ``inf`` included.
+
+    NaN passed every drift and a negative tolerance broke identical runs
+    (#3728); refused as a usage error, as ``scenario-difftest`` does.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: {text!r}") from None
+    if not value >= 0:
+        raise argparse.ArgumentTypeError(f"must be a number >= 0, not {value:g}")
+    return value
+
+
 def _compare_runs(args: argparse.Namespace) -> int:
     from .run_comparison import RunReadError, compare_runs  # noqa: PLC0415
 
@@ -583,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("after", help="the second run's output directory")
     compare.add_argument(
         "--position-tolerance",
-        type=float,
+        type=_tolerance,
         default=None,
         metavar="M",
         help="how far an actor may drift at the same simulated time, metres "
@@ -591,7 +607,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     compare.add_argument(
         "--time-tolerance",
-        type=float,
+        type=_tolerance,
         default=None,
         metavar="S",
         help="how far apart a condition may first hold, and the runs end, "
