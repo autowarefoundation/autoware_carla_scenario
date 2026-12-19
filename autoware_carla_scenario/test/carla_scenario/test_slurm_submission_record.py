@@ -373,7 +373,7 @@ def _old_last_submission_of(
 
 
 def _old_missing_message(
-    layout: BatchLayout, case: int, target: str
+    layout: BatchLayout, case: int, target: str, force: bool | None = None
 ) -> tuple[str, str, int | None]:
     """collect._missing_message as it read the submission as a dict."""
     where = _old_last_submission_of(layout, case)
@@ -463,6 +463,8 @@ def _old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
                     patch.setattr(module, name, old)
         patch.setattr(collect_mod, "_last_submission_of", _old_last_submission_of)
         patch.setattr(collect_mod, "_missing_message", _old_missing_message)
+        # The readers then knew of no job on another cluster (#3673).
+        patch.setattr(collect_mod, "has_other_cluster_job", lambda _layout: False)
         # wait and after_submit, as they read the records then.
         patch.setattr(submit, "follow", test_slurm_follow._old_follow)
         patch.setattr(submit, "after_submit", test_slurm_follow._old_after_submit)

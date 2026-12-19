@@ -98,6 +98,12 @@ def active_jobs(
                     in_flight.append(index)
             continue
         job = submission.job_text()
+        cluster = submission.true_text("cluster")
+        if cluster is not None:
+            # Queued on another cluster (#3673), which squeue here does not
+            # ask: whether it still runs is not known.
+            unknown.append(f"{job} (on cluster {cluster}: squeue -M {cluster})")
+            continue
         states = squeue_states(job)
         if states is None:
             unknown.append(job)
@@ -207,7 +213,17 @@ def print_status(layout: BatchLayout) -> int:
             continue
         task_count = submission.size_of("chunks")
         size = f"{task_count} task(s), {submission.size_of('cases')} case(s)"
-        if submission.has_job:
+        cluster = submission.true_text("cluster") if submission.has_job else None
+        if cluster is not None:
+            # Not the default cluster's: its squeue is not asked (#3673).
+            job = submission.job_text()
+            print(  # noqa: T201
+                f"  submission {index}: job {job} on cluster {cluster}, {size}; "
+                "not followed (launcher=slurm asks the default cluster): see it "
+                f"with squeue -M {cluster} -j {job}, cancel it with "
+                f"scancel -M {cluster} {job}"
+            )
+        elif submission.has_job:
             job = submission.job_text()
             queued = _queued_text(squeue_states(job))
             print(f"  submission {index}: job {job}, {size}; in the queue: {queued}")  # noqa: T201
@@ -241,7 +257,9 @@ def batch_jobs(layout: BatchLayout) -> list[str]:
     job and collect job), in submission order, without asking squeue whether
     they still run: what ``scenario-slurm cancel`` and Ctrl-C while following
     a submission (:mod:`.follow`) cancel.  A record that cannot be read is
-    said, on stderr, and skipped."""
+    said, on stderr, and skipped; so is a job queued on another cluster
+    (``cluster``, ``collect_cluster``, #3673), which ``scancel`` here would
+    not find -- or would take for another job of the same id."""
     jobs: list[str] = []
     for index in layout.submissions():
         submission = layout.submission_record(index)
@@ -254,9 +272,22 @@ def batch_jobs(layout: BatchLayout) -> list[str]:
                     file=sys.stderr,
                 )
             continue
-        for key in ("job_id", "collect_job_id"):
+        for key, cluster_key in (
+            ("job_id", "cluster"),
+            ("collect_job_id", "collect_cluster"),
+        ):
             if submission.is_true(key):
-                jobs.append(submission.text(key))
+                cluster = submission.true_text(cluster_key)
+                if cluster is None:
+                    jobs.append(submission.text(key))
+                    continue
+                job = submission.text(key)
+                print(  # noqa: T201
+                    f"Skipping job {job} of submission {index}: it is on "
+                    f"cluster {cluster}; cancel it with: scancel -M {cluster} "
+                    f"{job}",
+                    file=sys.stderr,
+                )
     return jobs
 
 
