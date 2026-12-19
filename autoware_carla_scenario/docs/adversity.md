@@ -410,7 +410,14 @@ and 0.8 in the buffer. With `use_dynamic_spacing` and `speed_limit_mph`,
 MUTCD's spacings apply instead. Each zone's objects step from its start and
 stop short of its end, where the next zone's first object stands. A taper can be `linear` or `curved` (an
 s-curve). The zone closes in from `side`, `"right"` by default; TeraSim instead
-picked the side from the SUMO lane's index.
+picked the side from the SUMO lane's index. `side` may also be `"kerb"` -- the
+side of the lane away from its opposite traffic -- or `"opposite"`, the side
+towards it: the action reads which of left and right that is off the map
+where the zone starts, as it is placed, so one document closes the kerb side
+of the lane in left- and in right-hand traffic (see
+[Sides named by the traffic](logical_scenarios.md#sides-named-by-the-traffic)).
+A map that cannot tell (no two-way road on it) leaves the zone unplaced, with
+a warning. `construction_layout` itself takes only `right` or `left`.
 
 A zone shorter than `taper_length_in + buffer_zone_length + taper_length_out`
 (100 m by default) has no work zone. The two tapers and the buffer are then
@@ -429,7 +436,7 @@ length, `speed_limit_mph` or `merge_signs`, and a `merge_signs` that is not
 a whole number (`2.5`, `True`); a length of 0 means no such zone. Its text
 fields must be spelled exactly as listed, in lower case:
 `construction_type` one of `cone`, `barrier` or `mixed`; `side` one of
-`right` or `left`; `taper_type` one of `linear` or `curved`; and `layout`
+`right`, `left`, `kerb` or `opposite`; `taper_type` one of `linear` or `curved`; and `layout`
 one of `highway` or `urban`. Any other value is refused when the settings
 are built, naming the field and the value (#2263). A zone whose spacing
 would lay out more than `MAX_ZONE_OBJECTS` (100,000) objects is refused

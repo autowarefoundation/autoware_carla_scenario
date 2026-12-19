@@ -44,10 +44,13 @@ __all__ = [
     "EgoStopSpec",
     "JunctionPathSpec",
     "JunctionSegmentSpec",
+    "KERB_SIDE",
     "LaneSegmentSpec",
     "MAX_MATCHES_LIMIT",
+    "OPPOSITE_SIDE",
     "PATH_APPROACHES",
     "PATH_TURNS",
+    "PLACEMENT_SIDES",
     "Range",
     "RouteMatch",
     "RouteSearchSpec",
@@ -55,6 +58,7 @@ __all__ = [
     "SHAPES",
     "SIDES",
     "STRAIGHT_MAX_TURN_DEG",
+    "TRAFFIC_SIDES",
     "TRISTATE",
     "TURNS",
     "anchor_needs_map",
@@ -105,6 +109,19 @@ PATH_TURNS: tuple[str, ...] = ("left", "right", "straight")
 CROSSWALK_LEGS: tuple[str, ...] = ("entry", "exit")
 #: Sides of the road.
 SIDES: tuple[str, ...] = ("left", "right")
+#: The side of a lane away from its opposite traffic: the left in left-hand
+#: traffic, the right in right-hand traffic.
+KERB_SIDE = "kerb"
+#: The side of a lane its opposite traffic is on: the right in left-hand
+#: traffic, the left in right-hand traffic.
+OPPOSITE_SIDE = "opposite"
+#: Sides of the road named by the traffic, not the direction: the map says
+#: which of :data:`SIDES` each is, lane by lane
+#: (:meth:`~.geometry.MapFeatures.placement_side`), so one document places
+#: a thing at the kerb in left- and in right-hand traffic.
+TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
+#: What a placement's ``side`` may be: :data:`SIDES` or :data:`TRAFFIC_SIDES`.
+PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
 
 
 def _tristate(name: str, value: Any) -> str:
