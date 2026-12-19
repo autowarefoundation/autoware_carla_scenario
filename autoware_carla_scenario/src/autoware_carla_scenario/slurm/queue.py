@@ -27,6 +27,7 @@ __all__ = [
     "CANCEL_WAIT_SECONDS",
     "SBATCH_TIMEOUT_SECONDS",
     "SCANCEL_TIMEOUT_SECONDS",
+    "SbatchOnOtherCluster",
     "SbatchTimedOut",
     "cancel_jobs",
     "max_array_size",
@@ -86,6 +87,19 @@ class SbatchTimedOut(RuntimeError):
         super().__init__(message)
 
 
+class SbatchOnOtherCluster(RuntimeError):
+    """``sbatch`` queued job *job* on cluster *cluster* (``<job id>;<cluster>``,
+    ``SBATCH_CLUSTERS``), which launcher=slurm does not follow (#2247).
+    Unlike a refusal, the job is queued: its submission record is kept,
+    naming it, so its tasks read their chunks and its index is not reused
+    (#3673)."""
+
+    def __init__(self, message: str, job: str, cluster: str) -> None:
+        super().__init__(message)
+        self.job = job
+        self.cluster = cluster
+
+
 def _chunks(indices: list[int], size: int) -> list[list[int]]:
     return [indices[i : i + size] for i in range(0, len(indices), size)]
 
@@ -96,6 +110,8 @@ def _run_sbatch(command: list[str]) -> str:
     Raises:
         SbatchTimedOut: sbatch did not end within
             :data:`SBATCH_TIMEOUT_SECONDS` (#1786); a :class:`RuntimeError`.
+        SbatchOnOtherCluster: sbatch queued the job on another cluster
+            (#3673); a :class:`RuntimeError`.
         RuntimeError: sbatch failed or printed no job id.
     """
     command = [require_sbatch(), *command[1:]]
@@ -133,8 +149,9 @@ def _parsable_job_id(output: str) -> str:
     """The job id ``sbatch --parsable`` printed in *output*.
 
     Raises:
-        RuntimeError: It printed no job id, or one on another cluster
-            (``<job id>;<cluster>``).
+        SbatchOnOtherCluster: It printed a job id on another cluster
+            (``<job id>;<cluster>``); a :class:`RuntimeError`.
+        RuntimeError: It printed no job id.
     """
     # --parsable: "<job id>" or "<job id>;<cluster>".  Nothing printed is no
     # job id, not an IndexError past callers catching RuntimeError (#1630).
@@ -151,12 +168,18 @@ def _parsable_job_id(output: str) -> str:
         # another cluster, which squeue, scancel and the collect job's
         # dependency do not ask: following it would collect at once and
         # resubmitting it would run its cases twice (#2247).
-        raise RuntimeError(
+        # The job is queued all the same: the caller keeps its record (#3673).
+        raise SbatchOnOtherCluster(
             f"sbatch submitted job {job} to cluster {cluster!r} (--clusters, "
             "SBATCH_CLUSTERS), which launcher=slurm does not support: it asks "
-            "the default cluster about its jobs. Cancel it "
-            f"(scancel -M {cluster} {job}) and submit from a host of the "
-            "cluster the batch is to run on, without SBATCH_CLUSTERS"
+            "the default cluster about its jobs. Its submission record is "
+            "kept, naming the job and its cluster, so that its tasks run the "
+            "cases they were given and resubmits are refused (without --force) "
+            f"until it goes. Cancel it (scancel -M {cluster} {job}) and submit "
+            "from a host of the cluster the batch is to run on, without "
+            "SBATCH_CLUSTERS",
+            job,
+            cluster,
         )
     return job
 

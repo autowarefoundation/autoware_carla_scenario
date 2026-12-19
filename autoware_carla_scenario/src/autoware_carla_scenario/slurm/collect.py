@@ -309,6 +309,9 @@ def _missing_message(
     # As text in the order the advice's arguments were: the job id, then the
     # state ("?" when the status has none).
     job = submission.job_text()
+    cluster = submission.true_text("cluster") if has_job else None
+    if cluster is not None:
+        job += f" on cluster {cluster}"  # not the default one's (#3673)
     state = "never started" if status is None else status.state_text("?")
     return _advice(
         layout,

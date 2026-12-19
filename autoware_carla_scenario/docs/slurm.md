@@ -255,7 +255,8 @@ be; a reader never sees it empty. Until sbatch returns, its `job_id` is
 resubmit checks the submissions before it once more, and refuses should one
 be in flight or queued, so of two resubmits at once the later one submits
 nothing. A record whose sbatch fails is removed; one whose sbatch timed out
-or was interrupted is kept (above). One left with no job id by a
+or was interrupted is kept (above), and so is one whose job sbatch queued on
+another cluster ([Configuration](#configuration)). One left with no job id by a
 submitter that was killed stops counting as in flight 600 s
 (`SBATCH_IN_FLIGHT_SECONDS`) after it was made. `wait` follows a
 submission only once it has a job id: on one still in flight it asks `squeue`
@@ -351,7 +352,21 @@ as something else:
   cluster, so following, `resubmit`'s check that the batch is not running,
   and `cancel` would miss it. Should `sbatch` report a cluster all the same
   (`SBATCH_CLUSTERS` in the environment), the submission fails, naming the
-  job to `scancel -M` (#2247).
+  job to `scancel -M` (#2247). That job is queued all the same, and its
+  tasks read their cases from its submission record, so the record is kept
+  (#3673), naming the job (`job_id`) and its `cluster`: its index is not
+  given to another submission. Nothing asks the default cluster's `squeue`
+  or `scancel` about it, which would not find it, or would take another job
+  of the same id for it: a `resubmit` is refused (`squeue could not tell
+  whether job(s) <job> (on cluster <cluster>: squeue -M <cluster>) ...`)
+  until it is passed `--force`, once the job is cancelled or has ended;
+  `status` shows the submission as `job <job> on cluster <cluster>`, with
+  the `squeue -M` and `scancel -M` commands; `cancel` and Ctrl-C skip the
+  job, saying `scancel -M <cluster> <job>` cancels it; `wait` does not
+  follow it and exits non-zero; and `collect` names it as `job <job> on
+  cluster <cluster>`. A collect job `sbatch` sent to another cluster is
+  recorded likewise (`collect_job_id`, `collect_cluster`, beside
+  `collect_error`), and `cancel` skips it the same way.
 - `0`, `false` or `[]` is a value, checked as any other, never read as
   unset; `launcher.type` is `local` only when it is missing or null (`""`,
   `false` or `0` is refused).

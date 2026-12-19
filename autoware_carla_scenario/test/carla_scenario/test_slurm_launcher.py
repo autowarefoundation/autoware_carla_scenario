@@ -3821,6 +3821,116 @@ def test_sbatch_that_names_another_cluster_is_refused(
     assert "scancel -M other 4242" in message
 
 
+def _sbatch_printing(
+    monkeypatch: pytest.MonkeyPatch, outputs: list[str]
+) -> list[list[str]]:
+    """sbatch, as slurm.queue runs it, printing *outputs* in turn; the
+    command lines it ran."""
+    from autoware_carla_scenario.slurm import queue, submit
+
+    ran: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0, outputs[len(ran) - 1], "")
+
+    monkeypatch.setattr(queue, "require_sbatch", lambda: "sbatch")
+    monkeypatch.setattr(queue.subprocess, "run", run)
+    monkeypatch.setattr(submit, "job_script", lambda *_a, **_k: "#!/bin/sh\n")
+    monkeypatch.setattr(submit, "max_array_size", lambda: 1001)
+    return ran
+
+
+def test_a_job_on_another_cluster_keeps_its_submission_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: sbatch printing ``<job>;<cluster>`` has queued the job, whose
+    tasks read their chunks from the submission record.  The record is kept,
+    naming the job and its cluster, so the next submission takes another
+    index; resubmits are refused, and status, cancel and wait name the job
+    without asking the default cluster's squeue or scancel about it."""
+    from autoware_carla_scenario.slurm import cli, submit
+
+    layout = _batch_on_disk(tmp_path)
+    _sbatch_printing(monkeypatch, ["4242;other\n", "4243\n"])
+    settings = SlurmSettings.from_mapping({"wait": False, "collect_job": False})
+    with pytest.raises(submit.SbatchOnOtherCluster) as caught:
+        submit.submit_cases(layout, layout.read_manifest(), settings, [0, 2])
+    assert isinstance(caught.value, RuntimeError)
+    assert (caught.value.job, caught.value.cluster) == ("4242", "other")
+    assert "record is kept" in str(caught.value)
+    assert layout.submissions() == [0, 1]
+    record = _record_json(layout, 1)
+    assert record["job_id"] == "4242" and record["cluster"] == "other"
+    assert record["chunks"] == [[0], [2]]
+    assert "sbatch_timed_out" not in record
+
+    # The index stays reserved: the next submission is another one.
+    assert submit.submit_cases(layout, layout.read_manifest(), settings, [2]) == 2
+    assert _record_json(layout, 1)["chunks"] == [[0], [2]]
+    layout.submission(2).unlink()
+
+    def squeue(job: str) -> dict[int, str]:
+        assert job != "4242", "the default cluster's squeue was asked"
+        return {}
+
+    monkeypatch.setattr(slurm_status, "squeue_states", squeue)
+    monkeypatch.setattr(slurm_follow, "squeue_states", squeue)
+    cancelled: list[list[str]] = []
+
+    def cancel(jobs: list[str]) -> bool:
+        cancelled.append(jobs)
+        return True
+
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancel)
+    capsys.readouterr()
+    assert cli.main(["resubmit", str(layout.batch_dir), "--dry-run"]) == 1
+    err = capsys.readouterr().err
+    assert "4242 (on cluster other: squeue -M other)" in err and "--force" in err
+    assert cli.main(["status", str(layout.batch_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "submission 1: job 4242 on cluster other" in out
+    assert "scancel -M other 4242" in out
+    assert slurm_status.batch_jobs(layout) == ["77"]
+    assert "scancel -M other 4242" in capsys.readouterr().err
+    assert cli.main(["cancel", str(layout.batch_dir)]) == 0
+    assert cancelled == [["77"]]
+    capsys.readouterr()
+    assert cli.main(["wait", str(layout.batch_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "job 4242 of submission 1 of this batch is on cluster other" in err
+
+
+def test_a_collect_job_on_another_cluster_is_named_in_the_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: a collect job sbatch queued on another cluster is queued all
+    the same: the record names it (and why it is not followed), and cancel
+    says how to cancel it rather than forgetting it."""
+    from autoware_carla_scenario.slurm import submit
+
+    layout = _batch_on_disk(tmp_path)
+    _sbatch_printing(monkeypatch, ["4242\n", "4243;other\n"])
+    monkeypatch.setattr(submit, "collect_script", lambda *_a: "#!/bin/sh\n")
+    monkeypatch.setattr(
+        submit, "_collect_command", lambda *_a: ["sbatch", "--parsable", "c.sh"]
+    )
+    settings = SlurmSettings.from_mapping({"wait": False, "collect_job": True})
+    assert submit.submit_cases(layout, layout.read_manifest(), settings, [0]) == 1
+    record = _record_json(layout, 1)
+    assert record["job_id"] == "4242" and "cluster" not in record
+    assert record["collect_job_id"] == "4243"
+    assert record["collect_cluster"] == "other"
+    assert "cluster 'other'" in record["collect_error"]
+    capsys.readouterr()
+    assert slurm_status.batch_jobs(layout) == ["77", "4242"]
+    assert "scancel -M other 4243" in capsys.readouterr().err
+
+
 def test_active_states_classify_every_squeue_state() -> None:
     """#2247: every state of squeue's JOB STATE CODES (man squeue) is either
     one SLURM is not done with or a final one; SPECIAL_EXIT and RESV_DEL_HOLD
