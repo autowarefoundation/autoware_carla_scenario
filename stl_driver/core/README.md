@@ -194,7 +194,8 @@ Python names and order: `stl_robustness`, `stl_fallback`,
 `stl_fallback_rule_<rule>`, `stl_beyond_comfort` (the plan brakes harder
 than `comfort` allows: no comfortable plan kept the hard rules as long),
 `pass_shift_m`, `pass_widen_m` (how far a stalled pass has widened its
-shift), `lane_change_m` (the move
+shift), `pass_way_blocked` (a pass the passing rules call for waits for
+traffic in the way round), `lane_change_m` (the move
 across still to make, when 0.5 m or more), `lane_change_held`,
 `junction_ahead_m` and `junction_exit_m` -- each set exactly when the Python
 policy sets it.

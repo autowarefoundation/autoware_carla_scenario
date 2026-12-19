@@ -495,6 +495,59 @@ pub fn is_parked(obstacle: &Obstacle, geometry: &PassGeometry, passing: &Passing
         && pass_shift(obstacle, geometry, 0.0, passing).abs() <= passing.max_shift_m
 }
 
+/// How often over the horizon [`way_round_is_clear`] looks, s.
+const WAY_ROUND_STEP_S: f64 = 0.5;
+
+/// Whether the way round `obstacle` is clear of moving traffic over the next
+/// `horizon_s` (`docs/RULES.md`, passing): no road user moving at more than
+/// `stopped_speed_mps` -- in the lane the pass moves into, coming up behind
+/// in it or coming the other way -- is forecast, at constant velocity, to
+/// be on the ego's side of where it is now and within `collision_margin_m`
+/// of the band the ego sweeps moving `shift_m` across from `here_m`,
+/// anywhere from beside the ego to past the obstacle. `velocities` are the
+/// actors' velocities in the rig frame, in `actors`' order; the obstacle
+/// itself is not traffic.
+#[allow(clippy::too_many_arguments)]
+pub fn way_round_is_clear(
+    actors: &[VehicleBox],
+    velocities: &[P2],
+    table: &RouteTable,
+    station0_m: f64,
+    here_m: f64,
+    obstacle: &Obstacle,
+    shift_m: f64,
+    horizon_s: f64,
+    geometry: &PassGeometry,
+    passing: &Passing,
+) -> bool {
+    let side = shift_m.signum();
+    let ego = geometry.ego_half_width_m;
+    let margin = geometry.collision_margin_m;
+    // Across, measured from where the ego is towards the side it moves to.
+    let swept = side * (shift_m - here_m) + ego;
+    let (from, to) = (
+        station0_m - geometry.ego_behind_m,
+        obstacle.front_m + geometry.ego_behind_m,
+    );
+    let steps = (horizon_s / WAY_ROUND_STEP_S).ceil() as usize;
+    actors.iter().zip(velocities).all(|(a, v)| {
+        let itself =
+            (a.centre[0] - obstacle.centre_xy[0]).hypot(a.centre[1] - obstacle.centre_xy[1]);
+        if a.speed_mps <= passing.stopped_speed_mps || itself < 0.5 {
+            return true;
+        }
+        let (half_length, half_width) = (a.length_m / 2.0, a.width_m / 2.0);
+        (0..=steps).all(|k| {
+            let t = (k as f64 * WAY_ROUND_STEP_S).min(horizon_s);
+            let (s, d) = table.project([a.centre[0] + v[0] * t, a.centre[1] + v[1] * t]);
+            let across = side * (d - here_m);
+            let in_band = across > ego && across - half_width - margin < swept;
+            let alongside = s + half_length + margin > from && s - half_length - margin < to;
+            !(in_band && alongside)
+        })
+    })
+}
+
 /// The lateral offset at each route waypoint that takes the ego round
 /// `obstacle`, positive left (`pass_offsets`): taken on from `ramp_from_m`
 /// to where the ego's discs reach its rear (over at least 3 m), and given
