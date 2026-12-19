@@ -23,7 +23,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from autoware_carla_scenario.agent import cli
+from autoware_carla_scenario.agent import cli, editor_bridge
 from autoware_carla_scenario.agent.editor_bridge import (
     DEFAULT_ORIGINS,
     TOOLS,
@@ -69,6 +69,28 @@ def test_the_editor_url_names_a_local_port_and_a_token() -> None:
 def test_other_urls_are_refused(url: str) -> None:
     with pytest.raises(ValueError):
         parse_editor_url(url)
+
+
+@pytest.mark.parametrize(
+    ("port", "message"),
+    [
+        ("0", " must be within 1-65535, got 0"),
+        ("00", " must be within 1-65535, got 0"),
+        ("65536", " must be within 1-65535, got 65536"),
+        ("99999999999", " must be within 1-65535, got 99999999999"),
+        ("abc", ": expected an integer, got 'abc'"),
+        ("-1", ": expected an integer, got '-1'"),
+    ],
+)
+def test_a_port_outside_1_to_65535_is_refused(port: str, message: str) -> None:
+    """0 would have the system pick a port the editor does not know (#3734)."""
+    with pytest.raises(ValueError, match=f"port{message}"):
+        parse_editor_url(f"ws://127.0.0.1:{port}/#{TOKEN}")
+
+
+def test_the_ports_ends_are_accepted() -> None:
+    assert parse_editor_url(f"ws://127.0.0.1:1/#{TOKEN}").port == 1
+    assert parse_editor_url(f"ws://127.0.0.1:65535/#{TOKEN}").port == 65535
 
 
 @pytest.mark.parametrize(
@@ -392,3 +414,23 @@ def test_a_bad_editor_url_is_refused(
     monkeypatch.setattr(cli.os, "execv", lambda *_: pytest.fail("started the agent"))
     assert cli.main(["claude", "--editor", "http://example.org"]) == 2
     assert "--editor" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("port", ["0", "70000", "abc"])
+def test_an_editor_url_with_a_bad_port_is_a_usage_error(
+    port: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli.os, "execv", lambda *_: pytest.fail("started the agent"))
+    url = f"ws://127.0.0.1:{port}/#{TOKEN}"
+    assert cli.main(["claude", "--editor", url]) == 2
+    assert "--editor" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("port", ["0", "70000", "abc"])
+def test_the_bridge_refuses_a_bad_port_before_listening(
+    port: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert editor_bridge.main([f"ws://127.0.0.1:{port}/#{TOKEN}"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("scenario-editor-mcp: ")
+    assert "1-65535" in err or "expected an integer" in err

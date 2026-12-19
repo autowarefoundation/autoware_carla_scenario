@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..serve_bind import check_port
+
 __all__ = [
     "DEFAULT_ORIGINS",
     "TOOLS",
@@ -174,18 +176,34 @@ def parse_editor_url(url: str) -> EditorUrl:
 
     Raises:
         ValueError: Not such a URL: another scheme or host (the bridge
-            listens on this machine only), no port, or no token.
+            listens on this machine only), no port or one outside 1-65535,
+            or no token.  A port of 0 would have the system pick one, which
+            the editor would not know (#3734).
     """
     parts = urlsplit(url.strip())
     if parts.scheme != "ws":
         raise ValueError(f"{url!r}: expected ws://127.0.0.1:<port>/#<token>")
     if parts.hostname not in ("127.0.0.1", "localhost"):
         raise ValueError(f"{url!r}: the editor bridge listens on 127.0.0.1 only")
-    if parts.port is None:
+    try:
+        port = parts.port
+    except ValueError:
+        # urlsplit refuses a port above 65535 or one that is not digits.
+        text = parts.netloc.rpartition(":")[2]
+        if text.isascii() and text.isdigit():
+            raise ValueError(
+                f"{url!r}: port must be within 1-65535, got {text}"
+            ) from None
+        raise ValueError(f"{url!r}: port: expected an integer, got {text!r}") from None
+    if port is None:
         raise ValueError(f"{url!r}: no port")
+    try:
+        check_port(port)
+    except ValueError as error:
+        raise ValueError(f"{url!r}: port {error}") from None
     if not _TOKEN.fullmatch(parts.fragment):
         raise ValueError(f"{url!r}: no token after '#' (16 to 128 of [A-Za-z0-9_-])")
-    return EditorUrl("127.0.0.1", parts.port, parts.fragment)
+    return EditorUrl("127.0.0.1", port, parts.fragment)
 
 
 def origin_allowed(origin: str | None, allowed: Sequence[str]) -> bool:
