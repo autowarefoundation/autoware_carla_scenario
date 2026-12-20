@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Tuple
 
 from ..atomic_file import write_text_atomically
-from .hdmap_files import MANIFEST_FILE, STOP_LINES_FILE
+from .hdmap_files import MANIFEST_FILE, STOP_LINES_FILE, read_manifest
 
 if TYPE_CHECKING:
     from ..route.geometry import MapFeatures, UnsignalledStopLine
@@ -153,12 +153,11 @@ def _list_in_manifest(directory: Path, key: str) -> None:
     """Name the stop-line file, its version and key in the manifest of the set
     at *directory*, unless it already does: after the file, so the manifest
     never names one not there."""
-    manifest_path = directory / MANIFEST_FILE
-    manifest = _read_json(manifest_path)
-    if not isinstance(manifest, dict):
+    manifest = read_manifest(directory)
+    if not manifest:
         return
     entry = {"path": STOP_LINES_FILE, "version": STOP_LINES_VERSION, "key": key}
     if manifest.get("stop_lines") == entry:
         return
     manifest["stop_lines"] = entry
-    write_text_atomically(manifest_path, json.dumps(manifest, indent=1))
+    write_text_atomically(directory / MANIFEST_FILE, json.dumps(manifest, indent=1))

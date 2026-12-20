@@ -23,7 +23,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -388,7 +388,7 @@ class _Crossings:
         self,
         session: str,
         key: tuple[Any, ...],
-        work_out: Any,
+        work_out: Callable[[], list[dict[str, Any]]],
     ) -> list[dict[str, Any]]:
         with self._lock:
             held = self._by_session.get(session)
@@ -568,7 +568,8 @@ class EgoPolicy(BaseDriver):
         """
         self._rollouts[uuid] = driver
         while len(self._rollouts) > max(1, self.max_remembered_rollouts):
-            self._rollouts.popitem(last=False)
+            evicted, _ = self._rollouts.popitem(last=False)
+            self._crossings.forget(evicted)
         return driver
 
     def warm_up(self) -> None:
