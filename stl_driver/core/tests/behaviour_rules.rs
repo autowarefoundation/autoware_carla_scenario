@@ -129,6 +129,31 @@ fn the_gate_is_large_enough_for_a_realistic_overshoot() {
     approx(robustness("stop_on_red", &s), -8.0);
 }
 
+#[test]
+fn stop_at_stop_line_is_vacuous_without_a_line_to_stop_at() {
+    let l = config().limits;
+    let s = signal_from_columns(&[
+        ("sign_gate", constant(-l.gate_magnitude_m)),
+        ("sign_slack", constant(-30.0)),
+    ]);
+    approx(robustness("stop_at_stop_line", &s), l.gate_magnitude_m);
+}
+
+#[test]
+fn stop_at_stop_line_reports_the_overshoot_while_the_line_is_to_be_stopped_at() {
+    let g = config().limits.gate_magnitude_m;
+    let s = signal_from_columns(&[
+        ("sign_gate", constant(g)),
+        ("sign_slack", spike(15.0, -1.5, 30)),
+    ]);
+    approx(robustness("stop_at_stop_line", &s), -1.5);
+    let s = signal_from_columns(&[("sign_gate", constant(g)), ("sign_slack", constant(2.0))]);
+    approx(robustness("stop_at_stop_line", &s), 2.0);
+    // A red light is no stop line: its columns leave the rule alone.
+    let s = signal_from_columns(&[("light_gate", constant(g)), ("stop_slack", constant(-3.0))]);
+    assert!(robustness("stop_at_stop_line", &s) >= g);
+}
+
 // -- safety -----------------------------------------------------------------------
 
 #[test]
@@ -486,6 +511,7 @@ fn the_rule_set_covers_the_four_declared_families() {
         "speed_limit",
         "no_reverse",
         "stop_on_red",
+        "stop_at_stop_line",
         "stop_at_route_end",
         "collision_free",
         "safe_headway",

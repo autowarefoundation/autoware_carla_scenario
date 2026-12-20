@@ -31,6 +31,7 @@ __all__ = [
     "Passing",
     "STLDriverConfig",
     "Signalling",
+    "StopSign",
     "Turning",
     "config_from_json",
     "config_from_mapping",
@@ -58,6 +59,7 @@ _SECTIONS: dict[str, str | None] = {
     "Signalling": "signalling",
     "Passing": "passing",
     "Turning": "turning",
+    "StopSign": "stop_sign",
     "STLDriverConfig": None,
 }
 
@@ -765,6 +767,25 @@ class Turning:
 
 
 @dataclass(frozen=True)
+class StopSign:
+    """Stopping at a stop line no traffic light governs (``core/src/stop_sign.rs``;
+    ``docs/RULES.md``, ``stop_at_stop_line``)."""
+
+    #: How long the ego stands at the line before it goes on, s.
+    dwell_s: float = _default("stop_sign", "dwell_s")
+    #: The speed at or under which it stands, m/s: the scenario conditions'
+    #: standstill (``STANDSTILL_SPEED_MPS`` in autoware_carla_scenario).
+    standstill_mps: float = _default("stop_sign", "standstill_mps")
+    #: How far short of where it stops for the line a standstill still counts
+    #: as at the line, m: further back -- behind a vehicle queueing there -- it
+    #: moves up and stops again.
+    at_line_m: float = _default("stop_sign", "at_line_m")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -780,6 +801,8 @@ class STLDriverConfig:
     passing: Passing = field(default_factory=Passing)
     #: How slowly a turn through a junction is taken (off by default).
     turning: Turning = field(default_factory=Turning)
+    #: How long the ego stands at a stop line no light governs.
+    stop_sign: StopSign = field(default_factory=StopSign)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.

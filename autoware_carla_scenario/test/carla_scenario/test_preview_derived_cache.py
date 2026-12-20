@@ -72,6 +72,24 @@ def test_pruning_drops_the_least_recently_used_files(boot: ModuleType) -> None:
     assert used.exists() and offset.exists()
 
 
+def test_pruning_keeps_no_file_older_than_one_removed(boot: ModuleType) -> None:
+    # #3792: the newest (a) and the next (b) do not fit together, so b goes,
+    # and c, older than b, goes too although it would still fit beside a.
+    root = Path(boot.derived_dir())
+    a = _write(root / "road_network" / "a.pickle", 30, 3_000)
+    b = _write(root / "road_network" / "b.pickle", 40, 2_000)
+    c = _write(root / "road_network" / "c.pickle", 20, 1_000)
+
+    report = json.loads(boot.prune_derived(64))
+
+    assert report == {
+        "kept_bytes": 30,
+        "removed": ["road_network/b.pickle", "road_network/c.pickle"],
+    }
+    assert a.exists()
+    assert not b.exists() and not c.exists()
+
+
 def test_pruning_within_the_budget_removes_nothing(boot: ModuleType) -> None:
     root = Path(boot.derived_dir())
     _write(root / "road_network" / "a.pickle", 60, 1_000)

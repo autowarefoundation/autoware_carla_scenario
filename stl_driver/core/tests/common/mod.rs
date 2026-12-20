@@ -1,5 +1,6 @@
 //! A minimal closed-loop world for the integration tests: a straight road
-//! along the local x axis, a light with a stop line, and a lead vehicle.
+//! along the local x axis, a light with a stop line, a stop line no light
+//! governs, and a lead vehicle.
 #![allow(dead_code)]
 
 pub mod comfort;
@@ -7,6 +8,7 @@ pub mod scenario;
 
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{Actor, LightObservation, LightState};
+use stl_driver_core::stop_sign::StopLineObservation;
 use stl_driver_core::{StepInput, StepOutput};
 
 pub struct World {
@@ -19,6 +21,8 @@ pub struct World {
     pub lead_x: Option<f64>,
     pub lead_speed: f64,
     pub speed_limit: f64,
+    /// Where a stop line no light governs crosses the road; `None` for none.
+    pub stop_sign_x: Option<f64>,
 }
 
 impl World {
@@ -33,6 +37,7 @@ impl World {
             lead_x: Some(60.0),
             lead_speed: 3.0,
             speed_limit: 8.0,
+            stop_sign_x: None,
         }
     }
 
@@ -79,6 +84,15 @@ impl World {
             road_extents: None,
             junction_ahead_m: None,
             junction_exit_m: None,
+            // The route starts at the rig: the line is as far along it as
+            // it is ahead, and the map says nothing of one behind.
+            stop_line: self
+                .stop_sign_x
+                .filter(|sx| *sx >= self.x)
+                .map(|sx| StopLineObservation {
+                    route_m: sx - self.x,
+                    position: [sx, 0.0],
+                }),
         }
     }
 

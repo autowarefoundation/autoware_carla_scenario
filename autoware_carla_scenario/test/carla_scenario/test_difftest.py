@@ -9,6 +9,7 @@ last test runs the package template's two versions on mini-carla.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -765,6 +766,85 @@ def test_the_cli_compares_runs_and_writes_its_reports(
     assert "demo/one\\|seed=1" in markdown.read_text()
     # A trajectory that moved fails only --fail-on any.
     assert cli.main([str(base), str(moved), "--fail-on", "outcome"]) == 0
+
+
+#: A message naming a file whose name is not UTF-8 (#3482): its result holds
+#: the JSON escape ``"\\udce9"``, which ``json.loads`` reads as a lone
+#: surrogate.
+_SURROGATE_MESSAGE = "cannot open /data/caf\udce9.xodr"
+
+
+def _surrogate_runs(root: Path, stem: str = "Foo") -> tuple[Path, Path]:
+    """Two single runs of *stem*: the base passed, the candidate failed with
+    :data:`_SURROGATE_MESSAGE`."""
+    sides = (root / "base", root / "cand")
+    for directory, passed in zip(sides, (True, False)):
+        directory.mkdir(parents=True)
+        result = _result(passed)
+        if not passed:
+            result["message"] = _SURROGATE_MESSAGE
+        (directory / f"{stem}_result.json").write_text(json.dumps(result))
+        _trajectory(directory / f"{stem}.trajectory.jsonl", _XS, passed=passed)
+    return sides
+
+
+def _strict_stdout(monkeypatch: pytest.MonkeyPatch) -> io.TextIOWrapper:
+    """A stdout that cannot encode a lone surrogate
+    (``PYTHONIOENCODING=utf-8:strict``)."""
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    return stdout
+
+
+def test_a_lone_surrogate_in_a_result_reads_as_a_replacement(tmp_path: Path) -> None:
+    """A single run's and a multirun job's result are read as a batch
+    entry is: a lone surrogate reads as U+FFFD (#2767, #3789)."""
+    _, candidate = _surrogate_runs(tmp_path / "single")
+    [case] = load_runs(candidate)
+    assert case.message == "cannot open /data/caf\ufffd.xodr"
+    multirun = _multirun(tmp_path / "multirun", {1: _XS})
+    result = {**_result(False), "message": _SURROGATE_MESSAGE}
+    (multirun / "0" / "Demo_result.json").write_text(json.dumps(result))
+    [case] = load_runs(multirun)
+    assert case.message == "cannot open /data/caf\ufffd.xodr"
+
+
+def test_a_lone_surrogate_in_a_message_is_reported_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure naming a file that is not UTF-8 is reported on a strict
+    stdout and in both reports, and exits 1 as a case that differs, not as a
+    UnicodeEncodeError (#3789)."""
+    base, candidate = _surrogate_runs(tmp_path)
+    stdout = _strict_stdout(monkeypatch)
+    report, markdown = tmp_path / "r.json", tmp_path / "r.md"
+    command = [str(base), str(candidate), "--json", str(report)]
+    assert cli.main([*command, "--markdown", str(markdown)]) == 1
+    stdout.flush()
+    printed = stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+    assert "pass -> fail (cannot open /data/caf\ufffd.xodr)" in printed
+    document = json.loads(report.read_text(encoding="utf-8"))
+    assert document["exit_code"] == 1
+    assert "caf\ufffd.xodr" in document["cases"][0]["differences"][0]["detail"]
+    assert "caf\ufffd.xodr" in markdown.read_text(encoding="utf-8")
+
+
+def test_a_case_named_by_a_file_name_that_is_not_utf8_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case labelled by a file name that is not UTF-8 is printed and
+    written with a backslash escape, as ``scenario-gate`` writes it (#2956),
+    rather than failing every report (#3789)."""
+    base, candidate = _surrogate_runs(tmp_path, stem=os.fsdecode(b"Caf\xe9"))
+    stdout = _strict_stdout(monkeypatch)
+    report, markdown = tmp_path / "r.json", tmp_path / "r.md"
+    command = [str(base), str(candidate), "--json", str(report)]
+    assert cli.main([*command, "--markdown", str(markdown)]) == 1
+    stdout.flush()
+    printed = stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+    assert "Caf\\udce9 [pass -> fail]" in printed
+    assert json.loads(report.read_text(encoding="utf-8"))["exit_code"] == 1
+    assert "| Caf\\udce9 |" in markdown.read_text(encoding="utf-8")
 
 
 def test_one_file_for_the_json_and_the_markdown_exits_2(

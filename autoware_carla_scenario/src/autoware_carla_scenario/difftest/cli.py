@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ..hydra_override import OutputDirRefused, refuse_interpolation
+from ..value_text import printable_text
 from .compare import OUTCOME_KINDS, DiffReport, Tolerances, compare_runs
 from .runs import RunsError, load_runs
 from .sides import Side, SideError, parse_side, run_side
@@ -227,9 +228,12 @@ def _json_report(
 
 
 def _write(path: Path, text: str, err: TextIO) -> bool:
+    """Write a report.  A file name that is not UTF-8 (a case's file) holds a
+    lone surrogate no UTF-8 file can: it is written as a backslash escape, as
+    ``scenario-gate`` writes it (#2956, #3789)."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="backslashreplace")
     except OSError as exc:
         print(f"{PROG}: cannot write {path}: {exc}", file=err)  # noqa: T201
         return False
@@ -380,7 +384,7 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     report = compare_runs(sets[0], sets[1], tolerances)
     kinds = None if args.fail_on == "any" else OUTCOME_KINDS
     code = 1 if report.failing(kinds) else 0
-    out.write(text_report(report, show_same=args.show_same))
+    out.write(printable_text(text_report(report, show_same=args.show_same), out))
     if workdir is not None:
         print(f"{PROG}: runs and logs in {workdir}", file=err)  # noqa: T201
     written = True
