@@ -624,6 +624,10 @@ _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("LEFT", "Left"),
     SelectOption("RIGHT", "Right"),
     SelectOption("HAZARD", "Hazard (both)"),
+    # Named by the traffic: the map's traffic side reads them as LEFT or
+    # RIGHT (docs/logical_scenarios.md, "Sides named by the traffic").
+    SelectOption("KERB", "Towards the kerb"),
+    SelectOption("OFFSIDE", "Towards opposite traffic"),
 )
 
 #: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
