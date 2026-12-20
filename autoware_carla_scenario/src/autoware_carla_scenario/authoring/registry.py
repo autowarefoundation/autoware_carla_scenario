@@ -42,6 +42,10 @@ from ..metrics import BUILT_IN_METRICS
 # value_text, which imports nothing else).  Every
 # seed field is bounded by MAX_SEED, as its constructor's check_seed is.
 from ..seed import MAX_SEED
+
+# Free to import: `route.model` is the route search as data, which the editor
+# reads with no map (route/__init__.py).  A placement's sides are its own.
+from ..route.model import PLACEMENT_SIDES, TRAFFIC_SIDES
 from dataclasses import dataclass, replace
 from collections.abc import Iterator
 from typing import Any, Literal, Optional
@@ -671,19 +675,28 @@ _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("right", "Right"),
 )
 
-#: Mirrors ``route.model.TRAFFIC_SIDES``: sides a placement names by the
-#: traffic, which the map resolves to the left or the right lane by lane.
-_TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = (
-    SelectOption("kerb", "The kerb side"),
-    SelectOption("opposite", "The opposite-traffic side"),
+#: How the editor labels each of ``route.model.PLACEMENT_SIDES``.
+_SIDE_LABELS: dict[str, str] = {
+    "left": "Left",
+    "right": "Right",
+    "kerb": "The kerb side",
+    "opposite": "The opposite-traffic side",
+}
+#: ``route.model.TRAFFIC_SIDES``: sides a placement names by the traffic,
+#: which the map resolves to the left or the right lane by lane.
+_TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = tuple(
+    SelectOption(side, _SIDE_LABELS[side]) for side in TRAFFIC_SIDES
 )
 _TRAFFIC_SIDE_HELP = (
     "kerb: the side away from the lane's opposite traffic (the left in "
     "left-hand traffic, the right in right-hand); opposite: the side towards "
     "it.  Read off the map where it is placed, so the document runs on either."
 )
-#: A placement's side: the left, the right, or by the traffic.
-_PLACEMENT_SIDES: tuple[SelectOption, ...] = (*_DIRECTIONS, *_TRAFFIC_SIDE_OPTIONS)
+#: A placement's side (``route.model.PLACEMENT_SIDES``): the left, the
+#: right, or by the traffic.
+_PLACEMENT_SIDES: tuple[SelectOption, ...] = tuple(
+    SelectOption(side, _SIDE_LABELS[side]) for side in PLACEMENT_SIDES
+)
 
 #: Mirrors ``hils.protocol.LINK_DIRECTIONS`` (same reason as above).
 _LINK_DIRECTIONS: tuple[SelectOption, ...] = (
