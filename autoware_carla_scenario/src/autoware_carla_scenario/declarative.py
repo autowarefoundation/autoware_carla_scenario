@@ -1311,7 +1311,7 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
     spawn = entity.spawn
     return Lanelet2Pose(
         lanelet_id=spawn.lanelet_id,
-        s=spawn.s.value,
+        s=float(spawn.s.value),
         t=spawn.t,
         heading=spawn.heading,
     )

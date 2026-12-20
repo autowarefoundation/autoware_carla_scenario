@@ -44,7 +44,8 @@ jobs:
       - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@vX.Y.Z
         with:
           # The scenario's map. Optional: by default, the files the
-          # document's map section names, if they are in the repository.
+          # document's map section names, if they are in the repository,
+          # or else the map it fetches (map.source).
           xodr: maps/my_map.xodr
           osm: maps/my_map.osm
 ```

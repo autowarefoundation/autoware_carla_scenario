@@ -317,3 +317,15 @@ def test_maps_the_repository_does_not_hold_leave_it_uncompared(tmp_path: Path) -
     assert not shell.ran("authoring.preview")
     body = (tmp_path / "work" / "pr-body.md").read_text()
     assert "not in the repository" in body
+
+
+def test_a_map_the_document_fetches_is_previewed_without_files(tmp_path: Path) -> None:
+    root = _package(tmp_path)
+    _with_document(root, {"source": "git+https://example.com/maps@abc#Town"})
+    shell = FakeShell()
+    assert action.main(_argv(root, tmp_path, maps=False), shell) == 0
+    previews = shell.ran("authoring.preview")
+    assert len(previews) == 2
+    for preview in previews:
+        assert "--xodr" not in preview and "--osm" not in preview
+    assert shell.ran("compare-runs")
