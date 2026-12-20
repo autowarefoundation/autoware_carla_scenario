@@ -158,7 +158,8 @@ assertions:
 |-----|------|---------|---------|
 | `segments` | list | -- (required, >= 1) | The pattern, in driving order. Each item is a lane or a junction segment, told apart by `kind`. |
 | `ego_spawn_s` | float >= 0 | `0.0` | The ego spawns this far along the route (route s). Must lie on the route. |
-| `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` left, `-1` right), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
+| `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
+| `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
 | `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
@@ -232,6 +233,11 @@ route:
   ego_spawn_s: 5.0
   ego_spawn_d_lane: 1        # one lane to the left of the route
 ```
+
+With `ego_spawn_side: kerb` (and `lanes_kerb` for `lanes_left`,
+`turn: offside` for `turn: right`), the same document spawns the ego one lane
+towards the kerb before a turn across opposite traffic, on a left- and on a
+right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic)).
 
 * The spawn is `ego_spawn_s` along the route, then `ego_spawn_d_lane` lanes
   across, by the rule a `lane` route vertex's `d_lane` follows (routing-graph
@@ -2011,8 +2017,9 @@ places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
 alike.
 
 `side` also signs a lateral offset: a `lane`, `opposite` or `crossing`
-route vertex's and an ego stop's positive `offset` (and a vertex's `d_lane`)
-go towards it, read on the lane the pose is placed from, so
+route vertex's and an ego stop's positive `offset` (and a vertex's `d_lane`,
+and the route's `ego_spawn_d_lane` with its `ego_spawn_side`) go towards it,
+read on the lane the pose is placed from, so
 
 ```yaml
 route_vertices: |
@@ -2031,7 +2038,7 @@ opposite lane abreast:
 | Name | Right-hand traffic | Left-hand traffic | Taken by |
 |------|--------------------|-------------------|----------|
 | `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn |
-| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns |
+| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; and a placement's `side` above, as another name for `opposite` (read as it) |
 
 ```yaml
 segments:

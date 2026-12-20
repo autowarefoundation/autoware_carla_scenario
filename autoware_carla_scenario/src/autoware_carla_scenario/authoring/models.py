@@ -1716,6 +1716,18 @@ RouteSegment = Annotated[
 ]
 
 
+#: A placement's side (``route.model.PLACEMENT_SIDES``).
+PlacementSide = Literal["left", "right", "kerb", "opposite"]
+
+
+def _placement_side_alias(value: Any) -> Any:
+    """A placement's side with ``offside`` read as ``opposite``
+    (``route.model.PLACEMENT_SIDE_ALIASES``)."""
+    from ..route.model import PLACEMENT_SIDE_ALIASES  # noqa: PLC0415
+
+    return PLACEMENT_SIDE_ALIASES.get(value, value) if isinstance(value, str) else value
+
+
 class EgoStop(_Node):
     """A place along the route where the ego stops on its way, and for how
     long: a route bus at a bus stop (``route.model.EgoStopSpec``).
@@ -1725,19 +1737,21 @@ class EgoStop(_Node):
         ds: Metres along the route from the anchor.
         offset: Metres off the lane's centreline, positive towards *side*.
         side: The side a positive offset is towards: ``left``, ``right``,
-            ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``).
+            ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``;
+            ``offside`` is read as ``opposite``).
         dwell_s: Seconds the ego stands there before it drives on.
     """
 
     anchor: Optional[str] = None
     ds: float = Field(default=0.0, allow_inf_nan=False)
     offset: float = Field(default=0.0, allow_inf_nan=False)
-    side: Literal["left", "right", "kerb", "opposite"] = "left"
+    side: PlacementSide = "left"
     dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
 
     _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
         _refuse_bool
     )
+    _side_alias = field_validator("side", mode="before")(_placement_side_alias)
 
     @field_validator("anchor")
     @classmethod
@@ -1767,8 +1781,10 @@ class RouteSearch(_Node):
         ego_spawn_s: Where the ego spawns, metres along the route from its
             start.
         ego_spawn_d_lane: How many same-direction lanes across from the route
-            the ego spawns (``+1`` left, ``-1`` right): an ego that must
-            change lanes to follow the route.
+            the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one
+            away): an ego that must change lanes to follow the route.
+        ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,
+            as an ego stop's ``side``.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
@@ -1783,6 +1799,7 @@ class RouteSearch(_Node):
     #: May be an expression over the document's parameters, as a length is.
     ego_spawn_s: NonNegativeNumberOrExpression = 0.0
     ego_spawn_d_lane: int = 0
+    ego_spawn_side: PlacementSide = "left"
     ego_goal: bool = True
     ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
@@ -1806,6 +1823,9 @@ class RouteSearch(_Node):
     _distance_not_a_bool = field_validator(
         "ego_spawn_s", "ego_goal_margin", mode="before"
     )(_refuse_bool)
+    _side_alias = field_validator("ego_spawn_side", mode="before")(
+        _placement_side_alias
+    )
 
     @property
     def junction_count(self) -> int:
@@ -1818,24 +1838,59 @@ class RouteSearch(_Node):
         A junction segment that asks for no other path says nothing about
         ``paths``, as it did before they existed.
         """
-        out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
-        if not out.get("ego_spawn_d_lane"):
-            out.pop("ego_spawn_d_lane", None)
-        if not out.get("ego_stops"):
-            out.pop("ego_stops", None)
-        for segment in out.get("segments", []):
+        out = _without_defaults(
+            self,
+            cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True)),
+        )
+        if "ego_stops" in out:
+            out["ego_stops"] = [
+                _without_defaults(stop, dumped)
+                for stop, dumped in zip(self.ego_stops, out["ego_stops"])
+            ]
+        for model, segment in zip(self.segments, out.get("segments", [])):
             if segment.get("paths") == []:
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
-            for path in segment.get("paths", []):
-                for name in ("before", "after"):
-                    if path.get(name) == {}:
-                        del path[name]
-                for name in ("crosses", "private"):
-                    if path.get(name) == "any":
-                        del path[name]
+            if isinstance(model, JunctionSegment) and "paths" in segment:
+                segment["paths"] = [
+                    _without_defaults(path, dumped)
+                    for path, dumped in zip(model.paths, segment["paths"])
+                ]
         return out
+
+
+#: What :meth:`RouteSearch.to_sweep_dict` writes of a route search, an ego
+#: stop and a junction path even when it holds its default: the keys it
+#: always wrote, which a Hydra override (``sweep.route.max_matches=...``)
+#: may set without a ``+``.  Any other key is left out at its default.
+_SWEEP_ALWAYS_WRITTEN: dict[type[_Node], frozenset[str]] = {
+    RouteSearch: frozenset(
+        {
+            "segments",
+            "ego_spawn_s",
+            "ego_goal",
+            "ego_goal_margin",
+            "match_index",
+            "max_matches",
+        }
+    ),
+    EgoStop: frozenset({"ds", "offset", "dwell_s"}),
+    JunctionPath: frozenset({"approach", "turn", "path"}),
+}
+
+
+def _without_defaults(model: _Node, dumped: dict[str, Any]) -> dict[str, Any]:
+    """*dumped* (*model* as JSON) without the keys that hold their default,
+    but those :data:`_SWEEP_ALWAYS_WRITTEN` keeps."""
+    keep = _SWEEP_ALWAYS_WRITTEN[type(model)]
+    fields = type(model).model_fields
+    return {
+        key: value
+        for key, value in dumped.items()
+        if key in keep
+        or getattr(model, key) != fields[key].get_default(call_default_factory=True)
+    }
 
 
 # ---------------------------------------------------------------------------

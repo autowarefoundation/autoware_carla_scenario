@@ -63,6 +63,7 @@ from .model import (
     STRAIGHT_MAX_TURN_DEG,
     JunctionSegmentSpec,
     LaneSegmentSpec,
+    Range,
     RouteMatch,
     RouteSearchSpec,
     RouteSegmentMatch,
@@ -143,10 +144,23 @@ class _Search:
     _junction_ok: dict[
         tuple[int, tuple[int, ...], Optional[int], Optional[int]], bool
     ] = field(init=False, repr=False, compare=False)
+    # The sight distances each segment asks for, by side (one of
+    # SIGHT_SIDES: the spec names its sides by direction, by_traffic()).
+    _sights: tuple[tuple[tuple[str, Range], ...], ...] = field(
+        init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self.found = {}
         self._junction_ok = {}
+        self._sights = tuple(
+            tuple(
+                (side, seg.sight(side))
+                for side in SIGHT_SIDES
+                if isinstance(seg, JunctionSegmentSpec) and seg.sight(side).is_set
+            )
+            for seg in self.spec.segments
+        )
 
     # -- the walk ------------------------------------------------------------
 
@@ -381,11 +395,12 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
+            self._junction_ok[key] = self._junction_fits(k, seg, way, entry, exit_)
         return self._junction_ok[key]
 
     def _junction_fits(
         self,
+        k: int,
         seg: JunctionSegmentSpec,
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
@@ -419,14 +434,10 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        if seg.needs_sight:
-            # The search's spec names its sides by direction (by_traffic).
+        if self._sights[k]:
             sight = f.junction_sight(way, entry)
-            for side in SIGHT_SIDES:
-                wanted = seg.sight(side)
-                if wanted.is_set and (
-                    side not in sight or not wanted.contains(sight[side])
-                ):
+            for side, wanted in self._sights[k]:
+                if side not in sight or not wanted.contains(sight[side]):
                     return False
         if seg.paths or any(
             seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
@@ -599,7 +610,7 @@ def find_route_matches(
     # The sides named by the traffic (kerb, offside) as the left and the
     # right, by the map's traffic side, once: a map that does not tell it is
     # refused before the search too.
-    spec = spec.by_traffic(features.traffic_side() if spec.needs_traffic_side else None)
+    spec = spec.by_traffic(features.traffic_side)
     search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.

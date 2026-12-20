@@ -296,6 +296,16 @@ def _one_of(owner: str, name: str, value: str, allowed: Sequence[str]) -> None:
         )
 
 
+def _check_side(owner: str, pose: Any) -> None:
+    """Check *pose*'s ``side`` and set it to the one of
+    :data:`~autoware_carla_scenario.route.model.PLACEMENT_SIDES` it names
+    (``offside`` is ``opposite``,
+    :func:`~autoware_carla_scenario.route.model.parse_placement_side`)."""
+    from ..route.model import parse_placement_side  # noqa: PLC0415
+
+    object.__setattr__(pose, "side", parse_placement_side(f"{owner}.side", pose.side))
+
+
 def _check_anchor(owner: str, anchor: Optional[str]) -> None:
     if anchor is None:
         return
@@ -336,7 +346,8 @@ class RouteLanePose:
         side: The side a positive *offset* and *d_lane* are towards, one of
             :data:`~autoware_carla_scenario.route.model.PLACEMENT_SIDES`:
             ``left`` (default) or ``right``, or ``kerb`` or ``opposite``
-            named by the traffic, read on the lane at route s ``base + ds``
+            (``offside``) named by the traffic, read on the lane at route s
+            ``base + ds``
             (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.placement_side`).
     """
 
@@ -348,9 +359,7 @@ class RouteLanePose:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
-
-        _one_of("RouteLanePose", "side", self.side, PLACEMENT_SIDES)
+        _check_side("RouteLanePose", self)
         object.__setattr__(self, "ds", _finite("RouteLanePose", "ds", self.ds))
         object.__setattr__(
             self, "offset", _finite("RouteLanePose", "offset", self.offset)
@@ -394,9 +403,7 @@ class RouteOppositePose:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
-
-        _one_of("RouteOppositePose", "side", self.side, PLACEMENT_SIDES)
+        _check_side("RouteOppositePose", self)
         object.__setattr__(self, "ds", _finite("RouteOppositePose", "ds", self.ds))
         object.__setattr__(
             self, "offset", _finite("RouteOppositePose", "offset", self.offset)
@@ -473,13 +480,12 @@ class RouteCrossingPose:
         from ..route.model import (  # noqa: PLC0415
             PATH_APPROACHES,
             PATH_TURNS,
-            PLACEMENT_SIDES,
             TRISTATE,
         )
 
         _one_of("RouteCrossingPose", "origin", self.origin, CROSSING_ORIGINS)
         _one_of("RouteCrossingPose", "private", self.private, TRISTATE)
-        _one_of("RouteCrossingPose", "side", self.side, PLACEMENT_SIDES)
+        _check_side("RouteCrossingPose", self)
 
         object.__setattr__(
             self, "distance", _finite("RouteCrossingPose", "distance", self.distance)
@@ -539,7 +545,7 @@ class RouteCrosswalkPose:
     yaw: Optional[float] = None
 
     def __post_init__(self) -> None:
-        from ..route.model import CROSSWALK_LEGS, PLACEMENT_SIDES  # noqa: PLC0415
+        from ..route.model import CROSSWALK_LEGS  # noqa: PLC0415
 
         object.__setattr__(
             self, "along", _finite("RouteCrosswalkPose", "along", self.along)
@@ -552,7 +558,7 @@ class RouteCrosswalkPose:
             raise ValueError("RouteCrosswalkPose.junction counts from 0")
         object.__setattr__(self, "junction", junction)
         _one_of("RouteCrosswalkPose", "leg", self.leg, CROSSWALK_LEGS)
-        _one_of("RouteCrosswalkPose", "side", self.side, PLACEMENT_SIDES)
+        _check_side("RouteCrosswalkPose", self)
 
 
 @dataclass(frozen=True)
@@ -582,8 +588,6 @@ class RouteRoadsidePose:
     anchor: Optional[str] = None
 
     def __post_init__(self) -> None:
-        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
-
         object.__setattr__(self, "ds", _finite("RouteRoadsidePose", "ds", self.ds))
         object.__setattr__(
             self,
@@ -593,7 +597,7 @@ class RouteRoadsidePose:
         object.__setattr__(
             self, "yaw", _finite_or_none("RouteRoadsidePose", "yaw", self.yaw)
         )
-        _one_of("RouteRoadsidePose", "side", self.side, PLACEMENT_SIDES)
+        _check_side("RouteRoadsidePose", self)
         _check_anchor("RouteRoadsidePose", self.anchor)
 
 

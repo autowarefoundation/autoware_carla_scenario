@@ -51,7 +51,7 @@ import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
-from .model import PLACEMENT_SIDES, SIDES, TRAFFIC_NAMES, by_traffic, side_by_traffic
+from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
 from ..trajectory.relative_lane import (
     _arc,
     _centreline,
@@ -728,7 +728,7 @@ class MapFeatures:
         mx, my = _point_at(points, along)
         heading = _heading_at(points, along)
         hx, hy = math.cos(heading), math.sin(heading)
-        sign = 1.0 if side == "left" else -1.0
+        sign = side_sign(side)
         bound = lanelet.leftBound if side == "left" else lanelet.rightBound
         px, py = self._probe_beyond(bound, mx, my)
         best: Optional[tuple[float, int, ConstLanelet, bool]] = None
@@ -961,14 +961,14 @@ class MapFeatures:
     def by_traffic(self, name: str) -> str:
         """*name* -- a junction approach or turn -- with ``kerb`` and
         ``offside`` as the left and the right by this map's
-        :meth:`traffic_side` (:func:`~.model.by_traffic`), read only for
+        :meth:`traffic_side` (:func:`~.model.by_traffic`), asked only for
         them; any other name as it is.
 
         Raises:
             ValueError: *name* is ``kerb`` or ``offside`` and the map does
                 not tell its traffic side.
         """
-        return by_traffic(name, self.traffic_side() if name in TRAFFIC_NAMES else None)
+        return by_traffic(name, self.traffic_side)
 
     def placement_side(self, side: str, lanelet: ConstLanelet, s: float) -> str:
         """*side* of *lanelet* *s* metres along it as ``"left"`` or ``"right"``.

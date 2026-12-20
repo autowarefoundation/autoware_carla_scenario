@@ -43,7 +43,13 @@ from .models import (
     color_attribute,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
+from ..route.model import (
+    anchor_problem,
+    parse_anchor,
+    parse_cross,
+    parse_route_search,
+    same_name,
+)
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -3975,13 +3981,19 @@ def _crossing_unasked(
     """Why a place where the path from *approach* (turning *turn*, the
     *path*-th) through junction *junction* crosses the ego's route may not
     exist on every match -- the route search does not ask for it with
-    ``crosses: yes`` -- or ``None`` when it does (or there is no such
-    junction, reported elsewhere)."""
+    ``crosses: yes`` -- or ``None`` when it does, or may on some maps (an
+    entry naming the approach or turn by the traffic, the anchor by
+    direction, or the other way round: :func:`~..route.model.same_name`), or
+    there is no such junction (reported elsewhere)."""
     segments = [s for s in route.segments if s.kind == "junction"]
     if junction < 0 or junction >= len(segments):
         return None
     for entry in segments[junction].paths:
-        if entry.approach != approach or (turn is not None and entry.turn != turn):
+        # A side named by the traffic (kerb) and one by direction (left) may
+        # be the same on the map: such an entry may ask for it.
+        if same_name(entry.approach, approach) is False or (
+            turn is not None and same_name(entry.turn, turn) is False
+        ):
             continue
         if entry.path != path:
             continue

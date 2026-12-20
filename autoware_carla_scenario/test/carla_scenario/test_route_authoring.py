@@ -347,6 +347,30 @@ class TestValidation:
         warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
         assert not [m for m in warnings if "does not ask for one" in m]
 
+    def test_a_crossing_named_the_other_way_round_is_not_warned_of(self) -> None:
+        # The anchor names the approach by direction, the paths entry by the
+        # traffic (or the other way round): the same path on some maps, so
+        # whether the search asks for it is not known here.
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:left:straight"
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "kerb", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert not [m for m in warnings if "does not ask for one" in m], warnings
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:offside:straight"
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "right", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert not [m for m in warnings if "does not ask for one" in m], warnings
+        # Never the same path: still warned of.
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert [m for m in warnings if "does not ask for one" in m], warnings
+
     def test_a_crossing_of_any_turn_is_hinted_a_paths_entry_with_a_turn(
         self,
     ) -> None:

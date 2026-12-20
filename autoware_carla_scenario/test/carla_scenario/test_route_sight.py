@@ -244,21 +244,19 @@ class TestTheSightKeys:
                 ]
             }
         )
-        assert spec.needs_traffic_side
-        seg = _junction_of(spec.by_traffic(traffic_side))
+        seg = _junction_of(spec.by_traffic(lambda: traffic_side))
         assert seg.sight(kerb) == Range(None, 20.0)
         assert seg.sight(offside) == Range(40.0, None)
         assert seg.sight_opposite == Range(None, 90.0)
         assert not seg.sight_kerb.is_set and not seg.sight_offside.is_set
         with pytest.raises(ValueError, match="traffic side"):
-            spec.by_traffic(None)
+            spec.by_traffic(lambda: None)
 
     def test_a_direction_key_needs_no_traffic_side(self) -> None:
         spec = parse_route_search(
             {"segments": [{"kind": "junction", "sight_right": {"max": 20}}]}
         )
-        assert not spec.needs_traffic_side
-        assert spec.by_traffic(None) == spec
+        assert spec.by_traffic(lambda: None) is spec
 
     def test_a_side_by_direction_and_by_the_traffic_is_refused(self) -> None:
         # Which of sight_left and sight_kerb is which side depends on the map.

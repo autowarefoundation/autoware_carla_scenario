@@ -352,10 +352,15 @@ class TestParsing:
                 "anchor": "end",
                 "ds": -30.0,
                 "offset": -1.0,
-                "side": "left",
                 "dwell_s": 15.0,
             }
         ]
+        # A side other than the default is written.
+        search["ego_stops"][0]["side"] = "kerb"
+        assert (
+            RouteSearch.model_validate(search).to_sweep_dict()["ego_stops"][0]["side"]
+            == "kerb"
+        )
         # None: the search is written as it was.
         assert (
             "ego_stops"
