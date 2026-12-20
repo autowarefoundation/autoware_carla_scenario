@@ -377,9 +377,9 @@ def _upgrade(args: argparse.Namespace) -> int:
     if args.lock_template is not None:
         try:
             template = LockTemplate.from_json(
-                Path(args.lock_template).read_text(encoding="utf-8")
+                Path(args.lock_template).expanduser().read_text(encoding="utf-8")
             )
-        except (OSError, LockTemplateError) as exc:
+        except (OSError, UnicodeDecodeError, LockTemplateError) as exc:
             print(f"Error: {args.lock_template}: {exc}", file=sys.stderr)  # noqa: T201
             return 1
     try:

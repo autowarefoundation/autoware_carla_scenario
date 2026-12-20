@@ -2922,7 +2922,9 @@ def _check_id(out: _Collector, scenario_id: str) -> None:
         out.warn("id", f"{shared} {EXPORT_REFUSAL_NOTE}")
 
 
-def validate_document(document: ScenarioDocument) -> ValidationReport:
+def validate_document(
+    document: ScenarioDocument, *, chosen_kinds: frozenset[str] = frozenset()
+) -> ValidationReport:
     """Return every problem found in *document*.
 
     Errors block compilation and package export; warnings are advisory (an
@@ -2933,6 +2935,16 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     each expression -- and then as the concrete scenario it is at the
     parameters' defaults, at each point of its grid and at the draw points
     of each drawn parameter (:func:`_validate_parameterised`).
+
+    Args:
+        document: The scenario IR to check.
+        chosen_kinds: When *document* is one case of a written document
+            (:func:`~.parameters.resolve_document`), the ids of the entities
+            whose kind that document chooses for each case
+            (:class:`KindChoice`): a card the case leaves out on one is not
+            held to the kind it has in the case, as the written document's
+            cases are not (:attr:`_Refs.chosen_kinds`).  Read only for a
+            document with no parameter, sweep or expression.
     """
     if (
         document.parameters
@@ -2941,7 +2953,7 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     ):
         report = _validate_parameterised(document)
     else:
-        report = _validate_concrete(document)
+        report = _validate_concrete(document, chosen_kinds)
     # On the document as written: which ``enabled`` may be false, and which
     # entity's model a parameter chooses, are statements about every case,
     # which no one case's scenario holds.
