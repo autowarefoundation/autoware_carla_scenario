@@ -1933,7 +1933,7 @@ def _distinct_cases(
 #: A plain decimal number literal (``10``, ``-2.5``, ``1e3``), which a quoted
 #: ``sweep.exclude`` value or a case's string may hold; no ``nan``, ``inf``,
 #: ``_`` or surrounding spaces.
-_DECIMAL_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+_DECIMAL_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def _exclusion_value(value: Any) -> str:

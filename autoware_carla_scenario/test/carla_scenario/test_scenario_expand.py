@@ -426,6 +426,7 @@ class TestExpandSweep:
             ("inf", [float("inf")], True),
             ("1_0", [10], False),
             (" 10", [10], False),
+            ("\u0661\u0660", [10], False),
             # Numbers that are not Python's (numpy's) compare by value too.
             (np.float32(10.0), [10], True),
             (np.int64(587), [587.0], True),
