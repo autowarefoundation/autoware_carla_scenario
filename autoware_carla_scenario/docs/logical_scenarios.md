@@ -162,7 +162,7 @@ assertions:
 | `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
 | `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where a traffic light's stop line would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). The goal must be ahead of the spawn. |
-| `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
+| `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before `max_matches` cuts it -- a deterministic sample spread over the map. |
@@ -2166,6 +2166,19 @@ sweep:
     scenario.route.lanelet_ids: ${map.no_3d_model_lanelet_ids}
 ```
 
+The export also writes the same list as `scenario.route_exclude`, for a run
+that is not expanded (below), which cannot read `sweep.exclude`:
+
+```yaml
+scenario:
+  route_exclude: ${map.no_3d_model_lanelet_ids}
+```
+
+A document's own exclusion list on a built-in map group is written in place
+of the reference here too. A package exported before this key existed has no
+`scenario.route_exclude`: its unexpanded runs exclude nothing until it is
+re-exported.
+
 A route search places the ego itself and derives nothing from a pick, so
 `sweep.bindings` beside `sweep.route` is refused, as `sweep.constraints` is.
 The exported Hydra config declares every `scenario.route.*` key, empty, so
@@ -2175,8 +2188,19 @@ re-export the package: until then an expansion still enumerates the old
 pattern's matches, while an unexpanded run (below) searches with the new one.
 
 **A run.** `DeclarativeScenario` takes the match it was given; with none (an
-unexpanded run) it searches the loaded map and takes `match_index`, spawning
-the ego `ego_spawn_s` along it and sending it to the end (the config's
+unexpanded run: a plain `scenario scenario=<id>`, the editor's preview) it
+searches the loaded map, drops the matches an expansion skips -- those the
+ego cannot be placed on, and those whose spawn lanelet, goal lanelet or any
+route lanelet `scenario.route_exclude` names (#3835) -- and takes
+`match_index` of the matches left, so that it runs the route of the
+expansion's route case `match_index` (with a grid, the case of the first
+combination). The run knows only the map's list (`scenario.route_exclude`):
+`sweep.exclude` entries written by hand, `sweep.relations`, a case-tag filter
+and `sweep.distinct` can drop cases after the route is expanded, and then
+`match_index` N need not be the expansion's case N. It refuses to run when
+every match is dropped, or fewer are left than `match_index` asks for, saying
+how many the search found. It spawns
+the ego `ego_spawn_s` along the match and sends it to the end (the config's
 `ego.spawn_lanelet_id`, the document's `0` for an ego the route places, is
 then not checked against the map's lanelets before the run, as an expanded
 case's spawn on its match is). Either way the match

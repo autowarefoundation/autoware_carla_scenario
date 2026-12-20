@@ -83,6 +83,7 @@ from autoware_carla_scenario.maps.opendrive import (
     map_asset_env_var,
     map_asset_path,
 )
+from autoware_carla_scenario.maps.pack import MapPackError
 from autoware_carla_scenario.scenario_config import EntityConfig
 from autoware_carla_scenario.serve_cli import port
 
@@ -566,8 +567,8 @@ def _resolve_map_config(yaml_path: Path, *, allow_fetch: bool = True) -> MapPath
     :func:`~autoware_carla_scenario.maps.config.resolve_map_paths`, exactly as
     ``uv run scenario`` resolves them: ``map.lanelet2_path`` and
     ``map.xodr_path`` (``~`` expanded, ``${oc.env:...}`` interpolated),
-    ``map.directory``, ``map.source``, ``map.projector_type`` and
-    ``map.overwrite_xodr``.
+    ``map.directory``, ``map.source``, ``map.pack``, ``map.projector_type``
+    and ``map.overwrite_xodr``.
 
     A map with no OpenDRIVE of its own (a ``map.source`` or ``map.directory``
     that ships none) is accepted: :func:`_opendrive_for` reads it back out of
@@ -590,6 +591,12 @@ def _resolve_map_config(yaml_path: Path, *, allow_fetch: bool = True) -> MapPath
         MapCacheError,
         MapResolutionError,
         OmegaConfBaseException,
+        # A map.pack that cannot be fetched or does not carry the map: a
+        # RuntimeError, PackAccessError (no GitHub token, say) too (#3840),
+        # as sweeper.expand reports it.
+        MapPackError,
+        # The map cache's own directory, say.
+        OSError,
         # A map.* setting refused, naming it: a boolean path, map.overwrite_xodr
         # that is no switch (#2143, #2165).
         ValueError,
@@ -623,18 +630,68 @@ def _resolve_map_config(yaml_path: Path, *, allow_fetch: bool = True) -> MapPath
     return paths
 
 
-def _load_world(client: carla.Client, paths: MapPaths) -> carla.World:
+def _deploy_pack(paths: MapPaths, host: str, port: int, timeout: float) -> None:
+    """Mount the content pack ``map.pack`` names on the server, if any.
+
+    What ``ScenarioQueue`` does before it loads the map: a map that comes in
+    a content pack is on the server only once the pack is mounted there.  The
+    pack is the one :func:`~autoware_carla_scenario.examples.run.build_map_pack`
+    builds for a run -- the very artifact the map files were read from --
+    installed into the default packs directory (``$AUTOWARE_CARLA_SCENARIO_PACKS_DIR``,
+    else ``~/.autoware_carla_scenario/packs``), and deployed with
+    :meth:`~autoware_carla_scenario.maps.pack.MapPack.deploy`.  A server that
+    already has the map from that pack is used as it is; nothing is unmounted
+    afterwards, as a run unmounts nothing (#3840).
+
+    Raises:
+        MapPackError: The pack cannot be fetched, installed or mounted
+            (PackAccessError too).
+    """
+    if not paths.pack:
+        return
+    # Lazily: only a config naming a pack needs the run's helper.
+    from autoware_carla_scenario.examples.run import (  # noqa: PLC0415
+        build_map_pack,
+    )
+
+    pack = build_map_pack(OmegaConf.create({}), paths)
+    if pack is None:  # pragma: no cover -- paths.pack is set
+        return
+    logger.info("Deploying the content pack %s ...", pack.reference)
+    pack.deploy(host, port, paths.name, timeout=timeout)
+
+
+def _load_world(
+    client: carla.Client,
+    paths: MapPaths,
+    *,
+    host: str = "localhost",
+    port: int = 2000,
+    timeout: float = 10.0,
+) -> carla.World:
     """Load the map in CARLA the way the runner does.
 
-    With ``map.overwrite_xodr`` the OpenDRIVE is installed into the CARLA
-    asset first (``ScenarioRunner.load_map_by_overwriting_xodr``); otherwise
-    the map is loaded by name with the road network CARLA ships
+    A map from a content pack (``map.pack``) has its pack mounted on the
+    server at *host*:*port* first (:func:`_deploy_pack`), as
+    ``ScenarioQueue`` mounts it.  With ``map.overwrite_xodr`` the OpenDRIVE
+    is installed into the CARLA asset first
+    (``ScenarioRunner.load_map_by_overwriting_xodr``); otherwise the map is
+    loaded by name with the road network CARLA ships
     (``ScenarioRunner.load_map_by_name``).
+
+    Args:
+        client: The client connected to *host*:*port*.
+        paths: The resolved map (:func:`_resolve_map_config`).
+        host: The CARLA server's host, which a pack is mounted on.
+        port: The CARLA server's port.
+        timeout: The client timeout for mounting the pack, in seconds.
 
     Raises:
         MapConfigError: If the OpenDRIVE is to be installed and the
             ``<MAP_NAME>_PATH`` variable naming its destination is not set.
+        MapPackError: If the map's content pack cannot be mounted.
     """
+    _deploy_pack(paths, host, port, timeout)
     install = paths.install_xodr
     if paths.overwrite_xodr and install is not None:
         env_var = map_asset_env_var(paths.name)
@@ -688,7 +745,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "Detect lanelets without a matching 3D model in CARLA and "
             "write the IDs to a map configuration YAML file.  "
             "The map files are resolved from the config's map settings "
-            "(lanelet2_path, xodr_path, directory, source) as "
+            "(lanelet2_path, xodr_path, directory, source, pack) as "
             "`uv run scenario` resolves them."
         ),
     )
@@ -813,7 +870,9 @@ def _main(argv: Sequence[str] | None) -> None:
         _fail(f"cannot connect to the CARLA server: {_one_line(exc)}")
 
     try:
-        world = _load_world(client, paths)
+        world = _load_world(
+            client, paths, host=args.host, port=args.port, timeout=args.timeout
+        )
         xodr_path = _opendrive_for(paths, world)
     except MapConfigError as exc:
         _fail(str(exc))

@@ -17,9 +17,12 @@ from typing import Any
 
 import pytest
 
-from autoware_carla_scenario.maps import MapSource, ResolvedMap
+from autoware_carla_scenario.maps import MapPaths, MapSource, ResolvedMap
+from autoware_carla_scenario.maps import pack as pack_module
 from autoware_carla_scenario.maps.cache import CACHE_ROOT_ENV
 from autoware_carla_scenario.maps.opendrive import map_asset_env_var
+from autoware_carla_scenario.maps.pack import MapPackError, PackAccessError
+from autoware_carla_scenario.maps.pack_reference import PACKS_DIR_ENV
 from autoware_carla_scenario.tools import detect_no_3d_model_lanelets as tool
 from autoware_carla_scenario.tools.detect_no_3d_model_lanelets import (
     MapConfigError,
@@ -397,3 +400,169 @@ def test_errors_stop_before_connecting_to_carla(
     monkeypatch.setattr(tool, "carla", SimpleNamespace(Client=no_client))
     config = _write(tmp_path / "map.yaml", "map:\n  name: M\n")
     assert "names no Lanelet2 map" in _run_main(config, capsys)
+
+
+# ---------------------------------------------------------------------------
+# map.pack (#3840)
+# ---------------------------------------------------------------------------
+
+_PACK = "some-owner/some-repo/town@1.0.0"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        MapPackError("Could not find the pack: GitHub error 403: rate limited"),
+        PackAccessError(
+            "No GitHub token was found.\nSet GITHUB_TOKEN to one.", "unauthenticated"
+        ),
+    ],
+)
+def test_an_unfetchable_pack_is_a_one_line_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: MapPackError,
+) -> None:
+    # Neither fetched nor connected to CARLA: the error is the config's.
+    def unfetchable(self: pack_module.MapPack, map_name: str) -> Any:
+        raise error
+
+    def no_client(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("connected to CARLA")
+
+    monkeypatch.setattr(pack_module.MapPack, "files", unfetchable)
+    monkeypatch.setattr(tool, "carla", SimpleNamespace(Client=no_client))
+    config = _write(
+        tmp_path / "p.yaml", f"map:\n  name: Town10HD_Opt\n  pack: {_PACK}\n"
+    )
+    with pytest.raises(MapConfigError, match="Could not find the pack|No GitHub"):
+        _resolve_map_config(config)
+    line = _run_main(config, capsys)
+    assert line.startswith(f"detect-no-3d-model: error: {config}: ")
+    assert str(error).splitlines()[0] in line
+
+
+def _pack_paths(**changes: Any) -> MapPaths:
+    fields: dict[str, Any] = {
+        "name": "Town",
+        "lanelet2_path": _OSM,
+        "xodr_path": _XODR,
+        "pack": _PACK,
+        "pack_sha256": "a" * 64,
+    }
+    fields.update(changes)
+    return MapPaths(**fields)
+
+
+class _Deploys:
+    """Records MapPack.deploy calls, and the client's loads at the time."""
+
+    def __init__(self, client: _FakeClient) -> None:
+        self.client = client
+        self.calls: list[tuple[Any, ...]] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Stand in for MapPack.deploy, which would reach the server."""
+
+        def deploy(
+            pack: pack_module.MapPack,
+            host: str,
+            port: int,
+            map_name: str,
+            timeout: float = 60.0,
+        ) -> None:
+            self.calls.append(
+                (pack, host, port, map_name, timeout, list(self.client.loaded))
+            )
+
+        monkeypatch.setattr(pack_module.MapPack, "deploy", deploy)
+
+
+def test_a_pack_is_deployed_before_the_map_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(PACKS_DIR_ENV, str(tmp_path / "packs"))
+    client = _FakeClient()
+    deploys = _Deploys(client)
+    deploys.install(monkeypatch)
+    world = _load_world(
+        client,  # type: ignore[arg-type]
+        _pack_paths(),
+        host="carla.local",
+        port=3000,
+        timeout=7.5,
+    )
+    assert world is client.world
+    assert client.loaded == ["Town"]
+    [(pack, host, port, map_name, timeout, loaded)] = deploys.calls
+    assert loaded == []  # mounted before load_world
+    assert (host, port, map_name, timeout) == ("carla.local", 3000, "Town", 7.5)
+    # The pack a run deploys: the artifact the map files came from, into the
+    # packs directory the server reads.
+    assert pack.reference == _PACK
+    assert pack.sha256 == "a" * 64
+    assert pack.resolved is None
+    assert pack.packs_dir == tmp_path / "packs"
+
+
+def test_a_pack_repository_is_deployed_as_a_run_deploys_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(PACKS_DIR_ENV, str(tmp_path / "packs"))
+    client = _FakeClient()
+    deploys = _Deploys(client)
+    deploys.install(monkeypatch)
+    _load_world(
+        client,  # type: ignore[arg-type]
+        _pack_paths(pack_repository="some-owner/some-repo"),
+    )
+    [(pack, *_)] = deploys.calls
+    assert pack.reference == "some-owner/some-repo"
+    assert pack.resolved == _PACK
+    assert pack.sha256 == "a" * 64
+
+
+def test_without_a_pack_nothing_is_deployed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeClient()
+    deploys = _Deploys(client)
+    deploys.install(monkeypatch)
+    _load_world(client, _pack_paths(pack=None, pack_sha256=None))  # type: ignore[arg-type]
+    assert deploys.calls == []
+    assert client.loaded == ["Town"]
+
+
+class _ConnectedClient(_FakeClient):
+    def __init__(self, host: str, port: int) -> None:
+        super().__init__()
+
+    def set_timeout(self, timeout: float) -> None:
+        pass
+
+    def get_server_version(self) -> str:
+        return "1.0"
+
+
+def test_a_pack_that_cannot_be_mounted_is_a_one_line_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def resolved(map_config: Any, *, allow_fetch: bool = True) -> MapPaths:
+        return _pack_paths()
+
+    def unmountable(self: pack_module.MapPack, *args: Any, **kwargs: Any) -> None:
+        raise PackAccessError(
+            "GitHub rejected the token.\nRenew it.", "unauthenticated"
+        )
+
+    monkeypatch.setenv(PACKS_DIR_ENV, str(tmp_path / "packs"))
+    monkeypatch.setattr(tool, "resolve_map_paths", resolved)
+    monkeypatch.setattr(pack_module.MapPack, "deploy", unmountable)
+    monkeypatch.setattr(tool, "carla", SimpleNamespace(Client=_ConnectedClient))
+    config = _write(tmp_path / "p.yaml", f"map:\n  name: Town\n  pack: {_PACK}\n")
+    line = _run_main(config, capsys)
+    assert line.startswith("detect-no-3d-model: error: cannot load CARLA map Town:")
+    assert "GitHub rejected the token." in line

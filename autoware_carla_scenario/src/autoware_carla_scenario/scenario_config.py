@@ -215,9 +215,12 @@ class MapConfig:
     overwrite_xodr: bool = False
 
     #: Lanelet IDs a sweep leaves out, typically lanelets without a matching
-    #: 3D model in CARLA that fail to spawn on.  Nothing reads it but the
-    #: sweep constraints that name it (``${map.no_3d_model_lanelet_ids}``);
-    #: ``autoware_carla_scenario.tools.detect_no_3d_model_lanelets`` finds them.
+    #: 3D model in CARLA that fail to spawn on.  Nothing reads it but what
+    #: names it (``${map.no_3d_model_lanelet_ids}``): the sweep constraints and
+    #: ``sweep.exclude``, and a declarative scenario's
+    #: ``scenario.route_exclude``, which keeps an unexpanded run's route off
+    #: them (#3835); ``autoware_carla_scenario.tools.detect_no_3d_model_lanelets``
+    #: finds them.
     no_3d_model_lanelet_ids: List[int] = field(default_factory=list)
 
     #: The CARLA content pack the map is mounted from, shared through

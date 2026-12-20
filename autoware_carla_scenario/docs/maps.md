@@ -494,9 +494,11 @@ from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
 search and the `LaneletConstraintSweeper` pick their lanelets on the map the
 run then places vehicles on.
 
-The conversion needs roadgen 0.47.2 or later, a dependency of the package on
+The conversion needs roadgen 0.48.0 or later, a dependency of the package on
 Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
-and adds nothing). Earlier versions
+and adds nothing). Earlier versions refuse an OpenDRIVE file whose lane links
+name lanes that are not there or do not meet, as CARLA's Town03, Town05 and
+Town07 do (before 0.48.0), and
 leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
 converted map's -- without its `ref_line` (before 0.47.1), and write a straight
 lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
