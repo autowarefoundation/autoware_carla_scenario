@@ -3307,7 +3307,7 @@ child condition tree internally:</p>
 <li><code>SpeedCondition</code>, <code>SpeedDirection</code>, <code>SpeedCoordinateSystem</code></li>
 <li><code>AccelerationCondition</code>, <code>AccelerationDirection</code> -- a walker's acceleration is differentiated from its measured velocity (<code>WalkerVelocities</code>), since CARLA reports 0 for a walker on its controller</li>
 <li><code>StandstillCondition</code></li>
-<li><code>TurnIndicatorCondition</code>, <code>TurnIndicatorState</code> -- the turn indicators a vehicle shows (OFF / LEFT / RIGHT / HAZARD), read off its CARLA light state</li>
+<li><code>TurnIndicatorCondition</code>, <code>TurnIndicatorState</code> -- the turn indicators a vehicle shows (OFF / LEFT / RIGHT / HAZARD), read off its CARLA light state; KERB / OFFSIDE name the indicator by the traffic, read by the loaded map's traffic side (<code>utils.turn_indicator.on_map</code>; <a href="../logical_scenarios/#sides-named-by-the-traffic">Sides named by the traffic</a>)</li>
 <li><code>TemporaryStopCondition</code></li>
 <li><code>WaypointCondition</code>, <code>WaypointCheckType</code></li>
 </ul>
@@ -3334,7 +3334,7 @@ child condition tree internally:</p>
 </tr>
 <tr>
 <td><code>TurnIndicatorAction</code></td>
-<td>Light a vehicle's turn indicators (<code>TurnIndicatorState</code>: <code>OFF</code> / <code>LEFT</code> / <code>RIGHT</code> / <code>HAZARD</code>), its other lights as they are; they stay so until set again.</td>
+<td>Light a vehicle's turn indicators (<code>TurnIndicatorState</code>: <code>OFF</code> / <code>LEFT</code> / <code>RIGHT</code> / <code>HAZARD</code>, or <code>KERB</code> / <code>OFFSIDE</code> read by the map's traffic side), its other lights as they are; they stay so until set again.</td>
 </tr>
 <tr>
 <td><code>VehicleLightsAction</code></td>
@@ -4303,7 +4303,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 02:22:29 UTC"><span class="timeago" datetime="2026-12-20T02:22:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 02:22:29 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 03:18:28 UTC"><span class="timeago" datetime="2026-12-20T03:18:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 03:18:28 UTC">2026-12-20</span>
   </span>
 
     
