@@ -51,7 +51,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, TextIO
+from typing import Any, Optional
 
 from ..authoring.models import GateSpec
 from .criteria import (
@@ -86,6 +86,7 @@ from .unrecorded import _scan_batches as _scan_batches
 from .unrecorded import _slurm_cases as _slurm_cases
 from .unrecorded import _summary_cases as _summary_cases
 from .unrecorded import _unstarted_jobs as _unstarted_jobs
+from ..value_text import printable_text as _printable
 from .report import (
     case_changes,
     comparison_markdown,
@@ -773,21 +774,6 @@ def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None
         path.write_text(text, encoding="utf-8", errors="backslashreplace")
     except OSError as exc:
         failed.append((path, str(exc.strerror or exc)))
-
-
-def _printable(text: str, stream: TextIO) -> str:
-    """*text* as *stream* can write it: what its encoding has no bytes for (a
-    lone surrogate of a file name that is not UTF-8, #2956) as a backslash
-    escape, as stderr writes it, rather than a UnicodeEncodeError.  A stream
-    that writes a surrogate back as the byte it came from (surrogateescape:
-    the C locale, UTF-8 mode) is left to, so a file name prints as it is."""
-    if getattr(stream, "errors", None) == "surrogateescape":
-        return text
-    encoding = getattr(stream, "encoding", None) or "utf-8"
-    try:
-        return text.encode(encoding, "backslashreplace").decode(encoding)
-    except LookupError:
-        return text
 
 
 def main(

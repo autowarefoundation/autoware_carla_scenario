@@ -308,7 +308,11 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
     ``conf``) would stay registered for every later test of the same xdist
     worker, and a ``'*'`` pattern there would match it (#3646).  The tables
     the test found are refilled in place, so a test that swapped them with
-    ``monkeypatch`` is undone whichever teardown runs first.
+    ``monkeypatch`` is undone whichever teardown runs first.  For the same
+    reason every module attribute is read once, here, and never at teardown:
+    ``monkeypatch``, which other autouse fixtures request, may be torn down
+    after this fixture, and an attribute read then would be the test's copy
+    (#3781).
 
     Two things a test may do once per process are kept consistent with that:
     whether the plugins were loaded is put back too, so a later call walks
@@ -327,10 +331,15 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
     found = [dict(table) for table in tables]
     conf_dirs = registry._CONF_DIRS
     found_conf_dirs = list(conf_dirs)
-    found_builtins = set(registry._BUILTIN_SCENARIOS)
+    # The table itself, not only its names: a test may swap the attribute
+    # for another table (``TestPluginCollisions`` empties it) after a first
+    # import of ``examples.run`` filled the real one, and the names read from
+    # that table would keep none of those built-ins (#3781).
+    builtins = registry._BUILTIN_SCENARIOS
+    found_builtins = set(builtins)
     plugins_loaded = registry._plugins_loaded
     yield
-    new_builtins = set(registry._BUILTIN_SCENARIOS) - found_builtins
+    new_builtins = set(builtins) - found_builtins
     for table, copy in zip(tables, found):
         kept = {name: table[name] for name in new_builtins if name in table}
         table.clear()
