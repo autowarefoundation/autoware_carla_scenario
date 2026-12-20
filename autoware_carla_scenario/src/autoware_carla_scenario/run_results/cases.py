@@ -106,6 +106,9 @@ def loads_displayable(text: str) -> Any:
 
     Raises:
         ValueError: *text* is not JSON, or nests too deep.
+        RecursionError: *text* nests close to the limit, which
+            ``json.loads()`` on Python 3.10 and 3.11 can still recurse too
+            deep for on a smaller stack (#2543).
     """
     document = loads_json(text)
     # Only a document with a surrogate's escape can hold a lone one: a

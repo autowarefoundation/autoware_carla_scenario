@@ -139,7 +139,9 @@ def _read(directory: Path) -> _Run:
         # A lone surrogate (a file name that is not UTF-8) reads as U+FFFD,
         # as every reader of a run's files reads it (#2767, #3789).
         result = loads_displayable(result_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    # RecursionError: nested near the limit, json.loads() on Python 3.10 and
+    # 3.11 can still run out of stack (#2543).
+    except (OSError, ValueError, RecursionError) as exc:
         raise RunReadError(f"{result_path} cannot be read: {exc}") from exc
     if not isinstance(result, dict):
         raise RunReadError(f"{result_path} is not a result")
@@ -165,7 +167,7 @@ def _read(directory: Path) -> _Run:
                 records.append(record)
     except RunReadError:
         raise
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise RunReadError(f"{trajectory_path} cannot be read: {exc}") from exc
 
     names = _roles(records)

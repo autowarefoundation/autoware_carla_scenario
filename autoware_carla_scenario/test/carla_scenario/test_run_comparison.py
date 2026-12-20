@@ -245,6 +245,32 @@ class TestTheCommand:
         assert "failed after (cannot open /data/caf\ufffd.xodr)" in printed
         assert "incompatible" in printed
 
+    @pytest.mark.parametrize("member", ["S_result.json", "S.trajectory.jsonl"])
+    def test_a_run_nested_too_deep_for_the_parser_exits_2(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        member: str,
+    ) -> None:
+        """A RecursionError from the parser (Python 3.10 and 3.11, near the
+        nesting limit) is a file that cannot be read, not a traceback."""
+        from autoware_carla_scenario.authoring import run_comparison
+
+        a, b = _run(tmp_path / "a"), _run(tmp_path / "b")
+        parse = run_comparison.loads_displayable
+        marker = (b / member).read_text().splitlines()[0]
+
+        def recursing(text: str) -> Any:
+            if text.splitlines()[0] == marker:
+                raise RecursionError("maximum recursion depth exceeded")
+            return parse(text)
+
+        monkeypatch.setattr(run_comparison, "loads_displayable", recursing)
+        assert main(["compare-runs", str(a), str(b)]) == 2
+        err = capsys.readouterr().err
+        assert f"{member} cannot be read: maximum recursion depth" in err
+
     def test_an_unreadable_run_exits_2(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
