@@ -45,6 +45,7 @@ from .geometry import (
     MapFeatures,
     _joined_centreline,
     _segment_intersection,
+    lanelet_outline,
     paths_from_left,
 )
 
@@ -307,8 +308,7 @@ def junction_centre(frame: RouteFrame, junction: int) -> tuple[float, float]:
     sx = 0.0
     sy = 0.0
     for lanelet in lanelets:
-        outline = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
-        outline += [(float(p.x), float(p.y)) for p in lanelet.rightBound][::-1]
+        outline = lanelet_outline(lanelet)
         a, cx, cy = _polygon_centroid(outline)
         area += a
         sx += a * cx
@@ -787,8 +787,7 @@ def _exit_along(
     """How far (m) from ``(x, y)`` along ``(nx, ny)`` the line leaves
     *lanelet*: its farthest crossing of the lanelet's outline (its bounds and
     ends), at least :data:`_KERB_PROBE_M`."""
-    outline = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
-    outline += [(float(p.x), float(p.y)) for p in lanelet.rightBound][::-1]
+    outline = lanelet_outline(lanelet)
     outline.append(outline[0])
     far = (x + nx * _KERB_REACH_M, y + ny * _KERB_REACH_M)
     out = _KERB_PROBE_M

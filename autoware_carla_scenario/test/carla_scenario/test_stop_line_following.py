@@ -9,6 +9,8 @@ import pytest
 if TYPE_CHECKING:
     from lanelet2.core import LaneletMap
 
+    from autoware_carla_scenario.route.geometry import MapFeatures
+
 lanelet2 = pytest.importorskip("lanelet2")
 
 from autoware_carla_scenario.utils.stop_line import (  # noqa: E402
@@ -185,24 +187,6 @@ def test_the_successors_are_those_of_the_given_routing_graph(
     assert args[0].id == ids[0]
 
 
-def test_the_wrapper_passes_the_map_manager_s_routing_graph(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from unittest.mock import MagicMock
-
-    from autoware_carla_scenario.coordinate import stop_line
-    from autoware_carla_scenario.coordinate.map_manager import MapManager
-
-    lanelet_map, ids, _ = _road_with_stop_line_on(1)
-    graph = MagicMock()
-    graph.following.return_value = []
-    mm = _map_manager(lanelet_map, graph)
-    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: mm))
-    _no_graph_built(monkeypatch)
-    assert stop_line.get_stop_line_linestrings_with_following(ids[0]) == []
-    graph.following.assert_called_once()
-
-
 class _NoGraphMapManager:
     """A stand-in for the initialised MapManager whose routing graph must not
     be asked for: building it reads the whole map."""
@@ -213,19 +197,6 @@ class _NoGraphMapManager:
     @property
     def routing_graph(self) -> object:
         raise AssertionError("the routing graph was asked for")
-
-
-def test_the_wrapper_needs_no_graph_for_a_lanelet_s_own_stop_line(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from autoware_carla_scenario.coordinate import stop_line
-    from autoware_carla_scenario.coordinate.map_manager import MapManager
-
-    lanelet_map, ids, line = _road_with_stop_line_on(0)
-    mm = _NoGraphMapManager(lanelet_map)
-    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: mm))
-    found = stop_line.get_stop_line_linestrings_with_following(ids[0])
-    assert [(owner, ls.id) for owner, ls in found] == [(ids[0], line)]
 
 
 def test_the_wrapper_needs_no_graph_to_reject_a_missing_lanelet(
@@ -297,30 +268,15 @@ def test_the_search_stops_where_the_successors_run_out(
     graph.following.assert_called_once()
 
 
-def test_the_wrapper_needs_no_graph_at_depth_zero(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # #2509: the lanelet alone has no successors to find in the run's graph.
-    from autoware_carla_scenario.coordinate import stop_line
-    from autoware_carla_scenario.coordinate.map_manager import MapManager
-
-    lanelet_map, ids, line = _road_with_stop_line_on(1)
-    mm = _NoGraphMapManager(lanelet_map)
-    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: mm))
-    assert stop_line.get_stop_line_linestrings_with_following(ids[0], 0) == []
-    found = stop_line.get_stop_line_linestrings_with_following(ids[1], 0)
-    assert [(owner, ls.id) for owner, ls in found] == [(ids[1], line)]
-
-
-def test_the_poses_are_the_stop_line_index_s(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The poses ``temporary_stop_at_stop_lines`` stops at are where the map's
-    stop-line index puts each line: on the lanelet it lies across (#3776)."""
-    from autoware_carla_scenario.coordinate import stop_line
+def _index_map_manager(
+    monkeypatch: pytest.MonkeyPatch, lanelet_map: LaneletMap
+) -> MapFeatures:
+    """A stand-in for the initialised MapManager holding *lanelet_map* and
+    its features, installed as the instance."""
     from autoware_carla_scenario.coordinate.map_manager import MapManager
     from autoware_carla_scenario.route.geometry import MapFeatures
     from autoware_carla_scenario.sweeper.constraints import create_routing_graph
 
-    lanelet_map, ids, _ = _road_with_stop_line_on(1)
     features = MapFeatures(lanelet_map, create_routing_graph(lanelet_map))
 
     class _Held:
@@ -330,7 +286,35 @@ def test_the_poses_are_the_stop_line_index_s(monkeypatch: pytest.MonkeyPatch) ->
 
     mm = _Held()
     monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: mm))
+    return features
+
+
+def test_the_wrapper_reads_the_stop_line_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ambient wrapper gives the lines the map's stop-line index places,
+    each with the lanelet it lies across (#3776), as the poses wrapper does."""
+    from autoware_carla_scenario.coordinate import stop_line
+
+    lanelet_map, ids, line = _road_with_stop_line_on(1)
+    _index_map_manager(monkeypatch, lanelet_map)
+    assert stop_line.get_stop_line_linestrings_with_following(ids[0], 0) == []
+    for start, depth in ((ids[1], 0), (ids[0], 1)):
+        found = stop_line.get_stop_line_linestrings_with_following(start, depth)
+        assert [(owner, ls.id) for owner, ls in found] == [(ids[1], line)]
+
+
+def test_the_poses_are_the_stop_line_index_s(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The poses ``temporary_stop_at_stop_lines`` stops at are where the map's
+    stop-line index puts each line: on the lanelet it lies across (#3776)."""
+    from autoware_carla_scenario.coordinate import stop_line
+
+    lanelet_map, ids, _ = _road_with_stop_line_on(1)
+    features = _index_map_manager(monkeypatch, lanelet_map)
     assert stop_line.get_stop_line_poses_with_following(ids[0], depth=0) == []
     (pose,) = stop_line.get_stop_line_poses_with_following(ids[0], depth=1)
     (record,) = features.stop_lines.on(ids[1])
     assert (pose.lanelet_id, pose.s) == (ids[1], record.s)
+    # A lanelet's own: the same as the poses of the lanelet alone.
+    assert stop_line.get_stop_line_poses(ids[1]) == [pose]
+    assert stop_line.get_stop_line_poses(ids[0]) == []

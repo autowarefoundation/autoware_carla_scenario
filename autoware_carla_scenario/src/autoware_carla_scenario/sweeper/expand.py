@@ -85,9 +85,9 @@ from .case_choice import choose_cases as _choose_cases
 from .case_choice import fits as _fits
 from .case_choice import override_key as _override_key
 from .case_choice import write_override as _write_override
+from ..route.geometry import map_features
 from .constraints import (
     Constraint,
-    create_routing_graph,
     find_matching_lanelets,
     parse_constraint,
 )
@@ -1014,7 +1014,7 @@ def _case_readings(
     given by id (*lanelets*: a lanelet case's pick, a route case's spawn)."""
     from ..odd.route import lanelet_readings  # noqa: PLC0415
 
-    graph = create_routing_graph(lanelet_map)
+    graph = map_features(lanelet_map).graph
     found: list[dict[str, tuple[str, Any]]] = []
     for lanelet_id in lanelets:
         if lanelet_id is None:
@@ -1763,7 +1763,9 @@ def _lanelet_cases(
     if not constraints or target_key is None:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
 
-    routing_graph = create_routing_graph(lanelet_map)
+    # The map's shared features' graph: the constraints and the bindings
+    # read the same features (its stop lines, its traffic side) through it.
+    routing_graph = map_features(lanelet_map).graph
     matched_ids = find_matching_lanelets(constraints, lanelet_map, routing_graph)
     if not matched_ids:
         logger.warning("No lanelets match the given constraints.")
@@ -2024,17 +2026,13 @@ def expand_route(
     """
     from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
     from ..route.model import parse_route_search  # noqa: PLC0415
-    from ..route.search import find_route_matches  # noqa: PLC0415
-
-    from ..route.geometry import MapFeatures  # noqa: PLC0415
-    from ..route.sight import require_background  # noqa: PLC0415
+    from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
     spec = parse_route_search(route)
-    routing_graph = create_routing_graph(lanelet_map)
-    # One set of map features for the search and every match's frame, so
+    # The map's shared features, for the search and every match's frame, so
     # the map's stop lines are read once.
-    background = require_background(lanelet2_path) if spec.needs_sight else None
-    features = MapFeatures(lanelet_map, routing_graph, background)
+    features = search_features(spec, lanelet_map, lanelet2_path=lanelet2_path)
+    routing_graph = features.graph
     matches = find_route_matches(spec, lanelet_map, routing_graph, features=features)
     if not matches:
         logger.warning("No route of the map matches the route search.")

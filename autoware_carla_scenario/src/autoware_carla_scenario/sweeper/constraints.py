@@ -102,29 +102,69 @@ class Constraint(ABC):
         _bind_children(self, lanelet_map, routing_graph)
 
 
+class _StopLineConstraint(Constraint):
+    """A constraint matching the lanelets a stop line of some kinds lies
+    across, as the map's stop-line index has them
+    (:attr:`~..route.geometry.MapFeatures.stop_lines`, #3776) -- the index
+    route search, the ``stop_line_offset`` binding and the stop-line
+    measures ask, so the sweeper's pick and the line a case then stops at
+    agree.  A line lies on the lanelet it crosses (not on the lanelet whose
+    element names it), a line at a junction's entry on the junction lanelet
+    it crosses, and a junction's own lines, past its entry, on none.
+
+    The index is read when the constraint is bound to a map
+    (:func:`_bind_set_level_constraints`, which :func:`find_matching_lanelets`
+    does): :meth:`evaluate` before that raises.
+    """
+
+    def _kinds(self) -> frozenset[str]:
+        """The kinds of stop line that match (:mod:`~..route.stop_index`)."""
+        raise NotImplementedError
+
+    def find_matching_ids(
+        self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph] = None
+    ) -> set[int]:
+        """The IDs of the lanelets a stop line of the kinds lies across."""
+        from ..route.geometry import map_features  # noqa: PLC0415
+
+        index = map_features(lanelet_map, routing_graph).stop_lines
+        return {record.lanelet_id for record in index.records(self._kinds())}
+
+    def _bind_set_level(
+        self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
+    ) -> None:
+        _cache_ids(self, self.find_matching_ids(lanelet_map, routing_graph))
+
+    def evaluate(self, lanelet: ConstLanelet) -> bool:
+        """Whether a stop line of the kinds lies across *lanelet*."""
+        try:
+            matched: set[int] = object.__getattribute__(self, "_cached_ids")
+        except AttributeError:
+            raise RuntimeError(
+                f"{type(self).__name__} reads the map's stop-line index: bind "
+                "it to the map first (find_matching_lanelets does)"
+            ) from None
+        return int(lanelet.id) in matched
+
+
 @dataclass(frozen=True)
-class HasStopLineConstraint(Constraint):
-    """Matches lanelets that own at least one stop-line regulatory element.
-
-    Detection reuses the same three patterns as
-    :func:`~autoware_carla_scenario.utils.stop_line._collect_stop_lines_from_reg_elems`:
-
-    1. Traffic light RE with a ``stopLine`` attribute.
-    2. Traffic sign or detection area RE with a ``ref_line`` parameter.
-    3. Road marking RE with a ``refers`` parameter containing ``type="stop_line"``.
+class HasStopLineConstraint(_StopLineConstraint):
+    """Matches lanelets a stop line a vehicle stops at lies across: a
+    traffic light's, a stop sign's or a road marking's
+    (:data:`~..route.stop_index.STOP_KINDS`), as the map's stop-line index
+    has them (:class:`_StopLineConstraint`).  A detection area's line, any
+    other traffic sign's and a junction's own lines are none.
     """
 
     type: str = "has_stop_line"
+    #: The IDs :meth:`find_matching_ids` found, which
+    #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
+    _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
-    def evaluate(self, lanelet: ConstLanelet) -> bool:
-        """Return ``True`` if *lanelet* has at least one stop line."""
-        from ..utils.stop_line import _collect_stop_lines_from_reg_elems
+    def _kinds(self) -> frozenset[str]:
+        from ..route.stop_index import STOP_KINDS  # noqa: PLC0415
 
-        seen_ids: set[int] = set()
-        results = _collect_stop_lines_from_reg_elems(
-            lanelet.regulatoryElements, seen_ids
-        )
-        return len(results) > 0
+        return STOP_KINDS
 
 
 def _lanelet_id(owner: str, name: str, value: Any) -> int:
@@ -315,33 +355,24 @@ class OnRouteConstraint(Constraint):
 
 
 @dataclass(frozen=True)
-class HasTrafficLightStopLineConstraint(Constraint):
-    """Matches lanelets whose stop line originates from a traffic-light RE.
-
-    Only Pattern 1 of ``_collect_stop_lines_from_reg_elems`` is checked, and
-    only on traffic lights: the regulatory element must have the subtype
-    ``traffic_light`` (as ``MapFeatures.is_traffic_light`` asks) and a
-    ``stopLine``.  Other elements have a ``stopLine`` too -- lanelet2's
-    ``RightOfWay``, and Autoware's ``DetectionArea`` and ``NoStoppingArea``,
-    where it is a method -- and are no traffic light.
+class HasTrafficLightStopLineConstraint(_StopLineConstraint):
+    """Matches lanelets a traffic light's stop line lies across
+    (:data:`~..route.stop_index.TRAFFIC_LIGHT`: an element
+    :meth:`~..route.geometry.MapFeatures.is_traffic_light` names), as the
+    map's stop-line index has them (:class:`_StopLineConstraint`).  Other
+    elements with a ``stopLine`` -- lanelet2's ``RightOfWay``, Autoware's
+    ``DetectionArea`` and ``NoStoppingArea`` -- are no traffic light.
     """
 
     type: str = "has_traffic_light_stop_line"
+    #: The IDs :meth:`find_matching_ids` found, which
+    #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
+    _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
-    def evaluate(self, lanelet: ConstLanelet) -> bool:
-        """Return ``True`` if *lanelet* has a traffic-light stop line."""
-        for reg_elem in lanelet.regulatoryElements:
-            attrs = reg_elem.attributes
-            if "subtype" not in attrs or str(attrs["subtype"]) != "traffic_light":
-                continue
-            if hasattr(reg_elem, "stopLine"):
-                try:
-                    stop_line = reg_elem.stopLine
-                    if stop_line is not None:
-                        return True
-                except Exception:
-                    pass
-        return False
+    def _kinds(self) -> frozenset[str]:
+        from ..route.stop_index import TRAFFIC_LIGHT  # noqa: PLC0415
+
+        return frozenset({TRAFFIC_LIGHT})
 
 
 @dataclass(frozen=True)
