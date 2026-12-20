@@ -32,7 +32,7 @@ class TestExpandSweep:
         def _set(ids, bindings=None):
             monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
             monkeypatch.setattr(
-                expand_module, "create_routing_graph", lambda m: "graph"
+                expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
             )
             monkeypatch.setattr(
                 expand_module, "find_matching_lanelets", lambda c, m, g: list(ids)
@@ -563,7 +563,9 @@ class TestCaseIndex:
     @pytest.fixture
     def _three_lanelets(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
-        monkeypatch.setattr(expand_module, "create_routing_graph", lambda m: "graph")
+        monkeypatch.setattr(
+            expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
+        )
         monkeypatch.setattr(
             expand_module, "find_matching_lanelets", lambda c, m, g: [5, 6, 7]
         )
@@ -605,7 +607,9 @@ class TestCaseIndex:
             raise AssertionError("the sweep was searched")
 
         monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
-        monkeypatch.setattr(expand_module, "create_routing_graph", lambda m: "graph")
+        monkeypatch.setattr(
+            expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
+        )
         monkeypatch.setattr(expand_module, "find_matching_lanelets", never)
         with pytest.raises(ValueError) as error:
             expand_sweep(self._sweep(value), object())

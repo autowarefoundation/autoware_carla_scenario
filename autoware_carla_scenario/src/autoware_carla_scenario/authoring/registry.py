@@ -6522,7 +6522,7 @@ register_constraint_spec(
         type_id="has_stop_line",
         title="Has stop line",
         category="Regulatory",
-        description="The lanelet owns a stop-line regulatory element.",
+        description="A stop line a vehicle stops at (a traffic light's, a stop sign's or a road marking's) lies across the lanelet, as the map's stop-line index places it.",
     )
 )
 register_constraint_spec(
@@ -6530,7 +6530,7 @@ register_constraint_spec(
         type_id="has_traffic_light_stop_line",
         title="Has traffic-light stop line",
         category="Regulatory",
-        description="The stop line comes from a traffic-light element.",
+        description="A traffic light's stop line lies across the lanelet, as the map's stop-line index places it.",
     )
 )
 register_constraint_spec(

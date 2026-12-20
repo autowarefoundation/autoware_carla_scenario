@@ -42,7 +42,7 @@ from __future__ import annotations
 import cmath
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Iterator, Optional, Sequence
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
@@ -96,7 +96,11 @@ __all__ = [
     "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
+    "lanelet_outline",
+    "map_features",
     "paths_from_left",
+    "polyline_crossings",
+    "polyline_stations",
     "polylines_cross",
     "shared_lead",
     "unsignalled_stop_lines",
@@ -270,37 +274,67 @@ def _segment_intersection(
     return None
 
 
+def polyline_stations(points: Sequence[tuple[float, float]]) -> list[float]:
+    """How far along the polyline *points* each point is (m)."""
+    stations = [0.0]
+    for p, q in zip(points, points[1:]):
+        stations.append(stations[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
+    return stations
+
+
+def polyline_crossings(
+    a: Sequence[tuple[float, float]], b: Sequence[tuple[float, float]]
+) -> Iterator[tuple[int, float, int, float]]:
+    """Where the polylines *a* and *b* (map frame) cross or touch:
+    ``(i, fa, j, fb)`` of each crossing of segment *i* of *a* with segment
+    *j* of *b*, at fractions *fa* and *fb* along them, by *i* and then *j*.
+
+    Lazily, so a caller asking for the first stops the walk there; a pair of
+    segments whose bounding boxes do not meet is not intersected."""
+    for i in range(len(a) - 1):
+        (ax0, ay0), (ax1, ay1) = a[i], a[i + 1]
+        if ax0 > ax1:
+            ax0, ax1 = ax1, ax0
+        if ay0 > ay1:
+            ay0, ay1 = ay1, ay0
+        for j in range(len(b) - 1):
+            (bx0, by0), (bx1, by1) = b[j], b[j + 1]
+            if (
+                max(bx0, bx1) < ax0 - 1e-9
+                or min(bx0, bx1) > ax1 + 1e-9
+                or max(by0, by1) < ay0 - 1e-9
+                or min(by0, by1) > ay1 + 1e-9
+            ):
+                continue
+            hit = _segment_intersection(a[i], a[i + 1], b[j], b[j + 1])
+            if hit is not None:
+                yield i, hit[0], j, hit[1]
+
+
 def polylines_cross(
     a: list[tuple[float, float]],
     b: list[tuple[float, float]],
     fork: bool = False,
 ) -> bool:
-    """Whether the polylines *a* and *b* (map frame) cross or touch.
+    """Whether the polylines *a* and *b* (map frame) cross or touch
+    (:func:`polyline_crossings`).
 
     *fork*: *a* forks off *b* (a path from the lane *b* comes along, left
     out of *a*): the stretch they share from *a*'s start
     (:func:`shared_lead`), where they touch without crossing, is not
     counted (#3179)."""
     lead = shared_lead(a, [p[0] for p in b], [p[1] for p in b]) if fork else -1
-    for i in range(len(a) - 1):
-        ax0 = min(a[i][0], a[i + 1][0])
-        ax1 = max(a[i][0], a[i + 1][0])
-        ay0 = min(a[i][1], a[i + 1][1])
-        ay1 = max(a[i][1], a[i + 1][1])
-        for j in range(len(b) - 1):
-            if (
-                max(b[j][0], b[j + 1][0]) < ax0 - 1e-9
-                or min(b[j][0], b[j + 1][0]) > ax1 + 1e-9
-                or max(b[j][1], b[j + 1][1]) < ay0 - 1e-9
-                or min(b[j][1], b[j + 1][1]) > ay1 + 1e-9
-            ):
-                continue
-            if _segment_intersection(a[i], a[i + 1], b[j], b[j + 1]) is None:
-                continue
-            if i <= lead:
-                continue  # on the stretch a shares with b, or parts from it
-            return True
-    return False
+    # A crossing at or before segment *lead* is on the stretch a shares with
+    # b, or where it parts from it.
+    return any(i > lead for i, _fa, _j, _fb in polyline_crossings(a, b))
+
+
+def lanelet_outline(lanelet: ConstLanelet | Lanelet) -> list[tuple[float, float]]:
+    """*lanelet*'s outline in the Lanelet2 map's frame: its left bound, then
+    its right bound back."""
+    outline = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
+    outline += [(float(p.x), float(p.y)) for p in lanelet.rightBound][::-1]
+    return outline
 
 
 #: How near (m) a point of a path that forks off a line is to it to be on
@@ -441,24 +475,20 @@ def unsignalled_stop_lines(features: MapFeatures) -> list[UnsignalledStopLine]:
     there to say so."""
     from .stop_index import DETECTION_AREA, UNSIGNALISED_KINDS  # noqa: PLC0415
 
-    kinds = UNSIGNALISED_KINDS | {DETECTION_AREA}
     by_line: dict[int, list[StopLineRecord]] = {}
-    for record in features.stop_lines.records():
-        if record.kind in kinds and not record.inside_junction:
-            by_line.setdefault(record.line_id, []).append(record)
+    for record in features.stop_lines.records(UNSIGNALISED_KINDS | {DETECTION_AREA}):
+        by_line.setdefault(record.line_id, []).append(record)
     found = []
     for line_id, records in sorted(by_line.items()):
         records.sort(key=lambda r: r.lanelet_id)
         lanelets = []
         for record in records:
             lanelet = features.lanelet(record.lanelet_id)
-            left = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
-            right = [(float(p.x), float(p.y)) for p in lanelet.rightBound]
             lanelets.append(
                 StopLineLanelet(
                     lanelet_id=record.lanelet_id,
                     s=record.s,
-                    outline=tuple(left + right[::-1]),
+                    outline=tuple(lanelet_outline(lanelet)),
                     heading_rad=_heading_at(_centreline(lanelet), record.s),
                 )
             )
@@ -517,6 +547,7 @@ class MapFeatures:
         ]
     ]
     _conflicting: dict[int, list[ConstLanelet]]
+    _following: dict[int, list[ConstLanelet]]
     _junction_paths: dict[tuple[int, ...], dict[int, list[ConstLanelet]]]
     _stops: dict[int, list[tuple[float, int]]]
     _stop_index: Optional[StopLineIndex]
@@ -542,6 +573,7 @@ class MapFeatures:
         self._opposite = {}
         self._crosswalks = None
         self._conflicting = {}
+        self._following = {}
         self._junction_paths = {}
         self._stops = {}
         self._stop_index = None
@@ -615,8 +647,14 @@ class MapFeatures:
         return int(lanelet.id) in self._routable
 
     def following(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
-        """The lanelets following it, by id."""
-        return sorted(self.graph.following(lanelet), key=lambda ll: int(ll.id))
+        """The lanelets following it, by id (asked of the routing graph once
+        a lanelet: route search and the stop-line index walk them often)."""
+        key = int(lanelet.id)
+        found = self._following.get(key)
+        if found is None:
+            found = sorted(self.graph.following(lanelet), key=lambda ll: int(ll.id))
+            self._following[key] = found
+        return list(found)
 
     def previous(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
         """The lanelets preceding it, by id."""
@@ -1243,14 +1281,6 @@ class MapFeatures:
         return "location" in attributes and str(attributes["location"]) == "private"
 
     @staticmethod
-    def has_traffic_light(lanelet: ConstLanelet) -> bool:
-        """Whether a traffic light regulates it."""
-        for element in lanelet.regulatoryElements:
-            if MapFeatures.is_traffic_light(element):
-                return True
-        return False
-
-    @staticmethod
     def light_arrows(element: RegulatoryElement) -> set[str]:
         """The ``arrow`` attributes of the light bulbs of traffic light
         *element* (an Autoware map's ``light_bulbs``: ``left``, ``right``,
@@ -1281,23 +1311,21 @@ class MapFeatures:
 
         ``s`` (m along it) is where the light's stop line lies across it, as
         the stop-line index has it (:attr:`stop_lines`); a light it names
-        without any stop line stops at its end.
+        without any stop line (:meth:`~.stop_index.StopLineIndex.lights_without_line`)
+        stops at its end.
         """
-        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
         from .stop_index import TRAFFIC_LIGHT  # noqa: PLC0415
 
         key = int(lanelet.id)
         if key not in self._stops:
+            index = self.stop_lines
             stops = [
                 (record.s, record.element_id)
-                for record in self.stop_lines.on(key)
-                if record.kind == TRAFFIC_LIGHT
+                for record in index.on(key, (TRAFFIC_LIGHT,), inside_junction=True)
             ]
             stops += [
                 (self.length(lanelet), int(element.id))
-                for element in lanelet.regulatoryElements
-                if MapFeatures.is_traffic_light(element)
-                and not regulatory_element_stop_lines(element, set())
+                for element in index.lights_without_line(key)
             ]
             self._stops[key] = stops
         return self._stops[key]
@@ -1579,6 +1607,35 @@ class MapFeatures:
                     if cid not in found:
                         found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
         return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
+
+
+#: The last map's :class:`MapFeatures` (one slot, keyed by the map):
+#: :func:`map_features`.
+_FEATURES: list[MapFeatures] = []
+
+
+def map_features(
+    lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph] = None
+) -> MapFeatures:
+    """*lanelet_map*'s :class:`MapFeatures`, made once per map and shared by
+    whatever reads that map -- route search and its matches' frames (a
+    sweep's ``route``), the sweeper's bindings and its stop-line
+    constraints, the loaded map's ``MapManager.features`` -- so its stop
+    lines, traffic side and per-lanelet caches are read once.
+
+    One map at a time: asking for another lets the last one's go.  Its
+    routing graph is *routing_graph*, or one made only when the features
+    are (:func:`~..coordinate.map_manager.create_routing_graph`).
+    """
+    if _FEATURES and _FEATURES[0].map is lanelet_map:
+        return _FEATURES[0]
+    if routing_graph is None:
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
+
+        routing_graph = create_routing_graph(lanelet_map)
+    held = MapFeatures(lanelet_map, routing_graph)
+    _FEATURES[:] = [held]
+    return held
 
 
 def junction_turn(features: MapFeatures, way: list[ConstLanelet]) -> str:

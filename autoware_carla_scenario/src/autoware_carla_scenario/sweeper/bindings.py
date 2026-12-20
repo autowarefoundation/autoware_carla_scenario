@@ -466,7 +466,7 @@ class RouteThroughBinding:
     ) -> BindingResult:
         """Return the picked lanelet and the ``depth`` lanelets after it, and
         with ``through_junction`` the rest of the junction the last is in."""
-        from .constraints import create_routing_graph
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
         if routing_graph is None:
             routing_graph = create_routing_graph(lanelet_map)
@@ -551,27 +551,17 @@ class AdjacentBinding:
         return BindingResult(value=found.id)
 
 
-#: The sweep's map's :class:`~..route.geometry.MapFeatures` (one slot, keyed
-#: by the map), so a sweep's cases read its traffic side once.  The loaded
-#: map's own (``MapManager.features``) are not these, and are left alone.
-_SWEEP_FEATURES: list[MapFeatures] = []
-
-
 def _sweep_features(
     lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
 ) -> MapFeatures:
-    """*lanelet_map*'s :class:`~..route.geometry.MapFeatures`, made once per
-    map; its routing graph is *routing_graph*, or made only when they are."""
-    if _SWEEP_FEATURES and _SWEEP_FEATURES[0].map is lanelet_map:
-        return _SWEEP_FEATURES[0]
-    from ..route.geometry import MapFeatures  # noqa: PLC0415
-    from .constraints import create_routing_graph  # noqa: PLC0415
+    """*lanelet_map*'s :class:`~..route.geometry.MapFeatures`, shared with
+    the sweep's constraints and route search
+    (:func:`~..route.geometry.map_features`), so a sweep's cases read its
+    stop lines and traffic side once; its routing graph is *routing_graph*,
+    or made only when they are."""
+    from ..route.geometry import map_features  # noqa: PLC0415
 
-    if routing_graph is None:
-        routing_graph = create_routing_graph(lanelet_map)
-    features = MapFeatures(lanelet_map, routing_graph)
-    _SWEEP_FEATURES[:] = [features]
-    return features
+    return map_features(lanelet_map, routing_graph)
 
 
 @dataclass

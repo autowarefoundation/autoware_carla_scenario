@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -50,6 +50,7 @@ from ..trajectory.relative_lane import (
 )
 from .geometry import (
     MapFeatures,
+    map_features,
     _joined_centreline,
     junction_form,
     junction_turn,
@@ -70,7 +71,12 @@ from .model import (
     tristate_holds,
 )
 from .sight import require_background
-from .stop_index import STOP_LINE_WINDOW_M, TRAFFIC_LIGHT, UNSIGNALISED_KINDS
+from .stop_index import (
+    STOP_KINDS,
+    STOP_LINE_WINDOW_M,
+    TRAFFIC_LIGHT,
+    UNSIGNALISED_KINDS,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,10 +84,12 @@ if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap, RegulatoryElement
     from lanelet2.routing import RoutingGraph
 
-    from .stop_index import StopLineAhead
+#: The lanelets of a lane segment near its end that its stop lines are read
+#: over (:meth:`_Search._stop_window`), and how far along them it ends.
+_StopWindow = tuple[Sequence["ConstLanelet"], float]
 
 # junction_turn is route.geometry's, re-exported where it used to be defined.
-__all__ = ["find_route_matches", "junction_turn", "lane_shape"]
+__all__ = ["find_route_matches", "junction_turn", "lane_shape", "search_features"]
 
 logger = logging.getLogger(__name__)
 
@@ -147,10 +155,17 @@ class _Search:
     _junction_ok: dict[
         tuple[int, tuple[int, ...], Optional[int], Optional[int]], bool
     ] = field(init=False, repr=False, compare=False)
+    #: Whether the lane before junction segment *k* ends at the stop line of
+    #: the way in (:meth:`_junction_holds`), by *k*, the lane's lanelets,
+    #: the way's and the exit.
+    _entry_ok: dict[
+        tuple[int, tuple[int, ...], tuple[int, ...], Optional[int]], bool
+    ] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.found = {}
         self._junction_ok = {}
+        self._entry_ok = {}
 
     # -- the walk ------------------------------------------------------------
 
@@ -260,13 +275,14 @@ class _Search:
         # lanelets' headings.  Into a junction, its way is not known yet: a
         # stop line wanted must be on some way through it, and the way taken
         # is asked once it is known (:meth:`_junction_holds`).
-        if fits:
+        if fits and openers:
             into = nxt_seg.kind == "junction"
+            window = self._stop_window(lanelets, None)
             openers = [
                 nxt
                 for nxt in openers
                 if self._stop_lines_hold(
-                    seg, lanelets, None, (nxt,), then_any=into, only_yes=into
+                    seg, window, (nxt,), then_any=into, only_yes=into
                 )
             ]
         if fits and openers and self._lane_holds(path, starts, k, seg, None):
@@ -362,18 +378,41 @@ class _Search:
                 return False
         return True
 
+    def _stop_window(
+        self, lanelets: Sequence[ConstLanelet], end_s: Optional[float]
+    ) -> _StopWindow:
+        """The lanelets of a lane segment over *lanelets*, ending ``end_s``
+        along the last (its end: ``None``), that its stop lines are read
+        over: those reaching within :data:`~.stop_index.STOP_LINE_WINDOW_M`
+        of its end, and the junction lanelets just before them (where a way
+        through a junction starts counts for a line at its entry)."""
+        f = self.features
+        # How far the window's first lanelet starts before the window does.
+        reach = (
+            f.length(lanelets[-1]) if end_s is None else end_s
+        ) - STOP_LINE_WINDOW_M
+        first = len(lanelets) - 1
+        while first > 0 and reach <= 1e-6:
+            first -= 1
+            reach += f.length(lanelets[first])
+        while first > 0 and f.is_junction(lanelets[first - 1]):
+            first -= 1
+        window = lanelets[first:]
+        end = math.fsum(f.length(ll) for ll in window[:-1])
+        end += f.length(window[-1]) if end_s is None else end_s
+        return window, end
+
     def _stop_lines_hold(
         self,
         seg: LaneSegmentSpec,
-        lanelets: Sequence[ConstLanelet],
-        end_s: Optional[float],
+        window: _StopWindow,
         after: Sequence[ConstLanelet] = (),
         *,
         then_any: bool = False,
         only_yes: bool = False,
     ) -> bool:
-        """Whether lane segment *seg* over *lanelets*, ending ``end_s`` along
-        the last (its end: ``None``) and going on along *after* (then, with
+        """Whether lane segment *seg*, over the lanelets of *window*
+        (:meth:`_stop_window`) and going on along *after* (then, with
         *then_any*, any way on), has the stop lines it asks for: one of its
         kinds within :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of
         its end (:meth:`~.stop_index.StopLineIndex.next_stop_line`, a line
@@ -391,36 +430,30 @@ class _Search:
         ]
         if not wanted:
             return True
-        f = self.features
-        end = math.fsum(f.length(ll) for ll in lanelets[:-1])
-        end += f.length(lanelets[-1]) if end_s is None else end_s
-        way = [*lanelets, *after]
+        near = self._kinds_near(window, after, then_any)
         return all(
-            tristate_holds(
-                value, self._line_near(way, end, kinds, then_any) is not None
-            )
-            for value, kinds in wanted
+            tristate_holds(value, not near.isdisjoint(kinds)) for value, kinds in wanted
         )
 
-    def _line_near(
-        self,
-        way: Sequence[ConstLanelet],
-        at: float,
-        kinds: Iterable[str],
-        then_any: bool = False,
-    ) -> Optional[StopLineAhead]:
-        """The first stop line of one of *kinds* within
-        :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of *at* metres
-        along *way* (then, with *then_any*, any way on), a line at a
-        junction's entry read at that entry."""
-        start = max(0.0, at - STOP_LINE_WINDOW_M)
-        return self.features.stop_lines.next_stop_line(
-            way,
-            start,
-            kinds=kinds,
-            horizon=at + STOP_LINE_WINDOW_M - start,
-            then_any=then_any,
-            boundary=True,
+    def _kinds_near(
+        self, window: _StopWindow, after: Sequence[ConstLanelet], then_any: bool
+    ) -> frozenset[str]:
+        """The kinds of the stop lines within
+        :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of the end of
+        *window* (:meth:`_stop_window`), along it and *after* (then, with
+        *then_any*, any way on), a line at a junction's entry read at that
+        entry: every kind in one walk."""
+        lanelets, end = window
+        start = max(0.0, end - STOP_LINE_WINDOW_M)
+        return frozenset(
+            self.features.stop_lines.nearest_by_kind(
+                [*lanelets, *after],
+                start,
+                kinds=STOP_KINDS,
+                horizon=end + STOP_LINE_WINDOW_M - start,
+                then_any=then_any,
+                boundary=True,
+            )
         )
 
     def _junction_holds(
@@ -454,8 +487,13 @@ class _Search:
         if isinstance(before, LaneSegmentSpec):
             # The lane before it ends at the stop line of this way in.
             lane = path[starts[k - 1] : starts[k]]
-            onward = [*way, *([] if exit_ is None else [exit_])]
-            return self._stop_lines_hold(before, lane, None, onward)
+            entry_key = (k, tuple(int(ll.id) for ll in lane), key[1], key[3])
+            if entry_key not in self._entry_ok:
+                onward = [*way, *([] if exit_ is None else [exit_])]
+                self._entry_ok[entry_key] = self._stop_lines_hold(
+                    before, self._stop_window(lane, None), onward
+                )
+            return self._entry_ok[entry_key]
         return True
 
     def _junction_fits(
@@ -576,24 +614,25 @@ class _Search:
         """The traffic lights governing the way in at junction *way*,
         entered from *entry*: the light whose stop line a lane segment
         ending there reads (:meth:`_stop_lines_hold`), and a light
-        regulating a lanelet of *way* that has no stop line at all."""
-        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
-
+        regulating a lanelet of *way* that has no stop line at all
+        (:meth:`~.stop_index.StopLineIndex.lights_without_line`)."""
         f = self.features
+        index = f.stop_lines
         lead = [] if entry is None else [entry]
-        boundary = math.fsum(f.length(ll) for ll in lead)
-        found = self._line_near([*lead, *way], boundary, (TRAFFIC_LIGHT,))
-        lights = (
-            [] if found is None else [f.stop_lines.element(found.record.element_id)]
+        at = math.fsum(f.length(ll) for ll in lead)
+        start = max(0.0, at - STOP_LINE_WINDOW_M)
+        found = index.next_stop_line(
+            [*lead, *way],
+            start,
+            kinds=(TRAFFIC_LIGHT,),
+            horizon=at + STOP_LINE_WINDOW_M - start,
+            boundary=True,
         )
+        lights = [] if found is None else [index.element(found.record.element_id)]
         seen = {int(light.id) for light in lights}
         for lanelet in way:
-            for element in lanelet.regulatoryElements:
-                if (
-                    int(element.id) not in seen
-                    and f.is_traffic_light(element)
-                    and not regulatory_element_stop_lines(element, set())
-                ):
+            for element in index.lights_without_line(int(lanelet.id)):
+                if int(element.id) not in seen:
                     seen.add(int(element.id))
                     lights.append(element)
         return lights
@@ -609,7 +648,9 @@ class _Search:
             return
         last = self.spec.segments[-1]
         if isinstance(last, LaneSegmentSpec) and not (
-            self._stop_lines_hold(last, path[starts[-1] :], end_s, then_any=True)
+            self._stop_lines_hold(
+                last, self._stop_window(path[starts[-1] :], end_s), then_any=True
+            )
             and self._lane_holds(path, starts, len(starts) - 1, last, end_s)
         ):
             return
@@ -654,6 +695,31 @@ class _Search:
             )
 
 
+def search_features(
+    spec: RouteSearchSpec,
+    lanelet_map: LaneletMap,
+    routing_graph: Optional[RoutingGraph] = None,
+    lanelet2_path: Optional[Path] = None,
+) -> MapFeatures:
+    """The map features a search of *spec* reads: *lanelet_map*'s shared
+    ones (:func:`~.geometry.map_features`), given the static background of
+    the file the map was read from, *lanelet2_path*, when the search asks
+    for a sight distance (:func:`~.sight.require_background`, which keeps
+    one per file; the sight distances measured are kept with it) -- read up
+    front, so a map without a point cloud map is refused before the search,
+    not by whichever junction it meets first.
+
+    Raises:
+        ValueError: If a sight distance is asked for on a map without a
+            static background.
+    """
+    background = require_background(lanelet2_path) if spec.needs_sight else None
+    features = map_features(lanelet_map, routing_graph)
+    if background is not None:
+        features.background = background
+    return features
+
+
 def find_route_matches(
     spec: RouteSearchSpec,
     lanelet_map: LaneletMap,
@@ -663,6 +729,8 @@ def find_route_matches(
     lanelet2_path: Optional[Path] = None,
 ) -> list[RouteMatch]:
     """Every route of *lanelet_map* that matches *spec*, up to ``spec.max_matches``.
+
+    It reads *features*, else the map's shared ones (:func:`search_features`).
 
     Sorted by lanelet ids, then by start, end and segment boundaries; with
     ``spec.seed`` shuffled by it
@@ -681,15 +749,8 @@ def find_route_matches(
             :data:`~.model.TRAFFIC_NAMES`) on a map whose traffic side is not
             told.
     """
-    if routing_graph is None:
-        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
-
-        routing_graph = create_routing_graph(lanelet_map)
-    # Read up front: a map without a point cloud map is refused before the
-    # search, not by whichever junction it meets first.
     if features is None:
-        background = require_background(lanelet2_path) if spec.needs_sight else None
-        features = MapFeatures(lanelet_map, routing_graph, background)
+        features = search_features(spec, lanelet_map, routing_graph, lanelet2_path)
     elif spec.needs_sight and features.background is None:
         raise ValueError(
             "a sight distance needs the map's point cloud map, and the map "
