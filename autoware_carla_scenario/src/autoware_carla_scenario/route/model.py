@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -146,7 +146,7 @@ PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
 #: ``crossing_from_offside``, ``sight_kerb``, ...) and a junction's or a
 #: path's ``turn`` or ``approach`` with one as its value, read by the map's
 #: traffic side (:func:`by_traffic`, :meth:`RouteSearchSpec.by_traffic`);
-#: docs/logical_scenarios.md, "Left- and right-hand traffic".
+#: docs/logical_scenarios.md, "Sides named by the traffic".
 TRAFFIC_NAMES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
 
 
@@ -189,22 +189,30 @@ def _default(spec_field: "Field[Any]") -> Any:
     return spec_field.default
 
 
-def traffic_named(spec: Any) -> list[str]:
+def _traffic_keyed(spec: Any) -> Iterator[tuple[Field[Any], str, str]]:
+    """``(field, stem, name)`` of each field of *spec* (a route segment or a
+    junction path) set and keyed ``<stem>_<name>`` with *name* one of
+    :data:`TRAFFIC_NAMES` (``lanes_kerb``, ``sight_offside``, ...)."""
+    for each in fields(spec):
+        stem, _, name = each.name.rpartition("_")
+        if name in TRAFFIC_NAMES and getattr(spec, each.name) != _default(each):
+            yield each, stem, name
+
+
+def _traffic_named(spec: Any) -> list[str]:
     """What a route segment or junction path *spec* names by the traffic
-    (:data:`TRAFFIC_NAMES`): each set field whose key ends in one, and each
-    field whose value is one -- its paths' included."""
-    out: list[str] = []
+    (:data:`TRAFFIC_NAMES`): each set field keyed by one
+    (:func:`_traffic_keyed`), and each field whose value is one -- its
+    paths' included."""
+    out = [each.name for each, _stem, _name in _traffic_keyed(spec)]
     for each in fields(spec):
         value = getattr(spec, each.name)
         if each.name == "paths":
             out += [
                 f"paths[{i}].{name}"
                 for i, path in enumerate(value)
-                for name in traffic_named(path)
+                for name in _traffic_named(path)
             ]
-        elif each.name.rpartition("_")[2] in TRAFFIC_NAMES:
-            if value != _default(each):
-                out.append(each.name)
         elif isinstance(value, str) and value in TRAFFIC_NAMES:
             out.append(f"{each.name}: {value}")
     return out
@@ -212,20 +220,18 @@ def traffic_named(spec: Any) -> list[str]:
 
 def _by_traffic_fields(spec: Any, traffic_side: Optional[str]) -> Any:
     """*spec* (a route segment or a junction path) with what
-    :func:`traffic_named` finds named by the left and the right instead
+    :func:`_traffic_named` finds named by the left and the right instead
     (:func:`by_traffic`): a set ``<stem>_kerb`` moves to ``<stem>_left`` or
     ``<stem>_right``, which the document left unset
     (:func:`_one_naming`)."""
     changes: dict[str, Any] = {}
+    for each, stem, name in _traffic_keyed(spec):
+        changes[each.name] = _default(each)
+        changes[f"{stem}_{by_traffic(name, traffic_side)}"] = getattr(spec, each.name)
     for each in fields(spec):
         value = getattr(spec, each.name)
-        stem, _, name = each.name.rpartition("_")
         if each.name == "paths":
             changes["paths"] = tuple(_by_traffic_fields(p, traffic_side) for p in value)
-        elif name in TRAFFIC_NAMES:
-            if value != _default(each):
-                changes[each.name] = _default(each)
-                changes[f"{stem}_{by_traffic(name, traffic_side)}"] = value
         elif isinstance(value, str) and value in TRAFFIC_NAMES:
             changes[each.name] = by_traffic(value, traffic_side)
     return replace(spec, **changes) if changes else spec
@@ -235,10 +241,7 @@ def _one_naming(where: str, spec: Any) -> Any:
     """*spec*, a parsed route segment, refused when it sets the same sides
     both by direction (``lanes_left``) and by the traffic (``lanes_kerb``):
     which of them is which depends on the map."""
-    for each in fields(spec):
-        stem, _, name = each.name.rpartition("_")
-        if name not in TRAFFIC_NAMES or getattr(spec, each.name) == _default(each):
-            continue
+    for each, stem, _name in _traffic_keyed(spec):
         for side in SIDES:
             if getattr(spec, f"{stem}_{side}") != _default(each):
                 raise ValueError(
@@ -917,11 +920,11 @@ class RouteSearchSpec:
     def needs_traffic_side(self) -> bool:
         """Whether a segment names a side by the traffic
         (:data:`TRAFFIC_NAMES`): the search needs the map's traffic side."""
-        return any(traffic_named(s) for s in self.segments)
+        return any(_traffic_named(s) for s in self.segments)
 
     def by_traffic(self, traffic_side: Optional[str]) -> "RouteSearchSpec":
         """This search with every side its segments name by the traffic
-        (:func:`traffic_named`) named by the left and the right, where
+        (:func:`_traffic_named`) named by the left and the right, where
         opposite traffic keeps to *traffic_side*
         (:meth:`~.geometry.MapFeatures.traffic_side`): what the search
         matches on a map.
@@ -932,7 +935,7 @@ class RouteSearchSpec:
         """
         if traffic_side is None:
             for index, segment in enumerate(self.segments):
-                named = traffic_named(segment)
+                named = _traffic_named(segment)
                 if named:
                     raise ValueError(
                         f"segments[{index}] names {', '.join(named)} by the "
