@@ -290,7 +290,11 @@ A `null` setting of a `driver.cameras` or `driver.lidars` entry is its default,
 as an absent one, the way a ROS 2 camera's is: `logical_id: null` is
 `camera_front_wide_120fov` (a LiDAR's `lidar_top`), `fov: null` 120 degrees,
 `range_m: null` 100 m; `lens: null` is CARLA's pinhole and a LiDAR's
-`noise_seed: null` the run's seed, as by default. An entry refused names
+`noise_seed: null` the run's seed, as by default. So is a lens setting:
+`linear_cde: null` is `[1.0, 0.0, 0.0]`, and a null `principal_point` is
+refused as an absent one is. A lens list given anything but a list
+(`principal_point: 5`) is refused naming the key
+(`lens.principal_point must be a list of numbers, got 5`). An entry refused names
 itself by its place in the list and its logical id
 (`driver.lidars[1] ('lidar_rear'): LiDAR channels must be positive`), and
 `driver.cameras` and `driver.lidars` must each be a list of mappings.

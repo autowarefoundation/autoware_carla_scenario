@@ -1405,3 +1405,77 @@ def test_a_carla_driver_run_refuses_bare_map_formats_up_front() -> None:
         run.RunConfigError, match=r"^driver\.map_formats must be a list"
     ):
         run.check_run_config(cfg)
+
+
+# ---------------------------------------------------------------------------
+# Null and non-list lens lists (#3844)
+# ---------------------------------------------------------------------------
+
+#: A valid F-theta lens, as a mapping.
+_LENS: dict[str, Any] = {
+    "principal_point": [400.0, 240.0],
+    "pixeldist_to_angle_poly": [0.0, 0.0024],
+    "angle_to_pixeldist_poly": [0.0, 411.0],
+    "max_angle": 1.2,
+}
+
+
+def test_a_null_lens_setting_is_its_default() -> None:
+    """``linear_cde: null`` is its default, not a TypeError (#3844)."""
+    from autoware_carla_scenario.driver.base import DriverCameraLens
+
+    lens = DriverCameraLens.from_mapping(
+        {**_LENS, "linear_cde": None, "reference_poly": None, "model": None}
+    )
+    assert lens == DriverCameraLens.from_mapping(_LENS)
+    assert lens.linear_cde == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [
+        ("principal_point", r"lens\.principal_point must be \[x, y\]"),
+        ("pixeldist_to_angle_poly", r"lens: an F-theta lens needs both"),
+        ("angle_to_pixeldist_poly", r"lens: an F-theta lens needs both"),
+    ],
+)
+def test_a_null_required_lens_list_is_refused_naming_the_camera(
+    key: str, message: str
+) -> None:
+    """A null required list is refused as an absent one, with the camera's
+    prefix, not as a bare TypeError (#3844)."""
+    with pytest.raises(
+        ValueError, match=rf"^driver\.cameras\[0\] \('cam'\): {message}"
+    ):
+        DriverCameraConfig.from_mapping(
+            {"logical_id": "cam", "lens": {**_LENS, key: None}},
+            key="driver.cameras[0]",
+        )
+
+
+@pytest.mark.parametrize("value", [5, 1.5, True, "400", {"x": 400.0}])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "principal_point",
+        "pixeldist_to_angle_poly",
+        "angle_to_pixeldist_poly",
+        "linear_cde",
+    ],
+)
+def test_a_lens_list_that_is_no_list_is_refused_naming_the_camera(
+    key: str, value: Any
+) -> None:
+    """A scalar, a string or a mapping is refused naming the key and the
+    camera, not iterated (#3844)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^driver\.cameras\[0\] \('cam'\): "
+            rf"lens\.{key} must be a list of numbers, got "
+        ),
+    ):
+        DriverCameraConfig.from_mapping(
+            {"logical_id": "cam", "lens": {**_LENS, key: value}},
+            key="driver.cameras[0]",
+        )
