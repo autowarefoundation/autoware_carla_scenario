@@ -257,6 +257,20 @@ def test_what_a_run_only_records_of_its_case_is_not_part_of_it() -> None:
     ) != scenario_hash(_config(ego={"spawn_lanelet_id": 242, "case_count": 2}), CLASS)
 
 
+def test_the_scenarios_copy_of_the_maps_exclusion_list_is_not_part_of_it() -> None:
+    """``scenario.route_exclude`` is ``${map.no_3d_model_lanelet_ids}`` again,
+    which only an unexpanded route search reads (#3835): ``detect-no-3d-model``
+    adding an id leaves an expanded case's hash as it was, as for the map's
+    own list (#2676)."""
+    scenario = {"name": "cut_in", "route": {"lanelet_ids": [101, 102]}}
+    assert scenario_hash(
+        _config(scenario={**scenario, "route_exclude": [3, 4]}), CLASS
+    ) == scenario_hash(_config(scenario={**scenario, "route_exclude": []}), CLASS)
+    assert scenario_hash(_config(scenario=scenario), CLASS) == scenario_hash(
+        _config(scenario={**scenario, "route_exclude": [3]}), CLASS
+    )
+
+
 def test_where_the_traffic_backend_keeps_its_files_is_not_part_of_it() -> None:
     """A SLURM node with a network cache of its own, another SUMO executable
     or SUMO's floating car data recorded is one scenario (#2620); the
