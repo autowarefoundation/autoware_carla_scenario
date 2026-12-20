@@ -63,7 +63,9 @@ from .hdmap_files import (
     STOP_LINES_FILE,  # noqa: F401 -- every name of hdmap_files is here too
     converted_by_another_roadgen,
     default_map_dir,
+    file_digest,
     map_id_for,
+    read_json,  # noqa: F401 -- every name of hdmap_files is here too
     read_manifest,
 )
 
@@ -354,14 +356,6 @@ def _write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
-def _file_digest(path: Path) -> bytes:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.digest()
-
-
 def _provided_digests(
     provided: Mapping[str, Path], given: Mapping[str, bytes]
 ) -> Dict[str, bytes]:
@@ -374,12 +368,12 @@ def _provided_digests(
     """
     digests: Dict[str, bytes] = {}
     for name, path in provided.items():
-        digests[name] = _file_digest(path)
+        digests[name] = file_digest(path)
         # Raises MapResolutionError for a git-lfs pointer, before any set is
         # built: left to propagate, it names the file and `git lfs pull`.
         projector = projector_info_path(path.parent)
         if projector is not None:
-            digests[f"{name}:projector"] = _file_digest(projector)
+            digests[f"{name}:projector"] = file_digest(projector)
     for name, data in given.items():
         digests[name] = hashlib.sha256(data).digest()
     return digests

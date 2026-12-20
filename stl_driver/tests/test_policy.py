@@ -1283,18 +1283,24 @@ class _StopLineMap:
 
 
 def _stop_line_map(
-    directory: Path, lines: list[dict[str, Any]], listed_version: int | None = 2
+    directory: Path,
+    lines: list[dict[str, Any]],
+    version: int | None = None,
+    *,
+    listed: bool = True,
 ) -> _StopLineMap:
     """A set listing ``lines`` in its manifest, as autoware_carla_scenario
-    writes them; ``listed_version`` ``None`` lists no file."""
+    writes them, in a file of ``version`` (this policy's by default);
+    ``listed`` false lists no file."""
     from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
 
+    version = STOP_LINES_VERSION if version is None else version
     (directory / "stop_lines.json").write_text(
-        json.dumps({"version": STOP_LINES_VERSION, "stop_lines": lines})
+        json.dumps({"version": version, "stop_lines": lines})
     )
     manifest: dict[str, Any] = {"map_id": "m", "formats": {}}
-    if listed_version is not None:
-        manifest["stop_lines"] = {"path": "stop_lines.json", "version": listed_version}
+    if listed:
+        manifest["stop_lines"] = {"path": "stop_lines.json", "version": version}
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
     return _StopLineMap(directory)
 
@@ -1331,10 +1337,10 @@ def _line(x: float, *lanes: dict[str, Any], kind: str = "stop_sign", y=None) -> 
 
 
 def _crossings(ctx, route=None):
-    from stl_driver.policy import _Crossings, _stop_lines_ahead
+    from stl_driver.policy import _stop_lines_ahead
 
     route = straight_route() if route is None else route
-    return _stop_lines_ahead(ctx, route, Pose.identity(), 0, _Crossings())
+    return _stop_lines_ahead(ctx, route, Pose.identity())
 
 
 def test_the_stop_lines_the_route_crosses_are_read_off_the_map_set(tmp_path):
@@ -1360,13 +1366,11 @@ def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
         # Beside the route: not crossed.
         _line(27.0, _ONCOMING_LANE),
         _line(30.0),
-        _line(40.0, kind="detection_area"),
     ]
     ctx = dataclasses.replace(context(route=straight_route()), map=_stop_line_map(tmp_path, lines))
     found = _crossings(ctx)
     assert [(c["route_m"], c["kind"]) for c in found] == [
         (pytest.approx(30.0), "stop_sign"),
-        (pytest.approx(40.0), "detection_area"),
         (pytest.approx(50.0), "road_marking"),
     ]
 
@@ -1377,14 +1381,14 @@ def test_without_a_listed_file_of_this_version_there_is_none(tmp_path, caplog):
     assert _crossings(context(route=straight_route())) == []
     unlisted = tmp_path / "unlisted"
     unlisted.mkdir()
-    road = _stop_line_map(unlisted, [_line(30.0)], listed_version=None)
+    road = _stop_line_map(unlisted, [_line(30.0)], listed=False)
     assert _crossings(dataclasses.replace(ctx, map=road)) == []
     other = tmp_path / "other"
     other.mkdir()
-    road = _stop_line_map(other, [_line(30.0)], listed_version=1)
+    road = _stop_line_map(other, [_line(30.0)], 2)
     with caplog.at_level(logging.WARNING):
         assert _crossings(dataclasses.replace(ctx, map=road)) == []
-    assert "stop lines version 1" in caplog.text
+    assert "is version 2" in caplog.text
 
 
 def test_a_stop_line_ahead_is_stopped_at(tmp_path):
@@ -1400,9 +1404,9 @@ def test_a_stop_line_ahead_is_stopped_at(tmp_path):
     assert plain["plan_mean_speed_mps"] > scalars["plan_mean_speed_mps"]
 
 
-def test_a_detection_area_s_line_is_not_stopped_at(tmp_path):
-    """Autoware stops there only for an obstacle in the area, which the
-    collision rules keep clear of already (#3776)."""
+def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
+    """The runtime lists none: a detection area's, say, which Autoware stops
+    at only for an obstacle in the area (#3776)."""
     road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
     ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
     assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0

@@ -195,22 +195,24 @@ def _by_x(lines: list[Any]) -> dict[float, Any]:
     }
 
 
-def test_a_stop_sign_a_road_marking_and_a_detection_area_are_listed(
+def test_a_stop_sign_s_and_a_road_marking_s_lines_are_listed(
     lanelet_map: Any,
 ) -> None:
-    """Each with its kind: the policy stops at the first two only (#3776)."""
+    """Each with its kind: the lines the policy stops at (#3776)."""
     lines = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
     assert {x: line.kind for x, line in lines.items()} == {
         LINE_X[SIGN]: "stop_sign",
         LINE_X[MARKING]: "road_marking",
-        LINE_X[AREA]: "detection_area",
         LINE_X[WESTBOUND]: "stop_sign",
     }
 
 
-def test_a_light_s_line_and_a_lone_line_are_not(lanelet_map: Any) -> None:
+def test_a_light_s_a_detection_area_s_and_a_lone_line_are_not(
+    lanelet_map: Any,
+) -> None:
     xs = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
     assert LINE_X[LIGHT] not in xs
+    assert LINE_X[AREA] not in xs
     assert LINE_X[LONE] not in xs
 
 
@@ -261,7 +263,7 @@ def test_the_file_is_in_the_local_frame_and_listed_in_the_manifest(
     assert document["frame"] == "local"
     assert document["key"] == key
     lines = unsignalled_stop_lines(features)
-    assert len(document["stop_lines"]) == len(lines) == 4
+    assert len(document["stop_lines"]) == len(lines) == 3
     for line, entry in zip(lines, document["stop_lines"]):
         assert entry["kind"] == line.kind
         assert entry["element_id"] == line.element_id
@@ -364,7 +366,7 @@ def test_the_stl_driver_policy_reads_what_is_written(
 
     assert along(0.0) == [(LINE_X[SIGN], "stop_sign")]
     assert along(20.0) == [(LINE_X[MARKING], "road_marking")]
-    assert along(40.0) == [(LINE_X[AREA], "detection_area")]
+    assert along(40.0) == []
     assert along(60.0) == []
     assert along(100.0, westbound=True) == [(LINE_X[WESTBOUND], "stop_sign")]
     # Eastbound on the westbound lane: against the way it runs.

@@ -23,7 +23,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -182,10 +182,15 @@ def _osm_tags(element: ET.Element) -> dict[str, str]:
     return {t.get("k", ""): t.get("v", "") for t in element.iter("tag")}
 
 
-def _in_polygon(x: float, y: float, outline: np.ndarray) -> bool:
-    """Even-odd rule."""
+def _in_polygon(
+    x: float, y: float, outline: np.ndarray, previous: np.ndarray | None = None
+) -> bool:
+    """Even-odd rule; ``previous`` is each vertex's previous one (the
+    outline rolled by one), when it is held already."""
     xs, ys = outline[:, 0], outline[:, 1]
-    xj, yj = np.roll(xs, 1), np.roll(ys, 1)
+    if previous is None:
+        previous = np.roll(outline, 1, axis=0)
+    xj, yj = previous[:, 0], previous[:, 1]
     crosses = (ys > y) != (yj > y)
     with np.errstate(divide="ignore", invalid="ignore"):
         at = (xj - xs) * (y - ys) / (yj - ys) + xs
@@ -227,11 +232,16 @@ def _junction_ahead(
 _UNREADABLE_MAPS: set[str] = set()
 
 #: The manifest of a map set (``carla_driver_interface.hdmap``'s), whose
-#: ``stop_lines`` entry names the set's stop-line file and its version.
+#: ``stop_lines`` entry names the set's stop-line file.
 MANIFEST_FILE = "manifest.json"
-#: The stop-line file's version this policy reads: a set listing another is
-#: read as having none, with a warning.
-STOP_LINES_VERSION = 2
+#: The stop-line file's version this policy reads (the file's own
+#: ``version``): a set holding another is read as having none, with a
+#: warning.
+STOP_LINES_VERSION = 3
+#: The kinds of line the file lists and the core reads (``StopLineKind``):
+#: the lines a vehicle stops at that no traffic light governs. The runtime
+#: lists no other; a line of another kind is dropped as it is read.
+_STOP_LINE_KINDS = frozenset({"stop_sign", "road_marking"})
 
 #: How far, in degrees, the route may run off the way a lanelet a stop line
 #: lies across runs and still be on it: junction lanelets overlap, and a
@@ -242,13 +252,36 @@ _ALONG_LANELET_DEG = 45.0
 _ON_LANELET_M = 0.1
 
 
+class _Outline(NamedTuple):
+    """A lanelet's outline (``(N, 2)``, ``local`` frame) with what the
+    polygon tests ask of it worked out once: the vector from each vertex to
+    the next (its edge) and that edge's squared length, and the even-odd
+    rule's previous vertex of each."""
+
+    points: np.ndarray
+    edges: np.ndarray
+    length2: np.ndarray
+    previous: np.ndarray
+
+    @classmethod
+    def of(cls, points: np.ndarray) -> _Outline:
+        edges = np.roll(points, -1, axis=0) - points
+        return cls(
+            points,
+            edges,
+            np.einsum("ij,ij->i", edges, edges),
+            np.roll(points, 1, axis=0),
+        )
+
+
 class _StopLines:
     """A map set's stop lines no traffic light governs, as autoware_carla_scenario
     lists them (``driver/stop_signs.py`` there): each with its kind, and the
     lanelets it lies across, their outlines and the way each runs, in the
     ``local`` frame. Which lines count and which lanes each stops is the
-    runtime's to say; the policy only finds where its route crosses one on a
-    lanelet it lies across."""
+    runtime's to say -- it lists only the lines a vehicle stops at; the
+    policy only finds where its route crosses one on a lanelet it lies
+    across."""
 
     def __init__(self, path: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -259,8 +292,10 @@ class _StopLines:
             )
         lines: list[np.ndarray] = []
         kinds: list[str] = []
-        lanes: list[list[tuple[np.ndarray, float]]] = []
+        lanes: list[list[tuple[_Outline, float]]] = []
         for entry in data["stop_lines"]:
+            if str(entry["kind"]) not in _STOP_LINE_KINDS:
+                continue
             points = np.asarray(entry["points"], dtype=np.float64).reshape(-1, 2)
             on = [
                 (
@@ -269,13 +304,15 @@ class _StopLines:
                 )
                 for lanelet in entry["lanelets"]
             ]
-            on = [
-                (o, h) for o, h in on if len(o) >= 3 and np.isfinite(o).all() and math.isfinite(h)
+            usable = [
+                (_Outline.of(o), h)
+                for o, h in on
+                if len(o) >= 3 and np.isfinite(o).all() and math.isfinite(h)
             ]
-            if len(points) >= 2 and np.isfinite(points).all() and on:
+            if len(points) >= 2 and np.isfinite(points).all() and usable:
                 lines.append(points)
                 kinds.append(str(entry["kind"]))
-                lanes.append(on)
+                lanes.append(usable)
         self.lines = lines
         self.kinds = kinds
         self.lanes = lanes
@@ -334,14 +371,11 @@ class _StopLines:
         return found
 
 
-def _near_polygon(point: np.ndarray, outline: np.ndarray, within_m: float) -> bool:
+def _near_polygon(point: np.ndarray, outline: _Outline, within_m: float) -> bool:
     """Whether ``point`` lies in ``outline`` or within ``within_m`` of its edge."""
-    x, y = float(point[0]), float(point[1])
-    if _in_polygon(x, y, outline):
+    if _in_polygon(float(point[0]), float(point[1]), outline.points, outline.previous):
         return True
-    p, q = outline, np.roll(outline, -1, axis=0)
-    d = q - p
-    length2 = np.einsum("ij,ij->i", d, d)
+    p, d, length2 = outline.points, outline.edges, outline.length2
     with np.errstate(divide="ignore", invalid="ignore"):
         s = np.clip(np.einsum("ij,ij->i", point - p, d) / length2, 0.0, 1.0)
     s = np.where(length2 > 0.0, s, 0.0)
@@ -354,20 +388,24 @@ def _stop_lines_of(path: str, _mtime_ns: int) -> _StopLines:
     return _StopLines(Path(path))
 
 
-def _stop_lines_file(directory: Path) -> Path | None:
+@lru_cache(maxsize=16)
+def _listed_stop_lines(directory: str, _manifest_mtime_ns: int) -> Path | None:
     """The stop-line file the manifest of the set at ``directory`` lists,
-    ``None`` when it lists none; a listed version this policy does not read
-    is a ``ValueError``."""
-    manifest = json.loads((directory / MANIFEST_FILE).read_text(encoding="utf-8"))
+    ``None`` when it lists none: read once a version of the manifest. The
+    file says its own version (:class:`_StopLines`)."""
+    path = Path(directory)
+    manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
     entry = manifest.get("stop_lines")
     if entry is None:
         return None
-    if entry.get("version") != STOP_LINES_VERSION:
-        raise ValueError(
-            f"the map set lists stop lines version {entry.get('version')!r}; "
-            f"this policy reads version {STOP_LINES_VERSION}"
-        )
-    return directory / str(entry["path"])
+    return path / str(entry["path"])
+
+
+def _stop_lines_file(directory: Path) -> Path | None:
+    """:func:`_listed_stop_lines` of the set at ``directory``, its manifest
+    parsed again only when it changes, not every step."""
+    manifest = directory / MANIFEST_FILE
+    return _listed_stop_lines(str(directory), manifest.stat().st_mtime_ns)
 
 
 def _route_local(route: np.ndarray, anchor: Pose) -> np.ndarray:
@@ -375,41 +413,8 @@ def _route_local(route: np.ndarray, anchor: Pose) -> np.ndarray:
     return anchor.transform_points(route.reshape(-1, 3))[:, :2]
 
 
-class _Crossings:
-    """The stop lines each session's route crosses, worked out once for each
-    route the runtime sends (``route_timestamp_us``), not again for each
-    drive on it."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._by_session: dict[str, tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
-
-    def get(
-        self,
-        session: str,
-        key: tuple[Any, ...],
-        work_out: Callable[[], list[dict[str, Any]]],
-    ) -> list[dict[str, Any]]:
-        with self._lock:
-            held = self._by_session.get(session)
-        if held is not None and held[0] == key:
-            return held[1]
-        found = work_out()
-        with self._lock:
-            self._by_session[session] = (key, found)
-        return found
-
-    def forget(self, session: str) -> None:
-        with self._lock:
-            self._by_session.pop(session, None)
-
-
 def _stop_lines_ahead(
-    ctx: DriveContext,
-    route: np.ndarray,
-    anchor: Pose | None,
-    route_timestamp_us: int,
-    cache: _Crossings,
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
 ) -> list[dict[str, Any]]:
     """The stop lines no light governs that the route crosses, in order
     along it, as the core's ``stop_lines`` reads them (the core picks the one
@@ -434,12 +439,10 @@ def _stop_lines_ahead(
             _UNREADABLE_MAPS.add(key)
             logger.warning("cannot read the stop lines of %s: %s", directory, error)
         return []
-    return cache.get(
-        ctx.session.uuid,
-        # The route's content too: a runtime that sends no timestamp sends 0.
-        (id(lines), route_timestamp_us, hash(route.tobytes())),
-        lambda: lines.crossings(_route_local(route, anchor)),
-    )
+    # Every step: the runtime sends a rolling window of the route in the rig
+    # frame, which moves with the vehicle, so a crossing found on one step's
+    # route is seldom asked of the same route again.
+    return lines.crossings(_route_local(route, anchor))
 
 
 class EgoPolicy(BaseDriver):
@@ -516,7 +519,6 @@ class EgoPolicy(BaseDriver):
         self._rollouts: OrderedDict[str, _core.Driver] = OrderedDict()
         self._rollouts_lock = threading.Lock()
         self._actor_readings = _ActorReadingLog()
-        self._crossings = _Crossings()
 
     def _new_driver(self) -> _core.Driver:
         """A core driver for one session, with this policy's config and rules."""
@@ -531,13 +533,11 @@ class EgoPolicy(BaseDriver):
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._remember(session.uuid, driver)
-        self._crossings.forget(session.uuid)
 
     def on_session_close(self, session: SessionState) -> None:
         """Forget this rollout's state, and only this one's."""
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
-        self._crossings.forget(session.uuid)
 
     def _memory(self, uuid: str) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,
@@ -568,8 +568,7 @@ class EgoPolicy(BaseDriver):
         """
         self._rollouts[uuid] = driver
         while len(self._rollouts) > max(1, self.max_remembered_rollouts):
-            evicted, _ = self._rollouts.popitem(last=False)
-            self._crossings.forget(evicted)
+            self._rollouts.popitem(last=False)
         return driver
 
     def warm_up(self) -> None:
@@ -612,7 +611,6 @@ class EgoPolicy(BaseDriver):
         # the session concurrently, but the search must not block them.
         with session.lock:
             route = np.asarray(session.route_waypoints_in_rig, dtype=np.float64)
-            route_timestamp_us = int(session.route_timestamp_us)
             anchor = session.latest_pose()
             speed_mps = float(session.speed_mps())
             state = session.latest_dynamic_state()
@@ -626,7 +624,7 @@ class EgoPolicy(BaseDriver):
         if junction is not None:
             step_input["junction_ahead_m"] = junction.entry_m
             step_input["junction_exit_m"] = junction.exit_m
-        stop_lines = _stop_lines_ahead(ctx, route, anchor, route_timestamp_us, self._crossings)
+        stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
         road = None if ctx.map is None else _RoadQuery(ctx.map)

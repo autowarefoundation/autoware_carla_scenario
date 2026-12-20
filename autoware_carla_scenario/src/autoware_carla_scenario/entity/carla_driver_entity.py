@@ -22,7 +22,6 @@ then the entity is not initialized, so the runner holds the scenario clock.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import importlib.util
 import logging
 import math
@@ -1490,11 +1489,12 @@ def _write_stop_lines(directory: Path) -> None:
     goes on.
     """
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+    from ..driver.hdmap_files import file_digest  # noqa: PLC0415
     from ..driver.stop_signs import write_stop_lines  # noqa: PLC0415
 
     try:
         mm = MapManager.get_instance()
-        digest = hashlib.sha256(Path(mm.lanelet2_path).read_bytes()).hexdigest()
+        digest = file_digest(Path(mm.lanelet2_path)).hex()
         write_stop_lines(directory, mm.features, mm.mgrs_offset, digest)
     except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
         logger.warning(
