@@ -739,6 +739,12 @@ class TestJunctions:
 
 
 class TestLanes:
+    @pytest.fixture(scope="class")
+    def junction_stops(self) -> tuple[Any, Any]:
+        """The crossroads with its stop lines on the junction lanelets."""
+        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
+        return lanelet_map, rm.routing_graph(lanelet_map)
+
     def test_lanes_beside_and_stop_lines(self, road: tuple[Any, Any]) -> None:
         matches = _find(
             road,
@@ -807,11 +813,11 @@ class TestLanes:
         assert found(stop_line="no") is not reached
         assert found(traffic_light_stop_line="no") is not reached
 
-    def test_a_stop_sign_s_line_at_the_junction_entry(self) -> None:
-        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
-        road = (lanelet_map, rm.routing_graph(lanelet_map))
+    def test_a_stop_sign_s_line_at_the_junction_entry(
+        self, junction_stops: tuple[Any, Any]
+    ) -> None:
         matches = _find(
-            road,
+            junction_stops,
             segments=[
                 _lane(stop_line="yes", traffic_light_stop_line="no"),
                 _junction(turn="straight"),
@@ -820,14 +826,12 @@ class TestLanes:
         assert [m.lanelet_ids for m in matches] == [(rm.S_IN, rm.J[("S", "N")])]
 
     def test_a_lane_not_led_into_a_junction_reads_its_last_lanelet_only(
-        self,
+        self, junction_stops: tuple[Any, Any]
     ) -> None:
         """Without a junction segment after it, a segment ending at the
         junction does not read the junction lanelets' stop lines."""
-        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
-        road = (lanelet_map, rm.routing_graph(lanelet_map))
-        assert _find(road, segments=[_lane(stop_line="yes")]) == []
-        alone = _find(road, segments=[_lane(stop_line="no")])
+        assert _find(junction_stops, segments=[_lane(stop_line="yes")]) == []
+        alone = _find(junction_stops, segments=[_lane(stop_line="no")])
         assert (rm.W_IN1, rm.W_IN2) in [m.lanelet_ids for m in alone]
         assert (rm.S_IN,) in [m.lanelet_ids for m in alone]
 
