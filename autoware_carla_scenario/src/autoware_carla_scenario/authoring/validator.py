@@ -16,7 +16,15 @@ import keyword
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import Annotated, Any, Literal, Optional, get_args, get_origin
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+    get_args,
+    get_origin,
+)
 
 from .models import (
     AUTO_MODEL,
@@ -112,6 +120,9 @@ from .registry import (
     read_bool,
     searchable_lanelet_fields,
 )
+
+if TYPE_CHECKING:
+    from pydantic import ValidationError
 
 __all__ = [
     "Issue",
@@ -3485,18 +3496,27 @@ def _resolved(
     try:
         resolved = resolve_document(document, values=values, strict=False)
     except ValidationError as exc:
-        written = _written_paths(kind_choices)
-        for error in exc.errors():
-            if error["type"] == "string_type":
-                # The expression branch of a number-or-expression field.
-                continue
-            out.issues.append(
-                written(
-                    Issue("error", _loc_path(error["loc"]), f"{label}: {error['msg']}.")
-                )
-            )
+        out.issues.extend(resolution_issues(exc, kind_choices, label))
         return None, kind_choices
     return resolved, kind_choices
+
+
+def resolution_issues(
+    exc: ValidationError, kind_choices: Mapping[int, int], label: str = ""
+) -> tuple[Issue, ...]:
+    """The errors of *exc*, raised by :func:`~.parameters.resolve_document`
+    when a value an expression gives is one its field refuses (a negative
+    size), as issues at the paths their fields have as written
+    (:func:`_written_paths`, *kind_choices* the choice each entity whose kind
+    is chosen takes), each message after *label* when one is given."""
+    written = _written_paths(kind_choices)
+    prefix = f"{label}: " if label else ""
+    return tuple(
+        written(Issue("error", _loc_path(error["loc"]), f"{prefix}{error['msg']}."))
+        for error in exc.errors()
+        # The expression branch of a number-or-expression field.
+        if error["type"] != "string_type"
+    )
 
 
 def _case_report(
