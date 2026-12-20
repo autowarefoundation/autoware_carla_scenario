@@ -182,6 +182,99 @@ class TestExportingFromATemplate:
         assert "lock template format" in capsys.readouterr().err
 
 
+class TestATemplateExportReplacesTheTarget:
+    """With *force*, a template export replaces what is at the target as the
+    uv path does (#3847): through ``_put_in_place``, not ``rmtree``."""
+
+    NAME = "my_cut_in_scenario"
+
+    def test_without_force_an_occupied_target_is_refused(self, tmp_path: Path) -> None:
+        package = tmp_path / self.NAME
+        package.mkdir()
+        (package / "PREVIOUS").write_text("old", encoding="utf-8")
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), tmp_path, lock_template=_template())
+        assert sorted(p.name for p in package.iterdir()) == ["PREVIOUS"]
+        assert [p.name for p in tmp_path.iterdir()] == [self.NAME]
+
+    def test_force_replaces_a_dangling_link(self, tmp_path: Path) -> None:
+        package = tmp_path / self.NAME
+        package.symlink_to(tmp_path / "missing")
+        result = export_package(
+            new_document(), tmp_path, force=True, lock_template=_template()
+        )
+        assert result.root == package
+        assert not package.is_symlink() and package.is_dir()
+        assert (package / "uv.lock").is_file()
+        assert [p.name for p in tmp_path.iterdir()] == [self.NAME]
+
+    def test_force_replaces_a_link_to_a_directory_not_the_directory(
+        self, tmp_path: Path
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "KEEP").write_text("keep", encoding="utf-8")
+        destination = tmp_path / "out"
+        destination.mkdir()
+        package = destination / self.NAME
+        package.symlink_to(elsewhere, target_is_directory=True)
+
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), destination, lock_template=_template())
+        assert package.is_symlink()
+
+        export_package(
+            new_document(), destination, force=True, lock_template=_template()
+        )
+        assert not package.is_symlink()
+        assert (package / "uv.lock").is_file()
+        assert sorted(p.name for p in elsewhere.iterdir()) == ["KEEP"]
+        assert [p.name for p in destination.iterdir()] == [self.NAME]
+
+    def test_force_removes_a_stale_wheelhouse(self, tmp_path: Path) -> None:
+        package = tmp_path / self.NAME
+        wheelhouse = tmp_path / f"{self.NAME}_wheelhouse"
+        package.mkdir()
+        (package / "PREVIOUS").write_text("old", encoding="utf-8")
+        wheelhouse.mkdir()
+        (wheelhouse / "old-0.1.0-py3-none-any.whl").write_text("", encoding="utf-8")
+
+        result = export_package(
+            new_document(), tmp_path, force=True, lock_template=_template()
+        )
+        assert result.manifest["wheelhouse"] is None
+        assert not (package / "PREVIOUS").exists()
+        assert (package / "uv.lock").is_file()
+        assert not wheelhouse.exists() and not wheelhouse.is_symlink()
+        assert [p.name for p in tmp_path.iterdir()] == [self.NAME]
+
+    def test_a_failed_replace_leaves_the_previous_export(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        package = tmp_path / self.NAME
+        wheelhouse = tmp_path / f"{self.NAME}_wheelhouse"
+        package.mkdir()
+        (package / "PREVIOUS").write_text("old", encoding="utf-8")
+        wheelhouse.mkdir()
+        (wheelhouse / "old-0.1.0-py3-none-any.whl").write_text("", encoding="utf-8")
+
+        def _fail(src: str, dst: str) -> str:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(shutil, "move", _fail)
+        with pytest.raises(OSError, match="disk full"):
+            export_package(
+                new_document(), tmp_path, force=True, lock_template=_template()
+            )
+        assert sorted(p.name for p in package.iterdir()) == ["PREVIOUS"]
+        assert sorted(p.name for p in wheelhouse.iterdir()) == [
+            "old-0.1.0-py3-none-any.whl"
+        ]
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+            [package.name, wheelhouse.name]
+        )
+
+
 def test_the_command_writes_a_template(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
