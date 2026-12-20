@@ -4,7 +4,7 @@
 // reads it instead of building it (#3692). The worker mounts Emscripten's
 // IDBFS on the framework's derived-data directory (boot.py's derived_dir),
 // reads it in once, and saves it after each run, pruned to a budget: the
-// least recently used files go first (a cache entry read is touched).
+// least recently used files go first (a road-network entry read is touched).
 //
 // IndexedDB may be missing or refuse (a private window, a full disk): then
 // the directory stays in memory, as it was before, and runs build the roads.
