@@ -5,12 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
-from ...enum_settings import enum_setting
 from ...route.active import map_traffic_side
 from ...utils.turn_indicator import (
+    RequestedIndicator,
     TurnIndicatorState,
     is_vehicle,
     on_map,
+    requested_indicator,
     turn_indicators_of,
 )
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -19,7 +20,7 @@ from .base import CompositionCondition
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-__all__ = ["TurnIndicatorCondition", "TurnIndicatorState"]
+__all__ = ["RequestedIndicator", "TurnIndicatorCondition", "TurnIndicatorState"]
 
 
 class TurnIndicatorCondition(CompositionCondition):
@@ -32,29 +33,25 @@ class TurnIndicatorCondition(CompositionCondition):
 
     Args:
         entity_name: The ``role_name`` attribute of the vehicle to evaluate.
-        state: The turn indicators expected, e.g. :attr:`TurnIndicatorState.LEFT`;
-            ``KERB`` / ``OFFSIDE`` are named by the traffic and read by the
-            loaded map's traffic side on the first check
+        state: The turn indicators expected, e.g. :attr:`TurnIndicatorState.LEFT`,
+            or :attr:`RequestedIndicator.KERB`, read on the loaded map
             (:func:`~autoware_carla_scenario.utils.turn_indicator.on_map`).
         label: Human-readable identifier for this condition.
     """
 
     # Declared for the static check (docs/typecheck.md).
-    _state: TurnIndicatorState
-    _shown: Optional[TurnIndicatorState]
+    _state: RequestedIndicator
 
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
-        state: TurnIndicatorState,
+        state: Union[RequestedIndicator, TurnIndicatorState],
         *,
         label: str,
     ) -> None:
         super().__init__(entity_name=entity_name, label=label)
         # A name as text matched no state: the condition never held (#3292).
-        self._state = enum_setting("state", TurnIndicatorState, state)
-        # The state as LEFT / RIGHT on the map, read on the first check.
-        self._shown = None
+        self._state = requested_indicator(state)
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
@@ -76,15 +73,14 @@ class TurnIndicatorCondition(CompositionCondition):
         entity = find_actor_by_role_name(world, self._entity_name)
         if entity is None or not is_vehicle(entity):
             return None
-        if self._shown is None:
-            self._shown = on_map(self._state, map_traffic_side)
-        if turn_indicators_of(entity) != self._shown:
+        shown = on_map(self._state, map_traffic_side)
+        if turn_indicators_of(entity) != shown:
             return None
         return ScenarioResult(
             passed=True,
             message=(
                 f"Entity '{self._entity_name}' turn indicators are"
-                f" {self._shown.name.lower()}"
+                f" {shown.name.lower()}"
             ),
             elapsed_seconds=elapsed,
         )

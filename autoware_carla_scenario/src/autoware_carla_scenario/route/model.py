@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
+from functools import cached_property
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
@@ -171,12 +172,9 @@ def parse_placement_side(where: str, value: Any) -> str:
     Raises:
         ValueError: *value* is none of them, naming *where*.
     """
-    side = PLACEMENT_SIDE_ALIASES.get(value, value) if isinstance(value, str) else value
-    if side not in PLACEMENT_SIDES:
-        raise ValueError(
-            f"{where} must be one of {list(PLACEMENT_SIDES)}, got {value!r}"
-        )
-    return str(side)
+    if isinstance(value, str):
+        value = PLACEMENT_SIDE_ALIASES.get(value.strip(), value)
+    return _choice(where, value, PLACEMENT_SIDES, None)
 
 
 def by_traffic(
@@ -443,11 +441,14 @@ class LaneSegmentSpec:
             (``no``), or either.
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
-        stop_line: Whether its last lanelet has a stop line the segment
-            reaches: cut short part-way into that lanelet, one no further
-            along it than the segment ends.
-        traffic_light_stop_line: Whether its last lanelet's stop line belongs
-            to a traffic light (one the segment reaches, likewise).
+        stop_line: Whether the segment ends at a stop line: one its last
+            lanelet has that the segment reaches (cut short part-way into
+            that lanelet, one no further along it than the segment ends),
+            or, followed by a junction segment, one the junction's first
+            lanelet has at its entry (Autoware maps put it there;
+            :meth:`~.geometry.MapFeatures.approach_stop_lines`).
+        traffic_light_stop_line: Whether that stop line belongs to a traffic
+            light.
         private: Whether its lanelets lie in a private area (a car park, a
             site) off the public road: every one (``yes``), none (``no``),
             or either.
@@ -593,6 +594,16 @@ class JunctionSegmentSpec:
         """The wanted sight distance on *side* (one of :data:`SIGHT_SIDES`
         or :data:`TRAFFIC_NAMES`)."""
         return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
+
+    @cached_property
+    def sights(self) -> tuple[tuple[str, Range], ...]:
+        """``(side, wanted)`` for each of :data:`SIGHT_SIDES` the segment
+        asks a sight distance on: what a search, given the segment named by
+        direction (:meth:`RouteSearchSpec.by_traffic`), checks a junction
+        against."""
+        return tuple(
+            (side, self.sight(side)) for side in SIGHT_SIDES if self.sight(side).is_set
+        )
 
     @property
     def needs_sight(self) -> bool:
@@ -867,11 +878,7 @@ def _finite(name: str, value: Any, default: float) -> float:
 def _placement_side(name: str, value: Any) -> str:
     """A placement's side a route search sets under *name*
     (:func:`parse_placement_side`); null is ``left``."""
-    if value is None:
-        return "left"
-    return parse_placement_side(
-        name, value.strip() if isinstance(value, str) else value
-    )
+    return "left" if value is None else parse_placement_side(name, value)
 
 
 def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:

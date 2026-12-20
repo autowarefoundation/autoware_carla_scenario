@@ -63,13 +63,12 @@ from .model import (
     STRAIGHT_MAX_TURN_DEG,
     JunctionSegmentSpec,
     LaneSegmentSpec,
-    Range,
     RouteMatch,
     RouteSearchSpec,
     RouteSegmentMatch,
     tristate_holds,
 )
-from .sight import SIGHT_SIDES, require_background
+from .sight import require_background
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -144,23 +143,10 @@ class _Search:
     _junction_ok: dict[
         tuple[int, tuple[int, ...], Optional[int], Optional[int]], bool
     ] = field(init=False, repr=False, compare=False)
-    # The sight distances each segment asks for, by side (one of
-    # SIGHT_SIDES: the spec names its sides by direction, by_traffic()).
-    _sights: tuple[tuple[tuple[str, Range], ...], ...] = field(
-        init=False, repr=False, compare=False
-    )
 
     def __post_init__(self) -> None:
         self.found = {}
         self._junction_ok = {}
-        self._sights = tuple(
-            tuple(
-                (side, seg.sight(side))
-                for side in SIGHT_SIDES
-                if isinstance(seg, JunctionSegmentSpec) and seg.sight(side).is_set
-            )
-            for seg in self.spec.segments
-        )
 
     # -- the walk ------------------------------------------------------------
 
@@ -266,8 +252,20 @@ class _Search:
             for nxt in successors
             if f.is_junction(nxt) == (nxt_seg.kind == "junction")
         ]
-        if fits and openers and self._lane_holds(path, starts, k, seg, None):
+        # Into a junction, the stop line may be the junction lanelet's: asked
+        # per opener; otherwise once, of the last lanelet alone.
+        into_junction = nxt_seg.kind == "junction"
+        if (
+            fits
+            and openers
+            and self._lane_holds(path, starts, k, seg, None)
+            and (into_junction or self._stop_lines_hold(seg, path[-1], None, None))
+        ):
             for nxt in openers:
+                if into_junction and not self._stop_lines_hold(
+                    seg, path[-1], None, nxt
+                ):
+                    continue
                 path.append(nxt)
                 self._extend(path, k + 1, starts + [len(path) - 1])
                 path.pop()
@@ -334,7 +332,8 @@ class _Search:
         seg: LaneSegmentSpec,
         end_s: Optional[float],
     ) -> bool:
-        """Whether lane segment *k* (ending at ``end_s`` on its last lanelet) fits."""
+        """Whether lane segment *k* (ending at ``end_s`` on its last lanelet)
+        fits, its stop lines aside (:meth:`_stop_lines_hold`)."""
         f = self.features
         end = starts[k + 1] if k + 1 < len(starts) else len(path)
         lanelets = path[starts[k] : end]
@@ -349,27 +348,34 @@ class _Search:
                 return False
             if not tristate_holds(seg.private, f.is_private(ll)):
                 return False
-        last = lanelets[-1]
-        stop_s = f.length(last) if end_s is None else end_s
-        stop_line = f.has_stop_line(last)
-        traffic_light_stop_line = f.has_traffic_light_stop_line(last)
-        if stop_s < f.length(last) - 1e-9:
-            # Cut short of its last lanelet's end, the segment reaches only
-            # the stop lines up to where it ends (#2807).
-            stop_line = stop_line and f.stop_line_by(last, stop_s, False)
-            traffic_light_stop_line = traffic_light_stop_line and f.stop_line_by(
-                last, stop_s, True
-            )
-        if not tristate_holds(seg.stop_line, stop_line):
-            return False
-        if not tristate_holds(seg.traffic_light_stop_line, traffic_light_stop_line):
-            return False
         if seg.shape != "any":
+            last = lanelets[-1]
+            stop_s = f.length(last) if end_s is None else end_s
             start_s = self._start_trim(path, starts) if k == 0 else 0.0
             turned = _net_heading_change(lanelets, start_s, stop_s)
             if lane_shape(turned) != seg.shape:
                 return False
         return True
+
+    def _stop_lines_hold(
+        self,
+        seg: LaneSegmentSpec,
+        last: ConstLanelet,
+        end_s: Optional[float],
+        junction: Optional[ConstLanelet],
+    ) -> bool:
+        """Whether a lane segment ending at ``end_s`` on *last* (its end:
+        ``None``), into the junction lanelet *junction* if any, has the stop
+        lines *seg* asks for (:meth:`~.geometry.MapFeatures.approach_stop_lines`)."""
+        if seg.stop_line == "any" and seg.traffic_light_stop_line == "any":
+            return True
+        f = self.features
+        stop_line, traffic_light_stop_line = f.approach_stop_lines(
+            last, f.length(last) if end_s is None else end_s, junction
+        )
+        return tristate_holds(seg.stop_line, stop_line) and tristate_holds(
+            seg.traffic_light_stop_line, traffic_light_stop_line
+        )
 
     def _junction_holds(
         self,
@@ -395,12 +401,11 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(k, seg, way, entry, exit_)
+            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
         return self._junction_ok[key]
 
     def _junction_fits(
         self,
-        k: int,
         seg: JunctionSegmentSpec,
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
@@ -434,9 +439,9 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        if self._sights[k]:
+        if seg.sights:
             sight = f.junction_sight(way, entry)
-            for side, wanted in self._sights[k]:
+            for side, wanted in seg.sights:
                 if side not in sight or not wanted.contains(sight[side]):
                     return False
         if seg.paths or any(
@@ -521,8 +526,9 @@ class _Search:
         if len(starts) != len(self.spec.segments):
             return
         last = self.spec.segments[-1]
-        if isinstance(last, LaneSegmentSpec) and not self._lane_holds(
-            path, starts, len(starts) - 1, last, end_s
+        if isinstance(last, LaneSegmentSpec) and not (
+            self._lane_holds(path, starts, len(starts) - 1, last, end_s)
+            and self._stop_lines_hold(last, path[-1], end_s, None)
         ):
             return
         start_s = self._start_trim(path, starts)

@@ -11,8 +11,9 @@ Setting them leaves every other light as it is.
 from __future__ import annotations
 
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Union
 
+from ..enum_settings import enum_setting
 from .vehicles import as_vehicle
 
 if TYPE_CHECKING:
@@ -27,13 +28,18 @@ class TurnIndicatorState(Enum):
         LEFT: The left one only.
         RIGHT: The right one only.
         HAZARD: Both, as hazard lights show them.
-        KERB: The one towards the kerb -- ``LEFT`` in left-hand traffic,
-            ``RIGHT`` in right-hand traffic -- and ``OFFSIDE`` the one
-            towards opposite traffic: named by the traffic
-            (``route.model.TRAFFIC_NAMES``), so one scenario runs on either
-            map.  Asked for or set, never shown: :func:`on_map` reads them
-            as ``LEFT`` or ``RIGHT`` by the map's traffic side.
     """
+
+    OFF = auto()
+    LEFT = auto()
+    RIGHT = auto()
+    HAZARD = auto()
+
+
+class RequestedIndicator(Enum):
+    """Which turn indicators a scenario expects or lights: a
+    :class:`TurnIndicatorState`, or ``KERB`` / ``OFFSIDE`` named by the
+    traffic, which :func:`on_map` reads as one."""
 
     OFF = auto()
     LEFT = auto()
@@ -43,28 +49,38 @@ class TurnIndicatorState(Enum):
     OFFSIDE = auto()
 
 
-#: The states named by the traffic, which no vehicle shows (:func:`on_map`).
-_BY_TRAFFIC = frozenset({TurnIndicatorState.KERB, TurnIndicatorState.OFFSIDE})
+def requested_indicator(
+    value: Union[RequestedIndicator, TurnIndicatorState, str],
+) -> RequestedIndicator:
+    """*value*, the ``state`` a turn indicator condition or action is given,
+    as a :class:`RequestedIndicator`: a :class:`TurnIndicatorState` as the
+    member of its name, a name in any case as that member (#3292).
+
+    Raises:
+        ValueError: *value* names no member.
+    """
+    if isinstance(value, TurnIndicatorState):
+        return RequestedIndicator[value.name]
+    return enum_setting("state", RequestedIndicator, value)
 
 
 def on_map(
-    state: TurnIndicatorState, traffic_side: Callable[[], Optional[str]]
+    requested: Union[RequestedIndicator, TurnIndicatorState],
+    traffic_side: Callable[[], Optional[str]],
 ) -> TurnIndicatorState:
-    """*state*, with ``KERB`` and ``OFFSIDE`` as ``LEFT`` or ``RIGHT`` where
-    opposite traffic keeps to the side *traffic_side* returns (asked only
-    for them; ``route.model.by_traffic``).
+    """The indicators *requested* shows where opposite traffic keeps to the
+    side *traffic_side* returns, asked only for ``KERB`` and ``OFFSIDE``
+    (``route.model.by_traffic``; docs/logical_scenarios.md, "Sides named by
+    the traffic").
 
     Raises:
-        ValueError: *state* is named by the traffic and *traffic_side*
+        ValueError: *requested* is named by the traffic and *traffic_side*
             returns ``None``.
     """
-    if state not in _BY_TRAFFIC:
-        return state
     from ..route.model import by_traffic  # noqa: PLC0415
 
-    side = by_traffic(
-        state.name.lower(), traffic_side, f"turn indicator state {state.name}"
-    )
+    name = requested.name
+    side = by_traffic(name.lower(), traffic_side, f"turn indicator state {name}")
     return TurnIndicatorState[side.upper()]
 
 
@@ -93,16 +109,7 @@ def turn_indicator_state(light_state: int) -> TurnIndicatorState:
 
 
 def with_turn_indicators(light_state: int, state: TurnIndicatorState) -> int:
-    """*light_state* with its blinker bits showing *state*, every other bit kept.
-
-    Raises:
-        ValueError: *state* is named by the traffic (:func:`on_map` reads it).
-    """
-    if state in _BY_TRAFFIC:
-        raise ValueError(
-            f"turn indicator state {state.name} is named by the traffic; "
-            "read it on the map first (on_map)"
-        )
+    """*light_state* with its blinker bits showing *state*, every other bit kept."""
     left_bit, right_bit = _blinker_bits()
     others = light_state & ~(left_bit | right_bit)
     if state == TurnIndicatorState.LEFT:
