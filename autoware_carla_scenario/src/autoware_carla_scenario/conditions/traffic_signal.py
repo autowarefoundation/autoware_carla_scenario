@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+import operator
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
-from ..utils.traffic_light import traffic_light_state_name
+from ..utils.traffic_light import (
+    traffic_light_state_name,
+    traffic_light_state_setting,
+)
 from .base import BaseCondition, ScenarioResult
 
 if TYPE_CHECKING:
@@ -42,8 +46,16 @@ class TrafficSignalCondition(BaseCondition):
         lanelet2_regulatory_element_id: Lanelet2 regulatory element ID of
             the traffic light to monitor.
         expected_state: The :class:`carla.TrafficLightState` the traffic
-            light is expected to be in (e.g. ``carla.TrafficLightState.Green``).
+            light is expected to be in (e.g. ``carla.TrafficLightState.Green``),
+            or a member's name in any case (``"Green"``) or value.
         label: Human-readable identifier for this condition.
+
+    Raises:
+        ValueError: For an ``expected_state`` that is no state (an unknown
+            name, a boolean, an int no state has), or a
+            ``lanelet2_regulatory_element_id`` that is not a whole number (a
+            boolean, a string, a fraction), checked here rather than leaving
+            the condition never to fire (#3791).
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -64,9 +76,13 @@ class TrafficSignalCondition(BaseCondition):
         label: str,
     ) -> None:
         super().__init__(label=label)
-        self._lanelet2_id = lanelet2_regulatory_element_id
-        self._expected_state = expected_state
-        self._expected_name = traffic_light_state_name(expected_state)
+        self._lanelet2_id = _regulatory_element_id(
+            label, lanelet2_regulatory_element_id
+        )
+        self._expected_state = traffic_light_state_setting(
+            "expected_state", expected_state
+        )
+        self._expected_name = traffic_light_state_name(self._expected_state)
         self._cached_actor_ids: Optional[set[int]] = None
         self._cached_signal_ids: Optional[set[str]] = None
         self._last_mismatch: Optional[str] = None
@@ -246,3 +262,22 @@ class TrafficSignalCondition(BaseCondition):
             ),
             "last_mismatch": self._last_mismatch,
         }
+
+
+def _regulatory_element_id(label: str, given: int) -> int:
+    """*given* as a Lanelet2 id, a whole number (a numpy integer too), refused
+    with a :class:`ValueError` naming ``lanelet2_regulatory_element_id``
+    otherwise, as :class:`~..actions.TrafficSignalAction` checks its ids: a
+    string or a boolean resolved to no light, so the condition never fired
+    (#3791)."""
+    try:
+        # True would read as id 1; operator.index() refuses a fraction and a
+        # string, and takes a numpy integer.
+        if isinstance(given, bool):
+            raise TypeError("a boolean is not an id")
+        return operator.index(given)
+    except TypeError:
+        raise ValueError(
+            f"{label}: lanelet2_regulatory_element_id must be a Lanelet2 id "
+            f"(an int), got {given!r}"
+        ) from None

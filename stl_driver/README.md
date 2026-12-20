@@ -12,7 +12,7 @@ shaped -- spawn points, NPC timing, lights -- before the real stack is run
 against it. [Running it in a scenario](#running-it-in-a-scenario) shows how.
 
 The point is that the driving rules are not spread through a planner as
-heuristics and thresholds.  They are ten formulas in
+heuristics and thresholds.  They are eleven formulas in
 [`src/stl_driver/rules.py`](src/stl_driver/rules.py), which you can read,
 test, and change:
 
@@ -20,6 +20,7 @@ test, and change:
 speed_limit      □ (speed_headroom > -0.5)
 no_reverse       □ (speed > -0.05)
 stop_on_red      □ ((light_gate > 0) ⇒ (stop_slack > 0))
+stop_at_stop_line □ ((sign_gate > 0) ⇒ (sign_slack > 0))
 stop_at_route_end □ (route_end_slack > 0)
 collision_free   □ (clearance > 0)
 safe_headway     □ (headway_slack > 0)
@@ -29,7 +30,7 @@ comfort          □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lat_accel| < 2.5)
 makes_progress   (□ clear) ⇒ ◇[0,4s] (progress_slack > 0)
 ```
 
-With the turn speed cap set (`turning.speed_mps`), an eleventh,
+With the turn speed cap set (`turning.speed_mps`), a twelfth,
 `speed_zone □ (zone_headroom > 0)`, keeps to it.
 
 `uv run stl-driver explain` prints the live specification with its bounds.
@@ -49,7 +50,7 @@ The policy itself runs in Rust ([`core/`](core/README.md), called through the
 PyO3 binding in [`python/`](python), `stl_driver._core`). The DSL only builds
 formulas: each becomes a small JSON tree the core evaluates, so a custom rule
 costs nothing extra at run time, and `formula.robustness(signal)` evaluates one
-on a signal of your own. The Rust core also carries the same ten rules as
+on a signal of your own. The Rust core also carries the same eleven rules as
 built-ins (`core/src/rules.rs`), for callers without Python such as its Rust
 tests. `rules.py` stays the specification the Python policy drives
 by, and `tests/test_binding.py` checks it builds exactly the core's built-ins
@@ -289,6 +290,13 @@ offset is driven as asked (`driver.map_dir=false` runs without one). A policy
 loaded into the run's own process gets the run's map directory unless it names
 its own. `stl-driver serve --map-dir`
 gives one served elsewhere its copy.
+
+The map set also tells the policy where to stop with no light to say so. The
+run writes the stop lines of its Lanelet2 map that are a stop sign's, a road
+marking's or a detection area's into it (`stop_lines.json`), and the policy
+stops before the first its route crosses, stands there for a second
+(`stop_sign.dwell_s`), and goes on (`stop_at_stop_line`, `docs/RULES.md`).
+Without a map it stops at none.
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),

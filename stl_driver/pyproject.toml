@@ -12,7 +12,7 @@ name = "stl-driver"
 # (.github/workflows/release.yml) bumps both and publishes both to PyPI, so a
 # release of stl-driver is the policy as it was in that release of the
 # framework (test_stl_driver_dependencies.py checks they agree).
-version = "34.27.5"
+version = "34.28.3"
 description = "An ego policy whose driving behaviour is written in Signal Temporal Logic and optimised for STL robustness"
 readme = "README.md"
 # autoware_carla_scenario's range, so the policy loads in the scenario's own

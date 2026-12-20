@@ -32,6 +32,7 @@ use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
+use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
 use crate::turning::{turn_span, turn_zone, JunctionSpan};
 use crate::Error;
 
@@ -95,6 +96,10 @@ pub struct StepInput {
     /// say; `None` when unknown.
     #[serde(default, with = "crate::jsonf::opt")]
     pub junction_exit_m: Option<f64>,
+    /// The next stop line no light governs that the route crosses, when a
+    /// map can say; `None` when unknown or none is ahead.
+    #[serde(default)]
+    pub stop_line: Option<StopLineObservation>,
 }
 
 impl StepInput {
@@ -179,6 +184,9 @@ pub struct Memory {
     pub anchor_time_us: Option<i64>,
     /// Last step's reading of the light.
     pub light: Option<TrafficLight>,
+    /// The stop lines no light governs: the one ahead, and those stopped at.
+    #[serde(default)]
+    pub stop_sign: StopSignMemory,
     /// Set once the map has failed to say where the road is.
     pub road_unreadable: bool,
     /// The turn indicator last shown.
@@ -552,6 +560,12 @@ impl StlDriver {
         let mut scalars = self.debug_scalars(&solution, &inputs, speed_mps);
         scalars.extend(indicator_scalars);
         scalars.extend(pass_scalars);
+        if inputs.sign_gate > 0.0 {
+            scalars.set(
+                "stop_line_waited_s",
+                waited_s(&self.memory.stop_sign, input.time_now_us),
+            );
+        }
         if offset != 0.0 {
             scalars.set("lateral_offset_asked_m", offset);
             scalars.set("lateral_offset_on_road_m", offset_here);
@@ -961,6 +975,16 @@ impl StlDriver {
             self.memory.light.as_ref(),
         );
         self.memory.light = Some(light);
+        let sign = read_stop_line(
+            input.stop_line.as_ref(),
+            table,
+            *station0,
+            config,
+            speed_mps,
+            accel_mps2,
+            input.time_now_us,
+            &mut self.memory.stop_sign,
+        );
         let forecast = forecast_actors(
             &input.actors,
             anchor,
@@ -1019,6 +1043,8 @@ impl StlDriver {
             lead_speed_mps: forecast.lead_speed_mps,
             stop_station_m: light.stop_station_m,
             light_gate: if light.active { gate } else { -gate },
+            sign_station_m: sign.stop_station_m,
+            sign_gate: if sign.active { gate } else { -gate },
             speed_limit_mps: target_speed,
             progress_target_m: match velocity_limit {
                 None => config.progress_target_m(target_speed, speed_mps),
@@ -1083,6 +1109,10 @@ impl StlDriver {
         s.set(
             "light_active",
             if inputs.light_gate > 0.0 { 1.0 } else { 0.0 },
+        );
+        s.set(
+            "stop_line_active",
+            if inputs.sign_gate > 0.0 { 1.0 } else { 0.0 },
         );
         for (name, value) in &solution.per_rule {
             s.set(format!("stl_rule_{name}"), *value);
