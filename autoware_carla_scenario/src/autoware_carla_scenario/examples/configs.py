@@ -416,8 +416,10 @@ class TrafficLightComplianceConfig:
     #: Where the ego starts, as
     #: :data:`~autoware_carla_scenario.measures.STOP_LINE_DISTANCE_M` reads it:
     #: metres from its front bumper to the stop line ahead, along its lane.
-    #: The ego is moved along the lane its spawn pose is on to read it
-    #: (:func:`~autoware_carla_scenario.place_at_stop_line_distance`).
+    #: The ego is moved along the lane its spawn pose is on to read it,
+    #: keeping its lateral offset and heading
+    #: (:func:`~autoware_carla_scenario.place_at_stop_line_distance`).  It
+    #: must be above 0: the measure stops reading at the line.
     #: ``None`` leaves the spawn pose as it is.
     stop_line_distance_m: float | None = None
 
@@ -493,9 +495,11 @@ class TrafficLightComplianceConfig:
         _require_not_negative("standstill_speed_mps", self.standstill_speed_mps)
         stop_line_distance_m = self.stop_line_distance_m
         if stop_line_distance_m is not None:
-            # place_at_stop_line_distance's, which refuses a negative one only
-            # once CARLA is up, and takes NaN or a bool, naming no key.
-            _require_not_negative("stop_line_distance_m", stop_line_distance_m)
+            # place_at_stop_line_distance's, which refuses one not above 0
+            # only once CARLA is up, and takes a bool, naming no key.  At 0
+            # the ego is placed on the line, where the measure stops reading
+            # (#3857).
+            _require_positive("stop_line_distance_m", stop_line_distance_m)
 
 
 @dataclass

@@ -1076,7 +1076,11 @@ crossing of *v* down by bisection (`solve_along`, a 1-D root find that takes
 any `s -> measure` function, for a measure of a scenario's own; its
 `max_step` takes the near side of a step over *v* no larger than that, which
 the placements set to 0.1 m for the few centimetres a measure steps at a
-vertex of the lane, #2931). It solves
+vertex of the lane, #2931; where the measure starts or stops reading between
+two reads, or jumps away from *v* after nearing it -- past the line
+`stop_line_distance_m` reads nothing, or the next stop line -- it narrows
+that edge down too, so a *v* reached only between the last read and the
+edge is found, #3857). It solves
 on the NPC's own lanelet and projects the NPC onto the ego's lane, so it does
 not matter where the lanelets beside each other start or how long they are.
 A gap the lanelet cannot reach -- too short, turning away, or out of the
@@ -1481,8 +1485,9 @@ The range is not narrowed for it: CARLA 1.0 walks all of it.
 
 `traffic_light_compliance` declares none, but has what a control needs:
 `stop_line_distance_m` (`target: measure`: the ego is moved along the lane its
-spawn pose is on until `stop_line_distance_m` reads it,
-`place_at_stop_line_distance`), and its own measure `red_light_duration_s`,
+spawn pose is on until `stop_line_distance_m` reads it, keeping the spawn's
+lateral offset and heading, `place_at_stop_line_distance`; small distances up
+to the line are found, 0 is refused), and its own measure `red_light_duration_s`,
 the seconds every light is held red (`light_switch_delay_seconds`, a raw
 setting). With the delay drawn, `timeout_after_green_seconds` counts the
 fail-safe timeout from the green light instead of from the start. A drawn
