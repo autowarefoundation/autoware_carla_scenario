@@ -1928,15 +1928,29 @@ def _distinct_cases(
     return kept, kept_picks
 
 
+def _exclusion_value(value: Any) -> str:
+    """*value* rendered for ``sweep.exclude`` to compare (#3795): as
+    :func:`_override_value` renders it, but with a float that holds an integer
+    read as that integer, so ``10`` and ``10.0`` match (a route match's
+    ``ego.spawn_s`` is always a float). A bool stays ``true``/``false``, apart
+    from ``1``/``0``.
+    """
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_exclusion_value(v) for v in value) + "]"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return _override_value(value)
+
+
 def _excluded_overrides(sweep: Mapping[Any, Any]) -> dict[str, frozenset[str]]:
     """``sweep.exclude``, each key's values rendered as the case's overrides
-    hold them (:func:`_override_value`), so a case is checked on what it runs.
+    hold them (:func:`_exclusion_value`), so a case is checked on what it runs.
 
     Its shape -- a mapping of lists -- is checked by :func:`check_constraint_keys`,
     which :func:`expand_sweep` runs first.
     """
     return {
-        str(key): frozenset(_override_value(v) for v in (values or ()))
+        str(key): frozenset(_exclusion_value(v) for v in (values or ()))
         for key, values in (sweep.get("exclude") or {}).items()
     }
 
@@ -1956,10 +1970,10 @@ def _excluded_key(
         names = excluded.get(key)
         if not names:
             continue
-        if _override_value(value) in names:
+        if _exclusion_value(value) in names:
             return key
         if isinstance(value, (list, tuple)) and any(
-            _override_value(element) in names for element in value
+            _exclusion_value(element) in names for element in value
         ):
             return key
     return None

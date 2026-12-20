@@ -359,6 +359,61 @@ class TestExpandSweep:
             ["ego.spawn_lanelet_id=9", "scenario.expected_route_lanelet_ids=[9,10]"],
         ]
 
+    def test_exclude_matches_numbers_by_value(self, _matching) -> None:
+        # 10 names 10.0 and 41.0 names 41: sweep.exclude compares numbers by
+        # value, not by how they are written (#3795).
+        _matching(
+            [29, 30],
+            {
+                "ego.spawn_s": lambda lid, m, g: SimpleNamespace(
+                    value=10.0 if lid == 29 else 12.5, lanelet_id_override=None
+                )
+            },
+        )
+
+        def run(exclude: dict) -> list[list[str]]:
+            return expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "bindings": {"ego.spawn_s": {}},
+                    "exclude": exclude,
+                },
+                lanelet_map=object(),
+            )
+
+        assert run({"ego.spawn_s": [10]}) == [
+            ["ego.spawn_lanelet_id=30", "ego.spawn_s=12.5"]
+        ]
+        assert run({"ego.spawn_lanelet_id": [30.0]}) == [
+            ["ego.spawn_lanelet_id=29", "ego.spawn_s=10.0"]
+        ]
+        # The case still writes the value as it was bound.
+        assert run({"ego.spawn_s": [12.0]}) == [
+            ["ego.spawn_lanelet_id=29", "ego.spawn_s=10.0"],
+            ["ego.spawn_lanelet_id=30", "ego.spawn_s=12.5"],
+        ]
+
+    @pytest.mark.parametrize(
+        ("value", "names", "hit"),
+        [
+            (10.0, [10], True),
+            (10, [10.0], True),
+            (587, [587.0], True),
+            (10.5, [10], False),
+            ([5.0, 6.0], [[5, 6]], True),
+            ([5, 6], [6.0], True),
+            (True, [1], False),
+            (1, [True], False),
+            (False, [0.0], False),
+            (True, [True], True),
+        ],
+    )
+    def test_excluded_key_compares_numbers_by_value(
+        self, value: object, names: list, hit: bool
+    ) -> None:
+        excluded = expand_module._excluded_overrides({"exclude": {"k": names}})
+        assert (expand_module._excluded_key({"k": value}, excluded) == "k") is hit
+
     def test_each_case_keeps_its_pick_for_the_odd_to_read(
         self, _matching, monkeypatch: pytest.MonkeyPatch
     ) -> None:
