@@ -1876,9 +1876,13 @@ not exist, or cannot be converted (a directory it cannot read or write to), is
 reported as `[FAILED] <path>: ...` and the others are still converted. It exits
 0 when every recording was written, 1 when any conversion failed or was
 skipped, and 2 when the converter is not installed. `--jobs N` converts N logs
-at a time (all cores by default); an N below 1 is refused, with exit status 2,
+at a time (all cores by default), with no more threads than a path has logs;
+an N below 1 or above 1024 (`rerun.MAX_JOBS`) is refused, with exit status 2,
 before any path is converted -- `--jobs 0` included, which earlier versions
-passed on to the converter.
+passed on to the converter, and `--jobs 100000`, which started that many
+threads even for a directory without logs. `convert_outputs(..., jobs=N)`
+starts no more threads than there are logs either, and refuses an N below 1
+with a `ValueError`.
 
 `video.*` settings (`video.enabled`, `video.width`, `video.height`) are
 accepted for old command lines and configs, and do nothing: a run that sets

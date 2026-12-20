@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -238,3 +240,212 @@ class TestExport:
         output = tmp_path / "out"
         assert main(["export", str(path), "-o", str(output), "--dev-mode"]) == 1
         assert "export failed" in capsys.readouterr().err
+
+    def test_an_invalid_document_leaves_no_output_directory(
+        self, tmp_path: Path
+    ) -> None:
+        path = save_document(_without_entities(), tmp_path / "broken.yaml")
+        output = tmp_path / "a" / "b"
+        assert main(["export", str(path), "-o", str(output), "--dev-mode"]) == 1
+        assert not (tmp_path / "a").exists()
+
+    def test_an_unwritable_output_directory_is_an_error_not_a_traceback(
+        self,
+        starter: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = tmp_path / "out"
+        output.mkdir()
+        mkdir = Path.mkdir
+
+        def _denied(self: Path, *args: Any, **kwargs: Any) -> None:
+            if self.parent == output:
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", _denied)
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {output}: Permission denied\n")
+        assert list(output.iterdir()) == []
+
+    def test_a_dangling_link_as_the_output_directory(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        output = tmp_path / "out"
+        output.symlink_to(tmp_path / "missing")
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == (
+            f"Error: {output}: {output} is a dangling link\n"
+        )
+
+    def test_an_archive_that_cannot_be_written_is_an_error_not_a_traceback(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        archive = tmp_path / "scenario.zip"
+        archive.mkdir()
+        command = ["export", str(starter), "-o", str(archive), "--dev-mode"]
+        assert main([*command, "--force"]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {archive}: Is a directory\n")
+        assert archive.is_dir()
+
+    def test_an_empty_output_is_a_usage_error(
+        self,
+        starter: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as raised:
+            main(["export", str(starter), "-o", "", "--dev-mode"])
+        assert raised.value.code == 2
+        assert "must not be empty" in capsys.readouterr().err
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["starter.yaml"]
+
+    def test_into_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        output = tmp_path / "file"
+        output.write_text("kept", encoding="utf-8")
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
+        assert output.read_text(encoding="utf-8") == "kept"
+
+    def test_under_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        output = tmp_path / "file" / "out"
+        assert main(["export", str(starter), "-o", str(output), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
+
+    def test_an_archive_under_a_file(
+        self, starter: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        archive = tmp_path / "file" / "scenario.zip"
+        assert main(["export", str(starter), "-o", str(archive), "--dev-mode"]) == 1
+        assert capsys.readouterr().err == f"Error: {archive}: Not a directory\n"
+
+
+class TestUnwritableOutput:
+    """An output that cannot be written is ``Error: PATH: REASON`` and exit 1,
+    not a traceback; an empty ``-o`` (``.``) is a usage error (#3736)."""
+
+    @pytest.fixture
+    def old_document(self, tmp_path: Path) -> Path:
+        source = tmp_path / "doc.yaml"
+        source.write_text("id: unversioned\ntitle: Unversioned\n", encoding="utf-8")
+        return source
+
+    def test_schema_into_a_directory(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert main(["schema", "-o", str(tmp_path)]) == 1
+        assert capsys.readouterr().err == f"Error: {tmp_path}: Is a directory\n"
+        assert list(tmp_path.iterdir()) == []
+
+    def test_schema_under_a_file(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        output = tmp_path / "file" / "schema.json"
+        assert main(["schema", "-o", str(output)]) == 1
+        assert capsys.readouterr().err == f"Error: {output}: Not a directory\n"
+        assert (tmp_path / "file").read_text(encoding="utf-8") == "kept"
+
+    def test_an_unsearchable_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Before 3.14, ``Path.exists()`` lets EACCES through."""
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        output = locked / "schema.json"
+
+        def _guarded(stat: Any) -> Any:
+            def _stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+                if locked in Path(os.fspath(path)).parents:
+                    raise PermissionError(errno.EACCES, "Permission denied", path)
+                return stat(path, *args, **kwargs)
+
+            return _stat
+
+        monkeypatch.setattr(Path, "stat", _guarded(Path.stat))
+        monkeypatch.setattr(os, "stat", _guarded(os.stat))
+        assert main(["schema", "-o", str(output)]) == 1
+        assert capsys.readouterr().err.startswith(f"Error: {output}: ")
+
+    def test_migrate_into_a_directory(
+        self,
+        old_document: Path,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = tmp_path / "out"
+        output.mkdir()
+        assert main(["migrate", str(old_document), "-o", str(output)]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {output}: Is a directory\n")
+        assert list(output.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["schema", "-o", ""],
+            ["migrate", "doc.yaml", "-o", ""],
+            ["lock-template", "-o", ""],
+        ],
+    )
+    def test_an_empty_output_is_a_usage_error(
+        self,
+        command: list[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from autoware_carla_scenario.authoring import package_lock  # noqa: PLC0415
+
+        def _no_lock(_scratch: str) -> Any:
+            raise AssertionError("an empty -o must be refused before locking")
+
+        monkeypatch.setattr(package_lock, "make_lock_template", _no_lock)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as raised:
+            main(command)
+        assert raised.value.code == 2
+        assert "must not be empty" in capsys.readouterr().err
+        assert list(tmp_path.iterdir()) == []
+
+    def test_lock_template_into_a_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from autoware_carla_scenario.authoring import package_lock  # noqa: PLC0415
+
+        class _Template:
+            def to_json(self) -> str:
+                return "{}"
+
+        monkeypatch.setattr(
+            package_lock, "make_lock_template", lambda _scratch: _Template()
+        )
+        assert main(["lock-template", "-o", str(tmp_path)]) == 1
+        assert capsys.readouterr().err == f"Error: {tmp_path}: Is a directory\n"
+
+    def test_ctrl_c_exits_130(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from autoware_carla_scenario.authoring import editor_schema  # noqa: PLC0415
+
+        def _interrupt() -> str:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(editor_schema, "dump_editor_schema", _interrupt)
+        assert main(["schema"]) == 130
+        assert capsys.readouterr().err == "scenario-document: interrupted\n"
