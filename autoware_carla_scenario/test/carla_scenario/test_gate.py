@@ -1332,6 +1332,30 @@ class TestCli:
         assert any(str(missing) in e and "missing" in e for e in judged["errors"])
         assert not any("no coverage file" in w for w in judged["warnings"])
 
+    def test_a_coverage_file_two_records_name_counts_once(self, tmp_path: Path) -> None:
+        # Read once per record, its one hit reached the target of 2 and the
+        # grade was inflated (#3247, #3745).
+        verdict = tmp_path / "v.json"
+        gate = {"min_scenario_coverage": 0.3}
+        _write(tmp_path, "a", _record(gate=gate))
+        b = _write(tmp_path, "b", _record(gate=gate))
+        raw = json.loads(b.read_text())
+        raw["files"]["coverage"] = "a_coverage.json"
+        b.write_text(json.dumps(raw))
+        collector = CoverageCollector(
+            [CoverItem("x", lambda world: world.value, values=[1, 2, 3], target=2)]
+        )
+        collector.end(_World(1), 0.0)
+        collector.write(tmp_path / "a_coverage.json", "S")
+        assert main([str(tmp_path), "--json", str(verdict)]) == EXIT_FAILED
+        judged = json.loads(verdict.read_text())["verdicts"][0]
+        assert judged["runs"] == 2
+        (criterion,) = (
+            c for c in judged["criteria"] if c["name"] == "min_scenario_coverage"
+        )
+        assert criterion["value"] == 0.0
+        assert criterion["detail"] == "1 coverage file(s)"
+
     def test_a_record_naming_no_coverage_file_still_only_warns(
         self, tmp_path: Path
     ) -> None:
