@@ -421,3 +421,70 @@ def test_a_parked_car_with_a_non_finite_velocity_and_size_is_still_stopped_behin
     closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
     assert closest > 3.0
     assert rollout.speeds[-10:].mean() < 1.5
+
+
+# ---------------------------------------------------------------------------
+# A stop line no traffic light governs
+# ---------------------------------------------------------------------------
+
+
+class StopSignWorld(FakeWorld):
+    """A straight road whose map set lists a stop line no light governs
+    (``stop_lines.json``, as autoware_carla_scenario writes it): the policy
+    finds it on the map, as it would in a run."""
+
+    def __init__(self, *args, map_id: str, **kwargs) -> None:
+        kwargs.setdefault("route", straight_then_curve_route(straight_m=150.0))
+        super().__init__(*args, **kwargs)
+        self.map_id = map_id
+
+    def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+        data = super().environment(pose, now_us)
+        data.map_id = self.map_id
+        return data
+
+
+def test_it_stops_at_a_stop_line_stands_and_goes_on(tmp_path):
+    """A full stop, the front at or before the line, a stand of at least
+    `stop_sign.dwell_s` at under the scenario conditions' standstill speed,
+    and then on past the line, not stopping for it again."""
+    import json
+
+    from stl_driver.policy import STOP_LINES_FILE
+    from tests.test_road import _MAP_ID, _write_map_set
+
+    _write_map_set(tmp_path)
+    line_m = 40.0
+    (tmp_path / _MAP_ID / STOP_LINES_FILE).write_text(
+        json.dumps(
+            {"stop_lines": [{"points": [[line_m, -1.75], [line_m, 1.75]], "heading_rad": 0.0}]}
+        )
+    )
+    policy = shared_policy()
+    settings = policy.config.stop_sign
+    front = policy.config.limits.ego_front_m()
+    policy.map_dir = str(tmp_path)
+    try:
+        rollout = run_rollout(StopSignWorld(map_id=_MAP_ID, speed_limit_mps=8.0), steps=260)
+    finally:
+        policy.map_dir = None
+
+    stations = np.asarray(rollout.stations_m)
+    still = rollout.speeds <= settings.standstill_mps
+    # The longest run of steps at a standstill once under way.
+    runs, run = [], 0
+    for k, s in enumerate(still):
+        run = run + 1 if s and stations[k] > 1.0 else 0
+        runs.append(run)
+    longest = max(runs)
+    longest_end = runs.index(longest)
+    stood_s = longest * 0.1
+    stood_at = stations[longest_end]
+    assert stood_s >= settings.dwell_s - 1e-9, stood_s
+    assert stood_at + front <= line_m, (stood_at, front)
+    assert line_m - (stood_at + front) < 2.5, (stood_at, front)
+    # Before that stand the front never reached the line.
+    assert stations[: longest_end + 1].max() + front <= line_m + 1e-6
+    # And on past the line, never standing at it again.
+    assert stations[-1] > line_m + 15.0
+    assert not still[longest_end + 1 :].any()

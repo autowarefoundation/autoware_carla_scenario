@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """**The driving specification.** This is the file to edit.
 
-Ten formulas in Signal Temporal Logic (eleven with the turn speed cap) that
+Eleven formulas in Signal Temporal Logic (twelve with the turn speed cap) that
 say what the vehicle may and may not do, ten more (:func:`build_signalling_rules`)
 that say when it signals a turn or a lane change, and three
 (:func:`build_passing_rules`) that say when it goes round a stopped vehicle.
@@ -118,6 +118,8 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     obstruction = column("obstruction", Col.OBSTRUCTION)
     route_end = column("route_end_slack", Col.ROUTE_END_SLACK)
     zone_headroom = column("zone_headroom", Col.ZONE_HEADROOM)
+    sign_slack = column("sign_slack", Col.SIGN_SLACK)
+    sign = column("sign_gate", Col.SIGN_GATE)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -222,6 +224,22 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             margin=0.5,
             hard=True,
             description="While a red or amber light governs us, never cross its stop line.",
+        ),
+        Rule(
+            "stop_at_stop_line",
+            # A stop line no light governs -- a stop sign's, a road marking's,
+            # a detection area's -- read off the map. The gate is up from the
+            # moment the route is seen to cross the line until the ego has
+            # stood at it for `stop_sign.dwell_s`; the line is then done with
+            # (`core/src/stop_sign.rs`). Weighted, margined and hard as
+            # `stop_on_red`, for the same reasons.
+            Always(Implies(sign > 0.0, sign_slack > 0.0)),
+            weight=6.0,
+            margin=0.5,
+            hard=True,
+            description=(
+                "At a stop line no light governs, stop before it and stand there before going on."
+            ),
         ),
         Rule(
             "stop_at_route_end",
