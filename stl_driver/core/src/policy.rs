@@ -96,10 +96,11 @@ pub struct StepInput {
     /// say; `None` when unknown.
     #[serde(default, with = "crate::jsonf::opt")]
     pub junction_exit_m: Option<f64>,
-    /// The next stop line no light governs that the route crosses, when a
-    /// map can say; `None` when unknown or none is ahead.
+    /// The stop lines no light governs that the route crosses, in order
+    /// along it, when a map can say; empty when unknown or none. Which one
+    /// is stopped at is `stop_sign::read_stop_line`'s to choose.
     #[serde(default)]
-    pub stop_line: Option<StopLineObservation>,
+    pub stop_lines: Vec<StopLineObservation>,
 }
 
 impl StepInput {
@@ -976,7 +977,7 @@ impl StlDriver {
         );
         self.memory.light = Some(light);
         let sign = read_stop_line(
-            input.stop_line.as_ref(),
+            &input.stop_lines,
             table,
             *station0,
             config,

@@ -1,8 +1,10 @@
 //! Stopping at a stop line no traffic light governs (`stop_sign`): a stop
-//! sign's, a road marking's, a detection area's. The vehicle comes to a full
-//! stop with its front at or before the line, stands for `dwell_s`, and then
-//! goes on as at any junction, the line done with; see `docs/RULES.md`,
-//! `stop_at_stop_line`.
+//! sign's or a road marking's. The vehicle comes to a full stop with its
+//! front at or before the line, stands for `dwell_s`, and then goes on as at
+//! any junction, the line done with; see `docs/RULES.md`, `stop_at_stop_line`.
+//! A detection area's line is read with its kind and not stopped at: Autoware
+//! stops there only for an obstacle in the area, which the collision rules
+//! already keep clear of.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,10 +12,6 @@ use crate::config::{py_float, StlDriverConfig};
 use crate::frenet::{dist, RouteTable, P2};
 use crate::perception::{stop_short_of, TrafficLight, SAME_STOP_LINE_M};
 use crate::Error;
-
-/// How many stop lines already stopped at are remembered, the most recent
-/// kept: more than a route passes within the horizon.
-pub const REMEMBERED_STOP_LINES: usize = 16;
 
 /// The settings of stopping at a stop line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,7 +54,7 @@ impl StopSign {
                 let must = if positive {
                     "positive"
                 } else {
-                    "a finite number, not negative"
+                    "finite and not negative"
                 };
                 return Err(Error::new(format!(
                     "{name} must be {must}, got {}",
@@ -68,14 +66,34 @@ impl StopSign {
     }
 }
 
-/// The next stop line on the route, as the policy reads it off the map: how
+/// What put a stop line no light governs on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopLineKind {
+    /// A stop sign's line: stopped at.
+    StopSign,
+    /// A stop line painted on the road: stopped at.
+    RoadMarking,
+    /// A detection area's line: not stopped at (the module docs say why).
+    DetectionArea,
+}
+
+impl StopLineKind {
+    /// Whether the vehicle stops and stands at a line of this kind.
+    pub fn stops(self) -> bool {
+        matches!(self, StopLineKind::StopSign | StopLineKind::RoadMarking)
+    }
+}
+
+/// A stop line the route crosses, as the policy reads it off the map: how
 /// far along the published route, from its first point, the route crosses
-/// it, and where, in the local frame.
+/// it, where, in the local frame, and what kind of line it is.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StopLineObservation {
     pub route_m: f64,
     pub position: P2,
+    pub kind: StopLineKind,
 }
 
 /// What the driver carries of stop lines from one step to the next.
@@ -87,22 +105,34 @@ pub struct StopSignMemory {
     /// Since when, us, the ego has stood at that line; `None` while it does
     /// not.
     pub stopped_since_us: Option<i64>,
-    /// The lines it has stopped at, local frame, the most recent last.
-    pub stopped_at: Vec<P2>,
+    /// The line it last stood at for the dwell, local frame: done with while
+    /// it is still ahead of the reference point. Any earlier one is behind.
+    pub last_stopped: Option<P2>,
+}
+
+impl StopSignMemory {
+    /// Nothing to stop for: no reading, no wait.
+    fn clear(&mut self) -> TrafficLight {
+        self.reading = None;
+        self.stopped_since_us = None;
+        TrafficLight::inactive()
+    }
 }
 
 /// Where to stop for the stop line ahead (`read_stop_line`), the station and
 /// gate `stop_at_stop_line` reads.
 ///
-/// Active from the moment the route is seen to cross the line until the ego
-/// has stood at it -- at or under `standstill_mps`, within `at_line_m` of
-/// where it stops for it -- for `dwell_s`; that line is then remembered as
-/// stopped at, and never stopped at again. The stop is placed as a red
+/// The line is the first of `observed` (in order along the route) of a kind
+/// that is stopped at ([`StopLineKind::stops`]) that lies ahead of the
+/// reference point and is not the one last stood at. Active from the moment
+/// the route is seen to cross it until the ego has stood at it -- at or
+/// under `standstill_mps`, within `at_line_m` of where it stops for it --
+/// for `dwell_s`; that line is then done with. The stop is placed as a red
 /// light's is ([`stop_short_of`]): `stop_line_margin_m` short of the line,
 /// which keeps the front of the ego behind it.
 #[allow(clippy::too_many_arguments)]
 pub fn read_stop_line(
-    observed: Option<&StopLineObservation>,
+    observed: &[StopLineObservation],
     table: &RouteTable,
     station0_m: f64,
     config: &StlDriverConfig,
@@ -112,20 +142,17 @@ pub fn read_stop_line(
     memory: &mut StopSignMemory,
 ) -> TrafficLight {
     let settings = &config.stop_sign;
+    let done = memory.last_stopped;
     let ahead = observed
+        .iter()
+        .filter(|o| o.kind.stops())
         .filter(|o| o.route_m.is_finite() && o.position.iter().all(|v| v.is_finite()))
         .map(|o| (table.route_start_m + o.route_m - station0_m, o.position))
-        .filter(|(distance, xy)| {
-            *distance >= 0.0
-                && !memory
-                    .stopped_at
-                    .iter()
-                    .any(|done| dist(*done, *xy) <= SAME_STOP_LINE_M)
+        .find(|(distance, xy)| {
+            *distance >= 0.0 && done.is_none_or(|d| dist(d, *xy) > SAME_STOP_LINE_M)
         });
     let Some((distance, xy)) = ahead else {
-        memory.reading = None;
-        memory.stopped_since_us = None;
-        return TrafficLight::inactive();
+        return memory.clear();
     };
     let reading = stop_short_of(
         distance,
@@ -143,15 +170,8 @@ pub fn read_stop_line(
     } else {
         let since = *memory.stopped_since_us.get_or_insert(time_now_us);
         if (time_now_us - since) as f64 * 1e-6 >= settings.dwell_s - 1e-9 {
-            memory.stopped_at.push(xy);
-            let excess = memory
-                .stopped_at
-                .len()
-                .saturating_sub(REMEMBERED_STOP_LINES);
-            memory.stopped_at.drain(..excess);
-            memory.reading = None;
-            memory.stopped_since_us = None;
-            return TrafficLight::inactive();
+            memory.last_stopped = Some(xy);
+            return memory.clear();
         }
     }
     memory.reading = Some(reading);
@@ -178,6 +198,7 @@ mod tests {
         StopLineObservation {
             route_m,
             position: [route_m + 100.0, 50.0],
+            kind: StopLineKind::StopSign,
         }
     }
 
@@ -186,7 +207,7 @@ mod tests {
         let config = StlDriverConfig::default();
         let mut memory = StopSignMemory::default();
         let reading = read_stop_line(
-            Some(&line_at(30.0)),
+            &[line_at(30.0)],
             &straight(),
             0.0,
             &config,
@@ -209,7 +230,7 @@ mod tests {
         // At rest 4.5 m short of the line: the rear axle 0.5 m short of
         // where it stops.
         let step = |memory: &mut StopSignMemory, t_us: i64, speed: f64| {
-            read_stop_line(Some(&line), &table, 25.5, &config, speed, 0.0, t_us, memory)
+            read_stop_line(&[line], &table, 25.5, &config, speed, 0.0, t_us, memory)
         };
         assert!(step(&mut memory, 0, 0.05).active);
         assert!(step(&mut memory, 500_000, 0.0).active);
@@ -220,7 +241,7 @@ mod tests {
         assert!(step(&mut memory, 700_000, 0.0).active);
         assert!(step(&mut memory, 1_600_000, 0.0).active);
         assert!(!step(&mut memory, 1_700_000, 0.0).active);
-        assert_eq!(memory.stopped_at, vec![line.position]);
+        assert_eq!(memory.last_stopped, Some(line.position));
         // Done with: never stopped at again, though it is still ahead.
         assert!(!step(&mut memory, 1_800_000, 0.0).active);
         assert!(!step(&mut memory, 5_000_000, 0.0).active);
@@ -233,7 +254,7 @@ mod tests {
         let mut memory = StopSignMemory::default();
         for k in 0..30 {
             let reading = read_stop_line(
-                Some(&line_at(30.0)),
+                &[line_at(30.0)],
                 &straight(),
                 20.0,
                 &config,
@@ -244,7 +265,7 @@ mod tests {
             );
             assert!(reading.active, "step {k}");
         }
-        assert!(memory.stopped_at.is_empty());
+        assert_eq!(memory.last_stopped, None);
     }
 
     #[test]
@@ -252,7 +273,7 @@ mod tests {
         let config = StlDriverConfig::default();
         let mut memory = StopSignMemory::default();
         let behind = read_stop_line(
-            Some(&line_at(10.0)),
+            &[line_at(10.0)],
             &straight(),
             12.0,
             &config,
@@ -262,9 +283,51 @@ mod tests {
             &mut memory,
         );
         assert!(!behind.active);
-        let none = read_stop_line(None, &straight(), 0.0, &config, 5.0, 0.0, 0, &mut memory);
+        let none = read_stop_line(&[], &straight(), 0.0, &config, 5.0, 0.0, 0, &mut memory);
         assert!(!none.active);
         assert_eq!(none.stop_station_m, f64::INFINITY);
+    }
+
+    #[test]
+    fn a_detection_area_s_line_is_not_stopped_at() {
+        let config = StlDriverConfig::default();
+        let mut memory = StopSignMemory::default();
+        let area = StopLineObservation {
+            kind: StopLineKind::DetectionArea,
+            ..line_at(20.0)
+        };
+        let reading = read_stop_line(&[area], &straight(), 0.0, &config, 5.0, 0.0, 0, &mut memory);
+        assert!(!reading.active);
+        // A road marking's further on is.
+        let marking = StopLineObservation {
+            kind: StopLineKind::RoadMarking,
+            ..line_at(40.0)
+        };
+        let reading = read_stop_line(
+            &[area, marking],
+            &straight(),
+            0.0,
+            &config,
+            5.0,
+            0.0,
+            0,
+            &mut memory,
+        );
+        assert!((reading.stop_station_m - 36.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_first_line_ahead_not_done_with_is_the_one_stopped_at() {
+        let config = StlDriverConfig::default();
+        let lines = [line_at(10.0), line_at(30.0), line_at(60.0)];
+        let mut memory = StopSignMemory::default();
+        // The first is behind the reference point.
+        let reading = read_stop_line(&lines, &straight(), 12.0, &config, 5.0, 0.0, 0, &mut memory);
+        assert!((reading.stop_station_m - 26.0).abs() < 1e-9);
+        // The second done with: the third.
+        memory.last_stopped = Some(lines[1].position);
+        let reading = read_stop_line(&lines, &straight(), 27.0, &config, 0.0, 0.0, 0, &mut memory);
+        assert!((reading.stop_station_m - 56.0).abs() < 1e-9);
     }
 
     #[test]
@@ -281,7 +344,10 @@ mod tests {
             dwell_s: -1.0,
             ..StopSign::default()
         };
-        assert!(bad.validate().is_err());
+        assert_eq!(
+            bad.validate().unwrap_err().message(),
+            "dwell_s must be finite and not negative, got -1.0"
+        );
         assert!(StopSign::default().validate().is_ok());
     }
 }

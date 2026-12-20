@@ -1768,8 +1768,10 @@ into its last).
 ### Stop lines
 
 Route search, the ego's goal, the `stop_line_offset` binding, the
-`stop_line_distance_m` measure and the `temporary_stop_at_stop_lines`
-condition read the map's stop lines from one model of them
+`stop_line_distance_m` measure, the `temporary_stop_at_stop_lines`
+condition and the stop lines the driver policy is given
+([driver_interface.md](driver_interface.md))
+read the map's stop lines from one model of them
 (`MapFeatures.stop_lines`, `route/stop_index.py`, #3776):
 
 * **Which lines.** The lines of a regulatory element a lanelet refers to,
@@ -1777,8 +1779,8 @@ condition read the map's stop lines from one model of them
   sign type -- its `sign_type`, else the `subtype` of the sign it refers to
   -- is `stop_sign`, `stop` or `de206`; any other sign is none); a road
   marking's (`refers` a `stop_line`); a detection area's, which a vehicle
-  stops at only for an obstacle in the area, so only the driver's model of
-  the map lists it. A `stop_line` line string nothing refers to is none.
+  stops at only for an obstacle in the area, so none of these reads it, and
+  the driver policy is given it with its kind, and does not stop at it. A `stop_line` line string nothing refers to is none.
 * **Where.** On the lanelet the line lies across, where its middle projects:
   a line lying before the start of the lanelet whose element names it is on
   the lane leading in, one past its end on the lane after.
