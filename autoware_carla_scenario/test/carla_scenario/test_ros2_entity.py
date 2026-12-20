@@ -33,6 +33,7 @@ from autoware_carla_scenario.ros2 import (
 )
 from autoware_carla_scenario.ros2.config import FLOAT32_MAX
 
+from ._sticky_vehicle import StickyControlVehicle
 from ._vehicle_physics import mkz_physics
 
 _TICK_S = 0.05
@@ -455,6 +456,44 @@ def test_a_stale_source_brakes_when_asked_to() -> None:
     for _ in range(10):
         _tick(entity, clock)
     assert _last_control(actor).brake == pytest.approx(1.0)
+
+
+def _drive_then_go_stale(
+    entity: Ros2EgoEntity,
+    transport: FakeRos2Transport,
+    clock: _Clock,
+    vehicle: StickyControlVehicle,
+) -> None:
+    for _ in range(3):
+        transport.deliver("si", ControlCommand(0.0, 10.0, 1.0))
+        _tick(entity, clock)
+    assert vehicle.ackermann_active
+    for _ in range(10):
+        _tick(entity, clock)
+
+
+def test_a_stale_brake_after_ackermann_driving_reaches_carla() -> None:
+    # CARLA's client drops a vehicle control equal to the last one it sent
+    # through the handle, and an Ackermann control does not change what it
+    # sent: the stale brake equals the brake before the first command (#3868).
+    actor = _actor()
+    vehicle = StickyControlVehicle().attach(actor)
+    entity, transport, _, clock = _started(on_stale="brake", actor=actor)
+    _tick(entity, clock)
+    assert vehicle.braking()
+    _drive_then_go_stale(entity, transport, clock, vehicle)
+    assert vehicle.braking()
+
+
+def test_a_second_stale_episode_brakes_too() -> None:
+    actor = _actor()
+    vehicle = StickyControlVehicle().attach(actor)
+    entity, transport, _, clock = _started(on_stale="brake", actor=actor)
+    _tick(entity, clock)
+    _drive_then_go_stale(entity, transport, clock, vehicle)
+    assert vehicle.braking()
+    _drive_then_go_stale(entity, transport, clock, vehicle)
+    assert vehicle.braking()
 
 
 def test_a_retry_does_not_drive_on_the_previous_attempt_s_command() -> None:

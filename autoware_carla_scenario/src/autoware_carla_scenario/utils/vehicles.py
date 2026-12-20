@@ -12,6 +12,7 @@ __all__ = [
     "EMERGENCY_BLUEPRINT_WORDS",
     "EMERGENCY_SPECIAL_TYPE",
     "LIGHT_SETTINGS",
+    "apply_control_after_ackermann",
     "apply_physics_control",
     "as_vehicle",
     "hold_vehicles_still",
@@ -293,6 +294,40 @@ def release_vehicle(actor: "carla.Actor", throttle: float = 0.0) -> None:
             gear=1,
         )
     )
+
+
+def apply_control_after_ackermann(
+    actor: "carla.Actor", control: "carla.VehicleControl"
+) -> None:
+    """Apply *control* to a vehicle whose last command was an Ackermann one.
+
+    CARLA's client sends a vehicle control only when it differs from the last
+    one sent through the same actor handle (see :func:`release_vehicle`), and
+    ``apply_ackermann_control`` does not update that cached control.  The
+    server leaves its Ackermann controller only when a vehicle control
+    arrives, so a control equal to the one sent before the Ackermann commands
+    -- the same full brake, say -- would be dropped and the vehicle would keep
+    tracking the last target speed.  *control* is therefore sent after one
+    differing from it only in gear: whichever of the two the client drops, the
+    second differs from what it sent last and is sent, and the server keeps
+    the last one applied before its next tick.
+    """
+    import typesafe_carla.carla as carla  # noqa: PLC0415 -- this helper is CARLA-side by definition
+
+    vehicle = as_vehicle(actor)
+    gear = int(control.gear)
+    vehicle.apply_control(
+        carla.VehicleControl(
+            throttle=control.throttle,
+            steer=control.steer,
+            brake=control.brake,
+            hand_brake=control.hand_brake,
+            reverse=control.reverse,
+            manual_gear_shift=control.manual_gear_shift,
+            gear=gear - 1 if gear > 0 else gear + 1,
+        )
+    )
+    vehicle.apply_control(control)
 
 
 def _without_lead(
