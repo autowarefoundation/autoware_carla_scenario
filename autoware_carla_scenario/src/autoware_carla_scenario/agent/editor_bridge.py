@@ -298,12 +298,18 @@ class EditorLink:
             raise EditorNotConnectedError(_NOT_CONNECTED)
         self._next_id += 1
         call_id = self._next_id
+        payload = json.dumps(
+            {"type": "call", "id": call_id, "tool": tool, "args": arguments}
+        )
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[call_id] = future
-        await socket.send(
-            json.dumps({"type": "call", "id": call_id, "tool": tool, "args": arguments})
-        )
         try:
+            try:
+                await socket.send(payload)
+            except Exception as error:
+                # The page closed between the check above and the send
+                # (websockets' ConnectionClosed is no RuntimeError).
+                raise EditorNotConnectedError(_NOT_CONNECTED) from error
             return await asyncio.wait_for(future, timeout)
         finally:
             self._pending.pop(call_id, None)
@@ -316,7 +322,24 @@ class McpServer:
         self._link = link
 
     async def handle(self, message: Any) -> dict[str, Any] | None:
-        """Answer one JSON-RPC message; ``None`` for a notification."""
+        """Answer one JSON-RPC message; ``None`` for a notification.
+
+        A request is always answered: an unexpected failure is a JSON-RPC
+        internal error, so the agent's call does not wait forever.
+        """
+        try:
+            return await self._handle(message)
+        except Exception as error:
+            logger.exception("a request failed")
+            if not isinstance(message, dict) or "id" not in message:
+                return None
+            return {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "error": {"code": -32603, "message": f"internal error: {error}"},
+            }
+
+    async def _handle(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict) or "method" not in message:
             return None
         method = message["method"]
