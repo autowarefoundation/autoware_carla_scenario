@@ -31,6 +31,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from ..run_results.cases import loads_displayable
+
 __all__ = [
     "DEFAULT_POSITION_TOLERANCE_M",
     "DEFAULT_TIME_TOLERANCE_S",
@@ -134,8 +136,10 @@ def _read(directory: Path) -> _Run:
         raise RunReadError(f"{directory} is not a directory")
     result_path = _one(directory, "*_result.json")
     try:
-        result = json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # A lone surrogate (a file name that is not UTF-8) reads as U+FFFD,
+        # as every reader of a run's files reads it (#2767, #3789).
+        result = loads_displayable(result_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise RunReadError(f"{result_path} cannot be read: {exc}") from exc
     if not isinstance(result, dict):
         raise RunReadError(f"{result_path} is not a result")
@@ -155,11 +159,13 @@ def _read(directory: Path) -> _Run:
             for number, line in enumerate(stream, 1):
                 if not line.strip():
                     continue
-                record = json.loads(line)
+                record = loads_displayable(line)
                 if not isinstance(record, dict):
                     raise RunReadError(f"{trajectory_path}:{number}: not a record")
                 records.append(record)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except RunReadError:
+        raise
+    except (OSError, ValueError) as exc:
         raise RunReadError(f"{trajectory_path} cannot be read: {exc}") from exc
 
     names = _roles(records)

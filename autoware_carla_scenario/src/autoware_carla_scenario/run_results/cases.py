@@ -68,6 +68,7 @@ __all__ = [
     "batch_entries",
     "batch_stamp",
     "is_batch",
+    "loads_displayable",
     "match_batch_stems",
     "session_overrides",
     "stem_order",
@@ -97,6 +98,23 @@ def _displayable(value: Any) -> Any:
     return value
 
 
+def loads_displayable(text: str) -> Any:
+    """The JSON document *text*, as :func:`~..nesting.loads_json` reads it,
+    with every lone surrogate in its strings (``"\\udce9"``, as
+    ``json.dumps`` writes a string of a name that is not UTF-8) read as
+    U+FFFD (#2767): what every reader of a run's files shows (#3789).
+
+    Raises:
+        ValueError: *text* is not JSON, or nests too deep.
+    """
+    document = loads_json(text)
+    # Only a document with a surrogate's escape can hold a lone one: a
+    # text read as UTF-8 holds none of its own.
+    if _SURROGATE_ESCAPE.search(text):
+        return _displayable(document)
+    return document
+
+
 def _read_json(path: Path | None) -> Any:
     """The JSON document at *path*, ``None`` when there is none (or no path)
     or it cannot be read.
@@ -105,13 +123,7 @@ def _read_json(path: Path | None) -> Any:
     if path is None:
         return None
     try:
-        text = path.read_text(encoding="utf-8")
-        document = loads_json(text)
-        # Only a document with a surrogate's escape can hold a lone one: a
-        # file read as UTF-8 holds none of its own.
-        if _SURROGATE_ESCAPE.search(text):
-            return _displayable(document)
-        return document
+        return loads_displayable(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         # RecursionError: a document nested deeper than the parser recurses
         # (``"[" * 100000``), which must not break the reader (#2543).

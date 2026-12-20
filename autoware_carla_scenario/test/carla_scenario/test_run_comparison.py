@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -179,6 +181,34 @@ def test_an_infinite_tolerance_ignores_that_change(tmp_path: Path) -> None:
     assert compare_runs(a, b, position_tolerance=0).breaking
 
 
+#: A message naming a file whose name is not UTF-8 (#3482): ``json.dumps``
+#: writes its lone surrogate as ``"\\udce9"``.
+_SURROGATE_MESSAGE = "cannot open /data/caf\udce9.xodr"
+
+
+def test_a_lone_surrogate_in_a_message_reads_as_a_replacement(tmp_path: Path) -> None:
+    """A result is read as every reader of a run's files reads it: a lone
+    surrogate as U+FFFD (#2767, #3789)."""
+    comparison = compare_runs(
+        _run(tmp_path / "a"),
+        _run(tmp_path / "b", passed=False, message=_SURROGATE_MESSAGE),
+    )
+    assert (
+        "verdict: passed before, failed after (cannot open /data/caf\ufffd.xodr)"
+        in comparison.breaking
+    )
+
+
+def test_a_trajectory_line_that_is_not_a_record_is_named(tmp_path: Path) -> None:
+    """Refused as such, not as a file that cannot be read."""
+    run = _run(tmp_path / "b")
+    log = run / "S.trajectory.jsonl"
+    log.write_text(log.read_text() + "[]\n")
+    with pytest.raises(RunReadError, match=r"jsonl:\d+: not a record$") as error:
+        compare_runs(_run(tmp_path / "a"), run)
+    assert "cannot be read" not in str(error.value)
+
+
 class TestTheCommand:
     def test_compatible_runs_exit_0(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -199,6 +229,21 @@ class TestTheCommand:
         data = json.loads(capsys.readouterr().out)
         assert data["compatible"] is False
         assert data["max_drift_m"]["npc"] == pytest.approx(2.0)
+
+    def test_a_lone_surrogate_prints_on_a_strict_stdout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``PYTHONIOENCODING=utf-8:strict``: a failure naming a file that is
+        not UTF-8 is printed, not a UnicodeEncodeError (#3789)."""
+        a = _run(tmp_path / "a")
+        b = _run(tmp_path / "b", passed=False, message=_SURROGATE_MESSAGE)
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+        monkeypatch.setattr(sys, "stdout", stdout)
+        assert main(["compare-runs", str(a), str(b)]) == 1
+        stdout.flush()
+        printed = stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+        assert "failed after (cannot open /data/caf\ufffd.xodr)" in printed
+        assert "incompatible" in printed
 
     def test_an_unreadable_run_exits_2(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
