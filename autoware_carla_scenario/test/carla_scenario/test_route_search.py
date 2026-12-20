@@ -825,15 +825,27 @@ class TestLanes:
         )
         assert [m.lanelet_ids for m in matches] == [(rm.S_IN, rm.J[("S", "N")])]
 
-    def test_a_lane_not_led_into_a_junction_reads_its_last_lanelet_only(
+    def test_a_last_lane_run_to_a_junction_ends_at_its_entry_stop_line(
         self, junction_stops: tuple[Any, Any]
     ) -> None:
-        """Without a junction segment after it, a segment ending at the
-        junction does not read the junction lanelets' stop lines."""
-        assert _find(junction_stops, segments=[_lane(stop_line="yes")]) == []
-        alone = _find(junction_stops, segments=[_lane(stop_line="no")])
-        assert (rm.W_IN1, rm.W_IN2) in [m.lanelet_ids for m in alone]
-        assert (rm.S_IN,) in [m.lanelet_ids for m in alone]
+        """A last segment run to its last lanelet's end stops where the
+        junction after it starts: at a stop line a junction lanelet owns at
+        its entry.  Cut short part-way, it reads its last lanelet only."""
+
+        def ends(length_max: float, **stops: str) -> list[tuple[Any, float]]:
+            matches = _find(
+                junction_stops, segments=[_lane(length={"max": length_max}, **stops)]
+            )
+            return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
+
+        into_w = ((rm.W_IN1, rm.W_IN2), 50.0)  # W_IN2's end: the lit junction
+        assert into_w in ends(100.0, traffic_light_stop_line="yes")
+        assert into_w not in ends(100.0, traffic_light_stop_line="no")
+        assert ((rm.W_IN1, rm.W_IN2), 30.0) in ends(80.0, traffic_light_stop_line="no")
+        # S_IN runs to the stop sign's line, 0.5 m into the junction.
+        assert ((rm.S_IN,), 100.0) in ends(100.0, stop_line="yes")
+        assert ((rm.S_IN,), 100.0) not in ends(100.0, stop_line="no")
+        assert ((rm.S_IN,), 100.0) in ends(100.0, traffic_light_stop_line="no")
 
     def test_no_lane_beside(self, road: tuple[Any, Any]) -> None:
         matches = _find(road, segments=[_lane(lanes_right={"max": 0}, stop_line="yes")])
