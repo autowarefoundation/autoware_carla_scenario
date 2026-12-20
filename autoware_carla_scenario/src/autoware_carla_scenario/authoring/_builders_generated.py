@@ -586,6 +586,7 @@ def build_temporary_stop_condition(
         s_margin=params["s_margin"],
         speed_threshold=params["speed_threshold"],
         stop_duration=params["stop_duration"],
+        reference_point=str(params["reference_point"]),
         label=compiled.label,
     )
 
@@ -610,6 +611,7 @@ def build_temporary_stop_at_stop_lines_condition(
         s_margin=params["s_margin"],
         speed_threshold=params["speed_threshold"],
         stop_duration=params["stop_duration"],
+        reference_point=str(params["reference_point"]),
         label=compiled.label,
     )
 

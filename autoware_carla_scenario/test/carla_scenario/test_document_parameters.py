@@ -1312,3 +1312,57 @@ def test_a_grid_section_with_no_cases_to_apply_to_is_an_error() -> None:
         check_constraint_keys(sweep)
     # Judged as the validator judges a document whose export adds cases.
     check_constraint_keys(sweep, expands=True)
+
+
+#: The ego starts where a parameter puts it along its lanelet, and stops at a
+#: stop line measured at its front bumper.
+SPAWN_S = """
+id: spawn_grid
+parameters:
+  - {name: spawn_s, default: 39, unit: m, min: 0, max: 54}
+sweep:
+  constraints:
+    spawn_s: [{type: values, values: [29, 39]}]
+entities:
+  - id: ego
+    kind: ego
+    driven_by: autoware
+    spawn: {lanelet_id: 3095, s: {value: "${spawn_s - 0}"}}
+    goal: {lanelet_id: 2924}
+assertions:
+  pass:
+    - type: temporary_stop_at_stop_lines
+      params: {entity: ego, from_lanelet: 3095, reference_point: front_bumper}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 25}
+"""
+
+
+def test_a_spawn_s_may_be_an_expression() -> None:
+    document = _document(_raw(SPAWN_S))
+    assert document.entities[0].spawn.s.value == "${spawn_s - 0}"
+    assert not [i for i in validate_document(document).errors]
+    assert resolve_document(document, {"spawn_s": 29}).entities[0].spawn.s.value == 29
+    assert resolve_document(document).entities[0].spawn.s.value == 39
+    config = build_scenario_config(document)
+    assert config["ego"]["spawn_s"] == (
+        "${scenario_document:'spawn_grid',ego.spawn.s.value,${scenario.params}}"
+    )
+
+
+def test_a_spawn_s_expression_with_an_unknown_name_names_its_field() -> None:
+    raw = _raw(SPAWN_S)
+    raw["entities"][0]["spawn"]["s"]["value"] = "${nowhere}"
+    paths = [i.path for i in validate_document(_document(raw)).errors]
+    assert "entities[0].spawn.s.value" in paths
+
+
+def test_a_temporary_stop_is_measured_where_the_document_says() -> None:
+    compiled = compile_document(_document(_raw(SPAWN_S)))
+    (stop,) = compiled.pass_conditions
+    assert stop.params["reference_point"] == "front_bumper"
+    raw = _raw(SPAWN_S)
+    del raw["assertions"]["pass"][0]["params"]["reference_point"]
+    (stop,) = compile_document(_document(raw)).pass_conditions
+    assert stop.params["reference_point"] == "origin"

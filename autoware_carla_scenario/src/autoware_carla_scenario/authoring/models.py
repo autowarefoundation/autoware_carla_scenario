@@ -454,7 +454,9 @@ class BindingRef(_Node):
 class SValue(_Node):
     """Longitudinal spawn offset, either given outright or derived from the map.
 
-    ``mode="fixed"`` uses :attr:`value` verbatim.  ``mode="derived"`` hands the
+    ``mode="fixed"`` uses :attr:`value` verbatim -- a number, or an expression
+    over the document's parameters, so a sweep can move a spawn along its
+    lanelet.  ``mode="derived"`` hands the
     value to a :class:`BindingRef` (``sweep.bindings``), which resolves it
     per matched lanelet -- "15 m before the stop line" rather than "s = 12.5".
     :attr:`value` is still carried in derived mode: it is the concrete number
@@ -462,7 +464,9 @@ class SValue(_Node):
     """
 
     mode: Literal["fixed", "derived"] = "fixed"
-    value: float = 0.0
+    #: May be an expression over the document's parameters (``${spawn_s}``),
+    #: replaced by its number per case as the initial speed's is.
+    value: NumberOrExpression = 0.0
     binding: Optional[BindingRef] = None
 
     _not_a_bool = field_validator("value", mode="before")(_refuse_bool)

@@ -99,7 +99,7 @@ export function Timeline() {
               {entity ? (
                 <div class="muted small">
                   {entity.spawn?.mode === "constraint_search" ? "searched · " : ""}lanelet{" "}
-                  {entity.spawn?.lanelet_id} · s {spawnS(entity.spawn)}
+                  {entity.spawn?.lanelet_id} · s {spawnS(entity.spawn, doc.parameters)}
                   {entity.goal ? ` → ${entity.goal.lanelet_id}` : ""}
                 </div>
               ) : (
