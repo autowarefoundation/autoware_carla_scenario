@@ -390,12 +390,14 @@ class TestDetectionAreaOnNishishinjuku:
         from autoware_carla_scenario.route.geometry import MapFeatures
         from autoware_carla_scenario.sweeper.constraints import (
             HasTrafficLightStopLineConstraint,
+            create_routing_graph,
         )
 
+        features = MapFeatures(nishishinjuku, create_routing_graph(nishishinjuku))
         lanelet = nishishinjuku.laneletLayer[_SIGN_LANELET]
         assert not MapFeatures.has_traffic_light(lanelet)
         assert not HasTrafficLightStopLineConstraint().evaluate(lanelet)
-        assert not MapFeatures.has_traffic_light_stop_line(lanelet)
+        assert features.approach_stop_lines(lanelet) == (True, False)
 
     def test_the_constraint_agrees_with_the_traffic_lights(
         self, nishishinjuku: Any
