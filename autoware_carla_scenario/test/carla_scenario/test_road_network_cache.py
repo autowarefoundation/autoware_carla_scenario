@@ -177,6 +177,87 @@ def test_damaged_entry_is_rebuilt(
     assert len(builds) == 2
 
 
+# Roads pyxodr cannot build as they are: too short for its resolution, a lane
+# section shorter than its points' spacing, a link to a lane that is not there.
+
+
+def _section(s: float, lanes: str) -> str:
+    return f"""
+      <laneSection s="{s}">
+        <center><lane id="0" type="none" level="false"/></center>
+        <right>{lanes}</right>
+      </laneSection>"""
+
+
+def _lane(lane_id: int, links: str = "") -> str:
+    return f"""
+          <lane id="{lane_id}" type="driving" level="false">
+            <link>{links}</link>
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+          </lane>"""
+
+
+def _odd_road(road_id: str, y: float, length: float, sections: str) -> str:
+    return f"""
+  <road id="{road_id}" length="{length}" junction="-1">
+    <link/>
+    <planView>
+      <geometry s="0" x="0" y="{y}" hdg="0" length="{length}"><line/></geometry>
+    </planView>
+    <lanes>
+      <laneOffset s="0" a="0" b="0" c="0" d="0"/>{sections}
+    </lanes>
+  </road>"""
+
+
+#: Road 1 is 0.13 m long, which pyxodr samples with one point at the default
+#: 0.1 m; road 2's middle lane section is 0.02 m long, and the lane after it
+#: names a predecessor that section does not have.
+_ODD_XODR = (
+    '<?xml version="1.0"?>\n<OpenDRIVE>\n  <header revMajor="1" revMinor="4"/>'
+    + _odd_road("1", 0.0, 0.13, _section(0, _lane(-1) + _lane(-2)))
+    + _odd_road(
+        "2",
+        20.0,
+        10.0,
+        _section(0, _lane(-1, '<successor id="-1"/>') + _lane(-2))
+        + _section(4.99, _lane(-1, '<predecessor id="-1"/>') + _lane(-2))
+        + _section(5.01, _lane(-1) + _lane(-2, '<predecessor id="-3"/>')),
+    )
+    + "\n</OpenDRIVE>\n"
+)
+
+
+def test_roads_pyxodr_cannot_build_as_they_are_are_built(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, builds: list[RoadNetwork]
+) -> None:
+    xodr = tmp_path / "odd.xodr"
+    xodr.write_text(_ODD_XODR, encoding="utf-8")
+    with caplog.at_level("WARNING", logger=road_network_cache.__name__):
+        built = _load(xodr, tmp_path / "cache")
+    assert "to predecessor lane -3, which lane section 1 does not have" in caplog.text
+    loaded = _load(xodr, tmp_path / "cache")
+    assert builds == [built]
+    for network in (built, loaded):
+        short, split = (network.road_ids_to_object[i] for i in ("1", "2"))
+        line = short.reference_line
+        assert len(line) >= 2
+        assert np.allclose(line[[0, -1]], [[0.0, 0.0], [0.13, 0.0]])
+        for road in (short, split):
+            for section in road.lane_sections:
+                assert len(section.lane_section_reference_line) >= 2
+                for lane in section.lanes:
+                    assert len(lane.boundary_line) >= 2
+        assert np.allclose(
+            split.lane_sections[1].lane_section_reference_line[:, 0],
+            [5.0 - 0.01 / 3, 5.0 + 0.01 / 3],
+        )
+        first, middle, last = split.lane_sections
+        assert last.get_lane_from_id(-2).predecessor_data == []
+        (before, _), *_ = middle.get_lane_from_id(-1).predecessor_data
+        assert before is first.get_lane_from_id(-1)
+
+
 # An entry another user may have written is not read (#2325).
 
 

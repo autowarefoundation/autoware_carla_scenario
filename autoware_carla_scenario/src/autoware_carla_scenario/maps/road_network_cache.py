@@ -50,6 +50,7 @@ from typing import Any, cast
 import numpy as np
 from lxml import etree
 from pyxodr.road_objects.network import RoadNetwork
+from pyxodr.road_objects.road import Road
 
 from .cache import DERIVED_SUBDIR, map_root
 
@@ -346,6 +347,125 @@ def _load(network: RoadNetwork, entry: Path) -> dict[str, Any]:
     return roads
 
 
+#: A road too short for its network's resolution is sampled at its length
+#: divided by this instead (:func:`_buildable`).
+_SHORT_ROAD_INTERVALS = 4
+
+
+def _buildable(road: Road) -> Road:
+    """*road*, or, if pyxodr cannot build its lanes, one built so that it can.
+
+    pyxodr resamples a road's reference line to ``round(length / resolution)``
+    points and gives each lane section the points from its ``s`` to the next
+    one's; a lane offset line or a lane section's lanes cannot be built from
+    fewer than two, and fail with an ``IndexError``. So a road shorter than
+    1.5 times the resolution (0.15 m at the default 0.1 m) or a lane section
+    shorter than the spacing of the points cannot be built (CARLA's Town03,
+    Town05 and Town07 have both). Such a road is built again from its XML: at
+    a resolution its length can be sampled at, and with points added to its
+    reference line, on it, a third and two thirds of the way along each lane
+    section left with fewer than two. Any other road is returned as it is.
+    """
+    try:
+        road.lane_offset_line  # noqa: B018 -- built for the error alone
+        for section in road.lane_sections:
+            section.lanes  # noqa: B018
+    except IndexError:
+        pass
+    except Exception:  # noqa: BLE001 -- raised again where it is used, as before
+        return road
+    else:
+        return road
+    xml = road.road_xml
+    length = float(xml.get("length", 0.0))
+    resolution = road.resolution
+    if length > 0.0:
+        resolution = min(resolution, length / _SHORT_ROAD_INTERVALS)
+    road = Road(xml, resolution=resolution, ignored_lane_types=road.ignored_lane_types)
+    line = road.reference_line
+    if len(line) < 2:
+        return road
+    # Measured and split as pyxodr splits the line into lane sections.
+    distances = np.concatenate(
+        ([0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1)))
+    )
+    starts = np.array([float(s.attrib["s"]) for s in xml.findall("lanes/laneSection")])
+    held = np.diff(np.append(np.searchsorted(distances, starts), len(distances)))
+    ends = np.append(starts[1:], distances[-1])
+    added = [
+        start + (end - start) * part
+        for start, end, count in zip(starts, ends, held)
+        if count < 2 and start < end
+        # Inside the section: measured again from the points, a point added
+        # at its start may land on either side of it.
+        for part in (1 / 3, 2 / 3)
+    ]
+    if added:
+        at = np.union1d(distances, added)
+        # The reference line is a functools.cached_property of the road, so
+        # what is in its __dict__ is what every line built from it (the lane
+        # offset line, the elevations, the lane sections) is built from.
+        road.__dict__["reference_line"] = np.column_stack(
+            [np.interp(at, distances, line[:, axis]) for axis in range(line.shape[1])]
+        )
+    return road
+
+
+def _drop_dangling_lane_links(root: etree._Element) -> None:
+    """Remove the lane links that name a lane the next lane section lacks.
+
+    pyxodr links each lane to the lanes its ``predecessor`` and ``successor``
+    name in the lane section before and after it, and fails with a
+    ``KeyError`` on one that section does not have (CARLA's Town07 has one).
+    A link between two lane sections of one road is checked here; one to
+    another road is left to pyxodr.
+    """
+    for road in root.iter("road"):
+        sections = road.findall("lanes/laneSection")
+        ids = [{int(lane.attrib["id"]) for lane in s.iter("lane")} for s in sections]
+        for index, section in enumerate(sections):
+            for lane in section.iter("lane"):
+                for link in lane.findall("link/*"):
+                    neighbour = index + (-1 if link.tag == "predecessor" else 1)
+                    if not 0 <= neighbour < len(sections):
+                        continue
+                    if int(link.attrib["id"]) in ids[neighbour]:
+                        continue
+                    logger.warning(
+                        "Ignoring the link of lane %s in lane section %d of road "
+                        "%s to %s lane %s, which lane section %d does not have",
+                        lane.attrib["id"],
+                        index,
+                        road.attrib["id"],
+                        link.tag,
+                        link.attrib["id"],
+                        neighbour,
+                    )
+                    cast(etree._Element, link.getparent()).remove(link)
+
+
+def _build_roads(network: RoadNetwork) -> None:
+    """Build and link *network*'s roads, as ``get_roads()`` does.
+
+    Each road is built as ``get_roads()`` would build it and made
+    :func:`_buildable` before ``get_roads()``, which reuses the roads it finds,
+    links them.
+    """
+    roads = network.road_ids_to_object
+    for road_xml in network.root.findall("road"):
+        road_id = road_xml.attrib["id"]
+        if road_id in roads:  # get_roads() keeps the first of a repeated id
+            continue
+        roads[road_id] = _buildable(
+            Road(
+                road_xml,
+                resolution=network.resolution,
+                ignored_lane_types=network.ignored_lane_types,
+            )
+        )
+    network.get_roads()
+
+
 def load_roads(network: RoadNetwork, *, root: Path | None = None) -> None:
     """Fill *network*'s roads: from the cache, else built by pyxodr and stored.
 
@@ -358,9 +478,12 @@ def load_roads(network: RoadNetwork, *, root: Path | None = None) -> None:
     """
     if network.road_ids_to_object:
         return
+    # Before anything is read or built, so that a cached entry, which refers
+    # to the XML by position, is of the same document either way.
+    _drop_dangling_lane_links(network.root)
     content_digest = _DIGESTS.get(network)
     if content_digest is None:
-        network.get_roads()
+        _build_roads(network)
         return
     key = _road_network_key(network, content_digest)
     directory = _own_directory(root or map_root() / DERIVED_SUBDIR / "road_network")
@@ -393,7 +516,7 @@ def load_roads(network: RoadNetwork, *, root: Path | None = None) -> None:
         )
         return
 
-    network.get_roads()
+    _build_roads(network)
     _force(network.road_ids_to_object.values())
     logger.info(
         "Built %d OpenDRIVE roads in %.1f s",
