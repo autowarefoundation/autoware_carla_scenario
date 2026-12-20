@@ -35,6 +35,7 @@ from .models import (
     ActionNode,
     ConditionNode,
     Entity,
+    KindChoice,
     ScenarioDocument,
     action_entity,
 )
@@ -380,11 +381,18 @@ def compile_document(
                 document, parameter_values(document, params), strict=False
             )
             raise CompilationError(resolution_issues(exc, taken)) from exc
-        document = resolved
         # Validated at the defaults, at each grid point and at each drawn
         # parameter's draw points; an override's value may still make
-        # another scenario, which is checked as one.
-        concrete = validate_document(document)
+        # another scenario, which is checked as one -- as the validator
+        # checks each case, a card the case leaves out on an entity whose
+        # kind it chooses not held to that kind (#3854).
+        chosen_kinds = frozenset(
+            entity.id
+            for entity in document.entities
+            if isinstance(entity.kind, KindChoice)
+        )
+        document = resolved
+        concrete = validate_document(document, chosen_kinds=chosen_kinds)
         if not concrete.ok:
             raise CompilationError(concrete.errors)
     elif any(has_expression(value) for _, value in document_expression_sites(document)):

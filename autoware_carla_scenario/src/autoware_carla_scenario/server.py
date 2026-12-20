@@ -274,7 +274,11 @@ def write_engine_settings(
 #: the rest of the group every 0.2 s -- sleeping once the launcher has
 #: exited, as ``child.wait()`` then returns at once (#2198).
 #: ``CarlaUnreal.sh`` runs UE5 as a child rather than ``exec``-ing it, which is
-#: why the whole group is signalled.
+#: why the whole group is signalled.  *argv[3]* is the server's
+#: ``-carla-rpc-port=<port>``, which the watchdog only carries: the SLURM
+#: cleanup (:func:`~autoware_carla_scenario.slurm.ports.carla_processes_on_port`,
+#: the job script) finds the server's group by it, mini-carla's too, whose
+#: own command line has no such argument (#3850).  The command is the rest.
 #:
 #: The parent is polled rather than ``prctl(PR_SET_PDEATHSIG)`` asked for (the
 #: Autoware launcher's ``_DIE_WITH_PARENT``): that one fires when the *thread*
@@ -318,7 +322,7 @@ _WATCHDOG = (
     "    os.killpg(0, signal.SIGKILL)\n"
     "if os.getppid() != parent:\n"
     "    sys.exit(143)\n"
-    "child = subprocess.Popen(sys.argv[3:])\n"
+    "child = subprocess.Popen(sys.argv[4:])\n"
     "while True:\n"
     "    try:\n"
     "        code = child.wait(timeout=1.0)\n"
@@ -334,8 +338,12 @@ _WATCHDOG = (
 _WATCHDOG_GRACE_S = 10.0
 
 
-def _dying_with_this_process(argv: List[str]) -> List[str]:
+def _dying_with_this_process(argv: List[str], port: int) -> List[str]:
     """*argv*, run under :data:`_WATCHDOG`: stopped when this process dies.
+
+    The watchdog carries the ``-carla-rpc-port=<port>`` of the server on
+    *port*, which the SLURM cleanup finds the server's process group by,
+    whatever the backend (#3850).
 
     ``-I``: the watchdog imports nothing from the run's directory or
     ``PYTHONPATH`` -- a scenario package's ``signal.py`` must not stand in for
@@ -348,6 +356,7 @@ def _dying_with_this_process(argv: List[str]) -> List[str]:
         _WATCHDOG,
         str(os.getpid()),
         str(_WATCHDOG_GRACE_S),
+        f"{_RPC_PORT_ARG}{port}",
     ] + argv
 
 
@@ -729,7 +738,7 @@ class CarlaServerManager:
             )
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
-                    _dying_with_this_process(cmd),
+                    _dying_with_this_process(cmd, self.port),
                     stdout=output,
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
@@ -739,7 +748,7 @@ class CarlaServerManager:
         else:
             self._write_engine_settings()
             self._process = subprocess.Popen(  # noqa: S603 - the user's own launcher
-                _dying_with_this_process(cmd),
+                _dying_with_this_process(cmd, self.port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
@@ -990,8 +999,11 @@ class CarlaServerManager:
         cmd = [str(exe_path)] + self.extra_args
         # The server listens where the client will look for it.  Spelled
         # exactly so, even when extra_args names the same port otherwise
-        # (-CARLA-RPC-PORT=, a leading zero): it is the marker the SLURM
-        # cleanup finds this server's processes by (slurm.ports, slurm.scripts).
+        # (-CARLA-RPC-PORT=, a leading zero): the SLURM cleanup finds this
+        # server's processes by it (slurm.ports, slurm.scripts).  The
+        # watchdog that leads the server's group carries it too
+        # (_dying_with_this_process), for every backend: mini-carla, which
+        # refuses an argument it does not know, is found by that one alone.
         rpc_port_arg = f"{_RPC_PORT_ARG}{self.port}"
         if rpc_port_arg not in self.extra_args:
             cmd.append(rpc_port_arg)
