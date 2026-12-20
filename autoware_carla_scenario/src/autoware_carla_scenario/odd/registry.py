@@ -97,10 +97,15 @@ def resolve_odd(spec: Union[str, Path, OddDefinition, None] = None) -> OddDefini
     """The ODD *spec* names (see the module docstring), files read in CARLA.
 
     Raises:
-        ValueError: if *spec* names nothing, or its builder does not return an
-            :class:`OddDefinition`.
+        ValueError: if *spec* names nothing, its builder does not return an
+            :class:`OddDefinition`, or the ODD gives a built-in probe a unit
+            the probe does not return
+            (:meth:`~.backend.CarlaBackend.check_units`: an ODD written in
+            Python is checked here, not only when it is sampled; #3874).
     """
     from .backend import CARLA_BACKEND, sync_cache_env  # noqa: PLC0415
 
     sync_cache_env()
-    return _registry.resolve_odd(spec, backend=CARLA_BACKEND)
+    odd = _registry.resolve_odd(spec, backend=CARLA_BACKEND)
+    CARLA_BACKEND.check_units(odd)
+    return odd
