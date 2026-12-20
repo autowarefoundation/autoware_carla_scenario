@@ -42,7 +42,7 @@ from __future__ import annotations
 import cmath
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterable, Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from lanelet2.routing import RoutingGraph
 
     from .sight import Background
+    from .stop_index import StopLineIndex
 
 __all__ = [
     "APPROACH_OPPOSITE_MIN_DEG",
@@ -91,7 +92,6 @@ __all__ = [
     "MapFeatures",
     "OPPOSITE_MIN_TURN_DEG",
     "OPPOSITE_SEARCH_M",
-    "UNSIGNALLED_STOP_SUBTYPES",
     "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
@@ -107,11 +107,6 @@ MAX_PATH_LANELETS = 8
 
 #: A stop line further than this (m) beyond a lanelet's end is not on it.
 _ON_STOP_LINE_M = 0.1
-
-#: How far (m) into a junction lanelet a stop line it owns may lie and still
-#: be the stop line of the lane leading into it: Autoware maps put the stop
-#: line on the junction lanelet, at its entry (:meth:`MapFeatures.approach_stop_lines`).
-_ENTRY_STOP_LINE_M = 2.0
 
 #: Entering within this many degrees of the ego's own heading is the ego's
 #: approach; ignored.
@@ -405,16 +400,6 @@ def _nearest(frontier: list[LaneSpan], forward: bool) -> LaneSpan:
     return frontier.pop(index)
 
 
-#: The regulatory elements whose stop line a vehicle stops at with no traffic
-#: light to obey: a stop sign (``traffic_sign``, its ``ref_line``), a stop
-#: line painted on the road (``road_marking``, a ``stop_line`` it refers to)
-#: and a detection area's (its ``ref_line``) -- what Autoware stops at.
-#: :func:`~..utils.stop_line.regulatory_element_stop_lines` reads their lines.
-UNSIGNALLED_STOP_SUBTYPES = frozenset(
-    {"traffic_sign", "road_marking", "detection_area"}
-)
-
-
 @dataclass(frozen=True)
 class UnsignalledStopLine:
     """A stop line no traffic light governs (:func:`unsignalled_stop_lines`)."""
@@ -429,59 +414,27 @@ class UnsignalledStopLine:
     """The way its lane runs across it (the centreline's heading there)."""
 
 
-def unsignalled_stop_lines(lanelet_map: LaneletMap) -> list[UnsignalledStopLine]:
-    """Every stop line of *lanelet_map* a vehicle stops at with no traffic
-    light to obey, by line id.
+def unsignalled_stop_lines(features: MapFeatures) -> list[UnsignalledStopLine]:
+    """Every stop line of *features*' map a vehicle stops at with no traffic
+    light to obey, by line id: a stop sign's or a road marking's
+    (:data:`~.stop_index.UNSIGNALISED_KINDS`), as the map's stop-line index
+    reads them (:attr:`MapFeatures.stop_lines`) -- a junction's own lines,
+    past its entry, left out.  The heading is the lane's where the line
+    lies across it."""
+    from .stop_index import UNSIGNALISED_KINDS  # noqa: PLC0415
 
-    A stop line counts as route search counts one
-    (:meth:`MapFeatures.approach_stop_lines`): it is the line of a regulatory
-    element a lanelet refers to -- one of :data:`UNSIGNALLED_STOP_SUBTYPES`,
-    never a traffic light -- so a ``stop_line`` line string nothing refers to
-    does not count, as Autoware does not stop there either; and a junction
-    lanelet's counts only at its entry, before its start or at most
-    :data:`_ENTRY_STOP_LINE_M` into it, as the stop line of the lane leading
-    in.  The heading is the owning lanelet's where the line crosses it.
-    """
-    from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
-
-    found: dict[int, UnsignalledStopLine] = {}
-    # Lines read off a lanelet they lie beyond either end of, kept unless a
-    # lanelet they cross is found: its heading is the line's.
-    off_lanelet: set[int] = set()
-    for lanelet in sorted(lanelet_map.laneletLayer, key=lambda ll: int(ll.id)):
-        junction = is_junction_lanelet(lanelet)
-        length: Optional[float] = None
-        for element in lanelet.regulatoryElements:
-            attributes = element.attributes
-            subtype = str(attributes["subtype"]) if "subtype" in attributes else ""
-            if subtype not in UNSIGNALLED_STOP_SUBTYPES or MapFeatures.is_traffic_light(
-                element
-            ):
-                continue
-            for line in regulatory_element_stop_lines(element, set()):
-                points = tuple((float(p.x), float(p.y)) for p in line)
-                line_id = int(line.id)
-                if (line_id in found and line_id not in off_lanelet) or len(points) < 2:
-                    continue
-                if length is None:
-                    length = _length(lanelet)
-                s = _line_s(lanelet, points, length)
-                if junction and s > _ENTRY_STOP_LINE_M + _ON_STOP_LINE_M:
-                    continue
-                if not math.isfinite(s):
-                    if line_id in found:
-                        continue
-                    off_lanelet.add(line_id)
-                else:
-                    off_lanelet.discard(line_id)
-                along = min(max(s, 0.0), length)
-                found[line_id] = UnsignalledStopLine(
-                    element_id=int(element.id),
-                    line_id=line_id,
-                    points=points,
-                    heading_rad=_heading_at(_centreline(lanelet), along),
-                )
-    return [found[key] for key in sorted(found)]
+    found = [
+        UnsignalledStopLine(
+            element_id=record.element_id,
+            line_id=record.line_id,
+            points=record.points,
+            heading_rad=_heading_at(
+                _centreline(features.lanelet(record.lanelet_id)), record.s
+            ),
+        )
+        for record in features.stop_lines.lines(UNSIGNALISED_KINDS)
+    ]
+    return sorted(found, key=lambda line: line.line_id)
 
 
 def _line_s(
@@ -509,14 +462,6 @@ def _line_s(
     return s
 
 
-def _stop_lines_by(lines: list[tuple[float, bool]], end_s: float) -> tuple[bool, bool]:
-    """``(any, a traffic light's)``: whether one of *lines* (``(s, traffic
-    light's)``, :meth:`MapFeatures._stop_lines_on`) is no further along its
-    lanelet than *end_s* (m, within 0.1 m)."""
-    reached = [light for s, light in lines if s <= end_s + _ON_STOP_LINE_M]
-    return bool(reached), any(reached)
-
-
 class MapFeatures:
     """The questions a route search asks of a map, answered once per lanelet."""
 
@@ -537,8 +482,7 @@ class MapFeatures:
     _conflicting: dict[int, list[ConstLanelet]]
     _junction_paths: dict[tuple[int, ...], dict[int, list[ConstLanelet]]]
     _stops: dict[int, list[tuple[float, int]]]
-    _stop_lines: dict[int, list[tuple[float, bool]]]
-    _entry_stop_lines: dict[int, tuple[bool, bool]]
+    _stop_index: Optional[StopLineIndex]
     _merges: dict[tuple[int, str], bool]
     _routable: set[int]
     _routable_known: bool
@@ -563,8 +507,7 @@ class MapFeatures:
         self._conflicting = {}
         self._junction_paths = {}
         self._stops = {}
-        self._stop_lines = {}
-        self._entry_stop_lines = {}
+        self._stop_index = None
         self._merges = {}
         self._routable = set()
         self._routable_known = False
@@ -1271,84 +1214,30 @@ class MapFeatures:
         return False
 
     @staticmethod
-    def traffic_light_arrows(lanelet: ConstLanelet) -> set[str]:
-        """The ``arrow`` attributes of the light bulbs of the traffic lights
-        regulating it (an Autoware map's ``light_bulbs``: ``left``, ``right``,
+    def light_arrows(element: RegulatoryElement) -> set[str]:
+        """The ``arrow`` attributes of the light bulbs of traffic light
+        *element* (an Autoware map's ``light_bulbs``: ``left``, ``right``,
         ``up``, or several joined by ``_``)."""
         arrows: set[str] = set()
-        for element in lanelet.regulatoryElements:
-            if not MapFeatures.is_traffic_light(element):
-                continue
-            parameters = element.parameters
-            if "light_bulbs" not in parameters:
-                continue
-            for bulbs in parameters["light_bulbs"]:
-                for point in bulbs:
-                    if "arrow" in point.attributes:
-                        arrows.add(str(point.attributes["arrow"]))
+        parameters = element.parameters
+        if "light_bulbs" not in parameters:
+            return arrows
+        for bulbs in parameters["light_bulbs"]:
+            for point in bulbs:
+                if "arrow" in point.attributes:
+                    arrows.add(str(point.attributes["arrow"]))
         return arrows
 
-    def approach_stop_lines(
-        self,
-        last: ConstLanelet,
-        end_s: Optional[float] = None,
-        ahead: Iterable[ConstLanelet] = (),
-    ) -> tuple[bool, bool]:
-        """``(stop line, traffic light's stop line)``: whether a stretch of
-        road ending *end_s* (m) along *last* (``None``: at its end), then
-        going on to any of *ahead*, ends at a stop line, and at one of a
-        traffic light.
+    @property
+    def stop_lines(self) -> StopLineIndex:
+        """The map's stop lines (:class:`~.stop_index.StopLineIndex`), read
+        on first use: what route search, goal placement, the sweeper and
+        the measures ask where a stop line is."""
+        if self._stop_index is None:
+            from .stop_index import StopLineIndex  # noqa: PLC0415
 
-        Every stop line *last* owns counts when the road runs to its end.
-        Cut short part-way into *last*, the road reaches only those no
-        further along it than *end_s* (within 0.1 m; #2807), and *ahead* is
-        not read.  Run to its end, a stop line a junction lanelet of *ahead*
-        owns at its entry counts too: before its start or at most
-        :data:`_ENTRY_STOP_LINE_M` into it.  Autoware maps put the stop
-        line, a traffic light's included, on the junction lanelet, so the
-        lane before it owns none.  Lanelets of *ahead* that are no junction
-        are passed over.
-
-        A stop line is any of the three patterns ``has_stop_line`` uses, a
-        traffic light's that of an element :meth:`is_traffic_light` names.
-        """
-        if end_s is None or end_s >= self.length(last) - 1e-9:
-            end_s = math.inf
-        stop_line, traffic_light = _stop_lines_by(self._stop_lines_on(last), end_s)
-        if end_s != math.inf:
-            return stop_line, traffic_light
-        for nxt in ahead:
-            if stop_line and traffic_light:
-                break
-            if not self.is_junction(nxt):
-                continue
-            key = int(nxt.id)
-            if key not in self._entry_stop_lines:
-                self._entry_stop_lines[key] = _stop_lines_by(
-                    self._stop_lines_on(nxt), _ENTRY_STOP_LINE_M
-                )
-            entry_stop, entry_light = self._entry_stop_lines[key]
-            stop_line = stop_line or entry_stop
-            traffic_light = traffic_light or entry_light
-        return stop_line, traffic_light
-
-    def _stop_lines_on(self, lanelet: ConstLanelet) -> list[tuple[float, bool]]:
-        """The stop lines *lanelet* owns, one per regulatory element with
-        one, as ``(s, traffic light's)``: ``s`` where on *lanelet* it is
-        (:meth:`_stop_line_s`), and whether the element is a traffic light."""
-        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
-
-        key = int(lanelet.id)
-        if key not in self._stop_lines:
-            self._stop_lines[key] = [
-                (
-                    self._stop_line_s(lanelet, element),
-                    MapFeatures.is_traffic_light(element),
-                )
-                for element in lanelet.regulatoryElements
-                if regulatory_element_stop_lines(element, set())
-            ]
-        return self._stop_lines[key]
+            self._stop_index = StopLineIndex(self)
+        return self._stop_index
 
     def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
         """Where on *lanelet* *element*'s stop line is (m along it), or -1.

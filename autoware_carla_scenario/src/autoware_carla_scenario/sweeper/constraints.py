@@ -749,12 +749,13 @@ class NotConstraint(Constraint):
 
 
 def create_routing_graph(lanelet_map: LaneletMap) -> RoutingGraph:
-    """Build a routing graph for *lanelet_map* using default traffic rules."""
-    import lanelet2.traffic_rules
+    """Build a routing graph for *lanelet_map* using default traffic rules
+    (:func:`~..coordinate.map_manager.create_routing_graph`, re-exported here)."""
+    from ..coordinate.map_manager import (  # noqa: PLC0415
+        create_routing_graph as _create,
+    )
 
-    from ..coordinate.map_manager import build_routing_graph  # noqa: PLC0415
-
-    return build_routing_graph(lanelet_map, lanelet2.traffic_rules.Participants.Vehicle)
+    return _create(lanelet_map)
 
 
 @dataclass(frozen=True)

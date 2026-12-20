@@ -393,6 +393,11 @@ def test_the_vehicle_ahead_measures_are_version_2() -> None:
     assert measure_version("a_scenario_s_own") == 1
 
 
+def test_the_stop_line_distance_is_version_2() -> None:
+    """It reads the map's stop-line index since #3776."""
+    assert measure_version("stop_line_distance_m") == 2
+
+
 def _measured_odd() -> Any:
     """An ODD that maps the built-in measures, as the default ODD did before
     what a scenario sets up became the rules' to draw."""

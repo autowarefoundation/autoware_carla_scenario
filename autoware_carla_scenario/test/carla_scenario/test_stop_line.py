@@ -397,7 +397,9 @@ class TestDetectionAreaOnNishishinjuku:
         lanelet = nishishinjuku.laneletLayer[_SIGN_LANELET]
         assert not MapFeatures.has_traffic_light(lanelet)
         assert not HasTrafficLightStopLineConstraint().evaluate(lanelet)
-        assert features.approach_stop_lines(lanelet) == (True, False)
+        # The stop sign and the detection area share their line: it is the
+        # stop sign's, a line a vehicle stops at.
+        assert [r.kind for r in features.stop_lines.on(_SIGN_LANELET)] == ["stop_sign"]
 
     def test_the_constraint_agrees_with_the_traffic_lights(
         self, nishishinjuku: Any
