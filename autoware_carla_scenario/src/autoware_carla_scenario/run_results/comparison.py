@@ -16,6 +16,7 @@ __all__ = [
     "POSITIONAL_OVERRIDES",
     "outcome_of",
     "override_key",
+    "own_override",
     "scenario_of",
 ]
 
@@ -48,7 +49,7 @@ def outcome_of(errored: bool, passed: Optional[bool]) -> str:
     return "pass" if passed else "fail"
 
 
-def _own_override(override: str) -> bool:
+def own_override(override: str) -> bool:
     """Whether *override* says what the case runs: neither positional nor
     Hydra's own."""
     bare = override.lstrip("+")
@@ -61,7 +62,7 @@ def override_key(scenario: str, overrides: list[str]) -> Optional[str]:
     """What a case of *scenario* ran, by its *overrides* (less the positional
     ones and Hydra's, without a leading ``+``, sorted), to match it in another
     session; ``None`` when none is left."""
-    own = sorted([o.lstrip("+") for o in overrides if _own_override(o)])
+    own = sorted([o.lstrip("+") for o in overrides if own_override(o)])
     if not own:
         return None
     return f"{scenario}|" + "|".join(own)
