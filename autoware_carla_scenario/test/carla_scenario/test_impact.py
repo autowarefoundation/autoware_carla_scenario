@@ -197,15 +197,19 @@ class TestFace:
             ((0.5, 0.9), "right", (0.5, 1.0), (0.5 + 2.3) / 4.6 * 100.0),
         ],
     )
-    def test_a_point_wholly_inside_the_box_is_on_the_face_nearest(
+    @pytest.mark.parametrize("half", [0.0, 0.03])
+    def test_a_road_user_wholly_inside_the_box_is_on_the_face_nearest(
         self,
         at: tuple[float, float],
         face: str,
         contact: tuple[float, float],
         location: float,
+        half: float,
     ) -> None:
-        # A road user whose box reads no extent, met already (#3746).
-        found = measure_impact(_EGO, 0.0, (0.0, 0.0), [at] * 4, (0.0, 0.0))
+        # Met already, a point or a small box (#3746): not the side it is
+        # towards, but the face nearest it.
+        target = _box(at[0], at[1], half=(half, half))
+        found = measure_impact(_EGO, 0.0, (0.0, 0.0), target, (0.0, 0.0))
         assert found.face == face
         assert (found.contact_x_m, found.contact_y_m) == pytest.approx(contact)
         assert found.location_pct == pytest.approx(location)
@@ -396,6 +400,71 @@ class TestFirstContact:
         assert found.lateral_pct == pytest.approx(lateral)
         assert found.location_pct == pytest.approx(lateral)
         assert found.longitudinal_pct == pytest.approx(100.0)
+
+    @pytest.mark.parametrize("depth", [1e-9, 1e-3, 0.02, 0.049])
+    def test_a_box_shallower_than_the_crush_is_hit_on_the_front(
+        self, depth: float
+    ) -> None:
+        # A box 0.6 m wide, *depth* deep, its rear 0.5 m right of the centre
+        # line: pushed the crush depth in, it would be wholly inside the
+        # ego's box (#3746).  It is read as it passes through the bumper.
+        ego = _box(0.0, 0.0, half=(2.0, 1.0))
+        other = _box(4.0 + depth / 2.0, 0.5, half=(depth / 2.0, 0.3))
+        found = first_contact(ego, 0.0, (10.0, 0.0), other, (0.0, 0.0))
+        assert found is not None
+        assert found.face == "front"
+        assert found.location_pct == pytest.approx(25.0)
+        assert found.contact_x_m == pytest.approx(2.0)
+
+    @pytest.mark.parametrize(
+        ("segment", "velocity"),
+        [
+            # Head-on, across the bumper right of the centre line.
+            ([(4.0, 0.2), (4.0, 0.8)], (0.0, 0.0)),
+            # Crossing from the right as the ego drives on.
+            ([(4.0, 1.5), (4.0, 2.5)], (0.0, -5.0)),
+            # Turned, its first touch the ego's front right corner.
+            ([(4.5, -0.5), (3.0, 1.5)], (0.0, 0.0)),
+        ],
+    )
+    def test_a_box_read_as_its_depth_goes_to_0_is_its_segment(
+        self, segment: list[tuple[float, float]], velocity: tuple[float, float]
+    ) -> None:
+        ego = _box(0.0, 0.0, half=(2.0, 1.0))
+        (ax, ay), (bx, by) = segment
+        length = math.hypot(bx - ax, by - ay)
+        # The segment's normal, away from the ego.
+        nx, ny = (by - ay) / length, -(bx - ax) / length
+        if nx < 0.0:
+            nx, ny = -nx, -ny
+        flat = first_contact(
+            ego, 0.0, (10.0, 0.0), [(ax, ay), (bx, by), (bx, by), (ax, ay)], velocity
+        )
+        assert flat is not None
+        for depth in (1e-9, 1e-6, 1e-4):
+            box = [
+                (ax, ay),
+                (bx, by),
+                (bx + depth * nx, by + depth * ny),
+                (ax + depth * nx, ay + depth * ny),
+            ]
+            found = first_contact(ego, 0.0, (10.0, 0.0), box, velocity)
+            assert found is not None
+            assert found.face == flat.face
+            assert found.location_pct == pytest.approx(flat.location_pct, abs=0.1)
+            assert found.contact_time_s == pytest.approx(flat.contact_time_s)
+
+    def test_a_segment_crossing_a_face_is_read_where_it_crosses(self) -> None:
+        # First touch is the ego's front right corner; the crush depth on,
+        # the segment crosses the bumper 6.7 cm in from that corner.
+        ego = _box(0.0, 0.0, half=(2.0, 1.0))
+        segment = [(4.5, -0.5), (3.0, 1.5), (3.0, 1.5), (4.5, -0.5)]
+        found = first_contact(ego, 0.0, (10.0, 0.0), segment, (0.0, 0.0))
+        assert found is not None
+        assert found.face == "front"
+        y = 1.0 - CONTACT_DEPTH_M * 2.0 / 1.5
+        assert found.contact_y_m == pytest.approx(y)
+        assert found.location_pct == pytest.approx((1.0 - y) / 2.0 * 100.0)
 
     @pytest.mark.parametrize("yaw_deg", [30.0, -120.0, 179.0])
     def test_a_point_is_hit_on_the_front_whichever_way_the_ego_heads(
