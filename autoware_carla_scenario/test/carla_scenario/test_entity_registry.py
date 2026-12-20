@@ -314,6 +314,24 @@ def test_an_npc_can_still_be_despawned() -> None:
     assert DespawnAction("npc1").entity_name == "npc1"
 
 
+@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+def test_a_blank_entity_name_is_refused(name: str) -> None:
+    # It would despawn nothing, said only when it fires (#3797).
+    with pytest.raises(ValueError, match="one of the two"):
+        DespawnAction(name)
+    with pytest.raises(ValueError, match="one of the two"):
+        DespawnAction(name, name="  ")
+    with pytest.raises(ValueError, match="a prop entity is taken away by its role"):
+        DespawnAction(name, name="box", actor_prop="static.prop.box01")
+
+
+def test_a_blank_entity_name_with_a_prop_name_takes_the_prop_away() -> None:
+    # A blank entity name is none, as a blank prop name is.
+    action = DespawnAction("  ", name="box")
+    assert action.entity_name == ""
+    assert action._name == "box"
+
+
 # ---------------------------------------------------------------------------
 # A despawned entity's control is given back (#3317)
 # ---------------------------------------------------------------------------

@@ -411,7 +411,8 @@ def ego_placement(
     lanes across (``+1`` one towards *side*, ``-1`` one away; *side* one of
     :data:`~.model.PLACEMENT_SIDES`, read at the spawn), as a ``lane`` route
     vertex's ``d_lane`` and ``side`` are; the goal *goal_margin* before the
-    route's end. A spawn across the lanes must still reach the goal: the
+    route's end, or further back, clear of a traffic light's stop line ahead
+    (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
     routing graph must have a route (lane changes included) from the one to
     the other.
 
@@ -443,7 +444,7 @@ def ego_placement(
     if not goal:
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
-    goal_s = max(0.0, frame.length - goal_margin)
+    goal_s = goal_clear_of_stop_lines(frame, max(0.0, frame.length - goal_margin))
     if goal_s <= spawn_s:
         raise ValueError(
             f"the goal ({goal_s:.1f} m along the route) is not ahead of the "
@@ -459,3 +460,27 @@ def ego_placement(
                 f"has no route to the goal (lanelet {goal_at[0]})"
             )
     return spawn, goal_at
+
+
+def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
+    """*goal_s* (route s), or as far back from it as keeps a traffic
+    light's stop line at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
+    ahead of the goal: a vehicle stops short of a red light by its stop
+    margin, so with the line nearer it would never reach its goal (#3776).
+
+    The line is looked for along the route and, past its end, along any way
+    on (:meth:`~.stop_index.StopLineIndex.next_stop_line`).  A stop sign's
+    line is not: the vehicle stands there for a moment and goes on.
+    """
+    from .stop_index import STOP_LINE_WINDOW_M, TRAFFIC_LIGHT  # noqa: PLC0415
+
+    found = frame.features.stop_lines.next_stop_line(
+        frame.lanelets,
+        frame.match.start_s + goal_s,
+        kinds=(TRAFFIC_LIGHT,),
+        horizon=STOP_LINE_WINDOW_M,
+        then_any=True,
+    )
+    if found is None:
+        return goal_s
+    return goal_s - (STOP_LINE_WINDOW_M - found.distance)

@@ -176,6 +176,13 @@ def lanelet_map(tmp_path_factory: pytest.TempPathFactory) -> Any:
     )
 
 
+def _features(lanelet_map: Any) -> Any:
+    from autoware_carla_scenario.route.geometry import MapFeatures
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+
+    return MapFeatures(lanelet_map, create_routing_graph(lanelet_map))
+
+
 def _by_x(lines: list[Any]) -> dict[float, Any]:
     return {
         round(sum(p[0] for p in line.points) / len(line.points), 1): line
@@ -183,49 +190,45 @@ def _by_x(lines: list[Any]) -> dict[float, Any]:
     }
 
 
-def test_a_stop_sign_a_road_marking_and_a_detection_area_count(
-    lanelet_map: Any,
-) -> None:
-    lines = _by_x(unsignalled_stop_lines(lanelet_map))
-    assert set(lines) == {
-        LINE_X[SIGN],
-        LINE_X[MARKING],
-        LINE_X[AREA],
-        LINE_X[WESTBOUND],
-    }
-    for kind in (SIGN, MARKING, AREA):
+def test_a_stop_sign_and_a_road_marking_count(lanelet_map: Any) -> None:
+    lines = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
+    assert set(lines) == {LINE_X[SIGN], LINE_X[MARKING], LINE_X[WESTBOUND]}
+    for kind in (SIGN, MARKING):
         assert lines[LINE_X[kind]].heading_rad == pytest.approx(0.0, abs=1e-3)
 
 
-def test_a_traffic_light_s_line_and_a_line_nothing_refers_to_do_not(
+def test_a_light_s_line_a_detection_area_s_and_a_lone_line_do_not(
     lanelet_map: Any,
 ) -> None:
-    xs = _by_x(unsignalled_stop_lines(lanelet_map))
+    """A detection area's line is stopped at only for an obstacle in the
+    area, which the policy is not told of (#3776)."""
+    xs = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
     assert LINE_X[LIGHT] not in xs
+    assert LINE_X[AREA] not in xs
     assert LINE_X[LONE] not in xs
 
 
 def test_the_heading_is_the_way_the_lane_runs(lanelet_map: Any) -> None:
-    line = _by_x(unsignalled_stop_lines(lanelet_map))[LINE_X[WESTBOUND]]
+    line = _by_x(unsignalled_stop_lines(_features(lanelet_map)))[LINE_X[WESTBOUND]]
     assert abs(math.remainder(line.heading_rad - math.pi, 2 * math.pi)) < 1e-3
 
 
 def test_a_junction_s_stop_sign_counts_at_its_entry_only() -> None:
     from . import _route_maps as rm
 
-    lines = unsignalled_stop_lines(rm.crossroads(junction_stop_x=-10.0))
+    lines = unsignalled_stop_lines(_features(rm.crossroads(junction_stop_x=-10.0)))
     assert [line.element_id for line in lines] == [rm.STOP_SIGN]
     # The S approach runs north.
     assert lines[0].heading_rad == pytest.approx(math.pi / 2, abs=1e-3)
-    assert unsignalled_stop_lines(rm.crossroads()) == []
+    assert unsignalled_stop_lines(_features(rm.crossroads())) == []
 
 
 def test_the_file_is_in_the_local_frame(lanelet_map: Any, tmp_path: Path) -> None:
-    written = write_stop_lines(tmp_path, lanelet_map, (100.0, -200.0))
+    written = write_stop_lines(tmp_path, _features(lanelet_map), (100.0, -200.0))
     document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
     assert document["version"] == STOP_LINES_VERSION
     assert document["frame"] == "local"
-    assert len(document["stop_lines"]) == len(written) == 4
+    assert len(document["stop_lines"]) == len(written) == 3
     for line, record in zip(written, document["stop_lines"]):
         assert record["element_id"] == line.element_id
         assert record["line_id"] == line.line_id
@@ -237,7 +240,7 @@ def test_a_map_without_any_writes_an_empty_file(tmp_path: Path) -> None:
     assert stop_lines_document([], (0.0, 0.0))["stop_lines"] == []
     from . import _route_maps as rm
 
-    assert write_stop_lines(tmp_path, rm.crossroads(), (0.0, 0.0)) == []
+    assert write_stop_lines(tmp_path, _features(rm.crossroads()), (0.0, 0.0)) == []
     document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
     assert document["stop_lines"] == []
 
@@ -250,7 +253,7 @@ def test_without_a_loaded_map_the_run_goes_on(
 
     class _Unloaded:
         @property
-        def lanelet_map(self) -> Any:
+        def features(self) -> Any:
             raise RuntimeError(
                 "MapManager is not initialized. Call initialize() first."
             )

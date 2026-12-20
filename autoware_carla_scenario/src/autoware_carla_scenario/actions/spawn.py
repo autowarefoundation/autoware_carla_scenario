@@ -322,7 +322,7 @@ class SpawnAction(BaseAction):
     Raises:
         ValueError: For the ego (``"Ego"``, or ``"ego"`` or ``"hero"`` in any
             case), which is in the scene from the start; for neither or both
-            of *entity_name* and *name* (a blank *name* is none); a prop with
+            of *entity_name* and *name* (a blank one is none); a prop with
             no *position*, or one on lanelet 0 or less; a negative,
             non-finite or boolean *shift_max*, *speed*, *length* or *width*;
             a prop *blueprint* or *actor_prop* that is not one
@@ -397,22 +397,25 @@ class SpawnAction(BaseAction):
             given_name: str = name
             if given_name.strip() != "":
                 prop_name = given_name
-        if (entity_name is None) == (prop_name == ""):
+        # So is a blank entity name: no entity has it, so it would bring in
+        # nothing and say so only when it fires (#3797).
+        role = "" if entity_name is None else str(entity_name)
+        if role.strip() == "":
+            role = ""
+        if (role == "") == (prop_name == ""):
             raise ValueError(
                 f"{label}: spawn an entity or a prop (a name), one of the two"
             )
         if actor_prop is not None:
-            if entity_name is None:
+            if role == "":
                 raise ValueError(f"{label}: a prop entity is put in by its role")
             check_prop_blueprint(label, actor_prop)
             blueprint = actor_prop
         # As the lookups read it: "ego" and "hero", in any case, are the ego
         # too (#2273).
-        if entity_name is not None and canonical_role_name(str(entity_name)) == str(
-            EGO_ROLE_NAME
-        ):
+        if role != "" and canonical_role_name(role) == str(EGO_ROLE_NAME):
             raise ValueError(f"{label}: the ego is in the scene from the start")
-        if entity_name is None and position is None:
+        if role == "" and position is None:
             raise ValueError(f"{label}: adding prop '{prop_name}' needs a position")
         # NaN passes `< 0.0` and would reach the placement and the speed.  A
         # boolean is refused too: True would be read as 1 m or 1 m/s (#2532).
@@ -440,7 +443,7 @@ class SpawnAction(BaseAction):
         # A prop's blueprint is the one prop it names: as a glob, "*" took
         # whichever blueprint the library listed first, and a vehicle or a
         # walker stood as a prop no condition could name (#3298).
-        if entity_name is None:
+        if role == "":
             check_prop_blueprint(label, blueprint)
         # A string was iterated one character a lanelet, True read as lanelet
         # 1 and 2.7 as 2 (#3298).
@@ -459,13 +462,13 @@ class SpawnAction(BaseAction):
                     )
                 given_lanes.append(lane_id)
         super().__init__(label=label, condition=condition, timing=timing, once=once)
-        self._entity_name = "" if entity_name is None else str(entity_name)
+        self._entity_name = role
         self._name = prop_name
         self._actor_prop = actor_prop
         at: Optional[TrajectoryVertex] = None
         if position is not None:
             at = TrajectoryVertex(position)
-            if entity_name is None:
+            if role == "":
                 placed: TrajectoryVertex = at
                 where = placed.position
                 if isinstance(where, Lanelet2Pose):

@@ -15,7 +15,7 @@ from .map_manager import MapManager
 from .poses import Lanelet2Pose
 
 if TYPE_CHECKING:
-    from lanelet2.core import ConstLineString3d
+    from lanelet2.core import ConstLanelet, ConstLineString3d
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +126,13 @@ def get_stop_line_poses_with_following(
 ) -> list[Lanelet2Pose]:
     """Return stop line poses searching the lanelet and its successors.
 
-    Searches the given lanelet first, then its following lanelets via the
-    routing graph, up to *depth* steps. Each stop line centroid is projected
-    onto the lanelet that owns the regulatory element.
+    The stop lines a vehicle stops at (a traffic light's, a stop sign's, a
+    road marking's) lying across the lanelet, else across the first step of
+    its following lanelets that has any, up to *depth* steps, as the loaded
+    map's stop-line index has them
+    (:meth:`~..route.stop_index.StopLineIndex.steps_from`, #3776): each on the
+    lanelet it lies across, where its middle projects.  A junction's own
+    lines, past its entry, are none.
 
     Args:
         lanelet_id: The starting Lanelet2 lanelet ID.
@@ -142,14 +146,16 @@ def get_stop_line_poses_with_following(
         ValueError: If *depth* is negative, or the lanelet ID is not found in
             the map.
     """
-    results = get_stop_line_linestrings_with_following(lanelet_id, depth)
-    if not results:
-        return []
-
-    poses: list[Lanelet2Pose] = []
-    for owner_id, ls in results:
-        pose = _linestring_to_pose(ls, owner_id)
-        if pose is not None:
-            poses.append(pose)
-
-    return poses
+    if depth < 0:
+        raise ValueError(f"Stop line search depth must not be negative, got {depth}")
+    mm = MapManager.get_instance()
+    if not mm.lanelet_map.laneletLayer.exists(int(lanelet_id)):
+        raise ValueError(f"Lanelet ID {lanelet_id} not found in map")
+    features = mm.features
+    # A Lanelet, held as the routing graph's ConstLanelets are.
+    lanelet: ConstLanelet = mm.lanelet_map.laneletLayer[int(lanelet_id)]
+    records = features.stop_lines.steps_from(lanelet, depth)
+    return [
+        Lanelet2Pose(lanelet_id=record.lanelet_id, s=record.s, t=0.0)
+        for record in records
+    ]
