@@ -39,7 +39,6 @@ import dataclasses
 import json
 import logging
 import math
-import importlib.util
 import itertools
 import os
 import signal
@@ -171,9 +170,9 @@ from autoware_carla_scenario.scenario_hash import (
 from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.carla_release import (
-    CARLA_LIB_ENV,
     CARLA_REF_ENV,
     client_ref_for_backend,
+    select_client,
 )
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
@@ -6135,17 +6134,6 @@ _process_argv: list[str] = []
 _BACKEND_CLIENT_ENV = "AUTOWARE_CARLA_SCENARIO_BACKEND_CLIENT"
 
 
-def _installed_library(path: str) -> bool:
-    """Whether *path* is one of the LibCarla libraries the installed
-    typesafe_carla ships (``typesafe_carla/_native``), rather than a build of
-    the user's own."""
-    spec = importlib.util.find_spec("typesafe_carla")
-    if spec is None or spec.origin is None:
-        return False
-    native = (Path(spec.origin).parent / "_native").resolve()
-    return Path(path).resolve().is_relative_to(native)
-
-
 def client_environment(ref: str) -> dict[str, str]:
     """This process's environment, with the client *ref* selected
     (``TYPESAFE_CARLA_CARLA_REF``) for a process started from it.
@@ -6156,10 +6144,7 @@ def client_environment(ref: str) -> dict[str, str]:
     builds is kept.
     """
     env = dict(os.environ)
-    env[CARLA_REF_ENV] = ref
-    library = env.get(CARLA_LIB_ENV)
-    if library is not None and _installed_library(library):
-        del env[CARLA_LIB_ENV]
+    select_client(ref, env)
     return env
 
 

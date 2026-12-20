@@ -464,6 +464,12 @@ job has the environment SLURM gives it on the node (`export: NONE`), the
 variables `env_passthrough` names only when it is given, then `setup` and
 `env` ([A submit host with other paths](#a-submit-host-with-other-paths)).
 
+Either way the worker selects the CARLA client its cases' `server.backend`
+needs before it imports typesafe_carla -- mini-carla's ue58-dev
+(`TYPESAFE_CARLA_CARLA_REF`, [The client](mini_carla.md#the-client)), as
+`scenario` does -- unless `launcher.env` sets `TYPESAFE_CARLA_CARLA_REF`
+itself.
+
 A config that reads the environment (`${oc.env:ONEPLANNER_MAP_DIR}`) is
 resolved in the task too; a case whose config resolves differently there than
 where it was submitted is refused, naming the keys that differ.
