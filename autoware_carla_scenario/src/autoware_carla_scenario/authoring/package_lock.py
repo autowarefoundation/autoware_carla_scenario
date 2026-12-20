@@ -71,7 +71,8 @@ class LockTemplate:
     def from_json(cls, text: str) -> LockTemplate:
         try:
             data = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
+            # A RecursionError: JSON nested too deep for the parser (#3855).
             raise LockTemplateError(f"not a lock template: {exc}") from exc
         if not isinstance(data, dict):
             raise LockTemplateError("not a lock template: not a JSON object")

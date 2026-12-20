@@ -106,6 +106,8 @@ class TestTheTemplateFile:
             ("[]", "not a JSON object"),
             ('{"format_version": 99}', "format 99"),
             ('{"format_version": 1, "bogus": 1}', "not a lock template"),
+            # Nested too deep for the parser: no RecursionError (#3855).
+            pytest.param("[" * 100_000, "not a lock template", id="too-deep"),
         ],
     )
     def test_a_bad_one_is_refused(self, text: str, match: str) -> None:
@@ -180,6 +182,50 @@ class TestExportingFromATemplate:
         template.write_text("{}")
         assert main(["upgrade", str(package), "--lock-template", str(template)]) == 1
         assert "lock template format" in capsys.readouterr().err
+
+    def test_the_command_expands_a_tilde(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``~`` in ``--lock-template`` is the home directory, as in every
+        other path option of the command (#3855)."""
+        package = export_package(
+            new_document(), tmp_path, dev_mode=True, lock=False
+        ).root
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / "template.json").write_text(_template().to_json())
+        monkeypatch.setenv("HOME", str(home))
+        argv = ["upgrade", str(package), "--lock-template", "~/template.json"]
+        assert main(argv) == 0
+        assert "added: uv.lock" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("content", "match"),
+        [
+            (b"\xff\xfe\x00", "codec can't decode"),
+            (b"[" * 100_000, "not a lock template"),
+        ],
+        ids=["not-utf8", "nested-too-deep"],
+    )
+    def test_the_command_reports_an_unreadable_template(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        content: bytes,
+        match: str,
+    ) -> None:
+        """A template that is not UTF-8 or nests too deep is a one-line
+        error, not a traceback (#3855)."""
+        template = tmp_path / "template.json"
+        template.write_bytes(content)
+        argv = ["upgrade", str(tmp_path / "nonexistent_pkg")]
+        assert main([*argv, "--lock-template", str(template)]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"Error: {template}: ")
+        assert match in err
 
 
 class TestATemplateExportReplacesTheTarget:

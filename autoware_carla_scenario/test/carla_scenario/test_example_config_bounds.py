@@ -50,6 +50,7 @@ POSITIVE_FIELDS: list[tuple[type, str]] = [
     (TrafficLightComplianceConfig, "moving_speed_kmh"),
     (TrafficLightComplianceConfig, "departure_speed_kmh"),
     (TrafficLightComplianceConfig, "standstill_seconds"),
+    (TrafficLightComplianceConfig, "stop_line_distance_m"),
     (LaneChangeConfig, "timeout_seconds"),
     (PedestrianDartOutConfig, "pedestrian_ahead_m"),
     (PedestrianDartOutConfig, "trigger_distance_m"),
@@ -73,7 +74,6 @@ POSITIVE_FIELDS: list[tuple[type, str]] = [
 NOT_NEGATIVE_FIELDS: list[tuple[type, str]] = [
     (TrafficLightComplianceConfig, "stop_line_tolerance_m"),
     (TrafficLightComplianceConfig, "standstill_speed_mps"),
-    (TrafficLightComplianceConfig, "stop_line_distance_m"),
     (PedestrianDartOutConfig, "turn_back_within_m"),
     (PedestrianDartOutConfig, "turn_back_ttc_s"),
     (PedestrianDartOutConfig, "turn_back_distance_m"),
