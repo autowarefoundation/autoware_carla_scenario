@@ -769,6 +769,67 @@ def test_a_max_gap_below_the_frame_interval_is_refused(dataset: Path) -> None:
         ReplayTrafficAction(dataset, max_gap_s=0.05)
 
 
+def test_a_max_gap_of_the_nominal_step_takes_a_long_recording_s_rounding(
+    tmp_path: Path,
+) -> None:
+    """60 s at 10 Hz on exact 100000 us stamps: read as seconds, the median
+    interval is a hair above 0.1 s, and max_gap_s=0.1 is still taken -- at
+    construction and between every two samples (#3764)."""
+    root = write_t4_dataset(
+        tmp_path / "Run.t4",
+        {"car": ("car", _straight(range(600), 0.0, 10.0))},
+        frames=600,
+    )
+    recording = load_recording(root)
+    assert recording.step_s != 0.1  # the rounding this is about
+    ReplayTrafficAction(root, max_gap_s=0.1)
+    (track,) = recording.tracks
+    middles = (track.times_s[:-1] + track.times_s[1:]) / 2.0
+    for t in middles:
+        pose = track.pose_at(float(t), max_gap_s=0.1, hold_s=recording.hold_s)
+        assert pose is not None and pose.vx == pytest.approx(10.0)
+
+
+def test_a_max_gap_of_the_nominal_step_takes_a_t4_scene_s_ns_grid(
+    tmp_path: Path,
+) -> None:
+    log = _write_log(
+        tmp_path / "log.jsonl",
+        EGO,
+        CAR,
+        *[_tick(100 + i, _state(2, 5.0 + i, 1.0)) for i in range(400)],
+    )
+    scene, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    recording = load_recording(scene)
+    # Its 10 Hz grid, read from nanosecond stamps.
+    assert recording.step_s == pytest.approx(0.1)
+    ReplayTrafficAction(scene, max_gap_s=0.1)
+    with pytest.raises(ValueError, match="below the frame interval"):
+        ReplayTrafficAction(scene, max_gap_s=0.09)
+
+
+def test_the_default_max_gap_takes_a_1_hz_recording_that_jitters(
+    tmp_path: Path,
+) -> None:
+    root = write_t4_dataset(
+        tmp_path / "Run.t4",
+        {"car": ("car", [(k, (float(k), 0.0, 0.75), 0.0) for k in range(20)])},
+        frames=20,
+        step_us=1_000_000,
+    )
+    # A few microseconds either way on every frame.
+    table = root / "0" / "annotation" / "sample.json"
+    rows = json.loads(table.read_text())
+    for k, row in enumerate(rows):
+        row["timestamp"] += (7, -5, 3, -2, 6)[k % 5]
+    table.write_text(json.dumps(rows))
+    recording = load_recording(root)
+    assert recording.step_s > 1.0
+    ReplayTrafficAction(root)  # max_gap_s=1.0
+    with pytest.raises(ValueError, match=r"give at least 1, or about 1\.5 "):
+        ReplayTrafficAction(root, max_gap_s=0.5)
+
+
 def test_a_max_gap_of_the_frame_interval_interpolates(
     dataset: Path, map_offsets: tuple[float, float, float]
 ) -> None:

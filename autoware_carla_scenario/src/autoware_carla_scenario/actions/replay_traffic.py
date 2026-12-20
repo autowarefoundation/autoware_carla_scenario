@@ -50,6 +50,7 @@ from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
 from ..entity.vehicle_entity import _blueprints_of_base_type
 from ..kinematics.walker_motion import is_walker
 from ..replay import KINDS, PEDESTRIAN, RecordedPose, RecordedTrack, load_recording
+from ..replay.recording import is_gap
 from ..trajectory_recorder import map_frame_offset
 from ._trajectory_run import HIDDEN_DEPTH_M, _as_walker
 from .base import ActionState, BaseAction, TickTiming
@@ -126,10 +127,13 @@ class ReplayTrafficAction(BaseAction):
             bicycles).
         max_gap_s: A road user is not shown between two of its samples more
             than this far apart (s): it was not seen in between.  Positive,
-            and at least the recording's frame interval
-            (:attr:`~autoware_carla_scenario.replay.Recording.step_s`): below
-            it, every interval would be a gap, and road users would jump from
-            sample to sample.
+            and not below the recording's frame interval
+            (:attr:`~autoware_carla_scenario.replay.Recording.step_s`, the
+            median of its intervals), which is refused: most intervals would
+            be gaps, and road users would stand still and jump from sample
+            to sample.  The median alone does not keep that off a recording
+            whose frames jitter: leave a margin, about 1.5 times the frame
+            interval.
         blueprints: The CARLA blueprint a kind (``car``, ``truck``, ``bus``,
             ``motorcycle``, ``bicycle``, ``pedestrian``) is played by; a kind
             it does not name takes the server's own.
@@ -221,14 +225,19 @@ class ReplayTrafficAction(BaseAction):
                 "nothing would be replayed"
             )
         # pose_at() treats two samples farther apart than max_gap_s as unseen
-        # in between: below the frame interval, nearly every one is, and road
-        # users would stand still and jump at each sample (#3764).
-        if max_gap_s < recording.step_s:
+        # in between: below the frame interval, most are, and road users
+        # would stand still and jump at each sample (#3764).  Tested as
+        # pose_at() tests an interval, with its tolerance of the stamps'
+        # rounding: a 10 Hz recording's median interval may be
+        # 0.10000000000000142 s, and a max_gap_s of 0.1 is no gap below it.
+        step_s = recording.step_s
+        if is_gap(step_s, max_gap_s):
             raise ValueError(
                 f"max_gap_s {max_gap_s!r} is below the frame interval of "
-                f"{recording.source} ({recording.step_s:g} s): road users "
-                "would jump from sample to sample; give at least "
-                f"{recording.step_s:g}"
+                f"{recording.source} ({step_s:.6g} s, the median of its "
+                "frames' intervals): road users would stand still and jump "
+                f"from sample to sample; give at least {step_s:.6g}, or "
+                f"about {1.5 * step_s:.6g} to leave a margin for jitter"
             )
         self._tracks = tuple(
             track

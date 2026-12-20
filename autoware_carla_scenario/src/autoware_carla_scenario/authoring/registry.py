@@ -1646,7 +1646,8 @@ register_action_spec(
                 unit="s",
                 help=(
                     "A road user is hidden between two of its samples farther "
-                    "apart than this.  At least the recording's frame interval."
+                    "apart than this.  Not below the recording's frame "
+                    "interval; about 1.5 times it leaves a margin for jitter."
                 ),
             ),
         ),
