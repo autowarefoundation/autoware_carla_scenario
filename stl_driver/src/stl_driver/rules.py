@@ -91,6 +91,12 @@ from stl_driver.stl import (
 # a replacement specification can import everything it needs from one place.
 __all__ = ["Rule", "RuleSet", "build_passing_rules", "build_rules", "build_signalling_rules"]
 
+#: The weight of the rules that stop the vehicle short of a line,
+#: `stop_on_red` and `stop_at_stop_line`: one stop is worth what the other is.
+_STOP_WEIGHT = 6.0
+#: Their margin (`stop_on_red` says why it is small).
+_STOP_MARGIN = 0.5
+
 
 def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     """Construct the specification.
@@ -204,7 +210,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # light makes this vacuously true at exactly +gate_magnitude
             # instead of at whatever the stop slack happens to be.
             Always(Implies(light > 0.0, stop_slack > 0.0)),
-            weight=6.0,
+            weight=_STOP_WEIGHT,
             # Where having room to spare stops being worth more, and it has to
             # be small for the same reason `collision_free`'s does: at 2.0 the
             # rule paid the vehicle to stay away from the line.
@@ -221,21 +227,21 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # argument changes: the rule is hard, so below zero the penalty
             # stays linear and unbounded, and only the reward for surplus is
             # capped.
-            margin=0.5,
+            margin=_STOP_MARGIN,
             hard=True,
             description="While a red or amber light governs us, never cross its stop line.",
         ),
         Rule(
             "stop_at_stop_line",
-            # A stop line no light governs -- a stop sign's, a road marking's,
-            # a detection area's -- read off the map. The gate is up from the
+            # A stop line no light governs -- a stop sign's or a road
+            # marking's -- read off the map. The gate is up from the
             # moment the route is seen to cross the line until the ego has
             # stood at it for `stop_sign.dwell_s`; the line is then done with
             # (`core/src/stop_sign.rs`). Weighted, margined and hard as
             # `stop_on_red`, for the same reasons.
             Always(Implies(sign > 0.0, sign_slack > 0.0)),
-            weight=6.0,
-            margin=0.5,
+            weight=_STOP_WEIGHT,
+            margin=_STOP_MARGIN,
             hard=True,
             description=(
                 "At a stop line no light governs, stop before it and stand there before going on."

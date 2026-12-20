@@ -64,6 +64,7 @@ from .hdmap_files import (
     converted_by_another_roadgen,
     default_map_dir,
     map_id_for,
+    read_manifest,
 )
 
 __all__ = [
@@ -438,17 +439,8 @@ def _export(world_map: Any, name: str, out: Path) -> Dict[str, Optional[str]]:
 
 def _formats_in(directory: Path) -> Dict[str, Any]:
     """The formats a complete set in ``directory`` holds; none if there is none."""
-    formats = _read_manifest(directory).get("formats")
+    formats = read_manifest(directory).get("formats")
     return dict(formats) if isinstance(formats, dict) else {}
-
-
-def _read_manifest(directory: Path) -> Dict[str, Any]:
-    """The manifest of the complete set in ``directory``; empty if there is none."""
-    try:
-        manifest = json.loads((directory / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return manifest if isinstance(manifest, dict) else {}
 
 
 def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
@@ -465,7 +457,7 @@ def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
     roadgen wrote the set, from whatever text. With no roadgen installed
     nothing can be converted again, and the set is taken as it is.
     """
-    manifest = _read_manifest(directory)
+    manifest = read_manifest(directory)
     held = manifest.get("formats")
     formats: Dict[str, Any] = dict(held) if isinstance(held, dict) else {}
     converted = [

@@ -22,6 +22,7 @@ then the entity is not initialized, so the runner holds the scenario clock.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
 import logging
 import math
@@ -1481,7 +1482,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
 def _write_stop_lines(directory: Path) -> None:
     """Write the run's stop lines no traffic light governs into the map set at
-    *directory* (:mod:`~..driver.stop_signs`), for the policy to stop at.
+    *directory* (:mod:`~..driver.stop_signs`), for the policy to stop at,
+    unless it holds them for this map and offset already.
 
     Best effort: without a loaded map (no ``MapManager``), or on a map it
     cannot read, the policy stops at none, which is said in the log; the run
@@ -1492,7 +1494,8 @@ def _write_stop_lines(directory: Path) -> None:
 
     try:
         mm = MapManager.get_instance()
-        write_stop_lines(directory, mm.features, mm.mgrs_offset)
+        digest = hashlib.sha256(Path(mm.lanelet2_path).read_bytes()).hexdigest()
+        write_stop_lines(directory, mm.features, mm.mgrs_offset, digest)
     except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
         logger.warning(
             "could not write the stop lines for the driver policy to %s: %s; "

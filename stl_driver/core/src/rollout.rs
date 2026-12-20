@@ -178,8 +178,6 @@ pub enum ActorRole {
     Follower,
 }
 
-/// [`RolloutInputs::actor_role`] from roles, or from `actor_excused`'s
-/// numbers; `null` for none.
 /// No stop line no light governs: `sign_station_m`'s default.
 fn no_station() -> f64 {
     f64::INFINITY
@@ -190,6 +188,8 @@ fn no_gate() -> f64 {
     -crate::config::Limits::default().gate_magnitude_m
 }
 
+/// [`RolloutInputs::actor_role`] from roles, or from `actor_excused`'s
+/// numbers; `null` for none.
 fn roles<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ActorRole>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -759,14 +759,15 @@ pub fn rollout<R: Real>(
         };
         let (clearance, obstruction) = clearance(position, tangent, t, inputs, roles, limits);
         let headway = headway_slack(station, speed, t, inputs, limits);
-        let stop_slack = saturate(
-            -station + inputs.stop_station_m - limits.stopping_distance(speed),
-            cap,
-        );
-        let sign_slack = saturate(
-            -station + inputs.sign_station_m - limits.stopping_distance(speed),
-            cap,
-        );
+        // How far short of a stop station the vehicle can still stop.
+        let slack_to = |stop_station_m: f64| {
+            saturate(
+                -station + stop_station_m - limits.stopping_distance(speed),
+                cap,
+            )
+        };
+        let stop_slack = slack_to(inputs.stop_station_m);
+        let sign_slack = slack_to(inputs.sign_station_m);
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
         let progress_slack = if stop_requested {
             saturate(

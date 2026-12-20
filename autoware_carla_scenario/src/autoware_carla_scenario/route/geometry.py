@@ -77,7 +77,7 @@ if TYPE_CHECKING:
     from lanelet2.routing import RoutingGraph
 
     from .sight import Background
-    from .stop_index import StopLineIndex
+    from .stop_index import StopLineIndex, StopLineRecord
 
 __all__ = [
     "APPROACH_OPPOSITE_MIN_DEG",
@@ -92,6 +92,7 @@ __all__ = [
     "MapFeatures",
     "OPPOSITE_MIN_TURN_DEG",
     "OPPOSITE_SEARCH_M",
+    "StopLineLanelet",
     "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
@@ -401,40 +402,77 @@ def _nearest(frontier: list[LaneSpan], forward: bool) -> LaneSpan:
 
 
 @dataclass(frozen=True)
+class StopLineLanelet:
+    """A lanelet a stop line lies across (:class:`UnsignalledStopLine`)."""
+
+    lanelet_id: int
+    s: float
+    """Where on it the line lies (m along its centreline)."""
+    outline: tuple[tuple[float, float], ...]
+    """Its left bound, then its right bound back, in the Lanelet2 map's frame."""
+    heading_rad: float
+    """The way it runs there (its centreline's heading at ``s``)."""
+
+
+@dataclass(frozen=True)
 class UnsignalledStopLine:
     """A stop line no traffic light governs (:func:`unsignalled_stop_lines`)."""
 
+    kind: str
+    """What put it there: :data:`~.stop_index.STOP_SIGN`,
+    :data:`~.stop_index.ROAD_MARKING` or :data:`~.stop_index.DETECTION_AREA`."""
     element_id: int
     """The regulatory element it is the stop line of."""
     line_id: int
     """Its line string."""
     points: tuple[tuple[float, float], ...]
     """Its points, in the Lanelet2 map's frame."""
-    heading_rad: float
-    """The way its lane runs across it (the centreline's heading there)."""
+    lanelets: tuple[StopLineLanelet, ...]
+    """The lanelets it lies across, as the map's stop-line index places it."""
 
 
 def unsignalled_stop_lines(features: MapFeatures) -> list[UnsignalledStopLine]:
-    """Every stop line of *features*' map a vehicle stops at with no traffic
-    light to obey, by line id: a stop sign's or a road marking's
-    (:data:`~.stop_index.UNSIGNALISED_KINDS`), as the map's stop-line index
-    reads them (:attr:`MapFeatures.stop_lines`) -- a junction's own lines,
-    past its entry, left out.  The heading is the lane's where the line
-    lies across it."""
-    from .stop_index import UNSIGNALISED_KINDS  # noqa: PLC0415
+    """Every stop line of *features*' map no traffic light governs, by line
+    id: a stop sign's, a road marking's or a detection area's, each with its
+    kind and the lanelets it lies across, as the map's stop-line index reads
+    them (:attr:`MapFeatures.stop_lines`) -- a junction's own lines, past its
+    entry, left out.  A vehicle stops at the first two kinds only
+    (:data:`~.stop_index.UNSIGNALISED_KINDS`); a detection area's line is
+    there to say so."""
+    from .stop_index import DETECTION_AREA, UNSIGNALISED_KINDS  # noqa: PLC0415
 
-    found = [
-        UnsignalledStopLine(
-            element_id=record.element_id,
-            line_id=record.line_id,
-            points=record.points,
-            heading_rad=_heading_at(
-                _centreline(features.lanelet(record.lanelet_id)), record.s
-            ),
+    kinds = UNSIGNALISED_KINDS | {DETECTION_AREA}
+    by_line: dict[int, list[StopLineRecord]] = {}
+    for record in features.stop_lines.records():
+        if record.kind in kinds and not record.inside_junction:
+            by_line.setdefault(record.line_id, []).append(record)
+    found = []
+    for line_id, records in sorted(by_line.items()):
+        records.sort(key=lambda r: r.lanelet_id)
+        lanelets = []
+        for record in records:
+            lanelet = features.lanelet(record.lanelet_id)
+            left = [(float(p.x), float(p.y)) for p in lanelet.leftBound]
+            right = [(float(p.x), float(p.y)) for p in lanelet.rightBound]
+            lanelets.append(
+                StopLineLanelet(
+                    lanelet_id=record.lanelet_id,
+                    s=record.s,
+                    outline=tuple(left + right[::-1]),
+                    heading_rad=_heading_at(_centreline(lanelet), record.s),
+                )
+            )
+        first = records[0]
+        found.append(
+            UnsignalledStopLine(
+                kind=first.kind,
+                element_id=first.element_id,
+                line_id=line_id,
+                points=first.points,
+                lanelets=tuple(lanelets),
+            )
         )
-        for record in features.stop_lines.lines(UNSIGNALISED_KINDS)
-    ]
-    return sorted(found, key=lambda line: line.line_id)
+    return found
 
 
 def _line_s(

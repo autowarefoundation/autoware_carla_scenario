@@ -414,23 +414,6 @@ class StopLineIndex:
         """Every record, by lanelet id and then along it."""
         return [r for key in sorted(self._on) for r in self._on[key]]
 
-    def lines(self, kinds: Iterable[str] = STOP_KINDS) -> list[StopLineRecord]:
-        """One record per line of *kinds* that some consumer reads (none
-        inside a junction), the first by lanelet id where a line lies
-        across several."""
-        wanted = frozenset(kinds)
-        seen: set[int] = set()
-        found: list[StopLineRecord] = []
-        for record in self.records():
-            if (
-                record.kind in wanted
-                and not record.inside_junction
-                and record.line_id not in seen
-            ):
-                seen.add(record.line_id)
-                found.append(record)
-        return found
-
     def next_stop_line(
         self,
         way: Sequence[ConstLanelet],
