@@ -3021,6 +3021,49 @@ def test_an_installed_xodr_is_copied_byte_for_byte(
     assert [p.name for p in written.parent.iterdir()] == [written.name]
 
 
+def test_refresh_returns_the_xodr_a_map_directory_ships(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3839: ``refresh`` re-derives a copy taken from CARLA; a shipped
+    OpenDRIVE still comes first (docs/maps.md, "OpenDRIVE comes from CARLA")."""
+    installed = tmp_path / "carla" / "MyTown.xodr"
+    installed.parent.mkdir()
+    installed.write_text("<OpenDRIVE name='CARLA_INSTALL'/>", encoding="utf-8")
+    monkeypatch.setenv(map_asset_env_var("MyTown"), str(installed))
+    cache = GitMapCache(tmp_path / "root")
+
+    shipping = tmp_path / "m" / "MyTown"
+    shipping.mkdir(parents=True)
+    (shipping / "lanelet2_map.osm").write_text(
+        "<?xml version='1.0'?><osm/>", encoding="utf-8"
+    )
+    shipped = shipping / "MyTown.xodr"
+    shipped.write_text("<OpenDRIVE name='SHIPPED'/>", encoding="utf-8")
+    resolved = resolve_directory(shipping, cache=cache)
+    assert resolved.xodr_path == shipped and not resolved.xodr_is_derived
+
+    for refresh in (False, True):
+        assert ensure_xodr(resolved, refresh=refresh, allow_server=False) == shipped
+    assert shipped.read_text(encoding="utf-8") == "<OpenDRIVE name='SHIPPED'/>"
+    assert not resolved.derived_xodr().exists()
+
+    # A map shipping none: its derived copy is still taken from CARLA again.
+    bare = tmp_path / "n" / "MyTown"
+    bare.mkdir(parents=True)
+    (bare / "lanelet2_map.osm").write_text(
+        "<?xml version='1.0'?><osm/>", encoding="utf-8"
+    )
+    stale = resolve_directory(bare, cache=cache).derived_xodr()
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text("<OpenDRIVE name='STALE'/>", encoding="utf-8")
+    derived = resolve_directory(bare, cache=cache)
+    assert derived.xodr_path == stale and derived.xodr_is_derived
+    assert ensure_xodr(derived, allow_server=False) == stale
+    assert stale.read_text(encoding="utf-8") == "<OpenDRIVE name='STALE'/>"
+    assert ensure_xodr(derived, refresh=True, allow_server=False) == stale
+    assert stale.read_text(encoding="utf-8") == "<OpenDRIVE name='CARLA_INSTALL'/>"
+
+
 class TestInstallingAnOpenDrive:
     """#2446: overwrite_xodr keeps the installation's original, once, and
     installs in one rename."""

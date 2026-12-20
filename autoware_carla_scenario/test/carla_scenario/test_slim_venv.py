@@ -130,6 +130,67 @@ def test_prune_removes_test_suites(slim: ModuleType, tmp_path: Path) -> None:
     assert not (tmp_path / "pkg" / "_speedups.pyx").exists()
 
 
+def test_prune_keeps_config_groups_named_like_pruned_dirs(
+    slim: ModuleType, tmp_path: Path
+) -> None:
+    """A Hydra config group called ``tests`` or ``include`` is not a test suite.
+
+    The directory pass used to delete them with the rest, so a slim image lost
+    the scenario's configs (#3846).  The code beside a kept file still goes.
+    """
+    conf = tmp_path / "scenario_pkg" / "conf"
+    kept = [
+        conf / "scenario" / "tests" / "default.yaml",
+        conf / "scenario" / "cut_in" / "tests" / "fast.yml",
+        conf / "include" / "weather.yaml",
+        conf / "include" / "nested" / "values.json",
+    ]
+    pruned = [
+        tmp_path / "pkg" / "tests" / "test_pkg.py",
+        tmp_path / "pkg" / "include" / "pkg.h",
+        tmp_path / "scipy" / "stats" / "tests" / "test_stats.py",
+        tmp_path / "scipy" / "stats" / "tests" / "data" / "ref.csv",
+    ]
+    fixture = tmp_path / "scipy" / "stats" / "tests" / "data" / "ref.json"
+    for path in kept + pruned + [fixture]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    slim.prune(tmp_path)
+    assert [path for path in kept if not path.is_file()] == []
+    assert [path for path in pruned if path.exists()] == []
+    assert not (tmp_path / "pkg" / "tests").exists()
+    assert not (tmp_path / "pkg" / "include").exists()
+    assert fixture.is_file()
+
+
+def test_prune_keeps_a_scaffolded_tests_scenario(
+    slim: ModuleType, tmp_path: Path
+) -> None:
+    """``scenario-new`` with the scenario name ``tests``, as in #3846."""
+    from autoware_carla_scenario.scaffold import (  # noqa: PLC0415
+        create_scenario_package,
+    )
+
+    create_scenario_package(
+        "unit_checks_pkg", scenario_name="tests", output_dir=tmp_path / "out"
+    )
+    sources = next((tmp_path / "out").rglob("unit_checks_pkg/conf")).parent
+    site = tmp_path / "site"
+    shutil.copytree(sources, site / "unit_checks_pkg")
+    configs = sorted(
+        path.relative_to(site) for path in (site / "unit_checks_pkg").rglob("*.yaml")
+    )
+    assert Path("unit_checks_pkg/conf/scenario/tests/default.yaml") in configs
+    slim.prune(site)
+    assert (
+        sorted(
+            path.relative_to(site)
+            for path in (site / "unit_checks_pkg").rglob("*.yaml")
+        )
+        == configs
+    )
+
+
 def test_prune_keeps_what_numpy_testing_imports(
     slim: ModuleType, tmp_path: Path
 ) -> None:

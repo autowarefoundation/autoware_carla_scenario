@@ -170,6 +170,61 @@ def test_a_call_without_an_editor_says_how_to_connect() -> None:
     assert "not connected" in result["content"][0]["text"]
 
 
+class _ClosingSocket:
+    """A page that went away just before the call was sent (#3842)."""
+
+    async def send(self, _message: str) -> None:
+        raise ConnectionClosed(None, None)
+
+
+def test_a_page_that_closes_as_the_call_is_sent_fails_the_call() -> None:
+    link = EditorLink(TOKEN)
+    link._socket = _ClosingSocket()
+    server = McpServer(link)
+    response = asyncio.run(
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "validate", "arguments": {}},
+            }
+        )
+    )
+    assert response is not None
+    assert response["id"] == 7
+    result = response["result"]
+    assert result["isError"] is True
+    assert "not connected" in result["content"][0]["text"]
+    assert link._pending == {}
+
+
+def test_an_unexpected_failure_still_answers_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = EditorLink(TOKEN)
+
+    async def broken(*_args: Any) -> Any:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(link, "call", broken)
+    response = asyncio.run(
+        McpServer(link).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "validate", "arguments": {}},
+            }
+        )
+    )
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "error": {"code": -32603, "message": "internal error: boom"},
+    }
+
+
 # ---------------------------------------------------------------------------
 # The page's side
 # ---------------------------------------------------------------------------
