@@ -11,7 +11,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "34.32.12"
+   "version": "34.32.14"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
@@ -111,7 +111,7 @@
   },
   "stl-driver": {
    "source": "local",
-   "version": "34.32.12"
+   "version": "34.32.14"
   },
   "tqdm": {
    "source": "pyodide",
