@@ -71,6 +71,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..route.model import side_sign
 from ..seed import check_whole_number
 from .checks import (
     check_bool,
@@ -489,7 +490,7 @@ def construction_layout(
             f"side {settings.side!r} names no side until it is resolved on the "
             "map; lay the zone out with 'left' or 'right'"
         )
-    sign = 1.0 if settings.side == "left" else -1.0
+    sign = side_sign(settings.side)
     half = lane_width / 2.0 - _EDGE_MARGIN_M
     shoulder = (lane_width / 2.0 + abs(settings.warning_sign_offset)) * sign
     if settings.layout == URBAN:

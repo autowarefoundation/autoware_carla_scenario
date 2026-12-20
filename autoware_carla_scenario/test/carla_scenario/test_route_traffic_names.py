@@ -13,20 +13,31 @@ traffic) it is on the left.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
-from autoware_carla_scenario.authoring.models import RouteSearch
+from autoware_carla_scenario.authoring.models import (
+    JunctionPath,
+    JunctionSegment,
+    PlacementSide,
+    RouteSearch,
+)
+from autoware_carla_scenario.authoring.registry import get_action_spec
 from autoware_carla_scenario.coordinate.poses import Lanelet2Pose
 from autoware_carla_scenario.route import parse_route_search
-from autoware_carla_scenario.route.frame import RouteFrame
+from autoware_carla_scenario.route.frame import RouteFrame, ego_placement
 from autoware_carla_scenario.route.geometry import MapFeatures
 from autoware_carla_scenario.route.model import (
+    PATH_APPROACHES,
+    PATH_TURNS,
+    PLACEMENT_SIDES,
+    TURNS,
     JunctionSegmentSpec,
     LaneSegmentSpec,
     Range,
     parse_anchor,
+    same_name,
 )
 from autoware_carla_scenario.route.positions import (
     junction_traffic_lights,
@@ -114,7 +125,6 @@ class TestParsing:
             "kerb",
             "offside",
         )
-        assert spec.needs_traffic_side
 
     @pytest.mark.parametrize(
         ("traffic_side", "kerb", "offside"),
@@ -138,7 +148,7 @@ class TestParsing:
                 ]
             }
         )
-        lane, junction = spec.by_traffic(traffic_side).segments
+        lane, junction = spec.by_traffic(lambda: traffic_side).segments
         assert isinstance(lane, LaneSegmentSpec)
         assert isinstance(junction, JunctionSegmentSpec)
         assert getattr(lane, f"lanes_{kerb}") == Range(None, 0)
@@ -155,15 +165,48 @@ class TestParsing:
         self,
     ) -> None:
         spec = parse_route_search(_turn("left", lanes_right={"min": 1}))
-        assert not spec.needs_traffic_side
-        assert spec.by_traffic(None) == spec
+
+        def unasked() -> str:
+            raise AssertionError("the traffic side is asked for")
+
+        # Not rebuilt: the same search, its segments untouched.
+        assert spec.by_traffic(unasked) is spec
+
+    def test_the_traffic_side_is_asked_once_a_side_is_named_by_it(self) -> None:
+        spec = parse_route_search(_turn("offside", lanes_kerb={"max": 0}))
+        asked: list[str] = []
+
+        def traffic_side() -> str:
+            asked.append("right")
+            return "right"
+
+        named = spec.by_traffic(traffic_side)
+        assert asked
+        # The segments naming nothing by the traffic are kept as they are.
+        assert named.segments[2] is spec.segments[2]
 
     def test_a_search_naming_by_the_traffic_needs_the_traffic_side(self) -> None:
         spec = parse_route_search(_turn("offside"))
         with pytest.raises(
-            ValueError, match=r"segments\[1\] names turn: offside .*traffic side"
+            ValueError,
+            match=r"segments\[1\]\.turn: offside names a side by the traffic"
+            r".*traffic side",
         ):
-            spec.by_traffic(None)
+            spec.by_traffic(lambda: None)
+
+    def test_an_unnamed_path_is_kept_as_it_is(self) -> None:
+        search = _turn("any")
+        search["segments"][1]["paths"] = [
+            {"approach": "left", "turn": "straight"},
+            {"approach": "kerb", "turn": "straight"},
+        ]
+        spec = parse_route_search(search)
+        junction = spec.by_traffic(lambda: "right").segments[1]
+        assert isinstance(junction, JunctionSegmentSpec)
+        before = spec.segments[1]
+        assert isinstance(before, JunctionSegmentSpec)
+        assert junction.paths[0] is before.paths[0]
+        assert junction.paths[1].approach == "left"
 
     @pytest.mark.parametrize(
         "segment",
@@ -247,8 +290,16 @@ class TestParsing:
     def test_an_ego_stop_side_is_a_placement_side(self) -> None:
         with pytest.raises(ValueError, match=r"ego_stops\[0\].side must be one of"):
             parse_route_search(
-                {"segments": [{"kind": "lane"}], "ego_stops": [{"side": "offside"}]}
+                {"segments": [{"kind": "lane"}], "ego_stops": [{"side": "verge"}]}
             )
+
+    def test_same_name_is_undecided_across_the_two_namings(self) -> None:
+        assert same_name("kerb", "kerb") is True
+        assert same_name("kerb", "left") is None
+        assert same_name("right", "offside") is None
+        assert same_name("kerb", "offside") is False
+        assert same_name("kerb", "opposite") is False
+        assert same_name("same", "left") is False
 
     def test_a_cross_anchor_takes_them(self) -> None:
         assert parse_anchor("cross:0:kerb:offside:1") == (
@@ -256,6 +307,44 @@ class TestParsing:
             0,
             "kerb:offside:1",
         )
+
+    def test_the_ego_spawn_side_is_read(self) -> None:
+        def side(value: Any) -> str:
+            return parse_route_search(
+                {**_turn("any"), "ego_spawn_side": value}
+            ).ego_spawn_side
+
+        assert side(None) == "left"
+        assert side("kerb") == "kerb"
+        # As a pose's side: offside is opposite.
+        assert side("offside") == "opposite"
+        with pytest.raises(ValueError, match="ego_spawn_side must be one of"):
+            side("verge")
+        # The editor writes it only when it is not the default.
+        assert (
+            "ego_spawn_side"
+            not in RouteSearch.model_validate(_turn("any")).to_sweep_dict()
+        )
+        written = RouteSearch.model_validate(
+            {**_turn("any"), "ego_spawn_side": "offside"}
+        ).to_sweep_dict()
+        assert written["ego_spawn_side"] == "opposite"
+
+    def test_the_editor_offers_the_model_s_names(self) -> None:
+        # The editor's choices are written out (a Literal, select options);
+        # they must stay the route model's.
+        assert get_args(JunctionSegment.model_fields["turn"].annotation) == TURNS
+        assert (
+            get_args(JunctionPath.model_fields["approach"].annotation)
+            == PATH_APPROACHES
+        )
+        assert get_args(JunctionPath.model_fields["turn"].annotation) == PATH_TURNS
+        assert get_args(PlacementSide) == PLACEMENT_SIDES
+        spec = get_action_spec("traffic_signal")
+        assert spec is not None
+        options = {f.name: tuple(o.value for o in f.options or ()) for f in spec.fields}
+        assert options["route_approach"] == PATH_APPROACHES
+        assert options["route_turn"] == TURNS
 
 
 class TestSearch:
@@ -372,6 +461,21 @@ class TestPoses:
         # The outer lane of the W approach, on either map.
         assert pose.lanelet_id in (rm.W_OUT_LANE1, rm.W_OUT_LANE2)
 
+    def test_the_ego_spawns_a_lane_towards_the_kerb(
+        self, frame: RouteFrame, traffic: str
+    ) -> None:
+        def spawn(side: str, d_lane: int = 1) -> int:
+            (lanelet_id, _s), _goal = ego_placement(
+                frame, 10.0, False, 0.0, d_lane=d_lane, side=side
+            )
+            return lanelet_id
+
+        # The outer lane of the W approach, on either map.
+        assert spawn("kerb") in (rm.W_OUT_LANE1, rm.W_OUT_LANE2)
+        assert spawn("kerb") == spawn(_KERB[traffic])
+        assert spawn("opposite", -1) == spawn("kerb")
+        assert spawn(_OTHER[_KERB[traffic]], -1) == spawn("kerb")
+
     def test_left_and_right_keep_their_meaning(self, frame: RouteFrame) -> None:
         left = resolve_route_pose(
             RouteLanePose(ds=10.0, offset=0.5, anchor="start"), frame
@@ -445,4 +549,13 @@ class TestPoses:
 
     def test_a_pose_side_must_be_a_placement_side(self) -> None:
         with pytest.raises(ValueError, match="RouteLanePose.side must be one of"):
-            RouteLanePose(side="offside")
+            RouteLanePose(side="verge")
+
+    def test_offside_is_another_name_for_opposite(self) -> None:
+        # As a route search names it: read as opposite where it is parsed.
+        assert RouteLanePose(side="offside").side == "opposite"
+        assert RouteCrossingPose(approach="kerb", side="offside").side == "opposite"
+        stop = parse_route_search(
+            {**_turn("any"), "ego_stops": [{"side": "offside"}]}
+        ).ego_stops[0]
+        assert stop.side == "opposite"

@@ -366,7 +366,7 @@
       },
       "EgoStop": {
         "additionalProperties": false,
-        "description": "A place along the route where the ego stops on its way, and for how\nlong: a route bus at a bus stop (``route.model.EgoStopSpec``).\n\nAttributes:\n    anchor: The named point ``ds`` counts from; ``None`` the route's start.\n    ds: Metres along the route from the anchor.\n    offset: Metres off the lane's centreline, positive towards *side*.\n    side: The side a positive offset is towards: ``left``, ``right``,\n        ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``).\n    dwell_s: Seconds the ego stands there before it drives on.",
+        "description": "A place along the route where the ego stops on its way, and for how\nlong: a route bus at a bus stop (``route.model.EgoStopSpec``).\n\nAttributes:\n    anchor: The named point ``ds`` counts from; ``None`` the route's start.\n    ds: Metres along the route from the anchor.\n    offset: Metres off the lane's centreline, positive towards *side*.\n    side: The side a positive offset is towards: ``left``, ``right``,\n        ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``;\n        ``offside`` is read as ``opposite``).\n    dwell_s: Seconds the ego stands there before it drives on.",
         "properties": {
           "anchor": {
             "anyOf": [
@@ -1391,7 +1391,7 @@
       },
       "RouteSearch": {
         "additionalProperties": false,
-        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` left, ``-1`` right): an ego that must\n        change lanes to follow the route.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.",
+        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.",
         "properties": {
           "segments": {
             "items": {
@@ -1431,6 +1431,17 @@
             "default": 0,
             "title": "Ego Spawn D Lane",
             "type": "integer"
+          },
+          "ego_spawn_side": {
+            "default": "left",
+            "enum": [
+              "left",
+              "right",
+              "kerb",
+              "opposite"
+            ],
+            "title": "Ego Spawn Side",
+            "type": "string"
           },
           "ego_goal": {
             "default": true,

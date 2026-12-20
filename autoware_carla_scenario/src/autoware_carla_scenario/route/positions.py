@@ -38,10 +38,11 @@ from ..trajectory.relative_lane import (
     walk_abreast,
 )
 from .frame import RouteFrame
-from .model import tristate_holds
+from .model import SIDES, side_sign, tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     JunctionMember,
+    MapFeatures,
     _joined_centreline,
     _segment_intersection,
     paths_from_left,
@@ -144,6 +145,29 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
     return s
 
 
+def _paths_from(
+    features: MapFeatures, way: list[ConstLanelet], approach: str, turn: Optional[str]
+) -> tuple[str, Optional[str], list[JunctionMember]]:
+    """``(approach, turn, members)``: *approach* and *turn* (``None``: any
+    way) with ``kerb`` / ``offside`` as the left and the right
+    (:meth:`~.geometry.MapFeatures.by_traffic`), and the paths through the
+    junction *way* drives through that enter it from that approach and
+    turn so.
+
+    Raises:
+        ValueError: *approach* or *turn* is named by the traffic on a map
+            that does not tell it.
+    """
+    approach = features.by_traffic(approach)
+    turn = None if turn is None else features.by_traffic(turn)
+    members = [
+        m
+        for m in features.junction_members(way)
+        if m.approach == approach and (turn is None or m.turn == turn)
+    ]
+    return approach, turn, members
+
+
 def _chosen_member(
     frame: RouteFrame,
     junction: int,
@@ -162,15 +186,12 @@ def _chosen_member(
         ValueError: If the junction has no such path, or *approach* or
             *turn* is named by the traffic on a map that does not tell it.
     """
-    approach = frame.features.by_traffic(approach)
-    turn = None if turn is None else frame.features.by_traffic(turn)
     way, _entry, _exit = frame.junction_way(junction)
+    approach, turn, entering = _paths_from(frame.features, way, approach, turn)
     members = [
         m
-        for m in frame.features.junction_members(way)
-        if m.approach == approach
-        and (turn is None or m.turn == turn)
-        and tristate_holds(private, frame.features.is_private(m.lanelet))
+        for m in entering
+        if tristate_holds(private, frame.features.is_private(m.lanelet))
     ]
     if not members:
         turning = "" if turn is None else f" turning {turn}"
@@ -363,8 +384,10 @@ def _towards(frame: RouteFrame, side: str, lanelet_id: int, s: float) -> int:
     ``-1`` where it is the right: the sign of the pose's ``offset`` and
     ``d_lane``, which count to the left
     (:meth:`~.geometry.MapFeatures.placement_side`)."""
-    lanelet = frame.map.laneletLayer[lanelet_id]
-    return 1 if frame.features.placement_side(side, lanelet, s) == "left" else -1
+    if side not in SIDES:
+        lanelet = frame.map.laneletLayer[lanelet_id]
+        side = frame.features.placement_side(side, lanelet, s)
+    return side_sign(side)
 
 
 def _across(
@@ -569,14 +592,11 @@ def junction_traffic_lights(
     Raises:
         ValueError: If the route has no such junction.
     """
-    from .geometry import MapFeatures  # noqa: PLC0415
     from .search import junction_turn  # noqa: PLC0415
 
     way, entry, _exit = frame.junction_way(junction)
     features = frame.features
-    # kerb / offside as the left and the right, as _chosen_member() reads them.
-    approach = features.by_traffic(approach)
-    turn = None if turn is None else features.by_traffic(turn)
+    approach, turn, members = _paths_from(features, way, approach, turn)
     lanelets: list[ConstLanelet] = []
     if approach == "same" and (turn is None or junction_turn(features, way) == turn):
         for own in way:
@@ -584,11 +604,7 @@ def junction_traffic_lights(
         if entry is not None:
             entering: ConstLanelet = entry
             lanelets.append(entering)
-    for member in features.junction_members(way):
-        if member.approach != approach:
-            continue
-        if turn is not None and member.turn != turn:
-            continue
+    for member in members:
         lanelets.append(member.lanelet)
         before = features.straightest_previous(member.lanelet)
         if before is not None:
@@ -669,7 +685,7 @@ def _roadside(
             if outward is None:
                 break
             edge = outward
-    sign = 1.0 if side == "left" else -1.0
+    sign = side_sign(side)
     best = _outer_bound(frame, edge, x, y, heading, sign)
     if best is None:
         raise ValueError(
