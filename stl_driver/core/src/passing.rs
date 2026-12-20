@@ -156,8 +156,11 @@ pub struct VehicleBox {
     pub heading_unknown: bool,
 }
 
+/// A box: its centre, unit heading along its length, length and width.
+pub type BoxXY = (P2, P2, f64, f64);
+
 /// A stopped vehicle in our corridor, in the route's Frenet frame.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Obstacle {
     /// Nearest and farthest station of its box along the route, m.
     pub rear_m: f64,
@@ -169,11 +172,15 @@ pub struct Obstacle {
     /// How far across the route its discs (`collision_free`'s, as
     /// perception lays them out) reach from its centre, m.
     pub disc_reach_m: f64,
-    /// Its box in the rig frame.
+    /// Its box in the rig frame: of vehicles joined as one
+    /// ([`Obstacle::joined`]), the one the ego comes to first.
     pub centre_xy: P2,
     pub heading_xy: P2,
     pub length_m: f64,
     pub width_m: f64,
+    /// The boxes of the vehicles joined on to it, rig frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_boxes: Vec<BoxXY>,
     /// Cosine of the angle between it and the route, either way along; 0
     /// (across the lane) when its heading is unknown.
     pub alignment: f64,
@@ -185,25 +192,44 @@ impl Obstacle {
         self.offset_m.abs()
     }
 
+    /// Its box, rig frame.
+    pub fn box_xy(&self) -> BoxXY {
+        (self.centre_xy, self.heading_xy, self.length_m, self.width_m)
+    }
+
+    /// The boxes of every vehicle it stands for, its own first.
+    pub fn boxes(&self) -> impl Iterator<Item = BoxXY> + '_ {
+        std::iter::once(self.box_xy()).chain(self.joined_boxes.iter().copied())
+    }
+
     /// It and `next`, parked on from it on the same side, as one obstacle:
     /// from its rear to the farther front, as far across as whichever needs
-    /// the wider shift ([`pass_shift`]). The box stays its own -- the one
-    /// the ego comes to first.
-    pub fn joined(&self, next: &Obstacle, geometry: &PassGeometry, passing: &Passing) -> Obstacle {
+    /// the wider shift ([`pass_shift`]). Its box stays the one the ego comes
+    /// to first, `next`'s boxes joined on to it.
+    pub fn joined(self, next: Obstacle, geometry: &PassGeometry, passing: &Passing) -> Obstacle {
         let wider = |o: &Obstacle| pass_shift(o, geometry, 0.0, passing).abs();
-        let across = if wider(next) > wider(self) {
-            next
+        let across = if wider(&next) > wider(&self) {
+            &next
         } else {
-            self
+            &self
         };
+        let (offset_m, half_width_m, disc_reach_m, alignment) = (
+            across.offset_m,
+            across.half_width_m,
+            across.disc_reach_m,
+            across.alignment,
+        );
+        let mut joined_boxes = self.joined_boxes;
+        joined_boxes.extend(next.boxes());
         Obstacle {
             rear_m: self.rear_m.min(next.rear_m),
             front_m: self.front_m.max(next.front_m),
-            offset_m: across.offset_m,
-            half_width_m: across.half_width_m,
-            disc_reach_m: across.disc_reach_m,
-            alignment: across.alignment,
-            ..*self
+            offset_m,
+            half_width_m,
+            disc_reach_m,
+            alignment,
+            joined_boxes,
+            ..self
         }
     }
 }
@@ -233,11 +259,13 @@ pub(crate) fn corners(centre: P2, heading: P2, length: f64, width: f64) -> [P2; 
 /// [`PassGeometry::merge_gap_m`] on from the last, are one obstacle
 /// ([`Obstacle::joined`]), held until the ego's rear is past the last one's
 /// front: going round only the first, the shift would be given back into
-/// the next.
+/// the next. Only a pass `under_way` holds on to vehicles the ego is already
+/// past: otherwise one behind it would size a pass that has yet to start.
 pub fn find_stopped_obstacle(
     actors: &[VehicleBox],
     table: &RouteTable,
     station0_m: f64,
+    under_way: bool,
     geometry: &PassGeometry,
     passing: &Passing,
 ) -> Option<Obstacle> {
@@ -256,26 +284,25 @@ pub fn find_stopped_obstacle(
     let merge_gap_m = geometry.merge_gap_m(passing);
     // Let go of once the ego's rear is past its front.
     let let_go_m = station0_m - geometry.ego_rear_m;
-    let mut found = found.into_iter();
+    let held = |o: &Obstacle| o.front_m >= let_go_m;
+    // A joined obstacle is parked if the ones joined are.
+    let parked = |o: &Obstacle| is_parked(o, geometry, passing);
+    let mut found = found.into_iter().filter(|o| under_way || held(o));
     let mut obstacle = found.next()?;
-    let mut parked = is_parked(&obstacle, geometry, passing);
     for next in found {
-        let next_parked = is_parked(&next, geometry, passing);
-        let joins = parked
-            && next_parked
-            && next.offset_m.signum() == obstacle.offset_m.signum()
-            && next.rear_m - obstacle.front_m < merge_gap_m;
-        if joins {
-            obstacle = obstacle.joined(&next, geometry, passing);
-            continue;
-        }
-        if obstacle.front_m >= let_go_m {
+        let joins = next.offset_m.signum() == obstacle.offset_m.signum()
+            && next.rear_m - obstacle.front_m < merge_gap_m
+            && parked(&obstacle)
+            && parked(&next);
+        obstacle = if joins {
+            obstacle.joined(next, geometry, passing)
+        } else if held(&obstacle) {
             break;
-        }
-        (obstacle, parked) = (next, next_parked);
+        } else {
+            next
+        };
     }
-    (obstacle.front_m >= let_go_m
-        && obstacle.rear_m <= station0_m + geometry.ego_front_m + passing.reach_m)
+    (held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + passing.reach_m)
         .then_some(obstacle)
 }
 
@@ -287,10 +314,7 @@ fn blocking(
     geometry: &PassGeometry,
     n_discs: usize,
 ) -> Option<Obstacle> {
-    let projected: Vec<(f64, f64)> = corners(a.centre, a.heading, a.length_m, a.width_m)
-        .iter()
-        .map(|c| table.project(*c))
-        .collect();
+    let projected = corners(a.centre, a.heading, a.length_m, a.width_m).map(|c| table.project(c));
     let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
     let front = projected
         .iter()
@@ -349,6 +373,7 @@ fn blocking(
         heading_xy: a.heading,
         length_m: a.length_m,
         width_m: a.width_m,
+        joined_boxes: Vec::new(),
         // An unknown heading is never taken for one along the lane: the
         // stand-in would make it parked, and passable, by how the road
         // happens to lie.
@@ -521,12 +546,22 @@ impl PassGeometry {
         abreast_gap_m(self.ego_disc_radius_m, reach_m, self.collision_margin_m)
     }
 
+    /// How far before an obstacle's rear a pass starts to take its shift
+    /// on, and how far past its front it has given it all back
+    /// ([`pass_offsets`]): a taper, and the ego's discs clear of it, m.
+    fn lead_in_m(&self, passing: &Passing) -> f64 {
+        self.ego_ahead_m + passing.taper_m
+    }
+
+    fn run_out_m(&self, passing: &Passing) -> f64 {
+        self.ego_behind_m + passing.taper_m
+    }
+
     /// The least gap between two stopped vehicles one after the other that
     /// a pass round the first gives its shift back in and a pass round the
-    /// second takes it on again ([`pass_offsets`]): a taper each way, and
-    /// the ego's discs clear of both, m.
+    /// second takes it on again ([`pass_offsets`]), m.
     pub fn merge_gap_m(&self, passing: &Passing) -> f64 {
-        2.0 * passing.taper_m + self.ego_ahead_m + self.ego_behind_m
+        self.run_out_m(passing) + self.lead_in_m(passing)
     }
 }
 
@@ -757,7 +792,8 @@ pub fn way_round_is_clear(
     let band = WayRound::new(table, here_m, shift_m, sweep, geometry);
     actors.iter().zip(velocities).all(|(a, v)| {
         let itself = gone_round.is_some_and(|o| {
-            (a.centre[0] - o.centre_xy[0]).hypot(a.centre[1] - o.centre_xy[1]) < 0.5
+            o.boxes()
+                .any(|(c, ..)| (a.centre[0] - c[0]).hypot(a.centre[1] - c[1]) < 0.5)
         });
         a.speed_mps <= passing.stopped_speed_mps
             || itself
@@ -781,14 +817,14 @@ pub fn pass_offsets(
     let shift = pass_shift(obstacle, geometry, widen_m, passing)
         .clamp(-passing.max_shift_m, passing.max_shift_m);
     let full_from = obstacle.rear_m - geometry.ego_ahead_m;
-    let ramp_on_from = ramp_from_m.max(full_from - passing.taper_m);
+    let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(passing));
     let ramp_length = (full_from - ramp_on_from).max(3.0);
-    let full_to = obstacle.front_m + geometry.ego_behind_m;
+    let off_to = obstacle.front_m + geometry.run_out_m(passing);
     waypoint_stations_m
         .iter()
         .map(|s| {
             let on = ((s - ramp_on_from) / ramp_length).clamp(0.0, 1.0);
-            let off = (1.0 - (s - full_to) / passing.taper_m).clamp(0.0, 1.0);
+            let off = ((off_to - s) / passing.taper_m).clamp(0.0, 1.0);
             shift * on.min(off)
         })
         .collect()

@@ -18,7 +18,7 @@ use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, inside_box, is_parked, pass_back_m, pass_offsets,
-    pass_shift, way_round_is_clear, Obstacle, PassGeometry, PassSweep, PassingHistory,
+    pass_shift, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep, PassingHistory,
     STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
@@ -143,6 +143,14 @@ pub struct StepTrace {
     pub solution: Option<PlanSolution>,
 }
 
+/// `b` carried by `pose`: from the rig frame to the local one, or back by
+/// its inverse.
+fn moved_box(pose: &Pose, (centre, heading, length, width): BoxXY) -> BoxXY {
+    let c = pose.transform_point([centre[0], centre[1], 0.0]);
+    let h = pose.rotate([heading[0], heading[1], 0.0]);
+    ([c[0], c[1]], [h[0], h[1]], length, width)
+}
+
 /// What [`StlDriver::pass_offsets`] makes of a stopped vehicle in the way.
 enum Pass {
     /// Nothing to go round.
@@ -179,8 +187,12 @@ pub struct Memory {
     /// vehicle; `None` when it is not.
     pub pass_start_xy: Option<P2>,
     /// The box being gone round, local frame: `(centre, heading, length,
-    /// width)`.
-    pub passed_box: Option<(P2, P2, f64, f64)>,
+    /// width)`; of vehicles gone round as one, the one the ego came to
+    /// first.
+    pub passed_box: Option<BoxXY>,
+    /// The boxes of the vehicles gone round as one with it, local frame.
+    #[serde(default)]
+    pub passed_joined_boxes: Vec<BoxXY>,
     /// How far the pass under way has widened its shift since it stalled
     /// ([`StlDriver::track_pass_stall`]), m.
     #[serde(default)]
@@ -455,10 +467,14 @@ impl StlDriver {
         // was nearly back, and would be held once more when it may go.
         let pending = pass_target.is_some() && !passing;
         let lane_change_m = match (ego_offset, pass_target) {
-            (Some(here), Some(target)) if pending => {
-                target - self.memory.lane_anchor_m.unwrap_or(here)
+            (Some(here), Some(target)) => {
+                let from = if pending {
+                    self.memory.lane_anchor_m.unwrap_or(here)
+                } else {
+                    here
+                };
+                target - from
             }
-            (Some(here), Some(target)) => target - here,
             (Some(here), None) => offset_here - here,
             (None, _) => 0.0,
         };
@@ -650,17 +666,20 @@ impl StlDriver {
         let geometry = &self.pass_geometry;
         let (table, station0, here) = frame;
         let actors = actors_in_rig(&input.actors, anchor);
-        let obstacle = find_stopped_obstacle(&actors, table, *station0, geometry, passing);
+        let memory = &mut self.memory;
+        let was_passing = memory.pass_start_xy.is_some();
+        let obstacle =
+            find_stopped_obstacle(&actors, table, *station0, was_passing, geometry, passing);
         let red = light_requires_stop(input.traffic_light.as_ref());
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
-        let parked = obstacle.is_some_and(|o| is_parked(&o, geometry, passing));
+        let parked = obstacle
+            .as_ref()
+            .is_some_and(|o| is_parked(o, geometry, passing));
         let now_s = input.time_now_us as f64 * 1e-6;
-        let memory = &mut self.memory;
         memory
             .passing_history
             .record(now_s, obstacle.is_some(), parked, red, passing.wait_s);
-        let was_passing = memory.pass_start_xy.is_some();
         let (go, (stay_score, go_score)) = choose_pass(
             &self.passing_rules,
             &memory.passing_history,
@@ -681,8 +700,8 @@ impl StlDriver {
             .lane_anchor_m
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
         // How long and how far going round keeps the ego out of its lane.
-        let sweep = obstacle.map(|o| {
-            let back = pass_back_m(&self.config, geometry, *station0, &o);
+        let sweep = obstacle.as_ref().map(|o| {
+            let back = pass_back_m(&self.config, geometry, *station0, o);
             PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
         });
         let clear = |o: &Obstacle, sweep: &PassSweep| {
@@ -707,8 +726,9 @@ impl StlDriver {
                 passing,
             )
         };
-        let going =
-            obstacle.filter(|o| go && (!in_lane || sweep.is_some_and(|sweep| clear(o, &sweep))));
+        let going = obstacle
+            .as_ref()
+            .filter(|o| go && (!in_lane || sweep.is_some_and(|sweep| clear(o, &sweep))));
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
@@ -719,11 +739,8 @@ impl StlDriver {
             Some(_) => {}
         }
         let start_xy = memory.pass_start_xy;
-        let passed_box = going.map(|g| {
-            let c = anchor.transform_point([g.centre_xy[0], g.centre_xy[1], 0.0]);
-            let h = anchor.rotate([g.heading_xy[0], g.heading_xy[1], 0.0]);
-            ([c[0], c[1]], [h[0], h[1]], g.length_m, g.width_m)
-        });
+        let to_local = |b: BoxXY| moved_box(anchor, b);
+        let passed_box = going.map(|g| to_local(g.box_xy()));
         // A widening belongs to the obstacle it was won against.
         let same = match (memory.passed_box, passed_box) {
             (Some((a, ..)), Some((b, ..))) => (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0,
@@ -734,6 +751,9 @@ impl StlDriver {
             memory.pass_stalled_since = None;
         }
         memory.passed_box = passed_box;
+        memory.passed_joined_boxes = going
+            .map(|g| g.joined_boxes.iter().copied().map(to_local).collect())
+            .unwrap_or_default();
         let mut scalars = Scalars::default();
         scalars.set("passing", if going.is_some() { 1.0 } else { 0.0 });
         scalars.set("stl_pass_stay", stay_score);
@@ -755,7 +775,10 @@ impl StlDriver {
         let (Some(going), Some(start_xy)) = (going, start_xy) else {
             // A parked vehicle the passing rules are waiting out: where going
             // round it takes the ego, for the indicator.
-            let pending = obstacle.filter(|_| parked && !red).map(|o| shift(&o, 0.0));
+            let pending = obstacle
+                .as_ref()
+                .filter(|_| parked && !red)
+                .map(|o| shift(o, 0.0));
             return (
                 pending.map_or(Pass::None, |shift| Pass::Pending { shift }),
                 scalars,
@@ -773,7 +796,7 @@ impl StlDriver {
         if widen > 0.0 {
             scalars.set("pass_widen_m", widen);
         }
-        let offsets = pass_offsets(&stations, ramp_from, &going, geometry, widen, passing);
+        let offsets = pass_offsets(&stations, ramp_from, going, geometry, widen, passing);
         let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
         let sum: f64 = offsets.iter().sum();
         let sign = if sum > 0.0 {
@@ -956,16 +979,18 @@ impl StlDriver {
             config.limits.max_actor_discs,
         );
         let mut excused = standing_aside(&centres, &radii, table, *station0, &config.limits);
-        if let (Some((centre, heading, length, width)), false) =
-            (self.memory.passed_box, radii.is_empty())
-        {
+        // What is gone round -- every vehicle gone round as one -- is passed
+        // close by on purpose.
+        if !radii.is_empty() {
             let to_rig = anchor.inverse();
-            let c = to_rig.transform_point([centre[0], centre[1], 0.0]);
-            let h = to_rig.rotate([heading[0], heading[1], 0.0]);
-            let inside = inside_box(&centres[0], [c[0], c[1]], [h[0], h[1]], length, width, 0.5);
-            for (e, i) in excused.iter_mut().zip(inside) {
-                if i {
-                    *e = 1.0;
+            let memory = &self.memory;
+            for &b in memory.passed_box.iter().chain(&memory.passed_joined_boxes) {
+                let (centre, heading, length, width) = moved_box(&to_rig, b);
+                let inside = inside_box(&centres[0], centre, heading, length, width, 0.5);
+                for (e, i) in excused.iter_mut().zip(inside) {
+                    if i {
+                        *e = 1.0;
+                    }
                 }
             }
         }

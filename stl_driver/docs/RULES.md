@@ -717,7 +717,13 @@ too little room for a pass round one to give its shift back and a pass
 round the next to take it on again.  Gone round one at a time, a pass
 round the first gave its shift back into the second, and the ego stood
 beside the first for ever.  A vehicle stopped in the middle of the lane, or
-on the other side, is not joined to the one before it.
+on the other side, is not joined to the one before it.  Every vehicle of
+the group is what the pass goes round, and none of them is something the
+ego waits for: excusing only the first, the ego counted as held up beside
+the next whenever the shift, kept on the road, passed it close, and a pass
+that stalled there never widened.  A vehicle the ego is already past
+starts a group only while a pass round it is under way: a route that
+starts beside one would otherwise size the pass round the next by both.
 
 While a pass is waited out, the move across that the indicator signals is
 measured from the ego's lane (where it last kept to one), not from where
