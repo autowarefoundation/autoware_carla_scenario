@@ -245,6 +245,12 @@ def _old_status(layout: BatchLayout) -> int:
 
 
 def _old_cancel(layout: BatchLayout) -> int:
+    # A directory with no manifest holds no batch, as status says (#3782);
+    # the manifest itself is not read.
+    if not layout.manifest.is_file() or not layout.own(layout.manifest):
+        raise FileNotFoundError(
+            f"{layout.batch_dir} holds no SLURM batch (no {layout.manifest})"
+        )
     jobs: list[str] = []
     for index in layout.submissions():
         submission = layout.submission_record(index)

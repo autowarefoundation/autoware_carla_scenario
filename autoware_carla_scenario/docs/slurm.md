@@ -147,7 +147,13 @@ scenario-slurm cancel   outputs/2026-10-18/12-00-00   # scancel the batch's jobs
 ```
 
 `cancel` gives `scancel` 60 s; one that has not returned by then is
-stopped, `cancel` says so on one line and exits 1. Ctrl-C prints
+stopped, `cancel` says so on one line and exits 1. Every command refuses a
+directory that holds no batch -- one that does not exist, an empty one, a
+file, or the date directory above the batch's -- with `Error: <dir> holds no
+SLURM batch (no <dir>/slurm/manifest.json)` and exit 1; `cancel` too, rather
+than finding no job to cancel. `cancel` asks only that the manifest be there,
+not that it can be read: it cancels the jobs the submission records name even
+when `status` cannot read the manifest. Ctrl-C prints
 `scenario-slurm: interrupted` and exits 130, except while a command follows
 a submission (`wait`, `resubmit --wait`), which stops as above
 (`launcher.cancel_on_interrupt`). The same 120 s limit on
