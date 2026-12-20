@@ -843,8 +843,9 @@ class SweepConfig:
     #: scenarios from the ODD"): ``count``, ``seed``, ``strategy``
     #: (``uniform`` or ``coverage``), ``odd``, ``coverage_from``, ``knobs``,
     #: and ``flaky`` (a flaky search learning from ``coverage_from``'s runs).
-    #: Empty draws nothing.
-    odd_sample: dict[str, Any] = field(default_factory=dict)
+    #: ``None`` (null) draws nothing; ``{}`` draws with every field at its
+    #: default, as ``{count: null}`` does (#3827).
+    odd_sample: dict[str, Any] | None = None
 
     #: How many times each case runs, each time with values of its own drawn
     #: from the distributions in ``constraints`` (``type: uniform`` or

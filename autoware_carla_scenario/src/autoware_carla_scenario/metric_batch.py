@@ -260,9 +260,13 @@ def _replay(
     module held before is put back after: the live run's state survives it.
 
     Raises:
-        MetricEvaluationError: A key raised in every frame.
+        MetricEvaluationError: A key raised in every frame it was evaluated
+            in.
     """
     failed: dict[str, int] = {}
+    # The frames each key was evaluated in: not one without an ego in which
+    # it read nothing without raising, as a metric of the ego does there.
+    evaluated: dict[str, int] = {}
     first_error: dict[str, str] = {}
     held_motion = _metrics._MOTION[0]  # noqa: SLF001
     held_run = dict(_metrics._RUN)  # noqa: SLF001
@@ -284,11 +288,13 @@ def _replay(
             if route:
                 _publish_route(route[index])
             track_ego_motion(as_world, frame.t)
+            has_ego = frame.ego_pose() is not None
             for key in keys:
                 value: Optional[float] = None
                 try:
                     value = BUILT_IN_METRICS[key].read(as_world)
                 except Exception as error:  # noqa: BLE001 - counted, logged once
+                    evaluated[key] = evaluated.get(key, 0) + 1
                     failed[key] = failed.get(key, 0) + 1
                     if key not in first_error:
                         first_error[key] = f"{type(error).__name__}: {error}"
@@ -298,6 +304,9 @@ def _replay(
                             frame.t,
                             exc_info=error,
                         )
+                else:
+                    if has_ego or value is not None:
+                        evaluated[key] = evaluated.get(key, 0) + 1
                 series[key].times.append(frame.t)
                 series[key].values.append(_not_nan(value))
     finally:
@@ -307,14 +316,24 @@ def _replay(
         # Nor is the replay's world and map kept: a live world read next
         # reads its own (and the recorded frames are let go).
         _metrics._hold(None)  # noqa: SLF001
-    # A metric that raised in every frame read nothing at all: a fail
-    # condition on it would pass the run without having judged it.
-    always = [key for key in keys if frames and failed.get(key, 0) == len(frames)]
+    # A metric that raised in every frame it was evaluated in read nothing at
+    # all: a fail condition on it would pass the run without having judged
+    # it.  A frame without an ego, in which it read nothing without raising,
+    # is not one of them.
+    always = [
+        key
+        for key in keys
+        if evaluated.get(key, 0) and failed.get(key, 0) == evaluated[key]
+    ]
     if always:
         raise MetricEvaluationError(
             "the metrics "
-            + ", ".join(f"{key} (failed: {first_error[key]})" for key in always)
-            + f" failed in every frame evaluated ({len(frames)}), so read nothing"
+            + ", ".join(
+                f"{key} (failed: {first_error[key]}) failed in every frame "
+                f"evaluated ({evaluated[key]})"
+                for key in always
+            )
+            + ", so read nothing"
         )
 
 

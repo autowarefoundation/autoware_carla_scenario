@@ -224,6 +224,19 @@ def test_checking_a_sweep_resolves_nothing_in_it() -> None:
     run._check_seeds(cfg)
 
 
+@pytest.mark.parametrize(("odd_sample", "swept"), [({}, True), (None, False)])
+def test_an_empty_odd_sample_is_a_sweep(odd_sample: Any, swept: bool) -> None:
+    """``sweep.odd_sample: {}`` draws with its settings at their defaults,
+    as expanding the config reads it; only null is no sample (#3827)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples import run
+
+    cfg = OmegaConf.create({"sweep": {"odd_sample": odd_sample}})
+
+    assert run._has_sweep(cfg) is swept
+
+
 def test_resuming_an_expanded_batch_keeps_each_case_its_number(batch: _Batch) -> None:
     from autoware_carla_scenario.examples import run
 

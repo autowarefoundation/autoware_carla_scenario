@@ -311,8 +311,10 @@ def expand_sweep(
     index = _case_index(sweep.get("case_index"))
     # A run without a seed draws as one with DEFAULT_SEED does.
     run_seed = DEFAULT_SEED if seed is None else seed
-    odd_sample = sweep.get("odd_sample") or {}
-    if odd_sample and odd_sample.get("seed") is None:
+    # Only a missing odd_sample or null draws nothing: {} draws with every
+    # setting at its default, as {count: null} does (#3827).
+    odd_sample: Mapping[Any, Any] | None = sweep.get("odd_sample")
+    if odd_sample is not None and odd_sample.get("seed") is None:
         odd_sample = {**odd_sample, "seed": run_seed}
     relations = parse_relations(sweep.get("relations"))
     solver = RelationSolver(relations, distributions) if relations else None
@@ -362,18 +364,18 @@ def expand_sweep(
         # hold for (#2691): after them, unless the ODD draws come between,
         # which put cases of one start apart (a lanelet case may run under
         # several ODD cases) and draw for each lanelet case.
-        if solver is None or odd_sample:
+        if solver is None or odd_sample is not None:
             base_cases, picks = _distinct_cases(base_cases, picks, distinct)
             distinct = []
         # A lanelet case is on its pick, wherever a walk-back moved its
         # spawn (docs/odd.md, "The road a case is on").
         lanelets = list(picks)
-    elif odd_sample or distributions or grid.enumerated:
+    elif odd_sample is not None or distributions or grid.enumerated:
         base_cases = [list(combo) for combo in combos]
         lanelets = [None] * len(base_cases)
     else:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
-    if odd_sample and base_cases:
+    if odd_sample is not None and base_cases:
         base_cases = _with_odd_samples(
             base_cases,
             odd_sample,
@@ -1547,8 +1549,12 @@ def check_constraint_keys(
     _draw_seed(sweep.get("seed"))
     # The grid's sections (derived, defaults, tags, case_tags_filter).
     parse_grid(sweep, distributions)
+    # An odd_sample of {} draws (its settings at their defaults, #3827).
     expands = bool(
-        expands or constraints_cfg or sweep.get("route") or sweep.get("odd_sample")
+        expands
+        or constraints_cfg
+        or sweep.get("route")
+        or sweep.get("odd_sample") is not None
     )
     _check_relations(sweep, _drawn(distributions), expands=expands)
     bindings_cfg = _section(sweep, "bindings")
@@ -2147,7 +2153,12 @@ def expand_config(
     # Before the sweep is judged empty: a ``constraints: []`` is the wrong
     # shape, not an empty sweep (#2134).
     lanelet_constraints = check_constraint_keys(sweep)[0]
-    if not (sweep.get("constraints") or sweep.get("route") or sweep.get("odd_sample")):
+    if not (
+        sweep.get("constraints")
+        or sweep.get("route")
+        # {} draws, its settings at their defaults (#3827).
+        or sweep.get("odd_sample") is not None
+    ):
         # Already concrete: its one case.  A ``case_index`` is still checked
         # and applied, as a logical sweep's is, rather than ignored (#3438):
         # 0 keeps that case, 1 or more is past it.
