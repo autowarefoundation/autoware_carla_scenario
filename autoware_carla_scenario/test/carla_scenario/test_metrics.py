@@ -2371,6 +2371,44 @@ def test_a_world_metric_that_raises_in_every_frame_fails_the_evaluation(
     assert all(r.exc_info is not None for r in logged)
 
 
+def _frames_with_one_egoless(xs: list[float]) -> list[Any]:
+    """Frames of the ego at each of *xs*, and, after the first, one in which
+    the ego is missing (the runner logs "ego actor NOT FOUND" and records
+    on)."""
+    recorder = FrameRecorder()
+    t = 0.0
+    for i, x in enumerate(xs):
+        recorder.record(_world(at=(x, 0.0)), t, None)  # type: ignore[arg-type]
+        t += 0.1
+        if i == 0:
+            egoless = _World([_car(2, (30.0, 0.0))], _TWO_WAY)
+            recorder.record(egoless, t, None)  # type: ignore[arg-type]
+            t += 0.1
+    return recorder.frames
+
+
+def test_a_world_metric_that_raises_in_every_ego_frame_fails_despite_an_egoless_one() -> (
+    None
+):
+    """#3825: a frame without an ego, in which the metric reads nothing
+    without raising, is not one it was evaluated in."""
+    from autoware_carla_scenario.metric_batch import MetricEvaluationError
+
+    broken = _BrokenRoad(_TWO_WAY.lanes, from_x=-math.inf)
+    frames = _frames_with_one_egoless([0.0, 1.0])
+    assert [frame.ego_pose() is not None for frame in frames] == [True, False, True]
+    with pytest.raises(MetricEvaluationError) as info:
+        evaluate_metrics(frames, broken, [OFFROAD])
+    message = str(info.value)
+    assert "offroad (failed: RuntimeError: map gone)" in message
+    assert "every frame evaluated (2)" in message
+
+
+def test_a_world_metric_that_reads_in_the_ego_frames_passes_an_egoless_one() -> None:
+    series = evaluate_metrics(_frames_with_one_egoless([0.0, 1.0]), _TWO_WAY, [OFFROAD])
+    assert series[OFFROAD].values == [0.0, None, 0.0]
+
+
 def test_a_world_metric_that_raises_in_some_frames_reads_nothing_there() -> None:
     broken = _BrokenRoad(_TWO_WAY.lanes, from_x=5.0)
     series = evaluate_metrics(_frames_along([0.0, 10.0, 1.0]), broken, [OFFROAD])

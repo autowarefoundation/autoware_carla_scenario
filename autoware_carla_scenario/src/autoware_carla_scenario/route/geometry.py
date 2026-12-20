@@ -453,8 +453,8 @@ class UnsignalledStopLine:
     """A stop line no traffic light governs (:func:`unsignalled_stop_lines`)."""
 
     kind: str
-    """What put it there: :data:`~.stop_index.STOP_SIGN`,
-    :data:`~.stop_index.ROAD_MARKING` or :data:`~.stop_index.DETECTION_AREA`."""
+    """What put it there: :data:`~.stop_index.STOP_SIGN` or
+    :data:`~.stop_index.ROAD_MARKING`."""
     element_id: int
     """The regulatory element it is the stop line of."""
     line_id: int
@@ -466,17 +466,17 @@ class UnsignalledStopLine:
 
 
 def unsignalled_stop_lines(features: MapFeatures) -> list[UnsignalledStopLine]:
-    """Every stop line of *features*' map no traffic light governs, by line
-    id: a stop sign's, a road marking's or a detection area's, each with its
-    kind and the lanelets it lies across, as the map's stop-line index reads
-    them (:attr:`MapFeatures.stop_lines`) -- a junction's own lines, past its
-    entry, left out.  A vehicle stops at the first two kinds only
-    (:data:`~.stop_index.UNSIGNALISED_KINDS`); a detection area's line is
-    there to say so."""
-    from .stop_index import DETECTION_AREA, UNSIGNALISED_KINDS  # noqa: PLC0415
+    """Every stop line of *features*' map a vehicle stops at that no traffic
+    light governs, by line id: a stop sign's or a road marking's
+    (:data:`~.stop_index.UNSIGNALISED_KINDS`), each with its kind and the
+    lanelets it lies across, as the map's stop-line index reads them
+    (:attr:`MapFeatures.stop_lines`) -- a junction's own lines, past its
+    entry, left out.  A detection area's line is none: a vehicle stops there
+    only for an obstacle in the area."""
+    from .stop_index import UNSIGNALISED_KINDS  # noqa: PLC0415
 
     by_line: dict[int, list[StopLineRecord]] = {}
-    for record in features.stop_lines.records(UNSIGNALISED_KINDS | {DETECTION_AREA}):
+    for record in features.stop_lines.records(UNSIGNALISED_KINDS):
         by_line.setdefault(record.line_id, []).append(record)
     found = []
     for line_id, records in sorted(by_line.items()):

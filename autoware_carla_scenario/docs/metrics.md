@@ -1079,7 +1079,8 @@ CommonRoad metrics on the frames at least `period_s` apart (0.1 s by default; `c
 0.5 s -- see `metric_periods_s`), by the workers at once. A metric that raises
 in a frame reads nothing there, the first exception logged with a warning;
 one that raises in every frame evaluated (a map whose `get_waypoint` raises,
-say) fails the run with `MetricEvaluationError`
+say; a frame without an ego, in which it reads nothing without raising, is not
+one evaluated) fails the run with `MetricEvaluationError`
 (`autoware_carla_scenario.metric_batch`), as a CommonRoad metric failing in
 every frame does with `CommonRoadWorkerError` (below): a fail condition on it
 would otherwise pass without having judged anything. That is the run's error
