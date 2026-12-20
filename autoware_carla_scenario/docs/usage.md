@@ -2609,7 +2609,7 @@ Detects lanelets that do not have a matching 3D ground model in CARLA. Useful fo
 ### How It Works
 
 1. Reads the map configuration YAML and resolves its map files the way `uv run scenario` does (see [Input YAML Requirements](#input-yaml-requirements))
-2. Connects to the CARLA server and loads the map -- installing the OpenDRIVE first when `map.overwrite_xodr` is set, by name otherwise -- and, for a map that carries no OpenDRIVE, reads it back out of the loaded world into the map cache, as a run does
+2. Connects to the CARLA server and loads the map -- mounting its content pack on the server first when `map.pack` is set, as a run does, then installing the OpenDRIVE first when `map.overwrite_xodr` is set, by name otherwise -- and, for a map that carries no OpenDRIVE, reads it back out of the loaded world into the map cache, as a run does
 3. For each lanelet's center point, casts one downward ray from `--ray-upper` above its estimated z, `--ray-upper` + `--ray-lower` long, to detect ground geometry
 4. Reports lanelets where the ray does not hit any 3D surface
 5. Writes the detected IDs to the YAML configuration's `no_3d_model_lanelet_ids` field
@@ -2673,7 +2673,7 @@ values, a `--timeout` that is not positive and finite, and a `--port` outside
 
 ### Input YAML Requirements
 
-The map settings are resolved exactly as the scenario runner resolves the `map` config group: `lanelet2_path` and `xodr_path` (`~` and `${oc.env:...}` work; a relative path is taken from the working directory), `directory`, `source`, `projector_type` and `overwrite_xodr` (see [Map Configuration](#map-configuration)). A map given by files needs at minimum:
+The map settings are resolved exactly as the scenario runner resolves the `map` config group: `lanelet2_path` and `xodr_path` (`~` and `${oc.env:...}` work; a relative path is taken from the working directory), `directory`, `source`, `pack`, `pack_sha256`, `projector_type` and `overwrite_xodr` (see [Map Configuration](#map-configuration)). A map given by files needs at minimum:
 
 ```yaml
 name: NishishinjukuMap          # CARLA map name
@@ -2683,9 +2683,11 @@ lanelet2_path: path/to/map.osm  # Path to Lanelet2 file
 
 A map given by `source` or `directory` needs only that key (`name` defaults to the map directory's name); when it ships no OpenDRIVE, the tool reads the road network back out of the loaded CARLA world and caches it, as a run does. With `overwrite_xodr: true` the OpenDRIVE is installed into the CARLA asset named by the `<MAP_NAME>_PATH` environment variable before the map is loaded; otherwise the installed file is loaded as it is. The installed file **stays overwritten** after an `overwrite_xodr` run (the tool's or a scenario run's), so a later run of the same CARLA map without `overwrite_xodr` loads that road network, not CARLA's own; the installation's original is kept beside it as `<file>.orig` before the first overwrite, and an OpenDRIVE derived from the installation is copied from that original (see [OpenDRIVE comes from CARLA](maps.md#opendrive-comes-from-carla)).
 
+A map from a content pack (`pack`) is fetched when the config is read, and the pack is installed and mounted on the server before the map is loaded, exactly as `uv run scenario` deploys it: into `$AUTOWARE_CARLA_SCENARIO_PACKS_DIR`, else `~/.autoware_carla_scenario/packs` (the tool reads no `server.packs_dir`), a directory a server on another machine must see at the same path. A server that already has the map from that pack is used as it is, and nothing is unmounted afterwards ([content_packs.md](content_packs.md)). A pack that cannot be mounted is reported as a single `detect-no-3d-model: error: cannot load CARLA map ...` line with exit status 1.
+
 These keys may also sit under a `map:` section (as in the example `nishishinjuku.yaml`, a `# @package _global_` config); `no_3d_model_lanelet_ids` is then written there too.
 
-A config that cannot be read, is not valid YAML, or does not name a usable map is reported as a single `detect-no-3d-model: error: ...` line with exit status 1, before CARLA is contacted.
+A config that cannot be read, is not valid YAML, or does not name a usable map -- a `pack` that cannot be fetched or does not carry the map (no GitHub token, say) included -- is reported as a single `detect-no-3d-model: error: ...` line with exit status 1, before CARLA is contacted.
 
 ### Integration with Scenario Runner
 
