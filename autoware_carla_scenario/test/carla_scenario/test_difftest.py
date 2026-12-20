@@ -603,11 +603,13 @@ def test_one_value_shared_by_both_sides_stays_out_of_the_keys(tmp_path: Path) ->
     assert all(c.same for c in report.cases)
 
 
-def test_a_narrowed_sweep_whose_jobs_repeat_is_numbered_not_merged(
+def test_repeated_narrowed_jobs_are_numbered_and_pair_with_nothing(
     tmp_path: Path,
 ) -> None:
     """Jobs the narrowed side cannot tell apart are numbered once the
-    single value is in their keys, so none of them is lost."""
+    single value is in their keys, so none of them is lost.  Numbered keys
+    (``#1``, ``#2``) pair only with numbered keys, so no case pairs here:
+    the expected result is two cases missing on each side, not a merge."""
     task = ["scenario=cut_in", "seed=0"]
     base_task = ["scenario=cut_in", "seed=0,1"]
     base = load_runs(
@@ -629,6 +631,34 @@ def test_a_narrowed_sweep_whose_jobs_repeat_is_numbered_not_merged(
     ]
     counts = report.counts()
     assert (counts["only_base"], counts["only_candidate"]) == (2, 2)
+
+
+def test_a_shared_override_is_put_back_only_for_the_scenario_that_sweeps_it(
+    tmp_path: Path,
+) -> None:
+    """A batch sweeps ``x`` for A only; the candidate multirun shares
+    ``x=1`` across A and B.  A's case keeps ``x=1`` and pairs, B's does
+    not take it from A's sweep and pairs too."""
+    batch = tmp_path / "a"
+    batch.mkdir()
+    entries = [
+        {"scenario": "A", "overrides": ["x=1"], **_result(True)},
+        {"scenario": "A", "overrides": ["x=2"], **_result(True)},
+        {"scenario": "B", "overrides": [], **_result(True)},
+    ]
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    task = ["scenario=A,B", "x=1"]
+    candidate = _sweep(
+        tmp_path / "b", task, [["scenario=A", "x=1"], ["scenario=B", "x=1"]]
+    )
+    report = compare_runs(load_runs(batch), load_runs(candidate))
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [
+        ("A|x=1", True, True),
+        ("A|x=2", True, False),
+        ("B", True, True),
+    ]
 
 
 def test_a_single_job_multirun_pairs_with_the_others_sweep(tmp_path: Path) -> None:

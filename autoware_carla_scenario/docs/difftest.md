@@ -85,15 +85,20 @@ ran and the other did not is a difference of its own (`missing`). Cases of one
 side that ran the same (a sweep that names no case by its overrides) are
 paired in order (`#1`, `#2`, ...).
 
-What every job of a multirun shares is left out of its keys only while the
-other side does not sweep it. A side that narrowed a sweep to one value
-(`seed=0` where the other ran `seed=0,1`) keeps that value in its keys, so its
-cases pair with the other side's cases of that value, and the other values'
-cases are `missing`; a value the other side never ran (`seed=5`) pairs with
-none of its cases. `seed=0`, `+seed=0` and `++seed=0` are the same override.
-An override neither side sweeps stays out of both sides' keys, whatever its
-values: two sides that ran `seed=0` and `seed=1` pair case by case, and are
-compared on what their runs did (#3749).
+What every job of a multirun shares is left out of its keys, scenario by
+scenario, only while no case of the same scenario on the other side names
+that override's key among its own overrides -- a multirun job's beyond those
+every job shares, or a batch entry's, an override every entry shares
+included. A side that narrowed a sweep to one value (`seed=0` where the other
+ran `seed=0,1`) keeps that value in the keys of that scenario's cases, so they
+pair with the other side's cases of that value, and the other values' cases
+are `missing`; a value the other side never ran (`seed=5`) pairs with none of
+its cases. Another scenario's overrides put nothing back: a scenario the
+other side ran without the override keeps its pair. `seed=0`, `+seed=0` and
+`++seed=0` are the same override. An override no case of the scenario names
+on either side stays out of both sides' keys, whatever its values: two sides
+that ran `seed=0` and `seed=1` pair case by case, and are compared on what
+their runs did (#3749).
 
 ## What is compared
 

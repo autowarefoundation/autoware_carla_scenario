@@ -11,11 +11,13 @@ of the set shares -- so a case keeps its pair when a sweep's order or size
 changes.  Two cases of one set with the same key (a sweep that names no case
 by its overrides) are told apart by their order (``#1``, ``#2``, ...).
 
-What the command line shares is left out of the key only while the other
-set does not sweep it: a set that narrowed a sweep to one value
-(``seed=0`` where the other ran ``seed=0,1``) keeps that override in its
-keys (:func:`pair_keys`, #3749), so its cases pair with the other set's of
-that value and with no other.
+What a multirun's command line shares is left out of a case's key only
+while no case of the same scenario in the other set names that override's
+key among its own overrides (for a batch, its entry's overrides, an
+override every entry shares included): a set that narrowed a sweep to one
+value (``seed=0`` where the other ran ``seed=0,1``) keeps that override in
+the keys of that scenario's cases (:func:`pair_keys`, #3749), so they pair
+with the other set's of that value and with no other.
 """
 
 from __future__ import annotations
@@ -37,9 +39,9 @@ from ..run_results.cases import (
     session_overrides,
 )
 from ..run_results.comparison import (
-    _own_override,
     outcome_of,
     override_key,
+    own_override,
     scenario_of,
 )
 
@@ -269,7 +271,7 @@ def _multirun_cases(directory: Path) -> list[RunCase]:
         common = [
             o
             for o in overrides
-            if o in shared and _scenario_override([o]) is None and _own_override(o)
+            if o in shared and _scenario_override([o]) is None and own_override(o)
         ]
         key = override_key(scenario, own) or scenario
         cases.append(_result_case(files, scenario, own, key, path, common))
@@ -301,20 +303,35 @@ def _name(override: str) -> str:
     return override.lstrip("+").split("=", 1)[0]
 
 
-def _swept(cases: list[RunCase]) -> set[str]:
-    """The keys the cases of a set tell themselves apart by."""
-    return {_name(o) for case in cases for o in case.overrides if _own_override(o)}
+def _scenario(case: RunCase) -> str:
+    """The scenario a case's key starts with."""
+    return case.scenario or scenario_of(case.label)
 
 
-def _rekeyed(cases: list[RunCase], swept: set[str]) -> list[RunCase]:
-    """*cases*, each keyed with its shared overrides of a key in *swept* as
-    its own; as they are when none of them has such an override."""
-    kept = [[o for o in case.shared if _name(o) in swept] for case in cases]
+def _swept(cases: list[RunCase]) -> set[tuple[str, str]]:
+    """Each scenario of a set with each key one of its cases names among its
+    own overrides: what the set tells that scenario's cases apart by."""
+    return {
+        (_scenario(case), _name(o))
+        for case in cases
+        for o in case.overrides
+        if own_override(o)
+    }
+
+
+def _rekeyed(cases: list[RunCase], swept: set[tuple[str, str]]) -> list[RunCase]:
+    """*cases*, each keyed with its shared overrides whose key *swept* holds
+    for its scenario as its own; as they are when none of them has such an
+    override."""
+    kept = [
+        [o for o in case.shared if (_scenario(case), _name(o)) in swept]
+        for case in cases
+    ]
     if not any(kept):
         return cases
     out: list[RunCase] = []
     for case, extra in zip(cases, kept):
-        scenario = case.scenario or scenario_of(case.label)
+        scenario = _scenario(case)
         key = override_key(scenario, case.overrides + extra) or scenario
         out.append(replace(case, key=key, overrides=case.overrides + extra))
     _number_repeated_keys(out)
@@ -328,10 +345,13 @@ def pair_keys(
 
     A multirun's key leaves out what its command line shares -- a sweep's
     single value too: ``seed=0`` where the other set ran ``seed=0,1``.  Such
-    an override is put back in the keys of its set when the other set sweeps
-    its key, so a case pairs with the other set's case of the same value,
-    and a value the other set did not run (``seed=5``) pairs with none.  An
-    override both sets share stays out of both, whatever its values.
+    an override is put back in a case's key when a case of the same
+    scenario in the other set names its key among its own overrides (a
+    batch entry's overrides, one every entry shares included), so the case
+    pairs with the other set's case of the same value, and a value the
+    other set did not run (``seed=5``) pairs with none.  Another scenario's
+    overrides put back nothing.  An override no case of the scenario names
+    on either side stays out of both sets' keys, whatever its values.
     Adding the same override to every case of a set keeps its keys apart,
     and the keys are numbered again (:func:`_number_repeated_keys`) all the
     same; a set none of whose shared overrides the other sweeps is returned
