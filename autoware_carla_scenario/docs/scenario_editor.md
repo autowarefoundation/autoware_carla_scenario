@@ -63,9 +63,9 @@ bar) lists them and makes new ones:
   on `server=mini_carla` in about 6 simulated seconds. A collision fails it;
   so does the scenario's own **timeout** (30 s), which the Scenario form's
   timeout field and `scenario.timeout_seconds=...` change. The starter has no
-  Timeout card of its own, as such a card would end the run first: the
-  validator warns about a top-level Timeout FAIL card shorter than the
-  scenario's timeout. An ego driven by Autoware keeps its own speed: drop the
+  Timeout card of its own, as such a card would end the run first:
+  `scenario-document validate` warns about a top-level Timeout FAIL card
+  shorter than the scenario's timeout. An ego driven by Autoware keeps its own speed: drop the
   ego's Set Speed card and move the trigger to suit it.
 - **New blank**: an ego, a 10 s PASS and a collision FAIL.
 - **Import YAML**: open a document file. Dropping a `.yaml` anywhere on the
