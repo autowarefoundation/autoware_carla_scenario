@@ -146,6 +146,50 @@ def _override_value(value: Any) -> str:
     return str(value)
 
 
+def hydra_sweep_overrides(overrides: Sequence[str]) -> list[str]:
+    """Those of *overrides* Hydra reads as a sweep of values (``seed=1,2``,
+    ``seed=range(0,8)``, ...), in their order.  One that does not parse is
+    not: composing reports it.
+
+    No case of a scenario's sweep takes one: added to a case, it is the
+    value of one run, which Hydra refuses to compose ("Ambiguous value"),
+    and a sweep's cases are not the product of its values (#3493, #3740).
+    """
+    if not overrides:
+        return []
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    parser = OverridesParser.create()
+    swept: list[str] = []
+    for override in overrides:
+        try:
+            parsed = parser.parse_override(override)
+        except Exception:  # noqa: BLE001 -- reported when it is composed
+            continue
+        if parsed.is_sweep_override():
+            swept.append(override)
+    return swept
+
+
+def _refuse_hydra_sweep_overrides(overrides: Sequence[str]) -> None:
+    """Refuse *overrides* holding a Hydra sweep (:func:`hydra_sweep_overrides`),
+    which every case would be given, and none would compose with.
+
+    Raises:
+        ValueError: Naming them.
+    """
+    swept = hydra_sweep_overrides(overrides)
+    if swept:
+        raise ValueError(
+            f"a sweep's cases take no Hydra sweep override ({', '.join(swept)}): "
+            "enumerate the values in the scenario's sweep "
+            "(sweep.constraints: {<key>: [{type: values, values: [...]}]}) "
+            "or run each value with its own command"
+        )
+
+
 def _case_index(value: Any) -> int | None:
     """``sweep.case_index``, checked before anything is drawn or searched:
     a whole number >= 0, or ``None`` when unset.  Not ``int()``, which reads
@@ -247,8 +291,14 @@ def expand_sweep(
             route search and bindings, or constraints for more than one
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
-            expands to, or an argument sets a key a drawn case sets.
+            expands to, or an argument sets a key a drawn case sets, or one
+            of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
+            :func:`hydra_sweep_overrides`), which every case would be given
+            and none composes with (#3740).
     """
+    # Before anything is searched or drawn: a case holding one would not
+    # compose.
+    _refuse_hydra_sweep_overrides([*arguments, *composed])
     lanelet_constraints, distributions = check_constraint_keys(sweep)
     grid = parse_grid(sweep, distributions)
     # The keys enumerated (type: values) are the grid's; the others are drawn.
@@ -2041,8 +2091,13 @@ def expand_config(
             route sweep needs is not named, is missing, or cannot be read,
             whether ``map.lanelet2_path``, ``map.directory`` or ``map.source``
             names it (a map that cannot be resolved or fetched;
-            :func:`load_sweep_map`).
+            :func:`load_sweep_map`) -- or, first, when one of *arguments* or
+            *composed* is a Hydra sweep (``seed=1,2``), which every case would
+            be given (:func:`expand_sweep`).
     """
+    # A Hydra sweep among the overrides, which every case would be given and
+    # none composes with, a concrete config's one case too (#3740).
+    _refuse_hydra_sweep_overrides([*arguments, *composed])
     # Checked before anything else, a concrete config's too: the check needs
     # only the config, no map, ODD or CARLA.
     controls = scenario_controls(cfg)
@@ -2283,6 +2338,7 @@ __all__ = [
     "expand_config",
     "expand_route",
     "expand_sweep",
+    "hydra_sweep_overrides",
     "scenario_controls",
     "scenario_name",
     "check_sweep_shape",
