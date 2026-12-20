@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
-from typing import List
+from typing import Any, List
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -108,7 +108,7 @@ class TestTrafficSignalConditionStateMatch:
     """Tests for basic state matching."""
 
     def test_state_match_returns_passed(self) -> None:
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl = _FakeTrafficLight(opendrive_id="sig_1", state=expected)
         world = _FakeWorld([tl])
 
@@ -133,8 +133,8 @@ class TestTrafficSignalConditionStateMatch:
         so a ``passed=False`` here would pass the run, or start the action,
         while the light is red.
         """
-        expected = MagicMock(name="Green")
-        actual = MagicMock(name="Red")
+        expected = carla.TrafficLightState.Green
+        actual = carla.TrafficLightState.Red
         tl = _FakeTrafficLight(opendrive_id="sig_1", state=actual)
         world = _FakeWorld([tl])
 
@@ -214,7 +214,7 @@ class TestTrafficSignalConditionNoActors:
     """Tests for missing actor scenarios."""
 
     def test_no_matching_actors_returns_none(self) -> None:
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl = _FakeTrafficLight(opendrive_id="sig_other", state=expected)
         world = _FakeWorld([tl])
 
@@ -235,7 +235,7 @@ class TestTrafficSignalConditionNoActors:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A condition that cannot fire says why, once rather than every tick."""
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         world = _FakeWorld([_FakeTrafficLight(opendrive_id="other", state=expected)])
 
         with (
@@ -266,7 +266,7 @@ class TestTrafficSignalConditionResolutionFailure:
 
     def test_controller_not_found_returns_none(self) -> None:
         """Resolution failure returns None (retry on next tick)."""
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         world = _FakeWorld([])
 
         with (
@@ -283,7 +283,7 @@ class TestTrafficSignalConditionResolutionFailure:
 
     def test_empty_signal_ids_returns_none(self) -> None:
         """Controller found but no signal IDs returns None."""
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         world = _FakeWorld([])
 
         with (
@@ -309,7 +309,7 @@ class TestTrafficSignalConditionMultipleActors:
     """Tests for multiple traffic light actor scenarios."""
 
     def test_all_actors_match_returns_passed(self) -> None:
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl1 = _FakeTrafficLight(opendrive_id="sig_1", state=expected)
         tl2 = _FakeTrafficLight(opendrive_id="sig_2", state=expected)
         world = _FakeWorld([tl1, tl2])
@@ -359,7 +359,7 @@ class TestTrafficSignalConditionCaching:
     """Tests for signal ID resolution caching behaviour."""
 
     def test_signal_ids_are_cached_after_first_resolution(self) -> None:
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl = _FakeTrafficLight(opendrive_id="sig_1", state=expected)
         world = _FakeWorld([tl])
 
@@ -385,7 +385,7 @@ class TestTrafficSignalConditionCaching:
 
     def test_failed_resolution_is_not_cached(self) -> None:
         """Resolution failure should not be cached — allow retry."""
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl = _FakeTrafficLight(opendrive_id="sig_1", state=expected)
         world = _FakeWorld([tl])
 
@@ -434,7 +434,7 @@ class TestTrafficSignalConditionGetDetails:
         assert details["cached_signal_ids"] is None
 
     def test_get_details_after_resolution(self) -> None:
-        expected = MagicMock(name="Green")
+        expected = carla.TrafficLightState.Green
         tl = _FakeTrafficLight(opendrive_id="sig_1", state=expected)
         world = _FakeWorld([tl])
 
@@ -465,6 +465,54 @@ class TestTrafficSignalConditionValidation:
         with pytest.raises(ValueError, match="label must not be empty"):
             TrafficSignalCondition(
                 lanelet2_regulatory_element_id=242,
-                expected_state=MagicMock(),
+                expected_state=carla.TrafficLightState.Green,
                 label="",
             )
+
+
+class TestTrafficSignalConditionParametersAreChecked:
+    """A state given by name, and the id, are read as the condition is built (#3791).
+
+    A name never equalled the state a light shows, so the condition never
+    fired; a string or a boolean id resolved to no light.
+    """
+
+    @pytest.mark.parametrize(
+        "given",
+        [carla.TrafficLightState.Green, "Green", "GREEN", "green", 2],
+        ids=repr,
+    )
+    def test_a_name_or_value_fires_on_the_light_showing_it(self, given: Any) -> None:
+        light = _FakeTrafficLight(
+            opendrive_id="sig_1", state=int(carla.TrafficLightState.Green)
+        )
+        with (
+            patch(_PATCH_CONTROLLER_ID, return_value=100),
+            patch(_PATCH_SIGNAL_IDS, return_value=["sig_1"]),
+        ):
+            cond = TrafficSignalCondition(242, given, label="g")
+            result = cond.check(_FakeWorld([light]), elapsed=1.0)
+        assert cond._expected_state is carla.TrafficLightState.Green
+        assert result is not None and result.passed is True
+        assert cond.get_details()["expected_state"] == "Green"
+
+    @pytest.mark.parametrize("given", ["Blue", "", 7, -1, True, None, 2.0], ids=repr)
+    def test_what_is_no_state_is_refused_naming_the_parameter(self, given: Any) -> None:
+        with pytest.raises(ValueError, match="^expected_state must be one of"):
+            TrafficSignalCondition(242, given, label="g")
+
+    @pytest.mark.parametrize("given", [True, "242", 242.0, 1.5, None], ids=repr)
+    def test_an_id_that_is_not_a_whole_number_is_refused(self, given: Any) -> None:
+        with pytest.raises(
+            ValueError, match="^g: lanelet2_regulatory_element_id"
+        ) as raised:
+            TrafficSignalCondition(given, carla.TrafficLightState.Green, label="g")
+        assert repr(given) in str(raised.value)
+
+    def test_a_numpy_integer_id_is_read_as_an_int(self) -> None:
+        import numpy as np
+
+        given: Any = np.int64(242)
+        cond = TrafficSignalCondition(given, carla.TrafficLightState.Green, label="g")
+        assert cond._lanelet2_id == 242
+        assert type(cond._lanelet2_id) is int
