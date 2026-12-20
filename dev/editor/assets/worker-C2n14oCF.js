@@ -79,9 +79,11 @@ def derived_dir() -> str:
 
 
 def prune_derived(budget_bytes: int) -> str:
-    """Keep :func:\`derived_dir\` within *budget_bytes*: remove the least
-    recently used files (the oldest mtime: a cache entry read is touched)
-    until the rest fit.  What it kept and removed, as JSON."""
+    """Keep :func:\`derived_dir\` within *budget_bytes*, the least recently
+    used files (the oldest mtime: a road-network entry read is touched)
+    removed first: walking from the newest, the first file that does not fit
+    and every file older than it go, even a smaller one that would still fit.
+    What it kept and removed, as JSON."""
     root = Path(derived_dir())
     files = sorted(
         (path for path in root.rglob("*") if path.is_file()),
@@ -90,11 +92,13 @@ def prune_derived(budget_bytes: int) -> str:
     )
     kept = 0
     removed: list[str] = []
+    full = False
     for path in files:
         size = path.stat().st_size
-        if kept + size <= budget_bytes:
+        if not full and kept + size <= budget_bytes:
             kept += size
         else:
+            full = True
             path.unlink()
             removed.append(str(path.relative_to(root)))
     return json.dumps({"kept_bytes": kept, "removed": removed})
