@@ -673,7 +673,10 @@ class DeclarativeScenario(BaseScenario):
         for index, stop in enumerate(stops):
             pose = resolve_route_pose(
                 RouteLanePose(
-                    ds=stop.ds, offset=stop.offset, anchor=stop.anchor or "start"
+                    ds=stop.ds,
+                    offset=stop.offset,
+                    anchor=stop.anchor or "start",
+                    side=stop.side,
                 ),
                 frame,
             )

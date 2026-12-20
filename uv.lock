@@ -287,7 +287,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "34.22.7"
+version = "34.23.0"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -5069,7 +5069,7 @@ wheels = [
 
 [[package]]
 name = "stl-driver"
-version = "34.22.7"
+version = "34.23.0"
 source = { editable = "stl_driver" }
 dependencies = [
     { name = "carla-driver-interface" },

@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional, Sequence
+from dataclasses import MISSING, Field, dataclass, field, fields, replace
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -61,12 +61,13 @@ __all__ = [
     "SIDES",
     "SIGHT_KEYS",
     "STRAIGHT_MAX_TURN_DEG",
+    "TRAFFIC_NAMES",
     "TRAFFIC_SIDES",
-    "TRAFFIC_SIGHT_SIDES",
     "TRISTATE",
     "TURNS",
     "anchor_needs_map",
     "anchor_problem",
+    "by_traffic",
     "parse_anchor",
     "parse_cross",
     "other_side",
@@ -100,18 +101,28 @@ MAX_MATCHES_LIMIT = 1000
 TRISTATE: tuple[str, ...] = ("any", "yes", "no")
 #: Values of a lane segment's ``shape``.
 SHAPES: tuple[str, ...] = ("any", "straight", "curved_left", "curved_right")
-#: Values of a junction segment's ``turn``.
-TURNS: tuple[str, ...] = ("any", "left", "right", "straight")
+#: Values of a junction segment's ``turn``: ``kerb`` and ``offside`` are
+#: ``left`` and ``right`` named by the traffic (:data:`TRAFFIC_NAMES`).
+TURNS: tuple[str, ...] = ("any", "left", "right", "straight", "kerb", "offside")
 #: Values of a junction segment's ``form``, by the arms the junction has
 #: (:func:`~.geometry.junction_form`).
 FORMS: tuple[str, ...] = ("any", "crossroad", "t_junction", "y_junction")
 #: The approaches traffic can enter a junction from, seen from the ego's own.
 APPROACHES: tuple[str, ...] = ("left", "right", "opposite")
 #: The approaches another path through a junction can enter it from: the
-#: ego's own (another lane of it) and :data:`APPROACHES`.
-PATH_APPROACHES: tuple[str, ...] = ("same", "left", "right", "opposite")
-#: The ways a path through a junction turns.
-PATH_TURNS: tuple[str, ...] = ("left", "right", "straight")
+#: ego's own (another lane of it), :data:`APPROACHES`, and the left and the
+#: right named by the traffic (:data:`TRAFFIC_NAMES`).
+PATH_APPROACHES: tuple[str, ...] = (
+    "same",
+    "left",
+    "right",
+    "opposite",
+    "kerb",
+    "offside",
+)
+#: The ways a path through a junction turns (``kerb`` and ``offside`` named
+#: by the traffic, :data:`TRAFFIC_NAMES`).
+PATH_TURNS: tuple[str, ...] = ("left", "right", "straight", "kerb", "offside")
 #: The legs of a junction a crosswalk may cross.
 CROSSWALK_LEGS: tuple[str, ...] = ("entry", "exit")
 #: Sides of the road.
@@ -129,10 +140,14 @@ OPPOSITE_SIDE = "opposite"
 TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
 #: What a placement's ``side`` may be: :data:`SIDES` or :data:`TRAFFIC_SIDES`.
 PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
-#: The sides of a junction a sight distance is asked for by the traffic,
-#: each the :data:`TRAFFIC_SIDES` side it is (``offside``, since ``opposite``
-#: is an approach); docs/logical_scenarios.md, "Sight distances".
-TRAFFIC_SIGHT_SIDES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
+#: The left and the right named by the traffic in a route search, each the
+#: :data:`TRAFFIC_SIDES` side it is (``offside``, since ``opposite`` is an
+#: approach): a segment key ending in one (``lanes_kerb``,
+#: ``crossing_from_offside``, ``sight_kerb``, ...) and a junction's or a
+#: path's ``turn`` or ``approach`` with one as its value, read by the map's
+#: traffic side (:func:`by_traffic`, :meth:`RouteSearchSpec.by_traffic`);
+#: docs/logical_scenarios.md, "Sides named by the traffic".
+TRAFFIC_NAMES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
 
 
 def other_side(side: str) -> str:
@@ -144,6 +159,97 @@ def side_by_traffic(side: str, traffic_side: str) -> str:
     """*side*, one of :data:`TRAFFIC_SIDES`, as one of :data:`SIDES`, where
     opposite traffic keeps to *traffic_side*."""
     return traffic_side if side == OPPOSITE_SIDE else other_side(traffic_side)
+
+
+def by_traffic(name: str, traffic_side: Optional[str]) -> str:
+    """*name*, one of :data:`TRAFFIC_NAMES`, as the one of :data:`SIDES` it
+    is where opposite traffic keeps to *traffic_side*
+    (:meth:`~.geometry.MapFeatures.traffic_side`); any other name as it is.
+
+    Raises:
+        ValueError: *name* is one of :data:`TRAFFIC_NAMES` and
+            *traffic_side* is ``None``.
+    """
+    named = TRAFFIC_NAMES.get(name)
+    if named is None:
+        return name
+    if traffic_side is None:
+        raise ValueError(
+            f"{name!r} names a side by the traffic, and the map does not tell "
+            "its traffic side: no two-way road on it says where opposite "
+            "traffic keeps to"
+        )
+    return side_by_traffic(named, traffic_side)
+
+
+def _default(spec_field: "Field[Any]") -> Any:
+    """What a dataclass field holds when it is not given."""
+    if spec_field.default_factory is not MISSING:
+        return spec_field.default_factory()
+    return spec_field.default
+
+
+def _traffic_keyed(spec: Any) -> Iterator[tuple[Field[Any], str, str]]:
+    """``(field, stem, name)`` of each field of *spec* (a route segment or a
+    junction path) set and keyed ``<stem>_<name>`` with *name* one of
+    :data:`TRAFFIC_NAMES` (``lanes_kerb``, ``sight_offside``, ...)."""
+    for each in fields(spec):
+        stem, _, name = each.name.rpartition("_")
+        if name in TRAFFIC_NAMES and getattr(spec, each.name) != _default(each):
+            yield each, stem, name
+
+
+def _traffic_named(spec: Any) -> list[str]:
+    """What a route segment or junction path *spec* names by the traffic
+    (:data:`TRAFFIC_NAMES`): each set field keyed by one
+    (:func:`_traffic_keyed`), and each field whose value is one -- its
+    paths' included."""
+    out = [each.name for each, _stem, _name in _traffic_keyed(spec)]
+    for each in fields(spec):
+        value = getattr(spec, each.name)
+        if each.name == "paths":
+            out += [
+                f"paths[{i}].{name}"
+                for i, path in enumerate(value)
+                for name in _traffic_named(path)
+            ]
+        elif isinstance(value, str) and value in TRAFFIC_NAMES:
+            out.append(f"{each.name}: {value}")
+    return out
+
+
+def _by_traffic_fields(spec: Any, traffic_side: Optional[str]) -> Any:
+    """*spec* (a route segment or a junction path) with what
+    :func:`_traffic_named` finds named by the left and the right instead
+    (:func:`by_traffic`): a set ``<stem>_kerb`` moves to ``<stem>_left`` or
+    ``<stem>_right``, which the document left unset
+    (:func:`_one_naming`)."""
+    changes: dict[str, Any] = {}
+    for each, stem, name in _traffic_keyed(spec):
+        changes[each.name] = _default(each)
+        changes[f"{stem}_{by_traffic(name, traffic_side)}"] = getattr(spec, each.name)
+    for each in fields(spec):
+        value = getattr(spec, each.name)
+        if each.name == "paths":
+            changes["paths"] = tuple(_by_traffic_fields(p, traffic_side) for p in value)
+        elif isinstance(value, str) and value in TRAFFIC_NAMES:
+            changes[each.name] = by_traffic(value, traffic_side)
+    return replace(spec, **changes) if changes else spec
+
+
+def _one_naming(where: str, spec: Any) -> Any:
+    """*spec*, a parsed route segment, refused when it sets the same sides
+    both by direction (``lanes_left``) and by the traffic (``lanes_kerb``):
+    which of them is which depends on the map."""
+    for each, stem, _name in _traffic_keyed(spec):
+        for side in SIDES:
+            if getattr(spec, f"{stem}_{side}") != _default(each):
+                raise ValueError(
+                    f"{where}: {stem}_{side} names a side by direction and "
+                    f"{each.name} by the traffic, which is the same side on "
+                    f"some maps; give the {stem}_* keys one way or the other"
+                )
+    return spec
 
 
 def sight_bounds(low: Any, high: Any) -> tuple[Any, Any]:
@@ -293,6 +399,9 @@ class LaneSegmentSpec:
         lanes_left: How many lanes of the same direction lie to its left --
             on every lanelet of the segment.
         lanes_right: The same, to its right.
+        lanes_kerb / lanes_offside: The same, the side named by the traffic
+            (:data:`TRAFFIC_NAMES`): towards the kerb, and towards opposite
+            traffic.  A segment names its lane sides one way or the other.
         opposite_lane: Whether a lane of the opposite direction runs beside
             the road -- on every lanelet of the segment (``yes``), on none
             (``no``), or either.
@@ -311,6 +420,8 @@ class LaneSegmentSpec:
     length: Range = field(default_factory=Range)
     lanes_left: Range = field(default_factory=Range)
     lanes_right: Range = field(default_factory=Range)
+    lanes_kerb: Range = field(default_factory=Range)
+    lanes_offside: Range = field(default_factory=Range)
     opposite_lane: str = "any"
     shape: str = "any"
     stop_line: str = "any"
@@ -336,7 +447,8 @@ class JunctionPathSpec:
     *before* and *after* reach (:meth:`~.geometry.MapFeatures.path_reach`).
 
     Attributes:
-        approach: One of :data:`PATH_APPROACHES`.
+        approach: One of :data:`PATH_APPROACHES` (``kerb`` and ``offside``
+            named by the traffic, :data:`TRAFFIC_NAMES`).
         turn: One of :data:`PATH_TURNS`.
         before: Metres of road before the path enters the junction, back to
             the junction before it or a dead end (straightest predecessors).
@@ -374,7 +486,10 @@ class JunctionSegmentSpec:
 
     Attributes:
         turn: ``left``, ``right``, ``straight`` -- the lanelets'
-            ``turn_direction`` -- or ``any``.
+            ``turn_direction`` -- or ``any``; ``kerb`` and ``offside`` are
+            the left and the right named by the traffic
+            (:data:`TRAFFIC_NAMES`): the turn towards the kerb, and the
+            one across opposite traffic.
         traffic_light: Whether the junction is signalised for the ego: a
             traffic light on one of its junction lanelets or on the lanelet
             entering it.
@@ -390,6 +505,9 @@ class JunctionSegmentSpec:
         approach_from_left / approach_from_right / approach_from_opposite:
             Whether a path through the same junction enters it from that
             approach at all, conflicting with the ego's way or not.
+        crossing_from_kerb / crossing_from_offside / approach_from_kerb /
+            approach_from_offside: The same, the side named by the traffic
+            (:data:`TRAFFIC_NAMES`).
         form: One of :data:`FORMS`: the junction's shape by its arms
             (:func:`~.geometry.junction_form`).
         crosswalk_entry / crosswalk_exit: Whether a crosswalk crosses the
@@ -408,7 +526,12 @@ class JunctionSegmentSpec:
             approach, and the map a static background
             (:func:`~.sight.require_background`).
         sight_kerb / sight_offside: The same, the side named by the traffic
-            (:data:`TRAFFIC_SIGHT_SIDES`, :meth:`sight_ranges`).
+            (:data:`TRAFFIC_NAMES`).
+
+    A segment names each of these left / right pairs either by direction or
+    by the traffic, not both (``crossing_from_left`` with
+    ``crossing_from_kerb`` is refused); :meth:`RouteSearchSpec.by_traffic`
+    turns the names by the traffic into the left and the right on a map.
     """
 
     turn: str = "any"
@@ -420,6 +543,10 @@ class JunctionSegmentSpec:
     approach_from_left: str = "any"
     approach_from_right: str = "any"
     approach_from_opposite: str = "any"
+    crossing_from_kerb: str = "any"
+    crossing_from_offside: str = "any"
+    approach_from_kerb: str = "any"
+    approach_from_offside: str = "any"
     form: str = "any"
     crosswalk_entry: str = "any"
     crosswalk_exit: str = "any"
@@ -435,48 +562,14 @@ class JunctionSegmentSpec:
 
     def sight(self, side: str) -> Range:
         """The wanted sight distance on *side* (one of :data:`SIGHT_SIDES`
-        or :data:`TRAFFIC_SIGHT_SIDES`)."""
+        or :data:`TRAFFIC_NAMES`)."""
         return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
 
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
         the map's point cloud map."""
-        return any(
-            self.sight(side).is_set for side in (*SIGHT_SIDES, *TRAFFIC_SIGHT_SIDES)
-        )
-
-    @property
-    def needs_traffic_side(self) -> bool:
-        """Whether a sight distance is asked for by the traffic
-        (:data:`TRAFFIC_SIGHT_SIDES`): the search needs the map's traffic
-        side."""
-        return any(self.sight(side).is_set for side in TRAFFIC_SIGHT_SIDES)
-
-    def sight_ranges(self, traffic_side: Optional[str]) -> list[tuple[str, Range]]:
-        """The sight distances asked for, as ``(side, range)`` with each side
-        one of :data:`SIGHT_SIDES`: the offside is *traffic_side* -- the side
-        opposite traffic keeps to, :meth:`~.geometry.MapFeatures.traffic_side`
-        -- and the kerb the other.
-
-        Raises:
-            ValueError: A side is asked for by the traffic and
-                *traffic_side* is ``None``.
-        """
-        out = [
-            (side, self.sight(side)) for side in SIGHT_SIDES if self.sight(side).is_set
-        ]
-        for side, named in TRAFFIC_SIGHT_SIDES.items():
-            wanted = self.sight(side)
-            if not wanted.is_set:
-                continue
-            if traffic_side is None:
-                raise ValueError(
-                    "sight_kerb / sight_offside need the map's traffic side, "
-                    "which no two-way road on the map tells"
-                )
-            out.append((side_by_traffic(named, traffic_side), wanted))
-        return out
+        return any(self.sight(side).is_set for side in (*SIGHT_SIDES, *TRAFFIC_NAMES))
 
     def crossing(self, approach: str) -> str:
         """The wanted :data:`TRISTATE` for crossing traffic from *approach*."""
@@ -506,6 +599,8 @@ _LANE_KEYS = {
     "length",
     "lanes_left",
     "lanes_right",
+    "lanes_kerb",
+    "lanes_offside",
     "opposite_lane",
     "shape",
     "stop_line",
@@ -523,6 +618,10 @@ _JUNCTION_KEYS = {
     "approach_from_left",
     "approach_from_right",
     "approach_from_opposite",
+    "crossing_from_kerb",
+    "crossing_from_offside",
+    "approach_from_kerb",
+    "approach_from_offside",
     "form",
     "crosswalk_entry",
     "crosswalk_exit",
@@ -532,7 +631,7 @@ _JUNCTION_KEYS = {
 }
 #: The junction keys that are a sight distance.
 SIGHT_KEYS: tuple[str, ...] = tuple(
-    f"sight_{side}" for side in (*SIGHT_SIDES, *TRAFFIC_SIGHT_SIDES)
+    f"sight_{side}" for side in (*SIGHT_SIDES, *TRAFFIC_NAMES)
 )
 _JUNCTION_KEYS.update(SIGHT_KEYS)
 #: The keys of a route segment that are a range of metres, whose bounds may
@@ -616,21 +715,29 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                 f" {DEFAULT_SEGMENT_MAX_M:g} m a lane segment with no max is"
                 " grown to; set length.max too"
             )
-        return LaneSegmentSpec(
-            length=length,
-            lanes_left=Range.parse(
-                f"{where}.lanes_left", raw.get("lanes_left"), whole=True
+
+        def lanes(key: str) -> Range:
+            return Range.parse(f"{where}.{key}", raw.get(key), whole=True)
+
+        return _one_naming(
+            where,
+            LaneSegmentSpec(
+                length=length,
+                lanes_left=lanes("lanes_left"),
+                lanes_right=lanes("lanes_right"),
+                lanes_kerb=lanes("lanes_kerb"),
+                lanes_offside=lanes("lanes_offside"),
+                opposite_lane=_tristate(
+                    f"{where}.opposite_lane", raw.get("opposite_lane")
+                ),
+                shape=shape,
+                stop_line=_tristate(f"{where}.stop_line", raw.get("stop_line")),
+                traffic_light_stop_line=_tristate(
+                    f"{where}.traffic_light_stop_line",
+                    raw.get("traffic_light_stop_line"),
+                ),
+                private=_tristate(f"{where}.private", raw.get("private")),
             ),
-            lanes_right=Range.parse(
-                f"{where}.lanes_right", raw.get("lanes_right"), whole=True
-            ),
-            opposite_lane=_tristate(f"{where}.opposite_lane", raw.get("opposite_lane")),
-            shape=shape,
-            stop_line=_tristate(f"{where}.stop_line", raw.get("stop_line")),
-            traffic_light_stop_line=_tristate(
-                f"{where}.traffic_light_stop_line", raw.get("traffic_light_stop_line")
-            ),
-            private=_tristate(f"{where}.private", raw.get("private")),
         )
     if kind == "junction":
         unknown = sorted(set(raw) - _JUNCTION_KEYS)
@@ -664,12 +771,15 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             raise ValueError(f"{where}.length.min must not be negative")
         if length.max is not None and length.max <= 0.0:
             raise ValueError(f"{where}.length.max must be positive")
-        return JunctionSegmentSpec(
-            turn=turn,
-            form=form,
-            paths=_parse_paths(f"{where}.paths", raw.get("paths")),
-            length=length,
-            **values,
+        return _one_naming(
+            where,
+            JunctionSegmentSpec(
+                turn=turn,
+                form=form,
+                paths=_parse_paths(f"{where}.paths", raw.get("paths")),
+                length=length,
+                **values,
+            ),
         )
     raise ValueError(f"{where}.kind must be 'lane' or 'junction', got {kind_value!r}")
 
@@ -690,18 +800,22 @@ class EgoStopSpec:
         anchor: The named point ``ds`` counts from (see
             :func:`parse_anchor`); ``None`` the route's start.
         ds: Metres along the route from the anchor.
-        offset: Metres off the lane's centreline, positive to the left: a
-            stop towards the kerb.
+        offset: Metres off the lane's centreline, positive towards *side*:
+            a stop towards the kerb.
+        side: The side a positive *offset* is towards, one of
+            :data:`PLACEMENT_SIDES` (``kerb`` in left- and right-hand
+            traffic alike), as a ``lane`` route vertex's ``side``.
         dwell_s: Seconds the ego stands there.
     """
 
     anchor: Optional[str] = None
     ds: float = 0.0
     offset: float = 0.0
+    side: str = "left"
     dwell_s: float = 10.0
 
 
-_STOP_KEYS = {"anchor", "ds", "offset", "dwell_s"}
+_STOP_KEYS = {"anchor", "ds", "offset", "side", "dwell_s"}
 
 
 def _finite(name: str, value: Any, default: float) -> float:
@@ -748,6 +862,9 @@ def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:
                 anchor=anchor,
                 ds=_finite(f"{where}.ds", item.get("ds"), 0.0),
                 offset=_finite(f"{where}.offset", item.get("offset"), 0.0),
+                side=_choice(
+                    f"{where}.side", item.get("side"), PLACEMENT_SIDES, "left"
+                ),
                 dwell_s=dwell,
             )
         )
@@ -798,6 +915,38 @@ class RouteSearchSpec:
     def junction_count(self) -> int:
         """How many junction segments the pattern has."""
         return sum(1 for s in self.segments if s.kind == "junction")
+
+    @property
+    def needs_traffic_side(self) -> bool:
+        """Whether a segment names a side by the traffic
+        (:data:`TRAFFIC_NAMES`): the search needs the map's traffic side."""
+        return any(_traffic_named(s) for s in self.segments)
+
+    def by_traffic(self, traffic_side: Optional[str]) -> "RouteSearchSpec":
+        """This search with every side its segments name by the traffic
+        (:func:`_traffic_named`) named by the left and the right, where
+        opposite traffic keeps to *traffic_side*
+        (:meth:`~.geometry.MapFeatures.traffic_side`): what the search
+        matches on a map.
+
+        Raises:
+            ValueError: A segment names a side by the traffic and
+                *traffic_side* is ``None``.
+        """
+        if traffic_side is None:
+            for index, segment in enumerate(self.segments):
+                named = _traffic_named(segment)
+                if named:
+                    raise ValueError(
+                        f"segments[{index}] names {', '.join(named)} by the "
+                        "traffic, and the map does not tell its traffic side: "
+                        "no two-way road on it says where opposite traffic "
+                        "keeps to"
+                    )
+        return replace(
+            self,
+            segments=tuple(_by_traffic_fields(s, traffic_side) for s in self.segments),
+        )
 
 
 _SEARCH_KEYS = {
@@ -1227,8 +1376,8 @@ class RouteMatch:
 ANCHOR_PATTERN = re.compile(
     r"^(?:(start|end)|(segment):(\d+):(start|end)"
     r"|(junction):(\d+):(entry|exit|centre)"
-    r"|(cross):(\d+):((?:same|left|right|opposite)"
-    r"(?::(?:left|right|straight|any)(?::[1-9]\d*)?)?))$"
+    r"|(cross):(\d+):((?:same|left|right|opposite|kerb|offside)"
+    r"(?::(?:left|right|straight|kerb|offside|any)(?::[1-9]\d*)?)?))$"
 )
 
 #: The anchors whose route s needs the map, not only the match: where another
@@ -1275,7 +1424,8 @@ def _check_cross_path(where: str, end: str) -> None:
     if len(parts) > 2 and parts[1] == "any":
         raise ValueError(
             f"{where}: a path through a junction is counted within a turn; "
-            f"name the turn (left, right or straight) before path {parts[2]}, "
+            f"name the turn (left, right, straight, kerb or offside) before path "
+            f"{parts[2]}, "
             "or leave the path out"
         )
 

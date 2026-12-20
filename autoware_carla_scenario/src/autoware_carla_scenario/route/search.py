@@ -63,13 +63,12 @@ from .model import (
     STRAIGHT_MAX_TURN_DEG,
     JunctionSegmentSpec,
     LaneSegmentSpec,
-    Range,
     RouteMatch,
     RouteSearchSpec,
     RouteSegmentMatch,
     tristate_holds,
 )
-from .sight import require_background
+from .sight import SIGHT_SIDES, require_background
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -135,9 +134,6 @@ def _net_heading_change(
 class _Search:
     spec: RouteSearchSpec
     features: MapFeatures
-    #: Each junction segment's sight distances asked for, by its index in
-    #: ``spec.segments`` (:meth:`~.model.JunctionSegmentSpec.sight_ranges`).
-    sights: dict[int, list[tuple[str, Range]]] = field(default_factory=dict)
     expansions: int = 0
     # Set by __post_init__; declared, but no part of what the dataclass
     # compares or shows.
@@ -385,9 +381,7 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(
-                seg, way, entry, exit_, self.sights.get(k)
-            )
+            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
         return self._junction_ok[key]
 
     def _junction_fits(
@@ -396,7 +390,6 @@ class _Search:
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
         exit_: Optional[ConstLanelet],
-        sights: Optional[list[tuple[str, Range]]],
     ) -> bool:
         f = self.features
         if seg.turn != "any" and junction_turn(f, way) != seg.turn:
@@ -426,10 +419,14 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        if sights:
+        if seg.needs_sight:
+            # The search's spec names its sides by direction (by_traffic).
             sight = f.junction_sight(way, entry)
-            for side, wanted in sights:
-                if side not in sight or not wanted.contains(sight[side]):
+            for side in SIGHT_SIDES:
+                wanted = seg.sight(side)
+                if wanted.is_set and (
+                    side not in sight or not wanted.contains(sight[side])
+                ):
                     return False
         if seg.paths or any(
             seg.crossing(a) != "any" or seg.approach(a) != "any" for a in APPROACHES
@@ -580,8 +577,10 @@ def find_route_matches(
 
     Raises:
         ValueError: If a sight distance is asked for on a map without a
-            static background, or by the traffic (``sight_kerb``,
-            ``sight_offside``) on a map whose traffic side is not told.
+            static background, or a segment names a side by the traffic
+            (``lanes_kerb``, ``turn: offside``, ``sight_kerb``, ...,
+            :data:`~.model.TRAFFIC_NAMES`) on a map whose traffic side is not
+            told.
     """
     if routing_graph is None:
         from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
@@ -597,14 +596,11 @@ def find_route_matches(
             "a sight distance needs the map's point cloud map, and the map "
             "features given carry no static background"
         )
-    # Each segment's sight sides by the map's traffic side, once: a map that
-    # does not tell it is refused before the search too.
-    sights = {
-        k: seg.sight_ranges(features.traffic_side() if seg.needs_traffic_side else None)
-        for k, seg in enumerate(spec.segments)
-        if isinstance(seg, JunctionSegmentSpec) and seg.needs_sight
-    }
-    search = _Search(spec, features, sights)
+    # The sides named by the traffic (kerb, offside) as the left and the
+    # right, by the map's traffic side, once: a map that does not tell it is
+    # refused before the search too.
+    spec = spec.by_traffic(features.traffic_side() if spec.needs_traffic_side else None)
+    search = _Search(spec, features)
     # Sorted by lanelet ids, the matches from one starting lanelet come before
     # those of any later one: unshuffled, the walk can stop once it has enough.
     stop_after = spec.max_matches if spec.seed is None else None

@@ -11,6 +11,7 @@ height is put on the road surface under it.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union, cast
 
 from ..coordinate.map_manager import MapManager
@@ -368,58 +369,14 @@ def resolve_along_lane(
                 ),
                 reference,
             )
-    if isinstance(position, RouteLanePose):
-        on_lane: RouteLanePose = position
-        if on_lane.yaw is None:
-            return resolve_position(
-                RouteLanePose(
-                    ds=on_lane.ds,
-                    offset=on_lane.offset,
-                    d_lane=on_lane.d_lane,
-                    yaw=0.0,
-                    anchor=on_lane.anchor,
-                ),
-                reference,
-            )
-    if isinstance(position, RouteOppositePose):
-        opposite: RouteOppositePose = position
-        if opposite.yaw is None:
-            return resolve_position(
-                RouteOppositePose(
-                    ds=opposite.ds,
-                    lane=opposite.lane,
-                    offset=opposite.offset,
-                    yaw=0.0,
-                    anchor=opposite.anchor,
-                ),
-                reference,
-            )
-    if isinstance(position, RouteRoadsidePose):
-        roadside: RouteRoadsidePose = position
-        if roadside.yaw is None:
-            return resolve_position(
-                RouteRoadsidePose(
-                    ds=roadside.ds,
-                    side=roadside.side,
-                    kerb_distance=roadside.kerb_distance,
-                    yaw=0.0,
-                    anchor=roadside.anchor,
-                ),
-                reference,
-            )
-    if isinstance(position, RouteCrosswalkPose):
-        crosswalk: RouteCrosswalkPose = position
-        if crosswalk.yaw is None:
-            return resolve_position(
-                RouteCrosswalkPose(
-                    junction=crosswalk.junction,
-                    leg=crosswalk.leg,
-                    side=crosswalk.side,
-                    along=crosswalk.along,
-                    yaw=0.0,
-                ),
-                reference,
-            )
+    if (
+        isinstance(
+            position,
+            (RouteLanePose, RouteOppositePose, RouteRoadsidePose, RouteCrosswalkPose),
+        )
+        and position.yaw is None
+    ):
+        return resolve_position(replace(position, yaw=0.0), reference)
     return resolve_position(position, reference)
 
 

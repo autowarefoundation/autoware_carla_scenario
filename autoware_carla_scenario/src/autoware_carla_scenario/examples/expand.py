@@ -73,7 +73,7 @@ import os
 import sys
 
 from ..registry import load_scenario_plugins
-from ..sweeper.expand import EMPTY_SWEEP_MESSAGE, expand_config
+from ..sweeper.expand import EMPTY_SWEEP_MESSAGE, expand_config, hydra_sweep_overrides
 from .argv import _extract_scenario_override
 
 
@@ -119,7 +119,7 @@ def _main(argv: list[str] | None) -> int:
     # A Hydra sweep (`seed=1,2`, `'seed=range(0,8)'`) is no case of the
     # scenario's sweep: compose would refuse it, asking for the --multirun
     # just taken off (#3493).
-    swept = _hydra_sweep_overrides(overrides)
+    swept = hydra_sweep_overrides(overrides)
     if swept:
         print(
             "Error: scenario-expand does not expand Hydra sweep overrides "
@@ -212,26 +212,6 @@ def _main(argv: list[str] | None) -> int:
         json.dump(listing, sys.stdout)
         sys.stdout.write("\n")
     return 0
-
-
-def _hydra_sweep_overrides(overrides: list[str]) -> list[str]:
-    """Those of *overrides* Hydra reads as a sweep of values (``seed=1,2``,
-    ``seed=range(0,8)``, ...).  One that does not parse is not: composing
-    reports it."""
-    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
-        OverridesParser,
-    )
-
-    parser = OverridesParser.create()
-    swept: list[str] = []
-    for override in overrides:
-        try:
-            parsed = parser.parse_override(override)
-        except Exception:  # noqa: BLE001 -- reported when it is composed
-            continue
-        if parsed.is_sweep_override():
-            swept.append(override)
-    return swept
 
 
 def _compose_quietly(name: str, overrides: list[str]) -> object:
