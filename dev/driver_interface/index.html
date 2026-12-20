@@ -4058,27 +4058,44 @@ refuses, hand the policy its Lanelet2 map with <code>driver.lanelet2_path</code>
 run at all (the set's IR and read trace are left empty). Any other format in
 <code>driver.map_formats</code> still goes through roadgen, and fails the same way.</p>
 <h4 id="stop-lines-no-light-governs-stop_linesjson">Stop lines no light governs: <code>stop_lines.json</code><a class="headerlink" href="#stop-lines-no-light-governs-stop_linesjson" title="Permanent link">&para;</a></h4>
-<p>The wire carries the lights and nothing of a stop sign (<code>carla_driver.v0</code> has no
-field for one), so every run also writes into the set the stop lines of its own
+<p>The wire carries the lights and nothing of a stop sign: <code>carla_driver.v0</code> comes
+from carla-driver-interface, which has no field for one, and this repository
+cannot add one. So a run also writes into the set the stop lines of its own
 Lanelet2 map (the <code>MapManager</code>'s, not the set's, so a set converted from
-OpenDRIVE and a given map without <code>local_x</code> / <code>local_y</code> have them too) that a
-vehicle stops at with no light to obey: the line of a <code>traffic_sign</code> (its
-<code>ref_line</code>), a <code>road_marking</code> (a <code>stop_line</code> it refers to) or a <code>detection_area</code>
-(its <code>ref_line</code>) a lanelet refers to; on a junction lanelet only one at its
-entry, as route search counts them. A traffic light's line is not among them,
-and neither is a <code>stop_line</code> line string nothing refers to. The file is
-<code>&lt;map_dir&gt;/&lt;map_id&gt;/stop_lines.json</code>, rewritten whole by every run:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"frame"</span><span class="p">:</span><span class="w"> </span><span class="s2">"local"</span><span class="p">,</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w"> </span><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"element_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"line_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">34</span><span class="p">,</span>
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">                 </span><span class="nt">"points"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="err">x</span><span class="p">,</span><span class="w"> </span><span class="err">y</span><span class="p">],</span><span class="w"> </span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"heading_rad"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.57</span><span class="p">}]}</span>
+OpenDRIVE and a given map without <code>local_x</code> / <code>local_y</code> have them too) that no
+light governs, and lists the file in the set's manifest with its version:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stop_lines.json"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">}</span>
 </code></pre></div>
-<p><code>points</code> are in the <code>local</code> frame (the map's less the run's MGRS offset) and
-<code>heading_rad</code> is the way the lane runs across the line. A map without any
-writes an empty list; a run that cannot write it says so and goes on. The STL
-driver policy stops before the first its route crosses, stands for a second,
-and goes on (<code>stop_at_stop_line</code>, <a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md">stl_driver/docs/RULES.md</a>);
-that is what <code>temporary_stop_at_stop_lines</code> checks (1 s at no more than
-0.1 m/s).</p>
+<p>The lines are those of a regulatory element a lanelet refers to: a
+<code>traffic_sign</code> whose sign type is a stop sign (its <code>ref_line</code>), a
+<code>road_marking</code> (a <code>stop_line</code> it refers to) and a <code>detection_area</code> (its
+<code>ref_line</code>); on a junction lanelet only one at its entry, as route search
+counts them (the map's stop-line index, <a href="../logical_scenarios/#stop-lines">logical_scenarios.md</a>).
+A traffic light's line is not among them, and neither is a <code>stop_line</code> line
+string nothing refers to. Each line carries its kind and the lanelets it lies
+across:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"frame"</span><span class="p">:</span><span class="w"> </span><span class="s2">"local"</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">,</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w"> </span><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stop_sign"</span><span class="p">,</span><span class="w"> </span><span class="nt">"element_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"line_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">34</span><span class="p">,</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">                 </span><span class="nt">"points"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="err">x</span><span class="p">,</span><span class="w"> </span><span class="err">y</span><span class="p">],</span><span class="w"> </span><span class="err">...</span><span class="p">],</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">                 </span><span class="nt">"lanelets"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">56</span><span class="p">,</span><span class="w"> </span><span class="nt">"s"</span><span class="p">:</span><span class="w"> </span><span class="mf">41.2</span><span class="p">,</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="w">                               </span><span class="nt">"outline"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="err">x</span><span class="p">,</span><span class="w"> </span><span class="err">y</span><span class="p">],</span><span class="w"> </span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"heading_rad"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.57</span><span class="p">}]}]}</span>
+</code></pre></div>
+<p><code>points</code> and <code>outline</code> are in the <code>local</code> frame (the map's less the run's MGRS
+offset); <code>s</code> is where the line lies along the lanelet, <code>outline</code> is the
+lanelet's left bound and then its right bound back, and <code>heading_rad</code> the way
+the lanelet runs there. <code>key</code> is a digest of the Lanelet2 file's content, the
+offset and the version: a run finding the file with its own key leaves it as
+it is, and writes it whole otherwise; it lists the file in the manifest after
+writing it. A map without any writes an empty list; a run that cannot write it
+says so and goes on.</p>
+<p>The STL driver policy reads only a file of the version it knows, and stops at
+a stop sign's or a road marking's line, on a lanelet the line lies across: it
+stops before the first its route crosses there, stands for a second, and goes
+on (<code>stop_at_stop_line</code>, <a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md">stl_driver/docs/RULES.md</a>).
+A detection area's line is listed with its kind and is not a stop line to
+stop at: Autoware stops there only for an obstacle in the area. What the
+policy does is what <code>temporary_stop_at_stop_lines</code> checks (<code>stop_duration</code>
+1 s at no more than <code>speed_threshold</code> 0.1 m/s).</p>
 <h3 id="diagnostics-coming-back">Diagnostics coming back<a class="headerlink" href="#diagnostics-coming-back" title="Permanent link">&para;</a></h3>
 <p><code>DriveResponse.debug_info.unstructured_debug_info</code> is decoded as
 <code>carla_driver.v0.CarlaDriveDebugInfo</code> when it parses as one, surfacing the policy's name,
@@ -4105,42 +4122,42 @@ another vehicle's with <code>TurnIndicatorAction</code> (a car ahead signalling 
 out). An action aimed at the policy's ego holds only until the policy's next command,
 as one aimed at an Autoware (<code>ego.entity=autoware</code>) or ROS 2 (<code>ego.entity=ros2</code>) ego
 holds only until the stack commands other indicators.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>    <span class="n">EntityRole</span><span class="p">,</span>
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>    <span class="n">TurnIndicatorAction</span><span class="p">,</span>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>    <span class="n">TurnIndicatorCondition</span><span class="p">,</span>
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>    <span class="n">TurnIndicatorState</span><span class="p">,</span>
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="p">)</span>
-<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>
-<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="n">signals_left</span> <span class="o">=</span> <span class="n">TurnIndicatorCondition</span><span class="p">(</span>
-<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>    <span class="n">EntityRole</span><span class="o">.</span><span class="n">ego</span><span class="p">(),</span> <span class="n">TurnIndicatorState</span><span class="o">.</span><span class="n">LEFT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"ego_signals_left"</span>
-<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="p">)</span>
-<a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a><span class="n">npc_signals_right</span> <span class="o">=</span> <span class="n">TurnIndicatorAction</span><span class="p">(</span><span class="n">EntityRole</span><span class="o">.</span><span class="n">npc</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">TurnIndicatorState</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>    <span class="n">EntityRole</span><span class="p">,</span>
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>    <span class="n">TurnIndicatorAction</span><span class="p">,</span>
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>    <span class="n">TurnIndicatorCondition</span><span class="p">,</span>
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>    <span class="n">TurnIndicatorState</span><span class="p">,</span>
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="p">)</span>
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">signals_left</span> <span class="o">=</span> <span class="n">TurnIndicatorCondition</span><span class="p">(</span>
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>    <span class="n">EntityRole</span><span class="o">.</span><span class="n">ego</span><span class="p">(),</span> <span class="n">TurnIndicatorState</span><span class="o">.</span><span class="n">LEFT</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"ego_signals_left"</span>
+<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="p">)</span>
+<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">npc_signals_right</span> <span class="o">=</span> <span class="n">TurnIndicatorAction</span><span class="p">(</span><span class="n">EntityRole</span><span class="o">.</span><span class="n">npc</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">TurnIndicatorState</span><span class="o">.</span><span class="n">RIGHT</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="perception-faults">Perception faults<a class="headerlink" href="#perception-faults" title="Permanent link">&para;</a></h2>
 <p>A perception stack gets road users wrong: it calls a pedestrian a car, it
 draws the box too small, it misses one. <code>PerceptionFaultInjectionAction</code> has
 the policy told so of one road user, from the tick the action fires on, while
 every other road user is reported as it is:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>    <span class="n">EGO_ROLE_NAME</span><span class="p">,</span>
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>    <span class="n">EntityDistanceCondition</span><span class="p">,</span>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>    <span class="n">PerceivedCategory</span><span class="p">,</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>    <span class="n">PerceptionFaultInjectionAction</span><span class="p">,</span>
-<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="p">)</span>
-<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="c1"># The pedestrian is reported as a car of a car's size once the ego is 30 m off.</span>
-<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
-<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a>    <span class="n">PerceptionFaultInjectionAction</span><span class="p">(</span>
-<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a>        <span class="s2">"pedestrian1"</span><span class="p">,</span>
-<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>        <span class="n">PerceivedCategory</span><span class="o">.</span><span class="n">CAR</span><span class="p">,</span>
-<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a>        <span class="n">length_m</span><span class="o">=</span><span class="mf">4.5</span><span class="p">,</span>
-<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a>        <span class="n">width_m</span><span class="o">=</span><span class="mf">1.8</span><span class="p">,</span>
-<a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a>        <span class="n">condition</span><span class="o">=</span><span class="n">EntityDistanceCondition</span><span class="p">(</span>
-<a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a>            <span class="n">EGO_ROLE_NAME</span><span class="p">,</span> <span class="s2">"pedestrian1"</span><span class="p">,</span> <span class="mf">30.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"ego_near_pedestrian"</span>
-<a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a>        <span class="p">),</span>
-<a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a>    <span class="p">)</span>
-<a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>    <span class="n">EGO_ROLE_NAME</span><span class="p">,</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>    <span class="n">EntityDistanceCondition</span><span class="p">,</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>    <span class="n">PerceivedCategory</span><span class="p">,</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>    <span class="n">PerceptionFaultInjectionAction</span><span class="p">,</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="p">)</span>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="c1"># The pedestrian is reported as a car of a car's size once the ego is 30 m off.</span>
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_pre_tick</span><span class="p">(</span>
+<a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>    <span class="n">PerceptionFaultInjectionAction</span><span class="p">(</span>
+<a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a>        <span class="s2">"pedestrian1"</span><span class="p">,</span>
+<a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a>        <span class="n">PerceivedCategory</span><span class="o">.</span><span class="n">CAR</span><span class="p">,</span>
+<a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a>        <span class="n">length_m</span><span class="o">=</span><span class="mf">4.5</span><span class="p">,</span>
+<a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a>        <span class="n">width_m</span><span class="o">=</span><span class="mf">1.8</span><span class="p">,</span>
+<a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a>        <span class="n">condition</span><span class="o">=</span><span class="n">EntityDistanceCondition</span><span class="p">(</span>
+<a id="__codelineno-20-16" name="__codelineno-20-16" href="#__codelineno-20-16"></a>            <span class="n">EGO_ROLE_NAME</span><span class="p">,</span> <span class="s2">"pedestrian1"</span><span class="p">,</span> <span class="mf">30.0</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"ego_near_pedestrian"</span>
+<a id="__codelineno-20-17" name="__codelineno-20-17" href="#__codelineno-20-17"></a>        <span class="p">),</span>
+<a id="__codelineno-20-18" name="__codelineno-20-18" href="#__codelineno-20-18"></a>    <span class="p">)</span>
+<a id="__codelineno-20-19" name="__codelineno-20-19" href="#__codelineno-20-19"></a><span class="p">)</span>
 </code></pre></div>
 <table>
 <thead>
@@ -4260,18 +4277,18 @@ termination</code>, because the scenario never satisfied its pass condition.</p>
 <p>A policy subclasses <code>BaseDriver</code> and returns a plan in the rig frame (x forward, y left,
 origin on the ground below the rear axle); the servicer handles sessions, frame
 retention, ego history and the rig/local conversion:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">carla_driver_interface.driver</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseDriver</span><span class="p">,</span> <span class="n">DriveContext</span><span class="p">,</span> <span class="n">DriveResult</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">carla_driver_interface.server</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_server</span>
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
-<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>
-<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyPolicy</span><span class="p">(</span><span class="n">BaseDriver</span><span class="p">):</span>
-<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"my_policy"</span>
-<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>
-<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">drive</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">DriveContext</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DriveResult</span><span class="p">:</span>
-<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a>        <span class="o">...</span>
-<a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>
-<a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a>
-<a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a><span class="n">run_server</span><span class="p">(</span><span class="n">MyPolicy</span><span class="p">(),</span> <span class="n">port</span><span class="o">=</span><span class="mi">50051</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">carla_driver_interface.driver</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseDriver</span><span class="p">,</span> <span class="n">DriveContext</span><span class="p">,</span> <span class="n">DriveResult</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">carla_driver_interface.server</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_server</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyPolicy</span><span class="p">(</span><span class="n">BaseDriver</span><span class="p">):</span>
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"my_policy"</span>
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a>
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">drive</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">DriveContext</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DriveResult</span><span class="p">:</span>
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a>        <span class="o">...</span>
+<a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a>
+<a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a>
+<a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a><span class="n">run_server</span><span class="p">(</span><span class="n">MyPolicy</span><span class="p">(),</span> <span class="n">port</span><span class="o">=</span><span class="mi">50051</span><span class="p">)</span>
 </code></pre></div>
 <p>Without CARLA, <code>carla_driver_interface.testing.FakeLoop</code> drives a policy server over
 real gRPC on a straight road, rendering each declared pinhole camera, which is what a
@@ -4342,7 +4359,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 07:15:11 UTC"><span class="timeago" datetime="2026-12-20T07:15:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 07:15:11 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 09:30:56 UTC"><span class="timeago" datetime="2026-12-20T09:30:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 09:30:56 UTC">2026-12-20</span>
   </span>
 
     

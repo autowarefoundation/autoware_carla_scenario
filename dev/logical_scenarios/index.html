@@ -5270,8 +5270,10 @@ start (<code>start_s</code> metres into its first lanelet) to its length (<code>
 into its last).</p>
 <h3 id="stop-lines">Stop lines<a class="headerlink" href="#stop-lines" title="Permanent link">&para;</a></h3>
 <p>Route search, the ego's goal, the <code>stop_line_offset</code> binding, the
-<code>stop_line_distance_m</code> measure and the <code>temporary_stop_at_stop_lines</code>
-condition read the map's stop lines from one model of them
+<code>stop_line_distance_m</code> measure, the <code>temporary_stop_at_stop_lines</code>
+condition and the stop lines the driver policy is given
+(<a href="../driver_interface/">driver_interface.md</a>)
+read the map's stop lines from one model of them
 (<code>MapFeatures.stop_lines</code>, <code>route/stop_index.py</code>, #3776):</p>
 <ul>
 <li><strong>Which lines.</strong> The lines of a regulatory element a lanelet refers to,
@@ -5279,8 +5281,8 @@ condition read the map's stop lines from one model of them
   sign type -- its <code>sign_type</code>, else the <code>subtype</code> of the sign it refers to
   -- is <code>stop_sign</code>, <code>stop</code> or <code>de206</code>; any other sign is none); a road
   marking's (<code>refers</code> a <code>stop_line</code>); a detection area's, which a vehicle
-  stops at only for an obstacle in the area, so only the driver's model of
-  the map lists it. A <code>stop_line</code> line string nothing refers to is none.</li>
+  stops at only for an obstacle in the area, so none of these reads it, and
+  the driver policy is given it with its kind, and does not stop at it. A <code>stop_line</code> line string nothing refers to is none.</li>
 <li><strong>Where.</strong> On the lanelet the line lies across, where its middle projects:
   a line lying before the start of the lanelet whose element names it is on
   the lane leading in, one past its end on the lane after.</li>
@@ -5794,7 +5796,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 08:55:30 UTC"><span class="timeago" datetime="2026-12-20T08:55:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 08:55:30 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 09:30:56 UTC"><span class="timeago" datetime="2026-12-20T09:30:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 09:30:56 UTC">2026-12-20</span>
   </span>
 
     
