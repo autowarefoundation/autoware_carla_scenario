@@ -7,6 +7,11 @@
   {
     "version": "34.29.1",
     "title": "34.29.1",
+    "aliases": []
+  },
+  {
+    "version": "34.29.0",
+    "title": "34.29.0",
     "aliases": [
       "latest"
     ]
