@@ -1720,11 +1720,13 @@ RouteSegment = Annotated[
 ]
 
 
-#: A placement's side (``route.model.PLACEMENT_SIDES``).
+#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
+#: ``Literal`` is read by the static check (test_route_traffic_names holds
+#: the two together).
 PlacementSide = Literal["left", "right", "kerb", "opposite"]
 
 
-def _placement_side(value: Any) -> str:
+def _validate_placement_side(value: Any) -> str:
     """A placement's side as the route search reads it
     (``route.model.parse_placement_side``: ``offside`` is ``opposite``)."""
     from ..route.model import parse_placement_side  # noqa: PLC0415
@@ -1755,7 +1757,7 @@ class EgoStop(_Node):
     _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
         _refuse_bool
     )
-    _read_side = field_validator("side", mode="before")(_placement_side)
+    _read_side = field_validator("side", mode="before")(_validate_placement_side)
 
     @field_validator("anchor")
     @classmethod
@@ -1827,7 +1829,9 @@ class RouteSearch(_Node):
     _distance_not_a_bool = field_validator(
         "ego_spawn_s", "ego_goal_margin", mode="before"
     )(_refuse_bool)
-    _read_side = field_validator("ego_spawn_side", mode="before")(_placement_side)
+    _read_side = field_validator("ego_spawn_side", mode="before")(
+        _validate_placement_side
+    )
 
     @property
     def junction_count(self) -> int:
