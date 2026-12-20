@@ -289,10 +289,10 @@ ahead but turned a fraction of a degree reads the whole overlap, not the one
 corner that touches first. The push stops where the other box would have
 passed wholly through the face it came in by (or, first touched by a corner
 of the ego, where it would be on none of its faces): a box shallower than
-5 cm is read as it passes through, one of no extent (a point or a segment)
-at first touch, and either at the middle of the stretch of the face it swept
-from first touch on, so that a thin box square on a face reads the middle of
-it however slightly it is turned.
+5 cm is read as it passes through, and one of no extent (a point or a
+segment) at first touch. Such a box is read at the middle of the stretch of
+the face it swept from first touch on, so that a thin box square on a face
+reads the middle of it while it is turned less than the crush across it.
 Where the impact can only be measured in the frame it is seen in (no frame
 before it, or one whose motion does not bring the boxes together), a road
 user wholly inside the ego's box hits the face nearest it, at the point of

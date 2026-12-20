@@ -126,6 +126,10 @@ _Axes = tuple[Point, Point, Point]
 #: How near (m) a point must be to an edge of the ego's box to be on it.
 _ON_FACE_M = 1e-6
 
+#: The most halvings :func:`_last_on_a_face` makes: more than a double has
+#: bits, so the floats run out first.
+_BISECTIONS = 64
+
 
 @dataclass(frozen=True)
 class ImpactMeasurement:
@@ -679,12 +683,19 @@ def _last_on_a_face(
     """The last instant between *t_enter*, when the boxes first touch, and
     *t_late*, when the other is on no face of the ego's box
     (:func:`_on_no_face`), that it is still on one: by bisection, to
-    within a nanosecond.  *t_enter* when it is on none then either."""
+    within a nanosecond or as near as the floats between them go
+    (:data:`_BISECTIONS` halvings at most, so that it ends however far off
+    the contact is).  *t_enter* when it is on none then either."""
     early, late = t_enter, t_late
     if _on_no_face(ego_box, ego_velocity, other_box, other_velocity, early):
         return t_enter
-    while late - early > 1e-9:
+    for _ in range(_BISECTIONS):
+        if late - early <= 1e-9:
+            break
         middle = (early + late) / 2.0
+        if middle <= early or middle >= late:
+            # No float between them: as near as it gets.
+            break
         if _on_no_face(ego_box, ego_velocity, other_box, other_velocity, middle):
             late = middle
         else:

@@ -14,6 +14,7 @@ from typing import Any, Optional
 import pytest
 
 from autoware_carla_scenario import ComparisonRule, MetricCondition
+from autoware_carla_scenario import impact
 from autoware_carla_scenario.constants import FIXED_DELTA_SECONDS
 from autoware_carla_scenario.impact import (
     CONTACT_DEPTH_M,
@@ -468,12 +469,13 @@ class TestFirstContact:
             ],
         ],
     )
-    def test_a_box_square_on_a_side_reads_its_middle_however_thin_or_tilted(
+    def test_a_box_square_on_a_side_reads_its_middle_thin_or_slightly_tilted(
         self, other: list[tuple[float, float]]
     ) -> None:
         # A 3 m box flat to the right side, closing on it at 2 m/s: the
-        # middle of the side it covers (50 %), as at no tilt and no depth.
-        # Tilted, first touch is one end and the crush passes the other's.
+        # middle of the side it covers (50 %), as at no tilt and no depth,
+        # while it is turned less than the crush across it.  Tilted, first
+        # touch is one end and the crush passes the other's.
         ego = _box(0.0, 0.0, half=(2.0, 1.0))
         flat = [(-1.5, 1.5), (1.5, 1.5)] * 2
         expected = first_contact(ego, 0.0, (0.0, 0.0), flat, (0.0, -2.0))
@@ -510,6 +512,46 @@ class TestFirstContact:
         # side it never reached.
         assert found.contact_y_m == pytest.approx(-0.8024, abs=1e-4)
         assert found.contact_x_m == pytest.approx((2.682 + 1.873) / 2.0, abs=2e-3)
+
+    @pytest.mark.parametrize(
+        ("speed", "off"), [(1e-3, 1e4), (1e-6, 100.0), (1e-9, 1e4)]
+    )
+    def test_a_contact_far_off_is_found_in_a_bounded_search(
+        self, monkeypatch: pytest.MonkeyPatch, speed: float, off: float
+    ) -> None:
+        # A segment across the ego's front right corner, first touched by
+        # it, so far off at so slow a closing speed that first touch is
+        # 1.4e7 s or more away: past 8.4e6 s, halving the search's interval
+        # runs out of floats before it is a nanosecond wide.  It must end
+        # (a run past 200 tries fails here rather than hanging).
+        calls = 0
+        on_no_face = impact._on_no_face
+
+        def counted(*args: Any) -> bool:
+            nonlocal calls
+            calls += 1
+            if calls > 200:
+                raise AssertionError("the search does not end")
+            return on_no_face(*args)
+
+        monkeypatch.setattr(impact, "_on_no_face", counted)
+        ego = _box(0.0, 0.0, half=(2.0, 1.0))
+        ends = [(2.02 + off, 1.0 + off), (2.0 + off, 1.02 + off)]
+        velocity = (-speed / math.sqrt(2.0), -speed / math.sqrt(2.0))
+        found = first_contact(
+            ego, 0.0, (0.0, 0.0), [ends[0], ends[1], ends[1], ends[0]], velocity
+        )
+        near = first_contact(
+            ego,
+            0.0,
+            (0.0, 0.0),
+            [(2.02, 1.0), (2.0, 1.02), (2.0, 1.02), (2.02, 1.0)],
+            (-1.0 / math.sqrt(2.0), -1.0 / math.sqrt(2.0)),
+        )
+        assert found is not None and near is not None
+        assert calls > 0
+        assert found.face == near.face == "front"
+        assert found.location_pct == pytest.approx(near.location_pct, abs=1e-6)
 
     @pytest.mark.parametrize("seed", range(4))
     def test_the_contact_is_where_the_other_box_went(self, seed: int) -> None:
