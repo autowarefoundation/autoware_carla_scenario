@@ -7,6 +7,7 @@ mod common;
 use common::World;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::Actor;
+use stl_driver_core::policy::RoadExtents;
 use stl_driver_core::signalling::TurnIndicator;
 use stl_driver_core::{StlDriver, StlDriverConfig};
 
@@ -686,17 +687,21 @@ fn round_a_parked_car(
         StlDriverConfig::default(),
         speed0,
         &[parked],
+        None,
         traffic,
         steps,
         clear,
     )
 }
 
-/// [`round_a_parked_car`], with every one of `parked` standing still ahead.
+/// [`round_a_parked_car`], with every one of `parked` standing still ahead,
+/// and the road reaching `road`, `[left, right]`, either side of the lane's
+/// centre (unbounded without).
 fn round_parked_cars(
     config: StlDriverConfig,
     speed0: f64,
     parked: &[Vehicle],
+    road: Option<[f64; 2]>,
     mut traffic: Vec<Vehicle>,
     steps: usize,
     clear: impl Fn(&[Vehicle], f64) -> bool,
@@ -738,6 +743,10 @@ fn round_parked_cars(
             })
             .collect();
         input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
+        input.road_extents = road.map(|[left, right]| RoadExtents {
+            left_m: vec![left; input.route.len()],
+            right_m: vec![right; input.route.len()],
+        });
         input.actors = parked
             .iter()
             .chain(&traffic)
@@ -921,10 +930,49 @@ fn goes_round_two_cars_parked_one_after_the_other() {
                 Vehicle::at(40.0, y, 0.0, 0.0),
                 Vehicle::at(40.0 + spacing, y, 0.0, 0.0),
             ];
-            let run = round_parked_cars(config.clone(), 6.5, &parked, Vec::new(), 450, |_, _| true);
+            let run = round_parked_cars(
+                config.clone(),
+                6.5,
+                &parked,
+                None,
+                Vec::new(),
+                450,
+                |_, _| true,
+            );
             let case = format!("{spacing} m apart, {y} m off the lane: {run:?}");
             assert!(run.nearest > 0.3, "{case}");
             assert!(run.final_x > parked[1].xy[0] + 10.0, "never got by: {case}");
         }
+    }
+}
+
+/// [`goes_round_two_cars_parked_one_after_the_other`] on a road reaching
+/// little beyond the next lane, the second car nearer the lane's centre
+/// than the first: kept on the road, the pass goes by the second close.
+/// (Only the first was excused as what was gone round: the second, close
+/// beside the ego, held it up as if it were in the way, and the ego came
+/// to a stand beside the two for ever.)
+#[test]
+fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
+    let mut config = StlDriverConfig::default();
+    config.limits.max_accel_mps2 = 0.9;
+    for (first, second) in [([26.0, -0.9], [36.0, -0.45]), ([18.0, -1.0], [24.0, -0.6])] {
+        let parked = [
+            Vehicle::at(first[0], first[1], 0.0, 0.0),
+            Vehicle::at(second[0], second[1], 0.0, 0.0),
+        ];
+        let road = Some([2.8, 3.0]);
+        let run = round_parked_cars(
+            config.clone(),
+            6.5,
+            &parked,
+            road,
+            Vec::new(),
+            400,
+            |_, _| true,
+        );
+        let case = format!("{first:?} and {second:?}: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(run.final_x > second[0] + 10.0, "never got by: {case}");
     }
 }
