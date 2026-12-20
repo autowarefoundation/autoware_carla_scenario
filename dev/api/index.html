@@ -3729,7 +3729,7 @@ asked of the ones it did. See <a href="../traffic_backends/">Traffic Backends</a
 </tr>
 <tr>
 <td><code>get_stop_line_poses</code>, <code>get_stop_line_poses_with_following</code></td>
-<td>Resolve stop-line <code>Lanelet2Pose</code>s for a lanelet (optionally including following lanelets, up to <code>depth</code> steps on: <code>0</code> or more, <code>0</code> searching the lanelet alone; a negative <code>depth</code> raises <code>ValueError</code>, and the search ends early at a dead end).</td>
+<td>Resolve stop-line <code>Lanelet2Pose</code>s for a lanelet (optionally including following lanelets, up to <code>depth</code> steps on: <code>0</code> or more, <code>0</code> searching the lanelet alone, as <code>get_stop_line_poses</code> does; a negative <code>depth</code> raises <code>ValueError</code>, and the search ends early at a dead end): the lines a vehicle stops at lying across them, as the loaded map's stop-line index places them (<code>route.stop_index</code>).</td>
 </tr>
 <tr>
 <td><code>find_nearest_traffic_light(world, location, max_distance=150.0)</code></td>
@@ -3745,11 +3745,11 @@ asked of the ones it did. See <a href="../traffic_backends/">Traffic Backends</a
 </tr>
 <tr>
 <td><code>get_stop_line_linestrings(lanelet_id)</code></td>
-<td>Collect Lanelet2 stop-line <code>LineString3d</code> objects for a lanelet, on the loaded map.</td>
+<td>Collect the Lanelet2 stop-line <code>LineString3d</code> objects a lanelet's own regulatory elements name, whatever their kind and wherever they lie, on the loaded map.</td>
 </tr>
 <tr>
 <td><code>get_stop_line_linestrings_with_following(lanelet_id, depth=1)</code></td>
-<td><code>get_stop_line_linestrings</code> as <code>(lanelet_id, linestring)</code> pairs: the lanelet's own, or where it has none, those of its successors up to <code>depth</code> steps on; a negative <code>depth</code> raises <code>ValueError</code>.</td>
+<td>The lines <code>get_stop_line_poses_with_following</code> places, as <code>(lanelet_id, linestring)</code> pairs, each with the lanelet it lies across; a negative <code>depth</code> raises <code>ValueError</code>.</td>
 </tr>
 <tr>
 <td><code>find_traffic_lights_for_lanelet2_id(world, lanelet2_tl_id)</code></td>
@@ -3882,7 +3882,7 @@ directly from Python:</p>
 </tr>
 <tr>
 <td><code>EqualsConstraint</code>, <code>InSetConstraint</code>, <code>OnRouteConstraint</code>, <code>LaneletLengthConstraint</code>, <code>HasStopLineConstraint</code>, <code>HasTrafficLightStopLineConstraint</code>, <code>HasAdjacentConstraint</code>, <code>IsJunctionConstraint</code>, <code>TurnDirectionConstraint</code>, <code>PreviousOfConstraint</code>, <code>FollowingOfConstraint</code></td>
-<td>Atomic constraints. <code>TurnDirectionConstraint</code> matches the junction lanelets whose <code>turn_direction</code> tag is the given <code>value</code> (<code>left</code>, <code>right</code>, <code>straight</code>).</td>
+<td>Atomic constraints. <code>HasStopLineConstraint</code> matches the lanelets a stop line a vehicle stops at (a traffic light's, a stop sign's, a road marking's) lies across, <code>HasTrafficLightStopLineConstraint</code> those a traffic light's lies across, as the map's stop-line index places them (<a href="../logical_scenarios/#stop-lines">logical_scenarios.md</a>): read when the constraint is bound to the map, as <code>find_matching_lanelets</code> does. <code>TurnDirectionConstraint</code> matches the junction lanelets whose <code>turn_direction</code> tag is the given <code>value</code> (<code>left</code>, <code>right</code>, <code>straight</code>).</td>
 </tr>
 <tr>
 <td><code>AndConstraint</code>, <code>OrConstraint</code>, <code>NotConstraint</code></td>
@@ -4303,7 +4303,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 08:55:30 UTC"><span class="timeago" datetime="2026-12-20T08:55:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 08:55:30 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 10:44:16 UTC"><span class="timeago" datetime="2026-12-20T10:44:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 10:44:16 UTC">2026-12-20</span>
   </span>
 
     
