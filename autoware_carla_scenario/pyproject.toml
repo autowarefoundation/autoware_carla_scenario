@@ -59,10 +59,12 @@ dependencies = [
     # signs (0.47.1), straight lanelet bounds with a vertex every 2 m, which
     # Autoware's path generator needs to place the ego on a straight lanelet
     # (0.47.2), walkways open both ways (`one_way: no`, 0.41.2), as Autoware's
-    # maps have them, and CommonRoad (0.42.0); the same version as the `sumo`
+    # maps have them, CommonRoad (0.42.0), and an OpenDRIVE file read even
+    # where its lane links name lanes that are not there or do not meet, as
+    # in CARLA's Town03, Town05 and Town07 (0.48.0); the same version as the `sumo`
     # extra's. Its wheels are Linux x86_64 and aarch64 builds, where the CARLA
     # client (above) is too; not on Pyodide (#3570).
-    "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # Below 0.2: maps/road_network_cache.py builds the roads pyxodr cannot
     # build as they are by leaning on how 0.1.x builds them; check it again
     # before allowing a newer pyxodr.
@@ -197,13 +199,13 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.47.2",
+    "roadgen>=0.48.0",
 ]
 # Kept for `autoware-carla-scenario[map]`, which installations and docs
 # written before roadgen became a core dependency (above) request: it repeats
 # the core requirement, so it adds nothing and still resolves.
 map = [
-    "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 # An ego driven by ROS 2 nodes over DDS (`ego.entity=ros2`, docs/ros2.md):
 # Cyclone DDS's Python binding, which speaks to rmw_cyclonedds_cpp nodes with
