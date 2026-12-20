@@ -22,7 +22,6 @@ with the other set's of that value and with no other.
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,6 +32,7 @@ from ..run_results.case_paths import _only_case, job_index, own_file
 from ..run_results.cases import (
     CaseFiles,
     _hydra_overrides,
+    _read_json as _read_result,
     batch_case_files,
     batch_entries,
     is_batch,
@@ -91,12 +91,13 @@ class RunCase:
 
 
 def _read_json(path: Path | None) -> Any:
+    """The JSON document at *path*, a file of its directory's own, as a
+    batch entry's is read (:func:`..run_results.cases._read_json`): a lone
+    surrogate it holds (``"\\udce9"``, a file name that is not UTF-8) reads
+    as U+FFFD, which a report can write (#3789)."""
     if path is None or not own_file(path):
         return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    return _read_result(path)
 
 
 def _seconds(value: Any) -> float | None:
