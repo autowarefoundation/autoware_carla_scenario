@@ -75,6 +75,44 @@ def test_the_entry_heading_is_what_the_turn_is_measured_from() -> None:
     assert _pick_branch(_wp(170.0), branches, TurnDirection.RIGHT) is None
 
 
+@pytest.mark.parametrize(
+    ("offered", "direction", "taken"),
+    [
+        # A highway off-ramp bearing 25 deg right: SUMO's ``R``.
+        ((0.0, 25.0), TurnDirection.RIGHT, 25.0),
+        ((0.0, 25.0), TurnDirection.STRAIGHT, 0.0),
+        ((0.0, 25.0), TurnDirection.LEFT, None),
+        # A turn pocket splitting off 12 deg left: SUMO's ``L``.
+        ((-12.0, 0.0, 90.0), TurnDirection.LEFT, -12.0),
+        ((-12.0, 0.0, 90.0), TurnDirection.STRAIGHT, 0.0),
+        ((-12.0, 0.0, 90.0), TurnDirection.RIGHT, 90.0),
+        # An acute left of 140 deg: SUMO's ``l``, short of a turnaround.
+        ((0.0, -140.0), TurnDirection.LEFT, -140.0),
+        # A symmetric Y-fork: both legs are straight on (SUMO's ``s``), and
+        # straight on takes the left one.
+        ((30.0, -30.0), TurnDirection.STRAIGHT, -30.0),
+        ((30.0, -30.0), TurnDirection.LEFT, None),
+        ((30.0, -30.0), TurnDirection.RIGHT, None),
+        # Legs within a few degrees of each other are both straight on.
+        ((-2.0, 3.0, 88.0), TurnDirection.STRAIGHT, -2.0),
+        ((-2.0, 3.0, 88.0), TurnDirection.LEFT, None),
+        # Of two lefts, the one nearer a 90 deg turn.
+        ((0.0, -50.0, -100.0), TurnDirection.LEFT, -100.0),
+        # A turnaround is no turn.
+        ((0.0, -170.0), TurnDirection.LEFT, None),
+    ],
+)
+def test_ways_out_are_classed_as_sumo_classes_them(
+    offered: tuple[float, ...], direction: TurnDirection, taken: float | None
+) -> None:
+    branches = [[_wp(0.0), _wp(yaw)] for yaw in offered]
+    picked = _pick_branch(_wp(0.0), branches, direction)
+    if taken is None:
+        assert picked is None
+    else:
+        assert picked is not None and picked[-1].transform.rotation.yaw == taken
+
+
 class _Loc:
     def __init__(self, x: float, y: float) -> None:
         self.x, self.y, self.z = x, y, 0.0

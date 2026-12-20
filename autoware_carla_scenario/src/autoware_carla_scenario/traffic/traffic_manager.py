@@ -132,15 +132,24 @@ _TARGET_DEG: dict[TurnDirection, float] = {
     TurnDirection.RIGHT: _RIGHT_TARGET_DEG,
     TurnDirection.STRAIGHT: 0.0,
 }
-#: How far, in degrees, a way out of a junction may turn from a direction's
-#: target (:data:`_TARGET_DEG`) and still be taken that way: half the 90 deg
-#: between neighbouring directions, so a heading change counts as one of them
-#: (one exactly halfway, at 45 or 135 deg, borders two).  A slanted
-#: junction's turn of 60-70 deg is still a turn, a fork bearing 30 deg off is
-#: still straight on, and a junction without a way in the direction asked --
-#: a lane that only goes straight and right, a T-junction's stem asked to go
-#: straight, a U-turn -- has none.
-_TURN_TOLERANCE_DEG: float = 45.0
+# Which way out of a junction counts as which direction is decided as SUMO's
+# netconvert labels its links (``s``, ``l``/``L``, ``r``/``R``, ``t``), which
+# the SUMO backend's turns go by, so the two backends agree on a junction
+# (#3866): by each way's heading change and by how it compares with the
+# straightest way out, not by its distance from -90/0/+90 deg alone.
+#: A way out turning less than this many degrees either way may be the
+#: straight one; one turning this much or more is a turn (netconvert: 44 deg).
+_STRAIGHT_MAX_DEG: float = 45.0
+#: A way out under :data:`_STRAIGHT_MAX_DEG` is still straight on while no
+#: other way out turns less by more than this many degrees: of a symmetric
+#: Y-fork both legs are straight (SUMO ``s``).  One that another way out is
+#: straighter than by more is a partial turn to its side (``L``/``R``): a
+#: highway off-ramp bearing 25 deg right, a turn pocket splitting off 12 deg
+#: left.
+_STRAIGHTER_BY_DEG: float = 5.0
+#: A way out turning more than this many degrees either way turns the vehicle
+#: round (SUMO ``t``): neither a left nor a right turn.
+_TURNAROUND_MIN_DEG: float = 160.0
 
 
 #: How often the vehicles held to what their drivers see are worked out again,
@@ -3320,10 +3329,9 @@ def compute_turn_route(
     """Build a waypoint path through the next junction in the desired direction.
 
     Empty when there is no junction within *search_distance*, or when the
-    junction has no way out from the vehicle's lane within
-    :data:`_TURN_TOLERANCE_DEG` of *direction* (:func:`_pick_branch`).  Unlike
-    the SUMO backend, a junction without the turn is not passed for a later
-    one that has it.
+    junction has no way out from the vehicle's lane in *direction*
+    (:func:`_pick_branch`).  Unlike the SUMO backend, a junction without the
+    turn is not passed for a later one that has it.
     """
     pre_junction_wp, junction_entries = _walk_to_junction(
         current_wp, search_distance, waypoint_step
@@ -3491,49 +3499,65 @@ def _pick_branch(
     branches: List[List["carla.Waypoint"]],
     direction: TurnDirection,
 ) -> Optional[List["carla.Waypoint"]]:
-    """Select the branch whose exit heading change is closest to the target,
-    of those within :data:`_TURN_TOLERANCE_DEG` of it; ``None`` when the
-    junction has no way out in *direction* (#3866).
+    """The branch out of the junction in *direction*, or ``None`` when the
+    junction has none (#3866).
 
-    CARLA yaw convention (left-hand, clockwise-positive when viewed from
-    above):
+    CARLA's yaw is clockwise-positive seen from above, so a left turn's
+    heading change is negative.  Each branch is classed as SUMO's netconvert
+    classes a link (:data:`_STRAIGHT_MAX_DEG`, :data:`_STRAIGHTER_BY_DEG`,
+    :data:`_TURNAROUND_MIN_DEG`):
 
-    - Left turn  ≈ −90° heading change
-    - Right turn ≈ +90° heading change
-    - Straight on ≈ 0°
+    - straight: the straightest branch, if it turns less than
+      :data:`_STRAIGHT_MAX_DEG`, and any other turning at most
+      :data:`_STRAIGHTER_BY_DEG` more than it;
+    - left: one turning left that is neither straight nor a turnaround;
+      right likewise.
+
+    STRAIGHT takes the straight branch turning least (of two turning the same,
+    the left one); LEFT and RIGHT take theirs nearest a 90 deg turn.  The SUMO
+    backend takes the first link of the direction its network lists.
     """
     entry_yaw = pre_junction_wp.transform.rotation.yaw
     target = _TARGET_DEG[direction]
 
-    best: Optional[List["carla.Waypoint"]] = None
-    best_score = float("inf")
-    offered: List[float] = []
-
+    turns: List[tuple[float, List["carla.Waypoint"]]] = []
     for branch in branches:
         if not branch:
             continue
         exit_yaw = branch[-1].transform.rotation.yaw
         diff = normalize_angle_deg(exit_yaw - entry_yaw)
-        score = abs(diff - target)
-        offered.append(diff)
-        logger.debug(
-            "turn route: branch exit_yaw=%.1f, diff=%.1f, score=%.1f",
-            exit_yaw,
-            diff,
-            score,
+        logger.debug("turn route: branch exit_yaw=%.1f, diff=%.1f", exit_yaw, diff)
+        turns.append((diff, branch))
+    if not turns:
+        return None
+
+    straightest = min(abs(diff) for diff, _ in turns)
+    best: Optional[List["carla.Waypoint"]] = None
+    best_key = (math.inf, math.inf)
+    for diff, branch in turns:
+        straight = (
+            abs(diff) < _STRAIGHT_MAX_DEG
+            and abs(diff) - straightest <= _STRAIGHTER_BY_DEG
         )
-        if score <= _TURN_TOLERANCE_DEG and score < best_score:
-            best_score = score
+        if direction is TurnDirection.STRAIGHT:
+            fits = straight
+            key = (abs(diff), diff)
+        else:
+            fits = (
+                not straight
+                and abs(diff) <= _TURNAROUND_MIN_DEG
+                and (diff < 0.0) == (direction is TurnDirection.LEFT)
+            )
+            key = (abs(diff - target), 0.0)
+        if fits and key < best_key:
+            best_key = key
             best = branch
 
     if best is None:
         logger.info(
-            "turn route: no branch within %.1f deg of %.1f deg (%s); "
-            "heading changes offered: %s",
-            _TURN_TOLERANCE_DEG,
-            target,
+            "turn route: no %s branch; heading changes offered: %s deg",
             direction.value,
-            ", ".join(f"{diff:.1f}" for diff in offered) or "none",
+            ", ".join(f"{diff:.1f}" for diff, _ in turns),
         )
         return None
 
