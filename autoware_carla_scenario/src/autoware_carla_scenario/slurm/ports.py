@@ -392,39 +392,72 @@ def _take_domain(domains: RosDomains, wanted: int, key: str) -> int:
     return domains.take(wanted)
 
 
-def carla_processes_on_port(port: int) -> list[int]:
-    """The pids of the CARLA processes started for RPC port *port*.
+def _server_processes(port: int, groups: set[int]) -> tuple[list[int], set[int]]:
+    """The pids of the processes started for RPC port *port*, and the process
+    groups they run in that :func:`kill_carla_on_port` signals.
+
+    A process counts when it carries the port's marker,
+    ``-carla-rpc-port=<port>``, or runs in a group that one leads or in one
+    of *groups*.  ``CarlaServerManager`` runs every server it launches in a
+    group of its own, led by a watchdog that carries the marker whatever the
+    backend (``server._dying_with_this_process``): mini-carla's command line
+    has none, and a launcher's children need not have it (#3850).  Only a
+    group whose leader carries it is taken, never the group of a process that
+    merely carries it (a stand-in started by a test, which shares the test's).
 
     A process that has exited counts no more, reaped or not: a zombie's
-    ``cmdline`` is empty, so it never carries the port's marker.
+    ``cmdline`` is empty, so it never carries the port's marker, and a zombie
+    in a group is passed over.
     """
     marker = f"-carla-rpc-port={port}".encode()
-    pids: list[int] = []
+    marked: list[int] = []
+    members: list[tuple[int, int]] = []
     for entry in Path("/proc").iterdir():
         if not (entry.name.isascii() and entry.name.isdigit()):
             continue
+        pid = int(entry.name)
         try:
             args = (entry / "cmdline").read_bytes().split(b"\0")
-        except OSError:
+            # The fields after the command name, which may hold a ")".
+            fields = (entry / "stat").read_bytes().rsplit(b")", 1)[1].split()
+            state, group = fields[0], int(fields[2])
+        except (OSError, IndexError, ValueError):
             continue
         if marker in args:
-            pids.append(int(entry.name))
-    return pids
+            marked.append(pid)
+            if group == pid:
+                groups = groups | {pid}
+        if state != b"Z":
+            members.append((pid, group))
+    pids = sorted({*marked, *(pid for pid, group in members if group in groups)})
+    return pids, groups
+
+
+def carla_processes_on_port(port: int) -> list[int]:
+    """The pids of the CARLA processes started for RPC port *port*: those
+    carrying its marker, ``-carla-rpc-port=<port>``, and the rest of the
+    process group a process carrying it leads (:func:`_server_processes`).
+
+    A process that has exited counts no more, reaped or not.
+    """
+    return _server_processes(port, set())[0]
 
 
 #: How long :func:`kill_carla_on_port` waits for a ``SIGKILL`` to take effect.
 KILL_WAIT_S = 2.0
 
 
-def _wait_until_gone(port: int, timeout_s: float) -> list[int]:
-    """Poll :func:`carla_processes_on_port` until it is empty or *timeout_s*
+def _wait_until_gone(
+    port: int, groups: set[int], timeout_s: float
+) -> tuple[list[int], set[int]]:
+    """Poll :func:`_server_processes` until no pid is left or *timeout_s*
     has passed; what is left then."""
     deadline = time.monotonic() + timeout_s
-    pids = carla_processes_on_port(port)
+    pids, groups = _server_processes(port, groups)
     while pids and time.monotonic() < deadline:
         time.sleep(0.05)
-        pids = carla_processes_on_port(port)
-    return pids
+        pids, groups = _server_processes(port, groups)
+    return pids, groups
 
 
 def kill_carla_on_port(
@@ -433,16 +466,28 @@ def kill_carla_on_port(
     """Stop whatever CARLA still runs for *port* (TERM, then KILL); the pids
     still running afterwards, empty when it is gone.
 
+    Each process carrying the port's marker is signalled, and so is every
+    process group one of them leads: the server's, which its watchdog leads
+    (:func:`_server_processes`).  The watchdog ignores ``SIGTERM`` and exits
+    once the server has; a group is remembered, so that what is left of it
+    still counts, and is killed, once its leader is gone.
+
     A process ignoring ``SIGTERM`` for *grace_s* gets ``SIGKILL``, which then
     has *kill_wait_s* to take effect.  Only processes of this user can be
     signalled; the port is the task's own slot, so nothing else is started
     with it.
     """
-    pids = carla_processes_on_port(port)
+    pids, groups = _server_processes(port, set())
     for sig, wait_s in ((signal.SIGTERM, grace_s), (signal.SIGKILL, kill_wait_s)):
         if not pids:
             break
         sent = False
+        for group in sorted(groups):
+            try:
+                os.killpg(group, sig)
+                sent = True
+            except (ProcessLookupError, PermissionError):
+                pass
         for pid in pids:
             try:
                 os.kill(pid, sig)
@@ -452,8 +497,8 @@ def kill_carla_on_port(
         if not sent:
             # Nothing to wait for: what exited meanwhile is gone, and another
             # user's process outlives any wait.
-            return carla_processes_on_port(port)
-        pids = _wait_until_gone(port, wait_s)
+            return _server_processes(port, groups)[0]
+        pids, groups = _wait_until_gone(port, groups, wait_s)
     return pids
 
 
