@@ -183,6 +183,19 @@ def test_a_non_finite_command_is_not_finite(command: Command) -> None:
     assert not command_is_finite(command)
 
 
+def _driver_interface_version() -> Tuple[int, ...]:
+    from importlib.metadata import version  # noqa: PLC0415
+
+    release = version("carla-driver-interface").split("+")[0]
+    return tuple(int(part) for part in release.split(".")[:2] if part.isdigit())
+
+
+@pytest.mark.skipif(
+    _driver_interface_version() < (2, 10),
+    reason="a Pose refuses a non-finite quaternion from carla-driver-interface "
+    "2.10 on; the declared floor is 2.9, where command_is_finite refuses it "
+    "instead (#3870)",
+)
 def test_a_trajectory_pose_cannot_hold_a_non_finite_orientation() -> None:
     """A ``Pose`` refuses a non-finite quaternion when it is built
     (carla-driver-interface 2.10), so no trajectory command can carry one; a
@@ -190,6 +203,16 @@ def test_a_trajectory_pose_cannot_hold_a_non_finite_orientation() -> None:
     :func:`command_is_finite` refuses (test_ros2_cyclone.py)."""
     with pytest.raises(ValueError, match="finite quaternion"):
         _trajectory(w=math.inf)
+
+
+@pytest.mark.skipif(
+    _driver_interface_version() >= (2, 10),
+    reason="from carla-driver-interface 2.10 on a Pose cannot hold it",
+)
+def test_a_trajectory_pose_with_a_non_finite_orientation_is_not_finite() -> None:
+    """Below carla-driver-interface 2.10 a ``Pose`` takes a non-finite
+    quaternion, and :func:`command_is_finite` refuses the command (#3870)."""
+    assert not command_is_finite(_trajectory(w=math.inf))
 
 
 def test_a_non_finite_command_does_not_keep_its_source_fresh() -> None:
