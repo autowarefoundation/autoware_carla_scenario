@@ -924,6 +924,14 @@ worker has `start_timeout_s`, 1800 s by default, to start and read the map:
 the first `uv run` builds its environment meanwhile. Either can be `None` to
 wait as long as it takes.
 
+A worker does not outlive the process that started it. It runs in a session
+of its own, under a small guard leading its process group that kills the
+group -- the `uv run` and the worker under it -- once that process is gone,
+however it died: a sweep's case killed with `SIGKILL` past its hard timeout,
+or by the OOM killer, takes its workers with it, a worker stuck in an
+evaluation included (#3861). A run that exits, fails, or is interrupted
+(Ctrl-C, `SIGTERM`) closes its workers as ever.
+
 `configure_commonroad_metrics()` (in
 `autoware_carla_scenario.commonroad`) changes the period (`period_s`, and
 `metric_periods_s` for each metric), the number of workers (`workers`, at

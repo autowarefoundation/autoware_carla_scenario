@@ -19,6 +19,11 @@ A request may be given a timeout: a worker that has not answered it in time
 (a solver stuck on a frame) is killed, and the request raises
 :class:`CommonRoadWorkerError`, rather than hold up the run -- and a batch
 after it -- forever (#1954).
+
+The command runs under a small guard (:data:`_GUARD`) that leads the worker's
+process group and kills the group once the process that started it is gone,
+killed with SIGKILL included, as a sweep's case past its hard timeout is
+(#3861).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import os
 import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -73,6 +79,162 @@ _READ_CHUNK = 65536
 
 #: The longest wait one ``poll()`` takes, in milliseconds (a C ``int``).
 _MAX_POLL_MS = 2**31 - 1
+
+
+#: Runs the worker's command as its child and kills the worker's process
+#: group once the process that started it is gone (#3861).  The worker runs in
+#: a session of its own (#1780), so neither the SIGKILL a sweep sends a case
+#: past its hard timeout (``sweeper/isolation.py``, which kills the case's
+#: group) nor an OOM kill reaches it, and no ``close()`` runs: an idle worker
+#: exits at the end of its input, but one stuck in an evaluation would run on
+#: forever, re-parented to init.  This guard is started in the worker's
+#: session and leads its group; *argv[1]* is the read end of a "lifeline"
+#: pipe whose write end only the starting process holds
+#: (:class:`_ParentOnlyFd`), and a thread reads it: the end of it comes once
+#: that process has closed it (:meth:`CommonRoadWorker.close`, the worker
+#: gone) or died, whatever the signal, and then the guard sends its group --
+#: ``uv``, the Python worker under it, and itself -- SIGKILL.  A pipe rather
+#: than the parent's pid, polled as the CARLA watchdog does (#707): the pipe
+#: cannot be fooled by a reused pid, and needs no polling.  *argv[2]* is the
+#: write end of a pipe that reports a command that could not be started (the
+#: guard closes it once it has started it); the command is the rest.
+#:
+#: The guard closes its own copies of the worker's input and output, so the
+#: worker reads the end of its input, and the framework the end of its
+#: output, as without it; it exits with the worker's status (killing itself
+#: with the worker's signal).  The command it starts gets neither pipe
+#: (``close_fds``), and is asked to be killed should the guard die
+#: (``PR_SET_PDEATHSIG``, on Linux; the guard's main thread, which starts it,
+#: lives until it exits).  ``-I``: the guard imports nothing from the run's
+#: directory or ``PYTHONPATH``.
+_GUARD = (
+    "import os, signal, subprocess, sys, threading\n"
+    "lifeline, status = int(sys.argv[1]), int(sys.argv[2])\n"
+    "try:\n"
+    "    import ctypes\n"
+    "    prctl = ctypes.CDLL(None).prctl\n"
+    "    def die_with_guard():\n"
+    "        prctl(1, int(signal.SIGKILL))\n"
+    "except Exception:\n"
+    "    die_with_guard = None\n"
+    "try:\n"
+    "    child = subprocess.Popen(sys.argv[3:], preexec_fn=die_with_guard)\n"
+    "except BaseException as exc:\n"
+    "    os.write(status, str(exc).encode('utf-8', 'replace'))\n"
+    "    sys.exit(127)\n"
+    "os.close(status)\n"
+    "null = os.open(os.devnull, os.O_RDWR)\n"
+    "os.dup2(null, 0)\n"
+    "os.dup2(null, 1)\n"
+    "os.close(null)\n"
+    "def watch():\n"
+    "    while True:\n"
+    "        try:\n"
+    "            if not os.read(lifeline, 4096):\n"
+    "                break\n"
+    "        except OSError:\n"
+    "            break\n"
+    "    os.killpg(0, signal.SIGKILL)\n"
+    "threading.Thread(target=watch, daemon=True).start()\n"
+    "code = child.wait()\n"
+    "if code < 0:\n"
+    "    try:\n"
+    "        signal.signal(-code, signal.SIG_DFL)\n"
+    "    except (OSError, ValueError):\n"
+    "        pass\n"
+    "    os.kill(os.getpid(), -code)\n"
+    "    sys.exit(128 - code)\n"
+    "sys.exit(code)\n"
+)
+
+
+class _ParentOnlyFd:
+    """A descriptor of this process that no process it forks keeps.
+
+    The write end of a worker's lifeline (:data:`_GUARD`), or of the pipe
+    reporting how its start went: a forked child -- a sweep's case forked
+    with a pool of workers, say -- holding a copy would keep the guard from
+    seeing its parent die, or the start from being seen through.  Like every
+    descriptor :func:`os.pipe` makes, it is closed on ``exec``; this closes it
+    in a child of ``os.fork()`` too (:func:`_close_in_child`), and the child's
+    :meth:`close` then does nothing: the number may name another descriptor
+    of the child's by then.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self.fd: Optional[int] = fd
+
+    def close(self) -> None:
+        """Close the descriptor, once."""
+        with _PARENT_ONLY_LOCK:
+            fd, self.fd = self.fd, None
+            _PARENT_ONLY.discard(self)
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+#: The descriptors a forked child closes (:class:`_ParentOnlyFd`), and the
+#: lock held across a fork, so that a pipe is never forked before it is
+#: listed.
+_PARENT_ONLY: set[_ParentOnlyFd] = set()
+_PARENT_ONLY_LOCK = threading.Lock()
+
+
+def _parent_only_pipe() -> tuple[int, int, _ParentOnlyFd]:
+    """A pipe: its read end, its write end, and the write end as a
+    descriptor no forked child keeps (which closes it)."""
+    with _PARENT_ONLY_LOCK:
+        read_fd, write_fd = os.pipe()
+        write_end = _ParentOnlyFd(write_fd)
+        _PARENT_ONLY.add(write_end)
+    return read_fd, write_fd, write_end
+
+
+def _close_in_child() -> None:
+    """In a child of ``os.fork()``: close the parent's
+    :class:`_ParentOnlyFd` descriptors, and forget them."""
+    global _PARENT_ONLY_LOCK
+    for end in _PARENT_ONLY:
+        if end.fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(end.fd)
+            end.fd = None
+    _PARENT_ONLY.clear()
+    _PARENT_ONLY_LOCK = threading.Lock()
+
+
+# os.register_at_fork() is POSIX only, as is the guard.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=lambda: _PARENT_ONLY_LOCK.acquire(),
+        after_in_parent=lambda: _PARENT_ONLY_LOCK.release(),
+        after_in_child=_close_in_child,
+    )
+
+
+def _guarded(command: list[str], lifeline: int, status: int) -> list[str]:
+    """*command*, run under :data:`_GUARD` with the read end *lifeline* of
+    its lifeline and the write end *status* of its start's report."""
+    return [sys.executable, "-I", "-c", _GUARD, str(lifeline), str(status)] + command
+
+
+def _start_failure(status: int) -> Optional[str]:
+    """Why the guard could not start the command, read off *status* (the
+    read end of its report, closed here) once it is done: ``None`` when it
+    started it."""
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(status, _READ_CHUNK)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(status)
+    if not chunks:
+        return None
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 def _out_of_protocol(
@@ -121,7 +283,8 @@ class CommonRoadWorker:
     :meth:`close` can kill all of it, the Python worker under a ``uv run``
     too.  So the terminal's Ctrl-C does not reach it: whoever starts it closes
     it (:func:`~autoware_carla_scenario.commonroad.session.close_commonroad_workers`
-    does, at exit too).
+    does, at exit too).  Should this process die without closing it (killed
+    with SIGKILL), the guard the command runs under (:data:`_GUARD`) kills it.
 
     Raises:
         CommonRoadWorkerError: It could not be started, did not take the map,
@@ -153,23 +316,41 @@ class CommonRoadWorker:
         # Set by close(): a request that fails from then on closes the pipe
         # it holds, which close() did not wait for.
         self._closing = False
+        # The guard's lifeline (_GUARD): held open until the worker is gone.
+        lifeline_read, _, self._lifeline = _parent_only_pipe()
+        status_read, status_write, status_end = _parent_only_pipe()
         try:
             self._process: subprocess.Popen[str] = subprocess.Popen(  # noqa: S603
-                self.command,
+                _guarded(self.command, lifeline_read, status_write),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
                 bufsize=1,
                 start_new_session=True,
+                pass_fds=(lifeline_read, status_write),
                 # Not the framework's VIRTUAL_ENV/UV_PROJECT_ENVIRONMENT
                 # (#3351): `uv run --project` would sync it to the worker's lock.
                 env=worker_environment(),
             )
-        except OSError as exc:
-            raise CommonRoadWorkerError(
-                f"could not start the CommonRoad worker {self.command}: {exc}"
-            ) from exc
+        except BaseException as exc:
+            self._lifeline.close()
+            os.close(status_read)
+            if isinstance(exc, OSError):
+                raise CommonRoadWorkerError(
+                    f"could not start the CommonRoad worker {self.command}: {exc}"
+                ) from exc
+            raise
+        finally:
+            # The guard's copies are its own; the lifeline's write end is
+            # this process's alone.
+            os.close(lifeline_read)
+            status_end.close()
         try:
+            failure = _start_failure(status_read)
+            if failure is not None:
+                raise CommonRoadWorkerError(
+                    f"could not start the CommonRoad worker {self.command}: {failure}"
+                )
             if on_start is not None:
                 on_start(self)
             answer = self.request(
@@ -522,6 +703,8 @@ class CommonRoadWorker:
         # by a process outside the worker's group is left to that request.
         self._close_pipe(process.stdin, self._write_lock)
         self._close_pipe(process.stdout, self._read_lock)
+        # The worker is gone: its guard needs the lifeline no longer.
+        self._lifeline.close()
 
     def _kill_group(self) -> None:
         """Kill the worker's whole process group, and reap the worker."""
@@ -542,6 +725,7 @@ class CommonRoadWorker:
             )
             process.kill()
         process.wait()
+        self._lifeline.close()
 
     def _kill(self) -> None:
         """Kill the worker at once, from a request that holds its output

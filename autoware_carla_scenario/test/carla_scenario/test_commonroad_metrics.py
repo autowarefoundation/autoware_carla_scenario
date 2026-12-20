@@ -2095,6 +2095,241 @@ def test_close_kills_the_worker_under_a_wrapper(
         _kill(process)
 
 
+#: A worker that writes its pid to *argv[1]*, answers its ``init``, and then
+#: answers an ``evaluate`` of the ego with id 1 never (it touches
+#: *argv[1]*``.evaluating`` and sleeps), and any other at once.
+_STUCK_ON_EGO_1 = textwrap.dedent(
+    """
+    import json, os, sys, time
+
+    with open(sys.argv[1], "w") as pid_file:
+        pid_file.write(str(os.getpid()))
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request["op"] == "init":
+            answer = {"ok": True, "measures": ["crime_ttc_s"]}
+        elif request["op"] == "evaluate" and request["ego"].get("id") == 1:
+            open(sys.argv[1] + ".evaluating", "w").close()
+            while True:
+                time.sleep(0.2)
+        elif request["op"] == "evaluate":
+            answer = {"ok": True, "values": {"crime_ttc_s": 1.0}, "errors": {}}
+        else:
+            break
+        sys.stdout.write(json.dumps(answer) + "\\n")
+        sys.stdout.flush()
+    """
+)
+
+#: A sweep's case: starts a worker (*argv[1:]*, its command), prints its
+#: process's pid, and, after what *argv[0]*'s mode asks for, evaluates a
+#: frame the worker never answers.  ``fork`` forks a child that sleeps first
+#: (printing its pid); ``fork-exit`` forks one that exits at once -- with
+#: status 0 if it no longer holds the worker's lifeline -- and evaluates a
+#: frame that is answered, printing the answer, before the stuck one.
+_CASE = textwrap.dedent(
+    """
+    import os, sys, time
+    from pathlib import Path
+
+    from autoware_carla_scenario.commonroad.worker import CommonRoadWorker
+
+    mode, command = sys.argv[1], sys.argv[2:]
+    worker = CommonRoadWorker(command, Path("/nonexistent.xml"), {}, timeout=30)
+    print(worker._process.pid, flush=True)
+    if mode == "fork":
+        child = os.fork()
+        if child == 0:
+            time.sleep(120)
+            os._exit(0)
+        print(child, flush=True)
+    elif mode == "fork-exit":
+        lifeline = worker._lifeline.fd
+        child = os.fork()
+        if child == 0:
+            try:
+                os.fstat(lifeline)
+            except OSError:
+                os._exit(0 if worker._lifeline.fd is None else 2)
+            os._exit(1)
+        _, status = os.waitpid(child, 0)
+        print(os.waitstatus_to_exitcode(status), flush=True)
+        values, _ = worker.evaluate(["crime_ttc_s"], {"id": 2}, [], timeout=30)
+        print(values["crime_ttc_s"], flush=True)
+    worker.evaluate(["crime_ttc_s"], {"id": 1}, [], timeout=120)
+    """
+)
+
+
+def _case(
+    tmp_path: Path, mode: str, wrapped: bool = False
+) -> tuple[Any, int, int, Path]:
+    """A case (:data:`_CASE`) in a session of its own, its worker stuck in an
+    evaluation: the case's process, its worker's guard's pid, the worker's
+    pid, and the worker's script."""
+    import subprocess
+    import time
+
+    script = tmp_path / "worker.py"
+    script.write_text(_STUCK_ON_EGO_1)
+    case_script = tmp_path / "case.py"
+    case_script.write_text(_CASE)
+    pid_file = tmp_path / "worker.pid"
+    command = [sys.executable, str(script), str(pid_file)]
+    if wrapped:  # as under ``uv run``: the worker a grandchild
+        wrapper = tmp_path / "wrapper.py"
+        wrapper.write_text(_WRAPPER)
+        command = [sys.executable, str(wrapper)] + command[1:]
+    case = subprocess.Popen(
+        [sys.executable, str(case_script), mode] + command,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    assert case.stdout is not None
+    guard = int(case.stdout.readline())
+    deadline = time.monotonic() + 30
+    while not (tmp_path / "worker.pid.evaluating").exists() and mode != "fork-exit":
+        assert time.monotonic() < deadline and case.poll() is None
+        time.sleep(0.05)
+    return case, guard, int(pid_file.read_text()), script
+
+
+def _kill_case(case: Any) -> None:
+    """Make sure the test leaves the case's process group not running."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(case.pid, signal.SIGKILL)
+    case.wait()
+    if case.stdout is not None:
+        case.stdout.close()
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "under-uv"])
+def test_a_stuck_worker_dies_with_a_case_killed_outright(
+    tmp_path: Path, wrapped: bool
+) -> None:
+    """Issue #3861: a case killed with SIGKILL past its hard timeout (its
+    process group, as ``sweeper/isolation.py`` does) takes its worker, stuck
+    in an evaluation, with it -- the one a ``uv run`` started too."""
+    case, guard, pid, script = _case(tmp_path, "stuck", wrapped)
+    try:
+        os.killpg(case.pid, signal.SIGKILL)
+        case.wait()
+        assert _eventually(lambda: _gone(pid), 5), f"worker {pid} still runs"
+        assert _eventually(lambda: _gone(guard), 5), f"guard {guard} still runs"
+    finally:
+        _kill_case(case)
+        _kill_pid_running(pid, script)
+        _kill_pid_running(guard, script)
+
+
+def test_a_forked_child_does_not_keep_a_dead_cases_worker(tmp_path: Path) -> None:
+    """Issue #3861: a child the case forked with a worker running (a sweep
+    forking its cases with a pool of workers) does not hold the worker's
+    lifeline: the worker dies with the case, though the child lives on."""
+    case, guard, pid, script = _case(tmp_path, "fork")
+    assert case.stdout is not None
+    child = int(case.stdout.readline())
+    try:
+        os.kill(case.pid, signal.SIGKILL)  # the case alone, not its child
+        case.wait()
+        assert not _gone(child)
+        assert _eventually(lambda: _gone(pid), 5), f"worker {pid} still runs"
+        assert _eventually(lambda: _gone(guard), 5), f"guard {guard} still runs"
+    finally:
+        _kill_case(case)  # its forked child too
+        _kill_pid_running(pid, script)
+        _kill_pid_running(guard, script)
+
+
+def test_a_forked_child_leaves_a_live_cases_worker_running(tmp_path: Path) -> None:
+    """Issue #3861: a forked child closes its copy of the worker's lifeline
+    (and forgets it), and its exit does not stop the worker of the case,
+    which lives on."""
+    case, guard, pid, script = _case(tmp_path, "fork-exit")
+    assert case.stdout is not None
+    try:
+        assert case.stdout.readline().strip() == "0"  # the child's status
+        assert float(case.stdout.readline()) == 1.0  # answered after the fork
+        assert not _gone(pid)
+    finally:
+        _kill_case(case)
+        assert _eventually(lambda: _gone(pid), 5), f"worker {pid} still runs"
+        _kill_pid_running(pid, script)
+        _kill_pid_running(guard, script)
+
+
+def test_close_lets_go_of_the_lifeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #3861: the worker's lifeline is held until it is closed, and is
+    no descriptor of the process from then on."""
+    worker, process = _started_worker(tmp_path, monkeypatch, _EXITS_AT_EOF)
+    try:
+        fd = worker._lifeline.fd
+        assert fd is not None
+        os.fstat(fd)
+        assert worker._lifeline in cr_worker._PARENT_ONLY
+        worker.close()
+        assert worker._lifeline.fd is None
+        assert worker._lifeline not in cr_worker._PARENT_ONLY
+        assert process.returncode == 0  # exited at the end of its input
+        worker.close()  # twice does nothing more
+    finally:
+        _kill(process)
+
+
+@pytest.mark.parametrize(
+    ("exit_with", "status"),
+    [("sys.exit(3)", "3"), ("os.kill(os.getpid(), signal.SIGTERM)", "-15")],
+)
+def test_the_guard_exits_with_the_workers_status(
+    tmp_path: Path, exit_with: str, status: str
+) -> None:
+    """Issue #3861: the guard the worker runs under exits as the worker did,
+    killed by its signal included, so an error names the worker's status."""
+    script = tmp_path / "worker.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import json, os, signal, sys
+
+            json.loads(sys.stdin.readline())
+            sys.stdout.write(json.dumps({{"ok": True, "measures": []}}) + "\\n")
+            sys.stdout.flush()
+            sys.stdin.readline()
+            {exit_with}
+            """
+        )
+    )
+    worker = cr_worker.CommonRoadWorker(
+        [sys.executable, str(script)], tmp_path / "map.xml"
+    )
+    try:
+        with pytest.raises(
+            cr_worker.CommonRoadWorkerError,
+            match=rf"exited \({re.escape(status)}\) without answering",
+        ):
+            worker.evaluate([CRIME_TTC_S], {}, [], timeout=30)
+    finally:
+        worker.close()
+
+
+def test_a_worker_that_cannot_be_started_leaves_nothing_open(tmp_path: Path) -> None:
+    """Issue #3861: a command the guard cannot start is reported as one that
+    could not be started, and neither its pipes nor its lifeline are left
+    open."""
+    before = set(os.listdir("/proc/self/fd"))
+    with pytest.raises(cr_worker.CommonRoadWorkerError, match="could not start"):
+        cr_worker.CommonRoadWorker(
+            [str(tmp_path / "no-such-worker")], tmp_path / "map.xml"
+        )
+    import gc
+
+    gc.collect()
+    assert set(os.listdir("/proc/self/fd")) <= before
+
+
 def test_close_returns_while_a_request_is_blocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
