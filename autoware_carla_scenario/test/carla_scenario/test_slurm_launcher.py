@@ -3661,6 +3661,68 @@ def test_an_unreadable_manifest_is_one_error_line(
     )
 
 
+@pytest.mark.parametrize("command", ["status", "collect", "wait", "resubmit", "cancel"])
+@pytest.mark.parametrize("kind", ["missing", "empty", "file", "manifest-dir"])
+def test_a_directory_with_no_batch_is_refused_by_every_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    kind: str,
+) -> None:
+    """#3782: ``cancel`` refused a directory that holds no batch as the
+    other commands do, not with "no job to cancel" and exit 0: a typo, or
+    the date directory, left the batch's jobs running."""
+    from autoware_carla_scenario.slurm import cli
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    cancelled: list[list[str]] = []
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancelled.append)
+    target = tmp_path / "batch"
+    if kind == "empty":
+        target.mkdir()
+    elif kind == "file":
+        target.write_text("not a batch\n")
+    elif kind == "manifest-dir":
+        # Submission records, but a directory where the manifest goes.
+        layout = BatchLayout(target)
+        layout.manifest.mkdir(parents=True)
+        write_json(layout.submission(0), {"index": 0, "job_id": "77", "chunks": []})
+    assert cli.main([command, str(target)]) == 1
+    captured = capsys.readouterr()
+    assert _one_error_line(captured.err) == (
+        f"Error: {target} holds no SLURM batch (no {BatchLayout(target).manifest})"
+    )
+    assert "no job to cancel" not in captured.out
+    assert cancelled == []
+
+
+def test_cancel_cancels_a_batch_whose_manifest_cannot_be_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3782: cancel asks only that the manifest be there, not that it be
+    read: one of a version this framework does not read, or not JSON, does
+    not keep the batch's jobs running."""
+    from autoware_carla_scenario.slurm import cli
+
+    layout = _batch_on_disk(tmp_path)
+    cancelled: list[list[str]] = []
+
+    def cancel_jobs(jobs: list[str]) -> bool:
+        cancelled.append(jobs)
+        return True
+
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancel_jobs)
+    for content in ('{"version": 999, "cases": []}', "not JSON"):
+        layout.manifest.write_text(content)
+        assert cli.main(["status", str(layout.batch_dir)]) == 1
+        assert cli.main(["cancel", str(layout.batch_dir)]) == 0
+        assert "Cancelling job(s) 77" in capsys.readouterr().out
+    assert cancelled == [["77"], ["77"]]
+
+
 def test_a_result_with_no_verdict_keeps_its_rerun_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
