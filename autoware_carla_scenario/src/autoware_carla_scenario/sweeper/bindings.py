@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, ConstLineString3d, LaneletMap
     from lanelet2.routing import RoutingGraph
 
+    from ..route.geometry import MapFeatures
+
 logger = logging.getLogger(__name__)
 
 #: How far (m) before a lanelet's start a stop_line_offset spawn may come out
@@ -589,45 +591,46 @@ class AdjacentBinding:
         routing_graph: Optional[RoutingGraph] = None,
     ) -> BindingResult:
         """Return the ID of the lanelet beside the pick."""
-        from .constraints import create_routing_graph
-
-        if routing_graph is None:
-            routing_graph = create_routing_graph(lanelet_map)
+        features = _sweep_features(lanelet_map, routing_graph)
+        graph = features.graph if routing_graph is None else routing_graph
         lanelet = lanelet_map.laneletLayer[lanelet_id]
-        side = _placement_side(self.side, lanelet, lanelet_map, routing_graph)
+        # At the pick's middle.
+        side = features.placement_side(self.side, lanelet)
         beside: Optional[ConstLanelet] = None
         if side == "left":
-            beside = routing_graph.left(lanelet)
+            beside = graph.left(lanelet)
         else:
-            beside = routing_graph.right(lanelet)
+            beside = graph.right(lanelet)
         if beside is None:
             raise ValueError(
                 f"[{self.target_key}] lanelet {lanelet_id} has no lane to change "
-                f"into on its {_named(self.side, side)}."
+                f"into on its {features.placement_side_name(self.side, side)}."
             )
         found: ConstLanelet = beside
         return BindingResult(value=found.id)
 
 
-def _placement_side(
-    side: str,
-    lanelet: ConstLanelet,
-    lanelet_map: LaneletMap,
-    routing_graph: RoutingGraph,
-) -> str:
-    """*side* of *lanelet* at its middle as ``left`` or ``right``."""
-    if side in ("left", "right"):
-        return side
-    from ..route.geometry import shared_features  # noqa: PLC0415
-
-    # Made once per map, so a sweep's cases read its traffic side once.
-    features = shared_features(lanelet_map, routing_graph)
-    return features.placement_side(side, lanelet, features.length(lanelet) / 2.0)
+#: The sweep's map's :class:`~..route.geometry.MapFeatures` (one slot, keyed
+#: by the map), so a sweep's cases read its traffic side once.  The loaded
+#: map's own (``MapManager.features``) are not these, and are left alone.
+_SWEEP_FEATURES: list[MapFeatures] = []
 
 
-def _named(side: str, resolved: str) -> str:
-    """How an error names *side*: ``kerb side (right)``, or ``left``."""
-    return resolved if side == resolved else f"{side} side ({resolved})"
+def _sweep_features(
+    lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
+) -> MapFeatures:
+    """*lanelet_map*'s :class:`~..route.geometry.MapFeatures`, made once per
+    map; its routing graph is *routing_graph*, or made only when they are."""
+    if _SWEEP_FEATURES and _SWEEP_FEATURES[0].map is lanelet_map:
+        return _SWEEP_FEATURES[0]
+    from ..route.geometry import MapFeatures  # noqa: PLC0415
+    from .constraints import create_routing_graph  # noqa: PLC0415
+
+    if routing_graph is None:
+        routing_graph = create_routing_graph(lanelet_map)
+    features = MapFeatures(lanelet_map, routing_graph)
+    _SWEEP_FEATURES[:] = [features]
+    return features
 
 
 @dataclass

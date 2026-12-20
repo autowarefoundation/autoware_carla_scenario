@@ -18,6 +18,7 @@ from autoware_carla_scenario.utils.turn_indicator import (
     autoware_report,
     from_autoware_command,
     on_map,
+    requested_indicator,
     turn_indicator_state,
     with_turn_indicators,
 )
@@ -218,8 +219,19 @@ def test_a_state_by_direction_does_not_ask_the_traffic_side() -> None:
         raise AssertionError("the traffic side is asked for")
 
     for state in TurnIndicatorState:
-        assert on_map(state, unasked) is state
         assert on_map(RequestedIndicator[state.name], unasked) is state
+
+
+def test_every_shown_state_can_be_asked_for() -> None:
+    """A state added to TurnIndicatorState and not to RequestedIndicator
+    could be shown and never asked for; every other member is named by the
+    traffic."""
+    shown = {state.name for state in TurnIndicatorState}
+    asked = {member.name for member in RequestedIndicator}
+    assert shown <= asked
+    assert asked - shown == {"KERB", "OFFSIDE"}
+    for state in TurnIndicatorState:
+        assert requested_indicator(state) is RequestedIndicator[state.name]
 
 
 def test_a_map_that_does_not_tell_its_traffic_side_refuses_kerb() -> None:
@@ -231,20 +243,21 @@ def test_a_map_that_does_not_tell_its_traffic_side_refuses_kerb() -> None:
 def test_the_loaded_map_tells_its_traffic_side(
     traffic: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from autoware_carla_scenario.coordinate import map_manager
-    from autoware_carla_scenario.route import active, geometry
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+    from autoware_carla_scenario.route import active
 
     from . import _route_maps as rm
 
     lanelet_map = rm.crossroads()
     if traffic == "left_hand":
         lanelet_map = rm.mirrored(lanelet_map)
-    loaded = SimpleNamespace(
-        lanelet_map=lanelet_map, routing_graph=rm.routing_graph(lanelet_map)
-    )
-    monkeypatch.setattr(map_manager.MapManager, "get_instance", lambda: loaded)
-    monkeypatch.setattr(geometry, "_SHARED", [])
+    # A manager of its own: the map's features are its, and go with it.
+    monkeypatch.setattr(MapManager, "_instance", None)
+    manager = MapManager.get_instance()
+    manager._lanelet_map = lanelet_map
+    manager._routing_graph = rm.routing_graph(lanelet_map)
     assert active.map_traffic_side() == ("left" if traffic == "right_hand" else "right")
+    assert active.map_features() is manager.features
 
 
 @pytest.mark.parametrize("traffic_side", ["left", "right"])
@@ -258,6 +271,19 @@ def test_the_condition_reads_kerb_on_the_map(
     assert kerb.check(_world(_KERB_BLINKER[traffic_side]), elapsed=0.0) is not None
     assert kerb.check(_world(_OFFSIDE_BLINKER[traffic_side]), elapsed=0.0) is None
     assert kerb.get_details()["state"] == "KERB"
+
+
+def test_the_condition_does_not_read_the_map_for_a_shown_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.conditions.composition import turn_indicator
+
+    def unasked() -> str:
+        raise AssertionError("the traffic side is asked for")
+
+    monkeypatch.setattr(turn_indicator, "map_traffic_side", unasked)
+    left = TurnIndicatorCondition("ego", RequestedIndicator.LEFT, label="left")
+    assert left.check(_world(_LEFT_BLINKER), elapsed=0.0) is not None
 
 
 @pytest.mark.parametrize("traffic_side", ["left", "right"])

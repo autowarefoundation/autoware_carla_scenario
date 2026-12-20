@@ -71,7 +71,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from ..route.model import side_sign
+from ..route.model import (
+    PLACEMENT_SIDE_ALIASES,
+    PLACEMENT_SIDES,
+    parse_placement_side,
+    side_sign,
+)
 from ..seed import check_whole_number
 from .checks import (
     check_bool,
@@ -107,8 +112,6 @@ URBAN = "urban"
 
 #: What each text field of :class:`ConstructionSettings` takes (#2263).
 _CONSTRUCTION_TYPES = (CONE, BARRIER, "mixed")
-#: The sides; the last two are the map's to resolve (``route.model.TRAFFIC_SIDES``).
-_SIDES = ("right", "left", "kerb", "opposite")
 _TAPER_TYPES = ("linear", "curved")
 _LAYOUTS = (HIGHWAY, URBAN)
 
@@ -207,8 +210,9 @@ class ConstructionSettings:
             edge, the signs stand.
         side: Which side of the lane the zone closes in from: ``"right"``,
             ``"left"``, ``"kerb"`` (away from the lane's opposite traffic) or
-            ``"opposite"`` (towards it); the last two are resolved on the
-            map before the zone is laid out.
+            ``"opposite"`` (towards it; ``"offside"`` is read as it,
+            ``route.model.parse_placement_side``); the last two are resolved
+            on the map before the zone is laid out.
         layout: :data:`HIGHWAY` (``ConstructionAdversity``) or :data:`URBAN`
             (``UrbanConstructionAdversity``).  An urban layout reads
             ``construction_type``, ``spacing``, ``taper_type``, the warning
@@ -241,7 +245,11 @@ class ConstructionSettings:
     def __post_init__(self) -> None:
         _check_choice("construction_type", self.construction_type, _CONSTRUCTION_TYPES)
         _check_choice("taper_type", self.taper_type, _TAPER_TYPES)
-        _check_choice("side", self.side, _SIDES)
+        # A placement's side, read as every placement's is (``offside`` is
+        # ``opposite``), spelled exactly as the other text fields are;
+        # ``kerb`` and ``opposite`` are the map's to resolve.
+        _check_choice("side", self.side, (*PLACEMENT_SIDES, *PLACEMENT_SIDE_ALIASES))
+        object.__setattr__(self, "side", parse_placement_side("side", self.side))
         _check_choice("layout", self.layout, _LAYOUTS)
         check_positive("spacing", self.spacing)
         _check_finite("work_zone_offset", self.work_zone_offset)
