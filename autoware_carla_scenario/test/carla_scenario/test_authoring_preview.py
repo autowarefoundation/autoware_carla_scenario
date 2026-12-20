@@ -528,3 +528,100 @@ def test_the_starter_runs_on_mini_carla_and_leaves_a_recording(
         if '"type": "plan"' in line or '"type":"plan"' in line
     ]
     assert plans and all(p["debug_scalars"]["n_actors"] >= 1 for p in plans)
+
+
+def _bad_document(tmp_path: Path, kind: str) -> tuple[Path, str]:
+    """A document path the command cannot use, and what its error says."""
+    if kind == "directory":
+        path = tmp_path / "empty"
+        path.mkdir()
+        return path, f"Error: {path}: cannot be read: [Errno 21] Is a directory"
+    if kind == "missing":
+        path = tmp_path / "missing.yaml"
+        return path, f"Error: {path}: no such file"
+    path = tmp_path / "doc.yaml"
+    if kind == "invalid":
+        data = new_document().to_yaml_dict()
+        data["timeout_seconds"] = "abc"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path, f"Error: {path}: not a scenario document:"
+    path.write_text("- a\n- list\n", encoding="utf-8")
+    return path, f"Error: {path}: "  # then load_document's own ValueError
+
+
+@pytest.mark.parametrize("kind", ["directory", "missing", "invalid", "list"])
+def test_the_command_reports_a_document_it_cannot_read(
+    kind: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One ``Error:`` line, as ``scenario-document`` prints, not a traceback;
+    nothing written (#3763)."""
+    doc_path, error = _bad_document(tmp_path, kind)
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    out = tmp_path / "out"
+    assert preview.main([str(doc_path), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(error)
+    assert "Traceback" not in captured.err
+    if kind == "list":
+        assert "scenario document mapping" in captured.err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("where", ["file", "under_file"])
+def test_the_command_reports_an_output_directory_it_cannot_make(
+    where: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``-o`` naming a file, or a path under one, is one ``Error:`` line and
+    exit status 1, and the file is left alone (#3763)."""
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    occupied = tmp_path / "existing"
+    occupied.write_text("mine")
+    out = occupied if where == "file" else occupied / "out"
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    assert preview.main([str(doc_path), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    reason = "File exists" if where == "file" else "Not a directory"
+    assert captured.err == f"Error: {out}: cannot be written: {reason}\n"
+    assert occupied.read_text() == "mine"
+
+
+def test_an_unwritable_run_directory_is_an_os_error_naming_it(
+    tmp_path: Path,
+) -> None:
+    """The library raises an ``OSError`` still, one naming the directory."""
+    (tmp_path / "out").write_text("mine")
+    with pytest.raises(preview.RunDirectoryUnwritable, match="cannot be written"):
+        preview.run_preview(new_document(), tmp_path / "out")
+    assert issubclass(preview.RunDirectoryUnwritable, OSError)
+
+
+def test_ctrl_c_exits_130_without_a_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    doc = new_document()
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(doc), encoding="utf-8")
+
+    def interrupted_run(argv: list[str]) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(preview, "_run_scenario", interrupted_run)
+    try:
+        assert preview.main([str(doc_path), "-o", str(tmp_path / "out")]) == 130
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith("preview: interrupted\n")

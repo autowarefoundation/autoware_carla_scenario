@@ -24,7 +24,11 @@ left (and refuses a ``DIR/run`` it did not make), so what it reports is its
 own run's, never a previous one's.  Two previews running at once into the
 same ``DIR`` are not supported.  A ``DIR`` whose path holds a ``${`` is
 refused before anything is written: Hydra would read it as an interpolation
-in the run's output directory (#3665).  The map paths may hold one.
+in the run's output directory (#3665).  The map paths may hold one.  A
+document that cannot be read or is no scenario document, and an output
+directory that cannot be made or written, are reported as one ``Error: ...``
+line on stderr with exit status 1, as ``scenario-document`` reports them;
+Ctrl-C prints one line and exits 130 (#3763).
 """
 
 from __future__ import annotations
@@ -70,6 +74,11 @@ PREVIEW_POLICY = "stl_driver.policy:EgoPolicy"
 
 class RunDirectoryRefused(FileExistsError):
     """The output directory's ``run/`` is not a previous preview's."""
+
+
+class RunDirectoryUnwritable(OSError):
+    """The output directory, its ``conf/`` or ``run/`` cannot be made or
+    written: a file in its place, a path under a file, no permission."""
 
 
 @dataclass
@@ -288,7 +297,8 @@ def run_preview(
             previews running at once into the same *run_dir* are not
             supported.  One whose path holds a ``${`` is refused
             (:class:`~..hydra_override.OutputDirRefused`) before anything is
-            written.
+            written.  One that cannot be made or written to is refused
+            (:class:`RunDirectoryUnwritable`) before the run.
         backend: ``server.backend``: ``in_process`` (Pyodide) or
             ``mini_carla``.
         xodr_path: The OpenDRIVE map to run on, instead of the map group's.
@@ -298,9 +308,18 @@ def run_preview(
     run_dir = Path(run_dir).resolve()
     # Before anything is written (#3665).
     refuse_interpolation(run_dir / "run", "the preview's output directory")
-    run_dir.mkdir(parents=True, exist_ok=True)
-    _clear(run_dir / "run")
-    _register(document, run_dir / "conf")
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        _clear(run_dir / "run")
+        _register(document, run_dir / "conf")
+    except RunDirectoryRefused:
+        raise
+    except OSError as exc:
+        # Only the output directory's own setup: an OSError in the run is
+        # the run's, never reported as the directory's.
+        raise RunDirectoryUnwritable(
+            f"{run_dir}: cannot be written: {exc.strerror or exc}"
+        ) from exc
     status = _run_scenario(
         preview_overrides(
             document,
@@ -319,10 +338,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     its :class:`PreviewResult` printed as a JSON line.
 
     The JSON line is all the command prints on stdout: what the run prints or
-    logs there (Hydra's console log, the resolved config) goes to stderr.
+    logs there (Hydra's console log, the resolved config) goes to stderr.  A
+    document or an output directory it cannot use is one ``Error: ...`` line
+    on stderr and exit status 1; Ctrl-C one line and exit status 130 (#3763).
     """
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("preview: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
+
+
+def _main(argv: Optional[Sequence[str]]) -> int:
     from ..carla_release import CARLA_REF_ENV, client_ref_for_backend  # noqa: PLC0415
-    from .persistence import load_document  # noqa: PLC0415
+    from .document_cli import _DocumentError, _load  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("document", help="the Scenario IR document (YAML)")
@@ -344,16 +373,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # Hydra's console handler writes to the sys.stdout it finds when the run
     # configures logging: the redirected one, so stderr.
     try:
+        # Read as scenario-document reads it: its errors are the document's.
+        document = _load(args.document)
+    except _DocumentError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    try:
         with contextlib.redirect_stdout(sys.stderr):
             result = run_preview(
-                load_document(args.document),
+                document,
                 Path(args.output),
                 backend=args.backend,
                 xodr_path=args.xodr,
                 lanelet2_path=args.osm,
                 extra=args.overrides,
             )
-    except (RunDirectoryRefused, OutputDirRefused) as exc:
+    except (RunDirectoryRefused, RunDirectoryUnwritable, OutputDirRefused) as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
         return 1
     print(result.to_json())  # noqa: T201
