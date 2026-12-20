@@ -241,8 +241,12 @@ class TestEntityFilter:
             max_distance_m=30.0,
             lanelet_ids=(3, 4),
         )
-        with pytest.raises(ValueError, match="road user kind"):
+        # The same check, and the same message, as a filter built in Python.
+        with pytest.raises(ValueError, match="^EntityFilter: kind must be one of"):
             entity_filter_from_fields(kind="bicycle")
+        assert entity_filter_from_fields(kind=" Pedestrian ").kind is (
+            RoadUserKind.PEDESTRIAN
+        )
 
 
 class TestEntityCountCondition:
@@ -485,3 +489,45 @@ class TestEntityFilterFields:
     def test_a_lanelet_id_that_is_no_whole_number_is_refused(self, ids: Any) -> None:
         with pytest.raises(ValueError, match="lanelet_ids"):
             EntityFilter(lanelet_ids=ids)
+
+    @pytest.mark.parametrize(
+        ("name", "kind", "taken", "said"),
+        [
+            ("VEHICLE", RoadUserKind.VEHICLE, ["npc1"], "vehicles"),
+            ("vehicle", RoadUserKind.VEHICLE, ["npc1"], "vehicles"),
+            ("Pedestrian", RoadUserKind.PEDESTRIAN, ["pedestrian1"], "pedestrians"),
+            (" any ", RoadUserKind.ANY, ["npc1", "pedestrian1"], "entities"),
+        ],
+    )
+    def test_a_kind_is_read_by_its_name_in_any_case(
+        self, name: str, kind: RoadUserKind, taken: list[str], said: str
+    ) -> None:
+        # As text it matched neither kind, and took every road user (#3748).
+        pair = ("npc1", "pedestrian1")
+        built = EntityFilter(names=pair, kind=name)  # type: ignore[arg-type]
+        assert built.kind is kind
+        assert built == EntityFilter(names=pair, kind=kind)
+        assert _names(built) == taken
+        assert built.describe().startswith(said + " ")
+
+    def test_a_kind_given_as_a_member_or_none(self) -> None:
+        assert EntityFilter().kind is RoadUserKind.ANY
+        assert EntityFilter(kind=RoadUserKind.VEHICLE).kind is RoadUserKind.VEHICLE
+        assert EntityFilter(kind=None).kind is RoadUserKind.ANY  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "kind", ["PEDESTRAIN", "bicycle", "", "vehicles", 0, 1, True, "ANY_VEHICLE"]
+    )
+    def test_a_kind_that_names_no_member_is_refused(self, kind: Any) -> None:
+        with pytest.raises(
+            ValueError, match=r"^EntityFilter: kind must be one of RoadUserKind's"
+        ):
+            EntityFilter(kind=kind)
+
+    def test_a_count_of_a_misspelt_kind_is_refused(self) -> None:
+        # "a pedestrian within 20 m" counted the vehicles too (#3748).
+        with pytest.raises(ValueError, match="EntityFilter: kind"):
+            EntityCountCondition(
+                EntityFilter(kind="PEDESTRAIN", max_distance_m=20.0),  # type: ignore[arg-type]
+                label="c",
+            )
