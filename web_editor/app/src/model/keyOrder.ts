@@ -81,6 +81,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
     "segments",
     "ego_spawn_s",
     "ego_spawn_d_lane",
+    "ego_spawn_side",
     "ego_goal",
     "ego_goal_margin",
     "match_index",

@@ -591,6 +591,7 @@ class DeclarativeScenario(BaseScenario):
                 spec.ego_goal,
                 spec.ego_goal_margin,
                 d_lane=spec.ego_spawn_d_lane,
+                side=spec.ego_spawn_side,
             )
             placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned

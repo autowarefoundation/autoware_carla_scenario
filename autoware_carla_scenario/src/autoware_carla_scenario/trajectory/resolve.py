@@ -356,23 +356,16 @@ def resolve_along_lane(
     a relative pose nor one counted from the ego).  Any other position is
     resolved as it is.
     """
-    if isinstance(position, RelativeLanePose):
-        relative: RelativeLanePose = position
-        if relative.yaw is None:
-            return resolve_position(
-                RelativeLanePose(
-                    ds=relative.ds,
-                    offset=relative.offset,
-                    d_lane=relative.d_lane,
-                    yaw=0.0,
-                    entity_ref=relative.entity_ref,
-                ),
-                reference,
-            )
     if (
         isinstance(
             position,
-            (RouteLanePose, RouteOppositePose, RouteRoadsidePose, RouteCrosswalkPose),
+            (
+                RelativeLanePose,
+                RouteLanePose,
+                RouteOppositePose,
+                RouteRoadsidePose,
+                RouteCrosswalkPose,
+            ),
         )
         and position.yaw is None
     ):

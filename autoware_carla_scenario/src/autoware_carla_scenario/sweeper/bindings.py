@@ -567,10 +567,10 @@ class AdjacentBinding:
 
     The lane ``has_adjacent`` asks about, from the routing graph's ``left`` /
     ``right``. ``side: kerb`` is the side away from the pick's opposite
-    traffic and ``side: opposite`` the side towards it, read off the map at
-    the pick's middle (:meth:`~..route.geometry.MapFeatures.placement_side`),
-    so one sweep binds the lane on the kerb side in left- and right-hand
-    traffic.  A pick with no such lane on that side raises, and the case is
+    traffic and ``side: opposite`` (or ``offside``) the side towards it,
+    read off the map at the pick's middle
+    (:meth:`~..route.geometry.MapFeatures.placement_side`), so one sweep
+    binds the lane on the kerb side in left- and right-hand traffic.  A pick with no such lane on that side raises, and the case is
     dropped.
     """
 
@@ -578,8 +578,12 @@ class AdjacentBinding:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
+        from ..route.model import (  # noqa: PLC0415
+            PLACEMENT_SIDE_ALIASES,
+            PLACEMENT_SIDES,
+        )
 
+        self.side = PLACEMENT_SIDE_ALIASES.get(self.side, self.side)
         if self.side not in PLACEMENT_SIDES:
             raise ValueError(
                 f"adjacent side must be one of {', '.join(PLACEMENT_SIDES)}, "
