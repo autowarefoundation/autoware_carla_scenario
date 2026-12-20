@@ -87,7 +87,7 @@ def set_scenario_route(
         from .frame import RouteFrame  # noqa: PLC0415
 
         if routing_graph is None:
-            from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
+            from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
             routing_graph = create_routing_graph(lanelet_map)
         _FRAME = RouteFrame(match, lanelet_map, routing_graph)

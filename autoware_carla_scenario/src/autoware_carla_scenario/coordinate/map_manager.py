@@ -755,6 +755,20 @@ def build_routing_graph(
     return lanelet2.routing.RoutingGraph(lanelet_map, rules)
 
 
+def create_routing_graph(
+    lanelet_map: lanelet2.core.LaneletMap,
+) -> lanelet2.routing.RoutingGraph:
+    """Build a routing graph for *lanelet_map* using default traffic rules:
+    German, for a vehicle (:func:`build_routing_graph`).
+
+    Here, beside the map it is read off, so route search and the lanelet
+    sweeper both reach it without one importing the other (#3776);
+    :mod:`~..sweeper.constraints` re-exports it."""
+    import lanelet2.traffic_rules
+
+    return build_routing_graph(lanelet_map, lanelet2.traffic_rules.Participants.Vehicle)
+
+
 def run_carla_map(world: carla.World) -> carla.Map:
     """The run's CARLA map: the one :class:`MapManager` holds, else the world's.
 
