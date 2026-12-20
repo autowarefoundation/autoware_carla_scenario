@@ -618,7 +618,7 @@ _VEHICLE_LIGHT_SETTINGS: tuple[SelectOption, ...] = (
     SelectOption("off", "Off"),
 )
 
-#: A vehicle's turn indicators, by ``TurnIndicatorState`` member.
+#: A vehicle's turn indicators, by ``RequestedIndicator`` member.
 _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("OFF", "Off"),
     SelectOption("LEFT", "Left"),

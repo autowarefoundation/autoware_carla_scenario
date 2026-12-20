@@ -63,13 +63,12 @@ from .model import (
     STRAIGHT_MAX_TURN_DEG,
     JunctionSegmentSpec,
     LaneSegmentSpec,
-    Range,
     RouteMatch,
     RouteSearchSpec,
     RouteSegmentMatch,
     tristate_holds,
 )
-from .sight import SIGHT_SIDES, require_background
+from .sight import require_background
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -144,23 +143,10 @@ class _Search:
     _junction_ok: dict[
         tuple[int, tuple[int, ...], Optional[int], Optional[int]], bool
     ] = field(init=False, repr=False, compare=False)
-    # The sight distances each segment asks for, by side (one of
-    # SIGHT_SIDES: the spec names its sides by direction, by_traffic()).
-    _sights: tuple[tuple[tuple[str, Range], ...], ...] = field(
-        init=False, repr=False, compare=False
-    )
 
     def __post_init__(self) -> None:
         self.found = {}
         self._junction_ok = {}
-        self._sights = tuple(
-            tuple(
-                (side, seg.sight(side))
-                for side in SIGHT_SIDES
-                if isinstance(seg, JunctionSegmentSpec) and seg.sight(side).is_set
-            )
-            for seg in self.spec.segments
-        )
 
     # -- the walk ------------------------------------------------------------
 
@@ -395,12 +381,11 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(k, seg, way, entry, exit_)
+            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
         return self._junction_ok[key]
 
     def _junction_fits(
         self,
-        k: int,
         seg: JunctionSegmentSpec,
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
@@ -434,9 +419,9 @@ class _Search:
                 return False
         if seg.form != "any" and junction_form(f.junction_arms(way)) != seg.form:
             return False
-        if self._sights[k]:
+        if seg.sights:
             sight = f.junction_sight(way, entry)
-            for side, wanted in self._sights[k]:
+            for side, wanted in seg.sights:
                 if side not in sight or not wanted.contains(sight[side]):
                     return False
         if seg.paths or any(

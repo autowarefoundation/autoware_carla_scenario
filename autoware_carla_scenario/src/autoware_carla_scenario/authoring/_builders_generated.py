@@ -621,12 +621,12 @@ def build_turn_indicator_condition(
 ) -> "BaseCondition":
     """Build a :class:`TurnIndicatorCondition`."""
     from ..conditions import TurnIndicatorCondition  # noqa: PLC0415
-    from ..conditions import TurnIndicatorState  # noqa: PLC0415
+    from ..conditions import RequestedIndicator  # noqa: PLC0415
 
     params = compiled.params
     return TurnIndicatorCondition(
         entity_name=str(params["entity"]),
-        state=TurnIndicatorState[str(params["state"])],
+        state=RequestedIndicator[str(params["state"])],
         label=compiled.label,
     )
 
@@ -1882,13 +1882,13 @@ def build_turn_indicator_action(
 ) -> "BaseAction":
     """Build a :class:`TurnIndicatorAction`."""
     from ..actions import TurnIndicatorAction  # noqa: PLC0415
-    from ..utils.turn_indicator import TurnIndicatorState  # noqa: PLC0415
+    from ..utils.turn_indicator import RequestedIndicator  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
     return TurnIndicatorAction(
         entity_name=compiled.actor_role,
-        state=TurnIndicatorState[str(params["state"])],
+        state=RequestedIndicator[str(params["state"])],
         condition=condition,
         timing=timing,
         label=compiled.label,

@@ -387,8 +387,10 @@ class ConstructionZoneAction(_BackendAction):
         lanelet_id, base = found
         start_s = base + self._start_s
         end_s = base + self._end_s
+        from ..route.active import map_features  # noqa: PLC0415
+
         manager = MapManager.get_instance()
-        features = MapFeatures(manager.lanelet_map, manager.routing_graph)
+        features = map_features()
         start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
         try:
