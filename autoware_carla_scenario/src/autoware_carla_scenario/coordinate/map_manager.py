@@ -349,16 +349,17 @@ class MapManager:
         made on first use and shared by whatever reads the loaded map -- the
         adversities' scene, the scenario's route frame, a construction zone,
         a turn indicator named by the traffic -- so its per-lanelet caches and
-        its traffic side are read once a map.  Made again should the map be
+        its traffic side are read once a map (the map's shared features,
+        :func:`~autoware_carla_scenario.route.geometry.map_features`).  Made again should the map be
         another (the routing graph is asked for only then); :meth:`reset`
         lets it go with the map.
         """
         lanelet_map = self.lanelet_map
         held = self._features
         if held is None or held.map is not lanelet_map:
-            from ..route.geometry import MapFeatures  # noqa: PLC0415
+            from ..route.geometry import map_features  # noqa: PLC0415
 
-            held = MapFeatures(lanelet_map, self.routing_graph)
+            held = map_features(lanelet_map, self.routing_graph)
             self._features = held
         return held
 

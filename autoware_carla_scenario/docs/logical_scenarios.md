@@ -1767,9 +1767,10 @@ into its last).
 
 ### Stop lines
 
-Route search, the ego's goal, the `stop_line_offset` binding, the
-`stop_line_distance_m` measure, the `temporary_stop_at_stop_lines`
-condition and the stop lines the driver policy is given
+Route search, the ego's goal, the `has_stop_line` and
+`has_traffic_light_stop_line` constraints, the `stop_line_offset` binding,
+the `stop_line_distance_m` measure, the `temporary_stop_at_stop_lines`
+condition (`get_stop_line_poses`) and the stop lines the driver policy is given
 ([driver_interface.md](driver_interface.md))
 read the map's stop lines from one model of them
 (`MapFeatures.stop_lines`, `route/stop_index.py`, #3776):

@@ -1493,8 +1493,12 @@ class _StopLines:
     """``(s, lanelet)`` of every stop line on the last lane frame asked
     about, sorted by ``s``."""
 
-    frame: Optional[_LaneFrame] = None
-    at: list[tuple[float, int]] = []
+    frame: Optional[_LaneFrame]
+    at: list[tuple[float, int]]
+
+    def __init__(self) -> None:
+        self.frame = None
+        self.at = []
 
 
 _STOP_LINES = _StopLines()
@@ -1507,14 +1511,11 @@ def _stop_lines_on(frame: _LaneFrame) -> list[tuple[float, int]]:
     station for it; worked out once per frame."""
     if _STOP_LINES.frame is frame:
         return _STOP_LINES.at
-    from .route.stop_index import STOP_KINDS  # noqa: PLC0415
-
     index = MapManager.get_instance().features.stop_lines
     found = [
         (frame.start[lanelet_id] + record.s, lanelet_id)
         for lanelet_id in frame.start
         for record in index.on(lanelet_id)
-        if record.kind in STOP_KINDS and not record.inside_junction
     ]
     found.sort()
     _STOP_LINES.frame, _STOP_LINES.at = frame, found

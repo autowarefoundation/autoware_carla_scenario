@@ -165,8 +165,10 @@ def _road_marking(line: Any) -> Any:
 
 def _kinds(road: dict[str, Any], name: str) -> list[tuple[str, float, bool, bool]]:
     return [
-        (r.kind, round(r.s, 3), r.at_junction_entry, r.inside_junction)
-        for r in road["features"].stop_lines.on(road[name].id)
+        (r.kind, round(r.s, 3), r.entry_m is not None, r.inside_junction)
+        for r in road["features"].stop_lines.on(
+            road[name].id, None, inside_junction=True
+        )
     ]
 
 
@@ -200,8 +202,12 @@ def test_a_line_before_the_way_meets_another_is_the_junction_s_entry(
         (TRAFFIC_LIGHT, 5.0, True, False),
         (STOP_SIGN, 17.0, False, True),
     ]
-    (light, _sign_record) = road["features"].stop_lines.on(road["J2"].id)
+    index = road["features"].stop_lines
+    (light, _sign_record) = index.on(road["J2"].id, None, inside_junction=True)
     assert light.entry_m == pytest.approx(8.0)
+    # By default, the lines a vehicle stops at: the junction's own is none.
+    assert index.on(road["J2"].id) == [light]
+    assert index.on(road["J2"].id, (STOP_SIGN,)) == []
 
 
 def test_the_next_stop_line_ahead(road: dict[str, Any]) -> None:
@@ -271,3 +277,53 @@ def test_the_goal_is_kept_clear_of_a_light_s_line(road: dict[str, Any]) -> None:
     # Far enough short of it, the goal stays where the margin puts it.
     _spawn, goal = ego_placement(frame, 5.0, True, 10.0)
     assert goal == (road["A"].id, pytest.approx(26.0))
+
+
+def test_each_kind_s_nearest_is_read_in_one_walk(road: dict[str, Any]) -> None:
+    index = road["features"].stop_lines
+    a = road["A"]
+    found = index.nearest_by_kind([a], 0.0, then_any=True)
+    assert sorted(found) == [ROAD_MARKING, TRAFFIC_LIGHT]
+    assert found[ROAD_MARKING].distance == pytest.approx(29.0)
+    assert found[TRAFFIC_LIGHT].distance == pytest.approx(38.0)
+    nearest = index.next_stop_line([a], 0.0, then_any=True)
+    assert nearest is not None and nearest.record == found[ROAD_MARKING].record
+    assert found[ROAD_MARKING].way == (a.id,)
+
+
+def test_the_stop_line_constraints_read_the_index(road: dict[str, Any]) -> None:
+    """``has_stop_line`` matches the lanelets a line a vehicle stops at lies
+    across: A (the road marking J1 names lies on A) and J2 (the light's
+    entry line); not J1, whose element's line lies before it, nor the
+    unknown sign's lanelet for that sign.  ``has_traffic_light_stop_line``
+    matches J2 alone."""
+    from autoware_carla_scenario.sweeper.constraints import (
+        HasStopLineConstraint,
+        HasTrafficLightStopLineConstraint,
+        find_matching_lanelets,
+    )
+
+    lanelet_map, graph = road["map"], road["features"].graph
+    names = {road[name].id: name for name in ("A", "J1", "J2", "B", "C")}
+    stop = find_matching_lanelets([HasStopLineConstraint()], lanelet_map, graph)
+    light = find_matching_lanelets(
+        [HasTrafficLightStopLineConstraint()], lanelet_map, graph
+    )
+    assert sorted(names[i] for i in stop) == ["A", "J2"]
+    assert [names[i] for i in light] == ["J2"]
+
+
+def test_an_unbound_stop_line_constraint_says_so(road: dict[str, Any]) -> None:
+    from autoware_carla_scenario.sweeper.constraints import HasStopLineConstraint
+
+    with pytest.raises(RuntimeError, match="bind it to the map first"):
+        HasStopLineConstraint().evaluate(road["A"])
+
+
+def test_the_stop_margin_is_the_driver_s() -> None:
+    """STOP_MARGIN_M is stl_driver's default ``stop_line_margin_m``, which
+    the framework cannot import (it does not depend on the driver)."""
+    from autoware_carla_scenario.route.stop_index import STOP_MARGIN_M
+
+    config = pytest.importorskip("stl_driver.config")
+    assert STOP_MARGIN_M == config.Limits().stop_line_margin_m
