@@ -285,6 +285,26 @@ def _vehicle_entity_run_state_cleared() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _ego_motion_forgotten() -> Iterator[None]:
+    """Forget the ego's motion and the values a replay publishes that a test
+    left behind.
+
+    Only the replay of a run's frames (``metric_batch``) tracks the ego's
+    motion, and it puts back what the module held when it ends.  A test that
+    calls ``track_ego_motion`` itself (``test_metrics``' weaving tests) leaves
+    the motion of its fake ego, whose id a later test's fake ego shares: a
+    live read of an impact metric there would find it tracked and read 0.0,
+    no impact, where a live run reads None (#3830).
+    """
+    from autoware_carla_scenario import metrics
+
+    yield
+    metrics.reset_ego_motion()
+    metrics._RUN.clear()
+    metrics._RUN["weight"] = None
+
+
+@pytest.fixture(autouse=True)
 def _switched_lights_forgotten() -> Iterator[None]:
     """Forget the episode whose lights a test switched.
 
