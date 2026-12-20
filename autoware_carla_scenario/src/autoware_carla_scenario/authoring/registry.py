@@ -3869,10 +3869,12 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= yaw= anchor= | "
-                    "opposite ds= lane= offset= yaw= anchor= | "
-                    "crossing junction= approach=same|left|right|opposite distance= "
-                    "turn= offset= yaw= d_lane= path= origin=entry|cross|centre | "
+                    "lane ds= offset= d_lane= side= yaw= anchor= | "
+                    "opposite ds= lane= offset= side= yaw= anchor= | "
+                    "crossing junction= "
+                    "approach=same|left|right|opposite|kerb|offside distance= "
+                    "turn= offset= yaw= d_lane= side= path= "
+                    "origin=entry|cross|centre | "
                     "crosswalk junction= leg=entry|exit side=left|right|kerb|opposite "
                     "along= yaw= | roadside ds= side=left|right|kerb|opposite "
                     "kerb_distance= yaw= anchor=.  "
@@ -3881,7 +3883,9 @@ register_action_spec(
                     "without one, from the ego.  A crossing's distance counts "
                     "from its junction entry, or with origin=cross from where it "
                     "crosses the route, origin=centre from its point nearest the "
-                    "junction's centre.  "
+                    "junction's centre.  A lane, opposite or crossing vertex's "
+                    "side (left|right|kerb|opposite, default left) is the side "
+                    "a positive offset and d_lane go towards.  "
                     "Placed when the action starts."
                 ),
             ),
@@ -4115,8 +4119,14 @@ register_action_spec(
                     SelectOption("left", "From the left"),
                     SelectOption("right", "From the right"),
                     SelectOption("opposite", "Opposite"),
+                    SelectOption("kerb", "From the kerb side"),
+                    SelectOption("offside", "From the offside"),
                 ),
-                help="Where the path enters the junction, seen from the ego.",
+                help=(
+                    "Where the path enters the junction, seen from the ego; "
+                    "kerb and offside name the left and the right by the "
+                    "map's traffic."
+                ),
             ),
             FieldSpec(
                 name="route_turn",
@@ -4129,6 +4139,8 @@ register_action_spec(
                     SelectOption("left", "Left"),
                     SelectOption("right", "Right"),
                     SelectOption("straight", "Straight"),
+                    SelectOption("kerb", "Towards the kerb"),
+                    SelectOption("offside", "Across opposite traffic"),
                 ),
                 help="Which way the path turns.",
             ),

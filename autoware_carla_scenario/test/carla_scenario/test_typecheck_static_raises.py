@@ -181,7 +181,7 @@ def test_a_rebound_name_is_not_taken_for_the_builtin() -> None:
         (
             'RouteCrossingPose(approach="Left")',
             "RouteCrossingPose.approach must be one of ['same', 'left', "
-            "'right', 'opposite'], got 'Left'",
+            "'right', 'opposite', 'kerb', 'offside'], got 'Left'",
         ),
         (
             'RouteRoadsidePose(side="verge")',

@@ -327,11 +327,17 @@ class RouteLanePose:
 
     Args:
         ds: Metres along the route from the base; negative goes back.
-        offset: Metres from the target lane's centreline, positive left.
-        d_lane: Lanes across: ``+1`` one to the left, ``-1`` one to the right.
+        offset: Metres from the target lane's centreline, positive towards
+            *side*.
+        d_lane: Lanes across: ``+1`` one towards *side*, ``-1`` one away.
         yaw: Heading in radians relative to the lane's direction; ``None``
             faces along the trajectory.
         anchor: The named point ``ds`` counts from; ``None`` is the ego.
+        side: The side a positive *offset* and *d_lane* are towards, one of
+            :data:`~autoware_carla_scenario.route.model.PLACEMENT_SIDES`:
+            ``left`` (default) or ``right``, or ``kerb`` or ``opposite``
+            named by the traffic, read on the lane at route s ``base + ds``
+            (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.placement_side`).
     """
 
     ds: float = 0.0
@@ -339,8 +345,12 @@ class RouteLanePose:
     d_lane: int = 0
     yaw: Optional[float] = None
     anchor: Optional[str] = None
+    side: str = "left"
 
     def __post_init__(self) -> None:
+        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
+
+        _one_of("RouteLanePose", "side", self.side, PLACEMENT_SIDES)
         object.__setattr__(self, "ds", _finite("RouteLanePose", "ds", self.ds))
         object.__setattr__(
             self, "offset", _finite("RouteLanePose", "offset", self.offset)
@@ -367,10 +377,13 @@ class RouteOppositePose:
     Args:
         ds: Metres along the route from the base.
         lane: Which opposite lane, from the centre line outwards, from 1.
-        offset: Metres from that lane's centreline, positive to its left.
+        offset: Metres from that lane's centreline, positive towards *side*.
         yaw: Heading relative to that lane's direction; ``None`` faces along
             the trajectory.
         anchor: The named point ``ds`` counts from; ``None`` is the ego.
+        side: The side of that lane a positive *offset* is towards, as a
+            :class:`RouteLanePose`'s: ``left`` (default), ``right``,
+            ``kerb`` or ``opposite``.
     """
 
     ds: float = 0.0
@@ -378,8 +391,12 @@ class RouteOppositePose:
     offset: float = 0.0
     yaw: Optional[float] = None
     anchor: Optional[str] = None
+    side: str = "left"
 
     def __post_init__(self) -> None:
+        from ..route.model import PLACEMENT_SIDES  # noqa: PLC0415
+
+        _one_of("RouteOppositePose", "side", self.side, PLACEMENT_SIDES)
         object.__setattr__(self, "ds", _finite("RouteOppositePose", "ds", self.ds))
         object.__setattr__(
             self, "offset", _finite("RouteOppositePose", "offset", self.offset)
@@ -402,7 +419,8 @@ class RouteCrossingPose:
     is entered by other lanelets as well; the *approach* says which, seen from
     the ego coming in: from its ``left``, its ``right`` or ``opposite`` it, or
     ``same`` -- another lane of the ego's own approach (a car turning beside
-    it).
+    it); ``kerb`` and ``offside`` name the left and the right by the traffic
+    (:data:`~autoware_carla_scenario.route.model.TRAFFIC_NAMES`).
     ``turn`` narrows them to those that turn that way.  The pose is
     ``distance`` metres along that lanelet's path from where it enters the
     junction: negative is before it, on the approach road; positive is inside
@@ -415,14 +433,16 @@ class RouteCrossingPose:
 
     Args:
         junction: Which junction of the route, from 0.
-        approach: ``same``, ``left``, ``right`` or ``opposite``.
+        approach: ``same``, ``left``, ``right``, ``opposite``, ``kerb`` or
+            ``offside``.
         distance: Metres along the crossing path from its junction entry.
-        turn: ``left``, ``right``, ``straight`` or ``None`` (any).
-        offset: Metres from that path's centreline, positive to its left.
+        turn: ``left``, ``right``, ``straight``, ``kerb``, ``offside`` or
+            ``None`` (any).
+        offset: Metres from that path's centreline, positive towards *side*.
         yaw: Heading relative to that path's direction; ``None`` faces along
             the trajectory.
         d_lane: Lanes across from the path's own lane where the pose is,
-            positive to its left -- another lane of the road it is on.
+            positive towards *side* -- another lane of the road it is on.
         path: Which of the paths entering from *approach* and turning *turn*
             -- counted from 1, from the left as they enter the junction
             (:func:`~autoware_carla_scenario.route.positions.paths_from_left`)
@@ -433,6 +453,8 @@ class RouteCrossingPose:
         private: ``yes``: only paths entering the junction from a private
             area (a car park's or a site's exit) are picked from; ``no``: only
             the others; ``any`` (default): either.
+        side: The side of the path a positive *offset* and *d_lane* are
+            towards, as a :class:`RouteLanePose`'s.
     """
 
     junction: int = 0
@@ -445,12 +467,19 @@ class RouteCrossingPose:
     path: Optional[int] = None
     origin: str = "entry"
     private: str = "any"
+    side: str = "left"
 
     def __post_init__(self) -> None:
-        from ..route.model import PATH_APPROACHES, TRISTATE  # noqa: PLC0415
+        from ..route.model import (  # noqa: PLC0415
+            PATH_APPROACHES,
+            PATH_TURNS,
+            PLACEMENT_SIDES,
+            TRISTATE,
+        )
 
         _one_of("RouteCrossingPose", "origin", self.origin, CROSSING_ORIGINS)
         _one_of("RouteCrossingPose", "private", self.private, TRISTATE)
+        _one_of("RouteCrossingPose", "side", self.side, PLACEMENT_SIDES)
 
         object.__setattr__(
             self, "distance", _finite("RouteCrossingPose", "distance", self.distance)
@@ -479,9 +508,7 @@ class RouteCrossingPose:
                 raise ValueError("RouteCrossingPose.path needs a turn")
             object.__setattr__(self, "path", path)
         if self.turn is not None:
-            _one_of(
-                "RouteCrossingPose", "turn", self.turn, ("left", "right", "straight")
-            )
+            _one_of("RouteCrossingPose", "turn", self.turn, PATH_TURNS)
 
 
 @dataclass(frozen=True)

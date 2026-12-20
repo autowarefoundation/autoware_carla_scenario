@@ -448,8 +448,11 @@ def relative_trajectory_summary(value: Any) -> str:
 
 #: Each route vertex kind, its pose class, and its keys in order.
 ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
-    "lane": (RouteLanePose, ("ds", "offset", "d_lane", "yaw", "anchor")),
-    "opposite": (RouteOppositePose, ("ds", "lane", "offset", "yaw", "anchor")),
+    "lane": (RouteLanePose, ("ds", "offset", "d_lane", "side", "yaw", "anchor")),
+    "opposite": (
+        RouteOppositePose,
+        ("ds", "lane", "offset", "side", "yaw", "anchor"),
+    ),
     "crossing": (
         RouteCrossingPose,
         (
@@ -460,6 +463,7 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
             "offset",
             "yaw",
             "d_lane",
+            "side",
             "path",
             "origin",
             "private",
@@ -480,8 +484,13 @@ _TEXT_KEYS = frozenset(
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path"})
 #: Keys that may be left unstated (``None``).
 _OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path"})
-#: Keys the editor's text always writes out, default or not: they say *which*.
-_ALWAYS_WRITTEN = frozenset({"junction", "approach", "leg", "side"})
+#: Keys the editor's text always writes out, default or not, by kind: they
+#: say *which* (a lane vertex's ``side`` only signs its offset).
+_ALWAYS_WRITTEN: dict[str, frozenset[str]] = {
+    "crossing": frozenset({"junction", "approach"}),
+    "crosswalk": frozenset({"junction", "leg", "side"}),
+    "roadside": frozenset({"side"}),
+}
 
 
 def _route_value(index: int, kind: str, key: str, raw: Any) -> Any:
@@ -582,7 +591,9 @@ def format_route_vertices(rows: Any) -> str:
         cells = [row["kind"]]
         for key in keys:
             value = row[key]
-            if value == getattr(defaults, key) and key not in _ALWAYS_WRITTEN:
+            if value == getattr(defaults, key) and key not in _ALWAYS_WRITTEN.get(
+                row["kind"], frozenset()
+            ):
                 continue
             cells.append(
                 f"{key}={cell_text(value) if isinstance(value, float) else value}"
