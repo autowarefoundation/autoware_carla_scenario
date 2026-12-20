@@ -125,7 +125,7 @@ SIGHT_CACHE_ENV = "AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE"
 
 #: Bumped when how a sight distance is measured changes in a way the
 #: constants below do not show: a file of another version is never read.
-_SIGHT_CACHE_VERSION = 1
+_SIGHT_CACHE_VERSION = 2
 
 
 class SightCache:
@@ -490,7 +490,13 @@ def lane_sight(
     reach: float = SIGHT_MAX_M,
 ) -> float:
     """How far along *lane* (s=0 at the junction) a car is seen from *eye*
-    without a break, up to *reach* or the lane's end."""
+    without a break, up to *reach* or the lane's end.
+
+    That is the last step at which it is seen: the lesser of *reach* and the
+    lane's length when it is seen at every step, else the step before the
+    first at which it is not (0 when it is not seen even at the junction).
+    So a lane cut at its last step measures one step short of one seen to
+    the end."""
     end = min(reach, lane.length)
     steps = [i * SIGHT_STEP_M for i in range(int(end / SIGHT_STEP_M + 1e-9) + 1)]
     # Whether a car's point at each position along the lane is seen: the
@@ -510,7 +516,7 @@ def lane_sight(
         seen.update(zip(wanted, occlusion.visible(eye, targets)))
         for s in chunk:
             if not any(seen[max(0.0, s + offset)] for offset in TARGET_SPAN_M):
-                return s
+                return max(0.0, s - SIGHT_STEP_M)
     return float(end)
 
 
