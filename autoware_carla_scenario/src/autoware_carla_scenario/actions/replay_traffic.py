@@ -115,8 +115,9 @@ class ReplayTrafficAction(BaseAction):
     Args:
         path: The recording: a T4Scene file (``.t4scene.pb``) or a T4 dataset
             directory (``Run.t4``, one of its versions, or its
-            ``annotation/``).  Relative to the working directory.  A
-            directory is read as a T4 dataset, a file as a T4Scene.
+            ``annotation/``).  Relative to the working directory; a
+            leading ``~`` is the home directory.  A directory is read as a
+            T4 dataset, a file as a T4Scene.
         start_time_s: How far into the recording (s) the replay starts when
             the action fires.
         include_pedestrians: Replay the recording's pedestrians too; by
