@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import lanelet2
@@ -190,6 +191,22 @@ class TestMapArea:
         assert area == MapArea(
             AreaGround.JUNCTION, (12,), (("turn_direction", "left"),)
         )
+
+    def test_a_bare_lanelet_id_is_the_one_lanelet(self) -> None:
+        # The loop of int() failed on a bare id with a TypeError (#3765).
+        assert map_area_from_fields("crosswalk", 587).lanelet_ids == (587,)
+        assert MapArea(lanelet_ids=587).lanelet_ids == (587,)  # type: ignore[arg-type]
+        assert MapArea(lanelet_ids=[1, 2.0]).lanelet_ids == (1, 2)  # type: ignore[arg-type]
+        assert map_area_from_fields("crosswalk", None).lanelet_ids == ()
+
+    @pytest.mark.parametrize("ids", [[587.5], [True], True, ["12"], "12", [None]])
+    def test_a_lanelet_id_that_is_no_whole_number_is_refused(self, ids: Any) -> None:
+        # int() read 587.5 as 587 and True as 1 (#3765), as EntityFilter
+        # refuses them.
+        with pytest.raises(ValueError, match="lanelet_ids"):
+            map_area_from_fields("crosswalk", ids)
+        with pytest.raises(ValueError, match="MapArea: lanelet_ids"):
+            MapArea(lanelet_ids=ids)
 
     def test_an_unknown_ground_is_refused(self) -> None:
         with pytest.raises(ValueError, match="unknown ground"):
