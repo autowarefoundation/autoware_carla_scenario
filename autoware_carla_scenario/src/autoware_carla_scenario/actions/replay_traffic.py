@@ -119,12 +119,17 @@ class ReplayTrafficAction(BaseAction):
             leading ``~`` is the home directory.  A directory is read as a
             T4 dataset, a file as a T4Scene.
         start_time_s: How far into the recording (s) the replay starts when
-            the action fires.
+            the action fires: from 0 to the recording's duration (and the
+            half frame its last frame is held for).
         include_pedestrians: Replay the recording's pedestrians too; by
             default only its vehicles (cars, trucks, buses, motorcycles,
             bicycles).
         max_gap_s: A road user is not shown between two of its samples more
-            than this far apart (s): it was not seen in between.
+            than this far apart (s): it was not seen in between.  Positive,
+            and at least the recording's frame interval
+            (:attr:`~autoware_carla_scenario.replay.Recording.step_s`): below
+            it, every interval would be a gap, and road users would jump from
+            sample to sample.
         blueprints: The CARLA blueprint a kind (``car``, ``truck``, ``bus``,
             ``motorcycle``, ``bicycle``, ``pedestrian``) is played by; a kind
             it does not name takes the server's own.
@@ -135,8 +140,10 @@ class ReplayTrafficAction(BaseAction):
 
     Raises:
         ValueError: If the recording cannot be read, a kind of *blueprints*
-            is unknown, or *start_time_s* or *max_gap_s* is
-            negative or not finite.
+            is unknown, *start_time_s* or *max_gap_s* is negative or not
+            finite, *start_time_s* is past the recording's end (nothing would
+            be replayed), or *max_gap_s* is 0 or below the recording's frame
+            interval (#3764).
     """
 
     REISSUES_BY_DEFAULT = True
@@ -183,6 +190,11 @@ class ReplayTrafficAction(BaseAction):
                 raise ValueError(
                     f"{key} must be finite and not negative, not {value!r}"
                 )
+        if max_gap_s == 0:
+            raise ValueError(
+                "max_gap_s must be positive, not 0: every interval between "
+                "samples would be a gap"
+            )
         chosen = dict(blueprints or {})
         for kind in chosen:
             if kind not in KINDS:
@@ -198,6 +210,26 @@ class ReplayTrafficAction(BaseAction):
             until=ended if until is None else OrCondition([until, ended]),
         )
         recording = load_recording(path)
+        # Past the end, the first execute() would find the recording over and
+        # replay nothing (#3764).  Its end is execute()'s: its last frame and
+        # the half frame that is held -- which also keeps a start at the
+        # duration itself, rounded from the frames' timestamps, in.
+        if start_time_s > recording.duration_s + recording.hold_s:
+            raise ValueError(
+                f"start_time_s {start_time_s!r} is past the end of "
+                f"{recording.source} ({recording.duration_s:g} s long): "
+                "nothing would be replayed"
+            )
+        # pose_at() treats two samples farther apart than max_gap_s as unseen
+        # in between: below the frame interval, nearly every one is, and road
+        # users would stand still and jump at each sample (#3764).
+        if max_gap_s < recording.step_s:
+            raise ValueError(
+                f"max_gap_s {max_gap_s!r} is below the frame interval of "
+                f"{recording.source} ({recording.step_s:g} s): road users "
+                "would jump from sample to sample; give at least "
+                f"{recording.step_s:g}"
+            )
         self._tracks = tuple(
             track
             for track in recording.tracks

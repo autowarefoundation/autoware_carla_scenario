@@ -733,6 +733,54 @@ def test_bad_times_are_refused(dataset: Path, kwargs: dict[str, Any]) -> None:
         ReplayTrafficAction(dataset, **kwargs)
 
 
+def test_a_start_past_the_recording_s_end_is_refused(dataset: Path) -> None:
+    # The dataset is 0.4 s long: from 60 s in, nothing would be replayed and
+    # the action would just log that the recording ended (#3764).
+    with pytest.raises(ValueError, match=r"start_time_s 60\.0 is past the end"):
+        ReplayTrafficAction(dataset, start_time_s=60.0)
+    # Its last frame is held for half a frame (0.05 s), and no longer.
+    with pytest.raises(ValueError, match="past the end"):
+        ReplayTrafficAction(dataset, start_time_s=0.46)
+
+
+def test_a_start_at_the_recording_s_last_frame_is_kept(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    # 0.4 s is the duration as written, though the timestamps' seconds round
+    # it to just below; within the hold of the last frame, it still shows.
+    for start_time_s in (0.4, 0.44):
+        world = _World()
+        action = ReplayTrafficAction(dataset, start_time_s=start_time_s)
+        _run(action, world, 1)
+        assert len(world.alive) == 1
+
+
+@pytest.mark.parametrize("max_gap_s", [0, 0.0])
+def test_a_max_gap_of_zero_is_refused(dataset: Path, max_gap_s: float) -> None:
+    # Every interval would be a gap: road users would stand still and jump
+    # at each sample (#3764).
+    with pytest.raises(ValueError, match="max_gap_s must be positive"):
+        ReplayTrafficAction(dataset, max_gap_s=max_gap_s)
+
+
+def test_a_max_gap_below_the_frame_interval_is_refused(dataset: Path) -> None:
+    # The dataset's frames are 0.1 s apart.
+    with pytest.raises(ValueError, match="below the frame interval .*0.1 s"):
+        ReplayTrafficAction(dataset, max_gap_s=0.05)
+
+
+def test_a_max_gap_of_the_frame_interval_interpolates(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    step_s = load_recording(dataset).step_s
+    world = _World()
+    action = ReplayTrafficAction(dataset, max_gap_s=step_s)
+    _run(action, world, 2)  # 0.05 s: half way between its first two samples
+    (car,) = world.alive.values()
+    assert car.transform.location.x == pytest.approx(10.5 - 1000.0 - 0.1)
+    assert car.velocity.x == pytest.approx(10.0)
+
+
 # -- role names across runs (#3331) ------------------------------------------
 
 
