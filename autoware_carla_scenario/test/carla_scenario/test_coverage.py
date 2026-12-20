@@ -458,6 +458,25 @@ class TestReviewRegressions:
         assert load_and_merge([tmp_path / "edge"]).runs == 1
         assert f"coverage: skipping unreadable {inner.parent}" in caplog.text
 
+    @pytest.mark.parametrize("links", [1, 2], ids=["one-link", "two-link"])
+    def test_a_symlink_loop_named_like_a_coverage_file_is_skipped(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, links: int
+    ) -> None:
+        # Path.resolve() raised RuntimeError on the loop (Python 3.10-3.12),
+        # which ended the whole read (#3745).
+        names = [f"loop{i}_coverage.json" for i in range(links)]
+        for i, name in enumerate(names):
+            (tmp_path / name).symlink_to(names[(i + 1) % links])
+        good = tmp_path / "S_coverage.json"
+        good.write_text(json.dumps(_run(1)))
+        out_json = tmp_path / "report.json"
+        with caplog.at_level("WARNING"):
+            assert [path for path, _ in load_coverage_files([tmp_path])] == [good]
+            assert load_and_merge([tmp_path]).runs == 1
+            assert main([str(tmp_path), "--json", str(out_json)]) == 0
+        assert json.loads(out_json.read_text())["runs"] == 1
+        assert f"coverage: skipping unreadable {tmp_path / names[0]}" in caplog.text
+
     def test_a_scenario_cannot_take_an_odd_name(self) -> None:
         scenario = TestScenarioRegistration()._scenario()
         with pytest.raises(ValueError, match="odd."):

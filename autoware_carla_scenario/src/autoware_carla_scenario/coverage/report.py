@@ -24,6 +24,7 @@ ending the whole read (#3745).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -75,17 +76,20 @@ def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any
     too deep for the decoder) through, which ended the whole read.  Such a
     file is as unreadable as a corrupt one, and skipped as one (#2955,
     #3745); the others are still read."""
-    seen: set[Path] = set()
+    seen: set[str] = set()
     loaded: list[tuple[Path, dict[str, Any]]] = []
     for found in find_coverage_files(paths):
-        key = Path(found).resolve()
+        # realpath(), not resolve(): a symlink loop named like a coverage
+        # file made resolve() raise RuntimeError on Python 3.10-3.12.
+        key = os.path.realpath(found)
         if key in seen:
             continue
         seen.add(key)
         if not Path(found).is_file():
-            # A directory the glob matched (``d_coverage.json/``): openodd's
-            # loader, given it, would search it again and read what is
-            # inside twice; read in one go, it found it unreadable.
+            # A directory the glob matched (``d_coverage.json/``), or a
+            # symlink loop: openodd's loader, given a directory on its own,
+            # would search it again and read what is inside twice; its
+            # single call found either unreadable.
             _logger.warning("coverage: skipping unreadable %s", found)
             continue
         try:
