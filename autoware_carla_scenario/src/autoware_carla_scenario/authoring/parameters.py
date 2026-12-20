@@ -7,7 +7,7 @@ width.  A :class:`~.models.ScenarioDocument` is written once for all of them:
 * ``parameters`` declare the numbers the scenario is written in
   (:class:`~.models.DocumentParameter`: a name, a default, a unit, a range);
 * any action or condition parameter, a route vertex, a spawn card's
-  ``route_pose``, an entity's initial speed, an entity's or an action's
+  ``route_pose``, an entity's initial speed and fixed spawn ``s``, an entity's or an action's
   ``enabled``, the timeout and the route search's distances, lengths and
   sight distances may be an **expression** over them, written ``${...}``;
 * the document's ``sweep`` (:class:`~.models.DocumentSweep`) says which
@@ -542,6 +542,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
     sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
     for index, entity in enumerate(document.entities):
         sites.append((f"entities[{index}].initial_speed_kmh", entity.initial_speed_kmh))
+        sites.append((f"entities[{index}].spawn.s.value", entity.spawn.s.value))
         sites.append((f"entities[{index}].enabled", entity.enabled))
         if entity.size is not None:
             sites.append((f"entities[{index}].size.length", entity.size.length))
@@ -819,6 +820,7 @@ def resolve_document(
         if isinstance(entity["kind"], Mapping):
             chosen_kind(index, entity)
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
+        entity["spawn"]["s"]["value"] = number(entity["spawn"]["s"]["value"])
         entity["enabled"] = flag(entity["enabled"])
         if entity.get("size") is not None:
             for key in ("length", "width"):

@@ -26,7 +26,8 @@ inputs:
       after the upgrade and the two runs are compared. Left empty (with osm),
       the files the document's map section names (map.xodr_path and
       map.lanelet2_path) are used when they are in the package or the
-      checkout; without maps the upgrade is not compared.
+      checkout, and failing those the map the document fetches (map.source);
+      without maps the upgrade is not compared.
     required: false
     default: ""
   osm:

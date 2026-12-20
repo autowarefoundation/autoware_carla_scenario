@@ -1364,7 +1364,8 @@ They may be written in
   conditions (`advance_conditions`), assertions, nested `all` / `any` / `not`
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's `route_pose`;
-* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
+* an entity's `initial_speed_kmh`, a fixed spawn's `s` (`spawn.s.value`:
+  where along its lanelet it starts), and the document's `timeout_seconds`;
 * an entity's or an action's `enabled`, which is true where the expression
   is not 0 ([Actions and entities only some cases have](#actions-and-entities-only-some-cases-have));
 * an entity's `size.length` and `size.width`, and the `by` of a
@@ -1422,10 +1423,12 @@ key, `scenario.params.<name>`, with the parameters' defaults as
 changing it. Each expanded case runs with its values as
 `scenario.params.<name>=<value>` overrides; the run
 (`DeclarativeScenario`, `scenario.params`) compiles the document at them, a
-parameter no override sets taking its default. The ego's initial speed, which
-the runner reads from `ego.initial_speed_kmh` before the scenario is built,
-reads the run's parameters too: an export writes it
-`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}`.
+parameter no override sets taking its default. The ego's initial speed and
+spawn `s`, which the runner reads from `ego.initial_speed_kmh` and
+`ego.spawn_s` before the scenario is built, read the run's parameters too: an
+export writes them
+`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}` (and
+`...,ego.spawn.s.value,...`).
 
 `sweep.case_tags_filter` (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before `sweep.case_index` counts
