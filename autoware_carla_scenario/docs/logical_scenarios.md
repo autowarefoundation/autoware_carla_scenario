@@ -1364,7 +1364,8 @@ They may be written in
   conditions (`advance_conditions`), assertions, nested `all` / `any` / `not`
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's `route_pose`;
-* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
+* an entity's `initial_speed_kmh`, a fixed spawn's `s` (`spawn.s.value`:
+  where along its lanelet it starts), and the document's `timeout_seconds`;
 * an entity's or an action's `enabled`, which is true where the expression
   is not 0 ([Actions and entities only some cases have](#actions-and-entities-only-some-cases-have));
 * an entity's `size.length` and `size.width`, and the `by` of a
@@ -1422,10 +1423,12 @@ key, `scenario.params.<name>`, with the parameters' defaults as
 changing it. Each expanded case runs with its values as
 `scenario.params.<name>=<value>` overrides; the run
 (`DeclarativeScenario`, `scenario.params`) compiles the document at them, a
-parameter no override sets taking its default. The ego's initial speed, which
-the runner reads from `ego.initial_speed_kmh` before the scenario is built,
-reads the run's parameters too: an export writes it
-`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}`.
+parameter no override sets taking its default. The ego's initial speed and
+spawn `s`, which the runner reads from `ego.initial_speed_kmh` and
+`ego.spawn_s` before the scenario is built, read the run's parameters too: an
+export writes them
+`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}` (and
+`...,ego.spawn.s.value,...`).
 
 `sweep.case_tags_filter` (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before `sweep.case_index` counts
@@ -2037,8 +2040,8 @@ opposite lane abreast:
 
 | Name | Right-hand traffic | Left-hand traffic | Taken by |
 |------|--------------------|-------------------|----------|
-| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn |
-| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; and a placement's `side` above, as another name for `opposite` (read as it) |
+| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn; `KERB`, a `turn_indicator` card's and condition's `state` (the indicator towards the kerb) |
+| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; `OFFSIDE`, a `turn_indicator` `state`; and a placement's `side` above, as another name for `opposite` (read as it) |
 
 ```yaml
 segments:
@@ -2054,6 +2057,21 @@ right-hand one. A segment names each left / right pair (`lanes_*`,
 traffic, not both: which of `lanes_left` and `lanes_kerb` is which side
 depends on the map, so the two together are refused. A map that does not
 tell its traffic side refuses a search, a vertex or a card naming either.
+
+A turn indicator is named the same way: a `turn_indicator` condition or card
+with `state: KERB` (or `OFFSIDE`) expects or lights the indicator towards the
+kerb (towards opposite traffic), read by the loaded map's traffic side when
+the condition is first checked or the card runs, so a document that turns
+towards the kerb checks the ego's indicator on either map:
+
+```yaml
+success:
+  - type: turn_indicator
+    params: {entity: ego, state: KERB}   # LEFT on a left-hand map, RIGHT on a right-hand one
+```
+
+On a map that does not tell its traffic side the condition or the card
+raises, naming the state.
 
 ## Caps and performance
 

@@ -624,6 +624,10 @@ _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("LEFT", "Left"),
     SelectOption("RIGHT", "Right"),
     SelectOption("HAZARD", "Hazard (both)"),
+    # Named by the traffic: the map's traffic side reads them as LEFT or
+    # RIGHT (docs/logical_scenarios.md, "Sides named by the traffic").
+    SelectOption("KERB", "Towards the kerb"),
+    SelectOption("OFFSIDE", "Towards opposite traffic"),
 )
 
 #: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
@@ -847,6 +851,22 @@ def _temporary_stop_fields(place: str) -> tuple[FieldSpec, ...]:
             minimum=0.0,
             default=0.1,
             unit="m/s",
+        ),
+        FieldSpec(
+            name="reference_point",
+            label="Measured at",
+            kind="select",
+            default="origin",
+            options=(
+                SelectOption("origin", "Its origin"),
+                SelectOption("front_bumper", "Its front bumper"),
+            ),
+            required=False,
+            help=(
+                f"Which point of the entity has to be within the margin of {place}: "
+                "a vehicle stops with its front bumper short of a line, its "
+                "origin half a car behind."
+            ),
         ),
     )
 
