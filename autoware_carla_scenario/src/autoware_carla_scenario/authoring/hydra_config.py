@@ -170,7 +170,9 @@ MAP_EXCLUSION_REF = "${map.no_3d_model_lanelet_ids}"
 #: (``sweep.exclude``): the ego's spawn and goal, and every lanelet of the
 #: route it drives.  A route search has no constraint to name the map's
 #: exclusion list in, so without these it spawns and drives on lanelets
-#: CARLA does not draw (#2454).
+#: CARLA does not draw (#2454).  A run that is not expanded reads the same
+#: list from ``scenario.route_exclude``, which the export also writes, and
+#: excludes it from the same keys (#3835).
 ROUTE_EXCLUDED_KEYS = (
     "ego.spawn_lanelet_id",
     "ego.goal_lanelet_id",
@@ -959,6 +961,9 @@ def build_scenario_config(
             key: list(value) if isinstance(value, list) else value
             for key, value in ROUTE_CONFIG_DEFAULTS.items()
         }
+        # The same list for a run that is not expanded, which searches the
+        # map itself and takes match_index of what is left (#3835).
+        scenario["route_exclude"] = MAP_EXCLUSION_REF
         config["sweep"] = _merge_sweeps(
             {
                 "route": _escaped(document.route.to_sweep_dict()),

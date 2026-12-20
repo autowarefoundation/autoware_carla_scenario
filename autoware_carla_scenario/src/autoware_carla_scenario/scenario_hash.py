@@ -46,6 +46,9 @@ declarative run only logs and records beside its gate case: an expansion
 rewrites ``case_count`` (how many cases it found) into every case, so a
 sweep's grid grown by a value leaves its cases' hashes as they were, and
 the drawn parameters' values are digested in ``scenario.params`` (#2951).
+Nor is :data:`SCENARIO_SWEEP_SETTINGS` -- ``scenario.route_exclude``, the
+map's exclusion list again, which a declarative run reads only when it was
+not expanded (#3835).
 
 Nor are where the traffic backend keeps its files and how it is watched or
 recorded: of ``traffic.options``, :data:`TRAFFIC_LOCAL_OPTIONS` --
@@ -90,6 +93,7 @@ __all__ = [
     "SCENARIO_RECORD_SETTINGS",
     "SCENARIO_SECTIONS",
     "SCENARIO_SETTINGS",
+    "SCENARIO_SWEEP_SETTINGS",
     "TRAFFIC_LOCAL_OPTIONS",
     "scenario_hash",
 ]
@@ -165,6 +169,14 @@ SCENARIO_RECORD_SETTINGS: tuple[tuple[str, ...], ...] = (
     ("route", "drawn_params"),
 )
 
+#: The ``scenario`` settings that, like :data:`MAP_SWEEP_SETTINGS`, hold the
+#: map's exclusion list: ``scenario.route_exclude``
+#: (``${map.no_3d_model_lanelet_ids}``), which only a declarative run that was
+#: not expanded reads, to search its route off those lanelets (#3835).  An
+#: expanded case has its route already resolved into its config.  Left out of
+#: the digest, as the map's own list is.
+SCENARIO_SWEEP_SETTINGS: tuple[tuple[str, ...], ...] = (("route_exclude",),)
+
 #: Settings named so say where a run connects, not what it simulates.
 _ENDPOINTS = frozenset(("host", "address", "port"))
 
@@ -217,7 +229,8 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             :data:`SCENARIO_SECTIONS` are read, without their endpoint
             settings, the ``map`` section's paths and
             :data:`MAP_SWEEP_SETTINGS`, the
-            :data:`SCENARIO_RECORD_SETTINGS` of ``scenario``, the
+            :data:`SCENARIO_RECORD_SETTINGS` and
+            :data:`SCENARIO_SWEEP_SETTINGS` of ``scenario``, the
             :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options``, and the
             :data:`SCENARIO_SETTINGS` set in it; ``seed`` is not one of them.
             A number is digested by its value: ``15`` and ``15.0`` are one,
@@ -239,7 +252,7 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             for key, item in map_section.items()
             if not _is_map_path(key) and key not in MAP_SWEEP_SETTINGS
         }
-    for path in SCENARIO_RECORD_SETTINGS:
+    for path in (*SCENARIO_RECORD_SETTINGS, *SCENARIO_SWEEP_SETTINGS):
         _drop(sections.get("scenario"), path)
     traffic = sections.get("traffic")
     if isinstance(traffic, dict):
