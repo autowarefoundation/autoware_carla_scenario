@@ -361,7 +361,9 @@ def _coverage_criteria(
     report = None
     if paths:
         # A file nested too deep for the decoder is skipped as unreadable,
-        # as a corrupt one is (#2955): the loader reads one at a time (#3745).
+        # as a corrupt one is (#2955): the loader reads one at a time and
+        # logs the skip on openodd's logger, as openodd does for a corrupt
+        # one (#3745).  A file two records name is read once (#3247).
         documents = load_coverage_files(paths)
         read = {p.resolve() for p, _ in documents}
         errors.extend(
@@ -375,7 +377,7 @@ def _coverage_criteria(
             names = ", ".join(str(p) for p, _ in documents)
             errors.append(f"{names}: the coverage files cannot be merged ({exc})")
     merged_groups = report.groups() if report is not None else []
-    detail = f"{len(paths)} coverage file(s)"
+    detail = f"{len({p.resolve() for p in paths})} coverage file(s)"
     out: list[CriterionResult] = []
     for name, group, threshold in groups:
         if report is None or group not in merged_groups:

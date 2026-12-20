@@ -82,6 +82,12 @@ def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any
         if key in seen:
             continue
         seen.add(key)
+        if not Path(found).is_file():
+            # A directory the glob matched (``d_coverage.json/``): openodd's
+            # loader, given it, would search it again and read what is
+            # inside twice; read in one go, it found it unreadable.
+            _logger.warning("coverage: skipping unreadable %s", found)
+            continue
         try:
             documents = _load_coverage_files([found])
         except RecursionError:

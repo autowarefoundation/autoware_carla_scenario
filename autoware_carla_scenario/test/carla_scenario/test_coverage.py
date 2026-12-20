@@ -444,6 +444,20 @@ class TestReviewRegressions:
         assert load_and_merge([tmp_path]).runs == 0
         assert main([str(tmp_path)]) == 1
 
+    def test_a_directory_named_like_a_coverage_file_is_read_once(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The glob matches the directory too: given to openodd's loader on
+        # its own, it was searched again and the file inside read twice.
+        inner = tmp_path / "edge" / "d_coverage.json" / "in_coverage.json"
+        inner.parent.mkdir(parents=True)
+        inner.write_text(json.dumps(_run(1)))
+        with caplog.at_level("WARNING"):
+            loaded = load_coverage_files([tmp_path / "edge"])
+        assert [path for path, _ in loaded] == [inner]
+        assert load_and_merge([tmp_path / "edge"]).runs == 1
+        assert f"coverage: skipping unreadable {inner.parent}" in caplog.text
+
     def test_a_scenario_cannot_take_an_odd_name(self) -> None:
         scenario = TestScenarioRegistration()._scenario()
         with pytest.raises(ValueError, match="odd."):
