@@ -5,11 +5,16 @@
     "aliases": []
   },
   {
-    "version": "34.30.3",
-    "title": "34.30.3",
+    "version": "34.31.0",
+    "title": "34.31.0",
     "aliases": [
       "latest"
     ]
+  },
+  {
+    "version": "34.30.3",
+    "title": "34.30.3",
+    "aliases": []
   },
   {
     "version": "34.30.2",
