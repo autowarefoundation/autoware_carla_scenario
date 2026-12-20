@@ -14,13 +14,16 @@ on a lanelet the line lies across (stl_driver's ``stop_at_stop_line``,
 
 Which lines are listed is the map's stop-line index's answer
 (:func:`~autoware_carla_scenario.route.geometry.unsignalled_stop_lines`), the
-one route search reads: a stop sign's, a road marking's and a detection
-area's, each with its kind and the lanelets it lies across (their outlines and
-the way each runs there), a junction's own lines past its entry left out;
-never a traffic light's, and never a ``stop_line`` line string nothing refers
-to -- Autoware does not stop there either.  The policy stops at the first two
-kinds only: a vehicle stops at a detection area's line only for an obstacle in
-the area, which the collision rules already keep clear of.
+one route search reads: the lines a vehicle stops at that no traffic light
+governs, a stop sign's and a road marking's
+(:data:`~autoware_carla_scenario.route.stop_index.UNSIGNALISED_KINDS`), each
+with its kind and the lanelets it lies across (their outlines and the way each
+runs there), a junction's own lines past its entry left out.  Never a traffic
+light's; never a detection area's, which a vehicle stops at only for an
+obstacle in the area (the collision rules already keep clear of one); and
+never a ``stop_line`` line string nothing refers to -- Autoware does not stop
+there either.  So the policy stops at every line listed: which lines are
+stopped at is said here, once.
 
 The run's map, not the set's: a set converted from OpenDRIVE has no stop
 signs of its own, and a given one may carry no ``local_x``/``local_y``.  The
@@ -39,7 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Tuple
 
 from ..atomic_file import write_text_atomically
-from .hdmap_files import MANIFEST_FILE, STOP_LINES_FILE, read_manifest
+from .hdmap_files import MANIFEST_FILE, STOP_LINES_FILE, read_json, read_manifest
 
 if TYPE_CHECKING:
     from ..route.geometry import MapFeatures, UnsignalledStopLine
@@ -54,9 +57,10 @@ __all__ = [
 ]
 
 #: The version of :data:`~.hdmap_files.STOP_LINES_FILE`'s layout, which the
-#: manifest's ``"stop_lines"`` entry repeats: 2 lists each line's kind and the
-#: lanelets it lies across; 1 had a heading per line, and no manifest entry.
-STOP_LINES_VERSION = 2
+#: manifest's ``"stop_lines"`` entry repeats (the policy reads the file's):
+#: 3 lists only the lines a vehicle stops at; 2 listed a detection area's too;
+#: 1 had a heading per line, and no manifest entry.
+STOP_LINES_VERSION = 3
 
 
 def stop_lines_key(map_digest: str, offset: Tuple[float, float]) -> str:
@@ -104,13 +108,6 @@ def stop_lines_document(
     }
 
 
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
 def write_stop_lines(
     directory: Path,
     features: "MapFeatures",
@@ -131,7 +128,7 @@ def write_stop_lines(
     directory = Path(directory)
     key = stop_lines_key(map_digest, offset)
     path = directory / STOP_LINES_FILE
-    held = _read_json(path)
+    held = read_json(path)
     written = not (
         isinstance(held, dict)
         and held.get("version") == STOP_LINES_VERSION

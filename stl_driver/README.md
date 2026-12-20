@@ -292,13 +292,13 @@ its own. `stl-driver serve --map-dir`
 gives one served elsewhere its copy.
 
 The map set also tells the policy where to stop with no light to say so. The
-run writes the stop lines of its Lanelet2 map that are a stop sign's, a road
-marking's or a detection area's into it, each with its kind and the lanelets
-it lies across, and lists the file in the set's manifest. The policy stops
-before the first stop sign's or road marking's line its route crosses on a
-lanelet the line lies across, stands there for a second
-(`stop_sign.dwell_s`), and goes on (`stop_at_stop_line`, `docs/RULES.md`); a
-detection area's line is not stopped at. Without a map it stops at none.
+run writes the stop lines of its Lanelet2 map that are a stop sign's or a road
+marking's into it, each with its kind and the lanelets it lies across, and
+lists the file in the set's manifest. The policy stops before the first line
+its route crosses on a lanelet the line lies across, stands there for a second
+(`stop_sign.dwell_s`), and goes on (`stop_at_stop_line`, `docs/RULES.md`). A
+detection area's line is not written: Autoware stops there only for an
+obstacle in the area. Without a map it stops at none.
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),

@@ -1781,7 +1781,8 @@ read the map's stop lines from one model of them
   -- is `stop_sign`, `stop` or `de206`; any other sign is none); a road
   marking's (`refers` a `stop_line`); a detection area's, which a vehicle
   stops at only for an obstacle in the area, so none of these reads it, and
-  the driver policy is given it with its kind, and does not stop at it. A `stop_line` line string nothing refers to is none.
+  neither does the driver policy's file. A `stop_line` line string nothing
+  refers to is none.
 * **Where.** On the lanelet the line lies across, where its middle projects:
   a line lying before the start of the lanelet whose element names it is on
   the lane leading in, one past its end on the lane after.
