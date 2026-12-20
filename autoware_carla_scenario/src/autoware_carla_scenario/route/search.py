@@ -266,11 +266,19 @@ class _Search:
             for nxt in successors
             if f.is_junction(nxt) == (nxt_seg.kind == "junction")
         ]
-        if fits and openers and self._lane_holds(path, starts, k, seg, None):
+        # Into a junction, the stop line may be the junction lanelet's: asked
+        # per opener; otherwise once, of the last lanelet alone.
+        into_junction = nxt_seg.kind == "junction"
+        if (
+            fits
+            and openers
+            and self._lane_holds(path, starts, k, seg, None)
+            and (into_junction or self._stop_lines_hold(seg, path[-1], None, None))
+        ):
             for nxt in openers:
-                # Into a junction, the stop line may be the junction lanelet's.
-                junction = nxt if nxt_seg.kind == "junction" else None
-                if not self._stop_lines_hold(seg, path[-1], None, junction):
+                if into_junction and not self._stop_lines_hold(
+                    seg, path[-1], None, nxt
+                ):
                     continue
                 path.append(nxt)
                 self._extend(path, k + 1, starts + [len(path) - 1])
