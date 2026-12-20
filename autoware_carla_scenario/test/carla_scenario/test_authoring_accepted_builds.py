@@ -748,8 +748,14 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, str], A
             {"keyframes": [{"time_s": 0.5, "joints": {"Head": [0.0, 0.0, 1.7]}}]}
         )
     )
+    # The replay refuses a start past the recording's end and a gap below its
+    # frame interval (#3764), which the validator cannot know: a second long,
+    # in frames 0.5 ms apart, it takes the samples and the bounds.
     recording = write_t4_dataset(
-        folder / "Run.t4", {"car": ("car", [(0, (0.0, 0.0, 0.0), 0.0)])}
+        folder / "Run.t4",
+        {"car": ("car", [(0, (0.0, 0.0, 0.0), 0.0)])},
+        frames=2001,
+        step_us=500,
     )
     return {
         ("play_motion", "motion_path"): str(motion),
