@@ -79,7 +79,7 @@ def _action(type_id: str, actor: str, title: str, **params: object) -> ActionNod
 def blank_document(
     scenario_id: str = "new_scenario", title: str = ""
 ) -> ScenarioDocument:
-    """Return the smallest document that still validates: an ego and a timeout."""
+    """Return the smallest document that still validates: an ego, a PASS and a FAIL."""
     document = ScenarioDocument(
         id=scenario_id,
         title=title or "New scenario",
@@ -195,10 +195,11 @@ def new_document(
                         ],
                     )
                 ],
-                "fail": [
-                    _condition("collision"),
-                    _condition("timeout", timeout_seconds=30.0),
-                ],
+                # No timeout card: the document's own ``timeout_seconds``
+                # already ends the run, and a fixed card would end it first
+                # whatever that field or ``scenario.timeout_seconds=...``
+                # said (#3834).
+                "fail": [_condition("collision")],
             }
         ),
     )

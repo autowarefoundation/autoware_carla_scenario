@@ -60,9 +60,13 @@ bar) lists them and makes new ones:
   NPC1 is more than 8 m ahead (an along-the-road Distance, signed, below
   -8 m), it changes lanes to the left, and the scenario passes when NPC1 is
   on lanelet 183. Both spawns are fixed, so every run is the same; it passes
-  on `server=mini_carla` in about 6 simulated seconds. An ego driven by
-  Autoware keeps its own speed: drop the ego's Set Speed card and move the
-  trigger to suit it.
+  on `server=mini_carla` in about 6 simulated seconds. A collision fails it;
+  so does the scenario's own **timeout** (30 s), which the Scenario form's
+  timeout field and `scenario.timeout_seconds=...` change. The starter has no
+  Timeout card of its own, as such a card would end the run first: the
+  validator warns about a top-level Timeout FAIL card shorter than the
+  scenario's timeout. An ego driven by Autoware keeps its own speed: drop the
+  ego's Set Speed card and move the trigger to suit it.
 - **New blank**: an ego, a 10 s PASS and a collision FAIL.
 - **Import YAML**: open a document file. Dropping a `.yaml` anywhere on the
   window does the same.
@@ -126,7 +130,9 @@ kind (number with its unit and bounds, choice, entity, action, lanelet,
 lanelet list, record, list of records; trajectories as YAML), so a primitive
 added to the registry gets its form without a change to the editor.
 
-- **Scenario**: id, title, description, timeout, the map, the entities.
+- **Scenario**: id, title, description, timeout, the map, the entities. The
+  timeout always ends the run, FAIL conditions or not, so a document needs no
+  Timeout card.
 - **Entity**: id (renaming updates every reference), kind, blueprint, initial
   speed, size, colour, the spawn (a fixed lanelet with `s`, `t` and heading;
   or a constraint search, whose constraints are edited as YAML) and, for the

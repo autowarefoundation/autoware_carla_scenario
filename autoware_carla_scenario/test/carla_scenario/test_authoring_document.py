@@ -114,6 +114,68 @@ class TestStarterDocuments:
         assert document.map.xodr_path == "data/nishishinjuku_carla.xodr"
 
 
+class TestDocumentTimeout:
+    """The document's ``timeout_seconds`` is what ends a run (#3834)."""
+
+    @staticmethod
+    def _timeout_card(seconds: float) -> ConditionNode:
+        return ConditionNode(type="timeout", params={"timeout_seconds": seconds})
+
+    @staticmethod
+    def _timeout_warnings(document: ScenarioDocument) -> list[str]:
+        return [
+            i.path
+            for i in validate_document(document).warnings
+            if "Timeout card" in i.message
+        ]
+
+    def test_the_starter_has_no_timeout_card(self) -> None:
+        """A fixed card would end the run before a raised timeout could."""
+        document = new_document()
+        assert [c.type for c in document.assertions.fail_conditions] == ["collision"]
+        compiled = compile_document(document)
+        assert [c.spec.type_id for c in compiled.fail_conditions] == ["collision"]
+
+    def test_no_fail_condition_is_no_warning(self) -> None:
+        """The document's own timeout still ends such a run."""
+        document = blank_document()
+        document.assertions.fail_conditions = []
+        report = validate_document(document)
+        assert report.ok
+        assert not [i for i in report.warnings if i.path == "assertions.fail"]
+
+    def test_a_shorter_timeout_card_is_a_warning(self) -> None:
+        document = new_document()
+        document.timeout_seconds = 60.0
+        card = self._timeout_card(30.0)
+        document.assertions.fail_conditions.append(card)
+        report = validate_document(document)
+        assert report.ok
+        (warning,) = [i for i in report.warnings if "Timeout card" in i.message]
+        assert warning.path == "assertions.fail[1].timeout_seconds"
+        assert warning.object_id == card.id
+        assert "30 s" in warning.message and "60 s" in warning.message
+
+    @pytest.mark.parametrize("seconds", [30.0, 45.0])
+    def test_a_timeout_card_no_shorter_is_no_warning(self, seconds: float) -> None:
+        document = new_document()
+        document.assertions.fail_conditions.append(self._timeout_card(seconds))
+        document.timeout_seconds = 30.0
+        assert not self._timeout_warnings(document)
+
+    def test_a_nested_timeout_card_is_no_warning(self) -> None:
+        """Under a composite it need not end the run by itself."""
+        document = new_document()
+        document.timeout_seconds = 60.0
+        document.assertions.fail_conditions.append(
+            ConditionNode(
+                type="and",
+                children=[self._timeout_card(10.0), ConditionNode(type="collision")],
+            )
+        )
+        assert not self._timeout_warnings(document)
+
+
 class TestNodeIds:
     """Action and condition node ids are Hydra keys and lookups (#1889)."""
 
@@ -1134,7 +1196,10 @@ class TestCompilation:
 
     def test_warnings_survive_compilation(self) -> None:
         document = new_document()
-        document.assertions.fail_conditions = []
+        # A Timeout card shorter than the document's timeout is a warning.
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="timeout", params={"timeout_seconds": 10.0})
+        )
         assert compile_document(document).warnings
 
 

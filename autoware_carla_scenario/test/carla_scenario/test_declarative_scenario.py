@@ -460,6 +460,9 @@ class TestBuildersProduceFrameworkObjects:
                 ],
             )
         ]
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="timeout", params={"timeout_seconds": 20.0})
+        )
         compiled = compile_document(document)
         ctx = BuildContext(scenario=None)
 
@@ -799,18 +802,21 @@ class TestTheDocumentTimeoutIsTheScenariosOwn:
     """
 
     @staticmethod
-    def _set_up(config: DeclarativeScenarioConfig | None = None) -> Any:
+    def _set_up(
+        config: DeclarativeScenarioConfig | None = None, *, with_node: bool = True
+    ) -> Any:
         from autoware_carla_scenario.authoring.starter import _condition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
         document = new_document()
         # The starter's lane check reads the map; the clock does not.
         document.assertions.pass_conditions = [_condition("elapsed_time")]
-        # The node allows longer than the document, so only the document's
-        # own timeout can explain a shorter limit.
-        for node in document.assertions.fail_conditions:
-            if node.type == "timeout":
-                node.params["timeout_seconds"] = 60.0
+        if with_node:
+            # The node allows longer than the document, so only the
+            # document's own timeout can explain a shorter limit.
+            document.assertions.fail_conditions.append(
+                _condition("timeout", timeout_seconds=60.0)
+            )
         scenario = _scenario(document, config=config)
         scenario._prepare_route = lambda: None  # type: ignore[method-assign]
         scenario._setup_ego_spawn = lambda: OpenDrivePose(  # type: ignore[method-assign]
@@ -832,6 +838,15 @@ class TestTheDocumentTimeoutIsTheScenariosOwn:
         timeouts = self._timeouts(self._set_up())
         assert ("document_timeout", 30.0) in timeouts
         assert 60.0 in [seconds for _, seconds in timeouts]
+
+    @pytest.mark.parametrize(("override", "expected"), [(None, 30.0), (45.0, 45.0)])
+    def test_the_starter_ends_at_its_timeout_or_the_override(
+        self, override: float | None, expected: float
+    ) -> None:
+        """No Timeout card of the starter's own cuts the run short (#3834)."""
+        config = DeclarativeScenarioConfig(name="cut_in", timeout_seconds=override)
+        timeouts = self._timeouts(self._set_up(config, with_node=False))
+        assert timeouts == [("document_timeout", expected)]
 
     def test_the_hydra_override_is_what_gets_registered(self) -> None:
         config = DeclarativeScenarioConfig(name="cut_in", timeout_seconds=7.5)
