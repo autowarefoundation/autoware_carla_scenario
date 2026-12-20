@@ -522,7 +522,7 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
                     typeof e.spawn.s === "object" && e.spawn.s
                       ? e.spawn.s
                       : { mode: "fixed" as const, value: 0, binding: null };
-                  e.spawn.s = { ...cur, value: typeof v === "number" ? v : 0 };
+                  e.spawn.s = { ...cur, value: v ?? 0 };
                 }, "spawn.s")
               }
             />

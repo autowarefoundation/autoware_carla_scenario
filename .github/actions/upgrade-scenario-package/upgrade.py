@@ -125,6 +125,18 @@ def document_maps(package: Package) -> Optional[tuple[Path, Path]]:
     return found[0], found[1]
 
 
+def document_map_source(package: Package) -> Optional[str]:
+    """The repository the package's document fetches its map from
+    (``map.source``), which the preview resolves itself, or None."""
+    try:
+        data = yaml.safe_load(package.document.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    section = data.get("map") if isinstance(data, dict) else None
+    source = section.get("source") if isinstance(section, dict) else None
+    return source if isinstance(source, str) and source else None
+
+
 class Shell:
     """Runs the commands; the tests replace it."""
 
@@ -211,18 +223,17 @@ def uvx(version: str, *, preview: bool = False) -> list[str]:
 def preview(
     shell: Shell, opts: Options, version: str, document: Path, out: Path
 ) -> Optional[str]:
-    """Run *document*'s preview on *version* into *out*; why it could not, or None."""
+    """Run *document*'s preview on *version* into *out*; why it could not, or None.
+
+    Without map files the preview runs on the map the document fetches
+    (``map.source``)."""
+    maps = (
+        ["--xodr", str(opts.xodr), "--osm", str(opts.osm)]
+        if opts.xodr is not None and opts.osm is not None
+        else []
+    )
     done = shell.run(
-        [
-            *uvx(version, preview=True),
-            str(document),
-            "-o",
-            str(out),
-            "--xodr",
-            str(opts.xodr),
-            "--osm",
-            str(opts.osm),
-        ],
+        [*uvx(version, preview=True), str(document), "-o", str(out), *maps],
         check=False,
     )
     if done.returncode != 0:
@@ -255,10 +266,11 @@ def upgrade(shell: Shell, opts: Options) -> Outcome:
         if maps is not None:
             opts.xodr, opts.osm = maps
     before_dir = work / "before"
-    if opts.xodr is None or opts.osm is None:
+    if (opts.xodr is None or opts.osm is None) and document_map_source(package) is None:
         out.uncompared = (
-            "no maps: the action's xodr and osm inputs are not set, and the "
-            "files the document's map section names are not in the repository"
+            "no maps: the action's xodr and osm inputs are not set, the "
+            "files the document's map section names are not in the repository, "
+            "and it names no map.source to fetch"
         )
     elif (
         package.source != "version"

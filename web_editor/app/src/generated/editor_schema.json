@@ -1499,7 +1499,7 @@
       },
       "SValue": {
         "additionalProperties": false,
-        "description": "Longitudinal spawn offset, either given outright or derived from the map.\n\n``mode=\"fixed\"`` uses :attr:`value` verbatim.  ``mode=\"derived\"`` hands the\nvalue to a :class:`BindingRef` (``sweep.bindings``), which resolves it\nper matched lanelet -- \"15 m before the stop line\" rather than \"s = 12.5\".\n:attr:`value` is still carried in derived mode: it is the concrete number\nwritten into the Hydra config as the starting point the sweeper overrides.",
+        "description": "Longitudinal spawn offset, either given outright or derived from the map.\n\n``mode=\"fixed\"`` uses :attr:`value` verbatim -- a number, or an expression\nover the document's parameters, so a sweep can move a spawn along its\nlanelet.  ``mode=\"derived\"`` hands the\nvalue to a :class:`BindingRef` (``sweep.bindings``), which resolves it\nper matched lanelet -- \"15 m before the stop line\" rather than \"s = 12.5\".\n:attr:`value` is still carried in derived mode: it is the concrete number\nwritten into the Hydra config as the starting point the sweeper overrides.",
         "properties": {
           "mode": {
             "default": "fixed",
@@ -1511,9 +1511,16 @@
             "type": "string"
           },
           "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
             "default": 0.0,
-            "title": "Value",
-            "type": "number"
+            "title": "Value"
           },
           "binding": {
             "anyOf": [
@@ -9049,6 +9056,30 @@
           "minimum": 0.0,
           "exclusive_minimum": null,
           "maximum": null
+        },
+        {
+          "name": "reference_point",
+          "label": "Measured at",
+          "kind": "select",
+          "default": "origin",
+          "options": [
+            {
+              "value": "origin",
+              "label": "Its origin"
+            },
+            {
+              "value": "front_bumper",
+              "label": "Its front bumper"
+            }
+          ],
+          "unit": "",
+          "help": "Which point of the entity has to be within the margin of a lanelet's start: a vehicle stops with its front bumper short of a line, its origin half a car behind.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
         }
       ],
       "kind": "leaf",
@@ -9160,6 +9191,30 @@
           "place": "watched",
           "item_fields": [],
           "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "reference_point",
+          "label": "Measured at",
+          "kind": "select",
+          "default": "origin",
+          "options": [
+            {
+              "value": "origin",
+              "label": "Its origin"
+            },
+            {
+              "value": "front_bumper",
+              "label": "Its front bumper"
+            }
+          ],
+          "unit": "",
+          "help": "Which point of the entity has to be within the margin of a stop line: a vehicle stops with its front bumper short of a line, its origin half a car behind.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
           "exclusive_minimum": null,
           "maximum": null
         }

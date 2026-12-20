@@ -39,7 +39,7 @@ export function documentPlaces(
     const spawnLanelet = map?.lanelets[e.spawn?.lanelet_id];
     marks.push({ id: e.spawn?.lanelet_id, color, style: "fill" });
     if (spawnLanelet) {
-      const p = poseAt(spawnLanelet, spawnS(e.spawn), e.spawn.t ?? 0);
+      const p = poseAt(spawnLanelet, spawnS(e.spawn, doc.parameters), e.spawn.t ?? 0);
       if (p)
         pins.push({
           x: p.x,

@@ -2117,7 +2117,7 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     speed = _plain_number(entity.initial_speed_kmh)
     numbers: list[tuple[str, float]] = [
         ("initial_speed_kmh", speed),
-        ("spawn.s.value", entity.spawn.s.value),
+        ("spawn.s.value", _plain_number(entity.spawn.s.value)),
         ("spawn.t", entity.spawn.t),
         ("spawn.heading", entity.spawn.heading),
     ]
