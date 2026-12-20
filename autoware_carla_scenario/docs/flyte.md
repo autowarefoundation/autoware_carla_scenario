@@ -192,7 +192,11 @@ failed workflow; `collect` fails only when the batch cannot be collected.
 - **The environment** is the pod's: the image's, and what the pod template
   and the workflow set (`CARLA_EXECUTABLE`, a driver policy's variables,
   secrets). Nothing of the preparing pod's environment is recorded, unlike a
-  SLURM batch's `env_passthrough`.
+  SLURM batch's `env_passthrough`. The CARLA client is the one exception:
+  `run-task` selects the one its cases' `server.backend` needs before it
+  imports typesafe_carla -- mini-carla's ue58-dev
+  (`TYPESAFE_CARLA_CARLA_REF`, [The client](mini_carla.md#the-client)), as
+  `scenario` does -- whatever the image sets.
 - **Backends run as docker containers** (`backends.*`, `autoware.launcher.type:
   docker`) need a docker daemon, which a pod does not have: a batch that uses
   them runs under SLURM or locally.

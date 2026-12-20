@@ -741,6 +741,43 @@ def _task_settings(launcher: Any) -> SlurmSettings:
     return SlurmSettings.from_mapping(launcher)
 
 
+def _select_task_client(cases: list[dict[str, Any]], launcher_env: Any) -> None:
+    """Select the CARLA client *cases*' ``server.backend`` needs
+    (``carla_release.batch_client_ref``: mini-carla's ue58-dev), before
+    anything imports typesafe_carla, which loads its LibCarla on that first
+    import (#3864).
+
+    ``scenario`` selects it for the process it runs in, and a SLURM job
+    without ``launcher.remote_cwd`` inherits it, but a ``remote_cwd`` job
+    starts with none of the submitting shell's environment, and a Flyte pod
+    with its image's: the task selects it itself, as ``scenario`` does,
+    over the one the environment selects.  A ``launcher.env`` setting
+    ``TYPESAFE_CARLA_CARLA_REF`` (*launcher_env*) wins.  Once typesafe_carla
+    is loaded the client is the one it loaded, and the server manager says
+    what to set.
+    """
+    from ..carla_release import (  # noqa: PLC0415
+        CARLA_REF_ENV,
+        batch_client_ref,
+        select_client,
+    )
+
+    ref = batch_client_ref(cases, launcher_env)
+    if ref is None or os.environ.get(CARLA_REF_ENV, "").strip() == ref:
+        return
+    if "typesafe_carla.carla" in sys.modules:
+        logger.warning(
+            "server.backend needs the %s client, but typesafe_carla is loaded "
+            "already with %s=%s",
+            ref,
+            CARLA_REF_ENV,
+            os.environ.get(CARLA_REF_ENV, ""),
+        )
+        return
+    logger.info("server.backend needs the %s client: %s=%s", ref, CARLA_REF_ENV, ref)
+    select_client(ref)
+
+
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
     layout = BatchLayout(manifest_path.resolve().parent.parent)
@@ -781,6 +818,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     if settings.headless:
         for name in ("DISPLAY", "WAYLAND_DISPLAY"):
             os.environ.pop(name, None)
+    _select_task_client(cases, settings.env)
 
     signal.signal(signal.SIGTERM, _raise_interrupt)
     signal.signal(signal.SIGUSR1, _raise_interrupt)

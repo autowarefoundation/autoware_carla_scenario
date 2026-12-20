@@ -73,6 +73,12 @@ of its own selects is still found; a sweep over what selects the backend
 value, and when the cases' backends differ only a literal
 `server.backend=`/`server=` on the command line is read. A glob
 (`scenario=cut_in/*`) is decided by its first match, as without a sweep. A
+task of a [SLURM](slurm.md) or [Flyte](flyte.md) batch selects the client
+itself, as `scenario` does, before it imports typesafe_carla: the one its
+cases' `server.backend` needs when they agree, whatever the node's or the
+pod's environment selects -- a job with `launcher.remote_cwd` and a Flyte
+pod have none of the submitting shell's. Only `launcher.env` setting
+`TYPESAFE_CARLA_CARLA_REF` wins over it. A
 program that drives the framework itself, or a pytest suite, sets the variable
 before anything imports typesafe_carla:
 

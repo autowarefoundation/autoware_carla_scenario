@@ -29,13 +29,17 @@ ue58-dev's RPC and lays out its world snapshots as its ``--carla-ref``
 (default ``TYPESAFE_CARLA_CARLA_REF``) says; the one a run starts inherits the
 run's variable (ue58-dev), whose snapshots the 1.0 client cannot read, so a
 run on it needs :data:`MINI_CARLA_CLIENT_REF`, which ``scenario`` selects
-itself (:func:`client_ref_for_backend`).
+itself (:func:`client_ref_for_backend`), and so does a SLURM or Flyte batch's
+task (:func:`batch_client_ref`).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import os
-from typing import Optional
+from collections.abc import Iterable, Mapping, MutableMapping
+from pathlib import Path
+from typing import Any, Optional
 
 __all__ = [
     "CARLA_REF_ENV",
@@ -44,11 +48,14 @@ __all__ = [
     "MINI_CARLA_CLIENT_REF",
     "MINI_CARLA_VERSION_TAG",
     "backend_client_problem",
+    "batch_client_ref",
     "client_ref_for_backend",
     "client_server_mismatch",
     "default_max_steer_angle_deg",
     "default_steer_exponent",
+    "installed_library",
     "note_server_version",
+    "select_client",
     "select_default_client",
     "server_family",
     "server_is_mini_carla",
@@ -68,7 +75,7 @@ CARLA_LIB_ENV = "TYPESAFE_CARLA_LIB"
 ``typesafe_carla.carla`` sets it to the library of its installation it
 loaded, so a process started from this one with another :data:`CARLA_REF_ENV`
 would load the same library again unless it is taken out
-(``examples.run.client_environment``)."""
+(:func:`select_client`)."""
 
 DEFAULT_CARLA_REF = "1.0"
 """The LibCarla the framework's client uses unless :data:`CARLA_REF_ENV` says
@@ -115,6 +122,63 @@ def client_ref_for_backend(backend: str) -> Optional[str]:
     return None
 
 
+def installed_library(path: str) -> bool:
+    """Whether *path* is one of the LibCarla libraries the installed
+    typesafe_carla ships (``typesafe_carla/_native``), rather than a build of
+    the user's own."""
+    spec = importlib.util.find_spec("typesafe_carla")
+    if spec is None or spec.origin is None:
+        return False
+    native = (Path(spec.origin).parent / "_native").resolve()
+    return Path(path).resolve().is_relative_to(native)
+
+
+def select_client(ref: str, environ: Optional[MutableMapping[str, str]] = None) -> None:
+    """Select the client *ref* (:data:`CARLA_REF_ENV`) in *environ*
+    (``os.environ``), for typesafe_carla's first import in this process and
+    for every process started from it.
+
+    :data:`CARLA_LIB_ENV` is taken out when it names a library of the
+    installed typesafe_carla: importing ``typesafe_carla.carla`` sets it to
+    the one it loaded, which would win over *ref*.  One of the user's own
+    builds is kept.
+    """
+    env = os.environ if environ is None else environ
+    env[CARLA_REF_ENV] = ref
+    library = env.get(CARLA_LIB_ENV)
+    if library is not None and installed_library(library):
+        del env[CARLA_LIB_ENV]
+
+
+def batch_client_ref(
+    cases: Iterable[Any], launcher_env: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """The client a task of a batch (a SLURM or Flyte task, ``slurm.worker``)
+    selects for its *cases* (the manifest's, each with its resolved
+    ``config``), or ``None`` to keep the one its environment selects.
+
+    The one their ``server.backend`` needs (:func:`client_ref_for_backend`),
+    when they all need the same one: ``scenario`` selects it itself for the
+    process it runs in (#3864), but a task starts in the environment its
+    scheduler gives it, which with ``launcher.remote_cwd`` or Flyte holds
+    none of the submitting shell's.  ``None`` when the cases need none
+    (CARLA), different ones, or *launcher_env* (``launcher.env``, which the
+    job script exports) sets :data:`CARLA_REF_ENV` itself: what the user
+    chose wins, and the server manager says if it cannot work.
+    """
+    if launcher_env is not None and CARLA_REF_ENV in launcher_env:
+        return None
+    refs: set[Optional[str]] = set()
+    for case in cases:
+        config = case.get("config") if isinstance(case, Mapping) else None
+        server = config.get("server") if isinstance(config, Mapping) else None
+        backend = server.get("backend") if isinstance(server, Mapping) else None
+        refs.add(client_ref_for_backend(backend) if isinstance(backend, str) else None)
+    if len(refs) != 1:
+        return None
+    return refs.pop()
+
+
 def backend_client_problem(backend: str) -> Optional[str]:
     """Say what is wrong when the client selected cannot speak to *backend*.
 
@@ -128,7 +192,8 @@ def backend_client_problem(backend: str) -> Optional[str]:
     return (
         f"server.backend={backend} speaks LibCarla {wanted}'s RPC, but the client "
         f"selected is {CARLA_REF_ENV}={selected or 'ue5-dev'}: it would time out "
-        f"waiting for the simulator's world. `scenario` selects it itself; "
+        "waiting for the simulator's world. `scenario` and a SLURM or Flyte "
+        "batch's tasks select it themselves; "
         f"elsewhere set {CARLA_REF_ENV}={wanted} in the environment before "
         "anything imports typesafe_carla."
     )

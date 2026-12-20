@@ -4583,6 +4583,106 @@ def test_the_worker_takes_its_slot_in_launcher_port_lock_dir(
     assert status is not None and "stop here" in status.get("error")
 
 
+_MINI = {"server": {"backend": "mini_carla"}}
+_REMOTE = {"remote_cwd": "work", "python": "python3"}
+
+
+@pytest.mark.parametrize(
+    ("launcher", "configs", "selected"),
+    [
+        # The three ways a task starts: SLURM without remote_cwd (the
+        # submitting shell's variables, which a program submitting from its
+        # own main() may not have set), SLURM with remote_cwd and Flyte (none
+        # of them): each selects mini-carla's client itself (#3864).
+        ({}, [_MINI], "ue58-dev"),
+        (_REMOTE, [_MINI, _MINI], "ue58-dev"),
+        ({"type": "flyte"}, [_MINI], "ue58-dev"),
+        # launcher.env's choice wins, as the job script exports it.
+        ({**_REMOTE, "env": {"TYPESAFE_CARLA_CARLA_REF": "1.0"}}, [_MINI], "1.0"),
+        # CARLA's client is the environment's, and so is a chunk's whose
+        # cases need different ones.
+        (_REMOTE, [{"server": {"backend": "carla"}}], "1.0"),
+        ({"type": "flyte"}, [{}], "1.0"),
+        (_REMOTE, [_MINI, {"server": {"backend": "carla"}}], "1.0"),
+    ],
+)
+def test_a_task_selects_the_client_its_backend_needs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    launcher: dict[str, Any],
+    configs: list[dict[str, Any]],
+    selected: str,
+) -> None:
+    import typesafe_carla
+
+    from autoware_carla_scenario.carla_release import (
+        CARLA_LIB_ENV,
+        CARLA_REF_ENV,
+        backend_client_problem,
+    )
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import worker
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=len(configs))
+    manifest = read_json(layout.manifest)
+    manifest["launcher"] = launcher
+    for case, config in zip(manifest["cases"], configs):
+        case.update(scenario="x", overrides=[], stem="S", config=config)
+    write_json(layout.manifest, manifest)
+    seen: dict[str, Any] = {}
+
+    def acquire(*_args: object, **_kw: object) -> Any:
+        # Where the task starts its server: the issue's repro.
+        seen["ref"] = os.environ.get(CARLA_REF_ENV)
+        seen["lib"] = os.environ.get(CARLA_LIB_ENV)
+        seen["problem"] = backend_client_problem("mini_carla")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(worker, "acquire_slot", acquire)
+    monkeypatch.setattr(run, "load_scenario_plugins", lambda: None)
+    monkeypatch.setattr(run, "_cap_malloc_arenas", lambda: None)
+    # A task's process as it starts: the package selected CARLA 1.0's client
+    # (carla_release.select_default_client), typesafe_carla not yet loaded,
+    # and the library a submitting process loaded handed over with its
+    # variables (launcher.env_passthrough's TYPESAFE_CARLA_*).
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    shipped = Path(typesafe_carla.__file__).parent / "_native" / "libtypesafe_carla.so"
+    monkeypatch.setenv(CARLA_LIB_ENV, str(shipped))
+    monkeypatch.delitem(sys.modules, "typesafe_carla.carla", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGUSR1)}
+    try:
+        assert worker.run_task(layout.manifest, 0, 0) == 1
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    assert seen["ref"] == selected
+    if selected == "ue58-dev":
+        assert seen["problem"] is None
+        # The library of the client it replaced would win over the ref.
+        assert seen["lib"] is None
+    else:
+        assert seen["lib"] == str(shipped)
+
+
+def test_a_task_leaves_the_client_typesafe_carla_loaded_already(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.carla_release import CARLA_REF_ENV
+    from autoware_carla_scenario.slurm import worker
+
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.setitem(sys.modules, "typesafe_carla.carla", SimpleNamespace())
+    worker._select_task_client([{"config": _MINI}], {})
+    # Too late to change: the server manager says what to set.
+    assert os.environ[CARLA_REF_ENV] == "1.0"
+    monkeypatch.setenv(CARLA_REF_ENV, "ue58-dev")
+    worker._select_task_client([{"config": _MINI}], {})
+    assert os.environ[CARLA_REF_ENV] == "ue58-dev"
+
+
 def test_a_failing_task_port_propagates_and_releases_the_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
