@@ -43,7 +43,7 @@ route:
       lanes_right: {}             # {} = any
       opposite_lane: "yes"        # any | yes | no (bare YAML yes/no accepted)
       shape: straight             # any | straight | curved_left | curved_right
-      stop_line: any              # at the segment's end (its last lanelet, up to where it ends)
+      stop_line: any              # at the segment's end (its last lanelet, or the next junction's entry)
       traffic_light_stop_line: any
     - kind: junction
       turn: left                  # any | left | right | straight
@@ -184,8 +184,8 @@ lanelet with a `turn_direction` tag):
 | `lanes_kerb`, `lanes_offside` | `{min, max}` counts | The same, the side named by the traffic: towards the kerb, and towards opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `lanes_left` / `lanes_right` or these, not both. |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
-| `stop_line` | `any` / `yes` / `no` | Whether its **last** lanelet owns a stop line (any of the three patterns `has_stop_line` uses) that the segment reaches. A last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m): `yes` never matches a route that ends before the stop line, and `no` matches one that does. |
-| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether its last lanelet's stop line is a traffic light's -- one the segment reaches, as for `stop_line`. |
+| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line (any of the three patterns `has_stop_line` uses). Its **last** lanelet's stop line counts when the segment reaches it: a last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m), so `yes` never matches a route that ends before the stop line, and `no` matches one that does. A segment followed by a junction segment also ends at a stop line the junction's **first** lanelet owns at its entry -- before its start or at most 2 m into it: Autoware maps put the stop line, a traffic light's included, on the junction lanelet, so the lane leading into it owns none. A segment not followed by a junction segment reads its last lanelet only. |
+| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether that stop line is a traffic light's -- one the segment ends at, as for `stop_line`. |
 | `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:

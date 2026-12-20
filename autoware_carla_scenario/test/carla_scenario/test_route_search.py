@@ -778,6 +778,59 @@ class TestLanes:
         assert ends(99.0, "yes") == [(road_in, 49.0)]
         assert (road_in, 49.0) not in ends(99.0, "no")
 
+    @pytest.mark.parametrize(
+        ("stop_x", "reached"),
+        [(-12.0, True), (-10.0, True), (-8.5, True), (-5.0, False)],
+    )
+    def test_a_stop_line_at_the_entry_of_the_junction_it_leads_into(
+        self, stop_x: float, reached: bool
+    ) -> None:
+        """Autoware maps put the stop line on the junction lanelet: the lane
+        leading into the junction ends at it when it lies before the junction
+        lanelet's start or at most 2 m into it."""
+        lanelet_map = rm.crossroads(junction_stop_x=stop_x)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        into_w = (rm.W_IN1, rm.W_IN2, rm.J[("W", "E")])
+
+        def found(**stops: str) -> bool:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"max": 100}, lanes_left={"max": 0}, **stops),
+                    _junction(turn="straight"),
+                ],
+            )
+            return into_w in [m.lanelet_ids for m in matches]
+
+        assert found(stop_line="yes") is reached
+        assert found(traffic_light_stop_line="yes") is reached
+        assert found(stop_line="no") is not reached
+        assert found(traffic_light_stop_line="no") is not reached
+
+    def test_a_stop_sign_s_line_at_the_junction_entry(self) -> None:
+        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        matches = _find(
+            road,
+            segments=[
+                _lane(stop_line="yes", traffic_light_stop_line="no"),
+                _junction(turn="straight"),
+            ],
+        )
+        assert [m.lanelet_ids for m in matches] == [(rm.S_IN, rm.J[("S", "N")])]
+
+    def test_a_lane_not_led_into_a_junction_reads_its_last_lanelet_only(
+        self,
+    ) -> None:
+        """Without a junction segment after it, a segment ending at the
+        junction does not read the junction lanelets' stop lines."""
+        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        assert _find(road, segments=[_lane(stop_line="yes")]) == []
+        alone = _find(road, segments=[_lane(stop_line="no")])
+        assert (rm.W_IN1, rm.W_IN2) in [m.lanelet_ids for m in alone]
+        assert (rm.S_IN,) in [m.lanelet_ids for m in alone]
+
     def test_no_lane_beside(self, road: tuple[Any, Any]) -> None:
         matches = _find(road, segments=[_lane(lanes_right={"max": 0}, stop_line="yes")])
         assert matches == []
