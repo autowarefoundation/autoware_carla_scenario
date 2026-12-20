@@ -55,6 +55,7 @@ __all__ = [
     "MAX_SEED",
     "check_seed",
     "check_whole_number",
+    "check_whole_numbers",
     "derived_seed",
     "fnv1a_32",
     "resolve_seed",
@@ -150,6 +151,25 @@ def check_whole_number(key: str, value: Any) -> int:
     if ratio is not None and ratio(value)[1] != 1:
         raise ValueError(f"{key} must be a whole number, got {shown(value)}")
     return whole
+
+
+def check_whole_numbers(key: str, value: Any) -> tuple[int, ...]:
+    """*value*, a config's field of whole numbers (ids, say), as a tuple of
+    ``int``: each one checked by :func:`check_whole_number`, so ``587.5`` or
+    ``True`` is refused rather than read as 587 or 1.  A bare number (or a
+    0-d numpy array) is the one number, and a string is one value, refused,
+    not its characters.
+
+    Raises:
+        ValueError: naming *key*, for any item that is no whole number.
+    """
+    if (
+        isinstance(value, (str, bytes))
+        or not hasattr(value, "__iter__")
+        or getattr(value, "ndim", None) == 0  # a 0-d numpy array
+    ):
+        value = (value,)
+    return tuple(check_whole_number(key, item) for item in value)
 
 
 def check_seed(key: str, seed: int) -> int:
