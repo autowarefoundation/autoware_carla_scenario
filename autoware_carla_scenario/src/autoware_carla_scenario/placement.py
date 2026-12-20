@@ -159,6 +159,33 @@ def _readable_edge(
     return readable, readable_value
 
 
+def _jump_edge(
+    read_at: Callable[[float], Optional[float]],
+    low: float,
+    low_value: float,
+    high: float,
+    high_value: float,
+    least_jump: float,
+) -> Optional[tuple[float, float]]:
+    """Bisect ``[low, high]`` for where ``read_at`` jumps, keeping the half it
+    changes more across, and return the point before the jump and what it
+    reads there: :func:`_readable_edge`'s where it reads nothing inside.
+    ``None`` when the half it ends on changes by *least_jump* or less: it
+    does not jump there."""
+    while high - low > _MIN_INTERVAL_M:
+        mid = 0.5 * (low + high)
+        value = read_at(mid)
+        if value is None:
+            return _readable_edge(read_at, low, low_value, mid)
+        if abs(value - low_value) >= abs(high_value - value):
+            high, high_value = mid, value
+        else:
+            low, low_value = mid, value
+    if abs(high_value - low_value) <= least_jump:
+        return None
+    return low, low_value
+
+
 def solve_along(
     read_at: Callable[[float], Optional[float]],
     target: float,
@@ -189,12 +216,13 @@ def solve_along(
     :data:`_LOOSE_TOLERANCE_FACTOR` times *tolerance* of *target* is taken
     too, rather than scanned past.
 
-    Where the measure starts or stops reading between two reads -- it reads
-    nothing past a stop line, say -- the edge is narrowed down by bisection
-    too, and the stretch from the read beside it to the edge is searched
-    like any other: a *target* reached only there, between the last read and
-    the edge, is found, and so is one the edge itself reads within
-    *tolerance* of, the last point before the measure stops reading (#3857).
+    Where the measure starts or stops reading between two reads, or jumps
+    away from *target* after nearing it -- past a stop line it reads nothing,
+    or the next stop line, say -- the edge is narrowed down by bisection too,
+    and the stretch from the read beside it to the edge is searched like any
+    other: a *target* reached only there, between the last read and the
+    edge, is found, and so is one the edge itself reads within the loose
+    tolerance of (#3857).
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -206,6 +234,11 @@ def solve_along(
         raise ValueError(f"solve_along(): empty interval [{low}, {high}]")
     previous_s = low
     previous: Optional[float] = None
+    # The read before *previous*, to tell a measure nearing the target from
+    # one moving away from it.
+    before_previous: Optional[float] = None
+    # How near the target an edge, like the end of a bisection, may read.
+    loose = _LOOSE_TOLERANCE_FACTOR * tolerance
     lowest = float("inf")
     highest = float("-inf")
     # The first pair of reads that straddle the target with no crossing
@@ -220,28 +253,44 @@ def solve_along(
         if i > 0 and s <= previous_s:
             break
         value = read_at(s)
-        # The measure starts or stops reading between the two reads: the
-        # target may lie between the one that reads and the edge (#3857).
-        # ``beside`` is the s that reads, its value, and the s that does not.
-        beside: Optional[tuple[float, float, float]] = None
+        # Where the measure stops reading, or jumps away from *target* after
+        # nearing it, between the two reads -- past a stop line it reads
+        # nothing, or the next stop line -- or starts reading, the target
+        # may lie between the read beside the edge and the edge itself, a
+        # stretch no pair of reads straddles (#3857).
+        edge: Optional[tuple[float, float, float, float]] = None
         if i > 0 and previous is not None and value is None:
-            beside = (previous_s, previous, s)
+            edge = (
+                previous_s,
+                previous,
+                *_readable_edge(read_at, previous_s, previous, s),
+            )
         elif i > 0 and previous is None and value is not None:
-            beside = (s, value, previous_s)
-        if beside is not None:
-            near, near_value, unreadable = beside
-            edge, edge_value = _readable_edge(read_at, near, near_value, unreadable)
+            edge = (s, value, *_readable_edge(read_at, s, value, previous_s))
+        elif (
+            previous is not None
+            and value is not None
+            and before_previous is not None
+            and abs(previous - target) < abs(before_previous - target)
+            and abs(value - target) > abs(previous - target)
+            and (previous < target) == (value < target)
+        ):
+            jump = _jump_edge(read_at, previous_s, previous, s, value, loose)
+            if jump is not None:
+                edge = (previous_s, previous, *jump)
+        if edge is not None:
+            near, near_value, edge_s, edge_value = edge
             lowest = min(lowest, edge_value)
             highest = max(highest, edge_value)
-            # Before the read beside it where it starts reading, after it
-            # where it stops: the edge is first along s in the one case only.
-            if previous is None and abs(edge_value - target) <= tolerance:
-                return edge
+            # Where it starts reading the edge comes first along s; where it
+            # stops or jumps, the stretch before the edge does.
+            if near > edge_s and abs(edge_value - target) <= loose:
+                return edge_s
             if (near_value < target) != (edge_value < target):
                 low_s, low_value, high_s, high_value = (
-                    (near, near_value, edge, edge_value)
-                    if near < edge
-                    else (edge, edge_value, near, near_value)
+                    (near, near_value, edge_s, edge_value)
+                    if near < edge_s
+                    else (edge_s, edge_value, near, near_value)
                 )
                 found = _narrow(
                     read_at,
@@ -257,8 +306,8 @@ def solve_along(
                     return found
                 if not jumped:
                     jumped, jump_low, jump_high = True, low_s, high_s
-            if previous is not None and abs(edge_value - target) <= tolerance:
-                return edge
+            if near < edge_s and abs(edge_value - target) <= loose:
+                return edge_s
         if value is not None:
             lowest = min(lowest, value)
             highest = max(highest, value)
@@ -279,6 +328,7 @@ def solve_along(
                     return found
                 if not jumped:
                     jumped, jump_low, jump_high = True, previous_s, s
+        before_previous = previous
         previous_s, previous = s, value
     if lowest > highest:
         raise ValueError(
@@ -544,20 +594,28 @@ def place_at_stop_line_distance(
     and the lanelet change: *spawn*'s ``t`` and ``heading`` are kept, and
     the measure is read for an ego standing with them (#3858).
 
-    A *distance_m* of 0 puts the front bumper on the stop line: the last
-    point before the measure stops reading it, as the measure reads a stop
-    line under the front bumper as 0 m ahead (#3857).
+    Small positive distances, up to the line, are found too (#3857).  0 is
+    refused: the measure stops reading at the line -- past it, it reads
+    nothing or the next stop line -- so an ego placed on it, nudged by
+    float error once spawned, may start with no stop line ahead.
 
     Raises:
         ValueError: When no point of that lane is *distance_m* before a stop
             line, saying what distances it does reach; when *distance_m* is
             negative, which the measure never reads (a stop line passed is
-            not the one ahead).
+            not the one ahead); when it is 0 (or NaN), see above.
     """
     if distance_m < 0.0:
         raise ValueError(
             f"{STOP_LINE_DISTANCE_M} cannot read {distance_m:g}: it reads the "
             "distance to a stop line ahead, never a negative one"
+        )
+    if not distance_m > 0.0:
+        # 0 (or NaN): a pose on the line reads nothing, or the next stop
+        # line, once CARLA has nudged it by float error (#3857).
+        raise ValueError(
+            f"{STOP_LINE_DISTANCE_M} cannot be placed at {distance_m:g}: the "
+            "distance must be positive, as the measure stops reading at the line"
         )
     ahead: list[int] = []
     # Where the spawn lanelet meets the next one, or a branch overlaps its

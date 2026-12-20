@@ -162,18 +162,45 @@ def _stops_reading(s: float) -> float | None:
     return None if s > 5.2 else 5.2 - s
 
 
-@pytest.mark.parametrize(("target", "expected"), [(0.1, 5.1), (0.3, 4.9), (0.0, 5.2)])
+@pytest.mark.parametrize(("target", "expected"), [(0.1, 5.1), (0.3, 4.9)])
 def test_the_solver_finds_a_target_between_the_last_read_and_where_it_stops(
     target: float, expected: float
 ) -> None:
-    # Read at 5.0 (0.2) and 5.5 (nothing): 0.1 and 0 lie only between the
-    # last read and the edge, which no pair of reads straddles (#3857).
+    # Read at 5.0 (0.2) and 5.5 (nothing): 0.1 lies only between the last
+    # read and the edge, which no pair of reads straddles (#3857).
     s = solve_along(_stops_reading, target, 0.0, 10.0)
 
     assert s == pytest.approx(expected, abs=1e-3)
     value = _stops_reading(s)
     assert value is not None
     assert value == pytest.approx(target, abs=1e-3)
+
+
+def test_the_solver_takes_an_edge_within_its_loose_tolerance() -> None:
+    # Stops reading at s = 5.1, where it reads 0.104: as near 0.1 as a
+    # bisection's end may read, and as near as the measure comes.
+    def stops_short(s: float) -> float | None:
+        return None if s > 5.1 else 5.204 - s
+
+    s = solve_along(stops_short, 0.1, 0.0, 10.0)
+
+    assert s == pytest.approx(5.1, abs=1e-3)
+
+
+@pytest.mark.parametrize(("target", "expected"), [(0.1, 5.103), (0.05, 5.153)])
+def test_the_solver_finds_a_target_between_the_last_read_and_a_jump_away(
+    target: float, expected: float
+) -> None:
+    # Falls 1 per metre to 0.003 at s = 5.2, then jumps to 58 and falls on,
+    # as stop_line_distance_m does once it reads the next stop line: read at
+    # 5.0 (0.203) and 5.5 (57.9), the target lies before the jump (#3857).
+    def jumps_away(s: float) -> float:
+        return 5.203 - s if s <= 5.2 else 63.4 - s
+
+    s = solve_along(jumps_away, target, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(expected, abs=1e-3)
+    assert jumps_away(s) == pytest.approx(target, abs=1e-3)
 
 
 def test_the_solver_finds_a_target_between_where_it_starts_and_the_first_read() -> None:
@@ -211,30 +238,59 @@ def _stop_line_distance_at(pose: Lanelet2Pose, bumpers: Bumpers) -> float | None
     )
 
 
-@pytest.mark.parametrize("distance", [0.1, 0.3, 0.0])
-def test_the_fixture_map_s_stop_line_is_reached_up_to_the_line(
-    monkeypatch: pytest.MonkeyPatch, distance: float
+@pytest.mark.parametrize(
+    ("spawn", "distance"),
+    [
+        # The measure reads 0.06 m, then nothing 0.5 m further on.
+        (Lanelet2Pose(lanelet_id=27, s=60.0), 0.1),
+        (Lanelet2Pose(lanelet_id=27, s=60.0), 0.3),
+        # It reads 0.04 m, then the next stop line, 58 m on.
+        (Lanelet2Pose(lanelet_id=551, s=0.0), 0.1),
+        (Lanelet2Pose(lanelet_id=439, s=0.0), 0.1),
+        (Lanelet2Pose(lanelet_id=439, s=0.0), 0.3),
+        # Turned from the lane, with an offset.
+        (Lanelet2Pose(lanelet_id=19, s=60.0, heading=-0.5), 0.1),
+        (Lanelet2Pose(lanelet_id=19, s=60.0, t=1.2, heading=0.3), 0.05),
+    ],
+)
+def test_the_fixture_map_s_stop_line_is_reached_close_to_the_line(
+    monkeypatch: pytest.MonkeyPatch, spawn: Lanelet2Pose, distance: float
 ) -> None:
-    """Refused on lanelet 27, where the measure reads 0.06 m and then nothing
-    0.5 m further on (#3857).  0 m is the front bumper on the stop line, which
-    the measure reads as 0 m ahead."""
+    """Refused where no pair of reads 0.5 m apart straddles the distance
+    (#3857)."""
     from autoware_carla_scenario.placement import place_at_stop_line_distance
 
     _fixture_map(monkeypatch)
     bumpers = Bumpers(front=2.4, rear=2.4)
 
-    pose = place_at_stop_line_distance(
-        Lanelet2Pose(lanelet_id=27, s=60.0), distance, ego_bumpers=bumpers
-    )
+    pose = place_at_stop_line_distance(spawn, distance, ego_bumpers=bumpers)
 
+    assert (pose.t, pose.heading) == (spawn.t, spawn.heading)
     value = _stop_line_distance_at(pose, bumpers)
     assert value is not None
-    # Within solve_along's loose tolerance: 0.3 falls in a small step of the
-    # measure where the lane's heading changes.
+    # Within solve_along's loose tolerance: the measure steps by a few
+    # centimetres where the lane's heading changes.
     assert value == pytest.approx(distance, abs=0.01)
 
 
-def test_the_fixture_map_s_stop_line_placement_keeps_the_spawn_s_t_and_heading(
+@pytest.mark.parametrize("distance", [0.0, math.nan])
+def test_the_stop_line_itself_is_refused(
+    monkeypatch: pytest.MonkeyPatch, distance: float
+) -> None:
+    """On the line the measure stops reading: nudged by float error, the ego
+    would start with no stop line ahead, or the next one."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    with pytest.raises(ValueError, match="must be positive"):
+        place_at_stop_line_distance(
+            Lanelet2Pose(lanelet_id=27, s=60.0),
+            distance,
+            ego_bumpers=Bumpers(front=2.4, rear=2.4),
+        )
+
+
+def test_the_stop_line_placement_keeps_the_spawn_offset_and_heading(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The ego was moved onto the centreline and turned along the lane, and
