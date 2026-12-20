@@ -31,7 +31,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .runs import RunCase
+from .runs import RunCase, pair_keys
 from .trajectory import (
     TICK_HZ,
     Trajectory,
@@ -416,6 +416,7 @@ def compare_runs(
 ) -> DiffReport:
     """Every case of either side, compared with the other side's run of it."""
     tol = tolerances or Tolerances()
+    base, candidate = pair_keys(base, candidate)
     before = {case.key: case for case in base}
     after = {case.key: case for case in candidate}
     keys = list(before) + [key for key in after if key not in before]
