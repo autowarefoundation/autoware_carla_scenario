@@ -295,7 +295,8 @@ def expand_sweep(
             route search and bindings, or constraints for more than one
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
-            expands to, or an argument sets a key a drawn case sets, or one
+            expands to, or a ``sweep.distinct`` key no lanelet case sets
+            (#3871), or an argument sets a key a drawn case sets, or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
             :func:`hydra_sweep_overrides`), which every case would be given
             and none composes with (#3740).
@@ -362,6 +363,9 @@ def expand_sweep(
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
         picks = [pick for _ in combos for pick in picks]
         lanelet_cases = base_cases
+        # Before any case is dropped: a key no case sets would read the same
+        # for every case and keep only the first (#3871).
+        _refuse_distinct_keys_unset(base_cases, _distinct_keys(sweep.get("distinct")))
         # sweep.distinct keeps the first case of a start that the relations
         # hold for (#2691): after them, unless the ODD draws come between,
         # which put cases of one start apart (a lanelet case may run under
@@ -1905,6 +1909,32 @@ def _bind_case(
             )
             raw[moved] = result.lanelet_id_override
     return values, raw, None
+
+
+def _refuse_distinct_keys_unset(
+    cases: Sequence[Sequence[str]], distinct: Sequence[str]
+) -> None:
+    """Refuse a ``sweep.distinct`` key that none of the lanelet *cases* sets
+    (#3871): it reads as unset, the same for every case, so it distinguishes
+    nothing -- and alone it keeps only the first case.  Such a key is a
+    misspelling, or one only the config, an argument, the distributions or
+    the ODD draws set, none of which ``sweep.distinct`` reads.  No cases,
+    nothing to refuse.
+
+    Raises:
+        ValueError: If a key of *distinct* is set by none of *cases*.
+    """
+    if not cases or not distinct:
+        return
+    set_keys = {_override_key(o) for case in cases for o in case}
+    unset = [key for key in distinct if key not in set_keys]
+    if unset:
+        raise ValueError(
+            f"sweep.distinct names {', '.join(unset)}, which no lanelet case "
+            "sets (its target key, sweep.bindings or the grid), so it would read "
+            "the same for every case and keep only the first; the cases set "
+            f"{', '.join(sorted(set_keys))}. Drop or correct the key."
+        )
 
 
 def _distinct_cases(
