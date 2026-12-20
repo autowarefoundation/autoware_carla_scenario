@@ -37,6 +37,7 @@ from autoware_carla_scenario.slurm.manifest import BatchLayout
 from autoware_carla_scenario.slurm.ports import (
     CarlaWatchdog,
     PortSlot,
+    _server_processes,
     carla_processes_on_port,
     kill_carla_on_port,
 )
@@ -48,6 +49,8 @@ from ._slurm_ports import port_range
 #: A fake simulator: runs its "server" (a sleep, which carries none of the
 #: arguments) as a child, writes that child's pid beside itself and waits.
 _FAKE_SIMULATOR = '#!/bin/sh\nsleep 120 &\necho $! > "$0.pid"\nwait\n'
+#: One that, and whose "server", ignore ``SIGTERM``: only a ``SIGKILL`` stops it.
+_STUBBORN_SIMULATOR = "#!/bin/sh\ntrap '' TERM\n" + _FAKE_SIMULATOR.split("\n", 1)[1]
 
 
 def _alive(pid: int) -> bool:
@@ -68,10 +71,13 @@ class _Servers:
         self.started: list[subprocess.Popen[bytes]] = []
         self.managers: list[CarlaServerManager] = []
 
-    def start(self, backend: str) -> tuple[subprocess.Popen[bytes], int]:
+    def start(
+        self, backend: str, *, stubborn: bool = False
+    ) -> tuple[subprocess.Popen[bytes], int]:
         """Launch one; the watchdog leading its group, and the child's pid."""
         fake = self.tmp_path / f"fake-{backend}"
-        fake.write_text(_FAKE_SIMULATOR, encoding="utf-8")
+        source = _STUBBORN_SIMULATOR if stubborn else _FAKE_SIMULATOR
+        fake.write_text(source, encoding="utf-8")
         fake.chmod(0o755)
         manager = CarlaServerManager(port=self.port, backend=backend)
         self.managers.append(manager)
@@ -123,18 +129,19 @@ def _wait_gone(pid: int, timeout_s: float = 10.0) -> bool:
 _BACKENDS = pytest.mark.parametrize("backend", [BACKEND_CARLA, BACKEND_MINI_CARLA])
 
 
+@pytest.mark.parametrize("stubborn", [False, True], ids=["exits", "ignores-term"])
 @_BACKENDS
 def test_the_port_cleanup_finds_and_stops_the_whole_server(
-    servers: _Servers, backend: str
+    servers: _Servers, backend: str, stubborn: bool
 ) -> None:
     """A mini-carla's command line has no marker: it was not found, and its
     slot was released while it still ran (#3850).  A launcher's child, which
     has none either, is found and stopped with it."""
-    watchdog, server = servers.start(backend)
+    watchdog, server = servers.start(backend, stubborn=stubborn)
     found = carla_processes_on_port(servers.port)
     assert watchdog.pid in found
     assert server in found
-    assert kill_carla_on_port(servers.port, grace_s=5.0) == []
+    assert kill_carla_on_port(servers.port, grace_s=1.0 if stubborn else 5.0) == []
     assert watchdog.wait(timeout=10) is not None
     assert _wait_gone(server), "the server outlived the cleanup"
     assert carla_processes_on_port(servers.port) == []
@@ -210,23 +217,68 @@ def _cleanup_lines(script: str) -> str:
     return match.group(0)
 
 
+@pytest.mark.parametrize("stubborn", [False, True], ids=["exits", "ignores-term"])
 @_BACKENDS
 def test_the_job_script_stops_the_server_of_a_killed_worker(
-    servers: _Servers, tmp_path: Path, backend: str
+    servers: _Servers, tmp_path: Path, backend: str, stubborn: bool
 ) -> None:
     """The job script's fallback stops the whole server, mini-carla's too
-    (#3850)."""
+    (#3850), one that ignores ``SIGTERM`` with the ``SIGKILL``; under a
+    ``set -e`` too, which a kill of what is already gone must not end before
+    the port file is removed."""
     layout = BatchLayout(tmp_path / "batch")
     manifest = {"python": "/venv/bin/python", "cwd": str(tmp_path), "env": {}}
     script = job_script(layout, manifest, SlurmSettings(), 0)
-    watchdog, server = servers.start(backend)
+    watchdog, server = servers.start(backend, stubborn=stubborn)
     port_file = tmp_path / "0-0.port"
     port_file.write_text(f"{servers.port}\n", encoding="utf-8")
-    subprocess.run(
-        ["bash", "-c", f"PORT_FILE={port_file}\n{_cleanup_lines(script)}"],
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"set -eu\nPORT_FILE={port_file}\n{_cleanup_lines(script)}echo finished",
+        ],
         check=True,
         timeout=60,
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    assert result.stdout == "finished\n"
     assert watchdog.wait(timeout=10) is not None
     assert _wait_gone(server), "the server outlived the job script"
     assert not port_file.exists()
+
+
+def test_the_job_script_finds_the_groups_again_before_the_sigkill() -> None:
+    """A group found before the ``SIGTERM`` may be gone 5 s later and its id
+    another group's: the ``SIGKILL`` goes to the groups found then."""
+    block = _cleanup_lines(
+        job_script(
+            BatchLayout(Path("/b")),
+            {"python": "/venv/bin/python", "cwd": "/w", "env": {}},
+            SlurmSettings(),
+            0,
+        )
+    )
+    lines = [line.strip() for line in block.splitlines()]
+    sleep = lines.index("sleep 5")
+    kill = next(i for i, line in enumerate(lines) if "kill -KILL -- $groups" in line)
+    assert sleep < lines.index("groups=$(marked_groups)", sleep) < kill
+
+
+def test_a_remembered_group_with_nothing_left_is_dropped(servers: _Servers) -> None:
+    """kill_carla_on_port remembers a server's group past its leader, but not
+    past its last process: the id may then lead another task's group."""
+    process = subprocess.Popen(
+        ["sleep", "120"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        pids, groups = _server_processes(servers.port, {process.pid})
+        assert (pids, groups) == ([process.pid], {process.pid})
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+    assert _server_processes(servers.port, {process.pid}) == ([], set())

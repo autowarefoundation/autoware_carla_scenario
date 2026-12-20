@@ -407,7 +407,10 @@ def _server_processes(port: int, groups: set[int]) -> tuple[list[int], set[int]]
 
     A process that has exited counts no more, reaped or not: a zombie's
     ``cmdline`` is empty, so it never carries the port's marker, and a zombie
-    in a group is passed over.
+    in a group is passed over.  A group of *groups* with no process left is
+    dropped: Linux reuses no pid as a group's id while the group has a member,
+    but once it is empty the id may lead another group (another task's
+    server), which must not be signalled.
     """
     marker = f"-carla-rpc-port={port}".encode()
     marked: list[int] = []
@@ -429,6 +432,8 @@ def _server_processes(port: int, groups: set[int]) -> tuple[list[int], set[int]]
                 groups = groups | {pid}
         if state != b"Z":
             members.append((pid, group))
+    live = {group for _pid, group in members}
+    groups = {group for group in groups if group in live}
     pids = sorted({*marked, *(pid for pid, group in members if group in groups)})
     return pids, groups
 
@@ -470,7 +475,8 @@ def kill_carla_on_port(
     process group one of them leads: the server's, which its watchdog leads
     (:func:`_server_processes`).  The watchdog ignores ``SIGTERM`` and exits
     once the server has; a group is remembered, so that what is left of it
-    still counts, and is killed, once its leader is gone.
+    still counts, and is killed, once its leader is gone -- while anything is
+    left of it: the ``SIGKILL`` goes only to the groups found then.
 
     A process ignoring ``SIGTERM`` for *grace_s* gets ``SIGKILL``, which then
     has *kill_wait_s* to take effect.  Only processes of this user can be
