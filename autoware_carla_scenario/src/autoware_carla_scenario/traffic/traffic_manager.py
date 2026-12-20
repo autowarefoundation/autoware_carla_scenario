@@ -146,10 +146,12 @@ _STRAIGHT_MAX_DEG: float = 45.0
 #: Ways out under :data:`_STRAIGHT_MAX_DEG` turning less than this many
 #: degrees more than the straightest are equally straight, and the leftmost of
 #: them is the straight one -- as netconvert picks it in right-hand traffic
-#: (a symmetric Y-fork's left leg is its ``s``, the right leg ``R``).  Every
-#: other way is a turn to its side, a partial one (``L``/``R``) if it turns
-#: little: a highway off-ramp bearing 25 deg right, a turn pocket splitting
-#: off 12 deg left.  netconvert's choice in left-hand traffic is not mirrored:
+#: (a symmetric Y-fork's left leg is its ``s``, the right leg ``R``).  A way
+#: within this many degrees of the straight one's heading change goes its way
+#: and is straight on too: CARLA gives a junction's entry a waypoint per lane
+#: through it, so a leg can come twice.  Every other way is a turn to its
+#: side, a partial one (``L``/``R``) if it turns little: a highway off-ramp
+#: bearing 25 deg right, a turn pocket splitting off 12 deg left.  netconvert's choice in left-hand traffic is not mirrored:
 #: the TrafficManager backend does not know the map's traffic side.
 _STRAIGHTER_BY_DEG: float = 5.0
 #: A way out turning more than this many degrees either way turns the vehicle
@@ -3517,7 +3519,10 @@ def _pick_branch(
     - straight: exactly one branch, if any turns less than
       :data:`_STRAIGHT_MAX_DEG` -- of those turning less than
       :data:`_STRAIGHTER_BY_DEG` more than the straightest, the leftmost;
-    - left: any other branch turning left that is not a turnaround; right
+    - left: any other branch turning left, more than
+      :data:`_STRAIGHTER_BY_DEG` from the straight one's heading change (a
+      branch going its way, such as another lane through the junction
+      beside it, is straight on too), that is not a turnaround; right
       likewise.
 
     LEFT and RIGHT take their branch nearest a 90 deg turn.  The SUMO backend
@@ -3555,10 +3560,14 @@ def _pick_branch(
     else:
         best_score = math.inf
         for diff, branch in turns:
+            side = diff < 0.0 if direction is TurnDirection.LEFT else diff > 0.0
             if (
-                branch is not straight
+                side
+                # A leg going the straight one's way -- another lane of
+                # it, which the junction's entry gives a waypoint of its
+                # own -- is straight on too.
+                and (straight is None or abs(diff - straight_diff) > _STRAIGHTER_BY_DEG)
                 and abs(diff) <= _TURNAROUND_MIN_DEG
-                and (diff < 0.0) == (direction is TurnDirection.LEFT)
                 and abs(diff - target) < best_score
             ):
                 best_score = abs(diff - target)

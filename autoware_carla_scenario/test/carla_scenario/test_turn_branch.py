@@ -108,6 +108,21 @@ def test_the_entry_heading_is_what_the_turn_is_measured_from() -> None:
         ((0.0, -50.0, -100.0), TurnDirection.LEFT, -100.0),
         # A turnaround is no turn.
         ((0.0, -170.0), TurnDirection.LEFT, None),
+        # Legs going the straight one's way -- another lane through the
+        # junction beside it -- are straight on, not turns.
+        ((0.0, 0.0), TurnDirection.RIGHT, None),
+        ((0.0, 0.0), TurnDirection.LEFT, None),
+        ((0.0, 0.0), TurnDirection.STRAIGHT, 0.0),
+        ((-0.0, -0.0), TurnDirection.RIGHT, None),
+        ((-0.0, -0.0), TurnDirection.LEFT, None),
+        ((0.0, -3.0, -90.0), TurnDirection.RIGHT, None),
+        ((0.0, -3.0, -90.0), TurnDirection.LEFT, -90.0),
+        ((0.0, -3.0, -90.0), TurnDirection.STRAIGHT, -3.0),
+        ((-4.0, 0.0), TurnDirection.RIGHT, None),
+        ((0.0, -2.0), TurnDirection.RIGHT, None),
+        ((0.0, 3.0), TurnDirection.RIGHT, None),
+        ((-1.6, -1.6, 90.0), TurnDirection.LEFT, None),
+        ((-1.6, -1.6, 90.0), TurnDirection.RIGHT, 90.0),
     ],
 )
 def test_ways_out_are_classed_about_as_netconvert_labels_them(
