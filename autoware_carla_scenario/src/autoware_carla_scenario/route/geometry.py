@@ -83,6 +83,7 @@ __all__ = [
     "APPROACH_SAME_MAX_DEG",
     "BESIDE_MAX_TURN_DEG",
     "CROSSWALK_WINDOW_M",
+    "ENTRY_STOP_LINE_M",
     "Crosswalk",
     "JUNCTION_RADIUS_M",
     "JunctionMember",
@@ -95,6 +96,7 @@ __all__ = [
     "junction_turn",
     "paths_from_left",
     "polylines_cross",
+    "shared_features",
     "shared_lead",
 ]
 
@@ -104,6 +106,11 @@ MAX_PATH_LANELETS = 8
 
 #: A stop line further than this (m) beyond a lanelet's end is not on it.
 _ON_STOP_LINE_M = 0.1
+
+#: How far (m) into a junction lanelet a stop line it owns may lie and still
+#: be the stop line of the lane leading into it: Autoware maps put the stop
+#: line on the junction lanelet, at its entry (:meth:`MapFeatures.approach_stop_lines`).
+ENTRY_STOP_LINE_M = 2.0
 
 #: Entering within this many degrees of the ego's own heading is the ego's
 #: approach; ignored.
@@ -1191,6 +1198,40 @@ class MapFeatures:
                 return True
         return False
 
+    def approach_stop_lines(
+        self,
+        last: ConstLanelet,
+        end_s: float,
+        junction: Optional[ConstLanelet] = None,
+    ) -> tuple[bool, bool]:
+        """``(stop line, traffic light's stop line)``: whether a stretch of
+        road ending *end_s* (m) along *last* reaches a stop line, and one of a
+        traffic light.
+
+        A stop line *last* owns counts when it is no further along *last*
+        than *end_s* (:meth:`stop_line_by`; all of them when *end_s* is its
+        end).  With *junction*, the junction lanelet the road leads into, a
+        stop line *junction* owns counts too when it lies at its entry: before
+        its start or at most :data:`ENTRY_STOP_LINE_M` into it.  Autoware maps
+        put the stop line, a traffic light's included, on the junction
+        lanelet, so the lane before it owns none.
+        """
+        stop_line = self.has_stop_line(last)
+        traffic_light = self.has_traffic_light_stop_line(last)
+        if end_s < self.length(last) - 1e-9:
+            # Cut short of its last lanelet's end, the road reaches only the
+            # stop lines up to where it ends (#2807).
+            stop_line = stop_line and self.stop_line_by(last, end_s, False)
+            traffic_light = traffic_light and self.stop_line_by(last, end_s, True)
+        if junction is not None:
+            stop_line = stop_line or self.stop_line_by(
+                junction, ENTRY_STOP_LINE_M, False
+            )
+            traffic_light = traffic_light or self.stop_line_by(
+                junction, ENTRY_STOP_LINE_M, True
+            )
+        return stop_line, traffic_light
+
     def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
         """Where on *lanelet* *element*'s stop line is (m along it), or -1.
 
@@ -1526,6 +1567,25 @@ class MapFeatures:
                     if cid not in found:
                         found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
         return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
+
+
+#: The last map's :class:`MapFeatures` (:func:`shared_features`).  A list,
+#: so it is set without ``global``.
+_SHARED: list[MapFeatures] = []
+
+
+def shared_features(
+    lanelet_map: LaneletMap, routing_graph: RoutingGraph
+) -> MapFeatures:
+    """*lanelet_map*'s :class:`MapFeatures`, made once per map and shared by
+    whatever reads the same map -- the adversities' scene, a sweep's
+    bindings, a construction zone, a turn indicator named by the traffic --
+    so its per-lanelet caches and traffic side are read once.  One map at a
+    time: asked of another, it is made again for that one (and the last
+    map let go).  *routing_graph* is *lanelet_map*'s."""
+    if not _SHARED or _SHARED[0].map is not lanelet_map:
+        _SHARED[:] = [MapFeatures(lanelet_map, routing_graph)]
+    return _SHARED[0]
 
 
 def junction_turn(features: MapFeatures, way: list[ConstLanelet]) -> str:
