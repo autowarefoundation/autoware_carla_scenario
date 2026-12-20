@@ -591,10 +591,17 @@ class CarlaBackend(Backend):
         return super().knob(attribute, controls)
 
     def check_supported(self, odd: Any) -> None:
-        """Refuse *odd* as openodd's ``Backend.check_supported`` does, and
-        when its binding (or its Python ``OddAttribute``) gives a built-in
-        probe a ``unit`` other than the one the probe returns (:func:`_binding_unit_problems`)."""
+        """Refuse *odd* as openodd's ``Backend.check_supported`` does, and as
+        :meth:`check_units` does."""
         super().check_supported(odd)
+        self.check_units(odd)
+
+    def check_units(self, odd: Any) -> None:
+        """Refuse *odd* when its binding (or its Python ``OddAttribute``)
+        gives a built-in probe a ``unit`` other than the one the probe
+        returns (:func:`_binding_unit_problems`).  Only that: an ODD with
+        concepts the sampler cannot set still judges a run, so
+        :func:`~.registry.resolve_odd` checks this alone (#3874)."""
         problems = _binding_unit_problems(odd, self.probes)
         if problems:
             raise ValueError(f"ODD {odd.name}: " + "; ".join(problems))

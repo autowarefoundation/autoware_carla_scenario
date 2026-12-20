@@ -1154,6 +1154,23 @@ MODULES:
         with pytest.raises(ValueError, match=re.escape(message)):
             CARLA_BACKEND.check_supported(odd)
 
+    def test_a_python_attribute_on_a_traffic_probe_is_checked_too(self) -> None:
+        """A traffic parameter's spread (a ``ParameterProbe``) is a built-in
+        probe too, with the parameter's unit (#3874)."""
+        probe, unit = TRAFFIC_PROBES["vehicle_min_gap_m_mean"]
+        assert unit == "m"
+        CARLA_BACKEND.check_supported(self._python_odd(probe, "m"))
+        message = (
+            "the built-in probe vehicle_min_gap_m_mean returns m, "
+            "not the attribute's unit ft"
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            CARLA_BACKEND.check_supported(self._python_odd(probe, "ft"))
+
+    @pytest.mark.parametrize("unit", ["count", "Count"])
+    def test_a_count_is_no_unit_on_a_unitless_probe_in_python(self, unit: str) -> None:
+        CARLA_BACKEND.check_supported(self._python_odd(probes.lane_count, unit))
+
     @pytest.mark.parametrize("unit", ["km/h", "kph", ""])
     def test_a_python_attribute_in_a_built_in_probes_own_unit_is_accepted(
         self, unit: str
@@ -1224,6 +1241,52 @@ class TestRegistry:
         assert "small" in odd_registry.odd_names()
         with pytest.raises(ValueError, match="bundled"):
             register_odd("default", small_odd)
+
+    def test_a_python_odd_with_a_built_in_probes_wrong_unit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A Python ODD that is only resolved -- a single run judges with it,
+        never sampling it -- is unit-checked too (#3874)."""
+        monkeypatch.setattr(openodd_registry, "_REGISTRY", {})
+        unit = {"value": "m/s"}
+
+        def windy_odd() -> OddDefinition:
+            wind = OddAttribute(
+                "environment.wind_speed",
+                probes.wind_speed_kmh,
+                unit=unit["value"],
+                buckets=[0, 10, 30],
+            )
+            return OddDefinition(
+                "windy",
+                [wind],
+                [OddModule("calm", include_and=[wind.less_than(10)])],
+                roots=["calm"],
+            )
+
+        register_odd("windy", windy_odd)
+        message = "the built-in probe wind_speed_kmh returns km/h, not the attribute's"
+        with pytest.raises(ValueError, match=re.escape(message)):
+            resolve_odd("windy")
+        with pytest.raises(ValueError, match=re.escape(message)):
+            resolve_odd(windy_odd())
+        unit["value"] = "km/h"
+        assert resolve_odd("windy").name == "windy"
+
+    def test_only_the_unit_check_runs_on_resolving(self) -> None:
+        """Resolving checks the units, not what the sampler can set: a
+        concept CARLA cannot bring about still judges a run."""
+        name = "environment_conditions.environment_conditions.temperature"
+        temperature = OddAttribute(name, lambda world: None, unit="C")
+        odd = OddDefinition(
+            "warm",
+            [temperature],
+            [OddModule("warm", include_and=[temperature.at_least(10)])],
+            roots=["warm"],
+        )
+        with pytest.raises(ValueError, match="cannot bring about"):
+            CARLA_BACKEND.check_supported(odd)
+        assert resolve_odd(odd) is odd
 
     def test_an_unknown_name_is_refused(self) -> None:
         with pytest.raises(ValueError, match="no ODD named"):
