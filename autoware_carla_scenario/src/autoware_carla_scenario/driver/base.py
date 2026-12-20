@@ -239,12 +239,19 @@ class DriverCameraLens:
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "DriverCameraLens":
         """Return a lens built from a plain mapping (e.g. a Hydra node).
 
+        A null setting is its default, as an absent one (``linear_cde: null``
+        is ``[1.0, 0.0, 0.0]``; a null ``principal_point`` is refused as an
+        absent one is).
+
         Raises:
-            ValueError: If *mapping* holds a key this config does not define.
+            ValueError: If *mapping* holds a key this config does not define,
+                a list setting is not a list (a number, a string or a mapping;
+                #3844), or a setting is out of its domain.
         """
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
+        from ..utils.config import null_as_default  # noqa: PLC0415
 
-        values = _checked(cls, mapping)
+        values = null_as_default(cls, _checked(cls, mapping))
         for key in (
             "principal_point",
             "pixeldist_to_angle_poly",
@@ -252,8 +259,17 @@ class DriverCameraLens:
             "linear_cde",
         ):
             if key in values:
+                raw = values[key]
+                # A scalar would fail iterating with a TypeError naming no
+                # key, and a string or a mapping be read item by item (#3844).
+                if isinstance(raw, (str, bytes, Mapping)) or not isinstance(
+                    raw, Sequence
+                ):
+                    raise ValueError(
+                        f"lens.{key} must be a list of numbers, got {raw!r}"
+                    )
                 # Checked before float(), which would take true as 1.0.
-                values[key] = [_number(f"lens.{key}", v) for v in values[key]]
+                values[key] = [_number(f"lens.{key}", v) for v in raw]
         return cls(**values)
 
 
