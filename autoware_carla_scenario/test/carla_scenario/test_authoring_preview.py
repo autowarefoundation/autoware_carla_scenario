@@ -284,7 +284,9 @@ def test_the_command_selects_mini_carlas_client_and_fails_without_a_result(
         seen["ref"] = os.environ.get(CARLA_REF_ENV)
         return preview.PreviewResult(str(tmp_path), None, None, result, 0, [])
 
-    monkeypatch.setattr(preview, "run_preview", fake_run)
+    # main() sets the run directory up (_prepare), then runs (_run).
+    monkeypatch.setattr(preview, "_prepare", lambda document, run_dir: run_dir)
+    monkeypatch.setattr(preview, "_run", fake_run)
     assert preview.main([str(doc_path), "-o", str(tmp_path / "run")]) == status
     assert seen["ref"] == MINI_CARLA_CLIENT_REF
 
@@ -476,7 +478,9 @@ def test_the_command_prints_only_the_json_line_on_stdout(
         print("chatter")  # noqa: T201
         return preview.PreviewResult(str(tmp_path), None, None, {"passed": True}, 0, [])
 
-    monkeypatch.setattr(preview, "run_preview", fake_run)
+    # main() sets the run directory up (_prepare), then runs (_run).
+    monkeypatch.setattr(preview, "_prepare", lambda document, run_dir: run_dir)
+    monkeypatch.setattr(preview, "_run", fake_run)
     assert preview.main([str(doc_path), "-o", str(tmp_path / "run")]) == 0
     out, err = capsys.readouterr()
     assert out.count("\n") == 1
@@ -528,3 +532,163 @@ def test_the_starter_runs_on_mini_carla_and_leaves_a_recording(
         if '"type": "plan"' in line or '"type":"plan"' in line
     ]
     assert plans and all(p["debug_scalars"]["n_actors"] >= 1 for p in plans)
+
+
+def _bad_document(tmp_path: Path, kind: str) -> tuple[Path, str]:
+    """A document path the command cannot use, and what its error says."""
+    if kind == "directory":
+        path = tmp_path / "empty"
+        path.mkdir()
+        return path, f"Error: {path}: cannot be read: [Errno 21] Is a directory"
+    if kind == "missing":
+        path = tmp_path / "missing.yaml"
+        return path, f"Error: {path}: no such file"
+    path = tmp_path / "doc.yaml"
+    if kind == "invalid":
+        data = new_document().to_yaml_dict()
+        data["timeout_seconds"] = "abc"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path, f"Error: {path}: not a scenario document:"
+    path.write_text("- a\n- list\n", encoding="utf-8")
+    return path, f"Error: {path}: "  # then load_document's own ValueError
+
+
+@pytest.mark.parametrize("kind", ["directory", "missing", "invalid", "list"])
+def test_the_command_reports_a_document_it_cannot_read(
+    kind: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One ``Error:`` line, as ``scenario-document`` prints, not a traceback;
+    nothing written (#3763)."""
+    doc_path, error = _bad_document(tmp_path, kind)
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    out = tmp_path / "out"
+    assert preview.main([str(doc_path), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(error)
+    assert "Traceback" not in captured.err
+    if kind == "list":
+        assert "scenario document mapping" in captured.err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("where", ["file", "under_file"])
+def test_the_command_reports_an_output_directory_it_cannot_make(
+    where: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``-o`` naming a file, or a path under one, is one ``Error:`` line and
+    exit status 1, and the file is left alone (#3763)."""
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    occupied = tmp_path / "existing"
+    occupied.write_text("mine")
+    out = occupied if where == "file" else occupied / "out"
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    assert preview.main([str(doc_path), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    reason = "File exists" if where == "file" else "Not a directory"
+    assert captured.err == f"Error: {out}: cannot be written: {reason}\n"
+    assert occupied.read_text() == "mine"
+
+
+def test_an_unwritable_run_directory_is_an_os_error_naming_it(
+    tmp_path: Path,
+) -> None:
+    """The library raises an ``OSError`` still, one naming the directory."""
+    (tmp_path / "out").write_text("mine")
+    with pytest.raises(preview.RunDirectoryUnwritable, match="cannot be written"):
+        preview.run_preview(new_document(), tmp_path / "out")
+    assert issubclass(preview.RunDirectoryUnwritable, OSError)
+
+
+def test_ctrl_c_in_the_run_is_left_to_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Ctrl-C during the run: ``scenario`` prints its one line and re-raises,
+    and the preview lets the interrupt through (the process dies by SIGINT)
+    without a line of its own (#3763)."""
+    import signal  # noqa: PLC0415
+
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    doc = new_document()
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(doc), encoding="utf-8")
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "_main", interrupted)
+    # run.main() installs its quiet hook and SIGTERM handler: put them back.
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(KeyboardInterrupt) as raised:
+            preview.main([str(doc_path), "-o", str(tmp_path / "out")])
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "scenario: interrupted\n"
+    # The hook run.main() installed silences this very interrupt.
+    assert isinstance(sys.excepthook, run._QuietInterruptHook)
+    assert sys.excepthook.exc is raised.value
+
+
+def test_ctrl_c_while_the_document_is_read_exits_130(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Before the run there is nothing of the run's to stop: one line, 130."""
+    from autoware_carla_scenario.authoring import persistence  # noqa: PLC0415
+
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+
+    def interrupted(path: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(persistence, "load_document", interrupted)
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    excepthook = sys.excepthook
+    assert preview.main([str(doc_path), "-o", str(tmp_path / "out")]) == 130
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "preview: interrupted\n"
+    assert sys.excepthook is excepthook
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_unwritable_conf_directory_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The path that could not be made is named when it is not ``-o``."""
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "conf").write_text("mine")
+    monkeypatch.setattr(preview, "_run_scenario", lambda argv: 0)
+    assert preview.main([str(doc_path), "-o", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"Error: {out}: cannot be written: {out / 'conf' / 'scenario'}: "
+        "Not a directory\n"
+    )
+    assert (out / "conf").read_text() == "mine"
