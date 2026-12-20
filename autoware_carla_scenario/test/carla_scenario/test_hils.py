@@ -32,6 +32,7 @@ from autoware_carla_scenario.hils.measurements import (
 )
 
 from ._fake_world import ActorsById, FakeActorList
+from ._sticky_vehicle import StickyControlVehicle
 
 hilspy = pytest.importorskip("hilspy")
 
@@ -4190,6 +4191,45 @@ def test_an_ackermann_command_drives_carlas_controller() -> None:
     entity.on_tick(None, 0.0)
     control = entity.actor.controls[-1]
     assert (control.steer, control.speed) == (pytest.approx(0.1), pytest.approx(5.0))
+
+
+def _applied(entity: Any, vehicle: StickyControlVehicle, command: Any) -> None:
+    """Apply *command* (``None``, or a ``(mode, fields)``), fresh, to *vehicle*."""
+    entity._command = command
+    entity._command_at = time.monotonic()
+    entity._apply(vehicle)
+
+
+def test_a_stale_brake_after_an_ackermann_command_reaches_carla() -> None:
+    # CARLA's client drops a vehicle control equal to the last one it sent
+    # through the handle, and an Ackermann control does not change what it
+    # sent: the stale brake equals the brake before the first command (#3868).
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig, HilsEgoEntity
+
+    entity = HilsEgoEntity(HilsEgoConfig(stale_s=60.0, on_stale="brake"))
+    vehicle = StickyControlVehicle()
+    _applied(entity, vehicle, None)
+    assert vehicle.braking()
+    for _ in range(2):
+        _applied(entity, vehicle, ("ackermann", {"speed": 5.0}))
+        assert vehicle.ackermann_active
+        entity._command_at -= 61.0
+        entity._apply(vehicle)
+        assert vehicle.braking()
+
+
+def test_a_control_equal_to_the_one_before_an_ackermann_command_reaches_carla() -> None:
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoEntity
+
+    entity = HilsEgoEntity()
+    vehicle = StickyControlVehicle()
+    control = ("control", {"throttle": 0.6, "gear": 3.0})
+    _applied(entity, vehicle, control)
+    sent = vehicle.server_control
+    _applied(entity, vehicle, ("ackermann", {"speed": 5.0}))
+    _applied(entity, vehicle, control)
+    assert not vehicle.ackermann_active
+    assert vehicle.server_control == sent
 
 
 def test_a_negative_ackermann_speed_reaches_carla_signed() -> None:

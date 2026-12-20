@@ -517,11 +517,12 @@ class HilsEgoEntity(ExternallyDrivenEgo):
             else:
                 logger.info("The ECUs' command is fresh again")
         if command is None or (not fresh and self._config.on_stale == "brake"):
-            actor.apply_control(_carla.VehicleControl(brake=1.0))
+            self._send_control(actor, _carla.VehicleControl(brake=1.0))
             return
         mode, fields = command
         if mode == "ackermann":
-            actor.apply_ackermann_control(
+            self._send_ackermann_control(
+                actor,
                 _carla.VehicleAckermannControl(
                     steer=fields.get("steer", 0.0),
                     steer_speed=fields.get("steer_speed", 0.0),
@@ -530,10 +531,11 @@ class HilsEgoEntity(ExternallyDrivenEgo):
                     speed=fields.get("speed", 0.0),
                     acceleration=fields.get("acceleration", 0.0),
                     jerk=fields.get("jerk", 0.0),
-                )
+                ),
             )
             return
-        actor.apply_control(
+        self._send_control(
+            actor,
             _carla.VehicleControl(
                 throttle=min(max(fields.get("throttle", 0.0), 0.0), 1.0),
                 steer=min(max(fields.get("steer", 0.0), -1.0), 1.0),
@@ -543,7 +545,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
                 manual_gear_shift=fields.get("manual_gear_shift", 0.0) >= 0.5,
                 # CARLA's gear is a 32-bit int: a larger one would raise.
                 gear=int(min(max(fields.get("gear", 0.0), _GEAR_MIN), _GEAR_MAX)),
-            )
+            ),
         )
 
 
