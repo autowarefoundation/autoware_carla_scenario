@@ -11,7 +11,11 @@ network is the singleton's.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Union
+import operator
+from typing import TYPE_CHECKING, Any, Optional, Union
+
+from ..enum_settings import enum_setting
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -40,6 +44,44 @@ def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
         if int(member) == value:
             return name
     return "Unknown"
+
+
+def traffic_light_state_setting(key: str, value: Any) -> carla.TrafficLightState:
+    """*value* of the parameter *key* as a :class:`carla.TrafficLightState`:
+    a member, a member's name in any case (``"Green"``, ``"GREEN"``), or a
+    member's value as the plain int typesafe_carla's ``get_state()`` gives.
+
+    A name compared unequal to every state, so a condition on it never fired,
+    and an action passed it to ``set_state`` mid-run, which raised (#3791).
+
+    Raises:
+        ValueError: naming *key*, for anything else (a boolean, an int that
+            is no state's value, an unknown name).
+    """
+    import typesafe_carla.carla as carla  # noqa: PLC0415 -- this helper is CARLA-side by definition
+
+    kind = carla.TrafficLightState
+    if isinstance(value, kind):
+        return value
+    if not isinstance(value, (bool, str)):
+        try:
+            # get_state()'s plain int, or a numpy integer.
+            index = operator.index(value)
+        except TypeError:
+            pass
+        else:
+            for member in kind.names.values():
+                if int(member) == index:
+                    return member
+    try:
+        # A name in any case is that member.
+        return enum_setting(key, kind, value)
+    except ValueError:
+        names = ", ".join(kind.names)
+        raise ValueError(
+            f"{key} must be one of TrafficLightState's members ({names}), a "
+            f"member's name or its int value, not {shown(value)}"
+        ) from None
 
 
 def lanelet2_traffic_light_id_to_opendrive_controller_id(

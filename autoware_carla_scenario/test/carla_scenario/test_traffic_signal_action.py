@@ -5,9 +5,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from typing import Any, List
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+import typesafe_carla.carla as carla
 
 from autoware_carla_scenario.actions.traffic_signal import (
     TrafficLightTarget,
@@ -98,7 +99,7 @@ class TestTrafficSignalActionAll:
         tl1 = _FakeTrafficLight()
         tl2 = _FakeTrafficLight()
         world = _FakeWorld([tl1, tl2])
-        state = MagicMock(name="Green")
+        state = carla.TrafficLightState.Green
 
         action = TrafficSignalAction(
             state=state,
@@ -116,7 +117,7 @@ class TestTrafficSignalActionAll:
         world = _FakeWorld([tl1, tl2])
 
         action = TrafficSignalAction(
-            state=MagicMock(),
+            state=carla.TrafficLightState.Green,
             lanelet2_traffic_light_ids=TrafficLightTarget.ALL,
             label="freeze_test",
         )
@@ -131,7 +132,7 @@ class TestTrafficSignalActionAll:
         world = _FakeWorld([tl1, tl2])
 
         action = TrafficSignalAction(
-            state=MagicMock(),
+            state=carla.TrafficLightState.Green,
             lanelet2_traffic_light_ids=TrafficLightTarget.ALL,
             freeze=False,
             label="no_freeze_test",
@@ -153,7 +154,7 @@ class TestTrafficSignalActionNone:
         world = _FakeWorld([tl])
 
         action = TrafficSignalAction(
-            state=MagicMock(),
+            state=carla.TrafficLightState.Green,
             lanelet2_traffic_light_ids=None,
             label="nop_test",
         )
@@ -183,7 +184,7 @@ class TestTrafficSignalActionByLanelet2Ids:
         tl1 = _FakeTrafficLight(opendrive_id="sig_1")
         tl2 = _FakeTrafficLight(opendrive_id="sig_other")
         world = _FakeWorld([tl1, tl2])
-        state = MagicMock(name="Red")
+        state = carla.TrafficLightState.Red
 
         with (
             patch(_PATCH_CONTROLLER_ID, return_value=100),
@@ -206,7 +207,7 @@ class TestTrafficSignalActionByLanelet2Ids:
         tl2 = _FakeTrafficLight(opendrive_id="sig_2")
         tl3 = _FakeTrafficLight(opendrive_id="sig_other")
         world = _FakeWorld([tl1, tl2, tl3])
-        state = MagicMock(name="Green")
+        state = carla.TrafficLightState.Green
 
         def fake_controller_id(ll2_id: int):
             return {242: 100, 460: 200}.get(ll2_id)
@@ -238,7 +239,7 @@ class TestTrafficSignalActionByLanelet2Ids:
             patch(_PATCH_SIGNAL_IDS, return_value=[]),
         ):
             action = TrafficSignalAction(
-                state=MagicMock(),
+                state=carla.TrafficLightState.Green,
                 lanelet2_traffic_light_ids=[999],
                 label="unknown_id_test",
             )
@@ -251,7 +252,7 @@ class TestTrafficSignalActionByLanelet2Ids:
     def test_freeze_false_for_specific_ids(self) -> None:
         tl = _FakeTrafficLight(opendrive_id="sig_1")
         world = _FakeWorld([tl])
-        state = MagicMock(name="Yellow")
+        state = carla.TrafficLightState.Yellow
 
         with (
             patch(_PATCH_CONTROLLER_ID, return_value=100),
@@ -279,7 +280,7 @@ class TestTrafficSignalActionTick:
         """Verify action fires only after elapsed time passes the condition threshold."""
         tl = _FakeTrafficLight()
         world = _FakeWorld([tl])
-        state = MagicMock(name="Green")
+        state = carla.TrafficLightState.Green
 
         action = TrafficSignalAction(
             state=state,
@@ -300,7 +301,7 @@ class TestTrafficSignalActionTick:
         """Verify once=True prevents the action from firing again."""
         tl = _FakeTrafficLight()
         world = _FakeWorld([tl])
-        state1 = MagicMock(name="Green")
+        state1 = carla.TrafficLightState.Green
 
         action = TrafficSignalAction(
             state=state1,
@@ -323,7 +324,7 @@ class TestTrafficSignalActionTick:
         """Verify once=False allows repeated execution."""
         tl = _FakeTrafficLight()
         world = _FakeWorld([tl])
-        state = MagicMock(name="Red")
+        state = carla.TrafficLightState.Red
 
         action = TrafficSignalAction(
             state=state,
@@ -388,7 +389,7 @@ class TestTrafficSignalActionByLanes:
         # The opposite approach's, across the junction.
         opposite = _FakeStopLight(-3.5, 20.0, 0.0, -1.0)
         world = _FakeWorld([own, beside, opposite])
-        state = MagicMock(name="Red")
+        state = carla.TrafficLightState.Red
         with (
             patch(_PATCH_CONTROLLER_ID, return_value=None),
             _on(_ROAD),
@@ -406,7 +407,9 @@ class TestTrafficSignalActionByLanes:
             _on(None),
         ):
             TrafficSignalAction(
-                state=MagicMock(), lanelet2_traffic_light_ids=[77], label="none"
+                state=carla.TrafficLightState.Green,
+                lanelet2_traffic_light_ids=[77],
+                label="none",
             ).execute(_FakeWorld([light]))
         assert light._state is None
 
@@ -422,7 +425,9 @@ class TestTrafficSignalActionIdsAreChecked:
     def test_what_is_not_a_sequence_of_ids_is_refused(self, ids: Any) -> None:
         with pytest.raises(ValueError, match="lanelet2_traffic_light_ids") as raised:
             TrafficSignalAction(
-                state=MagicMock(), lanelet2_traffic_light_ids=ids, label="x"
+                state=carla.TrafficLightState.Green,
+                lanelet2_traffic_light_ids=ids,
+                label="x",
             )
         assert repr(ids) in str(raised.value)
         assert str(raised.value).startswith("x: ")
@@ -439,14 +444,16 @@ class TestTrafficSignalActionIdsAreChecked:
         ]
         for ids in given:
             action = TrafficSignalAction(
-                state=MagicMock(), lanelet2_traffic_light_ids=ids, label="x"
+                state=carla.TrafficLightState.Green,
+                lanelet2_traffic_light_ids=ids,
+                label="x",
             )
             assert action._lanelet2_ids == [int(i) for i in ids]
             assert all(type(i) is int for i in action._lanelet2_ids or [])
 
     def test_a_generator_is_read_once_and_kept(self) -> None:
         action = TrafficSignalAction(
-            state=MagicMock(),
+            state=carla.TrafficLightState.Green,
             lanelet2_traffic_light_ids=(i for i in (242, 460)),  # type: ignore[arg-type]
             label="x",
         )
@@ -463,7 +470,7 @@ class TestTrafficSignalActionRouteJunction:
         # int() would take junction 0.5 as 0 and True as 1 (#1474).
         with pytest.raises(ValueError, match="route_junction"):
             TrafficSignalAction(
-                state=MagicMock(),
+                state=carla.TrafficLightState.Green,
                 lanelet2_traffic_light_ids=TrafficLightTarget.ROUTE,
                 label="x",
                 route_junction=junction,
@@ -472,7 +479,7 @@ class TestTrafficSignalActionRouteJunction:
     def test_a_negative_junction_is_refused(self) -> None:
         with pytest.raises(ValueError, match="route_junction counts from 0"):
             TrafficSignalAction(
-                state=MagicMock(),
+                state=carla.TrafficLightState.Green,
                 lanelet2_traffic_light_ids=TrafficLightTarget.ROUTE,
                 label="x",
                 route_junction=-1,
@@ -481,7 +488,7 @@ class TestTrafficSignalActionRouteJunction:
     def test_a_whole_float_junction_is_read_as_an_int(self) -> None:
         whole: Any = 2.0
         action = TrafficSignalAction(
-            state=MagicMock(),
+            state=carla.TrafficLightState.Green,
             lanelet2_traffic_light_ids=TrafficLightTarget.ROUTE,
             label="x",
             route_junction=whole,
@@ -507,3 +514,22 @@ def test_the_log_names_the_state_on_every_python(
     with caplog.at_level(logging.INFO):
         action.execute(world)
     assert "set 1 traffic lights to Red " in caplog.text
+
+
+class TestTrafficSignalActionStateIsChecked:
+    """A state given by name is read as the action is built (#3791).
+
+    It was stored as is and raised in ``set_state`` once the action fired.
+    """
+
+    @pytest.mark.parametrize("given", ["Red", "RED", "red", 0], ids=repr)
+    def test_a_name_or_value_sets_the_member(self, given: Any) -> None:
+        light = _FakeTrafficLight()
+        action = TrafficSignalAction(given, TrafficLightTarget.ALL, label="red")
+        action.execute(_FakeWorld([light]))
+        assert light._state is carla.TrafficLightState.Red
+
+    @pytest.mark.parametrize("given", ["Blue", "", 7, -1, True, None, 0.0], ids=repr)
+    def test_what_is_no_state_is_refused_naming_the_parameter(self, given: Any) -> None:
+        with pytest.raises(ValueError, match="^state must be one of"):
+            TrafficSignalAction(given, [242], label="x")
