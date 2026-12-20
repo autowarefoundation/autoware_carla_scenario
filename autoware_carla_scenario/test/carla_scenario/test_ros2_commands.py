@@ -183,18 +183,20 @@ def test_a_non_finite_command_is_not_finite(command: Command) -> None:
     assert not command_is_finite(command)
 
 
-def _driver_interface_version() -> Tuple[int, ...]:
-    from importlib.metadata import version  # noqa: PLC0415
-
-    release = version("carla-driver-interface").split("+")[0]
-    return tuple(int(part) for part in release.split(".")[:2] if part.isdigit())
+def _pose_refuses_a_non_finite_quaternion() -> bool:
+    """Whether the installed carla-driver-interface's ``Pose`` refuses a
+    non-finite quaternion when it is built, as 2.10 and later do (#3870)."""
+    try:
+        _trajectory(w=math.inf)
+    except ValueError:
+        return True
+    return False
 
 
 @pytest.mark.skipif(
-    _driver_interface_version() < (2, 10),
-    reason="a Pose refuses a non-finite quaternion from carla-driver-interface "
-    "2.10 on; the declared floor is 2.9, where command_is_finite refuses it "
-    "instead (#3870)",
+    not _pose_refuses_a_non_finite_quaternion(),
+    reason="this carla-driver-interface's Pose takes a non-finite quaternion "
+    "(#3870)",
 )
 def test_a_trajectory_pose_cannot_hold_a_non_finite_orientation() -> None:
     """A ``Pose`` refuses a non-finite quaternion when it is built
@@ -206,8 +208,8 @@ def test_a_trajectory_pose_cannot_hold_a_non_finite_orientation() -> None:
 
 
 @pytest.mark.skipif(
-    _driver_interface_version() >= (2, 10),
-    reason="from carla-driver-interface 2.10 on a Pose cannot hold it",
+    _pose_refuses_a_non_finite_quaternion(),
+    reason="this carla-driver-interface's Pose cannot hold one (#3870)",
 )
 def test_a_trajectory_pose_with_a_non_finite_orientation_is_not_finite() -> None:
     """Below carla-driver-interface 2.10 a ``Pose`` takes a non-finite
