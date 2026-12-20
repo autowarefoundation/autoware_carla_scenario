@@ -1215,8 +1215,6 @@ class MapFeatures:
         put the stop line, a traffic light's included, on the junction
         lanelet, so the lane before it owns none.
         """
-        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
-
         stop_line = self.has_stop_line(last)
         traffic_light = self.has_traffic_light_stop_line(last)
         if end_s < self.length(last) - 1e-9:
@@ -1224,14 +1222,13 @@ class MapFeatures:
             # stop lines up to where it ends (#2807).
             stop_line = stop_line and self.stop_line_by(last, end_s, False)
             traffic_light = traffic_light and self.stop_line_by(last, end_s, True)
-        if junction is not None and not traffic_light:
-            for element in junction.regulatoryElements:
-                if not regulatory_element_stop_lines(element, set()):
-                    continue
-                if self._stop_line_s(junction, element) > ENTRY_STOP_LINE_M:
-                    continue
-                stop_line = True
-                traffic_light = traffic_light or self.is_traffic_light(element)
+        if junction is not None:
+            stop_line = stop_line or self.stop_line_by(
+                junction, ENTRY_STOP_LINE_M, False
+            )
+            traffic_light = traffic_light or self.stop_line_by(
+                junction, ENTRY_STOP_LINE_M, True
+            )
         return stop_line, traffic_light
 
     def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
