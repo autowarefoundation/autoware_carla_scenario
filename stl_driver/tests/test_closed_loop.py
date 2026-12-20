@@ -430,7 +430,7 @@ def test_a_parked_car_with_a_non_finite_velocity_and_size_is_still_stopped_behin
 
 class StopSignWorld(FakeWorld):
     """A straight road whose map set lists a stop line no light governs
-    (``stop_lines.json``, as autoware_carla_scenario writes it): the policy
+    (in its manifest, as autoware_carla_scenario writes it): the policy
     finds it on the map, as it would in a run."""
 
     def __init__(self, *args, map_id: str, **kwargs) -> None:
@@ -450,16 +450,24 @@ def test_it_stops_at_a_stop_line_stands_and_goes_on(tmp_path):
     and then on past the line, not stopping for it again."""
     import json
 
-    from stl_driver.policy import STOP_LINES_FILE
+    from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
     from tests.test_road import _MAP_ID, _write_map_set
 
     _write_map_set(tmp_path)
     line_m = 40.0
-    (tmp_path / _MAP_ID / STOP_LINES_FILE).write_text(
-        json.dumps(
-            {"stop_lines": [{"points": [[line_m, -1.75], [line_m, 1.75]], "heading_rad": 0.0}]}
-        )
+    directory = tmp_path / _MAP_ID
+    ego_lane = [[-50.0, 1.75], [1600.0, 1.75], [1600.0, -1.75], [-50.0, -1.75]]
+    line = {
+        "kind": "stop_sign",
+        "points": [[line_m, -1.75], [line_m, 1.75]],
+        "lanelets": [{"id": 100, "s": line_m + 50.0, "outline": ego_lane, "heading_rad": 0.0}],
+    }
+    (directory / "stop_lines.json").write_text(
+        json.dumps({"version": STOP_LINES_VERSION, "stop_lines": [line]})
     )
+    manifest = json.loads((directory / MANIFEST_FILE).read_text())
+    manifest["stop_lines"] = {"path": "stop_lines.json", "version": STOP_LINES_VERSION}
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
     policy = shared_policy()
     settings = policy.config.stop_sign
     front = policy.config.limits.ego_front_m()

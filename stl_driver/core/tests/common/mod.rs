@@ -8,7 +8,7 @@ pub mod scenario;
 
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{Actor, LightObservation, LightState};
-use stl_driver_core::stop_sign::StopLineObservation;
+use stl_driver_core::stop_sign::{StopLineKind, StopLineObservation};
 use stl_driver_core::{StepInput, StepOutput};
 
 pub struct World {
@@ -86,13 +86,16 @@ impl World {
             junction_exit_m: None,
             // The route starts at the rig: the line is as far along it as
             // it is ahead, and the map says nothing of one behind.
-            stop_line: self
+            stop_lines: self
                 .stop_sign_x
                 .filter(|sx| *sx >= self.x)
                 .map(|sx| StopLineObservation {
                     route_m: sx - self.x,
                     position: [sx, 0.0],
-                }),
+                    kind: StopLineKind::StopSign,
+                })
+                .into_iter()
+                .collect(),
         }
     }
 

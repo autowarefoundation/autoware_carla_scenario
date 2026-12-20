@@ -1282,62 +1282,113 @@ class _StopLineMap:
         return np.full(n, 5.0), np.full(n, 5.0)
 
 
-def _stop_line_map(directory: Path, lines: list[dict[str, Any]]) -> _StopLineMap:
-    from stl_driver.policy import STOP_LINES_FILE
+def _stop_line_map(
+    directory: Path, lines: list[dict[str, Any]], listed_version: int | None = 2
+) -> _StopLineMap:
+    """A set listing ``lines`` in its manifest, as autoware_carla_scenario
+    writes them; ``listed_version`` ``None`` lists no file."""
+    from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
 
-    (directory / STOP_LINES_FILE).write_text(json.dumps({"version": 1, "stop_lines": lines}))
+    (directory / "stop_lines.json").write_text(
+        json.dumps({"version": STOP_LINES_VERSION, "stop_lines": lines})
+    )
+    manifest: dict[str, Any] = {"map_id": "m", "formats": {}}
+    if listed_version is not None:
+        manifest["stop_lines"] = {"path": "stop_lines.json", "version": listed_version}
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
     return _StopLineMap(directory)
 
 
-#: A line across the ego's lane 30 m on, crossed the way the lane runs (+x).
-_ACROSS_AT_30 = {"points": [[30.0, -1.75], [30.0, 1.75]], "heading_rad": 0.0}
+#: The ego's lane (+x, y -1.75..1.75) and the oncoming one left of it.
+_EGO_LANE = {"y": (-1.75, 1.75), "heading_rad": 0.0}
+_ONCOMING_LANE = {"y": (1.75, 5.25), "heading_rad": math.pi}
 
 
-def test_the_stop_line_the_route_crosses_is_read_off_the_map_set(tmp_path):
-    from stl_driver.policy import _stop_line_ahead
+def _line(x: float, *lanes: dict[str, Any], kind: str = "stop_sign", y=None) -> dict[str, Any]:
+    """A line at ``x`` across ``lanes`` (the ego's by default), from ``y``
+    (the lanes' extent by default)."""
+    lanes = lanes or (_EGO_LANE,)
+    lo = min(lane["y"][0] for lane in lanes) if y is None else y[0]
+    hi = max(lane["y"][1] for lane in lanes) if y is None else y[1]
+    return {
+        "kind": kind,
+        "points": [[x, lo], [x, hi]],
+        "lanelets": [
+            {
+                "id": k,
+                "s": x,
+                "outline": [
+                    [-50.0, lane["y"][1]],
+                    [500.0, lane["y"][1]],
+                    [500.0, lane["y"][0]],
+                    [-50.0, lane["y"][0]],
+                ],
+                "heading_rad": lane["heading_rad"],
+            }
+            for k, lane in enumerate(lanes)
+        ],
+    }
 
-    road = _stop_line_map(tmp_path, [_ACROSS_AT_30])
+
+def _crossings(ctx, route=None):
+    from stl_driver.policy import _Crossings, _stop_lines_ahead
+
+    route = straight_route() if route is None else route
+    return _stop_lines_ahead(ctx, route, Pose.identity(), 0, _Crossings())
+
+
+def test_the_stop_lines_the_route_crosses_are_read_off_the_map_set(tmp_path):
+    road = _stop_line_map(tmp_path, [_line(30.0)])
     ctx = dataclasses.replace(context(route=straight_route()), map=road)
-    found = _stop_line_ahead(ctx, straight_route(), Pose.identity())
+    (found,) = _crossings(ctx)
     assert found["route_m"] == pytest.approx(30.0)
     assert found["position"] == pytest.approx([30.0, 0.0])
-    # The route given from 10 m behind the ego: still 30 m from the ego,
-    # 40 m from the route's first point.
+    assert found["kind"] == "stop_sign"
+    # The route given from 10 m behind the ego: 40 m from the route's first
+    # point; which line is ahead of the ego is the core's to say.
     behind = straight_route() - np.array([10.0, 0.0, 0.0])
-    assert _stop_line_ahead(ctx, behind, Pose.identity())["route_m"] == pytest.approx(40.0)
+    assert _crossings(ctx, behind)[0]["route_m"] == pytest.approx(40.0)
 
 
-def test_only_a_line_ahead_crossed_the_way_its_lane_runs_is_a_stop_line(tmp_path):
-    from stl_driver.policy import _stop_line_ahead
-
+def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
     lines = [
-        # Behind the ego.
-        {"points": [[-5.0, -1.75], [-5.0, 1.75]], "heading_rad": 0.0},
-        # The oncoming lane's, crossed against the way it runs.
-        {"points": [[20.0, -1.75], [20.0, 1.75]], "heading_rad": math.pi},
+        _line(50.0, kind="road_marking"),
+        # The oncoming lane's, crossed where it lies across that lane only.
+        _line(20.0, _ONCOMING_LANE, y=(-1.75, 5.25)),
+        # Across the ego's lane, but on a lanelet running the other way.
+        _line(25.0, {**_EGO_LANE, "heading_rad": math.pi}),
         # Beside the route: not crossed.
-        {"points": [[25.0, 5.0], [25.0, 8.5]], "heading_rad": 0.0},
-        _ACROSS_AT_30,
-        # Further on.
-        {"points": [[50.0, -1.75], [50.0, 1.75]], "heading_rad": 0.0},
+        _line(27.0, _ONCOMING_LANE),
+        _line(30.0),
+        _line(40.0, kind="detection_area"),
     ]
     ctx = dataclasses.replace(context(route=straight_route()), map=_stop_line_map(tmp_path, lines))
-    found = _stop_line_ahead(ctx, straight_route(), Pose.identity())
-    assert found["route_m"] == pytest.approx(30.0)
+    found = _crossings(ctx)
+    assert [(c["route_m"], c["kind"]) for c in found] == [
+        (pytest.approx(30.0), "stop_sign"),
+        (pytest.approx(40.0), "detection_area"),
+        (pytest.approx(50.0), "road_marking"),
+    ]
 
 
-def test_without_a_list_of_stop_lines_there_is_none(tmp_path):
-    from stl_driver.policy import _stop_line_ahead
-
+def test_without_a_listed_file_of_this_version_there_is_none(tmp_path, caplog):
     ctx = dataclasses.replace(context(route=straight_route()), map=_StopLineMap(tmp_path))
-    assert _stop_line_ahead(ctx, straight_route(), Pose.identity()) is None
-    assert (
-        _stop_line_ahead(context(route=straight_route()), straight_route(), Pose.identity()) is None
-    )
+    assert _crossings(ctx) == []
+    assert _crossings(context(route=straight_route())) == []
+    unlisted = tmp_path / "unlisted"
+    unlisted.mkdir()
+    road = _stop_line_map(unlisted, [_line(30.0)], listed_version=None)
+    assert _crossings(dataclasses.replace(ctx, map=road)) == []
+    other = tmp_path / "other"
+    other.mkdir()
+    road = _stop_line_map(other, [_line(30.0)], listed_version=1)
+    with caplog.at_level(logging.WARNING):
+        assert _crossings(dataclasses.replace(ctx, map=road)) == []
+    assert "stop lines version 1" in caplog.text
 
 
 def test_a_stop_line_ahead_is_stopped_at(tmp_path):
-    road = _stop_line_map(tmp_path, [_ACROSS_AT_30])
+    road = _stop_line_map(tmp_path, [_line(30.0)])
     policy = EgoPolicy()
     ctx = dataclasses.replace(context(route=straight_route(), uuid="sign"), map=road)
     scalars = policy.drive(ctx).debug_scalars
@@ -1347,3 +1398,11 @@ def test_a_stop_line_ahead_is_stopped_at(tmp_path):
     plain = EgoPolicy().drive(context(route=straight_route(), uuid="plain")).debug_scalars
     assert plain["stop_line_active"] == 0.0
     assert plain["plan_mean_speed_mps"] > scalars["plan_mean_speed_mps"]
+
+
+def test_a_detection_area_s_line_is_not_stopped_at(tmp_path):
+    """Autoware stops there only for an obstacle in the area, which the
+    collision rules keep clear of already (#3776)."""
+    road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
+    ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
+    assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0

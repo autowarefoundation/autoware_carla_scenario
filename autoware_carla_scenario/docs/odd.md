@@ -283,7 +283,7 @@ generically around the ego:
 | `vehicle_ahead_relative_speed_kph` | km/h | 2 | That vehicle's speed along the ego's lane less the ego's |
 | `crossing_pedestrian_gap_m` | m | 1 | How far ahead the nearest pedestrian ahead that is moving was when it set off, held while it crosses |
 | `crossing_pedestrian_speed_ms` | m/s | 1 | That pedestrian's speed |
-| `stop_line_distance_m` | m | 1 | Along the ego's lane, from its front bumper to the nearest stop line ahead -- a traffic light's, a traffic sign's, a detection area's or a road marking's, as a `stop_line_offset` binding finds them -- up to `AHEAD_RANGE_M`, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along |
+| `stop_line_distance_m` | m | 2 | Along the ego's lane, from its front bumper to the nearest stop line ahead a vehicle stops at -- a traffic light's, a stop sign's or a road marking's, as the map's stop-line index places them and a `stop_line_offset` binding finds them ([Stop lines](logical_scenarios.md#stop-lines)) -- up to `AHEAD_RANGE_M`, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along |
 
 The pedestrian measures read in the ego's frame: ahead along its heading,
 within `PEDESTRIAN_LATERAL_M` of its centre line.
@@ -361,7 +361,11 @@ meaning. The vehicle-ahead measures are version 2. Version 1 (before
 autoware-carla-scenario 12.0) read the gap centre to centre along the ego's
 heading -- 4.75 m more than version 2 for a Lincoln MKZ behind a Mini on
 CARLA 0.10 -- and counted a vehicle within three half-lanes of the ego's
-centre line, whatever the map.
+centre line, whatever the map. `stop_line_distance_m` is version 2 too
+(#3776): it reads the stop lines a vehicle stops at -- a traffic light's, a
+stop sign's, a road marking's -- where the map's stop-line index puts them;
+version 1 also read a detection area's line, any traffic sign's and a line
+inside a junction, on the lanelet whose element named it.
 
 Coverage keeps the versions apart. openodd's merge treats two coverage items
 as the same when their name, buckets, event and criteria agree; it does not

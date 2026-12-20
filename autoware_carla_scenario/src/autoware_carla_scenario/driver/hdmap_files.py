@@ -8,9 +8,10 @@ file system: the file names a set holds, where each format is written, and
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from ..utils.cache_dir import user_cache_dir
 
@@ -26,6 +27,7 @@ __all__ = [
     "converted_by_another_roadgen",
     "default_map_dir",
     "map_id_for",
+    "read_manifest",
 ]
 
 #: The file listing what a map set holds; written last, so a set without it is
@@ -40,8 +42,9 @@ READ_TRACE_FILE = "map.roadgen.xodr.read.trace.json"
 #: The projection a given Lanelet2 map is read with, copied when it sits beside it.
 PROJECTOR_FILE = "map_projector_info.yaml"
 #: The stop lines no traffic light governs, in the ``local`` frame, written
-#: beside the set's formats by every run (:mod:`.stop_signs`): not in the
-#: manifest, as it is read off the run's own Lanelet2 map.
+#: beside the set's formats by a run (:mod:`.stop_signs`) and listed in the
+#: manifest's ``"stop_lines"`` with its version: not one of the formats, as it
+#: is read off the run's own Lanelet2 map.
 STOP_LINES_FILE = "stop_lines.json"
 
 #: Where each format is written, relative to the set's directory.
@@ -57,6 +60,15 @@ MAP_FORMATS: Dict[str, str] = {
     # reading T4Scenes (``driver.t4_scene``); never converted by roadgen.
     "t4": "t4_map.pb",
 }
+
+
+def read_manifest(directory: Path) -> Dict[str, Any]:
+    """The manifest of the complete set in ``directory``; empty if there is none."""
+    try:
+        manifest = json.loads((directory / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
 
 
 def default_map_dir() -> Path:

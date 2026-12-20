@@ -473,6 +473,28 @@ def test_compile_refuses_an_override_that_breaks_the_scenario() -> None:
         compile_document(_document(), params={"vut_speed_kmh": -10})
 
 
+def test_compile_refuses_an_override_that_breaks_a_field() -> None:
+    """A value a constrained field refuses (a size of 0 or less) is a
+    CompilationError at the field, not pydantic's error (#3811)."""
+    raw = _raw()
+    raw["entities"][1]["vehicle_type"] = "auto"
+    raw["entities"][1]["size"] = {
+        "length": "${vut_width_m * 2.5}",
+        "width": "${vut_width_m}",
+    }
+    document = _document(raw)
+    compile_document(document, params={"vut_width_m": 2})
+    with pytest.raises(CompilationError) as caught:
+        compile_document(document, params={"vut_width_m": -1})
+    assert [(i.path, i.message) for i in caught.value.issues] == [
+        ("entities[1].size.length", "Input should be greater than 0."),
+        ("entities[1].size.width", "Input should be greater than 0."),
+    ]
+    assert "entities[1].size.length: Input should be greater than 0" in str(
+        caught.value
+    )
+
+
 # -- the validator ----------------------------------------------------------------
 
 

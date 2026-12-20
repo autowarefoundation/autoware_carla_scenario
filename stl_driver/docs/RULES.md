@@ -285,9 +285,8 @@ forward as the vehicle crept: a red light 30 m ahead stopped the rear axle at
 ```
 □ ((sign_gate > 0) ⇒ (sign_slack > 0))
 ```
-At a stop line no traffic light governs -- a stop sign's, one painted on
-the road, a detection area's -- come to a full stop before it, stand there,
-then go on.  It is `stop_on_red` for a line that turns "green" by itself
+At a stop line no traffic light governs -- a stop sign's, or one painted on
+the road -- come to a full stop before it, stand there, then go on.  It is `stop_on_red` for a line that turns "green" by itself
 once the vehicle has stood at it for `stop_sign.dwell_s` (1 s).
 
 `sign_slack` and `sign_gate` are `stop_slack` and `light_gate` for that
@@ -298,25 +297,37 @@ so the front bumper stops short of the line.  `makes_progress` asks for
 ground only up to the nearer of the two stop stations.
 
 Where the line is comes from the map, not from the wire, which carries
-traffic lights only: the runtime writes the lines of its Lanelet2 map into
-the map set as `stop_lines.json` (points in the `local` frame, and the way
-the lane runs across each), and the policy takes the first one its route
-crosses ahead of the ego, running the way the route does (within 45°).
-Which lines count is route search's answer: only the line of a regulatory
-element a lanelet refers to -- `traffic_sign` (its `ref_line`),
-`road_marking` (a `stop_line` it refers to) and `detection_area` (its
-`ref_line`) -- and, on a junction lanelet, only one at its entry.  A
-`stop_line` line string nothing refers to is not stopped at: Autoware does
-not stop there either.  No file, or no line ahead, and the rule is silent.
+traffic lights only (`carla_driver.v0` has no field for a stop sign): the
+runtime writes the lines of its Lanelet2 map into the map set and lists the
+file, with its version, in the set's manifest (`"stop_lines"`; version 2).
+Each line comes with its kind and the lanelets it lies across -- their
+outlines in the `local` frame and the way each runs there.  The policy reads
+only a file of the version it knows, and passes the core every crossing of
+its route with a line that lies on a lanelet the route runs along (within
+45° of the lanelet's own way: junction lanelets overlap), in order along the
+route, once for each route the runtime sends.  The core stops at the first
+ahead of the ego whose kind is stopped at.
+
+Which lines are listed is the runtime's stop-line index's answer, the one
+its route search reads: the line of a regulatory element a lanelet refers to
+-- `traffic_sign` (its `ref_line`, for a stop sign), `road_marking` (a
+`stop_line` it refers to) and `detection_area` (its `ref_line`) -- and, on a
+junction lanelet, only one at its entry.  A detection area's line is listed
+with its kind and not stopped at: Autoware stops there only for an obstacle
+in the area, which `collision_free` and `safe_headway` keep clear of
+already.  A `stop_line` line string nothing refers to is not listed:
+Autoware does not stop there either.  No file, or no line ahead, and the rule
+is silent.
 
 The gate closes once the vehicle has stood still (at or below
 `stop_sign.standstill_mps`, 0.1 m/s) within `stop_sign.at_line_m` (2 m) of
-the stop station for the dwell: the line is then remembered (the last 16)
-and not stopped at again, however long the vehicle then waits for traffic
+the stop station for the dwell: the line is then remembered (the last one
+stood at; any before it is behind) and not stopped at again, however long the vehicle then waits for traffic
 crossing it -- giving way there is `collision_free`'s and `safe_headway`'s,
 as at a green light.  The dwell and the standstill speed are those of the
-`temporary_stop_at_stop_lines` condition (1 s, 0.1 m/s), so a stop that
-satisfies the rule satisfies that check.
+`temporary_stop_at_stop_lines` condition (its `stop_duration`, 1 s, and
+`speed_threshold`, 0.1 m/s), so a stop that satisfies the rule satisfies
+that check.
 
 ### `stop_at_route_end` — hard, weight 6, margin 0.5
 ```

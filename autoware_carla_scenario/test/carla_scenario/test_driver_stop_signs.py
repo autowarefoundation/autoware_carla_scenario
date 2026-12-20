@@ -1,9 +1,10 @@
 """The stop lines no traffic light governs, as the driver policy is told them.
 
 :func:`~autoware_carla_scenario.route.geometry.unsignalled_stop_lines` picks
-them from a Lanelet2 map read as Autoware reads one, and
-:mod:`~autoware_carla_scenario.driver.stop_signs` writes them into the map set
-in the policy's ``local`` frame.
+them from a Lanelet2 map read as Autoware reads one, each with its kind and
+the lanelets it lies across, and :mod:`~autoware_carla_scenario.driver.stop_signs`
+writes them into the map set in the policy's ``local`` frame, listed in its
+manifest.
 """
 
 from __future__ import annotations
@@ -24,10 +25,14 @@ import lanelet2.core  # noqa: E402
 import lanelet2.io  # noqa: E402
 import lanelet2.projection  # noqa: E402
 
-from autoware_carla_scenario.driver.hdmap_files import STOP_LINES_FILE  # noqa: E402
+from autoware_carla_scenario.driver.hdmap_files import (  # noqa: E402
+    MANIFEST_FILE,
+    STOP_LINES_FILE,
+)
 from autoware_carla_scenario.driver.stop_signs import (  # noqa: E402
     STOP_LINES_VERSION,
     stop_lines_document,
+    stop_lines_key,
     write_stop_lines,
 )
 from autoware_carla_scenario.route.geometry import unsignalled_stop_lines  # noqa: E402
@@ -176,6 +181,13 @@ def lanelet_map(tmp_path_factory: pytest.TempPathFactory) -> Any:
     )
 
 
+def _features(lanelet_map: Any) -> Any:
+    from autoware_carla_scenario.route.geometry import MapFeatures
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+
+    return MapFeatures(lanelet_map, create_routing_graph(lanelet_map))
+
+
 def _by_x(lines: list[Any]) -> dict[float, Any]:
     return {
         round(sum(p[0] for p in line.points) / len(line.points), 1): line
@@ -183,63 +195,125 @@ def _by_x(lines: list[Any]) -> dict[float, Any]:
     }
 
 
-def test_a_stop_sign_a_road_marking_and_a_detection_area_count(
+def test_a_stop_sign_a_road_marking_and_a_detection_area_are_listed(
     lanelet_map: Any,
 ) -> None:
-    lines = _by_x(unsignalled_stop_lines(lanelet_map))
-    assert set(lines) == {
-        LINE_X[SIGN],
-        LINE_X[MARKING],
-        LINE_X[AREA],
-        LINE_X[WESTBOUND],
+    """Each with its kind: the policy stops at the first two only (#3776)."""
+    lines = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
+    assert {x: line.kind for x, line in lines.items()} == {
+        LINE_X[SIGN]: "stop_sign",
+        LINE_X[MARKING]: "road_marking",
+        LINE_X[AREA]: "detection_area",
+        LINE_X[WESTBOUND]: "stop_sign",
     }
-    for kind in (SIGN, MARKING, AREA):
-        assert lines[LINE_X[kind]].heading_rad == pytest.approx(0.0, abs=1e-3)
 
 
-def test_a_traffic_light_s_line_and_a_line_nothing_refers_to_do_not(
-    lanelet_map: Any,
-) -> None:
-    xs = _by_x(unsignalled_stop_lines(lanelet_map))
+def test_a_light_s_line_and_a_lone_line_are_not(lanelet_map: Any) -> None:
+    xs = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
     assert LINE_X[LIGHT] not in xs
     assert LINE_X[LONE] not in xs
 
 
-def test_the_heading_is_the_way_the_lane_runs(lanelet_map: Any) -> None:
-    line = _by_x(unsignalled_stop_lines(lanelet_map))[LINE_X[WESTBOUND]]
-    assert abs(math.remainder(line.heading_rad - math.pi, 2 * math.pi)) < 1e-3
+def test_each_line_names_the_lanelet_it_lies_across(lanelet_map: Any) -> None:
+    """With where on it, its outline and the way it runs there: the policy
+    stops a route on that lanelet, not one beside it."""
+    lines = _by_x(unsignalled_stop_lines(_features(lanelet_map)))
+    (sign,) = lines[LINE_X[SIGN]].lanelets
+    assert sign.s == pytest.approx(LINE_X[SIGN], abs=0.05)
+    assert sign.heading_rad == pytest.approx(0.0, abs=1e-3)
+    xs = [x for x, _ in sign.outline]
+    ys = [y for _, y in sign.outline]
+    assert (min(xs), max(xs)) == pytest.approx((0.0, 50.0), abs=0.05)
+    assert (min(ys), max(ys)) == pytest.approx((-1.75, 1.75), abs=0.05)
+    (west,) = lines[LINE_X[WESTBOUND]].lanelets
+    assert abs(math.remainder(west.heading_rad - math.pi, 2 * math.pi)) < 1e-3
+    assert west.s == pytest.approx(50.0 - LINE_X[WESTBOUND], abs=0.05)
 
 
 def test_a_junction_s_stop_sign_counts_at_its_entry_only() -> None:
     from . import _route_maps as rm
 
-    lines = unsignalled_stop_lines(rm.crossroads(junction_stop_x=-10.0))
+    lines = unsignalled_stop_lines(_features(rm.crossroads(junction_stop_x=-10.0)))
     assert [line.element_id for line in lines] == [rm.STOP_SIGN]
-    # The S approach runs north.
-    assert lines[0].heading_rad == pytest.approx(math.pi / 2, abs=1e-3)
-    assert unsignalled_stop_lines(rm.crossroads()) == []
+    # Across the S approach's ways through, each running north where it lies.
+    (line,) = lines
+    assert len(line.lanelets) > 1
+    for lanelet in line.lanelets:
+        assert abs(lanelet.heading_rad - math.pi / 2) < math.radians(10.0)
+    assert unsignalled_stop_lines(_features(rm.crossroads())) == []
 
 
-def test_the_file_is_in_the_local_frame(lanelet_map: Any, tmp_path: Path) -> None:
-    written = write_stop_lines(tmp_path, lanelet_map, (100.0, -200.0))
+def _manifest(directory: Path) -> Path:
+    path = directory / MANIFEST_FILE
+    path.write_text(json.dumps({"map_id": "m", "formats": {}}), encoding="utf-8")
+    return path
+
+
+def test_the_file_is_in_the_local_frame_and_listed_in_the_manifest(
+    lanelet_map: Any, tmp_path: Path
+) -> None:
+    manifest = _manifest(tmp_path)
+    features = _features(lanelet_map)
+    assert write_stop_lines(tmp_path, features, (100.0, -200.0), "abc")
     document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
+    key = stop_lines_key("abc", (100.0, -200.0))
     assert document["version"] == STOP_LINES_VERSION
     assert document["frame"] == "local"
-    assert len(document["stop_lines"]) == len(written) == 4
-    for line, record in zip(written, document["stop_lines"]):
-        assert record["element_id"] == line.element_id
-        assert record["line_id"] == line.line_id
-        assert record["heading_rad"] == line.heading_rad
-        assert record["points"] == [[x - 100.0, y + 200.0] for x, y in line.points]
+    assert document["key"] == key
+    lines = unsignalled_stop_lines(features)
+    assert len(document["stop_lines"]) == len(lines) == 4
+    for line, entry in zip(lines, document["stop_lines"]):
+        assert entry["kind"] == line.kind
+        assert entry["element_id"] == line.element_id
+        assert entry["line_id"] == line.line_id
+        assert entry["points"] == [[x - 100.0, y + 200.0] for x, y in line.points]
+        (lanelet,) = line.lanelets
+        assert entry["lanelets"] == [
+            {
+                "id": lanelet.lanelet_id,
+                "s": lanelet.s,
+                "outline": [[x - 100.0, y + 200.0] for x, y in lanelet.outline],
+                "heading_rad": lanelet.heading_rad,
+            }
+        ]
+    listed = json.loads(manifest.read_text(encoding="utf-8"))
+    assert listed["stop_lines"] == {
+        "path": STOP_LINES_FILE,
+        "version": STOP_LINES_VERSION,
+        "key": key,
+    }
+    assert listed["map_id"] == "m"
+
+
+def test_it_is_written_only_when_the_map_or_offset_changed(
+    lanelet_map: Any, tmp_path: Path
+) -> None:
+    manifest = _manifest(tmp_path)
+    features = _features(lanelet_map)
+    assert write_stop_lines(tmp_path, features, (0.0, 0.0), "abc")
+    stamp = (tmp_path / STOP_LINES_FILE).stat().st_mtime_ns
+    listed = manifest.stat().st_mtime_ns
+    assert not write_stop_lines(tmp_path, features, (0.0, 0.0), "abc")
+    assert (tmp_path / STOP_LINES_FILE).stat().st_mtime_ns == stamp
+    assert manifest.stat().st_mtime_ns == listed
+    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abc")
+    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abd")
+    # A file of another version is written again.
+    held = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
+    held["version"] = 1
+    (tmp_path / STOP_LINES_FILE).write_text(json.dumps(held), encoding="utf-8")
+    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abd")
 
 
 def test_a_map_without_any_writes_an_empty_file(tmp_path: Path) -> None:
-    assert stop_lines_document([], (0.0, 0.0))["stop_lines"] == []
+    assert stop_lines_document([], (0.0, 0.0), "k")["stop_lines"] == []
     from . import _route_maps as rm
 
-    assert write_stop_lines(tmp_path, rm.crossroads(), (0.0, 0.0)) == []
+    assert write_stop_lines(tmp_path, _features(rm.crossroads()), (0.0, 0.0), "k")
     document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
     assert document["stop_lines"] == []
+    # No manifest: no map set, nothing listed.
+    assert not (tmp_path / MANIFEST_FILE).exists()
 
 
 def test_without_a_loaded_map_the_run_goes_on(
@@ -250,7 +324,7 @@ def test_without_a_loaded_map_the_run_goes_on(
 
     class _Unloaded:
         @property
-        def lanelet_map(self) -> Any:
+        def lanelet2_path(self) -> Any:
             raise RuntimeError(
                 "MapManager is not initialized. Call initialize() first."
             )
@@ -262,3 +336,36 @@ def test_without_a_loaded_map_the_run_goes_on(
         carla_driver_entity._write_stop_lines(tmp_path)
     assert not (tmp_path / STOP_LINES_FILE).exists()
     assert "stops at no stop sign" in caplog.text
+
+
+def test_the_stl_driver_policy_reads_what_is_written(
+    lanelet_map: Any, tmp_path: Path
+) -> None:
+    """The contract end to end: the file listed in the manifest, read by the
+    policy, gives the lines a route along each lane crosses, with their kinds;
+    the lane beside gives none."""
+    np = pytest.importorskip("numpy")
+    policy = pytest.importorskip("stl_driver.policy")
+
+    _manifest(tmp_path)
+    offset = (100.0, -200.0)
+    write_stop_lines(tmp_path, _features(lanelet_map), offset, "abc")
+    path = policy._stop_lines_file(tmp_path)
+    assert path == tmp_path / STOP_LINES_FILE
+    lines = policy._StopLines(path)
+
+    def along(y: float, westbound: bool = False) -> list[tuple[float, str]]:
+        xs = np.linspace(50.0, 0.0, 51) if westbound else np.linspace(0.0, 50.0, 51)
+        route = np.stack([xs - offset[0], np.full_like(xs, y - offset[1])], axis=1)
+        return [
+            (round(c["position"][0] + offset[0], 1), c["kind"])
+            for c in lines.crossings(route)
+        ]
+
+    assert along(0.0) == [(LINE_X[SIGN], "stop_sign")]
+    assert along(20.0) == [(LINE_X[MARKING], "road_marking")]
+    assert along(40.0) == [(LINE_X[AREA], "detection_area")]
+    assert along(60.0) == []
+    assert along(100.0, westbound=True) == [(LINE_X[WESTBOUND], "stop_sign")]
+    # Eastbound on the westbound lane: against the way it runs.
+    assert along(100.0) == []
