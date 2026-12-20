@@ -21,6 +21,8 @@ from autoware_carla_scenario.autoware_stack.bridge_node import (
     launcher_bridge_parameters,
 )
 
+pytest_plugins = ["pytester"]
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -371,6 +373,82 @@ def _isolate_conf_dirs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry, "_CONFIG_INDEX", dict(registry._CONFIG_INDEX))
     monkeypatch.setattr(registry, "_INDEXED_DIRS", list(registry._INDEXED_DIRS))
     monkeypatch.setattr(registry, "_DIR_CONFIG_PATHS", dict(registry._DIR_CONFIG_PATHS))
+
+
+_FIRST_IMPORT_THEN_SWAP = """
+from autoware_carla_scenario import registry
+
+
+class Scenario:
+    pass
+
+
+class Config:
+    pass
+
+
+def test_a_first_import_of_the_runner_then_a_swap(monkeypatch):
+    # What a TestPluginCollisions test does on a worker that has not
+    # imported examples.run: the import registers a built-in in the real
+    # tables, then the test swaps every table, the built-ins' too.
+    registry._register_builtin_scenario("first_import_builtin", Scenario, Config)
+    for table in (
+        "_SCENARIO_REGISTRY",
+        "_SCENARIO_CLASSES",
+        "_SCENARIO_DOCUMENTS",
+        "_BUILTIN_SCENARIOS",
+    ):
+        monkeypatch.setattr(registry, table, {})
+
+
+def test_the_built_in_is_still_registered():
+    assert registry.get_scenario_classes("first_import_builtin") == (
+        Scenario,
+        Config,
+    )
+"""
+
+
+def test_the_registry_fixture_keeps_a_first_import_s_built_ins(
+    pytester: pytest.Pytester,
+) -> None:
+    """The conftest's ``_scenario_registry_left_as_found`` keeps the built-ins
+    a first import of ``examples.run`` registered during a test, though the
+    test swapped ``_BUILTIN_SCENARIOS`` and ``monkeypatch`` is torn down after
+    the fixture (#3781).
+
+    That import does not run again in the process, so a later test that looks
+    a built-in up would find none.  Run in a process of its own, which has
+    not registered the built-in yet, with this directory's conftest, under a
+    root conftest whose autouse fixture requests ``monkeypatch`` -- set up
+    first, so torn down last, whatever the order in the conftest itself.
+    """
+    pytester.makeconftest(
+        "import pytest\n"
+        "\n"
+        "\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def _monkeypatch_torn_down_last(monkeypatch):\n"
+        "    pass\n"
+    )
+    package = pytester.mkdir("carla_scenario")
+    (package / "conftest.py").write_text(
+        (Path(__file__).parent / "conftest.py").read_text()
+    )
+    (package / "test_first_import.py").write_text(_FIRST_IMPORT_THEN_SWAP)
+
+    result = pytester.runpytest_subprocess(
+        "-o",
+        "addopts=",
+        "-p",
+        "no:xdist",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+    )
+
+    result.assert_outcomes(passed=2)
 
 
 class TestPluginCollisions:
