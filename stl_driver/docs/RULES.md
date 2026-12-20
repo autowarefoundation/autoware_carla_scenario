@@ -752,6 +752,9 @@ view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
 `max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
 an opposite lane included) allow, until a plan gets by; it keeps that width
 until the pass ends, and starts again from none when the obstacle changes.
+Vehicles gone round as one stay the same obstacle while any of them is
+still in the group: the first dropping out -- pulling away, or unseen for a
+step -- does not start the widening again beside the next.
 This is a last resort: the pass commits only a few metres before the
 obstacle, so no plan ramp could be short enough on its own.
 
