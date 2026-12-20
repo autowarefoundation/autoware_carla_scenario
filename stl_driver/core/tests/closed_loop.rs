@@ -54,6 +54,93 @@ fn stops_for_red_follows_the_lead_and_goes_on_green() {
     );
 }
 
+/// A stop line no light governs, 40 m on, from 5 m/s with nothing ahead:
+/// a full stop with the front at or before the line, a stand of at least
+/// `stop_sign.dwell_s` there, and on past it, the line done with.
+#[test]
+fn stops_at_a_stop_line_stands_and_goes_on() {
+    let config = StlDriverConfig::default();
+    let front = config.limits.ego_front_m();
+    let dwell = config.stop_sign.dwell_s;
+    let standstill = config.stop_sign.standstill_mps;
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.green_at_s = 0.0;
+    world.lead_x = None;
+    world.stop_sign_x = Some(40.0);
+    let line = 40.0;
+    let mut furthest_before_stand = f64::NEG_INFINITY;
+    let mut stood_s: f64 = 0.0;
+    let mut longest_stand_s: f64 = 0.0;
+    let mut stood_at = None;
+    let mut fallbacks = 0;
+    for _ in 0..300 {
+        let output = driver.step(&world.input());
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        let dt = 0.1;
+        world.advance(&output);
+        if world.speed <= standstill {
+            stood_s += dt;
+            if stood_s > longest_stand_s {
+                longest_stand_s = stood_s;
+                stood_at = Some(world.x);
+            }
+        } else {
+            stood_s = 0.0;
+        }
+        if longest_stand_s < dwell {
+            furthest_before_stand = furthest_before_stand.max(world.x + front);
+        }
+    }
+    assert!(
+        furthest_before_stand <= line,
+        "the front crossed the line before standing: {furthest_before_stand}"
+    );
+    let stood_at = stood_at.expect("never stood still");
+    assert!(
+        longest_stand_s >= dwell - 1e-9,
+        "stood for {longest_stand_s} s only"
+    );
+    assert!(
+        line - (stood_at + front) < 2.5,
+        "stood {} m short of the line",
+        line - (stood_at + front)
+    );
+    assert!(
+        world.x > line + 20.0,
+        "did not go on past the line: {}",
+        world.x
+    );
+    assert_eq!(fallbacks, 0, "needed the emergency plan");
+}
+
+/// A stop line beyond a red light: the light is waited out, the line
+/// stopped at once, and the run goes on.
+#[test]
+fn a_line_stopped_at_is_not_stopped_at_again() {
+    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut world = World::new();
+    world.speed = 0.0;
+    world.green_at_s = 0.0;
+    world.lead_x = None;
+    world.stop_sign_x = Some(10.0);
+    let mut stands = 0;
+    let mut standing = false;
+    for _ in 0..250 {
+        let output = driver.step(&world.input());
+        world.advance(&output);
+        let now = world.speed <= 0.1 && world.x > 1.0;
+        if now && !standing {
+            stands += 1;
+        }
+        standing = now;
+    }
+    assert_eq!(stands, 1, "stood still {stands} times");
+    assert!(world.x > 40.0, "did not go on: {}", world.x);
+}
+
 #[test]
 fn no_route_holds() {
     let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();

@@ -57,6 +57,15 @@ def _junction(**kw: Any) -> dict[str, Any]:
     return {"kind": "junction", **kw}
 
 
+def _ends(
+    road: tuple[Any, Any], length_max: float, **lane: Any
+) -> list[tuple[Any, float]]:
+    """``(lanelet ids, end_s)`` of each match of a lone lane segment at most
+    *length_max* m long, with *lane*'s other attributes."""
+    matches = _find(road, segments=[_lane(length={"max": length_max}, **lane)])
+    return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
+
+
 # ---------------------------------------------------------------------------
 # The search, read
 # ---------------------------------------------------------------------------
@@ -771,18 +780,11 @@ class TestLanes:
         """W_IN2's stop line is 48 m along it: a segment from the start of
         the road, W_IN1, that ends 30 m into W_IN2 has not reached it, one
         that ends 49 m in has (#2807)."""
-
-        def ends(length_max: float, value: str) -> list[tuple[Any, float]]:
-            matches = _find(
-                road, segments=[_lane(length={"max": length_max}, **{key: value})]
-            )
-            return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
-
         road_in = (rm.W_IN1, rm.W_IN2)
-        assert ends(80.0, "yes") == []
-        assert (road_in, 30.0) in ends(80.0, "no")
-        assert ends(99.0, "yes") == [(road_in, 49.0)]
-        assert (road_in, 49.0) not in ends(99.0, "no")
+        assert _ends(road, 80.0, **{key: "yes"}) == []
+        assert (road_in, 30.0) in _ends(road, 80.0, **{key: "no"})
+        assert _ends(road, 99.0, **{key: "yes"}) == [(road_in, 49.0)]
+        assert (road_in, 49.0) not in _ends(road, 99.0, **{key: "no"})
 
     @pytest.mark.parametrize(
         ("stop_x", "reached"),
@@ -825,15 +827,21 @@ class TestLanes:
         )
         assert [m.lanelet_ids for m in matches] == [(rm.S_IN, rm.J[("S", "N")])]
 
-    def test_a_lane_not_led_into_a_junction_reads_its_last_lanelet_only(
+    def test_a_last_lane_run_to_a_junction_ends_at_its_entry_stop_line(
         self, junction_stops: tuple[Any, Any]
     ) -> None:
-        """Without a junction segment after it, a segment ending at the
-        junction does not read the junction lanelets' stop lines."""
-        assert _find(junction_stops, segments=[_lane(stop_line="yes")]) == []
-        alone = _find(junction_stops, segments=[_lane(stop_line="no")])
-        assert (rm.W_IN1, rm.W_IN2) in [m.lanelet_ids for m in alone]
-        assert (rm.S_IN,) in [m.lanelet_ids for m in alone]
+        """A last segment run to its last lanelet's end stops where the
+        junction after it starts: at a stop line a junction lanelet owns at
+        its entry.  Cut short part-way, it reads its last lanelet only:
+        :meth:`test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end`."""
+        into_w = ((rm.W_IN1, rm.W_IN2), 50.0)  # W_IN2's end: the lit junction
+        assert into_w in _ends(junction_stops, 100.0, traffic_light_stop_line="yes")
+        assert into_w not in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
+        # S_IN runs to the stop sign's line, 0.5 m into the junction.
+        into_s = ((rm.S_IN,), 100.0)
+        assert into_s in _ends(junction_stops, 100.0, stop_line="yes")
+        assert into_s not in _ends(junction_stops, 100.0, stop_line="no")
+        assert into_s in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
 
     def test_no_lane_beside(self, road: tuple[Any, Any]) -> None:
         matches = _find(road, segments=[_lane(lanes_right={"max": 0}, stop_line="yes")])
@@ -1299,6 +1307,32 @@ class TestExpansion:
             assert 602 not in [int(i) for i in ids.split("=")[1].strip("[]").split(",")]
         assert len(through) < len(every)
         assert all(f"scenario.route.case_count={len(through)}" in c for c in through)
+
+    def test_exclude_matches_an_integer_against_the_float_spawn_s(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # A route match writes ego.spawn_s as a float; an exclude written as
+        # an integer still names it (#3795).
+        search = {"segments": [_junction(turn="right")], "ego_spawn_s": 5.0}
+        every = expand_sweep({"route": search}, road[0])
+        assert every
+        spawn_s = {o for c in every for o in c if o.startswith("ego.spawn_s=")}
+        assert spawn_s == {"ego.spawn_s=5.0"}
+
+        assert (
+            expand_sweep({"route": search, "exclude": {"ego.spawn_s": [5]}}, road[0])
+            == []
+        )
+        # ...and a float names the integer lanelet id it equals.
+        spawn_id = next(o for o in every[0] if o.startswith("ego.spawn_lanelet_id="))
+        kept = expand_sweep(
+            {
+                "route": search,
+                "exclude": {"ego.spawn_lanelet_id": [float(spawn_id.split("=")[1])]},
+            },
+            road[0],
+        )
+        assert not any(spawn_id in case for case in kept)
 
     def test_a_spawn_past_the_route_drops_the_case(self, road: tuple[Any, Any]) -> None:
         cases = expand_sweep(

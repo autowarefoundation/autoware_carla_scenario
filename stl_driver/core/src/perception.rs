@@ -191,24 +191,47 @@ pub fn read_traffic_light(
         return TrafficLight::inactive();
     };
     let distance = observed.distance_m;
-    let limits = &config.limits;
-    let stoppable = (distance - limits.stop_room_m(speed_mps, accel_mps2)).max(0.0);
-    let mut margin = limits.stop_line_margin_m.min(stoppable);
-    let mut line_xy = None;
-    if let Some(anchor) = anchor {
+    let line_xy = anchor.map(|anchor| {
         let p = anchor.transform_point([distance, 0.0, 0.0]);
-        let xy = [p[0], p[1]];
-        line_xy = Some(xy);
-        if let Some(prev) = previous {
-            if let (true, Some(prev_xy)) = (prev.active, prev.line_xy) {
-                if dist(prev_xy, xy) <= SAME_STOP_LINE_M {
-                    margin = margin.min(prev.margin_m);
-                }
+        [p[0], p[1]]
+    });
+    stop_short_of(
+        distance,
+        line_xy,
+        station0_m,
+        &config.limits,
+        speed_mps,
+        accel_mps2,
+        previous,
+    )
+}
+
+/// Where to stop for a line `distance_m` ahead, at `line_xy` in the local
+/// frame (`None` when it cannot be placed): `stop_line_margin_m` short of
+/// it, less what the vehicle can no longer stop short of, and no more than a
+/// margin that gave way for the same line last step (`previous`). The stop
+/// station of a red light (`read_traffic_light`) and of a stop line without
+/// one (`stop_sign::read_stop_line`) alike.
+pub fn stop_short_of(
+    distance_m: f64,
+    line_xy: Option<P2>,
+    station0_m: f64,
+    limits: &Limits,
+    speed_mps: f64,
+    accel_mps2: f64,
+    previous: Option<&TrafficLight>,
+) -> TrafficLight {
+    let stoppable = (distance_m - limits.stop_room_m(speed_mps, accel_mps2)).max(0.0);
+    let mut margin = limits.stop_line_margin_m.min(stoppable);
+    if let (Some(xy), Some(prev)) = (line_xy, previous) {
+        if let (true, Some(prev_xy)) = (prev.active, prev.line_xy) {
+            if dist(prev_xy, xy) <= SAME_STOP_LINE_M {
+                margin = margin.min(prev.margin_m);
             }
         }
     }
     TrafficLight {
-        stop_station_m: station0_m + (distance - margin).max(0.0),
+        stop_station_m: station0_m + (distance_m - margin).max(0.0),
         active: true,
         margin_m: margin,
         line_xy,

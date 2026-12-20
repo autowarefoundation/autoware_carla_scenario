@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING, Optional, Sequence, Union
 from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
-from ..utils.traffic_light import traffic_light_state_name
+from ..utils.traffic_light import (
+    traffic_light_state_name,
+    traffic_light_state_setting,
+)
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -57,7 +60,8 @@ class TrafficSignalAction(BaseAction):
 
     Args:
         state: The desired :class:`carla.TrafficLightState`
-            (e.g. ``carla.TrafficLightState.Green``).
+            (e.g. ``carla.TrafficLightState.Green``), or a member's name in
+            any case (``"Green"``) or value.
         lanelet2_traffic_light_ids: Target specification -- see above.
         condition: Trigger condition (see :class:`BaseCondition`).
         timing: Tick phase (``PRE_TICK`` or ``POST_TICK``).
@@ -69,7 +73,8 @@ class TrafficSignalAction(BaseAction):
             ``route_junction`` is a whole number from 0 (``2.0`` read as 2).
 
     Raises:
-        ValueError: For a route approach or turn that is not one, a
+        ValueError: For a ``state`` that is no state (an unknown name, a
+            boolean, an int no state has), a route approach or turn that is not one, a
             ``route_junction`` that is a boolean, a fraction, NaN, infinite
             or negative, or ``lanelet2_traffic_light_ids`` that is neither a
             target nor a sequence of whole numbers (a string, a single id, a
@@ -106,7 +111,8 @@ class TrafficSignalAction(BaseAction):
         from ..route.model import PATH_APPROACHES, PATH_TURNS  # noqa: PLC0415
 
         super().__init__(label=label, condition=condition, timing=timing, once=once)
-        self._state = state
+        # A name was stored as is and raised in set_state() mid-run (#3791).
+        self._state = traffic_light_state_setting("state", state)
         self._all_lights = False
         self._route = False
         self._lanelet2_ids = None

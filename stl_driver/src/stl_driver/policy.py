@@ -227,6 +227,133 @@ def _junction_ahead(
 #: Maps whose junctions could not be read, warned about once.
 _UNREADABLE_MAPS: set[str] = set()
 
+#: The file of a map set that lists its stop lines no traffic light governs,
+#: in the ``local`` frame, as autoware_carla_scenario writes it beside the
+#: map (``driver/stop_signs.py`` there): ``{"stop_lines": [{"points": [[x, y],
+#: ...], "heading_rad": h}, ...]}``, each line the way its lane runs across it.
+STOP_LINES_FILE = "stop_lines.json"
+
+#: How far, in degrees, the route may cross a stop line off the way its lane
+#: runs and still be stopping at it: an approach's own lanes run within this
+#: of it, the lanes crossing the junction do not.
+_STOP_LINE_TURN_DEG = 45.0
+
+
+class _StopLines:
+    """A map set's stop lines no traffic light governs (:data:`STOP_LINES_FILE`):
+    which elements count, and which lanes each line stops, is the runtime's
+    to say, the policy only finds where its route crosses one."""
+
+    def __init__(self, path: Path) -> None:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        lines: list[np.ndarray] = []
+        headings: list[float] = []
+        for entry in data.get("stop_lines", []):
+            points = np.asarray(entry["points"], dtype=np.float64).reshape(-1, 2)
+            heading = float(entry["heading_rad"])
+            if len(points) >= 2 and np.isfinite(points).all() and math.isfinite(heading):
+                lines.append(points)
+                headings.append(heading)
+        self.lines = lines
+        self.headings = np.asarray(headings, dtype=np.float64)
+        self.boxes = np.array(
+            [[*line.min(axis=0), *line.max(axis=0)] for line in lines], dtype=np.float64
+        ).reshape(-1, 4)
+
+    def first_crossing(
+        self, route_local: np.ndarray, from_m: float
+    ) -> tuple[float, np.ndarray] | None:
+        """Where ``route_local`` (``(N, 2)``) first crosses a stop line past
+        ``from_m`` (m along it from its first point), heading the way the
+        line's lane runs: ``(m along the route, the point)``; ``None`` when it
+        crosses none."""
+        if len(route_local) < 2 or not len(self.lines):
+            return None
+        lo, hi = route_local.min(axis=0), route_local.max(axis=0)
+        b = self.boxes
+        near = np.flatnonzero(
+            (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
+        )
+        if not len(near):
+            return None
+        stations = polyline.arc_lengths(route_local)
+        a, d = route_local[:-1], np.diff(route_local, axis=0)
+        found: tuple[float, np.ndarray] | None = None
+        for k in near:
+            line = self.lines[k]
+            q, e = line[:-1], np.diff(line, axis=0)
+            # Route segment i at t, line segment j at u: a + t d = q + u e.
+            cross = d[:, None, 0] * e[None, :, 1] - d[:, None, 1] * e[None, :, 0]
+            w = q[None, :, :] - a[:, None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (w[..., 0] * e[None, :, 1] - w[..., 1] * e[None, :, 0]) / cross
+                u = (w[..., 0] * d[:, None, 1] - w[..., 1] * d[:, None, 0]) / cross
+            hit = (cross != 0.0) & (t >= 0.0) & (t <= 1.0) & (u >= 0.0) & (u <= 1.0)
+            for i, j in zip(*np.nonzero(hit), strict=True):
+                heading = math.atan2(d[i, 1], d[i, 0])
+                turn = abs(math.remainder(heading - self.headings[k], math.tau))
+                if math.degrees(turn) > _STOP_LINE_TURN_DEG:
+                    continue
+                ti = float(t[i, j])
+                at_m = float(stations[i] + ti * (stations[i + 1] - stations[i]))
+                if at_m <= from_m or (found is not None and at_m >= found[0]):
+                    continue
+                found = (at_m, a[i] + ti * d[i])
+        return found
+
+
+@lru_cache(maxsize=4)
+def _stop_lines_of(path: str, _mtime_ns: int) -> _StopLines:
+    """The stop lines of the map set file at ``path``, read once a version."""
+    return _StopLines(Path(path))
+
+
+def _stop_line_ahead(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> dict[str, Any] | None:
+    """The next stop line no light governs that the route crosses ahead of
+    the ego, as the core's ``stop_line`` reads it, when ``ctx.map``'s set
+    lists its stop lines (:data:`STOP_LINES_FILE`); ``None`` otherwise.
+
+    A list that cannot be read is logged once and then left alone.
+    """
+    directory = getattr(ctx.map, "directory", None)
+    if directory is None or anchor is None or route.size == 0:
+        return None
+    path = Path(directory) / STOP_LINES_FILE
+    try:
+        lines = _stop_lines_of(str(path), path.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        if str(path) not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(str(path))
+            logger.warning("cannot read the stop lines of %s", path, exc_info=True)
+        return None
+    rig = route.reshape(-1, 3)[:, :2]
+    # The ego, the rig origin, on the route: only a line ahead of it counts.
+    ego_m = _station_of(rig, np.zeros(2))
+    crossing = lines.first_crossing(anchor.transform_points(route.reshape(-1, 3))[:, :2], ego_m)
+    if crossing is None:
+        return None
+    route_m, point = crossing
+    return {"route_m": route_m, "position": [float(point[0]), float(point[1])]}
+
+
+def _station_of(route: np.ndarray, point: np.ndarray) -> float:
+    """How far along ``route`` (``(N, 2)``) from its first point ``point``'s
+    projection onto it lies."""
+    if len(route) < 2:
+        return 0.0
+    a, d = route[:-1], np.diff(route, axis=0)
+    length2 = np.einsum("ij,ij->i", d, d)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.clip(np.einsum("ij,ij->i", point - a, d) / length2, 0.0, 1.0)
+    t = np.where(length2 > 0.0, t, 0.0)
+    i = int(np.argmin(np.linalg.norm(a + t[:, None] * d - point, axis=1)))
+    stations = polyline.arc_lengths(route)
+    return float(stations[i] + t[i] * (stations[i + 1] - stations[i]))
+
 
 class EgoPolicy(BaseDriver):
     """Drive by maximising the robustness of an STL specification.
@@ -407,6 +534,9 @@ class EgoPolicy(BaseDriver):
         if junction is not None:
             step_input["junction_ahead_m"] = junction.entry_m
             step_input["junction_exit_m"] = junction.exit_m
+        stop_line = _stop_line_ahead(ctx, route, anchor)
+        if stop_line is not None:
+            step_input["stop_line"] = stop_line
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

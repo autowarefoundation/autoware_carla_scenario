@@ -1262,3 +1262,88 @@ def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):
     later = policy.drive(context(route=beside, uuid=uuid, time_now_us=TIME_NOW_US + 3_100_000))
     assert "lane_change_held" not in later.debug_scalars
     assert later.trajectory_in_rig.poses[-1].position[1] > 1.5
+
+
+# ---------------------------------------------------------------------------
+# Stop lines no traffic light governs, read off the map set
+# ---------------------------------------------------------------------------
+
+
+class _StopLineMap:
+    """A map set as ``ctx.map`` is, as far as its stop lines go: its directory."""
+
+    format = "lanelet2"
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
+        return np.full(n, 5.0), np.full(n, 5.0)
+
+
+def _stop_line_map(directory: Path, lines: list[dict[str, Any]]) -> _StopLineMap:
+    from stl_driver.policy import STOP_LINES_FILE
+
+    (directory / STOP_LINES_FILE).write_text(json.dumps({"version": 1, "stop_lines": lines}))
+    return _StopLineMap(directory)
+
+
+#: A line across the ego's lane 30 m on, crossed the way the lane runs (+x).
+_ACROSS_AT_30 = {"points": [[30.0, -1.75], [30.0, 1.75]], "heading_rad": 0.0}
+
+
+def test_the_stop_line_the_route_crosses_is_read_off_the_map_set(tmp_path):
+    from stl_driver.policy import _stop_line_ahead
+
+    road = _stop_line_map(tmp_path, [_ACROSS_AT_30])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    found = _stop_line_ahead(ctx, straight_route(), Pose.identity())
+    assert found["route_m"] == pytest.approx(30.0)
+    assert found["position"] == pytest.approx([30.0, 0.0])
+    # The route given from 10 m behind the ego: still 30 m from the ego,
+    # 40 m from the route's first point.
+    behind = straight_route() - np.array([10.0, 0.0, 0.0])
+    assert _stop_line_ahead(ctx, behind, Pose.identity())["route_m"] == pytest.approx(40.0)
+
+
+def test_only_a_line_ahead_crossed_the_way_its_lane_runs_is_a_stop_line(tmp_path):
+    from stl_driver.policy import _stop_line_ahead
+
+    lines = [
+        # Behind the ego.
+        {"points": [[-5.0, -1.75], [-5.0, 1.75]], "heading_rad": 0.0},
+        # The oncoming lane's, crossed against the way it runs.
+        {"points": [[20.0, -1.75], [20.0, 1.75]], "heading_rad": math.pi},
+        # Beside the route: not crossed.
+        {"points": [[25.0, 5.0], [25.0, 8.5]], "heading_rad": 0.0},
+        _ACROSS_AT_30,
+        # Further on.
+        {"points": [[50.0, -1.75], [50.0, 1.75]], "heading_rad": 0.0},
+    ]
+    ctx = dataclasses.replace(context(route=straight_route()), map=_stop_line_map(tmp_path, lines))
+    found = _stop_line_ahead(ctx, straight_route(), Pose.identity())
+    assert found["route_m"] == pytest.approx(30.0)
+
+
+def test_without_a_list_of_stop_lines_there_is_none(tmp_path):
+    from stl_driver.policy import _stop_line_ahead
+
+    ctx = dataclasses.replace(context(route=straight_route()), map=_StopLineMap(tmp_path))
+    assert _stop_line_ahead(ctx, straight_route(), Pose.identity()) is None
+    assert (
+        _stop_line_ahead(context(route=straight_route()), straight_route(), Pose.identity()) is None
+    )
+
+
+def test_a_stop_line_ahead_is_stopped_at(tmp_path):
+    road = _stop_line_map(tmp_path, [_ACROSS_AT_30])
+    policy = EgoPolicy()
+    ctx = dataclasses.replace(context(route=straight_route(), uuid="sign"), map=road)
+    scalars = policy.drive(ctx).debug_scalars
+    assert scalars["stop_line_active"] == 1.0
+    assert scalars["stl_rule_stop_at_stop_line"] >= 0.0
+    # The same road without the line: nothing to stop at.
+    plain = EgoPolicy().drive(context(route=straight_route(), uuid="plain")).debug_scalars
+    assert plain["stop_line_active"] == 0.0
+    assert plain["plan_mean_speed_mps"] > scalars["plan_mean_speed_mps"]

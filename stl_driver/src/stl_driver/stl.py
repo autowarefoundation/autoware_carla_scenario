@@ -84,6 +84,11 @@ class Col(IntEnum):
     #: The hard speed zones' limit less the planned speed, saturated below it
     #: like `SPEED_HEADROOM`; the saturation where none applies, m/s.
     ZONE_HEADROOM = 14
+    #: Room left to stop at a stop line no light governs, m.
+    SIGN_SLACK = 15
+    #: ``+gate_magnitude_m`` while such a line is still to be stopped at,
+    #: ``-gate`` else.
+    SIGN_GATE = 16
 
 
 class SCol(IntEnum):
