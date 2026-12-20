@@ -273,8 +273,14 @@ all of it: the worker started by `uv run` too, not only `uv`. The terminal's
 Ctrl-C does not reach the worker then; the framework closes it instead, when a
 run's evaluation is interrupted or fails, and when the framework exits. An
 interrupted evaluation stops at once rather than finishing its remaining
-frames. A framework killed outright (`SIGKILL`) closes the worker's input, and a
-worker exits at its end, so a worker must not ignore the end of its input.
+frames. A framework killed outright (`SIGKILL`, the OOM killer) closes the
+worker's input, and a worker exits at its end, so a worker must not ignore the
+end of its input. A worker busy with (or stuck in) an evaluation would not read
+it, so the framework runs the worker's command under a small guard that leads
+its process group: the guard holds the read end of a pipe whose write end only
+the framework holds, and once that pipe ends -- the framework gone, however it
+died -- it kills the whole group with `SIGKILL`. The worker needs no part in
+this, and its protocol is unchanged.
 
 A road user is `id` (a positive integer, unique among the frame's road users;
 one of the `others` with the ego's id is the ego, and left out), `kind` (`car`, `truck`, `bus`, `motorcycle`,
