@@ -96,8 +96,13 @@ _MAX_POLL_MS = 2**31 - 1
 #: ``uv``, the Python worker under it, and itself -- SIGKILL.  A pipe rather
 #: than the parent's pid, polled as the CARLA watchdog does (#707): the pipe
 #: cannot be fooled by a reused pid, and needs no polling.  *argv[2]* is the
-#: write end of a pipe that reports a command that could not be started (the
-#: guard closes it once it has started it); the command is the rest.
+#: write end of a pipe that reports a command that could not be started, as
+#: the JSON ``[errno, strerror, filename, message]`` (the guard closes it once
+#: it has started it); the command is the rest.
+#:
+#: The code itself is handed over in :data:`_GUARD_ENV`, which the guard takes
+#: out of its environment before it starts the command: the guard's command
+#: line (:data:`_GUARD_STUB`) stays a line long in ``ps``.
 #:
 #: The guard closes its own copies of the worker's input and output, so the
 #: worker reads the end of its input, and the framework the end of its
@@ -120,7 +125,10 @@ _GUARD = (
     "try:\n"
     "    child = subprocess.Popen(sys.argv[3:], preexec_fn=die_with_guard)\n"
     "except BaseException as exc:\n"
-    "    os.write(status, str(exc).encode('utf-8', 'replace'))\n"
+    "    import json\n"
+    "    report = [getattr(exc, 'errno', None), getattr(exc, 'strerror', None),\n"
+    "              getattr(exc, 'filename', None), str(exc)]\n"
+    "    os.write(status, json.dumps(report, default=str).encode('utf-8'))\n"
     "    sys.exit(127)\n"
     "os.close(status)\n"
     "null = os.open(os.devnull, os.O_RDWR)\n"
@@ -147,6 +155,13 @@ _GUARD = (
     "sys.exit(code)\n"
 )
 
+#: The environment variable that hands the guard its code (:data:`_GUARD`).
+_GUARD_ENV = "_AUTOWARE_CARLA_SCENARIO_COMMONROAD_GUARD"
+
+#: The guard's ``-c``: runs the code in :data:`_GUARD_ENV`, taken out of the
+#: environment the command inherits.
+_GUARD_STUB = f"import os; exec(os.environ.pop({_GUARD_ENV!r}))"
+
 
 class _ParentOnlyFd:
     """A descriptor of this process that no process it forks keeps.
@@ -166,12 +181,13 @@ class _ParentOnlyFd:
 
     def close(self) -> None:
         """Close the descriptor, once."""
+        # Closed holding the lock: a fork meanwhile would keep it open.
         with _PARENT_ONLY_LOCK:
             fd, self.fd = self.fd, None
             _PARENT_ONLY.discard(self)
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
 
 
 #: The descriptors a forked child closes (:class:`_ParentOnlyFd`), and the
@@ -216,13 +232,21 @@ if hasattr(os, "register_at_fork"):
 def _guarded(command: list[str], lifeline: int, status: int) -> list[str]:
     """*command*, run under :data:`_GUARD` with the read end *lifeline* of
     its lifeline and the write end *status* of its start's report."""
-    return [sys.executable, "-I", "-c", _GUARD, str(lifeline), str(status)] + command
+    return [
+        sys.executable,
+        "-I",
+        "-c",
+        _GUARD_STUB,
+        str(lifeline),
+        str(status),
+    ] + command
 
 
-def _start_failure(status: int) -> Optional[str]:
+def _start_failure(status: int) -> Optional[tuple[str, Optional[OSError]]]:
     """Why the guard could not start the command, read off *status* (the
-    read end of its report, closed here) once it is done: ``None`` when it
-    started it."""
+    read end of its report, closed here) once it is done, and the
+    :class:`OSError` it raised, rebuilt from its ``errno``, ``strerror`` and
+    ``filename`` (``None`` for another error): ``None`` when it started it."""
     try:
         chunks = []
         while True:
@@ -234,7 +258,19 @@ def _start_failure(status: int) -> Optional[str]:
         os.close(status)
     if not chunks:
         return None
-    return b"".join(chunks).decode("utf-8", errors="replace")
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+    try:
+        errno, strerror, filename, message = json.loads(text)
+    except (TypeError, ValueError):  # not the report the guard writes
+        return text, None
+    if isinstance(errno, bool) or not isinstance(errno, int):
+        return str(message), None
+    # OSError(2, ...) is a FileNotFoundError, as the guard's was.
+    if filename is None:
+        error = OSError(errno, strerror)
+    else:
+        error = OSError(errno, strerror, filename)
+    return str(message), error
 
 
 def _out_of_protocol(
@@ -318,7 +354,14 @@ class CommonRoadWorker:
         self._closing = False
         # The guard's lifeline (_GUARD): held open until the worker is gone.
         lifeline_read, _, self._lifeline = _parent_only_pipe()
-        status_read, status_write, status_end = _parent_only_pipe()
+        try:
+            status_read, status_write, status_end = _parent_only_pipe()
+        except BaseException:  # out of descriptors (EMFILE)
+            self._lifeline.close()
+            os.close(lifeline_read)
+            raise
+        environment = worker_environment()
+        environment[_GUARD_ENV] = _GUARD
         try:
             self._process: subprocess.Popen[str] = subprocess.Popen(  # noqa: S603
                 _guarded(self.command, lifeline_read, status_write),
@@ -330,7 +373,8 @@ class CommonRoadWorker:
                 pass_fds=(lifeline_read, status_write),
                 # Not the framework's VIRTUAL_ENV/UV_PROJECT_ENVIRONMENT
                 # (#3351): `uv run --project` would sync it to the worker's lock.
-                env=worker_environment(),
+                # The guard takes its own code out of it (_GUARD_STUB).
+                env=environment,
             )
         except BaseException as exc:
             self._lifeline.close()
@@ -348,9 +392,10 @@ class CommonRoadWorker:
         try:
             failure = _start_failure(status_read)
             if failure is not None:
+                message, cause = failure
                 raise CommonRoadWorkerError(
-                    f"could not start the CommonRoad worker {self.command}: {failure}"
-                )
+                    f"could not start the CommonRoad worker {self.command}: {message}"
+                ) from cause
             if on_start is not None:
                 on_start(self)
             answer = self.request(
@@ -709,9 +754,9 @@ class CommonRoadWorker:
     def _kill_group(self) -> None:
         """Kill the worker's whole process group, and reap the worker."""
         process = self._process
-        # The worker leads its group (start_new_session), and the group
-        # keeps that id while any of it lives, even once the leader is
-        # reaped (by a request() that read the end of its output
+        # The worker's guard (_GUARD) leads its group (start_new_session),
+        # and the group keeps that id while any of it lives, even once the
+        # leader is reaped (by a request() that read the end of its output
         # meanwhile): the id cannot name another group then.
         # ProcessLookupError: all of it exited meanwhile.
         try:

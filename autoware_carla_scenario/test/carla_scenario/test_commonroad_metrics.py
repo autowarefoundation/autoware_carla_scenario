@@ -2315,15 +2315,51 @@ def test_the_guard_exits_with_the_workers_status(
         worker.close()
 
 
+def test_the_guard_keeps_its_code_to_itself(tmp_path: Path) -> None:
+    """Issue #3861: the guard's code reaches it through its environment, not
+    its command line, and is taken out of the environment the worker
+    inherits."""
+    script = tmp_path / "worker.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import json, os, sys
+
+            json.loads(sys.stdin.readline())
+            leaked = {cr_worker._GUARD_ENV!r} in os.environ
+            sys.stdout.write(json.dumps({{"ok": True, "measures": [str(leaked)]}}) + "\\n")
+            sys.stdout.flush()
+            sys.stdin.readline()
+            """
+        )
+    )
+    worker = cr_worker.CommonRoadWorker(
+        [sys.executable, str(script)], tmp_path / "map.xml"
+    )
+    try:
+        assert worker.measures == ["False"]
+        cmdline = Path(f"/proc/{worker._process.pid}/cmdline").read_bytes()
+        assert b"killpg" not in cmdline
+        assert cr_worker._GUARD_STUB.encode() in cmdline
+    finally:
+        worker.close()
+
+
 def test_a_worker_that_cannot_be_started_leaves_nothing_open(tmp_path: Path) -> None:
     """Issue #3861: a command the guard cannot start is reported as one that
     could not be started, and neither its pipes nor its lifeline are left
     open."""
     before = set(os.listdir("/proc/self/fd"))
-    with pytest.raises(cr_worker.CommonRoadWorkerError, match="could not start"):
-        cr_worker.CommonRoadWorker(
-            [str(tmp_path / "no-such-worker")], tmp_path / "map.xml"
-        )
+    missing = str(tmp_path / "no-such-worker")
+    with pytest.raises(
+        cr_worker.CommonRoadWorkerError, match="could not start"
+    ) as raised:
+        cr_worker.CommonRoadWorker([missing], tmp_path / "map.xml")
+    # The guard's error, rebuilt: its errno and file are not lost.
+    cause = raised.value.__cause__
+    assert isinstance(cause, FileNotFoundError)
+    assert cause.filename == missing
+    assert str(cause) in str(raised.value)
     import gc
 
     gc.collect()
