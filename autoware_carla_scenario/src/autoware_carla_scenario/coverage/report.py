@@ -15,11 +15,15 @@ versioned measure's item for its version but left its attribute bare in the
 cells, samples and case, and is read with the attribute named for its
 version too, so it joins the files written since (docs/odd.md, "Measure
 versions").  :func:`load_coverage_files` and :func:`load_and_merge` here do
-that, and ``scenario-coverage`` reads its files through them.
+that, and ``scenario-coverage`` reads its files through them.  They read
+one file at a time, so that a file nested too deep for the JSON decoder is
+skipped with a warning, as openodd skips other unreadable files, instead of
+ending the whole read (#3745).
 """
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -53,6 +57,9 @@ __all__ = [
     "merge_coverage",
 ]
 
+# openodd's: its warnings for the files it skips, and the one here.
+_logger = logging.getLogger(_report.__name__)
+
 
 def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any]]]:
     """openodd's :func:`~openodd.report.load_coverage_files`, each document
@@ -61,15 +68,26 @@ def load_coverage_files(paths: Iterable[Path]) -> list[tuple[Path, dict[str, Any
     A file found twice -- under a directory and named on its own, or under
     a directory given twice (``coverage_from: [outputs, outputs/run0]``) --
     is read once: counted twice, its run inflated the hits and the grade
-    (#3247)."""
+    (#3247).
+
+    The files are read one at a time: openodd's loader skips a file it
+    cannot read with a warning, but lets a ``RecursionError`` (JSON nested
+    too deep for the decoder) through, which ended the whole read.  Such a
+    file is as unreadable as a corrupt one, and skipped as one (#2955,
+    #3745); the others are still read."""
     seen: set[Path] = set()
     loaded: list[tuple[Path, dict[str, Any]]] = []
-    for path, doc in _load_coverage_files(paths):
-        key = Path(path).resolve()
+    for found in find_coverage_files(paths):
+        key = Path(found).resolve()
         if key in seen:
             continue
         seen.add(key)
-        loaded.append((path, with_measure_versions(doc)))
+        try:
+            documents = _load_coverage_files([found])
+        except RecursionError:
+            _logger.warning("coverage: skipping unreadable %s", found, exc_info=True)
+            continue
+        loaded.extend((path, with_measure_versions(doc)) for path, doc in documents)
     return loaded
 
 

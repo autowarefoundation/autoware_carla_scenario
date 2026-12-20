@@ -21,7 +21,11 @@ from autoware_carla_scenario.coverage import (
     merge_coverage,
 )
 from autoware_carla_scenario.coverage.items import ABOVE_RANGE, BELOW_RANGE
-from autoware_carla_scenario.coverage.report import load_and_merge, main
+from autoware_carla_scenario.coverage.report import (
+    load_and_merge,
+    load_coverage_files,
+    main,
+)
 
 
 class _Side(enum.Enum):
@@ -384,6 +388,61 @@ class TestReviewRegressions:
         out_json = tmp_path / "report.json"
         assert main([str(outputs), str(run), "--json", str(out_json)]) == 0
         assert json.loads(out_json.read_text())["runs"] == 1
+
+    @staticmethod
+    def _deep(path: Path) -> Path:
+        """A coverage file nested too deep for the JSON decoder."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[" * 100_000 + "]" * 100_000)
+        return path
+
+    def test_a_file_nested_too_deep_is_skipped_by_load_and_merge(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The loader let the RecursionError through, which ended the whole
+        # read, and with it sweep.odd_sample.coverage_from (#3745).
+        deep = self._deep(tmp_path / "a" / "S_coverage.json")
+        (tmp_path / "b").mkdir()
+        (tmp_path / "b" / "S_coverage.json").write_text(json.dumps(_run(1)))
+        with caplog.at_level("WARNING"):
+            report = load_and_merge([tmp_path])
+        assert report.runs == 1
+        assert f"coverage: skipping unreadable {deep}" in caplog.text
+
+    def test_a_file_nested_too_deep_and_a_good_one_merge_the_good_one(
+        self, tmp_path: Path
+    ) -> None:
+        good = tmp_path / "good_coverage.json"
+        good.write_text(json.dumps(_run(2)))
+        deep = self._deep(tmp_path / "deep_coverage.json")
+        loaded = load_coverage_files([deep, good])
+        assert [path for path, _ in loaded] == [good]
+        assert (
+            load_and_merge([deep, good]).to_dict()
+            == merge_coverage([json.loads(good.read_text())]).to_dict()
+        )
+
+    def test_the_cli_skips_a_file_nested_too_deep(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        deep = self._deep(tmp_path / "cov" / "deep_coverage.json")
+        (tmp_path / "cov" / "S_coverage.json").write_text(json.dumps(_run(1)))
+        out_json = tmp_path / "report.json"
+        with caplog.at_level("WARNING"):
+            assert main([str(tmp_path / "cov"), "--json", str(out_json)]) == 0
+        assert json.loads(out_json.read_text())["runs"] == 1
+        assert f"coverage: skipping unreadable {deep}" in caplog.text
+
+    def test_only_files_nested_too_deep_is_nothing_to_merge(
+        self, tmp_path: Path
+    ) -> None:
+        # As when openodd skips every file: nothing to merge, exit 1.
+        self._deep(tmp_path / "deep_coverage.json")
+        assert load_and_merge([tmp_path]).runs == 0
+        assert main([str(tmp_path)]) == 1
+        (tmp_path / "deep_coverage.json").write_text("{")
+        assert load_and_merge([tmp_path]).runs == 0
+        assert main([str(tmp_path)]) == 1
 
     def test_a_scenario_cannot_take_an_odd_name(self) -> None:
         scenario = TestScenarioRegistration()._scenario()
