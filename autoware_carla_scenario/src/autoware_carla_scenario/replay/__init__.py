@@ -41,13 +41,14 @@ def load_recording(path: Union[str, Path]) -> Recording:
     T4 dataset, a file as a T4Scene.
 
     Args:
-        path: A T4Scene file or a T4 dataset directory; a relative one is
-            relative to the working directory.
+        path: A T4Scene file or a T4 dataset directory; a leading ``~`` is
+            the home directory, and a relative one is relative to the
+            working directory.
 
     Raises:
         ValueError: If *path* does not exist, or it is not a recording.
     """
-    where = Path(path)
+    where = Path(path).expanduser()
     if not where.exists():
         raise ValueError(f"no recording at {str(where)!r}")
     if where.is_dir():
