@@ -18,6 +18,7 @@ the reports (sentry_sdk, faulthandler).
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 from dataclasses import dataclass
@@ -141,7 +142,12 @@ def _parse_size(name: str, text: str) -> int | None:
     if match is None or match.group(2) not in _SIZE_UNITS:
         raise ValueError(f"{name}: {text!r} is not a size (1MiB, 512KB, 1048576)")
     number = float(match.group(1))
-    size = int(number * _SIZE_UNITS[match.group(2)])
+    product = number * _SIZE_UNITS[match.group(2)]
+    if not math.isfinite(product):
+        # More digits than a float holds: ``int()`` would raise
+        # OverflowError, which is no reason to stop a run (#3766).
+        raise ValueError(f"{name}: {text!r} is too large a size")
+    size = int(product)
     if size == 0:
         if number != 0:
             # Only a literal 0 is no limit: 0.5 (bytes) is not.

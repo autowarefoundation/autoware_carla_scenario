@@ -232,6 +232,13 @@ def read_settings(environ: Mapping[str, str] | None = None) -> Settings:
             values[field_name] = parse(name, text)
         except ValueError as exc:
             logger.warning("%s; using the default", exc)
+        except ArithmeticError as exc:
+            # A parser's arithmetic on an out-of-range value (an overflow)
+            # is a value that cannot be read too, whatever the setting
+            # (#3766).
+            logger.warning(
+                "%s: %r cannot be read (%s); using the default", name, text, exc
+            )
 
     read(ITEMS_ENV, "items", _parse_items)
     read(SEND_ITEMS_ENV, "send_items", _parse_items)

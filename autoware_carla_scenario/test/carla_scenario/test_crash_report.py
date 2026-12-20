@@ -679,6 +679,33 @@ def test_the_settings_read_from_the_environment() -> None:
         ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "0.0001KB"),
         ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "-1"),
         ("SCENARIO_CRASH_REPORT_LOG_LINES", "0"),
+        # #3766: more digits than a float holds raised OverflowError.
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 400, id="size-400-digits"
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE",
+            "9" * 400 + "GiB",
+            id="size-400-digits-GiB",
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE",
+            "9" * 308 + "GiB",
+            id="size-308-digits-GiB",
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 5000, id="size-5000-digits"
+        ),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "inf"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "nan"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "1e400"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "-1"),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_REPORTS", "9" * 5000, id="reports-5000-digits"
+        ),
+        ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "inf"),
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "nan"),
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "1e400"),
     ],
 )
 def test_a_setting_that_cannot_be_read_keeps_its_default(
@@ -686,6 +713,21 @@ def test_a_setting_that_cannot_be_read_keeps_its_default(
 ) -> None:
     assert crash_report.read_settings({name: value}) == crash_report.Settings()
     assert name in caplog.text
+
+
+def test_a_parser_overflow_keeps_the_default(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: whatever setting's parser overflows, the reader warns and keeps
+    # the default rather than stop the run.
+    def overflow(name: str, text: str, **_: object) -> int:
+        raise OverflowError("cannot convert float infinity to integer")
+
+    monkeypatch.setattr(crash_report, "_parse_count", overflow)
+    settings = crash_report.read_settings({"SCENARIO_CRASH_REPORT_LOG_LINES": "7"})
+    assert settings == crash_report.Settings()
+    assert "SCENARIO_CRASH_REPORT_LOG_LINES" in caplog.text
+    assert "using the default" in caplog.text
 
 
 def test_a_report_holds_only_the_items_chosen(
@@ -862,6 +904,8 @@ def test_crash_report_re_exports_the_checked_settings() -> None:
     with pytest.raises(ValueError, match="less than a byte"):
         crash_report_settings._parse_size("N", "0.0001k")
     assert crash_report_settings._parse_size("N", "1k") == 1000
+    with pytest.raises(ValueError, match="too large"):
+        crash_report_settings._parse_size("N", "9" * 400 + "GiB")
     assert crash_report_settings._parse_count("N", "0", zero_is_none=True) is None
     assert crash_report_settings._parse_count("N", "3", zero_is_none=True) == 3
 
