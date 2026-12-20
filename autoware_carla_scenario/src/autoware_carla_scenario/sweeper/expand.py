@@ -55,7 +55,9 @@ from __future__ import annotations
 import difflib
 import logging
 import math
+import numbers
 import random
+import re
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -1928,17 +1930,34 @@ def _distinct_cases(
     return kept, kept_picks
 
 
+#: A plain decimal number literal (``10``, ``-2.5``, ``1e3``), which a quoted
+#: ``sweep.exclude`` value or a case's string may hold; no ``nan``, ``inf``,
+#: ``_`` or surrounding spaces.
+_DECIMAL_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
 def _exclusion_value(value: Any) -> str:
     """*value* rendered for ``sweep.exclude`` to compare (#3795): as
-    :func:`_override_value` renders it, but with a float that holds an integer
-    read as that integer, so ``10`` and ``10.0`` match (a route match's
-    ``ego.spawn_s`` is always a float). A bool stays ``true``/``false``, apart
-    from ``1``/``0``.
+    :func:`_override_value` renders it, but with numbers compared by value.
+    A real number that holds an integer (``10.0``, ``numpy.float32(10)``)
+    reads as that integer, so ``10`` and ``10.0`` match (a route match's
+    ``ego.spawn_s`` is always a float), and a string holding a plain decimal
+    number (a quoted ``"10.0"``) reads as that number. A bool stays
+    ``true``/``false``, apart from ``1``/``0``.
     """
     if isinstance(value, (list, tuple)):
         return "[" + ",".join(_exclusion_value(v) for v in value) + "]"
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, str) and _DECIMAL_NUMBER.fullmatch(value):
+        is_int = not any(c in value for c in ".eE")
+        value = int(value) if is_int else float(value)
+    if isinstance(value, bool):
+        return _override_value(value)
+    if isinstance(value, numbers.Integral):
         return str(int(value))
+    if isinstance(value, numbers.Real):
+        number = float(value)
+        if math.isfinite(number) and number.is_integer():
+            return str(int(number))
     return _override_value(value)
 
 

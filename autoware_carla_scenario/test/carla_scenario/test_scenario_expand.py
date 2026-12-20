@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from omegaconf import OmegaConf
 
@@ -406,6 +407,31 @@ class TestExpandSweep:
             (1, [True], False),
             (False, [0.0], False),
             (True, [True], True),
+            # A quoted number reads as the number (#3795 review).
+            (10.0, ["10.0"], True),
+            (10.0, ["10"], True),
+            (10, ["10.0"], True),
+            ("10", [10.0], True),
+            ("10.50", [10.5], True),
+            (10.5, ["10.5"], True),
+            ("1e1", [10], True),
+            (10.5, ["10"], False),
+            ("10", ["10"], True),
+            # ...but nothing else does.
+            ("abc", ["abc"], True),
+            ("abc", ["abd"], False),
+            (True, ["1"], False),
+            (float("nan"), ["nan"], True),
+            ("nan", [0], False),
+            ("inf", [float("inf")], True),
+            ("1_0", [10], False),
+            (" 10", [10], False),
+            # Numbers that are not Python's (numpy's) compare by value too.
+            (np.float32(10.0), [10], True),
+            (np.int64(587), [587.0], True),
+            (np.float64(10.5), [10.5], True),
+            (np.float32(10.5), [10.5], True),
+            (np.bool_(True), [1], False),
         ],
     )
     def test_excluded_key_compares_numbers_by_value(
