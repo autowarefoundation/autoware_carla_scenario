@@ -279,16 +279,83 @@ class TestExpandSweep:
             ["ego.spawn_lanelet_id=96", "ego.spawn_s=28.6", "ego.goal_lanelet_id=42"]
         ]
 
-    def test_distinct_on_a_key_a_case_does_not_set_reads_it_as_unset(
+    def test_distinct_on_a_key_some_cases_do_not_set_reads_it_as_unset(
+        self,
+    ) -> None:
+        # Only the first case sets the goal: the other two read it as unset,
+        # alike, and the first of them is kept.
+        cases, picks = expand_module._distinct_cases(
+            [
+                ["ego.spawn_lanelet_id=5", "ego.goal_lanelet_id=41"],
+                ["ego.spawn_lanelet_id=6"],
+                ["ego.spawn_lanelet_id=7"],
+            ],
+            [5, 6, 7],
+            ["ego.goal_lanelet_id"],
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=5", "ego.goal_lanelet_id=41"],
+            ["ego.spawn_lanelet_id=6"],
+        ]
+        assert picks == [5, 6]
+
+    @pytest.mark.parametrize(
+        "distinct",
+        [
+            # A misspelling, alone: every case would read it alike and the
+            # sweep would run one case of three (#3871).
+            ["ego.spawn_lanelet_idd"],
+            # Beside a key the cases set, it distinguishes nothing.
+            ["ego.spawn_lanelet_id", "ego.goal_lanelet_id"],
+        ],
+    )
+    def test_distinct_on_a_key_no_case_sets_is_refused(
+        self, _matching, distinct
+    ) -> None:
+        sweep = self._three_turns_from_one_approach(_matching)
+
+        with pytest.raises(
+            ValueError,
+            match=r"^sweep\.distinct names (ego\.spawn_lanelet_idd|ego\.goal_lanelet_id),"
+            r" which no lanelet case sets .* the cases set ego\.spawn_lanelet_id,"
+            r" ego\.spawn_s, scenario\.expected_route_lanelet_ids\.",
+        ):
+            expand_sweep({**sweep, "distinct": distinct}, lanelet_map=object())
+
+    def test_distinct_refuses_a_key_no_case_sets_before_the_relations_drop(
         self, _matching
     ) -> None:
         sweep = self._three_turns_from_one_approach(_matching)
 
-        cases = expand_sweep(
-            {**sweep, "distinct": ["ego.goal_lanelet_id"]}, lanelet_map=object()
-        )
+        # The relation may drop every case, which raises an error of its own;
+        # the anchored match tells the two apart, so this passes only if the
+        # distinct key is refused first.
+        with pytest.raises(ValueError, match=r"^sweep\.distinct names ego\.goal"):
+            expand_sweep(
+                {
+                    **sweep,
+                    "distinct": ["ego.goal_lanelet_id"],
+                    "relations": ["ego.spawn_s > 100"],
+                },
+                lanelet_map=object(),
+            )
 
-        assert len(cases) == 1
+    def test_distinct_on_a_sweep_with_no_lanelet_case_refuses_nothing(
+        self, _matching
+    ) -> None:
+        _matching([], {})
+
+        assert (
+            expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "distinct": ["ego.spawn_lanelet_idd"],
+                },
+                lanelet_map=object(),
+            )
+            == []
+        )
 
     @pytest.mark.parametrize(
         "distinct, message",
