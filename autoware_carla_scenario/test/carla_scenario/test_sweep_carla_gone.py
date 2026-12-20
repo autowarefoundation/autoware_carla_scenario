@@ -393,7 +393,7 @@ def watched() -> Iterator[list[subprocess.Popen[bytes]]]:
 def _watchdog(started: list[subprocess.Popen[bytes]], mode: str) -> int:
     """Start the stand-in as CarlaServerManager does; return its group."""
     process = subprocess.Popen(
-        _dying_with_this_process([sys.executable, "-c", _STAND_IN, mode]),
+        _dying_with_this_process([sys.executable, "-c", _STAND_IN, mode], 0),
         start_new_session=True,
     )
     started.append(process)

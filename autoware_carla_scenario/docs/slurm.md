@@ -132,7 +132,13 @@ Each task, on its node:
    `SIGKILL` that ends a `scancel` after SLURM's `KillWait` (CARLA runs in a
    session of its own, which that signal misses): a small watchdog process of
    its own, started once the slot is taken, stops CARLA when the worker ends
-   without having done so, and keeps the slot locked until then.
+   without having done so, and keeps the slot locked until then. The worker,
+   that watchdog and the job script all find the simulator by the slot's
+   `-carla-rpc-port=<port>`, which CARLA carries, and so does the process
+   that leads the process group every server the framework launches runs in
+   (the one that stops the server when the run dies): they stop that whole
+   group, so a `server.backend=mini_carla` server, whose own command line
+   has no such argument, is found and stopped the same way (#3850).
 
 ## Following, collecting, resubmitting
 

@@ -385,7 +385,9 @@ def test_a_carla_started_from_a_thread_outlives_the_thread(
 
 
 #: Starts the watchdog as CarlaServerManager does, with this process as its
-#: parent, prints its pid and waits to be killed: the run that dies.
+#: parent (its grace and the server's port marker, then the command, follow
+#: the watchdog's source), prints its pid and waits to be killed: the run
+#: that dies.
 _DYING_RUN = (
     "import subprocess, sys, os, time\n"
     "watchdog = subprocess.Popen(\n"
@@ -426,7 +428,7 @@ def test_the_watchdog_does_not_spin_while_it_waits_for_the_group(
     ``/proc`` for the whole grace period without a pause (#2198)."""
     ue5_file = tmp_path / "ue5"
     run = subprocess.Popen(
-        [sys.executable, "-I", "-c", _DYING_RUN, _WATCHDOG, "8"]
+        [sys.executable, "-I", "-c", _DYING_RUN, _WATCHDOG, "8", "-carla-rpc-port=0"]
         + [sys.executable, "-I", "-c", _LAUNCHER, str(ue5_file)],
         stdout=subprocess.PIPE,
     )
