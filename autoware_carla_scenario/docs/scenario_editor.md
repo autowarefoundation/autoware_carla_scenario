@@ -319,8 +319,12 @@ not. The manifest lists every generated file (`generated`, manifest format
 `files` map names are removed. Everything else -- `.git`, a CI workflow,
 files of your own -- is left alone, but a generated file you edited is
 overwritten: commit first, and read the diff. A package with nothing to
-change is left byte for byte as it was. The wheelhouse is not rebuilt:
-`scenario-document export` builds a new one.
+change is left byte for byte as it was. The files are replaced all or
+nothing: each new one is written beside its target first, and only then
+renamed over it; if a write fails (a read-only package, a full disk, a
+directory where a generated file goes), the files already replaced are put
+back and the command exits 1 with `Error: <path>: <reason>`. The wheelhouse
+is not rebuilt: `scenario-document export` builds a new one.
 
 #### Upgrading on a schedule, in a pull request
 
@@ -380,15 +384,21 @@ uv run python -m autoware_carla_scenario.authoring.preview $DOC -o after $MAPS
 uv run scenario-document compare-runs before/run after/run
 ```
 
-`compare-runs` matches actors by role and conditions by label (ids and
-frames are each run's own) and exits 1 when the runs differ as scenarios:
+`compare-runs` matches actors by role, props by name (unnamed ones of a
+blueprint by where they stand) and conditions by label (ids and frames are
+each run's own) and exits 1 when the runs differ as scenarios:
 the verdict changed, a condition held in one run and not the other, a
 condition first held, or the run ended, more than `--time-tolerance` seconds
-apart, or an actor drifted more than `--position-tolerance` metres at the
-same simulated time (both 0.5 by default). A tolerance is a number >= 0
+apart, an actor drifted more than `--position-tolerance` metres at the
+same simulated time (both 0.5 by default), an actor or a prop is in one run
+only, appeared or was gone more than `--time-tolerance` seconds apart, or was
+gone (destroyed or despawned before the run ended) in one run only, or a
+prop stood more than `--position-tolerance` metres apart (where it appeared
+or where it was last) or has another blueprint. A tolerance is a number >= 0
 (`inf` ignores that kind of change); NaN or a negative one is a usage error,
 exit status 2. What changed without changing
-the scenario -- a condition's message, drift within tolerance -- is printed
+the scenario -- a condition's message, drift within tolerance, an actor or a
+prop appearing or gone a little earlier or later -- is printed
 as a note. `--json` prints the comparison as JSON. The two runs need not be
 previews: any two runs' output directories, each holding one
 `*_result.json` and one `*.trajectory.jsonl`, compare.

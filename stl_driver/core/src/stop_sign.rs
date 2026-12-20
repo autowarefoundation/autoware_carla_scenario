@@ -2,9 +2,9 @@
 //! sign's or a road marking's. The vehicle comes to a full stop with its
 //! front at or before the line, stands for `dwell_s`, and then goes on as at
 //! any junction, the line done with; see `docs/RULES.md`, `stop_at_stop_line`.
-//! A detection area's line is read with its kind and not stopped at: Autoware
-//! stops there only for an obstacle in the area, which the collision rules
-//! already keep clear of.
+//! Which lines are stopped at is the runtime's to say: it lists only these
+//! two kinds (a detection area's line, which Autoware stops at only for an
+//! obstacle in the area, is not listed).
 
 use serde::{Deserialize, Serialize};
 
@@ -66,23 +66,14 @@ impl StopSign {
     }
 }
 
-/// What put a stop line no light governs on the map.
+/// What put a stop line no light governs on the map: either is stopped at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopLineKind {
-    /// A stop sign's line: stopped at.
+    /// A stop sign's line.
     StopSign,
-    /// A stop line painted on the road: stopped at.
+    /// A stop line painted on the road.
     RoadMarking,
-    /// A detection area's line: not stopped at (the module docs say why).
-    DetectionArea,
-}
-
-impl StopLineKind {
-    /// Whether the vehicle stops and stands at a line of this kind.
-    pub fn stops(self) -> bool {
-        matches!(self, StopLineKind::StopSign | StopLineKind::RoadMarking)
-    }
 }
 
 /// A stop line the route crosses, as the policy reads it off the map: how
@@ -122,9 +113,8 @@ impl StopSignMemory {
 /// Where to stop for the stop line ahead (`read_stop_line`), the station and
 /// gate `stop_at_stop_line` reads.
 ///
-/// The line is the first of `observed` (in order along the route) of a kind
-/// that is stopped at ([`StopLineKind::stops`]) that lies ahead of the
-/// reference point and is not the one last stood at. Active from the moment
+/// The line is the first of `observed` (in order along the route) that lies
+/// ahead of the reference point and is not the one last stood at. Active from the moment
 /// the route is seen to cross it until the ego has stood at it -- at or
 /// under `standstill_mps`, within `at_line_m` of where it stops for it --
 /// for `dwell_s`; that line is then done with. The stop is placed as a red
@@ -145,7 +135,6 @@ pub fn read_stop_line(
     let done = memory.last_stopped;
     let ahead = observed
         .iter()
-        .filter(|o| o.kind.stops())
         .filter(|o| o.route_m.is_finite() && o.position.iter().all(|v| v.is_finite()))
         .map(|o| (table.route_start_m + o.route_m - station0_m, o.position))
         .find(|(distance, xy)| {
@@ -289,31 +278,12 @@ mod tests {
     }
 
     #[test]
-    fn a_detection_area_s_line_is_not_stopped_at() {
-        let config = StlDriverConfig::default();
-        let mut memory = StopSignMemory::default();
-        let area = StopLineObservation {
-            kind: StopLineKind::DetectionArea,
-            ..line_at(20.0)
-        };
-        let reading = read_stop_line(&[area], &straight(), 0.0, &config, 5.0, 0.0, 0, &mut memory);
-        assert!(!reading.active);
-        // A road marking's further on is.
-        let marking = StopLineObservation {
-            kind: StopLineKind::RoadMarking,
-            ..line_at(40.0)
-        };
-        let reading = read_stop_line(
-            &[area, marking],
-            &straight(),
-            0.0,
-            &config,
-            5.0,
-            0.0,
-            0,
-            &mut memory,
-        );
-        assert!((reading.stop_station_m - 36.0).abs() < 1e-9);
+    fn a_kind_the_runtime_does_not_list_is_refused() {
+        let area = r#"{"route_m": 20.0, "position": [0.0, 0.0], "kind": "detection_area"}"#;
+        assert!(serde_json::from_str::<StopLineObservation>(area).is_err());
+        let marking = r#"{"route_m": 20.0, "position": [0.0, 0.0], "kind": "road_marking"}"#;
+        let read: StopLineObservation = serde_json::from_str(marking).unwrap();
+        assert_eq!(read.kind, StopLineKind::RoadMarking);
     }
 
     #[test]

@@ -299,23 +299,21 @@ ground only up to the nearer of the two stop stations.
 Where the line is comes from the map, not from the wire, which carries
 traffic lights only (`carla_driver.v0` has no field for a stop sign): the
 runtime writes the lines of its Lanelet2 map into the map set and lists the
-file, with its version, in the set's manifest (`"stop_lines"`; version 2).
+file, with its version, in the set's manifest (`"stop_lines"`; version 3).
 Each line comes with its kind and the lanelets it lies across -- their
 outlines in the `local` frame and the way each runs there.  The policy reads
 only a file of the version it knows, and passes the core every crossing of
 its route with a line that lies on a lanelet the route runs along (within
 45° of the lanelet's own way: junction lanelets overlap), in order along the
-route, once for each route the runtime sends.  The core stops at the first
-ahead of the ego whose kind is stopped at.
+route, at every step.  The core stops at the first ahead of the ego.
 
 Which lines are listed is the runtime's stop-line index's answer, the one
 its route search reads: the line of a regulatory element a lanelet refers to
 -- `traffic_sign` (its `ref_line`, for a stop sign), `road_marking` (a
-`stop_line` it refers to) and `detection_area` (its `ref_line`) -- and, on a
-junction lanelet, only one at its entry.  A detection area's line is listed
-with its kind and not stopped at: Autoware stops there only for an obstacle
-in the area, which `collision_free` and `safe_headway` keep clear of
-already.  A `stop_line` line string nothing refers to is not listed:
+`stop_line` it refers to) -- and, on a junction lanelet, only one at its
+entry.  A detection area's line is not listed: Autoware stops there only for
+an obstacle in the area, which `collision_free` and `safe_headway` keep clear
+of already.  The core refuses a kind it does not know.  A `stop_line` line string nothing refers to is not listed:
 Autoware does not stop there either.  No file, or no line ahead, and the rule
 is silent.
 

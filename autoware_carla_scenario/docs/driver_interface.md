@@ -965,20 +965,21 @@ OpenDRIVE and a given map without `local_x` / `local_y` have them too) that no
 light governs, and lists the file in the set's manifest with its version:
 
 ```json
-"stop_lines": {"path": "stop_lines.json", "version": 2, "key": "<sha256>"}
+"stop_lines": {"path": "stop_lines.json", "version": 3, "key": "<sha256>"}
 ```
 
 The lines are those of a regulatory element a lanelet refers to: a
 `traffic_sign` whose sign type is a stop sign (its `ref_line`), a
-`road_marking` (a `stop_line` it refers to) and a `detection_area` (its
-`ref_line`); on a junction lanelet only one at its entry, as route search
+`road_marking` (a `stop_line` it refers to); on a junction lanelet only one
+at its entry, as route search
 counts them (the map's stop-line index, [logical_scenarios.md](logical_scenarios.md#stop-lines)).
-A traffic light's line is not among them, and neither is a `stop_line` line
-string nothing refers to. Each line carries its kind and the lanelets it lies
+A traffic light's line is not among them, nor a detection area's (Autoware
+stops there only for an obstacle in the area), nor a `stop_line` line string
+nothing refers to. Each line carries its kind and the lanelets it lies
 across:
 
 ```json
-{"version": 2, "frame": "local", "key": "<sha256>",
+{"version": 3, "frame": "local", "key": "<sha256>",
  "stop_lines": [{"kind": "stop_sign", "element_id": 12, "line_id": 34,
                  "points": [[x, y], ...],
                  "lanelets": [{"id": 56, "s": 41.2,
@@ -998,8 +999,8 @@ The STL driver policy reads only a file of the version it knows, and stops at
 a stop sign's or a road marking's line, on a lanelet the line lies across: it
 stops before the first its route crosses there, stands for a second, and goes
 on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
-A detection area's line is listed with its kind and is not a stop line to
-stop at: Autoware stops there only for an obstacle in the area. What the
+Version 2 also listed a detection area's line, which the policy did not stop
+at; version 3 leaves it out. What the
 policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
 1 s at no more than `speed_threshold` 0.1 m/s).
 

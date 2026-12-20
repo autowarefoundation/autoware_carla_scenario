@@ -26,7 +26,9 @@ __all__ = [
     "STOP_LINES_FILE",
     "converted_by_another_roadgen",
     "default_map_dir",
+    "file_digest",
     "map_id_for",
+    "read_json",
     "read_manifest",
 ]
 
@@ -62,13 +64,28 @@ MAP_FORMATS: Dict[str, str] = {
 }
 
 
+def read_json(path: Path) -> Any:
+    """The JSON document at ``path``; ``None`` if it cannot be read or parsed."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def read_manifest(directory: Path) -> Dict[str, Any]:
     """The manifest of the complete set in ``directory``; empty if there is none."""
-    try:
-        manifest = json.loads((directory / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    manifest = read_json(directory / MANIFEST_FILE)
     return manifest if isinstance(manifest, dict) else {}
+
+
+def file_digest(path: Path) -> bytes:
+    """The SHA-256 of the file at ``path``, read 1 MiB at a time: a map file
+    can be large, and is never held whole for this."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.digest()
 
 
 def default_map_dir() -> Path:
