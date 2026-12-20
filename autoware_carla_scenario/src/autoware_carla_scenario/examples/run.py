@@ -2665,12 +2665,19 @@ def _has_sweep(cfg: DictConfig) -> bool:
     check_sweep_shape(sweep)
     if sweep is None:
         return False
+    # An odd_sample of {} draws, its settings at their defaults, as
+    # expand_config reads it (#3827).
     if isinstance(sweep, DictConfig):
-        return any(
-            OmegaConf.select(sweep, key)
-            for key in ("constraints", "route", "odd_sample")
+        return bool(
+            OmegaConf.select(sweep, "constraints")
+            or OmegaConf.select(sweep, "route")
+            or OmegaConf.select(sweep, "odd_sample") is not None
         )
-    return any(sweep.get(key) for key in ("constraints", "route", "odd_sample"))
+    return bool(
+        sweep.get("constraints")
+        or sweep.get("route")
+        or sweep.get("odd_sample") is not None
+    )
 
 
 def _batch_sweep_setting(cfg: DictConfig, key: str) -> Any:
