@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import platform
 import importlib.metadata
+import json
+import platform
 import shutil
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.version import Version
 
 from autoware_carla_scenario.authoring import package_lock
 from autoware_carla_scenario.authoring.document_cli import main
@@ -191,6 +194,34 @@ def test_the_command_writes_a_template(
     assert "lock-template-scenario" in capsys.readouterr().out
 
 
+def _published_release_before(installed: str) -> str:
+    """Return the newest release on PyPI older than *installed*.
+
+    Older, not merely no newer: a release still being uploaded (its wheel up,
+    its sdist not yet), or one uv's index cache does not know of yet, is on
+    the index but does not lock alike from one minute to the next.  The test's
+    premise holds for any release, so the one before is as good, and it is
+    certainly out.  Yanked releases and pre-releases are passed over, as uv
+    would pass them over.
+    """
+    url = "https://pypi.org/pypi/autoware-carla-scenario/json"
+    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310
+        releases: dict[str, list[dict[str, object]]] = json.load(response)["releases"]
+    ceiling = Version(installed).release
+    candidates = [
+        Version(version)
+        for version, files in releases.items()
+        if files and not all(file.get("yanked") for file in files)
+    ]
+    older = [
+        version
+        for version in candidates
+        if not version.is_prerelease and version.release < ceiling
+    ]
+    assert older, f"PyPI has no release of autoware-carla-scenario before {installed}"
+    return str(max(older))
+
+
 @pytest.mark.slow
 def test_a_relocked_template_is_what_uv_locks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -200,11 +231,15 @@ def test_a_relocked_template_is_what_uv_locks(
     byte."""
     if shutil.which("uv") is None:
         pytest.skip("uv is required to lock")
-    # Pinned to the installed release, as the release workflow makes the
-    # template: the checkout's commit may not be on GitHub.
+    # Pinned to a release, as the release workflow makes the template: the
+    # checkout's commit may not be on GitHub.  Not to the installed version,
+    # which a pull request's merge ref takes from master's newest bump while
+    # its release may still be publishing (#3755).
     monkeypatch.setenv(
         "SCENARIO_EXPORT_FRAMEWORK_VERSION",
-        importlib.metadata.version("autoware-carla-scenario"),
+        _published_release_before(
+            importlib.metadata.version("autoware-carla-scenario")
+        ),
     )
     template = make_lock_template(str(tmp_path / "template"))
     document = new_document()
