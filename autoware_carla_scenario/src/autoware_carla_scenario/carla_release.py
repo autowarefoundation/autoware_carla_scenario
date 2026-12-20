@@ -162,7 +162,8 @@ def batch_client_ref(
     process it runs in (#3864), but a task starts in the environment its
     scheduler gives it, which with ``launcher.remote_cwd`` or Flyte holds
     none of the submitting shell's.  ``None`` when the cases need none
-    (CARLA), different ones, or *launcher_env* (``launcher.env``, which the
+    (CARLA), different ones, none is known (a case without a resolved
+    config says nothing), or *launcher_env* (``launcher.env``, which the
     job script exports) sets :data:`CARLA_REF_ENV` itself: what the user
     chose wins, and the server manager says if it cannot work.
     """
@@ -171,7 +172,9 @@ def batch_client_ref(
     refs: set[Optional[str]] = set()
     for case in cases:
         config = case.get("config") if isinstance(case, Mapping) else None
-        server = config.get("server") if isinstance(config, Mapping) else None
+        if not isinstance(config, Mapping):
+            continue  # No resolved config: its backend is not known.
+        server = config.get("server")
         backend = server.get("backend") if isinstance(server, Mapping) else None
         refs.add(client_ref_for_backend(backend) if isinstance(backend, str) else None)
     if len(refs) != 1:

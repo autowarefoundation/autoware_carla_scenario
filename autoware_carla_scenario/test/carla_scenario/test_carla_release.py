@@ -146,6 +146,9 @@ def test_a_batch_selects_the_client_its_cases_agree_on() -> None:
     # Cases that need different clients: none selected for them.
     assert ref([mini, carla]) is None
     assert ref([]) is None
+    # A case without a resolved config says nothing of its backend.
+    assert ref([mini, {"config": None}, {}]) == carla_release.MINI_CARLA_CLIENT_REF
+    assert ref([{"config": None}]) is None
     # launcher.env's choice wins.
     assert ref([mini], {CARLA_REF_ENV: "1.0"}) is None
 

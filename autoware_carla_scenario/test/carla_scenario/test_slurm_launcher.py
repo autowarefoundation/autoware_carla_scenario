@@ -4667,6 +4667,86 @@ def test_a_task_selects_the_client_its_backend_needs(
         assert seen["lib"] == str(shipped)
 
 
+#: Runs a task's entry point (``-m`` module and arguments after it), with
+#: the slot it would take refused (no server starts) and the client selected
+#: when ``typesafe_carla.carla`` is first imported printed at exit.
+_FIRST_CLIENT = """
+import atexit, importlib.abc, os, runpy, sys
+seen = []
+class Hook(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name == "typesafe_carla.carla" and not seen:
+            seen.append(os.environ.get("TYPESAFE_CARLA_CARLA_REF"))
+        return None
+sys.meta_path.insert(0, Hook())
+atexit.register(lambda: print("FIRST-CLIENT", seen, file=sys.stderr))
+from autoware_carla_scenario.slurm import ports, worker
+def refused(*_args, **_kw):
+    raise RuntimeError("no slot here")
+# The worker run as __main__ imports it from ports again.
+ports.acquire_slot = worker.acquire_slot = refused
+module = sys.argv[1]
+sys.argv = [module, *sys.argv[2:]]
+runpy.run_module(module, run_name="__main__", alter_sys=True)
+"""
+
+
+@pytest.mark.parametrize("entry", ["slurm", "remote_cwd", "flyte"])
+def test_a_task_selects_the_client_before_typesafe_carla_is_imported(
+    tmp_path: Path, entry: str
+) -> None:
+    """#3864, through the entry points a job script and a Flyte pod run,
+    with the crash reporter on (its report imports the scenarios, and so
+    typesafe_carla) and nothing of the submitting shell's environment."""
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=2)
+    manifest = read_json(layout.manifest)
+    manifest["launcher"] = {
+        "slurm": {},
+        "remote_cwd": {"remote_cwd": "work", "python": "python3"},
+        "flyte": {"type": "flyte"},
+    }[entry]
+    for case in manifest["cases"]:
+        case.update(
+            scenario="no_such_scenario",
+            overrides=[],
+            stem="S",
+            config={"server": {"backend": "mini_carla"}},
+        )
+    write_json(layout.manifest, manifest)
+    if entry == "flyte":
+        record = read_json(layout.submission(0))
+        write_json(layout.submission(0), {**record, "scheduler": "flyte"})
+        args = [
+            "autoware_carla_scenario.flyte.cli",
+            "run-task",
+            str(layout.batch_dir),
+            "0",
+            "--submission",
+            "0",
+        ]
+    else:
+        args = ["autoware_carla_scenario.slurm.worker", str(layout.manifest), "0", "0"]
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("TYPESAFE_CARLA_")
+        and not name.startswith("SCENARIO_CRASH_REPORT")
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", _FIRST_CLIENT, *args],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert "no slot here" in completed.stderr, completed.stderr
+    assert "FIRST-CLIENT ['ue58-dev']" in completed.stderr, completed.stderr
+
+
 def test_a_task_leaves_the_client_typesafe_carla_loaded_already(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

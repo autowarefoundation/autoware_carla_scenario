@@ -801,6 +801,9 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     chunk = [int(i) for i in chunks[task_index]]
     cases = [manifest["cases"][i] for i in chunk]
     settings = _task_settings(manifest["launcher"])
+    # First, before anything that may import typesafe_carla: the crash
+    # reporter's set_output_dir below imports examples (#3864).
+    _select_task_client(cases, settings.env)
     batch_dir = layout.batch_dir
 
     task = _Task(layout, submission_index, task_index)
@@ -818,7 +821,6 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     if settings.headless:
         for name in ("DISPLAY", "WAYLAND_DISPLAY"):
             os.environ.pop(name, None)
-    _select_task_client(cases, settings.env)
 
     signal.signal(signal.SIGTERM, _raise_interrupt)
     signal.signal(signal.SIGUSR1, _raise_interrupt)
