@@ -5,8 +5,10 @@ Two passes, both aimed at third-party manylinux wheels rather than at anything
 this repository controls:
 
 * delete what only a test runner or compiler reads -- byte-code caches,
-  vendored test suites, C headers and Cython sources.  Type stubs stay: the
-  image runs the scenario check, whose ty reads every ``.pyi`` in the
+  vendored test suites, C headers and Cython sources.  YAML and JSON files
+  stay wherever they are (:data:`PRUNE_KEEP_SUFFIXES`): a scenario package's
+  Hydra config groups can be called ``tests`` or ``include`` too.  Type stubs
+  stay: the image runs the scenario check, whose ty reads every ``.pyi`` in the
   virtualenv (some packages ship their API only as stubs) and whose mypy reads
   the standard library from its bundled typeshed (:data:`PRUNE_KEEP_TREES`);
 * run ``strip --strip-unneeded`` over the bundled shared objects, which the
@@ -59,6 +61,15 @@ PRUNE_SUFFIXES = (".pyx", ".pxd", ".a")
 #: that imports ``numpy.testing``, scipy among them.  The directory has no
 #: ``__init__.py``; the one file is enough for the import to resolve.
 PRUNE_KEEP = frozenset({"numpy/_core/tests/_natype.py"})
+#: Files that the directory pass keeps, with their parents, wherever they are.
+#: A directory's name does not say whose it is: a scenario package's Hydra
+#: config groups are directories of YAML, and ``scenario-new`` with the
+#: scenario name ``tests`` makes ``conf/scenario/tests/default.yaml`` (a
+#: ``conf/include`` group is no different).  Run-time code reads configuration,
+#: while test runners and compilers read code, so the configuration formats are
+#: kept and the code around them still goes -- a vendored test suite's one JSON
+#: fixture (scipy.stats has one) costs nothing next to the suite (#3846).
+PRUNE_KEEP_SUFFIXES = (".yaml", ".yml", ".json")
 #: Directories, relative to site-packages, that neither pass touches.  The
 #: image runs mypy (the scenario check's always-false comparisons and failing
 #: ``%`` formats), and mypy reads the standard library from the typeshed it
@@ -152,6 +163,13 @@ def prune(site: Path) -> None:
     # A kept tree is kept whole: prune_directory spares a kept directory, and
     # neither pass descends into one.
     keep = {site / relative for relative in PRUNE_KEEP if (site / relative).is_file()}
+    keep |= {
+        path
+        for path in site.rglob("*")
+        if path.name.endswith(PRUNE_KEEP_SUFFIXES)
+        and path.is_file()
+        and PRUNE_DIRS.intersection(path.relative_to(site).parts[:-1])
+    }
     keep |= trees
     for directory in sorted(
         (
