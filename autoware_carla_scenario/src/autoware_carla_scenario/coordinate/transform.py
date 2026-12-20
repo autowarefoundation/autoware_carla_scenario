@@ -38,10 +38,12 @@ import numpy.typing as npt
 
 if TYPE_CHECKING:
     import lxml.etree
-    from pyxodr.road_objects.lane import Lane
-    from pyxodr.road_objects.lane_section import LaneSection
-    from pyxodr.road_objects.network import RoadNetwork
-    from pyxodr.road_objects.road import Road
+    from ..maps.road_network import (
+        OpenDriveLane,
+        OpenDriveLaneSection,
+        OpenDriveNetwork,
+        OpenDriveRoad,
+    )
 
     from ..autoware_bridge.base import BridgePose
 
@@ -167,7 +169,7 @@ def project_onto_road(pose: CarlaWorldPose, road_id: str) -> OpenDrivePose:
     """
     _require_finite_xy_yaw(pose, f"the CARLA pose projected onto road {road_id!r}")
     mm = MapManager.get_instance()
-    road = mm.road_network.road_ids_to_object[road_id]
+    road = mm.road_network.roads[road_id]
     ref_line: np.ndarray = road.reference_line
 
     od_heading = -math.radians(pose.yaw)
@@ -208,8 +210,8 @@ def road_traffic_rule(road_id: str) -> str:
         KeyError: If the loaded road network has no road *road_id*.
         RuntimeError: If :class:`MapManager` is not initialized.
     """
-    road = MapManager.get_instance().road_network.road_ids_to_object[road_id]
-    return road.road_xml.get("rule", "RHT")
+    road = MapManager.get_instance().road_network.roads[road_id]
+    return road.xml.get("rule", "RHT")
 
 
 def project_onto_lanelet(pose: CarlaWorldPose, lanelet_id: int) -> Lanelet2Pose:
@@ -847,7 +849,7 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
         pose.s, pose.t, pose.heading, f"an OpenDrivePose on road {pose.road_id!r}"
     )
     mm = MapManager.get_instance()
-    road = mm.road_network.road_ids_to_object[pose.road_id]
+    road = mm.road_network.roads[pose.road_id]
     ref_line: np.ndarray = road.reference_line  # shape (N, 2)
 
     if len(ref_line) < 2:
@@ -859,7 +861,7 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
         x_ref = x0 + along * math.cos(heading_ref)
         y_ref = y0 + along * math.sin(heading_ref)
     else:
-        z_coords: np.ndarray = road.z_coordinates  # shape (N,)
+        z_coords: np.ndarray = road.elevations  # shape (N,)
         arc_lengths = _road_arc_lengths(mm.road_network, pose.road_id)
         # The road's own length, which s runs to, or the samples' (what
         # np.interp holds the end values beyond, and the farthest s
@@ -898,7 +900,7 @@ def _opendrive_to_carla(pose: OpenDrivePose) -> CarlaWorldPose:
 
 
 def _unsampled_road_start(
-    road: Road, road_id: str
+    road: OpenDriveRoad, road_id: str
 ) -> tuple[float, float, float, float]:
     """``(x, y, z, hdg)`` of *road* at ``s = 0``, from its XML, in the
     OpenDRIVE frame: for a road whose reference line pyxodr sampled at fewer
@@ -911,7 +913,7 @@ def _unsampled_road_start(
     Raises:
         ValueError: If the road has no ``<planView>/<geometry>``.
     """
-    plan_view = road.road_xml.find("planView")
+    plan_view = road.xml.find("planView")
     geometries = [] if plan_view is None else plan_view.findall("geometry")
     if not geometries:
         raise ValueError(
@@ -922,11 +924,11 @@ def _unsampled_road_start(
     x0 = float(first.attrib["x"])
     y0 = float(first.attrib["y"])
     heading = float(first.attrib["hdg"])
-    zs: np.ndarray = road.z_coordinates
+    zs: np.ndarray = road.elevations
     if len(zs) > 0:
         return x0, y0, float(zs[0]), heading
     z0 = 0.0
-    profile = road.road_xml.find("elevationProfile")
+    profile = road.xml.find("elevationProfile")
     if profile is not None:
         elevations = profile.findall("elevation")
         if elevations:
@@ -934,9 +936,9 @@ def _unsampled_road_start(
     return x0, y0, z0, heading
 
 
-def _xml_length(road: Road) -> float:
+def _xml_length(road: OpenDriveRoad) -> float:
     """The road's ``length`` attribute (m), 0 where it has none."""
-    return float(road.road_xml.get("length", "0.0"))
+    return float(road.xml.get("length", "0.0"))
 
 
 # ---------------------------------------------------------------------------
@@ -951,23 +953,23 @@ def _xml_length(road: Road) -> float:
 #: begin in that stack, and each road's arc lengths by its id. A road's arc
 #: lengths never change, and the brute-force search measures every vertex of
 #: the map on every call.
-_REF_LINES: "Optional[tuple[RoadNetwork, list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]]" = None
+_REF_LINES: "Optional[tuple[OpenDriveNetwork, list[tuple[str, OpenDriveRoad, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]]" = None
 
 
 def _ref_lines(
-    network: "RoadNetwork",
-) -> "tuple[RoadNetwork, list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]":
+    network: "OpenDriveNetwork",
+) -> "tuple[OpenDriveNetwork, list[tuple[str, OpenDriveRoad, npt.NDArray[np.float64], npt.NDArray[np.float64]]], npt.NDArray[np.float64], list[int], dict[str, npt.NDArray[np.float64]]]":
     """What :data:`_REF_LINES` keeps of *network*, read on first use."""
     global _REF_LINES
 
     kept = _REF_LINES
     if kept is not None and kept[0] is network:
         return kept
-    roads: "list[tuple[str, Road, npt.NDArray[np.float64], npt.NDArray[np.float64]]]" = []
+    roads: "list[tuple[str, OpenDriveRoad, npt.NDArray[np.float64], npt.NDArray[np.float64]]]" = []
     starts: list[int] = []
     arcs: "dict[str, npt.NDArray[np.float64]]" = {}
     count = 0
-    for road_id, road in network.road_ids_to_object.items():
+    for road_id, road in network.roads.items():
         ref_line = road.reference_line
         if len(ref_line) < 2:
             continue
@@ -983,7 +985,7 @@ def _ref_lines(
 
 
 def _road_arc_lengths(
-    network: "RoadNetwork", road_id: str
+    network: "OpenDriveNetwork", road_id: str
 ) -> "npt.NDArray[np.float64]":
     """The arc lengths of road *road_id*'s reference line, kept with
     *network*'s reference lines (computed for one of fewer than two vertices,
@@ -991,7 +993,7 @@ def _road_arc_lengths(
     arcs = _ref_lines(network)[4]
     if road_id in arcs:
         return arcs[road_id]
-    return _compute_arc_lengths_2d(network.road_ids_to_object[road_id].reference_line)
+    return _compute_arc_lengths_2d(network.roads[road_id].reference_line)
 
 
 def _carla_to_opendrive(pose: CarlaWorldPose) -> OpenDrivePose:
@@ -1029,7 +1031,7 @@ def _carla_to_opendrive_via_waypoint(
     """Use ``carla.Map.get_waypoint()`` for accurate road/lane identification.
 
     Returns ``None`` when the waypoint cannot be obtained or the road is not
-    present in the pyxodr ``RoadNetwork``.
+    present in the loaded OpenDRIVE road network.
     """
     try:
         wp = carla_map.get_waypoint(
@@ -1044,10 +1046,10 @@ def _carla_to_opendrive_via_waypoint(
     road_id = str(wp.road_id)
     lane_id: int = wp.lane_id
 
-    if road_id not in mm.road_network.road_ids_to_object:
+    if road_id not in mm.road_network.roads:
         return None
 
-    road = mm.road_network.road_ids_to_object[road_id]
+    road = mm.road_network.roads[road_id]
     ref_line: np.ndarray = road.reference_line
     if len(ref_line) < 2:
         return None
@@ -1110,9 +1112,11 @@ def _carla_to_opendrive_bruteforce(
     # (outside, dist, at_end, road_id, road, s, t, heading_ref) of the best so
     # far, and of every road measured, with how far (m) the pose's elevation
     # is from the road's at s.
-    best: Optional[tuple[float, float, bool, str, Road, float, float, float]] = None
+    best: Optional[
+        tuple[float, float, bool, str, OpenDriveRoad, float, float, float]
+    ] = None
     measured: list[
-        tuple[tuple[float, float, bool, str, Road, float, float, float], float]
+        tuple[tuple[float, float, bool, str, OpenDriveRoad, float, float, float], float]
     ] = []
     closest = math.inf
     best_dz = 0.0
@@ -1154,7 +1158,7 @@ def _carla_to_opendrive_bruteforce(
             heading_ref,
         )
         # pyxodr samples one height per reference-line vertex.
-        z_coords: np.ndarray = road.z_coordinates
+        z_coords: np.ndarray = road.elevations
         measured.append((candidate, abs(float(z_coords[nearest_idx]) - pose.z)))
         closest = min(closest, outside)
         if best is None or _beats(candidate, best):
@@ -1192,8 +1196,8 @@ def _carla_to_opendrive_bruteforce(
 
 
 def _beats(
-    candidate: tuple[float, float, bool, str, Road, float, float, float],
-    best: tuple[float, float, bool, str, Road, float, float, float],
+    candidate: tuple[float, float, bool, str, OpenDriveRoad, float, float, float],
+    best: tuple[float, float, bool, str, OpenDriveRoad, float, float, float],
 ) -> bool:
     """Whether road *candidate* holds the point better than road *best*.
 
@@ -1655,7 +1659,7 @@ def _segments(
     return deltas, lengths
 
 
-def _lane_width_at_ds(lane: Lane, ds: float) -> float:
+def _lane_width_at_ds(lane: OpenDriveLane, ds: float) -> float:
     """Return the width of *lane* at offset *ds* from the lane-section start.
 
     Lane widths in OpenDRIVE are cubic polynomials:
@@ -1663,7 +1667,7 @@ def _lane_width_at_ds(lane: Lane, ds: float) -> float:
     Multiple ``<width>`` elements may define piece-wise polynomials; this
     function selects the active segment for the given *ds*.
     """
-    width_elements = lane.lane_xml.findall("width")
+    width_elements = lane.xml.findall("width")
     if not width_elements:
         return 0.0
 
@@ -1687,11 +1691,11 @@ def _cubic(elem: lxml.etree._Element, ds: float) -> float:
     return a + b * ds + c * ds**2 + d * ds**3
 
 
-def _lane_offset_at_s(road: Road, s: float) -> float:
+def _lane_offset_at_s(road: OpenDriveRoad, s: float) -> float:
     """The road's ``<laneOffset>`` at *s*: how far (m) its lanes sit left of
     the reference line.  Zero when the road declares none.
     """
-    lanes_xml = road.road_xml.find("lanes")
+    lanes_xml = road.xml.find("lanes")
     if lanes_xml is None:
         return 0.0
     # The last record starting at or before s, if any, found by counting.
@@ -1708,7 +1712,9 @@ def _lane_offset_at_s(road: Road, s: float) -> float:
     return _cubic(active, s - float(active.attrib.get("s", "0.0")))
 
 
-def _find_lane_section_at_s(road: Road, s: float) -> Optional[LaneSection]:
+def _find_lane_section_at_s(
+    road: OpenDriveRoad, s: float
+) -> Optional[OpenDriveLaneSection]:
     """Return the active lane section covering arc length *s*.
 
     Returns ``None`` when the road has no lane sections.
@@ -1719,7 +1725,7 @@ def _find_lane_section_at_s(road: Road, s: float) -> Optional[LaneSection]:
 
     active_section = lane_sections[0]
     for section in lane_sections:
-        s_start = float(section.lane_section_xml.attrib.get("s", "0.0"))
+        s_start = float(section.xml.attrib.get("s", "0.0"))
         if s_start <= s:
             active_section = section
         else:
@@ -1727,7 +1733,7 @@ def _find_lane_section_at_s(road: Road, s: float) -> Optional[LaneSection]:
     return active_section
 
 
-def _find_lane_at_t(road: Road, s: float, t: float) -> int:
+def _find_lane_at_t(road: OpenDriveRoad, s: float, t: float) -> int:
     """Find the lane ID at lateral offset t for a given s on a road.
 
     Lanes are stacked outwards from the reference line, each as wide as its
@@ -1757,22 +1763,24 @@ def _find_lane_at_t(road: Road, s: float, t: float) -> int:
     return edges[-1][0]
 
 
-def _side_width(road: Road, s: float, is_left: bool) -> float:
+def _side_width(road: OpenDriveRoad, s: float, is_left: bool) -> float:
     """Total width (m) of the lanes on one side of *road* at *s*."""
     edges = _lane_edges(road, s, is_left)
     return edges[-1][1] if edges else 0.0
 
 
-def _lane_edges(road: Road, s: float, is_left: bool) -> list[tuple[int, float]]:
+def _lane_edges(
+    road: OpenDriveRoad, s: float, is_left: bool
+) -> list[tuple[int, float]]:
     """``(lane_id, outer |t|)`` of each lane on one side of *road* at *s*.
 
-    Innermost first, as pyxodr orders a section's ``left_lanes`` and
+    Innermost first, as a section holds its ``left_lanes`` and
     ``right_lanes``; empty when the road has no lane sections.
     """
     active_section = _find_lane_section_at_s(road, s)
     if active_section is None:
         return []
-    ds = s - float(active_section.lane_section_xml.attrib.get("s", "0.0"))
+    ds = s - float(active_section.xml.attrib.get("s", "0.0"))
     lanes = active_section.left_lanes if is_left else active_section.right_lanes
     edges: list[tuple[int, float]] = []
     outer = 0.0

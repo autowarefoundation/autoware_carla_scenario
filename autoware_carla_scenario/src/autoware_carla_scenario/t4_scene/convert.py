@@ -480,7 +480,7 @@ def _read_map(
     digest = hashlib.sha256(lanelet2_path.read_bytes()).hexdigest()
     network = None
     if xodr_path is not None:
-        from ..maps.road_network_cache import open_road_network  # noqa: PLC0415
+        from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         network = open_road_network(xodr_path)
     loaded = map_of(lanelet_map, digest, network)

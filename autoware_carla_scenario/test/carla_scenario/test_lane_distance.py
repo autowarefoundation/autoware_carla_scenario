@@ -758,15 +758,13 @@ class TestAcrossConnectedRoads:
         both sides.
         """
         road, connecting = ONE_SIDED
-        roads = loaded_map.road_network.road_ids_to_object
+        roads = loaded_map.road_network.roads
         # The pair still has to be the case this test is about.
-        road_link = roads[road].road_xml.find("link/successor")
-        connecting_link = roads[connecting].road_xml.find("link/predecessor")
+        road_link = roads[road].xml.find("link/successor")
+        connecting_link = roads[connecting].xml.find("link/predecessor")
         assert road_link is not None and connecting_link is not None
         assert road_link.attrib["elementType"] == "junction"
-        assert road_link.attrib["elementId"] == roads[connecting].road_xml.get(
-            "junction"
-        )
+        assert road_link.attrib["elementId"] == roads[connecting].xml.get("junction")
         assert connecting_link.attrib["elementType"] == "road"
         assert connecting_link.attrib["elementId"] == road
 
@@ -857,7 +855,7 @@ class TestThroughAJunction:
     """
 
     def _road_length(self, loaded_map: MapManager, road: str) -> float:
-        return float(loaded_map.road_network.road_ids_to_object[road]["length"])
+        return float(loaded_map.road_network.roads[road].xml.attrib["length"])
 
     def test_a_connecting_road_is_reached_and_not_refused(
         self, loaded_map: MapManager
@@ -939,7 +937,7 @@ class TestEveryWayOnIsWalked:
         """
 
         def reaches(target: str) -> bool:
-            length = float(loaded_map.road_network.road_ids_to_object[target]["length"])
+            length = float(loaded_map.road_network.roads[target].xml.attrib["length"])
             return (
                 lane_distance._reach(
                     OpenDrivePose(road_id=FORK, lane_id=-1, s=3.0, t=0.0),
@@ -1014,15 +1012,15 @@ class TestTheShortestChainAnswers:
 
 
 class _XodrNetwork:
-    """Stands in for pyxodr's RoadNetwork: its roads, each with its XML."""
+    """Stands in for the OpenDRIVE road network: its roads, each with its XML."""
 
     def __init__(self, xml: str) -> None:
         from types import SimpleNamespace
 
         from lxml import etree
 
-        self.road_ids_to_object = {
-            road.get("id"): SimpleNamespace(road_xml=road)
+        self.roads = {
+            road.get("id"): SimpleNamespace(xml=road)
             for road in etree.fromstring(xml).iter("road")
         }
 
@@ -1089,7 +1087,7 @@ class TestRoadLengthIsTheSampledLines:
     def test_a_road_too_short_to_sample_keeps_its_xml_length(
         self, loaded_map: MapManager
     ) -> None:
-        xml = float(loaded_map.road_network.road_ids_to_object["337"]["length"])
+        xml = float(loaded_map.road_network.roads["337"].xml.attrib["length"])
         assert lane_distance._road_length("337") == pytest.approx(xml)
 
 

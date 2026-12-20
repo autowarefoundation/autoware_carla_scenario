@@ -65,7 +65,7 @@ from .poses import CarlaWorldPose, OpenDrivePose
 from .transform import _road_arc_lengths, to_opendrive
 
 if TYPE_CHECKING:
-    from pyxodr.road_objects.network import RoadNetwork
+    from ..maps.road_network import OpenDriveNetwork
 
 logger = logging.getLogger(__name__)
 
@@ -456,7 +456,7 @@ def _curvature_at(road_id: str, s: float) -> Optional[float]:
         network = MapManager.get_instance().road_network
     except RuntimeError:
         return None
-    roads = network.road_ids_to_object
+    roads = network.roads
     key = str(road_id)
     if key not in roads:
         return None
@@ -562,20 +562,13 @@ def _road_length(road_id: str) -> Optional[float]:
         network = MapManager.get_instance().road_network
     except RuntimeError:
         return None
-    roads = network.road_ids_to_object
+    roads = network.roads
     key = str(road_id)
     if key not in roads:
         return None
     if len(roads[key].reference_line) >= 2:
         return float(_road_arc_lengths(network, key)[-1])
-    try:
-        return float(roads[key]["length"])
-    except KeyError:
-        return None
-    except TypeError:
-        return None
-    except ValueError:
-        return None
+    return roads[key].length
 
 
 #: The road link graph, rebuilt when a different map is loaded.
@@ -586,11 +579,11 @@ def _road_length(road_id: str) -> Optional[float]:
 #: compared with ``is``, as :func:`.transform._ref_lines` does: keyed by its
 #: ``id`` alone, a new network allocated at a freed one's address would be
 #: handed the old map's graph.
-_links_for: "Optional[tuple[RoadNetwork, dict[tuple[str, str], list[tuple[str, str]]]]]" = None
+_links_for: "Optional[tuple[OpenDriveNetwork, dict[tuple[str, str], list[tuple[str, str]]]]]" = None
 
 #: Roads that sit inside a junction, by id, for the loaded network (held, as
 #: in :data:`_links_for`).
-_junction_roads_for: "Optional[tuple[RoadNetwork, set[str]]]" = None
+_junction_roads_for: "Optional[tuple[OpenDriveNetwork, set[str]]]" = None
 
 
 def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
@@ -642,8 +635,8 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
 
     explicit: "dict[tuple[str, str], list[tuple[str, str]]]" = {}
     derived: "dict[tuple[str, str], list[tuple[str, str]]]" = {}
-    for road_id, road in network.road_ids_to_object.items():
-        link = road.road_xml.find("link")
+    for road_id, road in network.roads.items():
+        link = road.xml.find("link")
         if link is None:
             continue
         # A road is left by its `end` to reach a successor, by its `start` to
@@ -693,8 +686,8 @@ def _junction_roads() -> "set[str]":
 
     inside = {
         str(road_id)
-        for road_id, road in network.road_ids_to_object.items()
-        if str(road.road_xml.get("junction", "-1")) not in ("-1", "")
+        for road_id, road in network.roads.items()
+        if str(road.xml.get("junction", "-1")) not in ("-1", "")
     }
     _junction_roads_for = (network, inside)
     return _junction_roads_for[1]

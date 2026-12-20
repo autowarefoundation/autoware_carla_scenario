@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Generator
+from typing import Any, Generator, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -141,11 +141,11 @@ class TestWithAHeldMap:
 
         road = SimpleNamespace(
             reference_line=np.array([[0.0, 0.0], [100.0, 0.0]]),
-            z_coordinates=np.array([0.0, 10.0]),
-            road_xml={"length": "100.0"},
+            elevations=np.array([0.0, 10.0]),
+            xml={"length": "100.0"},
         )
-        network = SimpleNamespace(road_ids_to_object={"7": road})
-        MapManager.get_instance()._road_network = network
+        network = SimpleNamespace(roads={"7": road})
+        MapManager.get_instance()._road_network = cast(Any, network)
         tf = held_map.get_waypoint_xodr.return_value.transform
         tf.location = SimpleNamespace(x=30.0, y=1.75, z=3.0)
         tf.rotation = SimpleNamespace(yaw=0.0)

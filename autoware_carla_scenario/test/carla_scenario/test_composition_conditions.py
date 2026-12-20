@@ -1267,12 +1267,12 @@ def _junction_network(
     root = ET.fromstring(xml)
     roads = {
         road.attrib["id"]: MagicMock(
-            road_xml=road, reference_line=np.array(lines[road.attrib["id"]])
+            xml=road, reference_line=np.array(lines[road.attrib["id"]])
         )
         for road in root.findall("road")
     }
     manager = MagicMock()
-    manager.road_network.road_ids_to_object = roads
+    manager.road_network.roads = roads
     manager.road_network.root = root
     return manager
 

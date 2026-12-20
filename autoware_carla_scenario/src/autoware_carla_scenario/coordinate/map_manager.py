@@ -1,6 +1,6 @@
 """Singleton MapManager for holding map data used by coordinate transforms.
 
-Only one LaneletMap and one RoadNetwork instance exist at any time.
+Only one LaneletMap and one OpenDRIVE road network exist at any time.
 Use MapManager.get_instance() to access the singleton.
 
 Coordinate note
@@ -41,13 +41,13 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 
 import lanelet2.core
 import lanelet2.io
-from pyxodr.road_objects.network import RoadNetwork
 
 if TYPE_CHECKING:
     import lanelet2.projection
     import lanelet2.routing
     import typesafe_carla.carla as carla
 
+    from ..maps.road_network import OpenDriveNetwork
     from ..route.geometry import MapFeatures
 
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
@@ -106,7 +106,7 @@ def _road_z(carla_map: carla.Map, location: carla.Location) -> float:
 
 
 class MapManager:
-    """Singleton that holds one LaneletMap and one RoadNetwork instance.
+    """Singleton that holds one LaneletMap and one OpenDRIVE road network.
 
     Usage::
 
@@ -125,7 +125,7 @@ class MapManager:
     _lanelet_map: Optional[lanelet2.core.LaneletMap]
     _routing_graph: Optional[lanelet2.routing.RoutingGraph]
     _features: Optional[MapFeatures]
-    _road_network: Optional[RoadNetwork]
+    _road_network: Optional[OpenDriveNetwork]
     _geo_origin: Optional[tuple[float, float, float]]
     _mgrs_offset: Optional[tuple[float, float]]
     _z_offset: Optional[float]
@@ -271,8 +271,8 @@ class MapManager:
         )
 
         # Parse the OpenDRIVE road network; its roads are built on first use,
-        # remembered per map content (maps.road_network_cache).
-        from ..maps.road_network_cache import open_road_network  # noqa: PLC0415
+        # remembered per map content (maps.road_network).
+        from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         self._road_network = open_road_network(xodr_path)
         self._xodr_path = xodr_path
@@ -364,8 +364,10 @@ class MapManager:
         return held
 
     @property
-    def road_network(self) -> RoadNetwork:
-        """The loaded pyxodr.RoadNetwork instance, its roads built on first use.
+    def road_network(self) -> OpenDriveNetwork:
+        """The loaded OpenDRIVE road network
+        (:class:`~..maps.road_network.OpenDriveNetwork`), its roads built on
+        first use.
 
         Building them takes some 15 s on a large map (3,890 roads): they are
         remembered per map content (maps.road_network_cache).
@@ -374,10 +376,9 @@ class MapManager:
             raise RuntimeError(
                 "MapManager is not initialized. Call initialize() first."
             )
-        if len(self._road_network.road_ids_to_object) == 0:
-            from ..maps.road_network_cache import load_roads  # noqa: PLC0415
-
-            load_roads(self._road_network)
+        # Built here, as they always were: what is read off the XML root
+        # afterwards is the document the roads were built from.
+        self._road_network.roads  # noqa: B018
         return self._road_network
 
     @property
@@ -609,7 +610,7 @@ class MapManager:
         best_dist = float("inf")
         query = np.array([xodr_x, xodr_y])
 
-        for road in road_network.road_ids_to_object.values():
+        for road in road_network.roads.values():
             ref_line = road.reference_line  # shape (N, 2)
             if len(ref_line) < 2:
                 continue
@@ -620,7 +621,7 @@ class MapManager:
                 best_dist = dist
                 # The elevation at that vertex: interpolating it at the
                 # vertex's own arc length gave the same (#2296).
-                best_z = float(road.z_coordinates[min_idx])
+                best_z = float(road.elevations[min_idx])
 
         return ll2_z - best_z
 

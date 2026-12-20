@@ -41,14 +41,14 @@ class _Road:
     # as Any, so mypy sees attributes that exist and does not infer them as
     # ``None`` from the placeholder.
     reference_line: Any = None
-    z_coordinates: Any = None
+    elevations: Any = None
     # The road's XML attributes: none, so no `length` (read as 0, the samples'
     # length then holding an OpenDRIVE s, #2835).
-    road_xml: Any = None
+    xml: Any = None
 
 
 class _RoadNetwork:
-    road_ids_to_object = {"1": _Road()}
+    roads = {"1": _Road()}
 
 
 class _MapManager:
@@ -68,8 +68,8 @@ def _map(monkeypatch: pytest.MonkeyPatch):
     import numpy as np
 
     _Road.reference_line = np.array([[0.0, 0.0], [5.0, 0.0], [10.0, 0.0]])
-    _Road.z_coordinates = np.array([0.0, 0.0, 0.0])
-    _Road.road_xml = {}
+    _Road.elevations = np.array([0.0, 0.0, 0.0])
+    _Road.xml = {}
     monkeypatch.setattr(transform, "MapManager", _MapManager)
 
 

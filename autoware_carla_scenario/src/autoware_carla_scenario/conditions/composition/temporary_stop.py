@@ -566,7 +566,7 @@ class TemporaryStopCondition(CompositionCondition):
     def _get_road_length(road_id: str) -> float:
         """Compute the total arc length of an OpenDRIVE road's reference line."""
         mm = MapManager.get_instance()
-        road = mm.road_network.road_ids_to_object[road_id]
+        road = mm.road_network.roads[road_id]
         ref_line: np.ndarray = road.reference_line
         if len(ref_line) < 2:
             return 0.0
@@ -595,10 +595,10 @@ class TemporaryStopCondition(CompositionCondition):
         """
         mm = MapManager.get_instance()
         network = mm.road_network
-        road = network.road_ids_to_object[road_id]
+        road = network.roads[road_id]
         results: list[tuple[str, str]] = []
         try:
-            link_xml = road.road_xml.find("link")
+            link_xml = road.xml.find("link")
             if link_xml is None:
                 return results
             default_contact = "end" if direction == "predecessor" else "start"
@@ -609,7 +609,7 @@ class TemporaryStopCondition(CompositionCondition):
                 elem_id = elem_xml.attrib.get("elementId", "")
                 found: list[tuple[str, str]] = []
                 if elem_type == "road":
-                    if elem_id in network.road_ids_to_object:
+                    if elem_id in network.roads:
                         contact = elem_xml.attrib.get("contactPoint", default_contact)
                         found.append((elem_id, contact))
                 elif elem_type == "junction":
@@ -652,7 +652,7 @@ class TemporaryStopCondition(CompositionCondition):
         """
         mm = MapManager.get_instance()
         network = mm.road_network
-        roads = network.road_ids_to_object
+        roads = network.roads
         results: list[tuple[str, str]] = []
         for junction_xml in network.root.findall("junction"):
             if junction_xml.attrib.get("id", "") != junction_id:
@@ -689,8 +689,8 @@ class TemporaryStopCondition(CompositionCondition):
         (:meth:`_ends_meet`).
         """
         mm = MapManager.get_instance()
-        road = mm.road_network.road_ids_to_object[road_id]
-        link_xml = road.road_xml.find("link")
+        road = mm.road_network.roads[road_id]
+        link_xml = road.xml.find("link")
         if link_xml is None:
             return ""
         answer = ""
@@ -717,7 +717,7 @@ class TemporaryStopCondition(CompositionCondition):
         reference line lies within :data:`_CONTACT_TOLERANCE_M` of the
         *other_end* of road *other_id*'s."""
         mm = MapManager.get_instance()
-        roads = mm.road_network.road_ids_to_object
+        roads = mm.road_network.roads
         line: np.ndarray = roads[road_id].reference_line
         other_line: np.ndarray = roads[other_id].reference_line
         if len(line) < 1 or len(other_line) < 1:

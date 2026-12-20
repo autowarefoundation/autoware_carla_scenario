@@ -115,16 +115,14 @@ def test_a_road_without_a_stated_rule_is_right_hand_traffic(
     attribute = ' rule="RHT"'
     from types import SimpleNamespace
 
-    from pyxodr.road_objects.network import RoadNetwork
-
     from autoware_carla_scenario.coordinate import road_traffic_rule
+    from autoware_carla_scenario.maps.road_network import open_road_network
 
     text = (TWO_WAY / "two_way_street.xodr").read_text()
     assert text.count(attribute) == 1
     xodr = tmp_path / "street.xodr"
     xodr.write_text(text.replace(attribute, f' rule="{rule}"' if rule else ""))
-    network = RoadNetwork(str(xodr))
-    network.get_roads()
+    network = open_road_network(xodr)
     monkeypatch.setattr(
         MapManager,
         "get_instance",
@@ -144,7 +142,7 @@ class TestNishishinjuku:
     def test_its_roads_are_left_hand_traffic(self, loaded_map: None) -> None:
         from autoware_carla_scenario.coordinate import road_traffic_rule
 
-        roads = MapManager.get_instance().road_network.road_ids_to_object
+        roads = MapManager.get_instance().road_network.roads
         assert {road_traffic_rule(road_id) for road_id in roads} == {"LHT"}
 
     def test_lanelet_183s_neighbours(self, loaded_map: None) -> None:
@@ -175,7 +173,7 @@ class TestNishishinjuku:
 
         mm = MapManager.get_instance()
         graph = mm.routing_graph
-        roads = mm.road_network.road_ids_to_object
+        roads = mm.road_network.roads
 
         def lane_of(lanelet_id: int) -> OpenDrivePose:
             length = lanelet_length(lanelet_id)
@@ -195,7 +193,7 @@ class TestNishishinjuku:
                 if (
                     here.road_id != there.road_id
                     or here.lane_id == there.lane_id
-                    or roads[here.road_id].road_xml.get("junction", "-1") != "-1"
+                    or roads[here.road_id].xml.get("junction", "-1") != "-1"
                 ):
                     continue
                 checked += 1

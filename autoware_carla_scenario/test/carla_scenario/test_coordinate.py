@@ -840,7 +840,7 @@ class TestMapManagerInit:
         assert len(lanelets) > 0
 
     def test_road_network_has_roads(self, map_manager):
-        roads = map_manager.road_network.road_ids_to_object
+        roads = map_manager.road_network.roads
         assert len(roads) > 0
 
     def test_singleton_same_instance(self, map_manager):
@@ -1045,12 +1045,12 @@ class TestLanelet2ToCarla:
 
 class TestOpenDriveToCarla:
     def test_result_is_carla_world_pose(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         result = _opendrive_to_carla(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         assert isinstance(result, CarlaWorldPose)
 
     def test_carla_coords_are_finite(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         result = _opendrive_to_carla(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         assert math.isfinite(result.x)
         assert math.isfinite(result.y)
@@ -1062,14 +1062,14 @@ class TestOpenDriveToCarla:
         Roads sit on either side of the geoReference origin, so the sign of x
         carries no information — the invariant is the magnitude.
         """
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         result = _opendrive_to_carla(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         assert abs(result.x) < _MAP_EXTENT_M
         assert abs(result.y) < _MAP_EXTENT_M
 
     def test_lateral_offset_displaces_by_correct_distance(self, map_manager):
         """t=1 m should shift position by exactly 1 m."""
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         r0 = _opendrive_to_carla(
             OpenDrivePose(road_id=road_id, lane_id=0, s=0.0, t=0.0)
         )
@@ -1082,7 +1082,7 @@ class TestOpenDriveToCarla:
     def test_lanelet2_and_opendrive_origins_are_close(self, map_manager):
         """Lanelet2 and OpenDRIVE share the same map area; positions should overlap."""
         lanelet_id = next(iter(map_manager.lanelet_map.laneletLayer)).id
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
 
         ll2_carla = _lanelet2_to_carla(Lanelet2Pose(lanelet_id=lanelet_id, s=0.0))
         od_carla = _opendrive_to_carla(
@@ -1469,12 +1469,12 @@ class TestRoundTripOpenDrive:
         )
 
     def test_round_trip_on_reference_line(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         error = self._od_carla_od_position_error(map_manager, road_id, s=0.0, t=0.0)
         assert error < 1.0
 
     def test_round_trip_with_lateral_offset(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         error = self._od_carla_od_position_error(map_manager, road_id, s=0.0, t=-1.0)
         assert error < 1.0
 
@@ -1521,7 +1521,7 @@ class TestCrossSystem:
 
     def test_opendrive_to_lanelet2_and_back(self, map_manager):
         """OpenDRIVE → CARLA → Lanelet2 → CARLA: position should be close."""
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         od_pose = OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0, t=0.0)
 
         carla_orig = _opendrive_to_carla(od_pose)
@@ -1547,7 +1547,7 @@ class TestPublicAPI:
         assert isinstance(result, CarlaWorldPose)
 
     def test_to_carla_world_from_opendrive(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         result = to_carla_world(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         assert isinstance(result, CarlaWorldPose)
 
@@ -1558,7 +1558,7 @@ class TestPublicAPI:
         assert isinstance(result, OpenDrivePose)
 
     def test_to_lanelet2_from_carla(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         carla = to_carla_world(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         result = to_lanelet2(carla)
         assert isinstance(result, Lanelet2Pose)
@@ -1569,7 +1569,7 @@ class TestPublicAPI:
         assert isinstance(result, OpenDrivePose)
 
     def test_to_lanelet2_from_opendrive(self, map_manager):
-        road_id = next(iter(map_manager.road_network.road_ids_to_object))
+        road_id = next(iter(map_manager.road_network.roads))
         result = to_lanelet2(OpenDrivePose(road_id=road_id, lane_id=-1, s=0.0))
         assert isinstance(result, Lanelet2Pose)
 
@@ -1720,16 +1720,17 @@ def test_the_reference_lines_kept_are_the_loaded_networks() -> None:
     """Kept per network, not per map name: a queue loads the next run's map
     into a new network, whose roads must not be measured against the last."""
     from types import SimpleNamespace
+    from typing import Any
 
     import numpy as np
 
     from autoware_carla_scenario.coordinate import transform
 
-    def network(length: float) -> SimpleNamespace:
+    def network(length: float) -> Any:
         line = np.array([[0.0, 0.0], [length, 0.0]])
         short = np.array([[0.0, 0.0]])  # fewer than two vertices: left out
         return SimpleNamespace(
-            road_ids_to_object={
+            roads={
                 "1": SimpleNamespace(reference_line=line),
                 "2": SimpleNamespace(reference_line=short),
             }
@@ -1849,15 +1850,16 @@ class TestRoadsTooShortToSample:
         assert (read.s, read.t, read.heading) == pytest.approx((0.005, 1.5, 0.2))
 
     def test_a_road_with_no_geometry_names_itself(self) -> None:
-        from types import SimpleNamespace
-
         import lxml.etree
         import numpy as np
 
-        road = SimpleNamespace(
-            reference_line=np.zeros((0, 2)),
-            z_coordinates=np.zeros(0),
-            road_xml=lxml.etree.fromstring('<road id="9" length="0.01"/>'),
+        from autoware_carla_scenario.maps.road_network import OpenDriveRoad
+
+        road = OpenDriveRoad(
+            "9",
+            lxml.etree.fromstring('<road id="9" length="0.01"/>'),
+            np.zeros((0, 2)),
+            np.zeros(0),
         )
         with pytest.raises(ValueError, match="'9'"):
             transform._unsampled_road_start(road, "9")
@@ -2051,7 +2053,7 @@ class TestAnOffRoadOpenDriveS:
 
     @staticmethod
     def _length(map_manager) -> float:
-        road = map_manager.road_network.road_ids_to_object["82"]
+        road = map_manager.road_network.roads["82"]
         return max(
             transform._xml_length(road),
             float(transform._road_arc_lengths(map_manager.road_network, "82")[-1]),
@@ -2119,7 +2121,7 @@ class TestOpenDriveProjectsOntoTheReferenceLine:
         import numpy as np
 
         errors = []
-        for road_id, road in map_manager.road_network.road_ids_to_object.items():
+        for road_id, road in map_manager.road_network.roads.items():
             if len(road.reference_line) < 2:
                 continue
             s = (
