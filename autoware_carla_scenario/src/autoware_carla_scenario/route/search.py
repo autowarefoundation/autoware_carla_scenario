@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -223,11 +223,11 @@ class _Search:
             # Grown forwards: to its maximum, a junction, or the road's end.
             if total >= limit - 1e-9:
                 end_s = f.length(path[-1]) - (total - limit)
-                self._finish(path, starts, end_s)
+                self._finish(path, starts, end_s, successors)
                 return
             ends_here = not plain or any(f.is_junction(ll) for ll in successors)
             if ends_here and total >= minimum - 1e-9:
-                self._finish(path, starts, f.length(path[-1]))
+                self._finish(path, starts, f.length(path[-1]), successors)
             if len(lanelets) < MAX_LANELETS_PER_SEGMENT:
                 for nxt in plain:
                     path.append(nxt)
@@ -257,9 +257,7 @@ class _Search:
         # lanelets' headings.
         if fits:
             openers = [
-                nxt
-                for nxt in openers
-                if self._stop_lines_hold(seg, path[-1], None, (nxt,))
+                nxt for nxt in openers if self._stop_lines_hold(seg, path, None, (nxt,))
             ]
         if fits and openers and self._lane_holds(path, starts, k, seg, None):
             for nxt in openers:
@@ -357,21 +355,22 @@ class _Search:
     def _stop_lines_hold(
         self,
         seg: LaneSegmentSpec,
-        last: ConstLanelet,
+        path: list[ConstLanelet],
         end_s: Optional[float],
-        ahead: Sequence[Optional[ConstLanelet]],
+        ahead: Optional[Iterable[ConstLanelet]] = None,
     ) -> bool:
-        """Whether a lane segment ending at ``end_s`` on *last* (its end:
-        ``None``), then going on to any of *ahead*, has the stop lines *seg*
-        asks for (:meth:`~.geometry.MapFeatures.approach_stop_lines`)."""
+        """Whether a lane segment ending at ``end_s`` on *path*'s last
+        lanelet (its end: ``None``), then going on to any of *ahead*
+        (``None``: *path*'s successors, looked up only when asked), has the
+        stop lines *seg* asks for
+        (:meth:`~.geometry.MapFeatures.approach_stop_lines`)."""
         if seg.stop_line == "any" and seg.traffic_light_stop_line == "any":
             return True
-        found = [
-            self.features.approach_stop_lines(last, end_s, nxt)
-            for nxt in ahead or (None,)
-        ]
-        stop_line = any(line for line, _ in found)
-        traffic_light_stop_line = any(light for _, light in found)
+        if ahead is None:
+            ahead = self._successors(path)
+        stop_line, traffic_light_stop_line = self.features.approach_stop_lines(
+            path[-1], end_s, ahead
+        )
         return tristate_holds(seg.stop_line, stop_line) and tristate_holds(
             seg.traffic_light_stop_line, traffic_light_stop_line
         )
@@ -519,23 +518,26 @@ class _Search:
     # -- a match ---------------------------------------------------------------
 
     def _finish(
-        self, path: list[ConstLanelet], starts: list[int], end_s: float
+        self,
+        path: list[ConstLanelet],
+        starts: list[int],
+        end_s: float,
+        successors: Optional[Sequence[ConstLanelet]] = None,
     ) -> None:
+        """Record *path* as a match ending *end_s* along its last lanelet.
+
+        *successors*, *path*'s (:meth:`_successors`) when the caller has them
+        already: run to its last lanelet's end, a last lane segment stops
+        where the junctions after it start, at their entry stop lines."""
         f = self.features
         if len(starts) != len(self.spec.segments):
             return
         last = self.spec.segments[-1]
-        if isinstance(last, LaneSegmentSpec):
-            # Run to its lanelet's end, the route stops where the junctions
-            # after it start: at their entry stop lines.
-            ahead: list[ConstLanelet] = []
-            if end_s >= f.length(path[-1]) - 1e-9:
-                ahead = [ll for ll in self._successors(path) if f.is_junction(ll)]
-            if not (
-                self._stop_lines_hold(last, path[-1], end_s, ahead)
-                and self._lane_holds(path, starts, len(starts) - 1, last, end_s)
-            ):
-                return
+        if isinstance(last, LaneSegmentSpec) and not (
+            self._stop_lines_hold(last, path, end_s, successors)
+            and self._lane_holds(path, starts, len(starts) - 1, last, end_s)
+        ):
+            return
         start_s = self._start_trim(path, starts)
         offsets = [0.0]
         for ll in path:

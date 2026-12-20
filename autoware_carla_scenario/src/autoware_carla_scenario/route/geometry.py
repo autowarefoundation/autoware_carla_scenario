@@ -42,7 +42,7 @@ from __future__ import annotations
 import cmath
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Iterable, Optional, Sequence
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
@@ -1292,20 +1292,22 @@ class MapFeatures:
         self,
         last: ConstLanelet,
         end_s: Optional[float] = None,
-        nxt: Optional[ConstLanelet] = None,
+        ahead: Iterable[ConstLanelet] = (),
     ) -> tuple[bool, bool]:
         """``(stop line, traffic light's stop line)``: whether a stretch of
         road ending *end_s* (m) along *last* (``None``: at its end), then
-        going on to *nxt* if given, ends at a stop line, and at one of a
+        going on to any of *ahead*, ends at a stop line, and at one of a
         traffic light.
 
         Every stop line *last* owns counts when the road runs to its end.
         Cut short part-way into *last*, the road reaches only those no
-        further along it than *end_s* (within 0.1 m; #2807).  When *nxt* is
-        a junction lanelet, a stop line *nxt* owns at its entry counts too:
-        before its start or at most :data:`_ENTRY_STOP_LINE_M` into it.
-        Autoware maps put the stop line, a traffic light's included, on the
-        junction lanelet, so the lane before it owns none.
+        further along it than *end_s* (within 0.1 m; #2807), and *ahead* is
+        not read.  Run to its end, a stop line a junction lanelet of *ahead*
+        owns at its entry counts too: before its start or at most
+        :data:`_ENTRY_STOP_LINE_M` into it.  Autoware maps put the stop
+        line, a traffic light's included, on the junction lanelet, so the
+        lane before it owns none.  Lanelets of *ahead* that are no junction
+        are passed over.
 
         A stop line is any of the three patterns ``has_stop_line`` uses, a
         traffic light's that of an element :meth:`is_traffic_light` names.
@@ -1313,7 +1315,13 @@ class MapFeatures:
         if end_s is None or end_s >= self.length(last) - 1e-9:
             end_s = math.inf
         stop_line, traffic_light = _stop_lines_by(self._stop_lines_on(last), end_s)
-        if nxt is not None and self.is_junction(nxt):
+        if end_s != math.inf:
+            return stop_line, traffic_light
+        for nxt in ahead:
+            if stop_line and traffic_light:
+                break
+            if not self.is_junction(nxt):
+                continue
             key = int(nxt.id)
             if key not in self._entry_stop_lines:
                 self._entry_stop_lines[key] = _stop_lines_by(
