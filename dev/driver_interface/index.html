@@ -4064,17 +4064,18 @@ cannot add one. So a run also writes into the set the stop lines of its own
 Lanelet2 map (the <code>MapManager</code>'s, not the set's, so a set converted from
 OpenDRIVE and a given map without <code>local_x</code> / <code>local_y</code> have them too) that no
 light governs, and lists the file in the set's manifest with its version:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stop_lines.json"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stop_lines.json"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">}</span>
 </code></pre></div>
 <p>The lines are those of a regulatory element a lanelet refers to: a
 <code>traffic_sign</code> whose sign type is a stop sign (its <code>ref_line</code>), a
-<code>road_marking</code> (a <code>stop_line</code> it refers to) and a <code>detection_area</code> (its
-<code>ref_line</code>); on a junction lanelet only one at its entry, as route search
+<code>road_marking</code> (a <code>stop_line</code> it refers to); on a junction lanelet only one
+at its entry, as route search
 counts them (the map's stop-line index, <a href="../logical_scenarios/#stop-lines">logical_scenarios.md</a>).
-A traffic light's line is not among them, and neither is a <code>stop_line</code> line
-string nothing refers to. Each line carries its kind and the lanelets it lies
+A traffic light's line is not among them, nor a detection area's (Autoware
+stops there only for an obstacle in the area), nor a <code>stop_line</code> line string
+nothing refers to. Each line carries its kind and the lanelets it lies
 across:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"frame"</span><span class="p">:</span><span class="w"> </span><span class="s2">"local"</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">,</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">"frame"</span><span class="p">:</span><span class="w"> </span><span class="s2">"local"</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256&gt;"</span><span class="p">,</span>
 <a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w"> </span><span class="nt">"stop_lines"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stop_sign"</span><span class="p">,</span><span class="w"> </span><span class="nt">"element_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"line_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">34</span><span class="p">,</span>
 <a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">                 </span><span class="nt">"points"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="err">x</span><span class="p">,</span><span class="w"> </span><span class="err">y</span><span class="p">],</span><span class="w"> </span><span class="err">...</span><span class="p">],</span>
 <a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">                 </span><span class="nt">"lanelets"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">56</span><span class="p">,</span><span class="w"> </span><span class="nt">"s"</span><span class="p">:</span><span class="w"> </span><span class="mf">41.2</span><span class="p">,</span>
@@ -4092,8 +4093,8 @@ says so and goes on.</p>
 a stop sign's or a road marking's line, on a lanelet the line lies across: it
 stops before the first its route crosses there, stands for a second, and goes
 on (<code>stop_at_stop_line</code>, <a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md">stl_driver/docs/RULES.md</a>).
-A detection area's line is listed with its kind and is not a stop line to
-stop at: Autoware stops there only for an obstacle in the area. What the
+Version 2 also listed a detection area's line, which the policy did not stop
+at; version 3 leaves it out. What the
 policy does is what <code>temporary_stop_at_stop_lines</code> checks (<code>stop_duration</code>
 1 s at no more than <code>speed_threshold</code> 0.1 m/s).</p>
 <h3 id="diagnostics-coming-back">Diagnostics coming back<a class="headerlink" href="#diagnostics-coming-back" title="Permanent link">&para;</a></h3>
@@ -4359,7 +4360,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 09:30:56 UTC"><span class="timeago" datetime="2026-12-20T09:30:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 09:30:56 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 11:18:13 UTC"><span class="timeago" datetime="2026-12-20T11:18:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 11:18:13 UTC">2026-12-20</span>
   </span>
 
     
