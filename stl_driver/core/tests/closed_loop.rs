@@ -678,11 +678,29 @@ const MAX_CURVATURE: f64 = 0.25;
 fn round_a_parked_car(
     speed0: f64,
     parked: Vehicle,
+    traffic: Vec<Vehicle>,
+    steps: usize,
+    clear: impl Fn(&[Vehicle], f64) -> bool,
+) -> ParkedRun {
+    round_parked_cars(
+        StlDriverConfig::default(),
+        speed0,
+        &[parked],
+        traffic,
+        steps,
+        clear,
+    )
+}
+
+/// [`round_a_parked_car`], with every one of `parked` standing still ahead.
+fn round_parked_cars(
+    config: StlDriverConfig,
+    speed0: f64,
+    parked: &[Vehicle],
     mut traffic: Vec<Vehicle>,
     steps: usize,
     clear: impl Fn(&[Vehicle], f64) -> bool,
 ) -> ParkedRun {
-    let config = StlDriverConfig::default();
     let limits = config.limits.clone();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -700,7 +718,7 @@ fn round_a_parked_car(
         signalled_s: None,
         moved_out_s: None,
     };
-    let side = -parked.xy[1].signum();
+    let side = -parked[0].xy[1].signum();
     let toward = if side > 0.0 {
         TurnIndicator::EnableLeft
     } else {
@@ -720,7 +738,8 @@ fn round_a_parked_car(
             })
             .collect();
         input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
-        input.actors = std::iter::once(&parked)
+        input.actors = parked
+            .iter()
             .chain(&traffic)
             .map(|v| Actor {
                 pose: Pose::from_xyz_yaw(v.xy[0], v.xy[1], 0.0, v.yaw),
@@ -778,7 +797,7 @@ fn round_a_parked_car(
             speed: world.speed,
             size: [limits.ego_length_m, limits.ego_width_m],
         };
-        for v in std::iter::once(&parked).chain(&traffic) {
+        for v in parked.iter().chain(&traffic) {
             run.nearest = run.nearest.min(ego.gap(v));
         }
         let out = ego.xy[1] * side;
@@ -880,6 +899,32 @@ fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_i
                     "moved out into the oncoming car's way: {case}"
                 );
             }
+        }
+    }
+}
+
+/// Going round two cars parked one after the other in the ego's lane, at
+/// the kerb's side of it, slow to speed up: with room between them for one
+/// car or a few, the ego goes round both as one; with room enough to get
+/// back in between, round one and then the other. (It went round only the
+/// nearer: close together, its shift was given back into the second, and
+/// it stood beside the first for ever; farther apart, it signalled for the
+/// second only once nearly back in its lane, and was held so long that,
+/// close behind it, it could no longer get round.)
+#[test]
+fn goes_round_two_cars_parked_one_after_the_other() {
+    let mut config = StlDriverConfig::default();
+    config.limits.max_accel_mps2 = 0.9;
+    for spacing in [10.0, 25.0, 50.0] {
+        for y in [-0.55, -0.4] {
+            let parked = [
+                Vehicle::at(40.0, y, 0.0, 0.0),
+                Vehicle::at(40.0 + spacing, y, 0.0, 0.0),
+            ];
+            let run = round_parked_cars(config.clone(), 6.5, &parked, Vec::new(), 450, |_, _| true);
+            let case = format!("{spacing} m apart, {y} m off the lane: {run:?}");
+            assert!(run.nearest > 0.3, "{case}");
+            assert!(run.final_x > parked[1].xy[0] + 10.0, "never got by: {case}");
         }
     }
 }
