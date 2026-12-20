@@ -3124,7 +3124,17 @@ middle of the stretch of the face hit that lies inside the other road user's
 box, the boxes pushed 5 cm into each other along their relative motion past
 first touch (a bumper's crush, <code>CONTACT_DEPTH_M</code>), so that a car square
 ahead but turned a fraction of a degree reads the whole overlap, not the one
-corner that touches first. For a pedestrian it is where it stands across the
+corner that touches first. The push stops where the other box would have
+passed wholly through the face it came in by (or, first touched by a corner
+of the ego, where it would be on none of its faces): a box shallower than
+5 cm is read as it passes through, and one of no extent (a point or a
+segment) at first touch. Such a box is read at the middle of the stretch of
+the face it swept from first touch on, so that a thin box square on a face
+reads the middle of it while it is turned less than the crush across it.
+Where the impact can only be measured in the frame it is seen in (no frame
+before it, or one whose motion does not bring the boxes together), a road
+user wholly inside the ego's box hits the face nearest it, at the point of
+that face nearest it. For a pedestrian it is where it stands across the
 bumper when hit, not where the impact has thrown it by the next frame; for a
 car hit with half its width, the middle of the overlap (25 % or 75 %). It is
 the middle of the overlap, not Euro NCAP's reference point of a car target
@@ -4031,7 +4041,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 10:46:08 UTC"><span class="timeago" datetime="2026-12-18T10:46:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 10:46:08 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 01:37:14 UTC"><span class="timeago" datetime="2026-12-20T01:37:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 01:37:14 UTC">2026-12-20</span>
   </span>
 
     
