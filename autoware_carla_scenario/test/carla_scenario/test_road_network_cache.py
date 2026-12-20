@@ -25,28 +25,44 @@ from autoware_carla_scenario.utils.traffic_light import get_signal_ids_for_contr
 _DATA = Path(__file__).resolve().parents[3] / "data"
 
 
-def _road(road_id: str, x: float, link: str, lane_link: str) -> str:
-    return f"""
-  <road id="{road_id}" length="10" junction="-1">
-    <link>{link}</link>
-    <planView>
-      <geometry s="0" x="{x}" y="0" hdg="0" length="10"><line/></geometry>
-    </planView>
-    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
-    <lanes>
-      <laneOffset s="0" a="0" b="0" c="0" d="0"/>
-      <laneSection s="0">
+def _road(
+    road_id: str,
+    x: float,
+    link: str,
+    lane_link: str = "",
+    *,
+    y: float = 0.0,
+    length: float = 10.0,
+    sections: tuple[tuple[float, str], ...] | None = None,
+) -> str:
+    """A straight road of a driving lane and a sidewalk; *sections* are each
+    lane section's ``s`` and its driving lane's link (one, of *lane_link*,
+    when not given)."""
+    lane_sections = "".join(
+        f"""
+      <laneSection s="{s}">
         <center><lane id="0" type="none" level="false"/></center>
         <right>
           <lane id="-1" type="driving" level="false">
-            <link>{lane_link}</link>
+            <link>{driving_link}</link>
             <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
           </lane>
           <lane id="-2" type="sidewalk" level="false">
             <width sOffset="0" a="2" b="0" c="0" d="0"/>
           </lane>
         </right>
-      </laneSection>
+      </laneSection>"""
+        for s, driving_link in sections or ((0.0, lane_link),)
+    )
+    return f"""
+  <road id="{road_id}" length="{length}" junction="-1">
+    <link>{link}</link>
+    <planView>
+      <geometry s="0" x="{x}" y="{y}" hdg="0" length="{length}"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneOffset s="0" a="0" b="0" c="0" d="0"/>{lane_sections}
     </lanes>
   </road>"""
 
@@ -175,6 +191,76 @@ def test_damaged_entry_is_rebuilt(
     # ... and the entry is repaired.
     _load(xodr, tmp_path / "cache")
     assert len(builds) == 2
+
+
+# Roads pyxodr cannot build as they are: too short for its resolution, a lane
+# section shorter than its points' spacing, a link to a lane that is not there.
+
+#: Road 1 is 0.13 m long, which pyxodr samples with one point at the default
+#: 0.1 m. Road 2's middle lane section is 0.02 m long, and the lane after it
+#: names a predecessor, -3, that section does not have. Road 3's middle lane
+#: section is 1 um long, which no resolution samples.
+_ODD_XODR = (
+    '<?xml version="1.0"?>\n<OpenDRIVE>\n  <header revMajor="1" revMinor="4"/>'
+    + _road("1", 0.0, "", y=20.0, length=0.13)
+    + _road(
+        "2",
+        0.0,
+        "",
+        y=40.0,
+        sections=(
+            (0.0, '<successor id="-1"/>'),
+            (4.99, '<predecessor id="-1"/><successor id="-1"/>'),
+            (5.01, '<predecessor id="-3"/>'),
+        ),
+    )
+    + _road(
+        "3",
+        0.0,
+        "",
+        y=60.0,
+        sections=(
+            (0.0, '<successor id="-1"/>'),
+            (5.0, '<predecessor id="-1"/><successor id="-1"/>'),
+            (5.000001, '<predecessor id="-1"/>'),
+        ),
+    )
+    + "\n</OpenDRIVE>\n"
+)
+
+
+def test_roads_pyxodr_cannot_build_as_they_are_are_built(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, builds: list[RoadNetwork]
+) -> None:
+    xodr = tmp_path / "odd.xodr"
+    xodr.write_text(_ODD_XODR, encoding="utf-8")
+    with caplog.at_level("WARNING", logger=road_network_cache.__name__):
+        built = _load(xodr, tmp_path / "cache")
+        assert "to predecessor lane -3, which lane section 1 does" in caplog.text
+        assert "Merging lane section 1 of road 3, 1e-06 m long" in caplog.text
+        caplog.clear()
+        loaded = _load(xodr, tmp_path / "cache")
+    # Said when built, not again on every cache hit.
+    assert caplog.text == ""
+    assert builds == [built]
+    for network in (built, loaded):
+        roads = network.road_ids_to_object
+        line = roads["1"].reference_line
+        assert np.allclose(line[[0, -1]], [[0.0, 20.0], [0.13, 20.0]])
+        for road in roads.values():
+            for section in road.lane_sections:
+                assert len(section.lane_section_reference_line) >= 2
+                for lane in section.lanes:
+                    assert len(lane.boundary_line) >= 2
+        assert [len(roads[i].lane_sections) for i in "123"] == [1, 3, 2]
+        _first, middle, last = roads["2"].lane_sections
+        assert [lane for lane, _ in last.get_lane_from_id(-1).predecessor_data] == [
+            middle.get_lane_from_id(-1)
+        ]
+        # Road 3's lanes run on through the merged section, linked as before.
+        first, after = roads["3"].lane_sections
+        (before, _), *_ = after.get_lane_from_id(-1).predecessor_data
+        assert before is first.get_lane_from_id(-1)
 
 
 # An entry another user may have written is not read (#2325).
