@@ -3242,6 +3242,11 @@ directory (both the user's alone, mode <code>0600</code> and <code>0700</code>).
 job has the environment SLURM gives it on the node (<code>export: NONE</code>), the
 variables <code>env_passthrough</code> names only when it is given, then <code>setup</code> and
 <code>env</code> (<a href="#a-submit-host-with-other-paths">A submit host with other paths</a>).</p>
+<p>Either way the worker selects the CARLA client its cases' <code>server.backend</code>
+needs before it imports typesafe_carla -- mini-carla's ue58-dev
+(<code>TYPESAFE_CARLA_CARLA_REF</code>, <a href="../mini_carla/#the-client">The client</a>), as
+<code>scenario</code> does -- unless <code>launcher.env</code> sets <code>TYPESAFE_CARLA_CARLA_REF</code>
+itself.</p>
 <p>A config that reads the environment (<code>${oc.env:ONEPLANNER_MAP_DIR}</code>) is
 resolved in the task too; a case whose config resolves differently there than
 where it was submitted is refused, naming the keys that differ.</p>
@@ -3528,7 +3533,7 @@ another's <code>auto</code> build uses it rather than build again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 18:02:15 UTC"><span class="timeago" datetime="2026-12-20T18:02:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 18:02:15 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 21:04:00 UTC"><span class="timeago" datetime="2026-12-20T21:04:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 21:04:00 UTC">2026-12-20</span>
   </span>
 
     
