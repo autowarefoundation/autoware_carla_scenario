@@ -527,6 +527,36 @@ fn a_pass_waits_for_a_car_coming_up_in_the_lane_it_moves_into() {
     assert!(going.scalar("pass_horizon_s").is_none());
 }
 
+/// A pass round two cars parked one after the other, widened beside them,
+/// stays the same pass when the first drops out of the group -- pulls
+/// away, or goes unseen for a step: the widening it won is kept beside the
+/// second. (Known by the first car's box alone, the pass was taken for a
+/// new one, and its widening and stall timer started again beside the
+/// second.)
+#[test]
+fn a_joined_pass_keeps_its_widening_when_the_first_car_drops_out() {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let route = with_z(&straight_route(300.0, 2.0));
+    let first = stopped_car(ahead_of_bumper(), 0.9, 0.0);
+    let second = stopped_car(ahead_of_bumper() + 8.0, 0.9, 0.0);
+    let step = |driver: &mut StlDriver, k: i64, actors: Vec<Actor>| {
+        let mut input = context(&route, 0.0, TIME_NOW_US + k * 100_000);
+        input.actors = actors;
+        input.speed_limit_mps = 13.9;
+        driver.step(&input)
+    };
+    let steps = ((config().passing.wait_s + 0.3) / 0.1).round() as i64;
+    for k in 0..steps {
+        step(&mut driver, k, vec![first, second]);
+    }
+    let output = step(&mut driver, steps, vec![first, second]);
+    assert_eq!(scalar(&output, "passing"), 1.0);
+    driver.memory_mut().pass_widen_m = 0.4;
+    let output = step(&mut driver, steps + 1, vec![second]);
+    assert_eq!(scalar(&output, "passing"), 1.0);
+    close(driver.memory().pass_widen_m, 0.4, 1e-12);
+}
+
 /// While a parked car's pass is waited out, the indicator shows the side
 /// the pass will move to, so it has been on for `lane_change_lead_s` by
 /// the time it sets out.
@@ -548,7 +578,7 @@ fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
     let geometry = PassGeometry::new(&config);
     let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
     let parked = Obstacle {
-        centre_xy: [12.0, 0.9],
+        boxes: vec![([12.0, 0.9], [1.0, 0.0], 3.9, 1.8)],
         ..parked_from_10_m(14.0)
     };
     let shift = pass_shift(&parked, &geometry, 0.0, &config.passing);
@@ -670,8 +700,7 @@ fn traffic_further_off_than_a_plan_horizon_can_still_block_the_way_round() {
 /// route's centre, along it.
 fn pedestrian(offset_m: f64) -> Obstacle {
     Obstacle {
-        length_m: 0.33,
-        width_m: 0.33,
+        boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.33, 0.33)],
         // One disc, its box floored at 0.5 m.
         disc_reach_m: disc_layout(0.33, 0.33, 1).1,
         ..obstacle(20.0, 20.33, offset_m, 0.165, 1.0)
@@ -824,11 +853,7 @@ fn obstacle(
         offset_m,
         half_width_m,
         disc_reach_m: 0.0,
-        centre_xy: [0.0, 0.0],
-        heading_xy: [1.0, 0.0],
-        length_m: 0.0,
-        width_m: 0.0,
-        joined_boxes: Vec::new(),
+        boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.0, 0.0)],
         alignment,
     }
 }
@@ -918,13 +943,8 @@ fn a_car_whose_heading_is_unknown_is_never_aligned_and_so_never_parked() {
 }
 
 /// The obstacle among stopped cars at `centres`, the ego's rig at
-/// `station0_m` along a straight route.
-fn find_among(centres: &[P2], station0_m: f64) -> Option<Obstacle> {
-    find_among_while(centres, station0_m, false)
-}
-
-/// [`find_among`], a pass `under_way` or not.
-fn find_among_while(centres: &[P2], station0_m: f64, under_way: bool) -> Option<Obstacle> {
+/// `station0_m` along a straight route, a pass `under_way` or not.
+fn find_among(centres: &[P2], station0_m: f64, under_way: bool) -> Option<Obstacle> {
     let config = config();
     let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
     let actors: Vec<VehicleBox> = centres.iter().map(|c| vehicle(*c, 0.0)).collect();
@@ -946,17 +966,17 @@ fn cars_parked_one_after_the_other_on_one_side_are_one_obstacle() {
     // 3.9 m long: room for one car between them, for a few, and for the
     // ego to get back in between.
     for (second, joined) in [(22.0, true), (37.0, true), (62.0, false)] {
-        let o = find_among(&[[12.0, 0.9], [second, 0.9]], 0.0).unwrap();
+        let o = find_among(&[[12.0, 0.9], [second, 0.9]], 0.0, false).unwrap();
         close(o.rear_m, 12.0 - 1.95, 1e-9);
         let front = if joined { second } else { 12.0 };
         close(o.front_m, front + 1.95, 1e-9);
-        assert_eq!(o.centre_xy, [12.0, 0.9]);
+        assert_eq!(o.boxes[0].0, [12.0, 0.9]);
     }
     // Three in a row, the last beyond `reach_m` of the ego.
-    let o = find_among(&[[12.0, 0.9], [22.0, 0.9], [32.0, 0.9]], 0.0).unwrap();
+    let o = find_among(&[[12.0, 0.9], [22.0, 0.9], [32.0, 0.9]], 0.0, false).unwrap();
     close(o.front_m, 32.0 + 1.95, 1e-9);
     // Every one of them is gone round, the first the one it is known by.
-    let centres: Vec<P2> = o.boxes().map(|b| b.0).collect();
+    let centres: Vec<P2> = o.boxes.iter().map(|b| b.0).collect();
     assert_eq!(centres, [[12.0, 0.9], [22.0, 0.9], [32.0, 0.9]]);
 }
 
@@ -964,9 +984,9 @@ fn cars_parked_one_after_the_other_on_one_side_are_one_obstacle() {
 fn the_parked_car_that_needs_the_wider_shift_sizes_the_one_obstacle() {
     let passing = config().passing;
     let geometry = PassGeometry::new(&config());
-    let o = find_among(&[[12.0, 0.9], [22.0, 0.5]], 0.0).unwrap();
+    let o = find_among(&[[12.0, 0.9], [22.0, 0.5]], 0.0, false).unwrap();
     close(o.offset_m, 0.5, 1e-9);
-    let alone = find_among(&[[22.0, 0.5]], 0.0).unwrap();
+    let alone = find_among(&[[22.0, 0.5]], 0.0, false).unwrap();
     close(
         pass_shift(&o, &geometry, 0.0, &passing),
         pass_shift(&alone, &geometry, 0.0, &passing),
@@ -977,11 +997,11 @@ fn the_parked_car_that_needs_the_wider_shift_sizes_the_one_obstacle() {
 #[test]
 fn cars_on_either_side_or_queued_are_not_one_obstacle_with_a_parked_one() {
     for second in [[22.0, -0.9], [22.0, 0.0]] {
-        let o = find_among(&[[12.0, 0.9], second], 0.0).unwrap();
+        let o = find_among(&[[12.0, 0.9], second], 0.0, false).unwrap();
         close(o.front_m, 12.0 + 1.95, 1e-9);
     }
     // Nor is a parked car beyond one queued in the middle of the lane.
-    let o = find_among(&[[12.0, 0.0], [22.0, 0.9]], 0.0).unwrap();
+    let o = find_among(&[[12.0, 0.0], [22.0, 0.9]], 0.0, false).unwrap();
     close(o.front_m, 12.0 + 1.95, 1e-9);
 }
 
@@ -989,14 +1009,14 @@ fn cars_on_either_side_or_queued_are_not_one_obstacle_with_a_parked_one() {
 fn cars_gone_round_as_one_are_held_until_the_ego_is_past_the_last() {
     let ego_rear = config().limits.ego_rear_m();
     // Past the first car's front, beside the gap.
-    let o = find_among_while(&[[12.0, 0.9], [37.0, 0.9]], 17.0, true).unwrap();
+    let o = find_among(&[[12.0, 0.9], [37.0, 0.9]], 17.0, true).unwrap();
     close(o.rear_m, 12.0 - 1.95, 1e-9);
     close(o.front_m, 37.0 + 1.95, 1e-9);
     let past = 37.0 + 1.95 + ego_rear + 0.1;
-    assert!(find_among_while(&[[12.0, 0.9], [37.0, 0.9]], past, true).is_none());
+    assert!(find_among(&[[12.0, 0.9], [37.0, 0.9]], past, true).is_none());
     // One gone round on its own is let go of once the ego is past it.
     let past_one = 12.0 + 1.95 + ego_rear + 0.1;
-    let o = find_among_while(&[[12.0, 0.9], [62.0, 0.9]], past_one, true);
+    let o = find_among(&[[12.0, 0.9], [62.0, 0.9]], past_one, true);
     assert!(o.is_none(), "{o:?}");
 }
 
@@ -1006,13 +1026,13 @@ fn cars_gone_round_as_one_are_held_until_the_ego_is_past_the_last() {
 #[test]
 fn a_car_the_ego_is_past_joins_no_group_before_a_pass_is_under_way() {
     let cars = [[12.0, 0.9], [37.0, 0.9]];
-    let o = find_among_while(&cars, 17.0, false).unwrap();
+    let o = find_among(&cars, 17.0, false).unwrap();
     close(o.rear_m, 37.0 - 1.95, 1e-9);
     close(o.front_m, 37.0 + 1.95, 1e-9);
-    assert_eq!(o.centre_xy, [37.0, 0.9]);
-    assert!(o.joined_boxes.is_empty());
+    let centres: Vec<P2> = o.boxes.iter().map(|b| b.0).collect();
+    assert_eq!(centres, [[37.0, 0.9]]);
     // Still beside the ego, it starts one all the same.
-    let o = find_among_while(&cars, 12.0, false).unwrap();
+    let o = find_among(&cars, 12.0, false).unwrap();
     close(o.rear_m, 12.0 - 1.95, 1e-9);
     close(o.front_m, 37.0 + 1.95, 1e-9);
 }
@@ -1028,7 +1048,7 @@ fn a_pass_gives_its_shift_back_where_the_next_takes_it_on_at_the_merge_gap() {
     let first = obstacle(30.0, 34.0, 0.9, 0.9, 1.0);
     let at = first.front_m + geometry.merge_gap_m(passing);
     let second = obstacle(at, at + 4.0, 0.9, 0.9, 1.0);
-    let end = first.front_m + geometry.ego_behind_m + passing.taper_m;
+    let end = first.front_m + geometry.run_out_m(passing);
     let stations = [end - 0.5, end, end + 0.5];
     let off = pass_offsets(&stations, 0.0, &first, &geometry, 0.0, passing);
     let on = pass_offsets(&stations, 0.0, &second, &geometry, 0.0, passing);
