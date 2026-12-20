@@ -1917,8 +1917,9 @@ def _refuse_distinct_keys_unset(
     """Refuse a ``sweep.distinct`` key that none of the lanelet *cases* sets
     (#3871): it reads as unset, the same for every case, so it distinguishes
     nothing -- and alone it keeps only the first case.  Such a key is a
-    misspelling, or one only the config, an argument or the ODD draws set,
-    none of which ``sweep.distinct`` reads.  No cases, nothing to refuse.
+    misspelling, or one only the config, an argument, the distributions or
+    the ODD draws set, none of which ``sweep.distinct`` reads.  No cases,
+    nothing to refuse.
 
     Raises:
         ValueError: If a key of *distinct* is set by none of *cases*.

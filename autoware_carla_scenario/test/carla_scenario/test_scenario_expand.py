@@ -328,6 +328,9 @@ class TestExpandSweep:
     ) -> None:
         sweep = self._three_turns_from_one_approach(_matching)
 
+        # The relation may drop every case, which raises an error of its own;
+        # the anchored match tells the two apart, so this passes only if the
+        # distinct key is refused first.
         with pytest.raises(ValueError, match=r"^sweep\.distinct names ego\.goal"):
             expand_sweep(
                 {
