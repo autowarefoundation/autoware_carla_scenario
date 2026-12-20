@@ -3677,8 +3677,8 @@ generically around the ego:</p>
 <tr>
 <td><code>stop_line_distance_m</code></td>
 <td>m</td>
-<td>1</td>
-<td>Along the ego's lane, from its front bumper to the nearest stop line ahead -- a traffic light's, a traffic sign's, a detection area's or a road marking's, as a <code>stop_line_offset</code> binding finds them -- up to <code>AHEAD_RANGE_M</code>, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along</td>
+<td>2</td>
+<td>Along the ego's lane, from its front bumper to the nearest stop line ahead a vehicle stops at -- a traffic light's, a stop sign's or a road marking's, as the map's stop-line index places them and a <code>stop_line_offset</code> binding finds them (<a href="../logical_scenarios/#stop-lines">Stop lines</a>) -- up to <code>AHEAD_RANGE_M</code>, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along</td>
 </tr>
 </tbody>
 </table>
@@ -3753,7 +3753,11 @@ meaning. The vehicle-ahead measures are version 2. Version 1 (before
 autoware-carla-scenario 12.0) read the gap centre to centre along the ego's
 heading -- 4.75 m more than version 2 for a Lincoln MKZ behind a Mini on
 CARLA 0.10 -- and counted a vehicle within three half-lanes of the ego's
-centre line, whatever the map.</p>
+centre line, whatever the map. <code>stop_line_distance_m</code> is version 2 too
+(#3776): it reads the stop lines a vehicle stops at -- a traffic light's, a
+stop sign's, a road marking's -- where the map's stop-line index puts them;
+version 1 also read a detection area's line, any traffic sign's and a line
+inside a junction, on the lanelet whose element named it.</p>
 <p>Coverage keeps the versions apart. openodd's merge treats two coverage items
 as the same when their name, buckets, event and criteria agree; it does not
 read their description. So the cover item of an ODD attribute mapped onto a
@@ -5893,7 +5897,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 19:34:14 UTC"><span class="timeago" datetime="2026-12-17T19:34:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 19:34:14 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 08:55:30 UTC"><span class="timeago" datetime="2026-12-20T08:55:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 08:55:30 UTC">2026-12-20</span>
   </span>
 
     
