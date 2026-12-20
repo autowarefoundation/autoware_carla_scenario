@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -131,3 +132,35 @@ def test_mini_carla_is_told_by_its_server_version(
     assert not carla_release.server_is_mini_carla()
     carla_release.note_server_version(None)
     assert not carla_release.server_is_mini_carla()
+
+
+def test_a_batch_selects_the_client_its_cases_agree_on() -> None:
+    mini = {"config": {"server": {"backend": "mini_carla"}}}
+    carla = {"config": {"server": {"backend": "carla"}}}
+    ref = carla_release.batch_client_ref
+    assert ref([mini, mini]) == carla_release.MINI_CARLA_CLIENT_REF
+    assert ref([mini], {"OTHER": "1"}) == carla_release.MINI_CARLA_CLIENT_REF
+    # CARLA's client is the environment's.
+    assert ref([carla]) is None
+    assert ref([{"config": {}}, {"config": {"server": None}}]) is None
+    # Cases that need different clients: none selected for them.
+    assert ref([mini, carla]) is None
+    assert ref([]) is None
+    # A case without a resolved config says nothing of its backend.
+    assert ref([mini, {"config": None}, {}]) == carla_release.MINI_CARLA_CLIENT_REF
+    assert ref([{"config": None}]) is None
+    # launcher.env's choice wins.
+    assert ref([mini], {CARLA_REF_ENV: "1.0"}) is None
+
+
+def test_selecting_a_client_forgets_the_loaded_library(tmp_path: Path) -> None:
+    import typesafe_carla
+
+    shipped = str(Path(typesafe_carla.__file__).parent / "_native" / "lib.so")
+    env = {carla_release.CARLA_LIB_ENV: shipped}
+    carla_release.select_client("ue58-dev", env)
+    assert env == {CARLA_REF_ENV: "ue58-dev"}
+    own = str(tmp_path / "lib.so")
+    env = {carla_release.CARLA_LIB_ENV: own}
+    carla_release.select_client("ue58-dev", env)
+    assert env == {CARLA_REF_ENV: "ue58-dev", carla_release.CARLA_LIB_ENV: own}

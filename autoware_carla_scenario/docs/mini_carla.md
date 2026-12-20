@@ -82,6 +82,13 @@ TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
 
 and the server manager refuses another client with that advice.
 
+A task of a [SLURM](slurm.md) or [Flyte](flyte.md) batch selects the client
+itself, as `scenario` does, before anything imports typesafe_carla: the one
+its cases' `server.backend` needs, when they agree, whatever the node's or the
+pod's environment selects (a job with `launcher.remote_cwd` and a Flyte pod
+have none of the submitting shell's environment). Only a `launcher.env` that
+sets `TYPESAFE_CARLA_CARLA_REF` wins over it.
+
 The snapshot mini-carla sends follows its own `--carla-ref` (default
 `$TYPESAFE_CARLA_CARLA_REF`, else ue58-dev), which its version string does
 not tell. A mini-carla the run starts inherits the variable; one started by
