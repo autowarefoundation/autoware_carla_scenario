@@ -33,7 +33,7 @@ from autoware_carla_scenario.odd import (
     resolve_odd,
 )
 from autoware_carla_scenario.odd import registry as odd_registry
-from autoware_carla_scenario.odd.backend import BUILT_IN_PROBES
+from autoware_carla_scenario.odd.backend import BUILT_IN_PROBES, CARLA_BACKEND
 from autoware_carla_scenario.odd.cli import main as odd_main
 from autoware_carla_scenario.odd.openodd import (
     OpenOddError,
@@ -1122,6 +1122,52 @@ MODULES:
         lines[index] = f"  lane_count: {{probe: lane_count, unit: {unit}}}\n"
         binding.write_text("".join(lines))
         load_odd_binding(binding)
+
+    @staticmethod
+    def _python_odd(probe: Any, unit: str) -> OddDefinition:
+        wind = OddAttribute(
+            "environment.wind_speed", probe, unit=unit, buckets=[0, 5, 10, 20, 30]
+        )
+        return OddDefinition(
+            "py",
+            [wind],
+            [OddModule("calm", include_and=[wind.less_than(10)])],
+            roots=["calm"],
+        )
+
+    @pytest.mark.parametrize(
+        ("probe", "unit", "message"),
+        [
+            ("wind_speed_kmh", "m/s", "returns km/h, not the attribute's unit m/s"),
+            ("wind_speed_kmh", "mph", "returns km/h, not the attribute's unit mph"),
+            ("lane_count", "m", "returns no unit, not the attribute's unit m"),
+        ],
+    )
+    def test_a_python_attribute_on_a_built_in_probe_is_checked_too(
+        self, probe: str, unit: str, message: str
+    ) -> None:
+        """An ``OddAttribute`` in Python on a built-in probe has the probe's
+        knob, so a unit the probe does not return is refused as a binding's
+        is: m/s drawn into the km/h knob, km/h readings judged in m/s
+        (#3874)."""
+        odd = self._python_odd(getattr(probes, probe), unit)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            CARLA_BACKEND.check_supported(odd)
+
+    @pytest.mark.parametrize("unit", ["km/h", "kph", ""])
+    def test_a_python_attribute_in_a_built_in_probes_own_unit_is_accepted(
+        self, unit: str
+    ) -> None:
+        CARLA_BACKEND.check_supported(self._python_odd(probes.wind_speed_kmh, unit))
+
+    def test_a_python_attribute_on_an_own_probe_is_not_checked(self) -> None:
+        """An own function, even one named like a built-in probe, is not
+        that probe: its unit is the attribute's (#3874)."""
+
+        def wind_speed_kmh(world: Any) -> float:
+            return 1.0
+
+        CARLA_BACKEND.check_supported(self._python_odd(wind_speed_kmh, "mph"))
 
     def test_a_bad_binding_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(OpenOddError, match="unknown probe"):

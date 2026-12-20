@@ -455,25 +455,33 @@ def weather_effects(
 def _binding_unit_problems(
     odd: Any, built_in: Mapping[str, tuple[Callable[[Any], Any], str]]
 ) -> list[str]:
-    """What is wrong with the units *odd*'s binding gives the built-in probes
+    """What is wrong with the units *odd* gives the built-in probes
     (*built_in*: name -> (probe, unit)): one line for each attribute bound to
     one (``probe: wind_speed_kmh``, or as ``package.module:function``, whose
     function the knob lookup finds by :func:`_probe_name`: #3424) with a
     ``unit`` the probe does not return (``unit: mph``).  The attribute would
     be read in that unit -- its conditions converted to it -- while the probe
-    returns its own, and its knob writes a setting in its own (#2826)."""
+    returns its own, and its knob writes a setting in its own (#2826).
+
+    An ODD written in Python is checked alike: an ``OddAttribute`` whose
+    probe is a built-in one (``OddAttribute(name, probes.wind_speed_kmh,
+    unit="m/s")``) has that probe's knob too, so a ``unit`` the probe does
+    not return is refused as a binding's is (#3874)."""
     problems: list[str] = []
     for attribute in odd.attributes:
         source = getattr(attribute, "source", None)
         if not (isinstance(source, tuple) and len(source) == 2):
             continue
         kind, name = source
-        if kind != "probe":
+        if kind not in ("probe", "code"):
             continue
-        if name not in built_in:
-            # A built-in function named by its import path: openodd takes
-            # its unit from the function, which has none, so a binding that
-            # leaves ``unit`` out reads in the probe's own.
+        given_by = "binding's" if kind == "probe" else "attribute's"
+        if kind == "code" or name not in built_in:
+            # A built-in function named by its import path, or passed to
+            # ``OddAttribute`` in Python (whose source names the attribute,
+            # not the probe): openodd takes its unit from the function, which
+            # has none, so an attribute that leaves ``unit`` out reads in the
+            # probe's own.
             if not getattr(attribute, "unit", None):
                 continue
             name = _probe_name(getattr(attribute, "probe", None))
@@ -486,12 +494,15 @@ def _binding_unit_problems(
         if given.lower() != unit.lower():
             problems.append(
                 f"{attribute.name}: the built-in probe {name} returns "
-                f"{unit or 'no unit'}, not the binding's unit {given}; "
+                f"{unit or 'no unit'}, not the {given_by} unit {given}; "
                 + (
-                    f"give unit {unit} or leave it out (conditions may still "
-                    "be written in any unit of the same kind)"
-                    if unit
-                    else "leave unit out"
+                    "leave unit out"
+                    if not unit
+                    else f"give unit {unit} or leave it out (conditions may "
+                    "still be written in any unit of the same kind)"
+                    if kind == "probe"
+                    else f"give unit {unit} or leave it out, and write the "
+                    f"conditions in {unit}"
                 )
             )
     return problems
@@ -581,8 +592,8 @@ class CarlaBackend(Backend):
 
     def check_supported(self, odd: Any) -> None:
         """Refuse *odd* as openodd's ``Backend.check_supported`` does, and
-        when its binding gives a built-in probe a ``unit`` other than the one
-        the probe returns (:func:`_binding_unit_problems`)."""
+        when its binding (or its Python ``OddAttribute``) gives a built-in
+        probe a ``unit`` other than the one the probe returns (:func:`_binding_unit_problems`)."""
         super().check_supported(odd)
         problems = _binding_unit_problems(odd, self.probes)
         if problems:
