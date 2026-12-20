@@ -80,7 +80,8 @@ sign's or a road marking's, as the map's stop-line index has them and a
 (:class:`~autoware_carla_scenario.route.stop_index.StopLineIndex`), lying
 across any lanelet of the lane, a junction's own lines past its entry left
 out -- less ``s`` of the ego's front bumper, up to :data:`AHEAD_RANGE_M`.  A
-stop line is placed where it crosses the lane's centreline.  Nothing is read without a
+stop line is placed on the lanelet it lies across, where its middle
+projects (the index's station).  Nothing is read without a
 lane to read along.  This is version 2 of the measure
 (:data:`STOP_LINE_DISTANCE_VERSION`); version 1 also read a detection
 area's line, any traffic sign's, and a line inside a junction, on the
@@ -1502,8 +1503,8 @@ _STOP_LINES = _StopLines()
 def _stop_lines_on(frame: _LaneFrame) -> list[tuple[float, int]]:
     """``(s, lanelet)`` of the stop lines a vehicle stops at lying across
     *frame*'s lanelets, as the map's stop-line index has them
-    (:attr:`~.route.geometry.MapFeatures.stop_lines`), each where it
-    crosses the lanelet's centreline; worked out once per frame."""
+    (:attr:`~.route.geometry.MapFeatures.stop_lines`), each at the index's
+    station for it; worked out once per frame."""
     if _STOP_LINES.frame is frame:
         return _STOP_LINES.at
     from .route.stop_index import STOP_KINDS  # noqa: PLC0415
