@@ -40,6 +40,13 @@ pub(crate) fn fmt_g(x: f64) -> String {
     }
 }
 
+/// The weight of the rules that stop the vehicle short of a line,
+/// `stop_on_red` and `stop_at_stop_line`: one stop is worth what the other is.
+const STOP_WEIGHT: f64 = 6.0;
+/// Their margin: small, or the rule pays the vehicle to stay away from the
+/// line.
+const STOP_MARGIN: f64 = 0.5;
+
 /// The driving specification (`build_rules`).
 pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
     let limits = &config.limits;
@@ -94,8 +101,8 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                 implies(gt(col::LIGHT_GATE, 0.0), gt(col::STOP_SLACK, 0.0)),
                 None,
             ),
-            6.0,
-            0.5,
+            STOP_WEIGHT,
+            STOP_MARGIN,
             true,
             "While a red or amber light governs us, never cross its stop line.".into(),
         ),
@@ -107,8 +114,8 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                 implies(gt(col::SIGN_GATE, 0.0), gt(col::SIGN_SLACK, 0.0)),
                 None,
             ),
-            6.0,
-            0.5,
+            STOP_WEIGHT,
+            STOP_MARGIN,
             true,
             "At a stop line no light governs, stop before it and stand there before going on."
                 .into(),

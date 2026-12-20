@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
+from ..enum_settings import enum_setting
 from ..lanelet_junction import is_junction_lanelet
 from ..maps.opencrg import DEFAULT_RELIEF_M, ReliefRegion, relief_regions
 from ..seed import check_whole_numbers
@@ -157,7 +158,8 @@ class MapArea:
     *relief_m*.
 
     Attributes:
-        ground: What the ground is, and so which layer holds it.
+        ground: What the ground is, and so which layer holds it: an
+            :class:`AreaGround`, or a member's name in any case.
         lanelet_ids: Lanelets it is narrowed to; empty: every lanelet of the
             ground.  Only for a ground of lanelets.  A bare id is the one
             lanelet; each is a whole number, as
@@ -176,6 +178,11 @@ class MapArea:
     relief_m: float = DEFAULT_RELIEF_M
 
     def __post_init__(self) -> None:
+        # A name as text ("CROSSWALK", or the typo "bogus") was kept as is and
+        # failed only later with a bare AttributeError or KeyError (#3796).
+        object.__setattr__(
+            self, "ground", enum_setting("MapArea: ground", AreaGround, self.ground)
+        )
         # As EntityFilter's lanelet_ids: a bare id is the one lanelet, and
         # 587.5 or True is refused rather than read as 587 or 1 (#3765).
         object.__setattr__(

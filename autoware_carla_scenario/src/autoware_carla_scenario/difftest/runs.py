@@ -27,7 +27,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ..gate.errored import CASE_ERRORED, marker_mtime, read_case_errored
+from ..gate.errored import (
+    CASE_ERRORED,
+    marker_mtime,
+    read_case_errored,
+    unfinished_since,
+)
 from ..run_results.case_paths import _only_case, job_index, own_file
 from ..run_results.cases import (
     CaseFiles,
@@ -196,17 +201,23 @@ def _scenario_override(overrides: list[str]) -> str | None:
 
 def _given_up(job: Path, files: CaseFiles | None) -> tuple[bool, str]:
     """Whether the job directory *job* was given up -- it holds the marker
-    :mod:`~autoware_carla_scenario.gate.errored` writes, and no result
-    written since it -- and the marker's reason (#3200)."""
+    :mod:`~autoware_carla_scenario.gate.errored` writes -- and the marker's
+    reason (#3200).
+
+    As the gate reads it (:func:`~autoware_carla_scenario.gate.unrecorded._errored_jobs`),
+    only a marker saying the job did not finish (``"unfinished": true``)
+    gives way to a result written no earlier than it: the run wrote its
+    result and was killed after it.  A marker of a job given up, or one that
+    cannot be read, means given up whatever result is beside it (#3807)."""
     marker = job / CASE_ERRORED
     # Anything at the marker's name, a FIFO or a symbolic link too: one that
     # is not a regular file is never opened, and counts (#3591).
-    since = marker_mtime(marker)
-    if since is None:
+    if marker_mtime(marker) is None:
         return False, ""
+    since = unfinished_since(marker)
     # A result read as this case's: its own file, not one through a link
-    # (_read_json), and written no earlier than the marker.
-    if files is not None and own_file(files.result):
+    # (_read_json), and written no earlier than an unfinished marker.
+    if since is not None and files is not None and own_file(files.result):
         try:
             if files.result.stat().st_mtime >= since:
                 return False, ""

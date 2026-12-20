@@ -2026,18 +2026,23 @@ def expand_route(
     from ..route.model import parse_route_search  # noqa: PLC0415
     from ..route.search import find_route_matches  # noqa: PLC0415
 
+    from ..route.geometry import MapFeatures  # noqa: PLC0415
+    from ..route.sight import require_background  # noqa: PLC0415
+
     spec = parse_route_search(route)
     routing_graph = create_routing_graph(lanelet_map)
-    matches = find_route_matches(
-        spec, lanelet_map, routing_graph, lanelet2_path=lanelet2_path
-    )
+    # One set of map features for the search and every match's frame, so
+    # the map's stop lines are read once.
+    background = require_background(lanelet2_path) if spec.needs_sight else None
+    features = MapFeatures(lanelet_map, routing_graph, background)
+    matches = find_route_matches(spec, lanelet_map, routing_graph, features=features)
     if not matches:
         logger.warning("No route of the map matches the route search.")
         return []
     excluded = _excluded_overrides({"exclude": exclude})
     cases: list[list[str]] = []
     for match in matches:
-        frame = RouteFrame(match, lanelet_map, routing_graph)
+        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
         try:
             (spawn_id, spawn_s), goal = ego_placement(
                 frame,
