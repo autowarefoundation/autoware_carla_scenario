@@ -774,6 +774,47 @@ def test_the_largest_size_holds_for_every_unit() -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("1" * 1_000_005, id="a-million-digits"),
+        pytest.param("1" * 1_000_005 + "GiB", id="a-million-digits-GiB"),
+    ],
+)
+def test_a_size_of_a_million_digits_is_too_large(text: str) -> None:
+    # #3766: past the decimal context's Emax, the product raised
+    # decimal.Overflow, not the ValueError a warning names the setting by.
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    with pytest.raises(ValueError, match="too large a size"):
+        _parse_size("N", text)
+
+
+def test_a_size_with_a_million_fraction_digits_is_exact() -> None:
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    assert _parse_size("N", "1." + "0" * 1_000_000 + "1k") == 1000
+    with pytest.raises(ValueError, match="less than a byte"):
+        _parse_size("N", "0." + "0" * 1_000_000 + "1GiB")
+
+
+def test_a_size_with_much_whitespace_is_read_in_linear_time() -> None:
+    # #3766: whitespace matched by the unit's ``\s*`` and the trailing one
+    # made the match quadratic: 60000 spaces took seconds, now milliseconds.
+    import time
+
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    start = time.monotonic()
+    for text in ("1" + " " * 60_000 + "!", " " * 60_000 + "1" + " " * 60_000 + "x!"):
+        with pytest.raises(ValueError, match="is not a size"):
+            _parse_size("N", text)
+    assert time.monotonic() - start < 2.0
+    # Whitespace around the number and the unit is still read.
+    assert _parse_size("N", " 5 MiB ") == 5 * 1024**2
+    assert _parse_size("N", "\t5\tmib\n") == 5 * 1024**2
+
+
+@pytest.mark.parametrize(
     "name", ["SCENARIO_CRASH_REPORT_LOG_LINES", "SCENARIO_CRASH_REPORT_MAX_REPORTS"]
 )
 def test_a_count_too_large_does_not_stop_the_install(

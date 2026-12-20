@@ -22,7 +22,7 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
-from decimal import Decimal, localcontext
+from decimal import MAX_EMAX, MIN_EMIN, Decimal, localcontext
 from typing import Optional
 
 __all__ = [
@@ -156,15 +156,25 @@ def _parse_items(name: str, text: str) -> frozenset[str]:
 
 
 def _parse_size(name: str, text: str) -> int | None:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*", text.lower())
+    # Stripped first: whitespace on both sides of the unit's ``\s*`` made
+    # the match quadratic in it (``"1" + " " * 20000 + "!"``, #3766).
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([a-z]*)", text.lower().strip())
     if match is None or match.group(2) not in _SIZE_UNITS:
         raise ValueError(f"{name}: {_shown(text)} is not a size (1MiB, 512KB, 1048576)")
     number = Decimal(match.group(1))
     # Exactly, whatever its digits: a float overflowed past ~1e308 and
     # rounded past 2**53 (#3766).  The precision holds every digit of the
     # product, which is then cut to whole bytes, as before.
+    if number > _LARGEST:
+        # Before the product, whose exponent a million digits put past the
+        # context's Emax (decimal.Overflow, #3766).
+        raise ValueError(f"{name}: {_shown(text)} is too large a size")
     with localcontext() as context:
         context.prec = len(match.group(1)) + 20
+        # The exponent of a number of a million fraction digits is past the
+        # default Emin: the exact product needs the widest range.
+        context.Emax = MAX_EMAX
+        context.Emin = MIN_EMIN
         product = number * _SIZE_UNITS[match.group(2)]
     if product > _LARGEST:
         raise ValueError(f"{name}: {_shown(text)} is too large a size")
