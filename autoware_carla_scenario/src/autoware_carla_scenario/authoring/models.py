@@ -1724,12 +1724,12 @@ RouteSegment = Annotated[
 PlacementSide = Literal["left", "right", "kerb", "opposite"]
 
 
-def _placement_side_alias(value: Any) -> Any:
-    """A placement's side with ``offside`` read as ``opposite``
-    (``route.model.PLACEMENT_SIDE_ALIASES``)."""
-    from ..route.model import PLACEMENT_SIDE_ALIASES  # noqa: PLC0415
+def _placement_side(value: Any) -> str:
+    """A placement's side as the route search reads it
+    (``route.model.parse_placement_side``: ``offside`` is ``opposite``)."""
+    from ..route.model import parse_placement_side  # noqa: PLC0415
 
-    return PLACEMENT_SIDE_ALIASES.get(value, value) if isinstance(value, str) else value
+    return parse_placement_side("side", value)
 
 
 class EgoStop(_Node):
@@ -1755,7 +1755,7 @@ class EgoStop(_Node):
     _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
         _refuse_bool
     )
-    _side_alias = field_validator("side", mode="before")(_placement_side_alias)
+    _read_side = field_validator("side", mode="before")(_placement_side)
 
     @field_validator("anchor")
     @classmethod
@@ -1827,9 +1827,7 @@ class RouteSearch(_Node):
     _distance_not_a_bool = field_validator(
         "ego_spawn_s", "ego_goal_margin", mode="before"
     )(_refuse_bool)
-    _side_alias = field_validator("ego_spawn_side", mode="before")(
-        _placement_side_alias
-    )
+    _read_side = field_validator("ego_spawn_side", mode="before")(_placement_side)
 
     @property
     def junction_count(self) -> int:

@@ -29,11 +29,12 @@ import enum
 import importlib
 import inspect
 import sys
+import types
 import typing
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from ..conditions.base import BaseCondition
 from ..templating import code_environment
@@ -408,6 +409,30 @@ def _is_carla_type(annotation: type) -> bool:
     return getattr(module, annotation.__name__, None) is annotation
 
 
+def _enum_type(annotation: Any) -> Optional[type]:
+    """The enum a select is lifted into for a parameter annotated
+    *annotation*: the annotation itself, or the first of a union of enums
+    only (a ``TurnIndicatorAction``'s ``state`` takes a
+    ``RequestedIndicator`` or a ``TurnIndicatorState``); ``None`` for any
+    other annotation."""
+
+    def is_enum(each: Any) -> bool:
+        return isinstance(each, type) and (
+            issubclass(each, enum.Enum) or _is_carla_type(each)
+        )
+
+    if is_enum(annotation):
+        return cast(type, annotation)
+    members = typing.get_args(annotation)
+    if (
+        typing.get_origin(annotation) in (typing.Union, types.UnionType)
+        and members
+        and all(is_enum(each) for each in members)
+    ):
+        return cast(type, members[0])
+    return None
+
+
 def _field_expression(
     field: FieldSpec,
     parameter: _Parameter,
@@ -428,11 +453,10 @@ def _field_expression(
     if source is None:
         source = f'params["{field.name}"]'
     annotation = parameter.annotation
-    if isinstance(annotation, type) and (
-        issubclass(annotation, enum.Enum) or _is_carla_type(annotation)
-    ):
+    lifted = _enum_type(annotation)
+    if lifted is not None:
         options = tuple(option.value for option in field.options)
-        return _enum_expression(annotation, source, options, where, package)
+        return _enum_expression(lifted, source, options, where, package)
     if annotation is str or (
         field.kind in TEXT_KINDS and str in typing.get_args(annotation)
     ):

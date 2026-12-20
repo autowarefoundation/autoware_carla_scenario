@@ -192,7 +192,10 @@ under the Functional Source License, which is not an open-source license.
 | `SCENARIO_CRASH_REPORT_LOG_LINES` | How many log records `log.txt` keeps; default `5000` |
 
 A value that cannot be read is reported as a warning, and its default is
-used. A crash report never stops a run.
+used. A crash report never stops a run. A size or count larger than
+`sys.maxsize` (9223372036854775807 on a 64-bit Python, whatever the unit)
+cannot be read either: it is refused with a warning and its default kept.
+A warning shows at most the first 40 characters of the value.
 
 ## Choosing what a report holds
 

@@ -633,13 +633,17 @@ def convert_outputs(
 def main(argv: Optional[list[str]] = None) -> int:
     """``python -m autoware_carla_scenario.rerun PATH...``: convert the
     trajectory logs of finished runs (each PATH an output directory or a
-    log); exit 1 if any failed or was skipped, 2 without the converter.
+    log); exit 1 if any failed or was skipped, 2 without the converter or
+    when the PATHs hold no trajectory log at all.
 
     Each PATH is converted on its own: one that does not exist or cannot be
     converted (an :class:`OSError`, such as a directory that cannot be
     written, or the converter's ``ConversionError``, such as a directory that
     cannot be read) is reported as a failed conversion labelled with the
-    PATH, and the others are still converted and reported."""
+    PATH, and the others are still converted and reported.  A PATH holding
+    no log adds nothing; when none of them holds one, that is a usage error
+    (``no trajectory log found``, exit 2), as for ``scenario-t4scene`` and
+    ``scenario-wosac``: a mistyped output directory does not pass (#3767)."""
     import argparse  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
@@ -719,6 +723,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except RerunUnavailableError as exc:
         print(exc, file=sys.stderr)  # noqa: T201
         return 2
+    if not conversions:
+        # all([]) is True: "0/0 written" exited 0 (#3767).  Nothing was
+        # converted, failed or skipped, so there is no report to print.
+        parser.error("no trajectory log found")
     print(report(conversions))  # noqa: T201
     return 0 if all(c.ok for c in conversions) else 1
 

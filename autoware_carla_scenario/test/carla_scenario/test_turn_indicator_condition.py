@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from autoware_carla_scenario import (
+    RequestedIndicator,
     TurnIndicatorAction,
     TurnIndicatorCondition,
     TurnIndicatorState,
@@ -165,12 +166,13 @@ def test_two_names_of_the_ego_in_one_tick_conflict() -> None:
 
 
 def test_the_editor_offers_every_state() -> None:
-    """The authoring select lists exactly the enum's members."""
+    """The authoring select lists exactly what may be asked for: every
+    state shown, and the two named by the traffic."""
     from autoware_carla_scenario.authoring.registry import _TURN_INDICATOR_STATES
 
-    assert [o.value for o in _TURN_INDICATOR_STATES] == [
-        m.name for m in TurnIndicatorState
-    ]
+    asked = [m.name for m in RequestedIndicator]
+    assert [o.value for o in _TURN_INDICATOR_STATES] == asked
+    assert asked == [m.name for m in TurnIndicatorState] + ["KERB", "OFFSIDE"]
 
 
 def test_autoware_s_command_values_name_the_states() -> None:
@@ -185,8 +187,7 @@ def test_autoware_s_command_values_name_the_states() -> None:
 
 
 def test_the_report_has_no_hazard() -> None:
-    shown = [s for s in TurnIndicatorState if s.name not in ("KERB", "OFFSIDE")]
-    assert [autoware_report(s) for s in shown] == [1, 2, 3, 1]
+    assert [autoware_report(s) for s in TurnIndicatorState] == [1, 2, 3, 1]
 
 
 # -- indicators named by the traffic ------------------------------------------
@@ -208,24 +209,22 @@ _OFFSIDE_BLINKER = {"left": _LEFT_BLINKER, "right": _RIGHT_BLINKER}
 def test_kerb_and_offside_are_read_by_the_traffic_side(
     traffic_side: str, kerb: TurnIndicatorState, offside: TurnIndicatorState
 ) -> None:
-    assert on_map(TurnIndicatorState.KERB, lambda: traffic_side) is kerb
-    assert on_map(TurnIndicatorState.OFFSIDE, lambda: traffic_side) is offside
+    assert on_map(RequestedIndicator.KERB, lambda: traffic_side) is kerb
+    assert on_map(RequestedIndicator.OFFSIDE, lambda: traffic_side) is offside
 
 
 def test_a_state_by_direction_does_not_ask_the_traffic_side() -> None:
     def unasked() -> str:
         raise AssertionError("the traffic side is asked for")
 
-    for state in (TurnIndicatorState.LEFT, TurnIndicatorState.OFF):
+    for state in TurnIndicatorState:
         assert on_map(state, unasked) is state
+        assert on_map(RequestedIndicator[state.name], unasked) is state
 
 
 def test_a_map_that_does_not_tell_its_traffic_side_refuses_kerb() -> None:
     with pytest.raises(ValueError, match="KERB names a side by the traffic"):
-        on_map(TurnIndicatorState.KERB, lambda: None)
-    # Never shown as such: setting it unread is refused, not "off".
-    with pytest.raises(ValueError, match="named by the traffic"):
-        with_turn_indicators(0, TurnIndicatorState.OFFSIDE)
+        on_map(RequestedIndicator.KERB, lambda: None)
 
 
 @pytest.mark.parametrize("traffic", ["right_hand", "left_hand"])
@@ -233,7 +232,7 @@ def test_the_loaded_map_tells_its_traffic_side(
     traffic: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from autoware_carla_scenario.coordinate import map_manager
-    from autoware_carla_scenario.route import active
+    from autoware_carla_scenario.route import active, geometry
 
     from . import _route_maps as rm
 
@@ -244,7 +243,7 @@ def test_the_loaded_map_tells_its_traffic_side(
         lanelet_map=lanelet_map, routing_graph=rm.routing_graph(lanelet_map)
     )
     monkeypatch.setattr(map_manager.MapManager, "get_instance", lambda: loaded)
-    monkeypatch.setattr(active, "_TRAFFIC_SIDE", [])
+    monkeypatch.setattr(geometry, "_SHARED", [])
     assert active.map_traffic_side() == ("left" if traffic == "right_hand" else "right")
 
 
@@ -255,7 +254,7 @@ def test_the_condition_reads_kerb_on_the_map(
     from autoware_carla_scenario.conditions.composition import turn_indicator
 
     monkeypatch.setattr(turn_indicator, "map_traffic_side", lambda: traffic_side)
-    kerb = TurnIndicatorCondition("ego", TurnIndicatorState.KERB, label="kerb")
+    kerb = TurnIndicatorCondition("ego", RequestedIndicator.KERB, label="kerb")
     assert kerb.check(_world(_KERB_BLINKER[traffic_side]), elapsed=0.0) is not None
     assert kerb.check(_world(_OFFSIDE_BLINKER[traffic_side]), elapsed=0.0) is None
     assert kerb.get_details()["state"] == "KERB"
@@ -269,8 +268,28 @@ def test_the_action_lights_the_offside_indicator_on_the_map(
 
     monkeypatch.setattr(turn_indicator, "map_traffic_side", lambda: traffic_side)
     world = _world(_LOW_BEAM)
-    TurnIndicatorAction("ego", TurnIndicatorState.OFFSIDE).execute(world)
+    TurnIndicatorAction("ego", RequestedIndicator.OFFSIDE).execute(world)
     (ego,) = world.get_actors.return_value
     ego.set_light_state.assert_called_once_with(
         _LOW_BEAM | _OFFSIDE_BLINKER[traffic_side]
     )
+
+
+def test_a_shown_state_is_asked_for_as_itself() -> None:
+    hazard = TurnIndicatorCondition("ego", TurnIndicatorState.HAZARD, label="h")
+    assert hazard._state is RequestedIndicator.HAZARD
+
+
+@pytest.mark.parametrize("state", ["KERB", "OFFSIDE", "LEFT"])
+def test_a_document_s_state_builds_the_asked_indicator(state: str) -> None:
+    from autoware_carla_scenario.authoring import _builders_generated as built
+
+    compiled = SimpleNamespace(
+        params={"entity": "ego", "state": state},
+        label="t",
+        actor_role="ego",
+        node=SimpleNamespace(once=True, overrides=False),
+    )
+    condition = built.build_turn_indicator_condition(compiled, [], None)  # type: ignore[arg-type]
+    action = built.build_turn_indicator_action(compiled, None, None, None)  # type: ignore[arg-type]
+    assert condition._state is action._state is RequestedIndicator[state]  # type: ignore[attr-defined]
