@@ -195,27 +195,31 @@ def test_the_command_writes_a_template(
 
 
 def _published_release_before(installed: str) -> str:
-    """Return the newest release on PyPI older than *installed*.
+    """Return the newest fully published release on PyPI older than *installed*.
 
-    Older, not merely no newer: a release still being uploaded (its wheel up,
-    its sdist not yet), or one uv's index cache does not know of yet, is on
-    the index but does not lock alike from one minute to the next.  The test's
-    premise holds for any release, so the one before is as good, and it is
-    certainly out.  Yanked releases and pre-releases are passed over, as uv
-    would pass them over.
+    Older, not merely no newer: the release of the installed version may still
+    be publishing, or uv's index cache may not know of it yet.  Fully
+    published: releases can overlap (``release.yml`` has no concurrency group),
+    so the one before may be mid-upload too, and only a release whose
+    non-yanked files include both a wheel and an sdist is taken.  That is all
+    that is guaranteed: the release had finished uploading when PyPI was asked,
+    so uv locks it the same way for the template and for the real package.
+    The test's premise holds for any release.  Pre-releases are passed over,
+    as uv would pass them over.
     """
     url = "https://pypi.org/pypi/autoware-carla-scenario/json"
-    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310
+    with urllib.request.urlopen(url, timeout=60) as response:
         releases: dict[str, list[dict[str, object]]] = json.load(response)["releases"]
     ceiling = Version(installed).release
-    candidates = [
+    published = [
         Version(version)
         for version, files in releases.items()
-        if files and not all(file.get("yanked") for file in files)
+        if {"sdist", "bdist_wheel"}
+        <= {file.get("packagetype") for file in files if not file.get("yanked")}
     ]
     older = [
         version
-        for version in candidates
+        for version in published
         if not version.is_prerelease and version.release < ceiling
     ]
     assert older, f"PyPI has no release of autoware-carla-scenario before {installed}"
@@ -234,7 +238,11 @@ def test_a_relocked_template_is_what_uv_locks(
     # Pinned to a release, as the release workflow makes the template: the
     # checkout's commit may not be on GitHub.  Not to the installed version,
     # which a pull request's merge ref takes from master's newest bump while
-    # its release may still be publishing (#3755).
+    # its release may still be publishing (#3755).  This lags a release: a
+    # change that makes the previous release's dependencies unlockable (to
+    # `requires-python`, or to package_export's `_REQUIRED_MACHINES`) fails
+    # this test with "Dependency locking failed" until the next release is
+    # out.  That is expected, and recognisable by the version pinned here.
     monkeypatch.setenv(
         "SCENARIO_EXPORT_FRAMEWORK_VERSION",
         _published_release_before(
