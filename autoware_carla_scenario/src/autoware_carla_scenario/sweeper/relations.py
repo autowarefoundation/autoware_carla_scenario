@@ -584,8 +584,21 @@ class Term:
 
         Raises:
             ValueError: Naming the term, if it divides by zero, a value is
-                not a number, or the result is not finite.
+                not a number (a bool or a string is refused as
+                ``sweep.relations`` refuse it, :meth:`Relation.check_types`;
+                the term must still be a number), or the result is not
+                finite.
         """
+        kind = _type(
+            self.tree,
+            {key: type_of(values[key]) for key in self.keys if key in values},
+            self.label,
+        )
+        if kind not in (None, NUM):
+            raise ValueError(
+                f"{self.label}: {self.text!r} is a {kind}, where a number is "
+                "expected"
+            )
         try:
             result = _evaluate(self.tree, values)
         except ZeroDivisionError:

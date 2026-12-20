@@ -780,6 +780,57 @@ def test_a_sweep_of_samples_alone_needs_no_map() -> None:
         }
 
 
+def test_an_empty_odd_sample_draws_as_one_of_defaults_does() -> None:
+    # {} took every field's default no more than null did: the ODD draws were
+    # dropped (#3827).
+    def sweep(odd_sample: Any) -> dict[str, Any]:
+        return {
+            "constraints": {"scenario.x": [{"type": "uniform", "low": 0, "high": 1}]},
+            "odd_sample": odd_sample,
+        }
+
+    cases = expand_sweep(sweep({}), None, odd="default", scenario="s")
+
+    assert cases == expand_sweep(
+        sweep({"count": None}), None, odd="default", scenario="s"
+    )
+    assert len(cases) == 1
+    assert any(o.startswith("++odd_case=") for o in cases[0])
+    assert {
+        "environment.tire_friction_quantile",
+        "environment.visibility_quantile",
+    } <= {o.split("=")[0] for o in cases[0]}
+    # Null still draws nothing.
+    (plain,) = expand_sweep(sweep(None), None, odd="default", scenario="s")
+    assert not any(o.startswith("++odd_case=") for o in plain)
+
+
+def test_an_empty_odd_sample_alone_expands() -> None:
+    # It was refused as "sweep.constraints is empty" (#3827).
+    cases = expand_sweep({"odd_sample": {}}, None, odd="default", scenario="s")
+
+    assert cases == expand_sweep(
+        {"odd_sample": {"count": None}}, None, odd="default", scenario="s"
+    )
+    assert len(cases) == 1
+    assert any(o.startswith("++odd_case=") for o in cases[0])
+
+
+def test_expanding_a_config_does_not_read_an_empty_odd_sample_as_concrete() -> None:
+    def cfg(odd_sample: Any) -> Any:
+        return OmegaConf.create({"odd": "default", "sweep": {"odd_sample": odd_sample}})
+
+    (case,) = expand_config(cfg({}), ["ego.entity=autoware"])
+
+    assert case[-1] == "ego.entity=autoware"
+    assert case[-2].startswith("++odd_case=")
+    assert [case] == expand_config(cfg({"count": None}), ["ego.entity=autoware"])
+    # Null is no sample: the scenario is concrete, its one case as given.
+    assert expand_config(cfg(None), ["ego.entity=autoware"]) == [
+        ["ego.entity=autoware"]
+    ]
+
+
 def test_drawn_cases_take_the_lanelet_cases_in_turn(monkeypatch) -> None:
     from autoware_carla_scenario.sweeper import expand as expand_module
 

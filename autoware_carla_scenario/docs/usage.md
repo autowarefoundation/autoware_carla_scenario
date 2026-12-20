@@ -1198,6 +1198,8 @@ condition, reads a drawn or later derived key, a tag named other than
 tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
+derived term that reads a string or a bool (a bool is not read as
+1 or 0; refused as `sweep.relations` refuse it), a
 tag condition comparing values of different types (a string or a bool with a
 number, which would never hold, or always: refused as `sweep.relations`
 refuse it) and a filter
