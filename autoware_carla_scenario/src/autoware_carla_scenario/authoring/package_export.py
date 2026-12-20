@@ -873,10 +873,18 @@ def _export_from_template(
     template: LockTemplate,
     parent: Path,
     target: Path,
-    force: bool,
+    wheelhouse_target: Path,
     upgrade_workflow: bool = True,
 ) -> ExportResult:
-    """:func:`export_package` with a *template* (its *lock_template*)."""
+    """:func:`export_package` with a *template* (its *lock_template*).
+
+    The staged package replaces what an earlier export left at *target* as
+    the uv path's does (:func:`_put_in_place`, #3847): all or nothing, a
+    symlink there moved aside as itself, and a wheelhouse an earlier export
+    left at *wheelhouse_target* removed, since this one builds none.
+    :func:`export_package` has already refused an occupied target without
+    *force*.
+    """
     from .package_lock import LockTemplateError, relock  # noqa: PLC0415
 
     installed = _installed_version()
@@ -928,9 +936,9 @@ def _export_from_template(
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(dump_yaml(manifest), encoding="utf-8")
-        if force and _occupied(target):
-            shutil.rmtree(target)
-        shutil.move(str(staging), str(target))
+        _put_in_place(
+            parent, target, wheelhouse_target, staging, None, check_lock=False
+        )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return ExportResult(
@@ -1041,7 +1049,7 @@ def export_package(
                 lock_template,
                 parent,
                 target,
-                force,
+                wheelhouse_target,
                 upgrade_workflow,
             )
         finally:
