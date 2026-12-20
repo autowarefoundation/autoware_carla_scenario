@@ -4849,7 +4849,8 @@ They may be written in</p>
   conditions (<code>advance_conditions</code>), assertions, nested <code>all</code> / <code>any</code> / <code>not</code>
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's <code>route_pose</code>;</li>
-<li>an entity's <code>initial_speed_kmh</code>, and the document's <code>timeout_seconds</code>;</li>
+<li>an entity's <code>initial_speed_kmh</code>, a fixed spawn's <code>s</code> (<code>spawn.s.value</code>:
+  where along its lanelet it starts), and the document's <code>timeout_seconds</code>;</li>
 <li>an entity's or an action's <code>enabled</code>, which is true where the expression
   is not 0 (<a href="#actions-and-entities-only-some-cases-have">Actions and entities only some cases have</a>);</li>
 <li>an entity's <code>size.length</code> and <code>size.width</code>, and the <code>by</code> of a
@@ -4925,10 +4926,12 @@ key, <code>scenario.params.&lt;name&gt;</code>, with the parameters' defaults as
 changing it. Each expanded case runs with its values as
 <code>scenario.params.&lt;name&gt;=&lt;value&gt;</code> overrides; the run
 (<code>DeclarativeScenario</code>, <code>scenario.params</code>) compiles the document at them, a
-parameter no override sets taking its default. The ego's initial speed, which
-the runner reads from <code>ego.initial_speed_kmh</code> before the scenario is built,
-reads the run's parameters too: an export writes it
-<code>${scenario_document:'&lt;id&gt;',ego.initial_speed_kmh,${scenario.params}}</code>.</p>
+parameter no override sets taking its default. The ego's initial speed and
+spawn <code>s</code>, which the runner reads from <code>ego.initial_speed_kmh</code> and
+<code>ego.spawn_s</code> before the scenario is built, read the run's parameters too: an
+export writes them
+<code>${scenario_document:'&lt;id&gt;',ego.initial_speed_kmh,${scenario.params}}</code> (and
+<code>...,ego.spawn.s.value,...</code>).</p>
 <p><code>sweep.case_tags_filter</code> (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before <code>sweep.case_index</code> counts
 them. With a route search, every combination runs on every match:
@@ -5740,7 +5743,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 03:18:28 UTC"><span class="timeago" datetime="2026-12-20T03:18:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 03:18:28 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 03:46:10 UTC"><span class="timeago" datetime="2026-12-20T03:46:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 03:46:10 UTC">2026-12-20</span>
   </span>
 
     
