@@ -69,7 +69,7 @@ class DespawnAction(BaseAction):
     Raises:
         ValueError: For the ego (``"Ego"``, or ``"ego"`` or ``"hero"`` in any
             case), which a run is measured on; for neither or
-            both of *entity_name* and *name* (a blank *name* is none); an
+            both of *entity_name* and *name* (a blank one is none); an
             *actor_prop* with no *entity_name*.
     """
 
@@ -97,20 +97,23 @@ class DespawnAction(BaseAction):
             given_name: str = name
             if given_name.strip() != "":
                 prop_name = given_name
-        if (entity_name is None) == (prop_name == ""):
+        # So is a blank entity name: no entity has it, so it would despawn
+        # nothing and say so only when it fires (#3797).
+        role = "" if entity_name is None else str(entity_name)
+        if role.strip() == "":
+            role = ""
+        if (role == "") == (prop_name == ""):
             raise ValueError(
                 f"{label}: despawn an entity or a prop (a name), one of the two"
             )
         # As the lookups read it: "ego" and "hero", in any case, are the ego
         # too (#2271).
-        if entity_name is not None and canonical_role_name(str(entity_name)) == str(
-            EGO_ROLE_NAME
-        ):
+        if role != "" and canonical_role_name(role) == str(EGO_ROLE_NAME):
             raise ValueError(f"{label}: the ego cannot be despawned")
-        if actor_prop is not None and entity_name is None:
+        if actor_prop is not None and role == "":
             raise ValueError(f"{label}: a prop entity is taken away by its role")
         super().__init__(label=label, condition=condition, timing=timing, once=once)
-        self._entity_name = "" if entity_name is None else str(entity_name)
+        self._entity_name = role
         self._name = prop_name
         self._prop_entity = actor_prop is not None
         self._despawned = []
