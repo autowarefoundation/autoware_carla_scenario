@@ -191,6 +191,49 @@ def test_a_derived_division_by_zero_is_refused_naming_it() -> None:
         expand_sweep(_ccrs(derived={_G: f"1 / ({_V} - 10)"}), None)
 
 
+def _config(key: str) -> Any:
+    return {"scenario.flag": True, "scenario.name": "a"}.get(key)
+
+
+@pytest.mark.parametrize(
+    ("term", "message"),
+    [
+        # A bool is not read as 1 or 0 (#3828), as sweep.relations refuse it.
+        (f"{_V} * scenario.flag", r"'\*' takes a number, but scenario.flag is a bool"),
+        ("scenario.flag", r"'scenario.flag' is a bool, where a number is expected"),
+        (
+            "min(scenario.name, 1)",
+            r"min\(\) takes a number, but scenario.name is a string",
+        ),
+    ],
+)
+def test_a_derived_term_reading_a_bool_or_a_string_is_refused(
+    term: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        expand_sweep(_ccrs(derived={_G: term}), None, config_value=_config)
+
+
+def test_a_derived_term_is_refused_as_a_relation_on_the_same_keys_is() -> None:
+    def refusal(**sweep: Any) -> str:
+        with pytest.raises(ValueError) as caught:
+            expand_sweep(_ccrs(**sweep), None, config_value=_config)
+        return str(caught.value).split(": ", 1)[1]
+
+    assert refusal(derived={_G: f"{_V} * scenario.flag"}) == refusal(
+        relations=[f"{_V} * scenario.flag > 5"]
+    )
+
+
+def test_a_numeric_derived_term_reads_a_numeric_config_value() -> None:
+    cases = expand_sweep(
+        _ccrs(derived={_G: f"{_V} * scenario.k"}),
+        None,
+        config_value=lambda key: 2 if key == "scenario.k" else None,
+    )
+    assert [_value(case, _G) for case in cases[::3]] == ["20", "40", "60"]
+
+
 def test_relations_filter_the_enumerated_combinations() -> None:
     sweep = _ccrs(relations=[f"{_V} >= 20 or {_O} == 0"])
     cases = expand_sweep(sweep, None)
