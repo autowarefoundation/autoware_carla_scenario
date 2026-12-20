@@ -584,7 +584,9 @@ class DeclarativeScenario(BaseScenario):
             # Unexpanded, the run counts the matches itself (those the ego
             # cannot be placed on included, which an expansion skips).
             self._case_count = len(matches)
-            placed_on = RouteFrame(match, lanelet_map, routing_graph)
+            placed_on = RouteFrame(
+                match, lanelet_map, routing_graph, features=manager.features
+            )
             (spawn_id, spawn_s), goal = ego_placement(
                 placed_on,
                 spec.ego_spawn_s,

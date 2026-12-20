@@ -96,7 +96,6 @@ __all__ = [
     "junction_turn",
     "paths_from_left",
     "polylines_cross",
-    "shared_features",
     "shared_lead",
 ]
 
@@ -977,8 +976,11 @@ class MapFeatures:
         """
         return by_traffic(name, self.traffic_side)
 
-    def placement_side(self, side: str, lanelet: ConstLanelet, s: float) -> str:
-        """*side* of *lanelet* *s* metres along it as ``"left"`` or ``"right"``.
+    def placement_side(
+        self, side: str, lanelet: ConstLanelet, s: Optional[float] = None
+    ) -> str:
+        """*side* of *lanelet* *s* metres along it (``None``: at its middle)
+        as ``"left"`` or ``"right"``.
 
         ``left`` and ``right`` are themselves.  ``opposite`` is the side the
         opposite road is on there (:meth:`opposite_abreast`) and ``kerb`` the
@@ -999,7 +1001,8 @@ class MapFeatures:
             )
         found = None
         if not self.is_junction(lanelet):
-            at = min(max(s, 0.0), self.length(lanelet))
+            length = self.length(lanelet)
+            at = length / 2.0 if s is None else min(max(s, 0.0), length)
             x, y = _point_at(_centreline(lanelet), at)
             found = self.opposite_abreast(lanelet, x, y)
         towards = found[1] if found is not None else self.traffic_side()
@@ -1010,6 +1013,12 @@ class MapFeatures:
                 "which side its kerb is on"
             )
         return side_by_traffic(side, towards)
+
+    @staticmethod
+    def placement_side_name(side: str, resolved: str) -> str:
+        """How a message names *side* once :meth:`placement_side` has read it
+        as *resolved*: ``kerb side (right)``, or ``left`` itself."""
+        return resolved if side == resolved else f"{side} side ({resolved})"
 
     @staticmethod
     def gap_to(lanelet: ConstLanelet, x: float, y: float) -> float:
@@ -1567,25 +1576,6 @@ class MapFeatures:
                     if cid not in found:
                         found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
         return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
-
-
-#: The last map's :class:`MapFeatures` (:func:`shared_features`).  A list,
-#: so it is set without ``global``.
-_SHARED: list[MapFeatures] = []
-
-
-def shared_features(
-    lanelet_map: LaneletMap, routing_graph: RoutingGraph
-) -> MapFeatures:
-    """*lanelet_map*'s :class:`MapFeatures`, made once per map and shared by
-    whatever reads the same map -- the adversities' scene, a sweep's
-    bindings, a construction zone, a turn indicator named by the traffic --
-    so its per-lanelet caches and traffic side are read once.  One map at a
-    time: asked of another, it is made again for that one (and the last
-    map let go).  *routing_graph* is *lanelet_map*'s."""
-    if not _SHARED or _SHARED[0].map is not lanelet_map:
-        _SHARED[:] = [MapFeatures(lanelet_map, routing_graph)]
-    return _SHARED[0]
 
 
 def junction_turn(features: MapFeatures, way: list[ConstLanelet]) -> str:

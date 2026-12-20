@@ -20,12 +20,12 @@ from autoware_carla_scenario import (
     LaneChangeAction,
     LaneChangeDirection,
     RelativeSpeedCondition,
+    RequestedIndicator,
     SpeedCondition,
     SpeedCoordinateSystem,
     SpeedDirection,
     TurnAction,
     TurnDirection,
-    RequestedIndicator,
     TurnIndicatorAction,
 )
 from autoware_carla_scenario.conditions.comparison import ScalarComparisonRule

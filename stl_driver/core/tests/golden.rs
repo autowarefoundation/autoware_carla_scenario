@@ -822,7 +822,7 @@ fn passing_is_pythons() {
             })
             .collect();
         let station0 = num(&case["station0_m"]);
-        let obstacle = find_stopped_obstacle(&actors, &table, station0, &geometry, passing);
+        let obstacle = find_stopped_obstacle(&actors, &table, station0, false, &geometry, passing);
         if case["obstacle"].is_null() {
             assert!(obstacle.is_none(), "{name}: {obstacle:?}");
             continue;
@@ -830,7 +830,7 @@ fn passing_is_pythons() {
         let obstacle = obstacle.unwrap_or_else(|| panic!("{name}: no obstacle"));
         let expected: Obstacle = de(&case["obstacle"]);
         same_value(
-            &serde_json::to_value(obstacle).unwrap(),
+            &serde_json::to_value(&obstacle).unwrap(),
             &serde_json::to_value(expected).unwrap(),
             F64,
             name,

@@ -65,12 +65,21 @@ class RouteFrame:
     anchors: dict[str, float]
 
     def __init__(
-        self, match: RouteMatch, lanelet_map: LaneletMap, routing_graph: RoutingGraph
+        self,
+        match: RouteMatch,
+        lanelet_map: LaneletMap,
+        routing_graph: RoutingGraph,
+        *,
+        features: Optional[MapFeatures] = None,
     ) -> None:
         self.match = match
         self.map = lanelet_map
         self.graph = routing_graph
-        self.features = MapFeatures(lanelet_map, routing_graph)
+        # The map's own, where it has them (MapManager.features), so the
+        # route reads a lanelet's answers once with the rest of the run.
+        if features is None or features.map is not lanelet_map:
+            features = MapFeatures(lanelet_map, routing_graph)
+        self.features = features
         self.lanelets = []
         for lanelet_id in match.lanelet_ids:
             try:

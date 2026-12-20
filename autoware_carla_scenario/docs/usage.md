@@ -1875,7 +1875,10 @@ The command takes several paths and converts each on its own: a path that does
 not exist, or cannot be converted (a directory it cannot read or write to), is
 reported as `[FAILED] <path>: ...` and the others are still converted. It exits
 0 when every recording was written, 1 when any conversion failed or was
-skipped, and 2 when the converter is not installed. `--jobs N` converts N logs
+skipped, and 2 when the converter is not installed or when no path holds a
+trajectory log (`no trajectory log found`, as for `scenario-t4scene` and
+`scenario-wosac`; earlier versions printed `Rerun recordings: 0/0 written` and
+exited 0). A path holding no log is fine as long as another one holds one. `--jobs N` converts N logs
 at a time (all cores by default), with no more threads than a path has logs;
 an N below 1 or above 1024 (`rerun.MAX_JOBS`) is refused, with exit status 2,
 before any path is converted -- `--jobs 0` included, which earlier versions

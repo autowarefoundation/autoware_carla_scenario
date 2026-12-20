@@ -1056,6 +1056,69 @@ def test_a_bad_path_does_not_stop_the_others(
     assert (good / "A.rrd").read_bytes() == b"RRD"
 
 
+@pytest.mark.parametrize("paths", [1, 2])
+def test_paths_holding_no_trajectory_log_are_a_usage_error(
+    tmp_path: Path,
+    no_sdk_cli: _FakeModule,
+    capsys: pytest.CaptureFixture[str],
+    paths: int,
+) -> None:
+    """#3767: ``all([])`` is True, so a directory holding no log (a mistyped
+    output directory) printed ``Rerun recordings: 0/0 written`` and exited 0.
+    It is a usage error, worded and exiting as ``scenario-t4scene`` and
+    ``scenario-wosac`` do, however many PATHs hold none."""
+    dirs = []
+    for i in range(paths):
+        empty = tmp_path / f"empty-{i}"
+        empty.mkdir()
+        (empty / "notes.txt").write_text("no log here\n")
+        dirs.append(str(empty))
+    with pytest.raises(SystemExit) as exited:
+        main(dirs)
+    assert exited.value.code == 2
+    captured = capsys.readouterr()
+    assert "error: no trajectory log found" in captured.err
+    assert "Traceback" not in captured.err
+    assert "Rerun recordings" not in captured.out
+    # Nothing is left behind: the scratch directories are removed.
+    for directory in dirs:
+        assert sorted(p.name for p in Path(directory).iterdir()) == ["notes.txt"]
+
+
+def test_a_path_holding_no_log_beside_one_holding_some_is_no_error(
+    tmp_path: Path, no_sdk_cli: _FakeModule, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3767: as for ``scenario-t4scene`` and ``scenario-wosac``, only no log
+    across all the PATHs is refused; a PATH holding none adds nothing."""
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "A.trajectory.jsonl").write_text("{}\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    assert main([str(empty), str(good)]) == 0
+    captured = capsys.readouterr()
+    assert "Rerun recordings: 1/1 written" in captured.out
+    assert "no trajectory log found" not in captured.err
+    assert (good / "A.rrd").read_bytes() == b"RRD"
+
+
+def test_a_missing_path_and_an_empty_one_are_a_failure_not_a_usage_error(
+    tmp_path: Path, no_sdk_cli: _FakeModule, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A PATH that does not exist stays a failed conversion (exit 1), so the
+    PATHs did not hold no log alone: that is reported, not refused."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    missing = tmp_path / "no-such-run"
+
+    assert main([str(empty), str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert "Rerun recordings: 0/1 written" in captured.out
+    assert f"[FAILED] {missing}: FileNotFoundError:" in captured.out
+    assert "no trajectory log found" not in captured.err
+
+
 def test_a_path_whose_scratch_directory_cannot_be_made_is_reported(
     tmp_path: Path,
     no_sdk_cli: _FakeModule,
