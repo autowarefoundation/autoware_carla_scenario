@@ -200,8 +200,9 @@ CARLA 0.10.0 client (before the move to typesafe_carla):
   23 MB: the earlier 26 MB less the stubs now kept). It keeps every YAML
   and JSON file, even inside a directory it prunes: a scenario package's
   Hydra config groups may be named `tests` or `include` too (`scenario-new`
-  with the scenario name `tests` makes `conf/scenario/tests/`, #3846). It keeps every type
-  stub (`.pyi`, a few MB): the scenario check's ty resolves imports from them, and some packages ship their API only as stubs
+  with the scenario name `tests` makes `conf/scenario/tests/`, #3846). It
+  keeps every type stub (`.pyi`, a few MB): the scenario check's ty resolves
+  imports from them, and some packages ship their API only as stubs
   -- simple-lanelet2's `lanelet2.core`, `lanelet2.geometry` and the rest sit
   beside its extension module as `.pyi` alone, and OpenCV's API is only in
   `cv2/__init__.pyi`. Without them the check refuses the built-in `cut_in`

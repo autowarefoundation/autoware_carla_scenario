@@ -5,11 +5,10 @@ Two passes, both aimed at third-party manylinux wheels rather than at anything
 this repository controls:
 
 * delete what only a test runner or compiler reads -- byte-code caches,
-  vendored test suites, C headers and Cython sources.  Configuration files
+  vendored test suites, C headers and Cython sources.  YAML and JSON files
   stay wherever they are (:data:`PRUNE_KEEP_SUFFIXES`): a scenario package's
   Hydra config groups can be called ``tests`` or ``include`` too.  Type stubs
-  stay: the
-  image runs the scenario check, whose ty reads every ``.pyi`` in the
+  stay: the image runs the scenario check, whose ty reads every ``.pyi`` in the
   virtualenv (some packages ship their API only as stubs) and whose mypy reads
   the standard library from its bundled typeshed (:data:`PRUNE_KEEP_TREES`);
 * run ``strip --strip-unneeded`` over the bundled shared objects, which the
