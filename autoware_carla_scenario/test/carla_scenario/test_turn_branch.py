@@ -88,21 +88,29 @@ def test_the_entry_heading_is_what_the_turn_is_measured_from() -> None:
         ((-12.0, 0.0, 90.0), TurnDirection.RIGHT, 90.0),
         # An acute left of 140 deg: SUMO's ``l``, short of a turnaround.
         ((0.0, -140.0), TurnDirection.LEFT, -140.0),
-        # A symmetric Y-fork: both legs are straight on (SUMO's ``s``), and
-        # straight on takes the left one.
+        # A symmetric Y-fork: the left leg is straight on (SUMO's ``s``), the
+        # right one a partial right (``R``).
         ((30.0, -30.0), TurnDirection.STRAIGHT, -30.0),
+        ((30.0, -30.0), TurnDirection.RIGHT, 30.0),
         ((30.0, -30.0), TurnDirection.LEFT, None),
-        ((30.0, -30.0), TurnDirection.RIGHT, None),
-        # Legs within a few degrees of each other are both straight on.
+        # A near-symmetric one likewise, within 5 deg ...
+        ((-20.0, 18.0), TurnDirection.STRAIGHT, -20.0),
+        ((-20.0, 18.0), TurnDirection.RIGHT, 18.0),
+        # ... but beyond it the straighter leg is straight on.
+        ((-25.0, 20.0), TurnDirection.STRAIGHT, 20.0),
+        ((-25.0, 20.0), TurnDirection.LEFT, -25.0),
+        # Of legs within a few degrees of each other, the left one is
+        # straight on.
         ((-2.0, 3.0, 88.0), TurnDirection.STRAIGHT, -2.0),
         ((-2.0, 3.0, 88.0), TurnDirection.LEFT, None),
+        ((-2.0, 3.0, 88.0), TurnDirection.RIGHT, 88.0),
         # Of two lefts, the one nearer a 90 deg turn.
         ((0.0, -50.0, -100.0), TurnDirection.LEFT, -100.0),
         # A turnaround is no turn.
         ((0.0, -170.0), TurnDirection.LEFT, None),
     ],
 )
-def test_ways_out_are_classed_as_sumo_classes_them(
+def test_ways_out_are_classed_about_as_netconvert_labels_them(
     offered: tuple[float, ...], direction: TurnDirection, taken: float | None
 ) -> None:
     branches = [[_wp(0.0), _wp(yaw)] for yaw in offered]

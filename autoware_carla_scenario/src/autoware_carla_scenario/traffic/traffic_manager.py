@@ -132,23 +132,29 @@ _TARGET_DEG: dict[TurnDirection, float] = {
     TurnDirection.RIGHT: _RIGHT_TARGET_DEG,
     TurnDirection.STRAIGHT: 0.0,
 }
-# Which way out of a junction counts as which direction is decided as SUMO's
-# netconvert labels its links (``s``, ``l``/``L``, ``r``/``R``, ``t``), which
-# the SUMO backend's turns go by, so the two backends agree on a junction
-# (#3866): by each way's heading change and by how it compares with the
-# straightest way out, not by its distance from -90/0/+90 deg alone.
+# Which way out of a junction counts as which direction is decided
+# approximately as SUMO's netconvert labels its links (``s``, ``l``/``L``,
+# ``r``/``R``, ``t``), which the SUMO backend's turns go by (#3866): by each
+# way's heading change and by how it compares with the straightest way out,
+# not by its distance from -90/0/+90 deg alone.  Only approximately: SUMO
+# measures the angles at the edges next to the junction, the TrafficManager
+# backend from the waypoint before it to some 20 m past it, and a junction
+# near a threshold may be classed differently by the two.
 #: A way out turning less than this many degrees either way may be the
 #: straight one; one turning this much or more is a turn (netconvert: 44 deg).
 _STRAIGHT_MAX_DEG: float = 45.0
-#: A way out under :data:`_STRAIGHT_MAX_DEG` is still straight on while no
-#: other way out turns less by more than this many degrees: of a symmetric
-#: Y-fork both legs are straight (SUMO ``s``).  One that another way out is
-#: straighter than by more is a partial turn to its side (``L``/``R``): a
-#: highway off-ramp bearing 25 deg right, a turn pocket splitting off 12 deg
-#: left.
+#: Ways out under :data:`_STRAIGHT_MAX_DEG` turning less than this many
+#: degrees more than the straightest are equally straight, and the leftmost of
+#: them is the straight one -- as netconvert picks it in right-hand traffic
+#: (a symmetric Y-fork's left leg is its ``s``, the right leg ``R``).  Every
+#: other way is a turn to its side, a partial one (``L``/``R``) if it turns
+#: little: a highway off-ramp bearing 25 deg right, a turn pocket splitting
+#: off 12 deg left.  netconvert's choice in left-hand traffic is not mirrored:
+#: the TrafficManager backend does not know the map's traffic side.
 _STRAIGHTER_BY_DEG: float = 5.0
 #: A way out turning more than this many degrees either way turns the vehicle
-#: round (SUMO ``t``): neither a left nor a right turn.
+#: round (SUMO ``t``): neither a left nor a right turn.  Approximate:
+#: netconvert labels a 160 deg left ``t`` but a 160 deg right ``r``.
 _TURNAROUND_MIN_DEG: float = 160.0
 
 
@@ -3503,19 +3509,19 @@ def _pick_branch(
     junction has none (#3866).
 
     CARLA's yaw is clockwise-positive seen from above, so a left turn's
-    heading change is negative.  Each branch is classed as SUMO's netconvert
-    classes a link (:data:`_STRAIGHT_MAX_DEG`, :data:`_STRAIGHTER_BY_DEG`,
+    heading change is negative.  The branches are classed approximately as
+    SUMO's netconvert labels its links in right-hand traffic
+    (:data:`_STRAIGHT_MAX_DEG`, :data:`_STRAIGHTER_BY_DEG`,
     :data:`_TURNAROUND_MIN_DEG`):
 
-    - straight: the straightest branch, if it turns less than
-      :data:`_STRAIGHT_MAX_DEG`, and any other turning at most
-      :data:`_STRAIGHTER_BY_DEG` more than it;
-    - left: one turning left that is neither straight nor a turnaround;
-      right likewise.
+    - straight: exactly one branch, if any turns less than
+      :data:`_STRAIGHT_MAX_DEG` -- of those turning less than
+      :data:`_STRAIGHTER_BY_DEG` more than the straightest, the leftmost;
+    - left: any other branch turning left that is not a turnaround; right
+      likewise.
 
-    STRAIGHT takes the straight branch turning least (of two turning the same,
-    the left one); LEFT and RIGHT take theirs nearest a 90 deg turn.  The SUMO
-    backend takes the first link of the direction its network lists.
+    LEFT and RIGHT take their branch nearest a 90 deg turn.  The SUMO backend
+    takes the first link of the direction its network lists.
     """
     entry_yaw = pre_junction_wp.transform.rotation.yaw
     target = _TARGET_DEG[direction]
@@ -3532,26 +3538,31 @@ def _pick_branch(
         return None
 
     straightest = min(abs(diff) for diff, _ in turns)
-    best: Optional[List["carla.Waypoint"]] = None
-    best_key = (math.inf, math.inf)
+    straight: Optional[List["carla.Waypoint"]] = None
+    straight_diff = math.inf
     for diff, branch in turns:
-        straight = (
+        if (
             abs(diff) < _STRAIGHT_MAX_DEG
-            and abs(diff) - straightest <= _STRAIGHTER_BY_DEG
-        )
-        if direction is TurnDirection.STRAIGHT:
-            fits = straight
-            key = (abs(diff), diff)
-        else:
-            fits = (
-                not straight
+            and abs(diff) - straightest < _STRAIGHTER_BY_DEG
+            and diff < straight_diff
+        ):
+            straight_diff = diff
+            straight = branch
+
+    best: Optional[List["carla.Waypoint"]] = None
+    if direction is TurnDirection.STRAIGHT:
+        best = straight
+    else:
+        best_score = math.inf
+        for diff, branch in turns:
+            if (
+                branch is not straight
                 and abs(diff) <= _TURNAROUND_MIN_DEG
                 and (diff < 0.0) == (direction is TurnDirection.LEFT)
-            )
-            key = (abs(diff - target), 0.0)
-        if fits and key < best_key:
-            best_key = key
-            best = branch
+                and abs(diff - target) < best_score
+            ):
+                best_score = abs(diff - target)
+                best = branch
 
     if best is None:
         logger.info(
