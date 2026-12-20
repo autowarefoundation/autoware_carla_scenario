@@ -366,7 +366,7 @@
       },
       "EgoStop": {
         "additionalProperties": false,
-        "description": "A place along the route where the ego stops on its way, and for how\nlong: a route bus at a bus stop (``route.model.EgoStopSpec``).\n\nAttributes:\n    anchor: The named point ``ds`` counts from; ``None`` the route's start.\n    ds: Metres along the route from the anchor.\n    offset: Metres off the lane's centreline, positive to the left.\n    dwell_s: Seconds the ego stands there before it drives on.",
+        "description": "A place along the route where the ego stops on its way, and for how\nlong: a route bus at a bus stop (``route.model.EgoStopSpec``).\n\nAttributes:\n    anchor: The named point ``ds`` counts from; ``None`` the route's start.\n    ds: Metres along the route from the anchor.\n    offset: Metres off the lane's centreline, positive towards *side*.\n    side: The side a positive offset is towards: ``left``, ``right``,\n        ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``).\n    dwell_s: Seconds the ego stands there before it drives on.",
         "properties": {
           "anchor": {
             "anyOf": [
@@ -389,6 +389,17 @@
             "default": 0.0,
             "title": "Offset",
             "type": "number"
+          },
+          "side": {
+            "default": "left",
+            "enum": [
+              "left",
+              "right",
+              "kerb",
+              "opposite"
+            ],
+            "title": "Side",
+            "type": "string"
           },
           "dwell_s": {
             "default": 10.0,
@@ -752,7 +763,9 @@
               "same",
               "left",
               "right",
-              "opposite"
+              "opposite",
+              "kerb",
+              "offside"
             ],
             "title": "Approach",
             "type": "string"
@@ -761,7 +774,9 @@
             "enum": [
               "left",
               "right",
-              "straight"
+              "straight",
+              "kerb",
+              "offside"
             ],
             "title": "Turn",
             "type": "string"
@@ -829,7 +844,9 @@
               "any",
               "left",
               "right",
-              "straight"
+              "straight",
+              "kerb",
+              "offside"
             ],
             "title": "Turn",
             "type": "string"
@@ -912,6 +929,46 @@
               "no"
             ],
             "title": "Approach From Opposite",
+            "type": "string"
+          },
+          "crossing_from_kerb": {
+            "default": "any",
+            "enum": [
+              "any",
+              "yes",
+              "no"
+            ],
+            "title": "Crossing From Kerb",
+            "type": "string"
+          },
+          "crossing_from_offside": {
+            "default": "any",
+            "enum": [
+              "any",
+              "yes",
+              "no"
+            ],
+            "title": "Crossing From Offside",
+            "type": "string"
+          },
+          "approach_from_kerb": {
+            "default": "any",
+            "enum": [
+              "any",
+              "yes",
+              "no"
+            ],
+            "title": "Approach From Kerb",
+            "type": "string"
+          },
+          "approach_from_offside": {
+            "default": "any",
+            "enum": [
+              "any",
+              "yes",
+              "no"
+            ],
+            "title": "Approach From Offside",
             "type": "string"
           },
           "form": {
@@ -1082,6 +1139,12 @@
             "$ref": "#/$defs/CountRange"
           },
           "lanes_right": {
+            "$ref": "#/$defs/CountRange"
+          },
+          "lanes_kerb": {
+            "$ref": "#/$defs/CountRange"
+          },
+          "lanes_offside": {
             "$ref": "#/$defs/CountRange"
           },
           "opposite_lane": {
@@ -3800,10 +3863,18 @@
             {
               "value": "opposite",
               "label": "Opposite"
+            },
+            {
+              "value": "kerb",
+              "label": "From the kerb side"
+            },
+            {
+              "value": "offside",
+              "label": "From the offside"
             }
           ],
           "unit": "",
-          "help": "Where the path enters the junction, seen from the ego.",
+          "help": "Where the path enters the junction, seen from the ego; kerb and offside name the left and the right by the map's traffic.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -3832,6 +3903,14 @@
             {
               "value": "straight",
               "label": "Straight"
+            },
+            {
+              "value": "kerb",
+              "label": "Towards the kerb"
+            },
+            {
+              "value": "offside",
+              "label": "Across opposite traffic"
             }
           ],
           "unit": "",
@@ -6637,7 +6716,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= yaw= anchor= | opposite ds= lane= offset= yaw= anchor= | crossing junction= approach=same|left|right|opposite distance= turn= offset= yaw= d_lane= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  Placed when the action starts.",
+          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= side= yaw= anchor= | opposite ds= lane= offset= side= yaw= anchor= | crossing junction= approach=same|left|right|opposite|kerb|offside distance= turn= offset= yaw= d_lane= side= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end, junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  A lane, opposite or crossing vertex's side (left|right|kerb|opposite, default left) is the side a positive offset and d_lane go towards.  Placed when the action starts.",
           "required": false,
           "place": "watched",
           "item_fields": [],

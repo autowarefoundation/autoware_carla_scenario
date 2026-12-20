@@ -348,7 +348,13 @@ class TestParsing:
         # The document keeps them, and hands them to the search.
         sweep = RouteSearch.model_validate(search).to_sweep_dict()
         assert sweep["ego_stops"] == [
-            {"anchor": "end", "ds": -30.0, "offset": -1.0, "dwell_s": 15.0}
+            {
+                "anchor": "end",
+                "ds": -30.0,
+                "offset": -1.0,
+                "side": "left",
+                "dwell_s": 15.0,
+            }
         ]
         # None: the search is written as it was.
         assert (

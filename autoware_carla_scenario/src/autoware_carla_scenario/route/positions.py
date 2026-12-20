@@ -155,9 +155,15 @@ def _chosen_member(
     """The path through junction *junction* a crossing pose with *approach*,
     *turn*, *path* and *private* picks (see :class:`RouteCrossingPose`).
 
+    *approach* and *turn* may name the left and the right by the traffic
+    (``kerb``, ``offside``; :meth:`~.geometry.MapFeatures.by_traffic`).
+
     Raises:
-        ValueError: If the junction has no such path.
+        ValueError: If the junction has no such path, or *approach* or
+            *turn* is named by the traffic on a map that does not tell it.
     """
+    approach = frame.features.by_traffic(approach)
+    turn = None if turn is None else frame.features.by_traffic(turn)
     way, _entry, _exit = frame.junction_way(junction)
     members = [
         m
@@ -351,16 +357,42 @@ def _yaw(yaw: Optional[float]) -> float:
     return 0.0 if yaw is None else float(yaw)
 
 
+def _towards(frame: RouteFrame, side: str, lanelet_id: int, s: float) -> int:
+    """``1`` where a pose's *side* (``left``, ``right``, ``kerb`` or
+    ``opposite``) is the left of lanelet *lanelet_id* *s* metres along it,
+    ``-1`` where it is the right: the sign of the pose's ``offset`` and
+    ``d_lane``, which count to the left
+    (:meth:`~.geometry.MapFeatures.placement_side`)."""
+    lanelet = frame.map.laneletLayer[lanelet_id]
+    return 1 if frame.features.placement_side(side, lanelet, s) == "left" else -1
+
+
+def _across(
+    frame: RouteFrame,
+    lanelet_id: int,
+    along: float,
+    pose: "RouteLanePose | RouteCrossingPose",
+) -> Lanelet2Pose:
+    """*pose* ``d_lane`` lanes across from ``(lanelet_id, along)`` and
+    ``offset`` metres from that lane's centreline, both towards its
+    ``side``."""
+    sign = _towards(frame, pose.side, lanelet_id, along)
+    if pose.d_lane:
+        lanelet_id, along = _shift(frame, lanelet_id, along, sign * pose.d_lane)
+    return Lanelet2Pose(
+        lanelet_id=lanelet_id,
+        s=along,
+        t=sign * float(pose.offset),
+        heading=_yaw(pose.yaw),
+    )
+
+
 def _lane(
     pose: RouteLanePose, frame: RouteFrame, ego_s: Optional[float]
 ) -> Lanelet2Pose:
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
     lanelet_id, along = frame.locate(s)
-    if pose.d_lane:
-        lanelet_id, along = _shift(frame, lanelet_id, along, pose.d_lane)
-    return Lanelet2Pose(
-        lanelet_id=lanelet_id, s=along, t=float(pose.offset), heading=_yaw(pose.yaw)
-    )
+    return _across(frame, lanelet_id, along, pose)
 
 
 def _opposite(
@@ -388,8 +420,12 @@ def _opposite(
         farther: ConstLanelet = outward
         current = farther
     on, _t = _arc(current, x, y)
+    sign = _towards(frame, pose.side, int(current.id), on)
     return Lanelet2Pose(
-        lanelet_id=int(current.id), s=on, t=float(pose.offset), heading=_yaw(pose.yaw)
+        lanelet_id=int(current.id),
+        s=on,
+        t=sign * float(pose.offset),
+        heading=_yaw(pose.yaw),
     )
 
 
@@ -496,11 +532,7 @@ def _crossing(pose: RouteCrossingPose, frame: RouteFrame) -> Lanelet2Pose:
     lanelet_id, along = advance_along_lane(
         frame.map, frame.graph, lanelet_id, 0.0, base + float(pose.distance)
     )
-    if pose.d_lane:
-        lanelet_id, along = _shift(frame, lanelet_id, along, pose.d_lane)
-    return Lanelet2Pose(
-        lanelet_id=lanelet_id, s=along, t=float(pose.offset), heading=_yaw(pose.yaw)
-    )
+    return _across(frame, lanelet_id, along, pose)
 
 
 def _nearest_along(points: list[tuple[float, float]], x: float, y: float) -> float:
@@ -542,6 +574,9 @@ def junction_traffic_lights(
 
     way, entry, _exit = frame.junction_way(junction)
     features = frame.features
+    # kerb / offside as the left and the right, as _chosen_member() reads them.
+    approach = features.by_traffic(approach)
+    turn = None if turn is None else features.by_traffic(turn)
     lanelets: list[ConstLanelet] = []
     if approach == "same" and (turn is None or junction_turn(features, way) == turn):
         for own in way:

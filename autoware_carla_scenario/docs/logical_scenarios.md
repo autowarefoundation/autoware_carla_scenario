@@ -180,6 +180,7 @@ lanelet with a `turn_direction` tag):
 |-----|--------|---------|
 | `length` | `{min, max}` metres | Its length along the route. No `max`: grown to at most **300 m**, so a `min` above 300 m needs a `max` (refused otherwise). |
 | `lanes_left`, `lanes_right` | `{min, max}` counts | How many same-direction lanes lie on that side, on **every** lanelet of the segment, counted outwards abreast of its middle: routing-graph neighbours (lane-changeable or not), and lanes the graph does not relate that lie just beyond the outer bound ([Lanes beside](#lanes-beside)). `{min: 1}` reads "at least one". |
+| `lanes_kerb`, `lanes_offside` | `{min, max}` counts | The same, the side named by the traffic: towards the kerb, and towards opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `lanes_left` / `lanes_right` or these, not both. |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
 | `stop_line` | `any` / `yes` / `no` | Whether its **last** lanelet owns a stop line (any of the three patterns `has_stop_line` uses) that the segment reaches. A last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m): `yes` never matches a route that ends before the stop line, and `no` matches one that does. |
@@ -191,18 +192,19 @@ one to four consecutive lanelets carrying `turn_direction`:
 
 | Key | Values | Meaning |
 |-----|--------|---------|
-| `turn` | `any` / `left` / `right` / `straight` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). |
+| `turn` | `any` / `left` / `right` / `straight` / `kerb` / `offside` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). `kerb` is the turn towards the kerb, `offside` the one across opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). |
 | `traffic_light` | `any` / `yes` / `no` | A traffic-light regulatory element on one of its lanelets or on the lanelet entering it. |
 | `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. `yes` and `no` both require a signalised junction; only `any` matches an unsignalised one; with `traffic_light: "no"` they match nothing. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
+| `crossing_from_kerb` / `_offside`, `approach_from_kerb` / `_offside` | `any` / `yes` / `no` | The same, the approach named by the traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `crossing_from_left` / `_right` or `crossing_from_kerb` / `_offside`, not both (and so for `approach_from_*`). |
 | `form` | `any` / `crossroad` / `t_junction` / `y_junction` | The junction's shape by its **arms**, the ego's own and those only leaving it included (see *Junction forms* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
 | `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
 | `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Asked for -- a `min` above 0 or a `max` below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (`{min: 0}`, `{max: 100}`) asks for nothing, so an expression can turn it off; one no sight distance can be in -- a `min` above 100 or a negative `max` (a bare number is both) -- is refused (see *Sight distances* below). |
-| `sight_kerb` / `sight_offside` | `{min, max}` (m) | The same, named by the traffic rather than the direction: the ego's kerb side and the side its opposite traffic keeps to, `left` or `right` by the map's traffic side (see *Sight distances* below), so one document asks for the same corner on either. |
-| `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
+| `sight_kerb` / `sight_offside` | `{min, max}` (m) | The same, named by the traffic rather than the direction ([Sides named by the traffic](#sides-named-by-the-traffic)), so one document asks for the same corner on either. A segment gives `sight_left` / `sight_right` or these, not both. |
+| `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`, or `kerb` / `offside`) whose path turns `turn` (`left`, `right`, `straight`, or `kerb` / `offside`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
 silently ignored constraint. A junction segment does not take lane keys and
@@ -274,7 +276,8 @@ route:
 |-----|------|---------|---------|
 | `anchor` | anchor or null | `null` (the route's start) | The named point `ds` counts from ([Anchors](#anchors)). |
 | `ds` | float | `0.0` | Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default `ego_spawn_s` of 0, a stop left at the defaults (`anchor: null`, `ds: 0`) is at the spawn and is refused. |
-| `offset` | float | `0.0` | Metres off the lane's centreline, positive to the left: towards the kerb (left on a left-hand-traffic map, right on a right-hand one). |
+| `offset` | float | `0.0` | Metres off the lane's centreline, positive towards `side`. |
+| `side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `offset` is towards, as a `lane` route vertex's `side`: `side: kerb` with `offset: 1.0` is 1 m towards the kerb on a left- and a right-hand-traffic map alike. |
 | `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
 
 The validator checks each stop's anchor as it does a route vertex's: the
@@ -309,7 +312,7 @@ warned about.
 * Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
   like every other route pose, and the scenario runs on any map. Ask for a
   lane segment long enough to hold it, with the kerb on the side `offset`
-  points to (`lanes_left: {max: 0}` on a left-hand-traffic map).
+  points to (`lanes_kerb: {max: 0}` with `side: kerb`).
 
 ### Route vertices (`path_source: route`)
 
@@ -321,9 +324,9 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `yaw` (null), `anchor` (null) | `RouteLanePose` |
-| `opposite` | `ds` (0), `lane` (1), `offset` (0), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
+| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteLanePose` |
+| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
 | `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
 
@@ -332,7 +335,11 @@ it), against the scenario's route match; an unanchored `ds` counts from the
 ego's position projected onto the route at that moment. `yaw` (radians,
 anticlockwise positive) is relative to the direction named in each row; `null`
 faces along the trajectory. `junction` counts the route's **junction segments**
-from 0.
+from 0. A `lane`, `opposite` or `crossing` vertex's `side` (`left`, `right`,
+`kerb` or `opposite`) is the side a positive `offset` and `d_lane` go
+towards, read on the lane the vertex is placed from
+([Sides named by the traffic](#sides-named-by-the-traffic)); the default
+`left` keeps the meanings below.
 
 * **`lane`** -- route s `base + ds`, then `d_lane` same-direction lanes across
   (`+1` left, `-1` right, through routing-graph neighbours, lane-changeable or
@@ -348,7 +355,8 @@ from 0.
   lanelets at different places. Faces that lane's own direction.
 * **`crossing`** -- a lanelet of junction `junction` entering from `approach`
   (`same`, `left`, `right` or `opposite`, seen from the ego; `same` is the
-  ego's own approach: its lane turning another way, or a lane beside it),
+  ego's own approach: its lane turning another way, or a lane beside it;
+  `kerb` / `offside` the left or the right by the traffic, as `turn` may be),
   whose path through the junction turns `turn` if given, `d_lane` lanes
   across from that path's own lane (positive to its left: another lane of
   the road it is on); of several, one whose path conflicts with
@@ -420,7 +428,7 @@ thing on every map:
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
-| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` (counted within a turn, so only after `left`, `right` or `straight`: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
+| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach` (`same`, `left`, `right`, `opposite`, `kerb`, `offside`), `turn` (`left`, `right`, `straight`, `kerb`, `offside`, or `any`/left out) and `path` (counted within a turn, so only after a turn: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
 The last two are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
@@ -587,7 +595,9 @@ A **Set Traffic Signal** card with `target: route` sets the lights of a path
 through a junction of the route, not lights named by their Lanelet2 ids: the
 paths through junction `route_junction` (from 0) that enter it from
 `route_approach` (`same` -- the ego's own approach --, `left`, `right`,
-`opposite`) and turn `route_turn` (`any`, `left`, `right`, `straight`). Their
+`opposite`, `kerb`, `offside`) and turn `route_turn` (`any`, `left`, `right`,
+`straight`, `kerb`, `offside`; [Sides named by the
+traffic](#sides-named-by-the-traffic)). Their
 lights are the traffic light regulatory elements on each such path's first
 junction lanelet and on the lanelet entering it (for `same`, on the ego's own
 way through the junction and the lanelet it enters on too, when it turns
@@ -1839,17 +1849,11 @@ a search first asks for a sight distance (`route/sight.py`):
 The measure is the map's own: it differs from map to map. Run the search with
 `max_matches` high to see where a map's blind corners are.
 
-`sight_kerb` and `sight_offside` name a side by the traffic, as a
-placement's `side=kerb` / `side=opposite` do (`offside` because
-`sight_opposite` is the opposite approach), and are measured as `sight_left`
-and `sight_right`; which is which is the map's **traffic side** (see *Sides named
-by the traffic* below), read for the whole map, not at the junction, whose
-mouth a turn pocket or a median often leaves without an opposite lane abreast.
-Where opposite traffic keeps to the left (right-hand traffic) `sight_offside`
-is the left and `sight_kerb` the right, and the other way round in left-hand
-traffic. A map that does not tell its traffic side refuses a search asking
-for either key. Both a direction key and a traffic
-key on the same side must hold.
+`sight_kerb` and `sight_offside` name a side by the traffic and are measured
+as `sight_left` and `sight_right`; which is which is the map's **traffic
+side** ([Sides named by the traffic](#sides-named-by-the-traffic)). A
+segment gives `sight_left` / `sight_right` or `sight_kerb` /
+`sight_offside`, not both.
 
 A sight range is **asked for** only when it rules a sight distance out: a
 `min` above 0, or a `max` below 100 m, the most a sight distance can be. A
@@ -2006,9 +2010,43 @@ route_vertices: |
 places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
 alike.
 
-A junction segment's `sight_kerb` and `sight_offside` are the same two sides
-of the ego's approach, read by the map's traffic side
-([Sight distances](#sight-distances)).
+`side` also signs a lateral offset: a `lane`, `opposite` or `crossing`
+route vertex's and an ego stop's positive `offset` (and a vertex's `d_lane`)
+go towards it, read on the lane the pose is placed from, so
+
+```yaml
+route_vertices: |
+  lane anchor=junction:0:entry ds=-20 offset=1.2 side=kerb
+```
+
+is 1.2 m towards the kerb on either map. The default `left` keeps `offset`
+and `d_lane` counting to the left.
+
+A **route search** names the same two sides with `offside` for `opposite`
+(which is a junction approach there). Its keys and values read by the
+map's traffic side, for the whole map once per search -- not at the
+junction, whose mouth a turn pocket or a median often leaves without an
+opposite lane abreast:
+
+| Name | Right-hand traffic | Left-hand traffic | Taken by |
+|------|--------------------|-------------------|----------|
+| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn |
+| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns |
+
+```yaml
+segments:
+  - {kind: lane, length: {min: 40}, lanes_kerb: {max: 0}}
+  - {kind: junction, turn: offside, crossing_from_kerb: "yes",
+     paths: [{approach: kerb, turn: straight, crosses: "yes"}]}
+```
+
+is a turn across opposite traffic from the kerb lane, with traffic from the
+kerb side crossing it: a right turn on a left-hand map, a left turn on a
+right-hand one. A segment names each left / right pair (`lanes_*`,
+`crossing_from_*`, `approach_from_*`, `sight_*`) by direction or by the
+traffic, not both: which of `lanes_left` and `lanes_kerb` is which side
+depends on the map, so the two together are refused. A map that does not
+tell its traffic side refuses a search, a vertex or a card naming either.
 
 ## Caps and performance
 

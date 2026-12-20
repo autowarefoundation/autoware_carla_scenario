@@ -1519,6 +1519,9 @@ class LaneSegment(_Node):
     length: LengthRange = Field(default_factory=LengthRange)
     lanes_left: CountRange = Field(default_factory=CountRange)
     lanes_right: CountRange = Field(default_factory=CountRange)
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    lanes_kerb: CountRange = Field(default_factory=CountRange)
+    lanes_offside: CountRange = Field(default_factory=CountRange)
     opposite_lane: Tristate = "any"
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
@@ -1539,6 +1542,8 @@ class LaneSegment(_Node):
         for name, label in (
             ("lanes_left", "lanes left"),
             ("lanes_right", "lanes right"),
+            ("lanes_kerb", "lanes kerb side"),
+            ("lanes_offside", "lanes offside"),
         ):
             text = _range_text(getattr(self, name), "")
             if text != "any":
@@ -1563,8 +1568,8 @@ class JunctionPath(_Node):
     See :class:`autoware_carla_scenario.route.model.JunctionPathSpec`.
     """
 
-    approach: Literal["same", "left", "right", "opposite"]
-    turn: Literal["left", "right", "straight"]
+    approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
+    turn: Literal["left", "right", "straight", "kerb", "offside"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
@@ -1584,7 +1589,7 @@ class JunctionSegment(_Node):
     """
 
     kind: Literal["junction"] = "junction"
-    turn: Literal["any", "left", "right", "straight"] = "any"
+    turn: Literal["any", "left", "right", "straight", "kerb", "offside"] = "any"
     traffic_light: Tristate = "any"
     traffic_light_arrow: Tristate = "any"
     crossing_from_left: Tristate = "any"
@@ -1593,6 +1598,11 @@ class JunctionSegment(_Node):
     approach_from_left: Tristate = "any"
     approach_from_right: Tristate = "any"
     approach_from_opposite: Tristate = "any"
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    crossing_from_kerb: Tristate = "any"
+    crossing_from_offside: Tristate = "any"
+    approach_from_kerb: Tristate = "any"
+    approach_from_offside: Tristate = "any"
     form: Literal["any", "crossroad", "t_junction", "y_junction"] = "any"
     crosswalk_entry: Tristate = "any"
     crosswalk_exit: Tristate = "any"
@@ -1615,6 +1625,10 @@ class JunctionSegment(_Node):
         "approach_from_left",
         "approach_from_right",
         "approach_from_opposite",
+        "crossing_from_kerb",
+        "crossing_from_offside",
+        "approach_from_kerb",
+        "approach_from_offside",
         "crosswalk_entry",
         "crosswalk_exit",
         "private",
@@ -1647,6 +1661,10 @@ class JunctionSegment(_Node):
             ("approach_from_left", "way in from left"),
             ("approach_from_right", "way in from right"),
             ("approach_from_opposite", "way in from opposite"),
+            ("crossing_from_kerb", "crossing from kerb side"),
+            ("crossing_from_offside", "crossing from offside"),
+            ("approach_from_kerb", "way in from kerb side"),
+            ("approach_from_offside", "way in from offside"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
             ("private", "private area"),
@@ -1705,13 +1723,16 @@ class EgoStop(_Node):
     Attributes:
         anchor: The named point ``ds`` counts from; ``None`` the route's start.
         ds: Metres along the route from the anchor.
-        offset: Metres off the lane's centreline, positive to the left.
+        offset: Metres off the lane's centreline, positive towards *side*.
+        side: The side a positive offset is towards: ``left``, ``right``,
+            ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``).
         dwell_s: Seconds the ego stands there before it drives on.
     """
 
     anchor: Optional[str] = None
     ds: float = Field(default=0.0, allow_inf_nan=False)
     offset: float = Field(default=0.0, allow_inf_nan=False)
+    side: Literal["left", "right", "kerb", "opposite"] = "left"
     dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
 
     _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
