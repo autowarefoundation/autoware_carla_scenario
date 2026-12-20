@@ -414,6 +414,10 @@ in the order that costs least:
    (`TOWN10_HD_OPT_PATH`, and see `.env.example`) -- its original, see below;
 3. a running server, over the CARLA Python API.
 
+`ensure_xodr(..., refresh=True)` skips only the cached copy: it takes the
+OpenDRIVE from CARLA again, but a `.xodr` the repository ships is still
+returned, as it describes the map's own roads (#3839).
+
 A run with `map.overwrite_xodr=true` installs its map's OpenDRIVE over that
 asset, and the installed file **stays overwritten** after the run: a later run
 naming the same CARLA map without `overwrite_xodr` loads those roads, not

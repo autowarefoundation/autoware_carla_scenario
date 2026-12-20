@@ -285,20 +285,26 @@ def ensure_xodr(
             off, only a file already on disk is accepted.
         load: Passed to :func:`_from_server`.
         refresh: Fetch again even when a cached ``.xodr`` is already there.
+            Only an OpenDRIVE derived from CARLA is fetched again: one the
+            map repository or directory ships is still returned (#3839).
 
     Returns:
-        Path to the OpenDRIVE file, inside the map cache.
+        Path to the OpenDRIVE file: the one the map ships, or one inside the
+        map cache.
 
     Raises:
         OpenDriveUnavailable: If no OpenDRIVE could be found or fetched.
     """
     name = map_name or resolved.name
+    if resolved.xodr_path is not None and not resolved.xodr_is_derived:
+        # The map's own roads, which CARLA's may not be: refresh re-derives
+        # only a copy taken from CARLA, never replaces this (#3839).
+        return resolved.xodr_path
     if not refresh:
         # A derived file is only this CARLA map's when it was captured under
         # its name; the one resolve_map found is named after the directory.
-        if resolved.xodr_path is not None and (
-            not resolved.xodr_is_derived
-            or _short_map_name(name) == _short_map_name(resolved.name)
+        if resolved.xodr_path is not None and _short_map_name(name) == _short_map_name(
+            resolved.name
         ):
             return resolved.xodr_path
         cached = resolved.cached_derived_xodr(name)
