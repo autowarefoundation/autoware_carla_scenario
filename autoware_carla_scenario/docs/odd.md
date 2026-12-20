@@ -166,8 +166,9 @@ An attribute whose probe is a built-in one (`speed_limit_kph`,
 `wind_speed_kmh`, ...) reads it in the probe's own unit, and has its knob,
 which writes a setting in that unit. Its `unit` may be left out or be that
 unit; any other (`OddAttribute(name, wind_speed_kmh, unit="m/s")`) is refused
-when the ODD is resolved -- by a run, a sweep or `odd check`, as
-`resolve_odd()` does -- and when it is sampled (`ValueError: ODD ...: ...:
+when the ODD is resolved -- by anything that resolves it, a run, a queue,
+a sweep or `scenario-odd check`/`show`/`route`, as `resolve_odd()` does --
+and when it is sampled (`ValueError: ODD ...: ...:
 the built-in probe wind_speed_kmh returns km/h, not the attribute's unit m/s
 ...`), as a binding file's is ([What is read](#what-is-read)).
 
