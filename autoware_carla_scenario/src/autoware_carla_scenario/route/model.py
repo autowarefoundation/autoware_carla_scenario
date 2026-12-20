@@ -441,11 +441,12 @@ class LaneSegmentSpec:
             (``no``), or either.
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
-        stop_line: Whether the segment ends at a stop line: its last
-            lanelet's, or, followed by a junction segment, the junction's
-            entry's (:meth:`~.geometry.MapFeatures.approach_stop_lines`).
-        traffic_light_stop_line: Whether that stop line belongs to a traffic
-            light.
+        stop_line: Whether the segment ends at a stop line no traffic
+            light governs (a stop sign's or a road marking's): one within
+            :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of its end
+            (:meth:`~.stop_index.StopLineIndex.next_stop_line`).
+        traffic_light_stop_line: Whether it ends at a traffic light's stop
+            line, read the same way.
         private: Whether its lanelets lie in a private area (a car park, a
             site) off the public road: every one (``yes``), none (``no``),
             or either.
@@ -521,9 +522,10 @@ class JunctionSegmentSpec:
     Attributes:
         turn: ``left``, ``right``, ``straight`` -- the lanelets'
             ``turn_direction`` -- or ``any``.
-        traffic_light: Whether the junction is signalised for the ego: a
-            traffic light on one of its junction lanelets or on the lanelet
-            entering it.
+        traffic_light: Whether the junction is signalised for the ego: the
+            light whose stop line the lane entering it ends at (as a lane
+            segment's ``traffic_light_stop_line`` reads it), or a light with
+            no stop line regulating one of its junction lanelets.
         traffic_light_arrow: Whether such a traffic light has an arrow bulb
             for the ego's turn (``left``, ``right``, or ``up`` going
             straight).  Both ``yes`` and ``no`` ask for a signalised

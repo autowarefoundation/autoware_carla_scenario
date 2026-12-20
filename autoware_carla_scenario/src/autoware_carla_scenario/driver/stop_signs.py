@@ -9,12 +9,13 @@ map beside the set's formats, as :data:`~.hdmap_files.STOP_LINES_FILE`, in the
 ``local`` frame the policy plans in; the policy finds where its route crosses
 one (stl_driver's ``stop_at_stop_line``, ``stl_driver/docs/RULES.md``).
 
-Which lines count is route search's answer
-(:func:`~autoware_carla_scenario.route.geometry.unsignalled_stop_lines`): a
-stop sign's, a road marking's and a detection area's, the line of a
-regulatory element a lanelet refers to, in the window route search reads
-them in; never a traffic light's, and never a ``stop_line`` line string
-nothing refers to -- Autoware does not stop there either.
+Which lines count is the map's stop-line index's answer
+(:func:`~autoware_carla_scenario.route.geometry.unsignalled_stop_lines`), the
+one route search reads: a stop sign's and a road marking's, the line of a
+regulatory element a lanelet refers to, a junction's own lines past its entry
+left out; never a traffic light's, never a detection area's (the vehicle
+stops there only for an obstacle in the area), and never a ``stop_line``
+line string nothing refers to -- Autoware does not stop there either.
 
 The run's map, not the set's: a set converted from OpenDRIVE has no stop
 signs of its own, and a given one may carry no ``local_x``/``local_y``.  The
@@ -34,9 +35,7 @@ from ..atomic_file import write_text_atomically
 from .hdmap_files import STOP_LINES_FILE
 
 if TYPE_CHECKING:
-    from lanelet2.core import LaneletMap
-
-    from ..route.geometry import UnsignalledStopLine
+    from ..route.geometry import MapFeatures, UnsignalledStopLine
 
 logger = logging.getLogger(__name__)
 
@@ -69,16 +68,16 @@ def stop_lines_document(
 
 
 def write_stop_lines(
-    directory: Path, lanelet_map: "LaneletMap", offset: Tuple[float, float]
+    directory: Path, features: "MapFeatures", offset: Tuple[float, float]
 ) -> List["UnsignalledStopLine"]:
-    """Write the stop lines of *lanelet_map* into the map set at *directory*.
+    """Write the stop lines of *features*' map into the map set at *directory*.
 
     Returns the lines written (none on a map without any: the file is
     written all the same, so a policy reads that there are none).
     """
     from ..route.geometry import unsignalled_stop_lines  # noqa: PLC0415 -- lanelet2
 
-    lines = unsignalled_stop_lines(lanelet_map)
+    lines = unsignalled_stop_lines(features)
     write_text_atomically(
         Path(directory) / STOP_LINES_FILE,
         json.dumps(stop_lines_document(lines, offset), indent=1) + "\n",

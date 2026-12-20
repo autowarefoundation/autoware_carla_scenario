@@ -1492,7 +1492,7 @@ def _write_stop_lines(directory: Path) -> None:
 
     try:
         mm = MapManager.get_instance()
-        write_stop_lines(directory, mm.lanelet_map, mm.mgrs_offset)
+        write_stop_lines(directory, mm.features, mm.mgrs_offset)
     except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
         logger.warning(
             "could not write the stop lines for the driver policy to %s: %s; "

@@ -1000,14 +1000,20 @@ def ego_of(log: _Log, source: str = "the log") -> int:
     """The id of *log*'s ego.
 
     Raises:
-        ValueError: If it has none.
+        ValueError: If it has none, or more than one (#3798): which one the
+            scene is of would otherwise be down to the log's order.
     """
-    ego_id = next((i for i, actor in log.actors.items() if is_ego(actor.role)), None)
-    if ego_id is None:
+    egos = [i for i, actor in log.actors.items() if is_ego(actor.role)]
+    if not egos:
         raise ValueError(
             f"{source} has no ego (an actor whose role is 'ego' or 'hero')"
         )
-    return ego_id
+    if len(egos) > 1:
+        raise ValueError(
+            f"{source} has more than one ego (actors whose role is 'ego' or "
+            f"'hero'): {', '.join(str(i) for i in egos)}"
+        )
+    return egos[0]
 
 
 def log_to_scene(
@@ -1029,7 +1035,7 @@ def log_to_scene(
     caller keeps it; worked out here otherwise.
 
     Raises:
-        ValueError: If the log has no ego.
+        ValueError: If the log has no ego, or more than one.
     """
     ego_id = ego_of(log, source)
     ego = log.actors[ego_id]

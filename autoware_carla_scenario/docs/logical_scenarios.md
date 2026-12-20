@@ -43,7 +43,7 @@ route:
       lanes_right: {}             # {} = any
       opposite_lane: "yes"        # any | yes | no (bare YAML yes/no accepted)
       shape: straight             # any | straight | curved_left | curved_right
-      stop_line: any              # at the segment's end (its last lanelet, or the next junction's entry)
+      stop_line: any              # within 5 m of the segment's end (a stop sign's or a road marking's)
       traffic_light_stop_line: any
     - kind: junction
       turn: left                  # any | left | right | straight
@@ -161,7 +161,7 @@ assertions:
 | `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
 | `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
-| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is. The goal must be ahead of the spawn. |
+| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where a traffic light's stop line would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
@@ -184,8 +184,8 @@ lanelet with a `turn_direction` tag):
 | `lanes_kerb`, `lanes_offside` | `{min, max}` counts | The same, the side named by the traffic: towards the kerb, and towards opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `lanes_left` / `lanes_right` or these, not both. |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
-| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line (any of the three patterns `has_stop_line` uses). Its **last** lanelet's stop line counts when the segment reaches it: a last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m), so `yes` never matches a route that ends before the stop line, and `no` matches one that does. A segment followed by a junction segment also ends at a stop line the junction's **first** lanelet owns at its entry -- before its start or at most 2 m into it: Autoware maps put the stop line, a traffic light's included, on the junction lanelet, so the lane leading into it owns none. The last segment, when it runs to its last lanelet's end, likewise ends at such a stop line of any junction lanelet that follows it; cut short part-way, it reads its last lanelet only, as does any other segment not followed by a junction segment. |
-| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether that stop line is a traffic light's -- one the segment ends at, as for `stop_line`. |
+| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
+| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
 | `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
@@ -194,7 +194,7 @@ one to four consecutive lanelets carrying `turn_direction`:
 | Key | Values | Meaning |
 |-----|--------|---------|
 | `turn` | `any` / `left` / `right` / `straight` / `kerb` / `offside` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). `kerb` is the turn towards the kerb, `offside` the one across opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). |
-| `traffic_light` | `any` / `yes` / `no` | A traffic-light regulatory element on one of its lanelets or on the lanelet entering it. |
+| `traffic_light` | `any` / `yes` / `no` | Whether a traffic light governs the way in: the light whose stop line the lane entering it ends at (as `traffic_light_stop_line` reads it), or a traffic light with no stop line at all regulating one of its lanelets. A lane segment's `traffic_light_stop_line` and the junction's `traffic_light` after it therefore never disagree. |
 | `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. `yes` and `no` both require a signalised junction; only `any` matches an unsignalised one; with `traffic_light: "no"` they match nothing. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
@@ -1764,6 +1764,36 @@ the same; `RouteMatch.index` is the position in the returned list.
 **Route s** runs along the route lanelets' centrelines, `0` at the match's
 start (`start_s` metres into its first lanelet) to its length (`end_s` metres
 into its last).
+
+### Stop lines
+
+Route search, the ego's goal, the `stop_line_offset` binding, the
+`stop_line_distance_m` measure and the `temporary_stop_at_stop_lines`
+condition read the map's stop lines from one model of them
+(`MapFeatures.stop_lines`, `route/stop_index.py`, #3776):
+
+* **Which lines.** The lines of a regulatory element a lanelet refers to,
+  every line of it: a traffic light's; a stop sign's (a `traffic_sign` whose
+  sign type -- its `sign_type`, else the `subtype` of the sign it refers to
+  -- is `stop_sign`, `stop` or `de206`; any other sign is none); a road
+  marking's (`refers` a `stop_line`); a detection area's, which a vehicle
+  stops at only for an obstacle in the area, so only the driver's model of
+  the map lists it. A `stop_line` line string nothing refers to is none.
+* **Where.** On the lanelet the line lies across, where its middle projects:
+  a line lying before the start of the lanelet whose element names it is on
+  the lane leading in, one past its end on the lane after.
+* **At a junction's entry.** A line on a junction lanelet is the stop line
+  of the lane leading into the junction when it lies before the way through
+  the junction first meets another approach's way (where their centrelines
+  cross; anywhere along a way that meets none; always within 2 m of the
+  junction's start). The way is read over its junction lanelets, so a line
+  at the entry of a second, short one counts too. A line further in is the
+  junction's own, and none of these reads it.
+* **The window.** A lane segment ends at a stop line, a junction's entry line
+  read at the junction's entry, when one lies within 5 m either side of its
+  end: a vehicle stops 4 m short of a line (its rear axle behind its front
+  bumper), so a route ending that near a line ends at it. The same 5 m keeps
+  the ego's goal short of a traffic light's line.
 
 ### Junctions
 

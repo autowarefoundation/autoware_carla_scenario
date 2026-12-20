@@ -627,7 +627,9 @@ sweep:
 
 A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 `sweep.exclude` to drop a case by the values it ends up with once its bindings
-are applied. Each key lists the values a case may not hold there. For example,
+are applied. Each key lists the values a case may not hold there; numbers
+compare by value, so `10` names `10.0` and a quoted `"10"` (a bool is not `1`
+or `0`). For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
 draw:
 
