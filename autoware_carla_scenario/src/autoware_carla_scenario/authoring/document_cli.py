@@ -55,17 +55,24 @@ document means:
 ``scenario-document schema [-o PATH]``
     Writes the schema the web editor generates its forms from
     (:func:`~.editor_schema.editor_schema`), as JSON.
+
+An output that ``export``, ``migrate``, ``lock-template`` or ``schema``
+cannot write (a directory, a path under a file, no permission) is reported
+as ``Error: PATH: REASON`` with exit status 1 -- where it is cheap, before
+the slow work -- and an empty ``-o`` is refused as a usage error (exit
+status 2).  Ctrl-C prints one line, not a traceback, and exits 130.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import shutil
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Iterator, Optional, Sequence
 
 from pydantic import ValidationError
 
@@ -77,6 +84,59 @@ __all__ = ["main"]
 
 class _DocumentError(Exception):
     """A document that cannot be read as a :class:`ScenarioDocument`."""
+
+
+class _OutputError(Exception):
+    """An output that cannot be written; :func:`main` reports it."""
+
+
+@contextlib.contextmanager
+def _writing(path: Path) -> Iterator[None]:
+    """Turn an :class:`OSError` writing *path* into an :class:`_OutputError`
+    naming it -- a directory, a path under a file, no permission (#3736)."""
+    try:
+        yield
+    except OSError as exc:
+        raise _OutputError(f"{path}: {exc.strerror or exc}") from None
+
+
+def _check_directory(directory: Path, output: Path) -> None:
+    """Refuse *output* when *directory*, which it is written into, cannot be
+    one: an existing component of it is no directory, or a dangling link.
+    ``mkdir`` would say "File exists" of either, and an export only after
+    all its work (#3736).  A component that cannot be looked at (no search
+    permission) is reported as the output's too."""
+    with _writing(output):
+        for part in (*reversed(directory.parents), directory):
+            if not part.exists():
+                if part.is_symlink():
+                    raise _OutputError(f"{output}: {part} is a dangling link")
+                return
+            if not part.is_dir():
+                raise _OutputError(f"{output}: Not a directory")
+
+
+def _check_file(path: Path) -> None:
+    """Refuse *path* up front when it cannot be written as a file."""
+    _check_directory(path.parent, path)
+    with _writing(path):
+        if path.is_dir():
+            raise _OutputError(f"{path}: Is a directory")
+
+
+def _write(path: Path, text: str) -> None:
+    """Write *text* to *path* in one rename, making its directory."""
+    _check_file(path)
+    with _writing(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomically(path, text)
+
+
+def _output(text: str) -> str:
+    """An ``-o`` value: refused when empty, which would name ``.`` (#3736)."""
+    if not text:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
 
 
 def _load(path: str) -> ScenarioDocument:
@@ -148,13 +208,19 @@ def _export(args: argparse.Namespace) -> int:
         return 1
     output = Path(args.output).expanduser()
     to_archive = output.suffix == ".zip"
-    # A dangling symlink occupies the path too (#3664): exists() follows it.
-    if to_archive and (output.exists() or output.is_symlink()) and not args.force:
-        print(  # noqa: T201
-            f"Error: {output} already exists; pass --force to replace it.",
-            file=sys.stderr,
-        )
-        return 1
+    if to_archive:
+        _check_file(output)
+        # A dangling symlink occupies the path too (#3664): exists() follows it.
+        with _writing(output):
+            occupied = output.exists() or output.is_symlink()
+        if occupied and not args.force:
+            print(  # noqa: T201
+                f"Error: {output} already exists; pass --force to replace it.",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        _check_directory(output, output)
     options = {
         "dev_mode": args.dev_mode,
         "verify": args.verify,
@@ -166,12 +232,15 @@ def _export(args: argparse.Namespace) -> int:
     )
     try:
         try:
-            result = export_package(
-                document,
-                build_dir if build_dir is not None else output,
-                force=args.force,
-                **options,
-            )
+            # The document is read already: an OSError here is the output's
+            # (its directory, or the staging directories made beside it).
+            with _writing(output):
+                result = export_package(
+                    document,
+                    build_dir if build_dir is not None else output,
+                    force=args.force,
+                    **options,
+                )
         except PackageExportError as exc:
             print(f"Error: the export failed: {exc}", file=sys.stderr)  # noqa: T201
             if exc.log:
@@ -195,7 +264,8 @@ def _export(args: argparse.Namespace) -> int:
             )
             return 1
         if to_archive:
-            _zip_directory(result.wheelhouse.root, output)
+            with _writing(output):
+                _zip_directory(result.wheelhouse.root, output)
             print(f"Wrote {output}")  # noqa: T201
         else:
             print(f"Wrote {result.root}")  # noqa: T201
@@ -290,13 +360,12 @@ def _migrate(args: argparse.Namespace) -> int:
     else:
         text = dump_document_yaml(document)
     if args.in_place:
-        write_text_atomically(path, text)
+        with _writing(path):
+            write_text_atomically(path, text)
     elif args.output in (None, "-"):
         sys.stdout.write(text)
     else:
-        out = Path(args.output).expanduser()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomically(out, text)
+        _write(Path(args.output).expanduser(), text)
     return 0
 
 
@@ -361,6 +430,8 @@ def _lock_template(args: argparse.Namespace) -> int:
     from .package_export import PackageExportError  # noqa: PLC0415
     from .package_lock import make_lock_template  # noqa: PLC0415
 
+    out = Path(args.output).expanduser()
+    _check_file(out)
     scratch = Path(tempfile.mkdtemp(prefix="scenario-lock-template-"))
     try:
         template = make_lock_template(str(scratch))
@@ -371,9 +442,7 @@ def _lock_template(args: argparse.Namespace) -> int:
         return 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    out = Path(args.output).expanduser()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(out, template.to_json())
+    _write(out, template.to_json())
     print(  # noqa: T201
         f"Wrote {out} ({template.distribution}, framework "
         f"{template.framework_version}, pinned by {template.pin['source']})"
@@ -435,8 +504,7 @@ def _schema(args: argparse.Namespace) -> int:
         sys.stdout.write(text)
         return 0
     path = Path(args.output).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(path, text)
+    _write(path, text)
     print(f"Wrote {path}", file=sys.stderr)  # noqa: T201
     return 0
 
@@ -467,6 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=".",
         help="a directory to write the package and its wheelhouse into "
         "(default: the current directory), or a .zip to write the wheelhouse "
@@ -517,6 +586,7 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=None,
         help="the file to write (default: standard output)",
     )
@@ -586,7 +656,11 @@ def build_parser() -> argparse.ArgumentParser:
         "Editor locks upgraded packages from",
     )
     template.add_argument(
-        "-o", "--output", required=True, help="the template file to write (JSON)"
+        "-o",
+        "--output",
+        type=_output,
+        required=True,
+        help="the template file to write (JSON)",
     )
     template.set_defaults(handler=_lock_template)
 
@@ -630,6 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
     schema.add_argument(
         "-o",
         "--output",
+        type=_output,
         default=None,
         help="the file to write (default: standard output)",
     )
@@ -638,10 +713,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Entry point of ``scenario-document``."""
-    args = build_parser().parse_args(argv)
-    handler = args.handler
-    status: int = handler(args)
+    """Entry point of ``scenario-document``.
+
+    Ctrl-C prints one line, not a traceback, and exits 130 (#2778)."""
+    try:
+        args = build_parser().parse_args(argv)
+        handler = args.handler
+        status: int = handler(args)
+    except _OutputError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        return 1
+    except KeyboardInterrupt:
+        print("scenario-document: interrupted", file=sys.stderr)  # noqa: T201
+        return 130
     return status
 
 
