@@ -110,6 +110,21 @@ def _errors(document: ScenarioDocument) -> list[tuple[str, str]]:
 # -- the model -----------------------------------------------------------------
 
 
+def test_compile_refuses_an_override_that_breaks_a_chosen_kinds_size() -> None:
+    """A size a parameter override makes 0 or less is a CompilationError at
+    the choice that holds it, as written (#3811)."""
+    raw = _raw()
+    raw["parameters"].append({"name": "car_length_m", "default": 4.5})
+    raw["entities"][1]["kind"]["choices"][1]["size"]["length"] = "${car_length_m}"
+    document = _document(raw)
+    compile_document(document, params={"obstacle_kind": 1})
+    with pytest.raises(CompilationError) as caught:
+        compile_document(document, params={"obstacle_kind": 1, "car_length_m": -1})
+    assert [i.path for i in caught.value.issues] == [
+        "entities[1].kind.choices[1].size.length"
+    ]
+
+
 def test_a_kind_choice_is_read_and_round_trips() -> None:
     document = _document()
     obstacle = _entity(document, "obstacle")
