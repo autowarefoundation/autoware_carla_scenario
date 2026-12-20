@@ -490,6 +490,21 @@ def test_a_log_without_an_ego_or_a_tick_is_refused(tmp_path: Path) -> None:
         trajectory_log_to_t4_scene(no_tick, with_map=False)
 
 
+def test_a_log_with_more_than_one_ego_is_refused(tmp_path: Path) -> None:
+    # #3798: the scene's ego was the first of them in the log's order.
+    hero = {**CAR, "role": "hero"}
+    log = _write_log(
+        tmp_path / "Two.trajectory.jsonl",
+        EGO,
+        hero,
+        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
+    )
+    with pytest.raises(
+        ValueError, match=r"Two\.trajectory\.jsonl.*more than one ego.*1, 2"
+    ):
+        trajectory_log_to_t4_scene(log, with_map=False)
+
+
 def test_a_killed_runs_cut_off_last_tick_is_left_out(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -752,20 +767,6 @@ def test_a_row_without_the_ego_has_no_objects_near_it(tmp_path: Path) -> None:
     ).scene
     assert list(_numeric(everyone.annotations.available)) == [True, True]
     assert list(_numeric(everyone.annotations.box_offsets)) == [0, 1, 2]
-
-
-def test_a_second_ego_role_actor_is_a_road_user(tmp_path: Path) -> None:
-    hero = {**CAR, "role": "hero"}
-    log = _write_log(
-        tmp_path / "Run.trajectory.jsonl",
-        EGO,
-        hero,
-        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
-    )
-    values = trajectory_log_to_t4_scene(
-        log, with_map=False
-    ).scene.annotations.values.boxes
-    assert [track.value for track in values.track_ids.values] == ["2"]
 
 
 # -- unknown values: the schema's nulls (#2837) --------------------------------
@@ -1540,6 +1541,22 @@ def test_cli_fails_on_a_log_it_cannot_convert(
     )
     assert main([str(bad), "--no-map"]) == 1
     assert "no ego" in capsys.readouterr().err
+
+
+def test_cli_fails_on_a_log_with_more_than_one_ego(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _write_log(
+        tmp_path / "Two.trajectory.jsonl",
+        EGO,
+        {**CAR, "role": "hero"},
+        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
+    )
+    assert main([str(bad), "--no-map", "-o", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert "Two.trajectory.jsonl" in err
+    assert "more than one ego" in err
+    assert not any((tmp_path / "out").glob(f"*{SCENE_SUFFIX}"))
 
 
 # -- the command line's logs and its stems, pinned before they moved ----------
