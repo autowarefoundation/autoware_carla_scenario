@@ -169,6 +169,21 @@ def test_a_box_heading_is_its_rotation_about_z(tmp_path: Path) -> None:
     assert track.yaws[0] == pytest.approx(2.5)
 
 
+def test_a_recording_path_under_the_home_directory_is_expanded(
+    dataset: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "~/Run.t4" is the dataset in $HOME, not a directory named "~" (#3756).
+    monkeypatch.setenv("HOME", str(dataset.parent))
+    recording = load_recording("~/Run.t4")
+    assert [t.track_id for t in recording.tracks] == ["car", "walker"]
+    assert [t.track_id for t in load_recording(Path("~/Run.t4")).tracks] == [
+        "car",
+        "walker",
+    ]
+    action = ReplayTrafficAction("~/Run.t4", include_pedestrians=True)
+    assert [t.track_id for t in action._tracks] == ["car", "walker"]
+
+
 def test_a_path_with_no_recording_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no recording"):
         load_recording(tmp_path / "missing.t4scene.pb")

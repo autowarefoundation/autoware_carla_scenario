@@ -11,7 +11,7 @@ Setting them leaves every other light as it is.
 from __future__ import annotations
 
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .vehicles import as_vehicle
 
@@ -27,12 +27,45 @@ class TurnIndicatorState(Enum):
         LEFT: The left one only.
         RIGHT: The right one only.
         HAZARD: Both, as hazard lights show them.
+        KERB: The one towards the kerb -- ``LEFT`` in left-hand traffic,
+            ``RIGHT`` in right-hand traffic -- and ``OFFSIDE`` the one
+            towards opposite traffic: named by the traffic
+            (``route.model.TRAFFIC_NAMES``), so one scenario runs on either
+            map.  Asked for or set, never shown: :func:`on_map` reads them
+            as ``LEFT`` or ``RIGHT`` by the map's traffic side.
     """
 
     OFF = auto()
     LEFT = auto()
     RIGHT = auto()
     HAZARD = auto()
+    KERB = auto()
+    OFFSIDE = auto()
+
+
+#: The states named by the traffic, which no vehicle shows (:func:`on_map`).
+_BY_TRAFFIC = frozenset({TurnIndicatorState.KERB, TurnIndicatorState.OFFSIDE})
+
+
+def on_map(
+    state: TurnIndicatorState, traffic_side: Callable[[], Optional[str]]
+) -> TurnIndicatorState:
+    """*state*, with ``KERB`` and ``OFFSIDE`` as ``LEFT`` or ``RIGHT`` where
+    opposite traffic keeps to the side *traffic_side* returns (asked only
+    for them; ``route.model.by_traffic``).
+
+    Raises:
+        ValueError: *state* is named by the traffic and *traffic_side*
+            returns ``None``.
+    """
+    if state not in _BY_TRAFFIC:
+        return state
+    from ..route.model import by_traffic  # noqa: PLC0415
+
+    side = by_traffic(
+        state.name.lower(), traffic_side, f"turn indicator state {state.name}"
+    )
+    return TurnIndicatorState[side.upper()]
 
 
 def _blinker_bits() -> tuple[int, int]:
@@ -60,7 +93,16 @@ def turn_indicator_state(light_state: int) -> TurnIndicatorState:
 
 
 def with_turn_indicators(light_state: int, state: TurnIndicatorState) -> int:
-    """*light_state* with its blinker bits showing *state*, every other bit kept."""
+    """*light_state* with its blinker bits showing *state*, every other bit kept.
+
+    Raises:
+        ValueError: *state* is named by the traffic (:func:`on_map` reads it).
+    """
+    if state in _BY_TRAFFIC:
+        raise ValueError(
+            f"turn indicator state {state.name} is named by the traffic; "
+            "read it on the map first (on_map)"
+        )
     left_bit, right_bit = _blinker_bits()
     others = light_state & ~(left_bit | right_bit)
     if state == TurnIndicatorState.LEFT:

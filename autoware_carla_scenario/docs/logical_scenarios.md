@@ -2037,8 +2037,8 @@ opposite lane abreast:
 
 | Name | Right-hand traffic | Left-hand traffic | Taken by |
 |------|--------------------|-------------------|----------|
-| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn |
-| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; and a placement's `side` above, as another name for `opposite` (read as it) |
+| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn; `KERB`, a `turn_indicator` card's and condition's `state` (the indicator towards the kerb) |
+| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; `OFFSIDE`, a `turn_indicator` `state`; and a placement's `side` above, as another name for `opposite` (read as it) |
 
 ```yaml
 segments:
@@ -2054,6 +2054,21 @@ right-hand one. A segment names each left / right pair (`lanes_*`,
 traffic, not both: which of `lanes_left` and `lanes_kerb` is which side
 depends on the map, so the two together are refused. A map that does not
 tell its traffic side refuses a search, a vertex or a card naming either.
+
+A turn indicator is named the same way: a `turn_indicator` condition or card
+with `state: KERB` (or `OFFSIDE`) expects or lights the indicator towards the
+kerb (towards opposite traffic), read by the loaded map's traffic side when
+the condition is first checked or the card runs, so a document that turns
+towards the kerb checks the ego's indicator on either map:
+
+```yaml
+success:
+  - type: turn_indicator
+    params: {entity: ego, state: KERB}   # LEFT on a left-hand map, RIGHT on a right-hand one
+```
+
+On a map that does not tell its traffic side the condition or the card
+raises, naming the state.
 
 ## Caps and performance
 

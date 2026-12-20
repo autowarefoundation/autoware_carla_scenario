@@ -499,6 +499,196 @@ def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
     assert [d.kind for d in report.cases[1].differences] == ["missing"]
 
 
+def _sweep(root: Path, task: list[str], jobs: list[list[str]]) -> Path:
+    """A Hydra multirun as the issue (#3749) writes it by hand: the command
+    line in ``multirun.yaml``, each job's overrides and a passing result."""
+    root.mkdir(parents=True)
+    (root / "multirun.yaml").write_text(
+        "hydra:\n  overrides:\n    task:\n"
+        + "".join(f"    - {json.dumps(o)}\n" for o in task)
+    )
+    for index, overrides in enumerate(jobs):
+        job = root / str(index)
+        (job / ".hydra").mkdir(parents=True)
+        (job / ".hydra" / "overrides.yaml").write_text(
+            "".join(f"- {json.dumps(o)}\n" for o in overrides)
+        )
+        (job / "cut_in_result.json").write_text(json.dumps(_result(True)))
+    return root
+
+
+def _grid(speeds: list[int], seeds: list[str]) -> list[list[str]]:
+    return [
+        ["scenario=cut_in", f"ego.speed={speed}", seed]
+        for speed in speeds
+        for seed in seeds
+    ]
+
+
+_BASE_TASK = ["scenario=cut_in", "ego.speed=10,20", "seed=0,1"]
+
+
+def _seed_sweep(root: Path) -> Path:
+    return _sweep(root, _BASE_TASK, _grid([10, 20], ["seed=0", "seed=1"]))
+
+
+@pytest.mark.parametrize("seed", ["seed=0", "+seed=0", "++seed=0"])
+def test_a_sweep_narrowed_to_one_value_keeps_its_pairs(
+    tmp_path: Path, seed: str
+) -> None:
+    """#3749: the candidate ran one of the base's seeds.  Its cases pair with
+    the base's of that seed, however the override is spelt; only the other
+    seed's are missing."""
+    task = ["scenario=cut_in", "ego.speed=10,20", seed]
+    base = load_runs(_seed_sweep(tmp_path / "a"))
+    candidate = load_runs(_sweep(tmp_path / "b", task, _grid([10, 20], [seed])))
+    for first, second in ((base, candidate), (candidate, base)):
+        report = compare_runs(first, second)
+        counts = report.counts()
+        assert counts["cases"] == 4
+        assert counts["same"] == 2
+        assert counts["only_base"] + counts["only_candidate"] == 2
+        assert sorted(c.key for c in report.cases if c.same) == [
+            "cut_in|ego.speed=10|seed=0",
+            "cut_in|ego.speed=20|seed=0",
+        ]
+        assert sorted(c.key for c in report.cases if not c.same) == [
+            "cut_in|ego.speed=10|seed=1",
+            "cut_in|ego.speed=20|seed=1",
+        ]
+    # What the sides read is left as it was: the pairing keys them.
+    assert [c.key for c in candidate] == ["cut_in|ego.speed=10", "cut_in|ego.speed=20"]
+
+
+def test_the_cli_pairs_a_narrowed_sweep(tmp_path: Path) -> None:
+    task = ["scenario=cut_in", "ego.speed=10,20", "seed=0"]
+    base = _seed_sweep(tmp_path / "a")
+    candidate = _sweep(tmp_path / "b", task, _grid([10, 20], ["seed=0"]))
+    report = tmp_path / "report.json"
+    code = cli.main(
+        [str(base), str(candidate), "--fail-on", "outcome", "--json", str(report)]
+    )
+    assert code == 1  # the seed=1 cases are the base's only
+    counts = json.loads(report.read_text())["counts"]
+    assert (counts["cases"], counts["same"], counts["only_base"]) == (4, 2, 2)
+
+
+def test_a_value_the_other_side_did_not_sweep_pairs_with_none(tmp_path: Path) -> None:
+    """A candidate's single seed the base never ran is no case of the
+    base's: every case of either side is missing from the other."""
+    task = ["scenario=cut_in", "ego.speed=10,20", "seed=5"]
+    base = load_runs(_seed_sweep(tmp_path / "a"))
+    candidate = load_runs(_sweep(tmp_path / "b", task, _grid([10, 20], ["seed=5"])))
+    counts = compare_runs(base, candidate).counts()
+    assert (counts["cases"], counts["only_base"], counts["only_candidate"]) == (
+        6,
+        4,
+        2,
+    )
+
+
+def test_one_value_shared_by_both_sides_stays_out_of_the_keys(tmp_path: Path) -> None:
+    """Neither side sweeps the seed, so it is the command line's on both and
+    no part of a key, as before #3749: two sides of different single seeds
+    pair, and their cases compare as they ran."""
+    sides = []
+    for name, seed in (("a", "seed=0"), ("b", "seed=1")):
+        task = ["scenario=cut_in", "ego.speed=10,20", seed]
+        sides.append(load_runs(_sweep(tmp_path / name, task, _grid([10, 20], [seed]))))
+    report = compare_runs(sides[0], sides[1])
+    assert [c.key for c in report.cases] == [
+        "cut_in|ego.speed=10",
+        "cut_in|ego.speed=20",
+    ]
+    assert all(c.same for c in report.cases)
+
+
+def test_repeated_narrowed_jobs_are_numbered_and_pair_with_nothing(
+    tmp_path: Path,
+) -> None:
+    """Jobs the narrowed side cannot tell apart are numbered once the
+    single value is in their keys, so none of them is lost.  Numbered keys
+    (``#1``, ``#2``) pair only with numbered keys, so no case pairs here:
+    the expected result is two cases missing on each side, not a merge."""
+    task = ["scenario=cut_in", "seed=0"]
+    base_task = ["scenario=cut_in", "seed=0,1"]
+    base = load_runs(
+        _sweep(
+            tmp_path / "a",
+            base_task,
+            [["scenario=cut_in", "seed=0"], ["scenario=cut_in", "seed=1"]],
+        )
+    )
+    candidate = load_runs(
+        _sweep(tmp_path / "b", task, [["scenario=cut_in", "seed=0"]] * 2)
+    )
+    report = compare_runs(base, candidate)
+    assert [c.key for c in report.cases] == [
+        "cut_in|seed=0",
+        "cut_in|seed=1",
+        "cut_in|seed=0#1",
+        "cut_in|seed=0#2",
+    ]
+    counts = report.counts()
+    assert (counts["only_base"], counts["only_candidate"]) == (2, 2)
+
+
+def test_a_shared_override_is_put_back_only_for_the_scenario_that_sweeps_it(
+    tmp_path: Path,
+) -> None:
+    """A batch sweeps ``x`` for A only; the candidate multirun shares
+    ``x=1`` across A and B.  A's case keeps ``x=1`` and pairs, B's does
+    not take it from A's sweep and pairs too."""
+    batch = tmp_path / "a"
+    batch.mkdir()
+    entries = [
+        {"scenario": "A", "overrides": ["x=1"], **_result(True)},
+        {"scenario": "A", "overrides": ["x=2"], **_result(True)},
+        {"scenario": "B", "overrides": [], **_result(True)},
+    ]
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    task = ["scenario=A,B", "x=1"]
+    candidate = _sweep(
+        tmp_path / "b", task, [["scenario=A", "x=1"], ["scenario=B", "x=1"]]
+    )
+    report = compare_runs(load_runs(batch), load_runs(candidate))
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [
+        ("A|x=1", True, True),
+        ("A|x=2", True, False),
+        ("B", True, True),
+    ]
+
+
+def test_a_single_job_multirun_pairs_with_the_others_sweep(tmp_path: Path) -> None:
+    """Without a ``multirun.yaml`` a one-job multirun shares all its
+    overrides; the seed the base sweeps is still its key."""
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS, 2: _XS}))
+    candidate = load_runs(_multirun(tmp_path / "b", {2: _XS}))
+    report = compare_runs(base, candidate)
+    assert [(c.key, c.same) for c in report.cases] == [
+        ("demo/one|seed=1", False),
+        ("demo/one|seed=2", True),
+    ]
+
+
+def test_a_single_run_is_paired_as_before(tmp_path: Path) -> None:
+    """A single run's key is its scenario, and a multirun beside it keeps
+    its keys: nothing is swept by the single run."""
+    single = tmp_path / "single"
+    _job(tmp_path, 0, 7, _XS)
+    (tmp_path / "0").rename(single)
+    base = load_runs(single)
+    candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 2: _XS}))
+    report = compare_runs(base, candidate)
+    assert [c.key for c in report.cases] == [
+        "demo/one",
+        "demo/one|seed=1",
+        "demo/one|seed=2",
+    ]
+
+
 def _route_batch(root: Path, matches: list[tuple[list[int], float]]) -> Path:
     """A route sweep's batch: a case per match, each with its position
     among the matches and their number, as ``expand_route`` writes them."""

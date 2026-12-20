@@ -44,12 +44,17 @@ __all__ = [
     "scenario_route_frame",
     "set_ego_stops",
     "set_scenario_route",
+    "map_traffic_side",
 ]
 
 _ROUTE: Optional[RouteMatch] = None
 _FRAME: Optional["RouteFrame"] = None
 #: Where the ego stops on its way (``route.ego_stops``), as lane poses.
 _EGO_STOPS: tuple["Lanelet2Pose", ...] = ()
+
+#: The loaded map and its traffic side, asked once per map
+#: (:func:`map_traffic_side`).
+_TRAFFIC_SIDE: list[tuple["LaneletMap", Optional[str]]] = []
 
 #: How near (m, along the lanelet) a goal is to an ego stop to be it.
 _SAME_STOP_M = 0.5
@@ -231,3 +236,20 @@ def _lane_place_on_route(
         on: Lanelet2Pose = placed
         return on
     return None
+
+
+def map_traffic_side() -> Optional[str]:
+    """The side opposite traffic keeps to on the loaded map
+    (:class:`~autoware_carla_scenario.coordinate.MapManager`):
+    :meth:`~.geometry.MapFeatures.traffic_side`, asked once per map; ``None``
+    where the map does not tell it.  What a name by the traffic that is not
+    read at a place (a turn indicator's ``KERB``) is read by."""
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+    from .geometry import MapFeatures  # noqa: PLC0415
+
+    manager = MapManager.get_instance()
+    lanelet_map = manager.lanelet_map
+    if not _TRAFFIC_SIDE or _TRAFFIC_SIDE[0][0] is not lanelet_map:
+        side = MapFeatures(lanelet_map, manager.routing_graph).traffic_side()
+        _TRAFFIC_SIDE[:] = [(lanelet_map, side)]
+    return _TRAFFIC_SIDE[0][1]
