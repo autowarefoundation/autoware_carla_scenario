@@ -177,6 +177,23 @@ def test_what_cannot_be_added() -> None:
     assert world.spawned == [] and prop_module.standing_props() == []
 
 
+@pytest.mark.parametrize("entity", ["", "   ", "\t\n"])
+def test_a_blank_entity_name_is_none(entity: str) -> None:
+    # It would bring in nothing, said only when it fires (#3797).
+    where = CarlaWorldPose(0.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match="one of the two"):
+        SpawnAction(entity)
+    with pytest.raises(ValueError, match="one of the two"):
+        SpawnAction(entity, name="  ", position=where)
+    with pytest.raises(ValueError, match="a prop entity is put in by its role"):
+        SpawnAction(entity, actor_prop="static.prop.trafficcone01", name="cone")
+    # With a prop name, as a blank prop name beside an entity is none: the prop.
+    with pytest.raises(ValueError, match="adding prop 'cone' needs a position"):
+        SpawnAction(entity, name="cone")
+    added = SpawnAction(entity, name="cone", position=where)
+    assert added.entity_name == ""
+
+
 def test_a_prop_the_server_does_not_have_is_refused_at_setup() -> None:
     world = _World()
     missing = _add(
