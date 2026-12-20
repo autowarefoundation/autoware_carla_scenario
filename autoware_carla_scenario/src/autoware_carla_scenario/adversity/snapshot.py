@@ -24,7 +24,7 @@ from ..coordinate.transform import _carla_to_lanelet2_frame
 from ..entity_role import _role_name_in
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker, simulated_seconds
-from ..route.geometry import MapFeatures
+from ..route.geometry import shared_features
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
 from .geometry import AgentFootprint
@@ -228,14 +228,13 @@ def snapshot_world(world: carla.World) -> list[AgentSnapshot]:
 
 
 class _Shared:
-    """What every ``scene_at`` caller shares: the map's features and signal
-    reader for one map, and the scene of one frame of one world.
+    """What every ``scene_at`` caller shares: the signal reader for one map,
+    and the scene of one frame of one world.
 
     The world is held too: a world freed and another made may get the same
     ``id()``, and its first frames would be read off the old one's scene."""
 
     lanelet_map: Optional[LaneletMap] = None
-    features: Optional[MapFeatures] = None
     signals: Optional[SignalReader] = None
     world: Optional[carla.World] = None
     frame: int = -1
@@ -251,13 +250,13 @@ def scene_at(world: carla.World) -> Scene:
     Built once a frame and shared by everything that asks on that frame --
     each adversarial action's condition, NADE -- so the world is read and
     its agents located on the map once a tick, however many ask.  The map's
-    :class:`~..route.geometry.MapFeatures` (and its per-lanelet caches) and
-    the traffic lights' :class:`SignalReader` are made once per map.
+    :class:`~..route.geometry.MapFeatures` (and its per-lanelet caches;
+    :func:`~..route.geometry.shared_features`) and the traffic lights'
+    :class:`SignalReader` are made once per map.
     """
     manager = MapManager.get_instance()
     if _SHARED.lanelet_map is not manager.lanelet_map:
         _SHARED.lanelet_map = manager.lanelet_map
-        _SHARED.features = MapFeatures(manager.lanelet_map, manager.routing_graph)
         _SHARED.signals = None
         _SHARED.scene = None
     held = _SHARED.world
@@ -269,8 +268,7 @@ def scene_at(world: carla.World) -> Scene:
     cached = _SHARED.scene
     if cached is not None and frame == _SHARED.frame:
         return cached
-    features = _SHARED.features
-    assert features is not None
+    features = shared_features(manager.lanelet_map, manager.routing_graph)
     reader = _SHARED.signals
     if reader is None:
         reader = SignalReader(world, features.traffic_light_ids())

@@ -578,17 +578,9 @@ class AdjacentBinding:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        from ..route.model import (  # noqa: PLC0415
-            PLACEMENT_SIDE_ALIASES,
-            PLACEMENT_SIDES,
-        )
+        from ..route.model import parse_placement_side  # noqa: PLC0415
 
-        self.side = PLACEMENT_SIDE_ALIASES.get(self.side, self.side)
-        if self.side not in PLACEMENT_SIDES:
-            raise ValueError(
-                f"adjacent side must be one of {', '.join(PLACEMENT_SIDES)}, "
-                f"got {self.side!r}"
-            )
+        self.side = parse_placement_side("adjacent side", self.side)
 
     def resolve(
         self,
@@ -626,23 +618,16 @@ def _placement_side(
     """*side* of *lanelet* at its middle as ``left`` or ``right``."""
     if side in ("left", "right"):
         return side
-    from ..route.geometry import MapFeatures  # noqa: PLC0415
+    from ..route.geometry import shared_features  # noqa: PLC0415
 
-    if not _FEATURES or _FEATURES[0].map is not lanelet_map:
-        _FEATURES[:] = [MapFeatures(lanelet_map, routing_graph)]
-    features = _FEATURES[0]
+    # Made once per map, so a sweep's cases read its traffic side once.
+    features = shared_features(lanelet_map, routing_graph)
     return features.placement_side(side, lanelet, features.length(lanelet) / 2.0)
 
 
 def _named(side: str, resolved: str) -> str:
     """How an error names *side*: ``kerb side (right)``, or ``left``."""
     return resolved if side == resolved else f"{side} side ({resolved})"
-
-
-#: The last map's :class:`~..route.geometry.MapFeatures`, so a sweep's cases
-#: read its traffic side once, not once a case.  A list, so it is set without
-#: ``global``.
-_FEATURES: list[Any] = []
 
 
 @dataclass

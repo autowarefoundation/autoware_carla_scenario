@@ -55,6 +55,7 @@ from ..driver.control import ControlConfig, TrajectoryFollower
 from ..driver.geometry import Pose, Trajectory
 from ..ego_plan import ego_plan_markers
 from ..ego_route import EgoRoute
+from ..route.model import side_sign
 from ..utils.powertrain import ChaosPowertrain
 from ..utils.turn_indicator import (
     TurnIndicatorState,
@@ -658,7 +659,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if waypoint is not None and float(waypoint.lane_width) > 0.0:
                 width = float(waypoint.lane_width)
         del world
-        sign = 1.0 if direction.value == "left" else -1.0
+        sign = side_sign(direction.value)
         start = self._odometer_m + max(0.0, float(start_after_m))
         self._shift = _LateralShift(
             start_m=start,

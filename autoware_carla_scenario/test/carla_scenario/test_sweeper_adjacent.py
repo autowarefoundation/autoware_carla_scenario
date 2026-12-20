@@ -57,7 +57,10 @@ def test_it_is_reachable_from_the_yaml_form() -> None:
 
 
 def test_an_unknown_side_is_refused() -> None:
-    with pytest.raises(ValueError, match="left, right, kerb, opposite"):
+    with pytest.raises(
+        ValueError,
+        match=r"adjacent side must be one of \[.left., .right., .kerb., .opposite.\], got .up.",
+    ):
         AdjacentBinding(target_key="k", side="up")
     # As a route search names it: offside is opposite.
     assert AdjacentBinding(target_key="k", side="offside").side == "opposite"
