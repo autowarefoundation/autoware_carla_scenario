@@ -142,7 +142,8 @@ def scenario_route_frame() -> "RouteFrame":
         from .frame import RouteFrame  # noqa: PLC0415
 
         manager = MapManager.get_instance()
-        _FRAME = RouteFrame(_ROUTE, manager.lanelet_map, manager.routing_graph)
+        features = manager.features
+        _FRAME = RouteFrame(_ROUTE, features.map, features.graph, features=features)
     return _FRAME
 
 
@@ -237,14 +238,11 @@ def _lane_place_on_route(
 
 
 def map_features() -> "MapFeatures":
-    """The loaded map's (:class:`~autoware_carla_scenario.coordinate.MapManager`)
-    :class:`~.geometry.MapFeatures`, made once per map
-    (:func:`~.geometry.shared_features`)."""
+    """The loaded map's :class:`~.geometry.MapFeatures`, made once per map
+    (:attr:`MapManager.features <autoware_carla_scenario.coordinate.MapManager.features>`)."""
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-    from .geometry import shared_features  # noqa: PLC0415
 
-    manager = MapManager.get_instance()
-    return shared_features(manager.lanelet_map, manager.routing_graph)
+    return MapManager.get_instance().features
 
 
 def map_traffic_side() -> Optional[str]:

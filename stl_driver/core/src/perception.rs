@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Limits, StlDriverConfig};
-use crate::frenet::{RouteTable, P2};
+use crate::frenet::{dist, RouteTable, P2};
 use crate::geometry::Pose;
 use crate::jsonf;
 use crate::passing::corners;
@@ -201,7 +201,7 @@ pub fn read_traffic_light(
         line_xy = Some(xy);
         if let Some(prev) = previous {
             if let (true, Some(prev_xy)) = (prev.active, prev.line_xy) {
-                if (prev_xy[0] - xy[0]).hypot(prev_xy[1] - xy[1]) <= SAME_STOP_LINE_M {
+                if dist(prev_xy, xy) <= SAME_STOP_LINE_M {
                     margin = margin.min(prev.margin_m);
                 }
             }
@@ -770,9 +770,13 @@ pub fn pad_actor_discs(
     )
 }
 
+/// A disc forecast to move less than this over the horizon is standing
+/// still ([`standing_aside`]), m.
+pub const STILL_M: f64 = 0.5;
+
 /// `(A,)` 1 for a disc of something standing still off our path, 0
 /// otherwise (`EgoPolicy._standing_aside`): `collision_free`'s business, but
-/// no reason to wait. Standing still is moving less than half a metre over
+/// no reason to wait. Standing still is moving less than [`STILL_M`] over
 /// the horizon as forecast; off our path is clear of the ego's width round
 /// the route, or behind the ego.
 pub fn standing_aside(
@@ -789,7 +793,7 @@ pub fn standing_aside(
     let last = &centres[centres.len() - 1];
     (0..radii.len())
         .map(|k| {
-            let still = (last[k][0] - first[k][0]).hypot(last[k][1] - first[k][1]) < 0.5;
+            let still = dist(last[k], first[k]) < STILL_M;
             let (s, d) = table.project(first[k]);
             let clear_of_path = d.abs() - radii[k] > limits.ego_width_m / 2.0 + 0.3;
             let behind = s < station0_m - limits.ego_rear_m();

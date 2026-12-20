@@ -340,9 +340,11 @@ def crossroads(
             stop_line,
             [bulbs],
         )
-    for lid in (W_IN2, J[("W", "E")], J[("W", "N")], J[("W", "S")]):
-        if lid != W_IN2 or junction_stop_x is None:
-            b.map.laneletLayer[lid].addRegulatoryElement(signal)
+    regulated = [J[("W", "E")], J[("W", "N")], J[("W", "S")]]
+    if junction_stop_x is None:
+        regulated.append(W_IN2)
+    for lid in regulated:
+        b.map.laneletLayer[lid].addRegulatoryElement(signal)
     if junction_stop_x is not None:
         sign = lanelet2.core.TrafficSign(
             STOP_SIGN,

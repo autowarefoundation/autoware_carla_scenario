@@ -360,6 +360,12 @@ def test_no_highway_layout_stacks_objects_at_a_zone_boundary(
     assert stacked == []
 
 
+def test_offside_closes_the_opposite_side() -> None:
+    """``offside`` names the side towards opposite traffic, as it does for
+    every other placement (route.model.parse_placement_side)."""
+    assert ConstructionSettings(side="offside").side == "opposite"
+
+
 def test_what_the_layout_refuses() -> None:
     with pytest.raises(ValueError):
         construction_layout(50.0, 50.0, 3.5)

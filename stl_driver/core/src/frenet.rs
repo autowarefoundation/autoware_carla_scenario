@@ -45,6 +45,12 @@ fn norm(a: P2) -> f64 {
     (a[0] * a[0] + a[1] * a[1]).sqrt()
 }
 
+/// How far apart `a` and `b` are, m.
+#[inline]
+pub(crate) fn dist(a: P2, b: P2) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
 #[inline]
 pub(crate) fn unit(a: P2) -> P2 {
     let n = norm(a).max(1e-9);

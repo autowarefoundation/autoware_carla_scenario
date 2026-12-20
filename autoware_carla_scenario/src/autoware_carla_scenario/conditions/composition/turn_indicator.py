@@ -12,6 +12,7 @@ from ...utils.turn_indicator import (
     is_vehicle,
     on_map,
     requested_indicator,
+    shown_as_asked,
     turn_indicators_of,
 )
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -41,6 +42,8 @@ class TurnIndicatorCondition(CompositionCondition):
 
     # Declared for the static check (docs/typecheck.md).
     _state: RequestedIndicator
+    #: What *state* shows on any map; ``None`` for one the map reads.
+    _shown: Optional[TurnIndicatorState]
 
     def __init__(
         self,
@@ -52,6 +55,8 @@ class TurnIndicatorCondition(CompositionCondition):
         super().__init__(entity_name=entity_name, label=label)
         # A name as text matched no state: the condition never held (#3292).
         self._state = requested_indicator(state)
+        # Read once: only KERB and OFFSIDE are read on the map, at each check.
+        self._shown = shown_as_asked(self._state)
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
@@ -73,7 +78,9 @@ class TurnIndicatorCondition(CompositionCondition):
         entity = find_actor_by_role_name(world, self._entity_name)
         if entity is None or not is_vehicle(entity):
             return None
-        shown = on_map(self._state, map_traffic_side)
+        shown = self._shown
+        if shown is None:
+            shown = on_map(self._state, map_traffic_side)
         if turn_indicators_of(entity) != shown:
             return None
         return ScenarioResult(

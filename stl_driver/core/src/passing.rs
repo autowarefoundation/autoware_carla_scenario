@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use crate::config::StlDriverConfig;
-use crate::frenet::{RouteTable, P2};
+use crate::frenet::{dist, RouteTable, P2};
 use crate::perception::{disc_layout, discs_in_lane, shared_disc_count};
 use crate::rollout::abreast_gap_m;
 use crate::ruleset::RuleSet;
@@ -159,8 +159,38 @@ pub struct VehicleBox {
 /// A box: its centre, unit heading along its length, length and width.
 pub type BoxXY = (P2, P2, f64, f64);
 
+/// How far outside a box gone round a point still counts as on it, m.
+pub const ON_BOX_M: f64 = 0.5;
+
+/// How near the centres of two boxes, seen a step apart, are to be taken
+/// for one vehicle's, m.
+pub const SAME_BOX_M: f64 = 1.0;
+
+/// Whether `p` lies in `b` grown by `margin_m`.
+pub fn in_box(p: P2, (centre, heading, length_m, width_m): BoxXY, margin_m: f64) -> bool {
+    let r = [p[0] - centre[0], p[1] - centre[1]];
+    let along = r[0] * heading[0] + r[1] * heading[1];
+    let across = r[0] * -heading[1] + r[1] * heading[0];
+    along.abs() <= length_m / 2.0 + margin_m && across.abs() <= width_m / 2.0 + margin_m
+}
+
+/// Whether `p` is on one of `boxes`, the vehicles a pass goes round: in
+/// one, grown by [`ON_BOX_M`].
+pub fn on_any_box(boxes: &[BoxXY], p: P2) -> bool {
+    boxes.iter().any(|&b| in_box(p, b, ON_BOX_M))
+}
+
+/// Whether `a` and `b` are the vehicles of one pass: a vehicle of one is
+/// one of the other, its centre within [`SAME_BOX_M`]. A group gone round
+/// stays the same pass as long as any one of its vehicles is still in it.
+pub fn share_a_box(a: &[BoxXY], b: &[BoxXY]) -> bool {
+    a.iter()
+        .any(|&(p, ..)| b.iter().any(|&(q, ..)| dist(p, q) < SAME_BOX_M))
+}
+
 /// A stopped vehicle in our corridor, in the route's Frenet frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ObstacleFields", into = "ObstacleFields")]
 pub struct Obstacle {
     /// Nearest and farthest station of its box along the route, m.
     pub rear_m: f64,
@@ -172,18 +202,68 @@ pub struct Obstacle {
     /// How far across the route its discs (`collision_free`'s, as
     /// perception lays them out) reach from its centre, m.
     pub disc_reach_m: f64,
-    /// Its box in the rig frame: of vehicles joined as one
-    /// ([`Obstacle::joined`]), the one the ego comes to first.
-    pub centre_xy: P2,
-    pub heading_xy: P2,
-    pub length_m: f64,
-    pub width_m: f64,
-    /// The boxes of the vehicles joined on to it, rig frame.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub joined_boxes: Vec<BoxXY>,
+    /// The box of every vehicle it stands for -- more than one when
+    /// vehicles are joined as one ([`Obstacle::joined`]) -- in the rig
+    /// frame, nearest first: the one the ego comes to first. Never empty.
+    pub boxes: Vec<BoxXY>,
     /// Cosine of the angle between it and the route, either way along; 0
     /// (across the lane) when its heading is unknown.
     pub alignment: f64,
+}
+
+/// An [`Obstacle`] as the golden fixtures write it: its first box flat,
+/// the boxes joined on to it after.
+#[derive(Serialize, Deserialize)]
+struct ObstacleFields {
+    rear_m: f64,
+    front_m: f64,
+    offset_m: f64,
+    half_width_m: f64,
+    disc_reach_m: f64,
+    centre_xy: P2,
+    heading_xy: P2,
+    length_m: f64,
+    width_m: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joined_boxes: Vec<BoxXY>,
+    alignment: f64,
+}
+
+impl From<ObstacleFields> for Obstacle {
+    fn from(f: ObstacleFields) -> Obstacle {
+        let first = (f.centre_xy, f.heading_xy, f.length_m, f.width_m);
+        Obstacle {
+            rear_m: f.rear_m,
+            front_m: f.front_m,
+            offset_m: f.offset_m,
+            half_width_m: f.half_width_m,
+            disc_reach_m: f.disc_reach_m,
+            boxes: std::iter::once(first).chain(f.joined_boxes).collect(),
+            alignment: f.alignment,
+        }
+    }
+}
+
+impl From<Obstacle> for ObstacleFields {
+    fn from(o: Obstacle) -> ObstacleFields {
+        let mut boxes = o.boxes.into_iter();
+        let (centre_xy, heading_xy, length_m, width_m) = boxes
+            .next()
+            .expect("an obstacle stands for one vehicle at least");
+        ObstacleFields {
+            rear_m: o.rear_m,
+            front_m: o.front_m,
+            offset_m: o.offset_m,
+            half_width_m: o.half_width_m,
+            disc_reach_m: o.disc_reach_m,
+            centre_xy,
+            heading_xy,
+            length_m,
+            width_m,
+            joined_boxes: boxes.collect(),
+            alignment: o.alignment,
+        }
+    }
 }
 
 impl Obstacle {
@@ -192,45 +272,26 @@ impl Obstacle {
         self.offset_m.abs()
     }
 
-    /// Its box, rig frame.
-    pub fn box_xy(&self) -> BoxXY {
-        (self.centre_xy, self.heading_xy, self.length_m, self.width_m)
-    }
-
-    /// The boxes of every vehicle it stands for, its own first.
-    pub fn boxes(&self) -> impl Iterator<Item = BoxXY> + '_ {
-        std::iter::once(self.box_xy()).chain(self.joined_boxes.iter().copied())
-    }
-
     /// It and `next`, parked on from it on the same side, as one obstacle:
     /// from its rear to the farther front, as far across as whichever needs
-    /// the wider shift ([`pass_shift`]). Its box stays the one the ego comes
-    /// to first, `next`'s boxes joined on to it.
-    pub fn joined(self, next: Obstacle, geometry: &PassGeometry, passing: &Passing) -> Obstacle {
+    /// the wider shift ([`pass_shift`]), `next`'s boxes after its own.
+    pub fn joined(
+        mut self,
+        next: Obstacle,
+        geometry: &PassGeometry,
+        passing: &Passing,
+    ) -> Obstacle {
         let wider = |o: &Obstacle| pass_shift(o, geometry, 0.0, passing).abs();
-        let across = if wider(&next) > wider(&self) {
-            &next
-        } else {
-            &self
-        };
-        let (offset_m, half_width_m, disc_reach_m, alignment) = (
-            across.offset_m,
-            across.half_width_m,
-            across.disc_reach_m,
-            across.alignment,
-        );
-        let mut joined_boxes = self.joined_boxes;
-        joined_boxes.extend(next.boxes());
-        Obstacle {
-            rear_m: self.rear_m.min(next.rear_m),
-            front_m: self.front_m.max(next.front_m),
-            offset_m,
-            half_width_m,
-            disc_reach_m,
-            alignment,
-            joined_boxes,
-            ..self
+        if wider(&next) > wider(&self) {
+            self.offset_m = next.offset_m;
+            self.half_width_m = next.half_width_m;
+            self.disc_reach_m = next.disc_reach_m;
+            self.alignment = next.alignment;
         }
+        self.rear_m = self.rear_m.min(next.rear_m);
+        self.front_m = self.front_m.max(next.front_m);
+        self.boxes.extend(next.boxes);
+        self
     }
 }
 
@@ -369,11 +430,7 @@ fn blocking(
             .map(|p| (p.1 - centre_offset).abs())
             .fold(f64::NEG_INFINITY, f64::max),
         disc_reach_m: disc_reach,
-        centre_xy: a.centre,
-        heading_xy: a.heading,
-        length_m: a.length_m,
-        width_m: a.width_m,
-        joined_boxes: Vec::new(),
+        boxes: vec![(a.centre, a.heading, a.length_m, a.width_m)],
         // An unknown heading is never taken for one along the lane: the
         // stand-in would make it parked, and passable, by how the road
         // happens to lie.
@@ -403,26 +460,6 @@ impl PassingHistory {
             self.entries.pop_front();
         }
     }
-}
-
-/// Whether each point lies in the box grown by `margin_m` (`inside_box`).
-pub fn inside_box(
-    points: &[P2],
-    centre: P2,
-    heading: P2,
-    length_m: f64,
-    width_m: f64,
-    margin_m: f64,
-) -> Vec<bool> {
-    points
-        .iter()
-        .map(|p| {
-            let r = [p[0] - centre[0], p[1] - centre[1]];
-            let along = r[0] * heading[0] + r[1] * heading[1];
-            let across = r[0] * -heading[1] + r[1] * heading[0];
-            along.abs() <= length_m / 2.0 + margin_m && across.abs() <= width_m / 2.0 + margin_m
-        })
-        .collect()
 }
 
 /// The `[n_samples, 5]` signal for one candidate (`passing_signal`): sample
@@ -547,13 +584,14 @@ impl PassGeometry {
     }
 
     /// How far before an obstacle's rear a pass starts to take its shift
-    /// on, and how far past its front it has given it all back
-    /// ([`pass_offsets`]): a taper, and the ego's discs clear of it, m.
-    fn lead_in_m(&self, passing: &Passing) -> f64 {
+    /// on ([`pass_offsets`]): a taper, and the ego's discs clear of it, m.
+    pub fn lead_in_m(&self, passing: &Passing) -> f64 {
         self.ego_ahead_m + passing.taper_m
     }
 
-    fn run_out_m(&self, passing: &Passing) -> f64 {
+    /// How far past an obstacle's front a pass has given its shift all
+    /// back ([`pass_offsets`]): the ego's discs clear of it, and a taper, m.
+    pub fn run_out_m(&self, passing: &Passing) -> f64 {
         self.ego_behind_m + passing.taper_m
     }
 
@@ -791,12 +829,8 @@ pub fn way_round_is_clear(
 ) -> bool {
     let band = WayRound::new(table, here_m, shift_m, sweep, geometry);
     actors.iter().zip(velocities).all(|(a, v)| {
-        let itself = gone_round.is_some_and(|o| {
-            o.boxes()
-                .any(|(c, ..)| (a.centre[0] - c[0]).hypot(a.centre[1] - c[1]) < 0.5)
-        });
         a.speed_mps <= passing.stopped_speed_mps
-            || itself
+            || gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
             || band.out_of_reach(a, *v)
             || !band.holds(a, *v, table)
     })

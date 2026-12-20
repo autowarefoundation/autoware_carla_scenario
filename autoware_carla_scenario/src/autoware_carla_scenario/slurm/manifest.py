@@ -818,6 +818,22 @@ class BatchLayout(BatchPaths):
                 return index
             index = max(index + 1, self.next_submission())
 
+    def require_manifest(self) -> None:
+        """Refuse a *batch_dir* that holds no SLURM batch, as
+        :meth:`read_manifest` does, without reading the manifest: for
+        ``scenario-slurm cancel``, which cancels what the submission records
+        name even when the manifest cannot be read (#3782).
+
+        Raises:
+            FileNotFoundError: *batch_dir* has no manifest (it is missing,
+                empty, or no directory), or the manifest is no regular file,
+                or not the batch's own (:meth:`~.scripts.BatchPaths.own`).
+        """
+        if not self.manifest.is_file() or not self.own(self.manifest):
+            raise FileNotFoundError(
+                f"{self.batch_dir} holds no SLURM batch (no {self.manifest})"
+            )
+
     def read_manifest(self) -> Manifest:
         """The batch's manifest (:class:`Manifest`).
 
@@ -829,10 +845,7 @@ class BatchLayout(BatchPaths):
                 put there since it was looked at is not opened:
                 :func:`~autoware_carla_scenario.regular_file.read_regular_text`).
         """
-        if not self.manifest.is_file() or not self.own(self.manifest):
-            raise FileNotFoundError(
-                f"{self.batch_dir} holds no SLURM batch (no {self.manifest})"
-            )
+        self.require_manifest()
         manifest = manifest_of_text(read_regular_text(self.manifest))
         if manifest is None:
             raise ValueError(

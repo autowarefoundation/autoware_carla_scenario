@@ -24,7 +24,7 @@ from ..coordinate.transform import _carla_to_lanelet2_frame
 from ..entity_role import _role_name_in
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker, simulated_seconds
-from ..route.geometry import shared_features
+from ..route.active import map_features
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
 from .geometry import AgentFootprint
@@ -251,7 +251,7 @@ def scene_at(world: carla.World) -> Scene:
     each adversarial action's condition, NADE -- so the world is read and
     its agents located on the map once a tick, however many ask.  The map's
     :class:`~..route.geometry.MapFeatures` (and its per-lanelet caches;
-    :func:`~..route.geometry.shared_features`) and the traffic lights'
+    :func:`~..route.active.map_features`) and the traffic lights'
     :class:`SignalReader` are made once per map.
     """
     manager = MapManager.get_instance()
@@ -268,7 +268,7 @@ def scene_at(world: carla.World) -> Scene:
     cached = _SHARED.scene
     if cached is not None and frame == _SHARED.frame:
         return cached
-    features = shared_features(manager.lanelet_map, manager.routing_graph)
+    features = map_features()
     reader = _SHARED.signals
     if reader is None:
         reader = SignalReader(world, features.traffic_light_ids())

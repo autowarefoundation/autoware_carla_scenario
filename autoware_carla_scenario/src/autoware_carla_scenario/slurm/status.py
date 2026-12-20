@@ -293,7 +293,15 @@ def batch_jobs(layout: BatchLayout) -> list[str]:
 
 def cancel_batch(layout: BatchLayout) -> int:
     """``scancel`` the batch's jobs (:func:`batch_jobs`), saying which:
-    ``scenario-slurm cancel``.  Its exit status: 1 when scancel failed."""
+    ``scenario-slurm cancel``.  Its exit status: 1 when scancel failed.
+
+    Raises:
+        FileNotFoundError: The directory holds no SLURM batch (no manifest:
+            :meth:`~.manifest.BatchLayout.require_manifest`), as ``status``,
+            ``collect``, ``resubmit`` and ``wait`` refuse it -- never "no job
+            to cancel" for a mistyped directory (#3782).  The manifest is
+            not read: a batch whose manifest cannot be read is cancelled."""
+    layout.require_manifest()
     jobs = batch_jobs(layout)
     if not jobs:
         print("The batch has no job to cancel.")  # noqa: T201

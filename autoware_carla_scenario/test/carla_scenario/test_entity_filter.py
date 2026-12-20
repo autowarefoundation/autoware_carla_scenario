@@ -490,6 +490,21 @@ class TestEntityFilterFields:
         with pytest.raises(ValueError, match="lanelet_ids"):
             EntityFilter(lanelet_ids=ids)
 
+    def test_from_fields_takes_lanelet_ids_as_the_filter_does(self) -> None:
+        # The loop of int() failed on a bare id with a TypeError (#3765).
+        assert entity_filter_from_fields(lanelet_ids=587).lanelet_ids == (587,)
+        assert entity_filter_from_fields(lanelet_ids=[1, 2.0]).lanelet_ids == (1, 2)  # type: ignore[list-item]
+        assert entity_filter_from_fields(lanelet_ids=None).lanelet_ids == ()
+        assert entity_filter_from_fields(lanelet_ids=[]).lanelet_ids == ()
+
+    @pytest.mark.parametrize("ids", [[587.5], [True], True, ["12"], "12", [None]])
+    def test_from_fields_refuses_a_lanelet_id_that_is_no_whole_number(
+        self, ids: Any
+    ) -> None:
+        # int() read 587.5 as 587 and True as 1 (#3765).
+        with pytest.raises(ValueError, match="lanelet_ids"):
+            entity_filter_from_fields(lanelet_ids=ids)
+
     @pytest.mark.parametrize(
         ("name", "kind", "taken", "said"),
         [

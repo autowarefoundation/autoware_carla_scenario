@@ -441,12 +441,9 @@ class LaneSegmentSpec:
             (``no``), or either.
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
-        stop_line: Whether the segment ends at a stop line: one its last
-            lanelet has that the segment reaches (cut short part-way into
-            that lanelet, one no further along it than the segment ends),
-            or, followed by a junction segment, one the junction's first
-            lanelet has at its entry (Autoware maps put it there;
-            :meth:`~.geometry.MapFeatures.approach_stop_lines`).
+        stop_line: Whether the segment ends at a stop line: its last
+            lanelet's, or, followed by a junction segment, the junction's
+            entry's (:meth:`~.geometry.MapFeatures.approach_stop_lines`).
         traffic_light_stop_line: Whether that stop line belongs to a traffic
             light.
         private: Whether its lanelets lie in a private area (a car park, a
