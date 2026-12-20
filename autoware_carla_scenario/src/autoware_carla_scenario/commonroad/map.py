@@ -36,7 +36,7 @@ _ROADGEN_MIN = (0, 42, 0)
 _INSTALL = (
     "the CommonRoad metrics convert the map with roadgen>=0.42.0, a dependency "
     "of autoware-carla-scenario on Linux x86_64 and aarch64: install it "
-    "(pip install 'roadgen>=0.47.2')"
+    "(pip install 'roadgen>=0.48.0')"
 )
 
 

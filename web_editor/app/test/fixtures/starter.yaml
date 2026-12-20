@@ -142,12 +142,6 @@ assertions:
       min_relative_speed_kmh: 0.0
     children: []
     searches: {}
-  - id: p_f715732e
-    type: timeout
-    params:
-      timeout_seconds: 30.0
-    children: []
-    searches: {}
 ui:
   actor_order:
   - ego

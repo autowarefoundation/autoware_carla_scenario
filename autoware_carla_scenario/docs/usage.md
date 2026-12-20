@@ -663,7 +663,10 @@ elements is listed, or when the whole list is (`[[6, 7]]` names the list
 ${map.no_3d_model_lanelet_ids}` drops a route through a lanelet CARLA does not
 draw. A route search (`sweep.route`, [Logical Scenarios from Routes](logical_scenarios.md))
 honours `sweep.exclude` too, on the spawn and goal it places and on
-`scenario.route.lanelet_ids`, before it counts its cases.
+`scenario.route.lanelet_ids`, before it counts its cases; a declarative run
+that was not expanded keeps its route off the lanelets
+`scenario.route_exclude` lists, on the same keys, which an export sets to the
+same `${map.no_3d_model_lanelet_ids}`.
 
 A `route_through` binding gives the pick and the `depth` lanelets after it.
 Where the graph forks, it follows the lowest id. With `through_junction: true`
