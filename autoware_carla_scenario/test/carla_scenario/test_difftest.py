@@ -195,11 +195,15 @@ def test_a_multirun_is_read_case_by_case(tmp_path: Path) -> None:
 
 def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
     """The marker gate.errored writes reads as ``error`` with its reason,
-    not as ``none`` (#3200); one older than the job's result is an earlier
-    attempt's."""
+    not as ``none`` (#3200); one saying the job did not finish, older than
+    the job's result, gives way to it (#3807)."""
     import os
 
-    from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
+    from autoware_carla_scenario.gate.errored import (
+        CASE_ERRORED,
+        write_case_errored,
+        write_case_unfinished,
+    )
 
     runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS, 4: _XS})
     (runs / "1" / "Demo_result.json").unlink()
@@ -216,9 +220,7 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
         attempts=1,
         reason="RuntimeError: boom",
     )
-    write_case_errored(
-        runs / "2", overrides=["seed=3"], exit_code=1, attempts=1, reason="old"
-    )
+    write_case_unfinished(runs / "2", overrides=["seed=3"], attempt=1)
     result = runs / "2" / "Demo_result.json"
     marker = runs / "2" / CASE_ERRORED
     os.utime(marker, (marker.stat().st_mtime - 10,) * 2)
@@ -232,6 +234,49 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
     ]
     assert cases[3].conditions == {}
     assert cases[3].trajectory is None
+
+
+@pytest.mark.parametrize("offset", [-10.0, 0.0, 10.0])
+def test_a_multirun_job_given_up_after_its_result_is_an_error(
+    tmp_path: Path, offset: float
+) -> None:
+    """A job given up stays an error whatever its result's time -- older
+    than the marker, on its tick (a coarse NFS or SMB clock) or newer (a
+    leftover process): as the gate counts it (#3807).  A marker that cannot
+    be read counts the same; one saying the job did not finish gives way to
+    a result no older than it."""
+    from autoware_carla_scenario.gate.errored import (
+        CASE_ERRORED,
+        UNFINISHED_REASON,
+        write_case_errored,
+        write_case_unfinished,
+    )
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS})
+    # The run wrote its result in an attempt, then raised in its teardown.
+    write_case_unfinished(runs / "0", overrides=["seed=1"], attempt=1)
+    write_case_errored(
+        runs / "0", overrides=["seed=1"], exit_code=1, attempts=1, reason="teardown"
+    )
+    (runs / "1" / CASE_ERRORED).write_text("{not json")
+    write_case_unfinished(runs / "2", overrides=["seed=3"], attempt=1)
+    for job in ("0", "1", "2"):
+        when = (runs / job / CASE_ERRORED).stat().st_mtime + offset
+        os.utime(runs / job / "Demo_result.json", (when, when))
+    cases = load_runs(runs)
+    assert [(c.outcome, c.message) for c in cases] == [
+        ("error", "teardown"),
+        ("error", ""),
+        ("pass", "arrived") if offset >= 0 else ("error", UNFINISHED_REASON),
+    ]
+    # The gate counts the same jobs.
+    (line,) = _errored_jobs(tmp_path)
+    named = {"0 (teardown)", "1"}
+    if offset < 0:
+        named.add(f"2 ({UNFINISHED_REASON})")
+    assert f"{len(named)} job(s)" in line
+    assert all(name in line for name in named)
 
 
 def test_a_multirun_job_whose_marker_is_no_regular_file_is_an_error(

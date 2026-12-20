@@ -51,6 +51,7 @@ __all__ = [
     "read_case_errored",
     "UNFINISHED_REASON",
     "remove_case_errored",
+    "unfinished_since",
     "write_case_errored",
     "write_case_unfinished",
     "written_since",
@@ -91,7 +92,7 @@ def write_case_errored(
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / CASE_ERRORED
-    since: Optional[float] = None if unfinished else _unfinished_since(path)
+    since: Optional[float] = None if unfinished else unfinished_since(path)
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
     # member at a time.  The overrides, the one
     # member that can nest, are laid out with json.dump(), which takes json's
@@ -226,7 +227,7 @@ def read_case_errored(path: Path) -> Optional[dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
-def _unfinished_since(path: Path) -> Optional[float]:
+def unfinished_since(path: Path) -> Optional[float]:
     """When the marker at *path* was written, if it says its job did not
     finish (``"unfinished": true``); ``None`` when it does not, or cannot be
     read."""
