@@ -13,7 +13,10 @@ package is upgraded mechanically, never by hand:
    same checks as any export (lock, ``uv sync --locked``, the package's own
    tests);
 3. put each file the new export wrote into the package, and remove the files
-   the old export wrote that the new one no longer does.
+   the old export wrote that the new one no longer does -- all or nothing:
+   every new file is written beside its target first, and only then are the
+   targets replaced, each in one rename; when a write or a rename fails, the
+   files already replaced or removed are put back (:func:`_apply`).
 
 Files the export did not write -- a ``.git`` directory, a CI workflow, notes
 of the author's own -- are left alone.  Which files the old export wrote is
@@ -32,8 +35,10 @@ To upgrade to a given release rather than the installed one, run that release:
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Optional
@@ -41,7 +46,6 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 import yaml  # type: ignore[import-untyped]
 from pydantic import ValidationError
 
-from ..atomic_file import write_bytes_atomically
 from .document_migrations import DocumentFormatError, document_format
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
 from .package_export import PackageExportError, export_package
@@ -62,7 +66,8 @@ MANIFEST_PATH = "scenario/manifest.yaml"
 
 
 class PackageUpgradeError(RuntimeError):
-    """The package cannot be upgraded; nothing in it was changed."""
+    """The package cannot be upgraded; nothing in it was changed (unless the
+    message says a file could not be put back)."""
 
     def __init__(self, message: str, log: str = "") -> None:
         super().__init__(message)
@@ -212,6 +217,129 @@ def _files_under(root: Path) -> dict[str, Path]:
     }
 
 
+def _beside(path: Path, suffix: str) -> Path:
+    """A name for a scratch file beside *path*: hidden, unique, and short
+    enough for the system whatever the length of *path*'s name."""
+    return path.with_name(f".{path.name[:50]}.{uuid.uuid4().hex}.{suffix}")
+
+
+def _reason(exc: OSError) -> str:
+    return exc.strerror or str(exc)
+
+
+def _apply(writes: list[tuple[Path, Path, bytes]], removals: list[Path]) -> None:
+    """Write each ``(target, source, data)`` of *writes* and remove each of
+    *removals*, all or nothing.
+
+    Every file is first written beside its target (a scratch file, given the
+    target's permission bits, or the new export's *source*'s for a new file).
+    Only then is each target set aside under a backup name and the scratch
+    file renamed over it, and each removal set aside; the backups are deleted
+    once every rename has succeeded.  When a write or a rename fails, the
+    targets already replaced get their backups back, and the directories
+    made for new files are removed: the package is left as it was.
+
+    Raises:
+        PackageUpgradeError: A file could not be written or replaced; it says
+            which, and whether the package was left as it was (it names any
+            file that could not be put back, and where its old content is).
+    """
+    made: list[Path] = []
+    staged: list[tuple[Path, Path]] = []
+    #: (target, backup or None, whether the new file is in place)
+    moved: list[tuple[Path, Optional[Path], bool]] = []
+    current = Path()
+    try:
+        try:
+            for target, source, data in writes:
+                current = target
+                missing = [parent for parent in target.parents if not parent.exists()]
+                for parent in reversed(missing):
+                    parent.mkdir()
+                    made.append(parent)
+                real = Path(os.path.realpath(target))
+                scratch = _beside(real, "tmp")
+                scratch.write_bytes(data)
+                staged.append((real, scratch))
+                shutil.copymode(real if real.is_file() else source, scratch)
+            for real, scratch in staged:
+                current = real
+                backup: Optional[Path] = None
+                if real.is_file():
+                    backup = _beside(real, "bak")
+                    os.replace(real, backup)
+                moved.append((real, backup, False))
+                os.replace(scratch, real)
+                moved[-1] = (real, backup, True)
+            for path in removals:
+                current = path
+                if path.is_file():
+                    backup = _beside(path, "bak")
+                    os.replace(path, backup)
+                    moved.append((path, backup, False))
+        except BaseException as exc:
+            lost = _roll_back(moved, [scratch for _, scratch in staged], made)
+            if not isinstance(exc, OSError):
+                raise
+            message = f"{current}: {_reason(exc)}"
+            if lost:
+                message += (
+                    "; the package is partly upgraded, and these files could "
+                    "not be put back: "
+                    + ", ".join(
+                        f"{path} (its old content is in {backup})"
+                        if backup is not None
+                        else f"{path} (new)"
+                        for path, backup in lost
+                    )
+                )
+            else:
+                message += "; the package was left as it was"
+            raise PackageUpgradeError(message) from exc
+        for _, backup, _ in moved:
+            if backup is not None:
+                try:
+                    backup.unlink(missing_ok=True)
+                except OSError:
+                    pass  # The upgrade is done; a stray backup is harmless.
+    finally:
+        for _, scratch in staged:
+            try:
+                scratch.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _roll_back(
+    moved: list[tuple[Path, Optional[Path], bool]],
+    scratches: list[Path],
+    made: list[Path],
+) -> list[tuple[Path, Optional[Path]]]:
+    """Undo what :func:`_apply` did, last first; the files that could not be
+    put back, each with the backup holding its old content (``None`` for a
+    new file that could not be removed)."""
+    lost: list[tuple[Path, Optional[Path]]] = []
+    for scratch in scratches:
+        try:
+            scratch.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for target, backup, placed in reversed(moved):
+        try:
+            if placed:
+                target.unlink(missing_ok=True)
+            if backup is not None:
+                os.replace(backup, target)
+        except OSError:
+            lost.append((target, backup))
+    for directory in reversed(made):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    return lost
+
+
 def upgrade_package(
     package: str | Path,
     *,
@@ -243,7 +371,10 @@ def upgrade_package(
     Raises:
         PackageUpgradeError: The package or its document cannot be read, the
             document is in a format newer than this framework reads, or the
-            re-export failed.  The package is unchanged.
+            re-export failed, and the package is unchanged; or a file of
+            the package cannot be read, written or removed, and the package
+            is left as it was (the error says if a file could not be put
+            back).
     """
     root = Path(package).expanduser().resolve()
     if not root.is_dir():
@@ -292,28 +423,34 @@ def upgrade_package(
         ]
         old_stamp = _generated_at(manifest)
         new_stamp = _generated_at(exported.manifest)
-        writes: list[tuple[Path, bytes]] = []
+        writes: list[tuple[Path, Path, bytes]] = []
         for relative, source in new_files.items():
             target = root / relative
             data = source.read_bytes()
+            try:
+                old = target.read_bytes() if target.is_file() else None
+            except OSError as exc:
+                raise PackageUpgradeError(
+                    f"{target} cannot be read: {_reason(exc)}"
+                ) from exc
             if (
-                target.is_file()
+                old is not None
                 and old_stamp is not None
                 and new_stamp is not None
-                and target.read_bytes() == data.replace(new_stamp, old_stamp)
+                and old == data.replace(new_stamp, old_stamp)
             ):
                 # Differs only in when it was generated (the README and the
                 # manifest say): not a change.
                 result.unchanged.append(relative)
                 continue
-            if not target.is_file():
+            if old is None:
                 result.added.append(relative)
-            elif target.read_bytes() != data:
+            elif old != data:
                 result.updated.append(relative)
             else:
                 result.unchanged.append(relative)
                 continue
-            writes.append((target, data))
+            writes.append((target, source, data))
         result.removed = [relative for relative, path in doomed if path.is_file()]
         # The README and the manifest describe the export -- when, how it was
         # locked, its wheelhouse -- not the package: when nothing else
@@ -332,11 +469,7 @@ def upgrade_package(
             result.updated = []
             writes = []
         if not dry_run:
-            for target, data in writes:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                write_bytes_atomically(target, data)
-            for _, path in doomed:
-                path.unlink(missing_ok=True)
+            _apply(writes, [path for _, path in doomed])
         return result
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

@@ -319,8 +319,12 @@ not. The manifest lists every generated file (`generated`, manifest format
 `files` map names are removed. Everything else -- `.git`, a CI workflow,
 files of your own -- is left alone, but a generated file you edited is
 overwritten: commit first, and read the diff. A package with nothing to
-change is left byte for byte as it was. The wheelhouse is not rebuilt:
-`scenario-document export` builds a new one.
+change is left byte for byte as it was. The files are replaced all or
+nothing: each new one is written beside its target first, and only then
+renamed over it; if a write fails (a read-only package, a full disk, a
+directory where a generated file goes), the files already replaced are put
+back and the command exits 1 with `Error: <path>: <reason>`. The wheelhouse
+is not rebuilt: `scenario-document export` builds a new one.
 
 #### Upgrading on a schedule, in a pull request
 

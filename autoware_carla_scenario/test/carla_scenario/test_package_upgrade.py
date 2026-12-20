@@ -3,6 +3,9 @@ export generates and nothing else."""
 
 from __future__ import annotations
 
+import errno
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +176,129 @@ class TestUpgrade:
         with pytest.raises(PackageUpgradeError, match="newer"):
             upgrade_package(package, **OFFLINE)
         assert document.read_text() == text
+
+
+def _snapshot(package: Path) -> dict[str, bytes | None]:
+    """Every file and directory under *package* (a directory as ``None``)."""
+    return {
+        p.relative_to(package).as_posix(): (p.read_bytes() if p.is_file() else None)
+        for p in package.rglob("*")
+    }
+
+
+class TestAWriteFailure:
+    """A file that cannot be written leaves the package as it was (#3738)."""
+
+    @pytest.fixture
+    def aged(self, package: Path) -> Path:
+        _age(package)
+        # A file the new export adds, in a directory it makes.
+        shutil.rmtree(package / "tests")
+        return package
+
+    def _fail_replace(
+        self, monkeypatch: pytest.MonkeyPatch, package: Path, nth: int
+    ) -> None:
+        """The *nth* rename of a new file over its target fails: a full disk."""
+        real = os.replace
+        count = 0
+
+        def replace(src: Any, dst: Any) -> None:
+            nonlocal count
+            if str(src).endswith(".tmp") and Path(dst).is_relative_to(package):
+                count += 1
+                if count == nth:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(src))
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace)
+
+    @pytest.mark.parametrize("nth", [1, 3])
+    def test_a_rename_failure_puts_back_what_was_replaced(
+        self, aged: Path, monkeypatch: pytest.MonkeyPatch, nth: int
+    ) -> None:
+        before = _snapshot(aged)
+        self._fail_replace(monkeypatch, aged, nth)
+        with pytest.raises(PackageUpgradeError, match="left as it was") as raised:
+            upgrade_package(aged, **OFFLINE)
+        assert str(aged) in str(raised.value)
+        assert "No space left on device" in str(raised.value)
+        # No scratch file, no backup, no directory made for a new file.
+        assert _snapshot(aged) == before
+
+    def test_a_staging_failure_changes_nothing(
+        self, aged: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = _snapshot(aged)
+        real = Path.write_bytes
+        count = 0
+
+        def write_bytes(self: Path, data: Any) -> int:
+            nonlocal count
+            if self.name.endswith(".tmp") and self.is_relative_to(aged):
+                count += 1
+                if count == 3:
+                    raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+            return real(self, data)
+
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+        with pytest.raises(PackageUpgradeError, match="left as it was"):
+            upgrade_package(aged, **OFFLINE)
+        assert _snapshot(aged) == before
+
+    def test_a_directory_in_a_files_place_is_reported(self, aged: Path) -> None:
+        blocked = aged / "src/my_cut_in_scenario/py.typed"
+        blocked.unlink()
+        blocked.mkdir()
+        before = _snapshot(aged)
+        with pytest.raises(PackageUpgradeError, match="left as it was") as raised:
+            upgrade_package(aged, **OFFLINE)
+        assert str(blocked) in str(raised.value)
+        assert _snapshot(aged) == before
+
+    def test_a_file_that_cannot_be_put_back_is_named(
+        self, aged: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real = os.replace
+        count = 0
+
+        def replace(src: Any, dst: Any) -> None:
+            nonlocal count
+            if not Path(dst).is_relative_to(aged):
+                real(src, dst)
+                return
+            if str(src).endswith(".bak"):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            if str(src).endswith(".tmp"):
+                count += 1
+                if count == 2:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace)
+        with pytest.raises(PackageUpgradeError, match="partly upgraded") as raised:
+            upgrade_package(aged, **OFFLINE)
+        assert "its old content is in" in str(raised.value)
+
+    def test_the_command_reports_it_and_exits_1(
+        self,
+        aged: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def offline(*args: Any, **kwargs: Any) -> Any:
+            return export_package(*args, **{**kwargs, "lock": False})
+
+        monkeypatch.setattr(package_upgrade, "export_package", offline)
+        before = _snapshot(aged)
+        self._fail_replace(monkeypatch, aged, 2)
+        args = ["upgrade", str(aged), "--dev-mode", "--no-verify", "--no-tests"]
+        assert main(args) == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"Error: {aged}")
+        assert "No space left on device" in err
+        assert "Traceback" not in err
+        assert _snapshot(aged) == before
 
 
 class TestTheCommand:
