@@ -286,6 +286,38 @@ def test_an_action_is_held_to_the_kind_of_each_case_it_is_built_in() -> None:
     assert not [e for e in _errors(_document(raw)) if e[0] == "actions[1].actor"]
 
 
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
+def test_each_case_compiles_a_card_only_some_kinds_take(index: int) -> None:
+    """The documented example: a card only the pedestrian's cases have,
+    switched off in the others, compiles in every case -- where it is
+    disabled, it is not held to the case's kind there either, as the
+    validator does not hold it (#3854)."""
+    raw = _raw()
+    raw["actions"].append(
+        {
+            "id": "obstacle_walks",
+            "type": "walk_straight",
+            "actor": "obstacle",
+            "enabled": "${obstacle_kind == 0}",
+            "trigger": {
+                "type": "action_state",
+                "params": {"action": "obstacle_enters", "state": "completeState"},
+            },
+            "params": {"speed_ms": 1.0},
+        }
+    )
+    document = _document(raw)
+    assert _errors(document) == []
+    compiled = compile_document(document, params={"obstacle_kind": index})
+    built = [action.node.id for action in compiled.actions]
+    if index == 0:
+        assert built == ["obstacle_enters", "obstacle_walks"]
+        assert compiled.disabled_actions == ()
+    else:
+        assert built == ["obstacle_enters"]
+        assert compiled.disabled_actions == ("obstacle_walks",)
+
+
 def test_a_disabled_action_of_an_entity_whose_kind_is_not_chosen_is_held_to_it() -> (
     None
 ):
