@@ -26,6 +26,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from pydantic import ValidationError
+
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
 from .models import (
@@ -52,8 +54,14 @@ from ..trajectory.authoring import (
     parse_route_vertices,
     parse_vertices,
 )
-from .parameters import document_expression_sites, has_expression, resolve_document
-from .validator import Issue, validate_document
+from .parameters import (
+    document_expression_sites,
+    has_expression,
+    kind_choice_indices,
+    parameter_values,
+    resolve_document,
+)
+from .validator import Issue, resolution_issues, validate_document
 
 __all__ = [
     "BuildContext",
@@ -355,7 +363,8 @@ def compile_document(
         A :class:`CompiledScenario` whose nodes are guaranteed well-formed.
 
     Raises:
-        CompilationError: If validation reported any error.
+        CompilationError: If validation reported any error, or a value of
+            *params* is one a field refuses (a negative size).
         ValueError: If *params* names no parameter or holds no finite number
             (:func:`~.parameters.parameter_values`).
     """
@@ -363,7 +372,15 @@ def compile_document(
     if not report.ok:
         raise CompilationError(report.errors)
     if document.parameters or document.sweep is not None or params:
-        document = resolve_document(document, params)
+        try:
+            resolved = resolve_document(document, params)
+        except ValidationError as exc:
+            # An override's value its field refuses (a negative size).
+            taken = kind_choice_indices(
+                document, parameter_values(document, params), strict=False
+            )
+            raise CompilationError(resolution_issues(exc, taken)) from exc
+        document = resolved
         # Validated at the defaults, at each grid point and at each drawn
         # parameter's draw points; an override's value may still make
         # another scenario, which is checked as one.
