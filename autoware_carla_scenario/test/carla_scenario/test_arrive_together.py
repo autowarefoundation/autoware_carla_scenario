@@ -1265,6 +1265,9 @@ def _document(card: dict[str, Any], routing: Optional[dict[str, Any]] = None):
     params.update(routing or {})
     return ScenarioDocument(
         id="s",
+        # As long as the timeout card, which would otherwise end the run
+        # before the document's own timeout (a warning, #3834).
+        timeout_seconds=20.0,
         entities=[
             Entity(id="ego", kind="ego", spawn=SpawnSpec(lanelet_id=1)),
             Entity(id="cross", kind="vehicle", spawn=SpawnSpec(lanelet_id=2)),
