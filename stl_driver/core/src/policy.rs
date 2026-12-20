@@ -448,13 +448,20 @@ impl StlDriver {
         // How far the ego has to move across to where it is asked to drive:
         // a lane change, or out round a stopped vehicle -- the indicator
         // goes on while the pass waits, so it has been lit for as long as a
-        // lane change's by the time the pass sets out.
+        // lane change's by the time the pass sets out. A pass waited out
+        // keeps the ego to its lane, so it is measured from there: from
+        // where the ego is, an ego still on its way back from going round
+        // one vehicle would not signal for going round the next until it
+        // was nearly back, and would be held once more when it may go.
+        let pending = pass_target.is_some() && !passing;
         let lane_change_m = match (ego_offset, pass_target) {
+            (Some(here), Some(target)) if pending => {
+                target - self.memory.lane_anchor_m.unwrap_or(here)
+            }
             (Some(here), Some(target)) => target - here,
             (Some(here), None) => offset_here - here,
             (None, _) => 0.0,
         };
-        let pending = pass_target.is_some() && !passing;
         // Read off the route as published: a side shift is not a turn.
         // Where the next junction starts: as the map says, else at the stop
         // line of a light that governs the ego.

@@ -1215,7 +1215,15 @@ self.register_pre_tick(
   gap, for half the recording's frame interval, so a road user seen once
   between two gaps still shows (#3190); at its first (and after a gap) it is
   already given its speed towards the next sample, so a road user recorded on
-  the move does not stand still for a tick.
+  the move does not stand still for a tick. Both are checked when the action is
+  built, against the recording (#3764): a `start_time_s` past its end, which
+  would replay nothing, is refused, and so is a `max_gap_s` of 0 or below its
+  frame interval (the median of its frames' intervals, give or take the
+  rounding of their timestamps), which would make most intervals gaps and
+  road users stand still and jump from sample to sample. Not being refused
+  does not mean no interval is a gap: on a recording whose frames jitter,
+  those longer than the median still are, so leave a margin -- about 1.5
+  times the frame interval.
 - **Coming and going.** A road user is brought in when the recording first has
   it, as `replay<N>` (recorded in the run's log as a spawn by the action), and
   taken out of the world after its last sample. *N* counts from 1 in every run,

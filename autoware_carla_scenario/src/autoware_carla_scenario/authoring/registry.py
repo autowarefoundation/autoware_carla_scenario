@@ -1641,7 +1641,10 @@ register_action_spec(
                 minimum=0.0,
                 default=0.0,
                 unit="s",
-                help="How far into the recording the replay starts when it fires.",
+                help=(
+                    "How far into the recording the replay starts when it "
+                    "fires: at most the recording's duration."
+                ),
             ),
             FieldSpec(
                 name="include_pedestrians",
@@ -1654,12 +1657,13 @@ register_action_spec(
                 name="max_gap_s",
                 label="Longest unseen gap",
                 kind="number",
-                minimum=0.0,
+                exclusive_minimum=0.0,
                 default=1.0,
                 unit="s",
                 help=(
                     "A road user is hidden between two of its samples farther "
-                    "apart than this."
+                    "apart than this.  Not below the recording's frame "
+                    "interval; about 1.5 times it leaves a margin for jitter."
                 ),
             ),
         ),

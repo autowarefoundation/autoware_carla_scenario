@@ -609,7 +609,8 @@ corner.
 from its place on the route to where it is asked to drive -- the route
 itself, or the route shifted by the runtime's `lateral_offset_m` -- or,
 round a parked vehicle, where the pass takes it beside the vehicle (below),
-from the moment the vehicle counts as parked: moving out into the next lane
+from the moment the vehicle counts as parked (from the ego's own lane while
+the pass is waited out): moving out into the next lane
 is signalled like any other move across, and the indicator is on while the
 pass is waited out, so the move is not held back again once it may go.
 `left_lane_change` is
@@ -706,6 +707,24 @@ reaches across the ego's side, or -- though the boxes clear -- beside it
 follow (the same per-disc test as lead capture: a disc's centre within
 `lead_capture_half_width_m`).  Either way
 the ego would otherwise queue behind it for ever.
+
+Parked vehicles one after another on the same side are one obstacle when
+each is less than `2 x taper_m` plus the ego's reach ahead of and behind
+its rig (about 30 m by default) on from the last: from the first one's rear
+to the last one's front, shifted as far as whichever needs the widest
+shift, and held until the ego's rear is past the last one's front.  That is
+too little room for a pass round one to give its shift back and a pass
+round the next to take it on again.  Gone round one at a time, a pass
+round the first gave its shift back into the second, and the ego stood
+beside the first for ever.  A vehicle stopped in the middle of the lane, or
+on the other side, is not joined to the one before it.
+
+While a pass is waited out, the move across that the indicator signals is
+measured from the ego's lane (where it last kept to one), not from where
+it is: an ego still on its way back in from going round one vehicle
+signalled for going round the next only once it was nearly back, was held
+for the indicator's lead once it might go, and by then stood too close
+behind the vehicle to get round it.
 
 The shift is sized by the clearance `collision_free` judges a plan by, not
 by the boxes alone: the ego's centreline keeps the larger of
