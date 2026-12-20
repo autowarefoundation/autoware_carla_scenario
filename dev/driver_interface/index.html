@@ -3290,7 +3290,11 @@ config is read, naming the rate the camera delivers, and the camera's
 as an absent one, the way a ROS 2 camera's is: <code>logical_id: null</code> is
 <code>camera_front_wide_120fov</code> (a LiDAR's <code>lidar_top</code>), <code>fov: null</code> 120 degrees,
 <code>range_m: null</code> 100 m; <code>lens: null</code> is CARLA's pinhole and a LiDAR's
-<code>noise_seed: null</code> the run's seed, as by default. An entry refused names
+<code>noise_seed: null</code> the run's seed, as by default. So is a lens setting:
+<code>linear_cde: null</code> is <code>[1.0, 0.0, 0.0]</code>, and a null <code>principal_point</code> is
+refused as an absent one is. A lens list given anything but a list
+(<code>principal_point: 5</code>) is refused naming the key
+(<code>lens.principal_point must be a list of numbers, got 5</code>). An entry refused names
 itself by its place in the list and its logical id
 (<code>driver.lidars[1] ('lidar_rear'): LiDAR channels must be positive</code>), and
 <code>driver.cameras</code> and <code>driver.lidars</code> must each be a list of mappings.</p>
@@ -4360,7 +4364,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 11:18:13 UTC"><span class="timeago" datetime="2026-12-20T11:18:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 11:18:13 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 16:57:02 UTC"><span class="timeago" datetime="2026-12-20T16:57:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 16:57:02 UTC">2026-12-20</span>
   </span>
 
     
