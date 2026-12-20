@@ -458,7 +458,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         if selection is None or (
             not selection.fresh and self._config.on_stale == "brake"
         ):
-            actor.apply_control(VehicleCommand(brake=1.0).to_carla_control())
+            self._send_control(actor, VehicleCommand(brake=1.0).to_carla_control())
             return
         command = selection.command
         source = selection.source
@@ -484,7 +484,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
                     float(point.acceleration_mps2) for point in trajectory.points
                 ],
             )
-            actor.apply_control(vehicle_command.to_carla_control())
+            self._send_control(actor, vehicle_command.to_carla_control())
             self._tracking = True
             return
         if isinstance(command, SteerAccelCommand):
@@ -520,11 +520,12 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             and fits_float32(jerk_mps3)
         ):
             self._brake_out_of_range(source.name)
-            actor.apply_control(VehicleCommand(brake=1.0).to_carla_control())
+            self._send_control(actor, VehicleCommand(brake=1.0).to_carla_control())
             return
         import typesafe_carla.carla as _carla  # noqa: PLC0415
 
-        actor.apply_ackermann_control(
+        self._send_ackermann_control(
+            actor,
             _carla.VehicleAckermannControl(
                 steer=float(steer_rad),
                 steer_speed=0.0,
@@ -534,7 +535,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
                 speed=float(speed_mps),
                 acceleration=float(acceleration_mps2),
                 jerk=float(jerk_mps3),
-            )
+            ),
         )
 
     def _steer_accel_target(
