@@ -200,8 +200,20 @@ fn signal_rows(s: &Signal<f64>) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// The rules the fixtures predate, left out of what is compared with them:
+/// none of their situations has a stop line no light governs, where the rule
+/// is vacuous.
+const NEWER_RULES: [&str; 1] = ["stop_at_stop_line"];
+
+/// The driving rules the fixtures know ([`NEWER_RULES`] left out).
+fn fixture_rules(config: &StlDriverConfig) -> Vec<Rule> {
+    let mut rules = build_rules(config).unwrap();
+    rules.retain(|r| !NEWER_RULES.contains(&r.name.as_str()));
+    rules
+}
+
 fn driving(config: &StlDriverConfig) -> RuleSet {
-    RuleSet::new(build_rules(config).unwrap(), &DRIVING_COLUMNS).unwrap()
+    RuleSet::new(fixture_rules(config), &DRIVING_COLUMNS).unwrap()
 }
 
 fn table_from(v: &Value) -> RouteTable {
@@ -324,7 +336,7 @@ fn rules_are_pythons() {
     let fixture = load("rules");
     let config = StlDriverConfig::default();
     same_rules(
-        &build_rules(&config).unwrap(),
+        &fixture_rules(&config),
         &fixture["default"]["driving"],
         "driving",
     );
@@ -340,7 +352,7 @@ fn rules_are_pythons() {
     );
     let other = config_from_value(&fixture["other"]["mapping"], None).unwrap();
     same_rules(
-        &build_rules(&other).unwrap(),
+        &fixture_rules(&other),
         &fixture["other"]["driving"],
         "other",
     );
@@ -1136,7 +1148,9 @@ fn policy_steps_are_pythons() {
     let fixture = load("policy");
     for sequence in fixture["sequences"].as_array().unwrap() {
         let name = sequence["name"].as_str().unwrap();
-        let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+        let config = StlDriverConfig::default();
+        let rules = fixture_rules(&config);
+        let mut driver = StlDriver::with_rules(config, Some(rules), None, None).unwrap();
         for (k, step) in sequence["steps"].as_array().unwrap().iter().enumerate() {
             let what = format!("{name} step {k}");
             let input: StepInput = de(&step["input"]);
@@ -1164,8 +1178,12 @@ fn policy_steps_are_pythons() {
             expected_names.sort();
             // Which rule summoned the fallback, and whether the plan brakes
             // beyond comfort instead, is plan-dependent; the rest is not.
-            let plan_dependent =
-                |n: &&str| n.starts_with("stl_fallback_rule_") || *n == "stl_beyond_comfort";
+            // `stop_line_active` the fixtures predate, as they do the rule.
+            let plan_dependent = |n: &&str| {
+                n.starts_with("stl_fallback_rule_")
+                    || *n == "stl_beyond_comfort"
+                    || *n == "stop_line_active"
+            };
             sorted.retain(|n| !plan_dependent(n));
             expected_names.retain(|n| !plan_dependent(n));
             assert_eq!(sorted, expected_names, "{what}: scalar names");

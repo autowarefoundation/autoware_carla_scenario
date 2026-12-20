@@ -78,6 +78,14 @@ pub struct RolloutInputs {
     pub stop_station_m: f64,
     /// `+gate` when a red or amber light applies, `-gate` otherwise.
     pub light_gate: f64,
+    /// Station of a stop line no light governs, while it is still to be
+    /// stopped at (`stop_sign::read_stop_line`); `+inf` when none.
+    #[serde(default = "no_station", with = "jsonf::num")]
+    pub sign_station_m: f64,
+    /// `+gate` while that line is to be stopped at, `-gate` otherwise; read
+    /// as `-gate_magnitude_m`'s default when missing.
+    #[serde(default = "no_gate")]
+    pub sign_gate: f64,
     /// The speed to hold ourselves to (`StlDriverConfig::target_speed_mps`).
     pub speed_limit_mps: f64,
     /// Distance `makes_progress` asks the plan to cover.
@@ -172,6 +180,16 @@ pub enum ActorRole {
 
 /// [`RolloutInputs::actor_role`] from roles, or from `actor_excused`'s
 /// numbers; `null` for none.
+/// No stop line no light governs: `sign_station_m`'s default.
+fn no_station() -> f64 {
+    f64::INFINITY
+}
+
+/// Its gate then, `-gate_magnitude_m` at the default magnitude.
+fn no_gate() -> f64 {
+    -crate::config::Limits::default().gate_magnitude_m
+}
+
 fn roles<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ActorRole>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -687,7 +705,8 @@ pub fn rollout<R: Real>(
     let stop_station = match route_end {
         Some(end) => inputs.stop_station_m.min(end),
         None => inputs.stop_station_m,
-    };
+    }
+    .min(inputs.sign_station_m);
     // The lesser of free-flow progress and what the stop line (or the end of
     // a route that ends) leaves room for, less the room the stop takes and
     // the gap a stopped vehicle may leave; floored a little below zero.
@@ -742,6 +761,10 @@ pub fn rollout<R: Real>(
         let headway = headway_slack(station, speed, t, inputs, limits);
         let stop_slack = saturate(
             -station + inputs.stop_station_m - limits.stopping_distance(speed),
+            cap,
+        );
+        let sign_slack = saturate(
+            -station + inputs.sign_station_m - limits.stopping_distance(speed),
             cap,
         );
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
@@ -807,6 +830,8 @@ pub fn rollout<R: Real>(
             obstruction,
             route_end_slack,
             zone_headroom,
+            sign_slack,
+            R::cst(inputs.sign_gate),
         ];
         data.extend_from_slice(&row);
     }

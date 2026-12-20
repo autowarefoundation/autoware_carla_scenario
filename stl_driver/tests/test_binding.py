@@ -248,9 +248,19 @@ def _number(value: Any) -> float:
     return float(value)
 
 
+#: What the fixtures predate: the stop line no light governs, its rule and
+#: whether one is to be stopped at (vacuous in every situation of theirs).
+_NEWER_SCALARS = ("stl_rule_stop_at_stop_line", "stop_line_active")
+
+
 def _plan_dependent(name: str) -> bool:
-    """Which rule summoned the fallback, and whether the plan brakes beyond comfort."""
-    return name.startswith("stl_fallback_rule_") or name == "stl_beyond_comfort"
+    """Which rule summoned the fallback, and whether the plan brakes beyond
+    comfort; and the scalars the fixtures predate."""
+    return (
+        name.startswith("stl_fallback_rule_")
+        or name == "stl_beyond_comfort"
+        or name in _NEWER_SCALARS
+    )
 
 
 def test_steps_through_the_binding_match_the_golden_fixtures():

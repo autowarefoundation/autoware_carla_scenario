@@ -758,6 +758,10 @@ fn gradients_flow_from_every_rule_to_the_parameters() {
             ..common.clone()
         },
         Scenario {
+            sign_station_m: 50.0,
+            ..common.clone()
+        },
+        Scenario {
             speed0_mps: config.limits.default_speed_limit_mps - 0.2,
             ..common.clone()
         },

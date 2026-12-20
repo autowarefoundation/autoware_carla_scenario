@@ -91,11 +91,14 @@ __all__ = [
     "MapFeatures",
     "OPPOSITE_MIN_TURN_DEG",
     "OPPOSITE_SEARCH_M",
+    "UNSIGNALLED_STOP_SUBTYPES",
+    "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
     "paths_from_left",
     "polylines_cross",
     "shared_lead",
+    "unsignalled_stop_lines",
 ]
 
 #: The most lanelets a path through a junction is walked over: the lanelet
@@ -400,6 +403,110 @@ def _nearest(frontier: list[LaneSpan], forward: bool) -> LaneSpan:
         elif frontier[i].end > frontier[index].end:
             index = i
     return frontier.pop(index)
+
+
+#: The regulatory elements whose stop line a vehicle stops at with no traffic
+#: light to obey: a stop sign (``traffic_sign``, its ``ref_line``), a stop
+#: line painted on the road (``road_marking``, a ``stop_line`` it refers to)
+#: and a detection area's (its ``ref_line``) -- what Autoware stops at.
+#: :func:`~..utils.stop_line.regulatory_element_stop_lines` reads their lines.
+UNSIGNALLED_STOP_SUBTYPES = frozenset(
+    {"traffic_sign", "road_marking", "detection_area"}
+)
+
+
+@dataclass(frozen=True)
+class UnsignalledStopLine:
+    """A stop line no traffic light governs (:func:`unsignalled_stop_lines`)."""
+
+    element_id: int
+    """The regulatory element it is the stop line of."""
+    line_id: int
+    """Its line string."""
+    points: tuple[tuple[float, float], ...]
+    """Its points, in the Lanelet2 map's frame."""
+    heading_rad: float
+    """The way its lane runs across it (the centreline's heading there)."""
+
+
+def unsignalled_stop_lines(lanelet_map: LaneletMap) -> list[UnsignalledStopLine]:
+    """Every stop line of *lanelet_map* a vehicle stops at with no traffic
+    light to obey, by line id.
+
+    A stop line counts as route search counts one
+    (:meth:`MapFeatures.approach_stop_lines`): it is the line of a regulatory
+    element a lanelet refers to -- one of :data:`UNSIGNALLED_STOP_SUBTYPES`,
+    never a traffic light -- so a ``stop_line`` line string nothing refers to
+    does not count, as Autoware does not stop there either; and a junction
+    lanelet's counts only at its entry, before its start or at most
+    :data:`_ENTRY_STOP_LINE_M` into it, as the stop line of the lane leading
+    in.  The heading is the owning lanelet's where the line crosses it.
+    """
+    from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
+
+    found: dict[int, UnsignalledStopLine] = {}
+    # Lines read off a lanelet they lie beyond either end of, kept unless a
+    # lanelet they cross is found: its heading is the line's.
+    off_lanelet: set[int] = set()
+    for lanelet in sorted(lanelet_map.laneletLayer, key=lambda ll: int(ll.id)):
+        junction = is_junction_lanelet(lanelet)
+        length: Optional[float] = None
+        for element in lanelet.regulatoryElements:
+            attributes = element.attributes
+            subtype = str(attributes["subtype"]) if "subtype" in attributes else ""
+            if subtype not in UNSIGNALLED_STOP_SUBTYPES or MapFeatures.is_traffic_light(
+                element
+            ):
+                continue
+            for line in regulatory_element_stop_lines(element, set()):
+                points = tuple((float(p.x), float(p.y)) for p in line)
+                line_id = int(line.id)
+                if (line_id in found and line_id not in off_lanelet) or len(points) < 2:
+                    continue
+                if length is None:
+                    length = _length(lanelet)
+                s = _line_s(lanelet, points, length)
+                if junction and s > _ENTRY_STOP_LINE_M + _ON_STOP_LINE_M:
+                    continue
+                if not math.isfinite(s):
+                    if line_id in found:
+                        continue
+                    off_lanelet.add(line_id)
+                else:
+                    off_lanelet.discard(line_id)
+                along = min(max(s, 0.0), length)
+                found[line_id] = UnsignalledStopLine(
+                    element_id=int(element.id),
+                    line_id=line_id,
+                    points=points,
+                    heading_rad=_heading_at(_centreline(lanelet), along),
+                )
+    return [found[key] for key in sorted(found)]
+
+
+def _line_s(
+    lanelet: ConstLanelet, line: Sequence[tuple[float, float]], length: float
+) -> float:
+    """Where on *lanelet* (of centreline *length*) the stop line *line* is (m
+    along it): minus infinity when it lies before *lanelet*, infinity past it
+    (:meth:`MapFeatures._stop_line_s`)."""
+    mx = sum(p[0] for p in line) / len(line)
+    my = sum(p[1] for p in line) / len(line)
+    s, _t = _arc(lanelet, mx, my)
+    # The arc length is clamped to the lanelet: a stop line before its
+    # start reads as 0, one past its end as its length.  Which side of
+    # the end it is on is its projection on the end's heading.
+    if s <= 0.0 or s >= length:
+        centreline = _centreline(lanelet)
+        at_start = s <= 0.0
+        heading = _start_heading(lanelet) if at_start else _end_heading(lanelet)
+        ex, ey = centreline[0] if at_start else centreline[-1]
+        beyond = (mx - ex) * math.cos(heading) + (my - ey) * math.sin(heading)
+        if at_start and beyond < -_ON_STOP_LINE_M:
+            return -math.inf
+        if not at_start and beyond > _ON_STOP_LINE_M:
+            return math.inf
+    return s
 
 
 def _stop_lines_by(lines: list[tuple[float, bool]], end_s: float) -> tuple[bool, bool]:
@@ -1258,23 +1365,7 @@ class MapFeatures:
         line = [(float(p.x), float(p.y)) for p in lines[0]]
         if not line:
             return length
-        mx = sum(p[0] for p in line) / len(line)
-        my = sum(p[1] for p in line) / len(line)
-        s, _t = _arc(lanelet, mx, my)
-        # The arc length is clamped to the lanelet: a stop line before its
-        # start reads as 0, one past its end as its length.  Which side of
-        # the end it is on is its projection on the end's heading.
-        if s <= 0.0 or s >= length:
-            centreline = _centreline(lanelet)
-            at_start = s <= 0.0
-            heading = _start_heading(lanelet) if at_start else _end_heading(lanelet)
-            ex, ey = centreline[0] if at_start else centreline[-1]
-            beyond = (mx - ex) * math.cos(heading) + (my - ey) * math.sin(heading)
-            if at_start and beyond < -_ON_STOP_LINE_M:
-                return -math.inf
-            if not at_start and beyond > _ON_STOP_LINE_M:
-                return math.inf
-        return s
+        return _line_s(lanelet, line, length)
 
     def traffic_light_stops(self, lanelet: ConstLanelet) -> list[tuple[float, int]]:
         """The traffic lights it stops for, as ``(s, element id)``.

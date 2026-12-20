@@ -49,7 +49,7 @@ breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
-Every rule is an STL formula over a signal of fifteen columns, sampled at
+Every rule is an STL formula over a signal of seventeen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -280,6 +280,43 @@ forward as the vehicle crept: a red light 30 m ahead stopped the rear axle at
 28.1 m rather than 26 m.  Now it stops at 25.5 m -- short of 26 by less than
 `liveness_stop_gap_m`, the room `makes_progress` lets a stopped vehicle leave
 (#1147).
+
+### `stop_at_stop_line` — hard, weight 6, margin 0.5
+```
+□ ((sign_gate > 0) ⇒ (sign_slack > 0))
+```
+At a stop line no traffic light governs -- a stop sign's, one painted on
+the road, a detection area's -- come to a full stop before it, stand there,
+then go on.  It is `stop_on_red` for a line that turns "green" by itself
+once the vehicle has stood at it for `stop_sign.dwell_s` (1 s).
+
+`sign_slack` and `sign_gate` are `stop_slack` and `light_gate` for that
+line: the room left before its stop station, less what stopping from the
+plan's speed takes, and the same ±20 m gate.  The stop station is the line
+less `stop_line_margin_m`, and the margin gives way as it does for a light,
+so the front bumper stops short of the line.  `makes_progress` asks for
+ground only up to the nearer of the two stop stations.
+
+Where the line is comes from the map, not from the wire, which carries
+traffic lights only: the runtime writes the lines of its Lanelet2 map into
+the map set as `stop_lines.json` (points in the `local` frame, and the way
+the lane runs across each), and the policy takes the first one its route
+crosses ahead of the ego, running the way the route does (within 45°).
+Which lines count is route search's answer: only the line of a regulatory
+element a lanelet refers to -- `traffic_sign` (its `ref_line`),
+`road_marking` (a `stop_line` it refers to) and `detection_area` (its
+`ref_line`) -- and, on a junction lanelet, only one at its entry.  A
+`stop_line` line string nothing refers to is not stopped at: Autoware does
+not stop there either.  No file, or no line ahead, and the rule is silent.
+
+The gate closes once the vehicle has stood still (at or below
+`stop_sign.standstill_mps`, 0.1 m/s) within `stop_sign.at_line_m` (2 m) of
+the stop station for the dwell: the line is then remembered (the last 16)
+and not stopped at again, however long the vehicle then waits for traffic
+crossing it -- giving way there is `collision_free`'s and `safe_headway`'s,
+as at a green light.  The dwell and the standstill speed are those of the
+`temporary_stop_at_stop_lines` condition (1 s, 0.1 m/s), so a stop that
+satisfies the rule satisfies that check.
 
 ### `stop_at_route_end` — hard, weight 6, margin 0.5
 ```
@@ -522,8 +559,8 @@ junctions, which is most of what actually stops a car in a city: of 165
 reported violations over 500 steps, 90 had no lead vehicle at all but
 something within two metres, and only 15 were genuine.
 
-A red light is deliberately *not* in the gate.  What the rule demands is
-capped by the room the stop line leaves -- the distance to the stop station
+A red light is deliberately *not* in the gate, nor is a stop line.  What the
+rule demands is capped by the room the nearer stop line leaves -- the distance to the stop station
 less the stopping distance from the current speed and `liveness_stop_gap_m`
 (1 m), floored at `-liveness_stop_gap_m` -- so approaching a red light
 satisfies the rule rather than being excused from it, a rule that is

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::passing::Passing;
 use crate::signalling::Signalling;
+use crate::stop_sign::StopSign;
 use crate::turning::Turning;
 use crate::Error;
 
@@ -618,6 +619,8 @@ pub struct StlDriverConfig {
     pub passing: Passing,
     /// How slowly a turn through a junction is taken (`turning`).
     pub turning: Turning,
+    /// How long the ego stands at a stop line no light governs (`stop_sign`).
+    pub stop_sign: StopSign,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -638,6 +641,7 @@ impl Default for StlDriverConfig {
             signalling: Signalling::default(),
             passing: Passing::default(),
             turning: Turning::default(),
+            stop_sign: StopSign::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -766,7 +770,7 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 6] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 7] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
@@ -774,6 +778,7 @@ impl StlDriverConfig {
             ("signalling", self.signalling.validate()),
             ("passing", self.passing.validate()),
             ("turning", self.turning.validate()),
+            ("stop_sign", self.stop_sign.validate()),
         ]
     }
 

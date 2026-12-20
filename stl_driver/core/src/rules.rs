@@ -1,5 +1,5 @@
-//! **The driving specification** (`rules.py`): ten formulas (eleven with the
-//! turn speed cap) that say what the vehicle may and may not do, ten that say
+//! **The driving specification** (`rules.py`): eleven formulas (twelve with
+//! the turn speed cap) that say what the vehicle may and may not do, ten that say
 //! when it signals a turn or a lane change, and three that say when it goes
 //! round a stopped vehicle. Built
 //! from the config, in Python's order, with Python's weights, margins, hard
@@ -98,6 +98,20 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
             0.5,
             true,
             "While a red or amber light governs us, never cross its stop line.".into(),
+        ),
+        // A stop line no light governs, until the ego has stood at it for
+        // `stop_sign.dwell_s`: phrased, weighted and gated as `stop_on_red`.
+        Rule::new(
+            "stop_at_stop_line",
+            always(
+                implies(gt(col::SIGN_GATE, 0.0), gt(col::SIGN_SLACK, 0.0)),
+                None,
+            ),
+            6.0,
+            0.5,
+            true,
+            "At a stop line no light governs, stop before it and stand there before going on."
+                .into(),
         ),
         Rule::new(
             "stop_at_route_end",

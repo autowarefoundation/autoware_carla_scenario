@@ -955,6 +955,33 @@ refuses, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the 
 run at all (the set's IR and read trace are left empty). Any other format in
 `driver.map_formats` still goes through roadgen, and fails the same way.
 
+#### Stop lines no light governs: `stop_lines.json`
+
+The wire carries the lights and nothing of a stop sign (`carla_driver.v0` has no
+field for one), so every run also writes into the set the stop lines of its own
+Lanelet2 map (the `MapManager`'s, not the set's, so a set converted from
+OpenDRIVE and a given map without `local_x` / `local_y` have them too) that a
+vehicle stops at with no light to obey: the line of a `traffic_sign` (its
+`ref_line`), a `road_marking` (a `stop_line` it refers to) or a `detection_area`
+(its `ref_line`) a lanelet refers to; on a junction lanelet only one at its
+entry, as route search counts them. A traffic light's line is not among them,
+and neither is a `stop_line` line string nothing refers to. The file is
+`<map_dir>/<map_id>/stop_lines.json`, rewritten whole by every run:
+
+```json
+{"version": 1, "frame": "local",
+ "stop_lines": [{"element_id": 12, "line_id": 34,
+                 "points": [[x, y], ...], "heading_rad": 1.57}]}
+```
+
+`points` are in the `local` frame (the map's less the run's MGRS offset) and
+`heading_rad` is the way the lane runs across the line. A map without any
+writes an empty list; a run that cannot write it says so and goes on. The STL
+driver policy stops before the first its route crosses, stands for a second,
+and goes on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](../../stl_driver/docs/RULES.md));
+that is what `temporary_stop_at_stop_lines` checks (1 s at no more than
+0.1 m/s).
+
 ### Diagnostics coming back
 
 `DriveResponse.debug_info.unstructured_debug_info` is decoded as
