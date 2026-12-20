@@ -139,6 +139,26 @@ def _narrow(
     return None
 
 
+def _readable_edge(
+    read_at: Callable[[float], Optional[float]],
+    readable: float,
+    readable_value: float,
+    unreadable: float,
+) -> tuple[float, float]:
+    """Bisect between *readable*, where ``read_at`` reads *readable_value*,
+    and *unreadable*, where it reads nothing, for the readable point nearest
+    the edge between them, and what it reads there.  *unreadable* may lie
+    either side of *readable*."""
+    while abs(unreadable - readable) > _MIN_INTERVAL_M:
+        mid = 0.5 * (readable + unreadable)
+        value = read_at(mid)
+        if value is None:
+            unreadable = mid
+        else:
+            readable, readable_value = mid, value
+    return readable, readable_value
+
+
 def solve_along(
     read_at: Callable[[float], Optional[float]],
     target: float,
@@ -169,6 +189,13 @@ def solve_along(
     :data:`_LOOSE_TOLERANCE_FACTOR` times *tolerance* of *target* is taken
     too, rather than scanned past.
 
+    Where the measure starts or stops reading between two reads -- it reads
+    nothing past a stop line, say -- the edge is narrowed down by bisection
+    too, and the stretch from the read beside it to the edge is searched
+    like any other: a *target* reached only there, between the last read and
+    the edge, is found, and so is one the edge itself reads within
+    *tolerance* of, the last point before the measure stops reading (#3857).
+
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
             message names *what* and the values it does read there.
@@ -193,6 +220,45 @@ def solve_along(
         if i > 0 and s <= previous_s:
             break
         value = read_at(s)
+        # The measure starts or stops reading between the two reads: the
+        # target may lie between the one that reads and the edge (#3857).
+        # ``beside`` is the s that reads, its value, and the s that does not.
+        beside: Optional[tuple[float, float, float]] = None
+        if i > 0 and previous is not None and value is None:
+            beside = (previous_s, previous, s)
+        elif i > 0 and previous is None and value is not None:
+            beside = (s, value, previous_s)
+        if beside is not None:
+            near, near_value, unreadable = beside
+            edge, edge_value = _readable_edge(read_at, near, near_value, unreadable)
+            lowest = min(lowest, edge_value)
+            highest = max(highest, edge_value)
+            # Before the read beside it where it starts reading, after it
+            # where it stops: the edge is first along s in the one case only.
+            if previous is None and abs(edge_value - target) <= tolerance:
+                return edge
+            if (near_value < target) != (edge_value < target):
+                low_s, low_value, high_s, high_value = (
+                    (near, near_value, edge, edge_value)
+                    if near < edge
+                    else (edge, edge_value, near, near_value)
+                )
+                found = _narrow(
+                    read_at,
+                    target,
+                    low_s,
+                    low_value,
+                    high_s,
+                    high_value,
+                    tolerance,
+                    max_step,
+                )
+                if found is not None:
+                    return found
+                if not jumped:
+                    jumped, jump_low, jump_high = True, low_s, high_s
+            if previous is not None and abs(edge_value - target) <= tolerance:
+                return edge
         if value is not None:
             lowest = min(lowest, value)
             highest = max(highest, value)
@@ -431,13 +497,32 @@ def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
 
 
 def _pose_on(
-    lane: list[int], starts: list[float], lengths: list[float], u: float
+    lane: list[int],
+    starts: list[float],
+    lengths: list[float],
+    u: float,
+    t: float,
+    heading: float,
 ) -> Lanelet2Pose:
-    """The pose *u* metres along *lane*, whose lanelets start at *starts*."""
+    """The pose *u* metres along *lane*, whose lanelets start at *starts*,
+    *t* to the left of its centreline and turned *heading* from it."""
     i = len(lane) - 1
     while i > 0 and u < starts[i]:
         i -= 1
-    return Lanelet2Pose(lanelet_id=lane[i], s=min(max(u - starts[i], 0.0), lengths[i]))
+    return Lanelet2Pose(
+        lanelet_id=lane[i],
+        s=min(max(u - starts[i], 0.0), lengths[i]),
+        t=t,
+        heading=heading,
+    )
+
+
+def _transform(pose: Lanelet2Pose) -> carla.Transform:
+    """Where an ego at *pose* stands."""
+    at = to_carla_world(pose)
+    return carla.Transform(
+        carla.Location(x=at.x, y=at.y, z=at.z), carla.Rotation(yaw=at.yaw)
+    )
 
 
 def place_at_stop_line_distance(
@@ -455,7 +540,13 @@ def place_at_stop_line_distance(
     (:func:`~autoware_carla_scenario.measures.stop_line_lane`), or back onto
     the lanelets before *spawn*'s, up to
     :data:`~autoware_carla_scenario.measures.AHEAD_RANGE_M`.  So *spawn* need
-    only be somewhere within that range before the stop line.
+    only be somewhere within that range before the stop line.  Only ``s``
+    and the lanelet change: *spawn*'s ``t`` and ``heading`` are kept, and
+    the measure is read for an ego standing with them (#3858).
+
+    A *distance_m* of 0 puts the front bumper on the stop line: the last
+    point before the measure stops reading it, as the measure reads a stop
+    line under the front bumper as 0 m ahead (#3857).
 
     Raises:
         ValueError: When no point of that lane is *distance_m* before a stop
@@ -474,10 +565,14 @@ def place_at_stop_line_distance(
     # spawn is looked at a little way into its own lanelet too.
     length = lanelet_length(spawn.lanelet_id)
     for s in (spawn.s, min(spawn.s + _NUDGE_M, length), max(spawn.s - _NUDGE_M, 0.0)):
-        at = to_carla_world(Lanelet2Pose(lanelet_id=spawn.lanelet_id, s=s))
         ahead = stop_line_lane(
-            carla.Transform(
-                carla.Location(x=at.x, y=at.y, z=at.z), carla.Rotation(yaw=at.yaw)
+            _transform(
+                Lanelet2Pose(
+                    lanelet_id=spawn.lanelet_id,
+                    s=s,
+                    t=spawn.t,
+                    heading=spawn.heading,
+                )
             ),
             ego_bumpers,
         )
@@ -506,11 +601,8 @@ def place_at_stop_line_distance(
         total += length
 
     def read_at(u: float) -> Optional[float]:
-        at = to_carla_world(_pose_on(lane, starts, lengths, u))
-        ego = carla.Transform(
-            carla.Location(x=at.x, y=at.y, z=at.z), carla.Rotation(yaw=at.yaw)
-        )
-        return stop_line_distance_between(ego, ego_bumpers)
+        pose = _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)
+        return stop_line_distance_between(_transform(pose), ego_bumpers)
 
     # The stop line is the one ahead of *spawn*; along the lane the distance
     # falls metre for metre, so the answer is near where that says, and is
@@ -542,4 +634,4 @@ def place_at_stop_line_distance(
             f"{spawn.lanelet_id} (lanelets {lane})"
         ),
     )
-    return _pose_on(lane, starts, lengths, u)
+    return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)

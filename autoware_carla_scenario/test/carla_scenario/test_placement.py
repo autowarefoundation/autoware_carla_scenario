@@ -156,6 +156,103 @@ def test_a_step_is_a_jump_unless_the_caller_allows_it() -> None:
         )
 
 
+def _stops_reading(s: float) -> float | None:
+    # Falls 1 per metre to 0 at s = 5.2, and reads nothing past it, as
+    # stop_line_distance_m does once the front bumper is past the line.
+    return None if s > 5.2 else 5.2 - s
+
+
+@pytest.mark.parametrize(("target", "expected"), [(0.1, 5.1), (0.3, 4.9), (0.0, 5.2)])
+def test_the_solver_finds_a_target_between_the_last_read_and_where_it_stops(
+    target: float, expected: float
+) -> None:
+    # Read at 5.0 (0.2) and 5.5 (nothing): 0.1 and 0 lie only between the
+    # last read and the edge, which no pair of reads straddles (#3857).
+    s = solve_along(_stops_reading, target, 0.0, 10.0)
+
+    assert s == pytest.approx(expected, abs=1e-3)
+    value = _stops_reading(s)
+    assert value is not None
+    assert value == pytest.approx(target, abs=1e-3)
+
+
+def test_the_solver_finds_a_target_between_where_it_starts_and_the_first_read() -> None:
+    # Read at 4.5 (nothing) and 5.0 (0.2): 0.1 lies between the edge and the
+    # first read.
+    def starts_reading(s: float) -> float | None:
+        return None if s < 4.8 else s - 4.8
+
+    s = solve_along(starts_reading, 0.1, 0.0, 10.0)
+
+    assert s == pytest.approx(4.9, abs=1e-3)
+
+
+def test_past_where_it_stops_reading_is_still_out_of_reach() -> None:
+    with pytest.raises(ValueError, match=r"cannot read 6: .* reads 0\.00 to 5\.20"):
+        solve_along(_stops_reading, 6.0, 0.0, 10.0)
+
+
+def _fixture_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MapManager, "_instance", None)
+    MapManager().initialize(
+        _DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm"
+    )
+
+
+def _stop_line_distance_at(pose: Lanelet2Pose, bumpers: Bumpers) -> float | None:
+    from autoware_carla_scenario.measures import stop_line_distance_between
+
+    at = to_carla_world(pose)
+    return stop_line_distance_between(
+        carla.Transform(
+            carla.Location(x=at.x, y=at.y, z=at.z), carla.Rotation(yaw=at.yaw)
+        ),
+        bumpers,
+    )
+
+
+@pytest.mark.parametrize("distance", [0.1, 0.3, 0.0])
+def test_the_fixture_map_s_stop_line_is_reached_up_to_the_line(
+    monkeypatch: pytest.MonkeyPatch, distance: float
+) -> None:
+    """Refused on lanelet 27, where the measure reads 0.06 m and then nothing
+    0.5 m further on (#3857).  0 m is the front bumper on the stop line, which
+    the measure reads as 0 m ahead."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=2.4, rear=2.4)
+
+    pose = place_at_stop_line_distance(
+        Lanelet2Pose(lanelet_id=27, s=60.0), distance, ego_bumpers=bumpers
+    )
+
+    value = _stop_line_distance_at(pose, bumpers)
+    assert value is not None
+    # Within solve_along's loose tolerance: 0.3 falls in a small step of the
+    # measure where the lane's heading changes.
+    assert value == pytest.approx(distance, abs=0.01)
+
+
+def test_the_fixture_map_s_stop_line_placement_keeps_the_spawn_s_t_and_heading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ego was moved onto the centreline and turned along the lane, and
+    the measure read for that pose, not the one it spawns at (#3858)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=2.4, rear=2.4)
+    spawn = Lanelet2Pose(lanelet_id=19, s=60.0, t=1.2, heading=0.3)
+
+    pose = place_at_stop_line_distance(spawn, 25.0, ego_bumpers=bumpers)
+
+    assert (pose.t, pose.heading) == (1.2, 0.3)
+    value = _stop_line_distance_at(pose, bumpers)
+    assert value is not None
+    assert value == pytest.approx(25.0, abs=0.01)
+
+
 def test_the_fixture_map_s_stop_line_distance_is_placed_across_a_vertex() -> None:
     """Refused on lanelet 439, where the measure steps 2.017 -> 1.976 m at a
     vertex of the lane (#2931)."""
