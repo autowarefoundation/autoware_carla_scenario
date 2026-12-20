@@ -688,10 +688,14 @@ def test_the_settings_read_from_the_environment() -> None:
             "9" * 400 + "GiB",
             id="size-400-digits-GiB",
         ),
+        # Within a float's range, but over the largest size taken (#3766).
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 309, id="size-309-digits"
+        ),
         pytest.param(
             "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE",
-            "9" * 308 + "GiB",
-            id="size-308-digits-GiB",
+            "9" * 300 + "GiB",
+            id="size-300-digits-GiB",
         ),
         pytest.param(
             "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 5000, id="size-5000-digits"
@@ -706,6 +710,9 @@ def test_the_settings_read_from_the_environment() -> None:
         ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "inf"),
         ("SCENARIO_CRASH_REPORT_LOG_LINES", "nan"),
         ("SCENARIO_CRASH_REPORT_LOG_LINES", "1e400"),
+        # #3766: over a C ssize_t, which a deque's maxlen takes.
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "99999999999999999999"),
+        ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "99999999999999999999"),
     ],
 )
 def test_a_setting_that_cannot_be_read_keeps_its_default(
@@ -728,6 +735,84 @@ def test_a_parser_overflow_keeps_the_default(
     assert settings == crash_report.Settings()
     assert "SCENARIO_CRASH_REPORT_LOG_LINES" in caplog.text
     assert "using the default" in caplog.text
+
+
+_SETTING_FIELDS = {
+    "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE": "max_file_size",
+    "SCENARIO_CRASH_REPORT_MAX_REPORTS": "max_reports",
+    "SCENARIO_CRASH_REPORT_LOG_LINES": "log_lines",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETTING_FIELDS))
+def test_the_largest_size_or_count_is_sys_maxsize(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: one rule for every unit and parser; the boundary pinned.
+    field_name = _SETTING_FIELDS[name]
+    settings = crash_report.read_settings({name: str(sys.maxsize)})
+    assert getattr(settings, field_name) == sys.maxsize
+    assert not caplog.text
+    settings = crash_report.read_settings({name: str(sys.maxsize + 1)})
+    assert settings == crash_report.Settings()
+    assert "too large" in caplog.text
+
+
+def test_the_largest_size_holds_for_every_unit() -> None:
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    for unit, factor in crash_report._SIZE_UNITS.items():
+        largest = sys.maxsize // factor
+        assert _parse_size("N", f"{largest}{unit}") == largest * factor
+        with pytest.raises(ValueError, match="too large"):
+            _parse_size("N", f"{largest + 1}{unit}")
+    # Exact, not a float's: 4.1 MB is 4100000 bytes, not 4099999.
+    assert _parse_size("N", "4.1mb") == 4_100_000
+    # A fraction of a byte is cut, as before.
+    assert _parse_size("N", "1.5") == 1
+    assert _parse_size("N", "1.5MiB") == 1024**2 * 3 // 2
+
+
+@pytest.mark.parametrize(
+    "name", ["SCENARIO_CRASH_REPORT_LOG_LINES", "SCENARIO_CRASH_REPORT_MAX_REPORTS"]
+)
+def test_a_count_too_large_does_not_stop_the_install(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #3766: a count over a C ssize_t passed the parser, and the log
+    # buffer's deque(maxlen=) raised OverflowError in install(), which wraps
+    # every run.
+    monkeypatch.setenv(name, "99999999999999999999")
+    with _installed(tmp_path, monkeypatch):
+        reporter = crash_report._REPORTER[0]
+        assert reporter is not None
+        assert reporter.settings == crash_report.Settings()
+        assert reporter.log_buffer.lines.maxlen == crash_report.Settings().log_lines
+    assert "too large" in caplog.text
+
+
+def test_a_value_that_cannot_be_read_is_shown_cut(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: a value of thousands of characters is not logged whole.
+    for name in (*_SETTING_FIELDS, "SCENARIO_CRASH_REPORT_ITEMS"):
+        caplog.clear()
+        crash_report.read_settings({name: "9" * 5000})
+        assert name in caplog.text
+        assert "(5000 characters)" in caplog.text
+        assert "9" * 100 not in caplog.text
+    caplog.clear()
+
+    def overflow(name: str, text: str, **_: object) -> int:
+        raise OverflowError("overflow")
+
+    monkeypatch.setattr(crash_report, "_parse_count", overflow)
+    crash_report.read_settings({"SCENARIO_CRASH_REPORT_LOG_LINES": "7" * 5000})
+    assert "(5000 characters)" in caplog.text
+    assert "7" * 100 not in caplog.text
 
 
 def test_a_report_holds_only_the_items_chosen(

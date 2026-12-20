@@ -18,10 +18,11 @@ the reports (sentry_sdk, faulthandler).
 
 from __future__ import annotations
 
-import math
 import re
 import shlex
+import sys
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from typing import Optional
 
 __all__ = [
@@ -85,6 +86,23 @@ _SIZE_UNITS = {
 }
 
 
+#: The largest size or count a setting takes: a larger one is refused, its
+#: default kept, rather than overflow what takes it later (a
+#: ``deque(maxlen=)`` takes a C ``ssize_t``; #3766).
+_LARGEST = sys.maxsize
+#: How much of a value that cannot be read a warning shows.
+_SHOWN_LENGTH = 40
+
+
+def _shown(text: str) -> str:
+    """*text* as a warning shows it: its ``repr``, cut to its first
+    :data:`_SHOWN_LENGTH` characters when longer, so that a value of
+    thousands of digits is not written to the log whole (#3766)."""
+    if len(text) <= _SHOWN_LENGTH:
+        return repr(text)
+    return f"{text[:_SHOWN_LENGTH]!r}... ({len(text)} characters)"
+
+
 @dataclass(frozen=True)
 class Settings:
     """What a crash report holds, what of it is sent, and how large it gets.
@@ -131,7 +149,7 @@ def _parse_items(name: str, text: str) -> frozenset[str]:
             chosen.add(word)
         else:
             raise ValueError(
-                f"{name}: unknown item {word!r} (one of {', '.join(ITEMS)}, "
+                f"{name}: unknown item {_shown(word)} (one of {', '.join(ITEMS)}, "
                 "all, none, or -<item>)"
             )
     return frozenset(chosen)
@@ -140,18 +158,23 @@ def _parse_items(name: str, text: str) -> frozenset[str]:
 def _parse_size(name: str, text: str) -> int | None:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*", text.lower())
     if match is None or match.group(2) not in _SIZE_UNITS:
-        raise ValueError(f"{name}: {text!r} is not a size (1MiB, 512KB, 1048576)")
-    number = float(match.group(1))
-    product = number * _SIZE_UNITS[match.group(2)]
-    if not math.isfinite(product):
-        # More digits than a float holds: ``int()`` would raise
-        # OverflowError, which is no reason to stop a run (#3766).
-        raise ValueError(f"{name}: {text!r} is too large a size")
+        raise ValueError(f"{name}: {_shown(text)} is not a size (1MiB, 512KB, 1048576)")
+    number = Decimal(match.group(1))
+    # Exactly, whatever its digits: a float overflowed past ~1e308 and
+    # rounded past 2**53 (#3766).  The precision holds every digit of the
+    # product, which is then cut to whole bytes, as before.
+    with localcontext() as context:
+        context.prec = len(match.group(1)) + 20
+        product = number * _SIZE_UNITS[match.group(2)]
+    if product > _LARGEST:
+        raise ValueError(f"{name}: {_shown(text)} is too large a size")
     size = int(product)
     if size == 0:
         if number != 0:
             # Only a literal 0 is no limit: 0.5 (bytes) is not.
-            raise ValueError(f"{name}: {text!r} is less than a byte (0: no limit)")
+            raise ValueError(
+                f"{name}: {_shown(text)} is less than a byte (0: no limit)"
+            )
         return None
     return size
 
@@ -162,7 +185,9 @@ def _parse_count(name: str, text: str, *, zero_is_none: bool) -> int | None:
     except ValueError:
         count = -1
     if count < 0 or (count == 0 and not zero_is_none):
-        raise ValueError(f"{name}: {text!r} is not a whole number of at least 1")
+        raise ValueError(f"{name}: {_shown(text)} is not a whole number of at least 1")
+    if count > _LARGEST:
+        raise ValueError(f"{name}: {_shown(text)} is too large a number")
     if count == 0:
         return None
     return count

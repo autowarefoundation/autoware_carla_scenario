@@ -142,6 +142,7 @@ from .crash_report_settings import _parse_count as _parse_count
 from .crash_report_settings import _parse_items as _parse_items
 from .crash_report_settings import _parse_size as _parse_size
 from .crash_report_settings import _safe_name as _safe_name
+from .crash_report_settings import _shown as _shown
 from .crash_report_settings import _truncate as _truncate
 from .crash_report_settings import (
     pin_map_source,
@@ -237,7 +238,10 @@ def read_settings(environ: Mapping[str, str] | None = None) -> Settings:
             # is a value that cannot be read too, whatever the setting
             # (#3766).
             logger.warning(
-                "%s: %r cannot be read (%s); using the default", name, text, exc
+                "%s: %s cannot be read (%s); using the default",
+                name,
+                _shown(text),
+                exc,
             )
 
     read(ITEMS_ENV, "items", _parse_items)
