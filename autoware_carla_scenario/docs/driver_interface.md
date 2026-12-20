@@ -978,7 +978,7 @@ and neither is a `stop_line` line string nothing refers to. The file is
 `heading_rad` is the way the lane runs across the line. A map without any
 writes an empty list; a run that cannot write it says so and goes on. The STL
 driver policy stops before the first its route crosses, stands for a second,
-and goes on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](../../stl_driver/docs/RULES.md));
+and goes on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md));
 that is what `temporary_stop_at_stop_lines` checks (1 s at no more than
 0.1 m/s).
 
