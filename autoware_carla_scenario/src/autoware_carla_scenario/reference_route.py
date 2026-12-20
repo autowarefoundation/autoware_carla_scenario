@@ -25,6 +25,7 @@ with the route frame by frame, as AlpaSim's ``GroundTruthScorer`` does.
 
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence, Union
@@ -381,23 +382,139 @@ def _length(points: np.ndarray) -> float:
     return float(np.hypot(*(points[1:] - points[:-1]).T).sum())
 
 
-def _project(points: np.ndarray, p: tuple[float, float]) -> tuple[float, float]:
-    """The distance from *p* to the polyline through *points* (``n x 2``,
-    ``n >= 2``) and how far along it, in metres, its nearest point is: the
-    first such point, as shapely's ``project`` takes it."""
-    a = points[:-1]
-    d = points[1:] - a
-    lengths = np.hypot(d[:, 0], d[:, 1])
-    length2 = lengths * lengths
-    rel = np.array(p, dtype=float) - a
-    with np.errstate(invalid="ignore", divide="ignore"):
-        k = np.where(length2 > 0.0, (rel * d).sum(axis=1) / length2, 0.0)
-    k = np.clip(k, 0.0, 1.0)
-    nearest = a + d * k[:, None]
-    gaps = np.hypot(nearest[:, 0] - p[0], nearest[:, 1] - p[1])
-    i = int(np.argmin(gaps))
-    before = float(lengths[:i].sum())
-    return float(gaps[i]), before + float(k[i] * lengths[i])
+#: Segments a leaf of :class:`_Polyline`'s tree holds.
+_LEAF = 16
+
+#: Coordinates beyond this may overflow a gap's squares: every segment is read.
+_HUGE = 1e150
+
+
+class _Polyline:
+    """The polyline through *points* (``n x 2``, ``n >= 2``), indexed for
+    finding the point nearest a given one on its first segments (#3812).
+
+    A frame's ``progress_rel`` projects the ego onto the route sampled so
+    far: the polyline's first segments.  Projecting onto each prefix anew is
+    quadratic in the frames, so the segments sit in a tree of index ranges,
+    each node holding its segments' bounding box, searched nearest box first.
+    The gaps are computed on the segments the search reaches as on all of
+    them before, and a box is skipped only when it lies farther than the
+    best gap by more than rounding could account for: the segment found, the
+    gap and the point along it are the ones a search of every segment finds.
+    The length before the segment is a cumulative sum, so ``along`` can
+    differ from a pairwise sum of the prefix in its last bits.
+    """
+
+    def __init__(self, points: np.ndarray) -> None:
+        a = points[:-1]
+        d = points[1:] - a
+        lengths = np.hypot(d[:, 0], d[:, 1])
+        self._a = a
+        self._d = d
+        self._lengths = lengths
+        self._length2 = lengths * lengths
+        #: The leaf the last search found its segment in.
+        self._last = 0
+        #: The length of the first i segments, at index i.
+        self.cumulative = np.concatenate(([0.0], np.cumsum(lengths)))
+        finite = bool(np.isfinite(points).all())
+        self._scale = float(np.abs(points).max()) if finite else math.inf
+        #: No box bounds a gap that is not finite: every segment is read.
+        self._exhaustive = not self._scale < _HUGE
+        low = np.minimum(points[:-1], points[1:])
+        high = np.maximum(points[:-1], points[1:])
+        starts = np.arange(0, len(a), _LEAF)
+        # Each level's boxes as Python floats, leaves first.
+        self._levels: list[list[tuple[float, float, float, float]]] = []
+        low = np.minimum.reduceat(low, starts)
+        high = np.maximum.reduceat(high, starts)
+        while True:
+            self._levels.append(
+                list(
+                    zip(
+                        low[:, 0].tolist(),
+                        low[:, 1].tolist(),
+                        high[:, 0].tolist(),
+                        high[:, 1].tolist(),
+                    )
+                )
+            )
+            if len(low) == 1:
+                break
+            pairs = np.arange(0, len(low), 2)
+            low = np.minimum.reduceat(low, pairs)
+            high = np.maximum.reduceat(high, pairs)
+
+    def _gaps(
+        self, lo: int, hi: int, p: tuple[float, float]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The distances from *p* to segments ``lo`` to ``hi - 1`` and where
+        along each its nearest point is, as a fraction of it."""
+        a = self._a[lo:hi]
+        d = self._d[lo:hi]
+        length2 = self._length2[lo:hi]
+        rel = np.array(p, dtype=float) - a
+        with np.errstate(invalid="ignore", divide="ignore"):
+            k = np.where(length2 > 0.0, (rel * d).sum(axis=1) / length2, 0.0)
+        k = np.clip(k, 0.0, 1.0)
+        nearest = a + d * k[:, None]
+        gaps = np.hypot(nearest[:, 0] - p[0], nearest[:, 1] - p[1])
+        return gaps, k
+
+    def project(self, p: tuple[float, float], segments: int) -> tuple[float, float]:
+        """The distance from *p* to the polyline's first *segments* segments
+        (``>= 1``) and how far along them, in metres, their nearest point is:
+        the first such point, as shapely's ``project`` takes it."""
+        px, py = p
+        if self._exhaustive or not (abs(px) < _HUGE and abs(py) < _HUGE):
+            gaps, k = self._gaps(0, segments, p)
+            i = int(np.argmin(gaps))
+            return float(gaps[i]), self._along(i, float(k[i]))
+        # A box nearer than the best gap by less than this may hold a segment
+        # whose computed gap ties it or beats it; rounding is far smaller.
+        slack = 1e-9 * (1.0 + max(self._scale, abs(px), abs(py)))
+        top = len(self._levels) - 1
+        # Start from the leaf the last search ended in: the ego moves little
+        # from frame to frame, so its gap prunes most of the tree at once.
+        first = min(self._last, (segments - 1) // _LEAF)
+        best_gap, best_i, best_k = self._leaf(first, segments, p)
+        heap: list[tuple[float, int, int]] = [(0.0, top, 0)]
+        while heap:
+            bound, level, node = heapq.heappop(heap)
+            if bound > best_gap + slack:
+                break
+            if level == 0:
+                if node != first:
+                    gap, at, fraction = self._leaf(node, segments, p)
+                    if gap < best_gap or (gap == best_gap and at < best_i):
+                        best_gap, best_i, best_k = gap, at, fraction
+                continue
+            span = _LEAF << (level - 1)
+            boxes = self._levels[level - 1]
+            for child in (2 * node, 2 * node + 1):
+                if child >= len(boxes) or child * span >= segments:
+                    continue
+                x0, y0, x1, y1 = boxes[child]
+                bound = math.hypot(
+                    max(x0 - px, 0.0, px - x1), max(y0 - py, 0.0, py - y1)
+                )
+                if bound <= best_gap + slack:
+                    heapq.heappush(heap, (bound, level - 1, child))
+        self._last = best_i // _LEAF
+        return best_gap, self._along(best_i, best_k)
+
+    def _leaf(
+        self, leaf: int, segments: int, p: tuple[float, float]
+    ) -> tuple[float, int, float]:
+        """The gap from *p* to the nearest of the leaf's segments among the
+        first *segments*, that segment and the fraction along it."""
+        lo = leaf * _LEAF
+        gaps, k = self._gaps(lo, min(lo + _LEAF, segments), p)
+        j = int(np.argmin(gaps))
+        return float(gaps[j]), lo + j, float(k[j])
+
+    def _along(self, i: int, k: float) -> float:
+        return float(self.cumulative[i]) + float(k * self._lengths[i])
 
 
 def route_readings(
@@ -423,27 +540,35 @@ def route_readings(
     """
     points = np.asarray(route.points, dtype=float)
     total = _length(points)
+    whole = _Polyline(points)
     timed = route.times_s is not None
     present = [i for i, entry in enumerate(track) if entry is not None]
     expected = np.zeros((0, 2))
-    if timed and present:
-        expected = np.array(
-            [route.position_at(_entry(track, i)[0]) for i in present], dtype=float
+    if route.times_s is not None and present:
+        # route.position_at at every frame's time, in one call per axis.
+        at = np.array([_entry(track, i)[0] for i in present], dtype=float)
+        expected = np.column_stack(
+            (
+                np.interp(at, route.times_s, points[:, 0]),
+                np.interp(at, route.times_s, points[:, 1]),
+            )
         )
+    so_far = _Polyline(expected) if len(expected) >= 2 else None
     readings: list[RouteReading] = [_UNREAD] * len(track)
     measured: list[RouteReading] = []
     for n, i in enumerate(present):
         _, x, y = _entry(track, i)
-        gap, along = _project(points, (x, y))
+        gap, along = whole.project((x, y), len(points) - 1)
         progress_rel: Optional[float] = None
         location: Optional[float] = None
         if timed:
             ex, ey = expected[n]
             location = math.hypot(x - float(ex), y - float(ey))
-            so_far = expected[: n + 1]
-            so_far_length = _length(so_far)
-            if so_far_length > 0.0:
-                progress_rel = _project(so_far, (x, y))[1] / so_far_length
+            # The route so far: the expected points up to this frame's.
+            if so_far is not None and n >= 1:
+                so_far_length = float(so_far.cumulative[n])
+                if so_far_length > 0.0:
+                    progress_rel = so_far.project((x, y), n)[1] / so_far_length
         measured.append(RouteReading(along / total, progress_rel, gap, location, total))
     # AlpaSim's first two steps: given, not measured.
     if len(measured) > 2:

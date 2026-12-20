@@ -1883,7 +1883,10 @@ a search first asks for a sight distance (`route/sight.py`):
   **1.3 m** above the ground at its middle and **1.5 m** ahead and behind --
   crosses no occupied voxel (the metre next to either end is not tested).
 * A lane's sight distance is how far back along it a car is seen without a
-  break (100 m when seen all the way, or the lane's length when it is shorter);
+  break: the last step it is seen at before the first it is not (0 m when it
+  is not seen even where the lane enters the junction; 100 m when seen all
+  the way, or the lane's length when it is shorter, so a lane hidden only at
+  100 m measures 99 m);
   the side's is the shortest of its lanes'. A side with no member has none:
   a sight range on it matches nothing.
 
