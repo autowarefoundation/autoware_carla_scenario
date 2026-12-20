@@ -10,17 +10,25 @@ and after it, on the new one:
 - **breaking**: the verdict changed (passed / failed), a condition was
   satisfied in one run and not the other, a condition or an actor is in only
   one of them, a condition was first satisfied more than *time_tolerance*
-  seconds apart, or an actor's path drifted more than *position_tolerance*
-  metres (horizontally, at the same simulated time);
+  seconds apart, an actor's path drifted more than *position_tolerance*
+  metres (horizontally, at the same simulated time), an actor or a prop
+  appeared or was gone more than *time_tolerance* seconds apart or was gone
+  (``actor_gone``, ``prop_gone``) in one run only (#3817), or a prop is in
+  one run only, stood more than *position_tolerance* metres apart or has
+  another blueprint (#3818);
 - **notes**: what changed but does not change the scenario -- a condition's
-  message, the run's length within tolerance, the largest drift within it.
+  message, the run's length within tolerance, the largest drift within it,
+  an actor or a prop appearing or gone a little earlier or later, a prop
+  standing a little apart.
 
 The runs are read from what every run writes into its output directory:
 ``*_result.json`` and ``*.trajectory.jsonl`` (``trajectory_recorder``), whose
 format both releases share.  Actors are matched by role (the ``role_name``
-the scenario gives them), conditions by their label; ids and frame numbers
-are each run's own and are not compared.  Nothing here imports the run's
-framework, so the two runs can come from releases far apart.
+the scenario gives them), props by name (the one the action gave them;
+unnamed ones of a blueprint, by where they stand), conditions by their
+label; ids and frame numbers are each run's own and are not compared.
+Nothing here imports the run's framework, so the two runs can come from
+releases far apart.
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
@@ -67,6 +76,25 @@ class _Run:
     first_satisfied: dict[str, float]
     #: role -> [(t, x, y)]
     paths: dict[str, list[tuple[float, float, float]]]
+    #: role -> the simulated time of its ``actor_gone`` record
+    gone: dict[str, float] = field(default_factory=dict)
+    #: a prop's name (or, for one with none, its blueprint) -> those props
+    props: dict[str, list[_Prop]] = field(default_factory=dict)
+
+
+@dataclass
+class _Prop:
+    """A prop, from its ``prop`` records (one when it appears, one each time
+    it moved) and its ``prop_gone`` record."""
+
+    type_id: str
+    #: the simulated time of its first ``prop`` record
+    first_t: Optional[float]
+    #: (x, y) of its first and of its last ``prop`` record
+    first: Optional[tuple[float, float]]
+    last: Optional[tuple[float, float]]
+    #: the simulated time of its ``prop_gone`` record
+    gone_t: Optional[float] = None
 
 
 @dataclass
@@ -173,9 +201,31 @@ def _read(directory: Path) -> _Run:
     names = _roles(records)
     paths: dict[str, list[tuple[float, float, float]]] = {}
     first_satisfied: dict[str, float] = {}
+    gone: dict[str, float] = {}
+    props: dict[str, list[_Prop]] = {}
+    #: the props standing, by id (an id CARLA may hand a later actor once
+    #: the prop is gone)
+    standing: dict[int, _Prop] = {}
     for record in records:
         kind = record.get("type")
         t = _number(record.get("t"))
+        if kind in ("actor_gone", "prop", "prop_gone") and not isinstance(
+            record.get("id"), int
+        ):
+            continue
+        if kind == "actor_gone":
+            name = names.get(record["id"])
+            if name is not None and t is not None:
+                gone[name] = t
+            continue
+        if kind == "prop":
+            _read_prop(record, t, standing, props)
+            continue
+        if kind == "prop_gone":
+            prop = standing.pop(record["id"], None)
+            if prop is not None:
+                prop.gone_t = t
+            continue
         if kind == "tick" and t is not None:
             for state in record.get("actors") or []:
                 if not isinstance(state, list) or len(state) < 3:
@@ -201,7 +251,35 @@ def _read(directory: Path) -> _Run:
         conditions=conditions,
         first_satisfied=first_satisfied,
         paths=paths,
+        gone=gone,
+        props=props,
     )
+
+
+def _read_prop(
+    record: dict[str, Any],
+    t: Optional[float],
+    standing: dict[int, _Prop],
+    props: dict[str, list[_Prop]],
+) -> None:
+    """Take in a ``prop`` record: a prop appearing, or one standing moved."""
+    pose = record.get("pose")
+    where: Optional[tuple[float, float]] = None
+    if isinstance(pose, list) and len(pose) >= 2:
+        x, y = _number(pose[0]), _number(pose[1])
+        if x is not None and y is not None:
+            where = (x, y)
+    prop = standing.get(record["id"])
+    if prop is not None:
+        if where is not None:
+            prop.last = where
+        return
+    type_id = str(record.get("type_id") or "")
+    name = record.get("name")
+    key = f"prop {name}" if isinstance(name, str) and name else f"prop ({type_id})"
+    prop = _Prop(type_id=type_id, first_t=t, first=where, last=where)
+    standing[record["id"]] = prop
+    props.setdefault(key, []).append(prop)
 
 
 def _verdict(passed: Optional[bool]) -> str:
@@ -224,6 +302,120 @@ def _max_drift(
         if drift > worst:
             worst, when = drift, t
     return worst, when, shared
+
+
+def _pair_props(before: list[_Prop], after: list[_Prop]) -> list[tuple[_Prop, _Prop]]:
+    """The props of one name (or unnamed of one blueprint) paired: each, in
+    the order they appeared, with the nearest one left of the other run."""
+    if len(before) == 1 and len(after) == 1:
+        return [(before[0], after[0])]
+
+    def order(prop: _Prop) -> tuple[float, float, float]:
+        x, y = prop.first or (math.inf, math.inf)
+        return (math.inf if prop.first_t is None else prop.first_t, x, y)
+
+    left = sorted(after, key=order)
+    pairs = []
+    for prop in sorted(before, key=order):
+        nearest = min(left, key=partial(_sort_apart, prop))
+        left.remove(nearest)
+        pairs.append((prop, nearest))
+    return pairs
+
+
+def _sort_apart(a: _Prop, b: _Prop) -> float:
+    apart = _apart(a, b)
+    return math.inf if apart is None else apart
+
+
+def _apart(a: _Prop, b: _Prop) -> Optional[float]:
+    """How far apart (m, horizontally) two props stood: where they appeared
+    or where they were last, whichever is further; ``None`` when a pose is
+    unknown (a record without a finite one)."""
+    worst = 0.0
+    for p, q in ((a.first, b.first), (a.last, b.last)):
+        if p is None or q is None:
+            return None
+        worst = max(worst, math.hypot(p[0] - q[0], p[1] - q[1]))
+    return worst
+
+
+def _compare_lifetime(
+    what: str,
+    first: tuple[Optional[float], Optional[float]],
+    gone: tuple[Optional[float], Optional[float]],
+    time_tolerance: float,
+    breaking: list[str],
+    notes: list[str],
+) -> None:
+    """Compare when *what* first appeared and when it was gone in the two
+    runs (#3817): gone in one run only, or either more than *time_tolerance*
+    apart, is breaking; less is a note."""
+    for event, (t_a, t_b) in (("appeared", first), ("gone", gone)):
+        if t_a is None and t_b is None:
+            continue
+        if t_a is None or t_b is None:
+            # Only a ``gone`` time can be missing in one run: the other
+            # run kept it to the end.
+            breaking.append(
+                f"{what}: {event} at {t_a:.2f} s before, not after"
+                if t_a is not None
+                else f"{what}: {event} at {t_b:.2f} s after, not before"
+            )
+            continue
+        if abs(t_a - t_b) > _SAME_TICK_S:
+            line = f"{what}: {event} at {t_a:.2f} s -> {t_b:.2f} s"
+            (breaking if abs(t_a - t_b) > time_tolerance else notes).append(line)
+
+
+def _compare_props(
+    a: _Run,
+    b: _Run,
+    position_tolerance: float,
+    time_tolerance: float,
+    breaking: list[str],
+    notes: list[str],
+) -> None:
+    """Compare the props of the two runs (#3818): in one run only, another
+    blueprint, standing more than *position_tolerance* apart, or appearing
+    or gone at another time."""
+    for key in sorted(a.props.keys() | b.props.keys()):
+        before, after = a.props.get(key, []), b.props.get(key, [])
+        if not after:
+            breaking.append(f"{key}: only before")
+            continue
+        if not before:
+            breaking.append(f"{key}: only after")
+            continue
+        if len(before) != len(after):
+            breaking.append(f"{key}: {len(before)} before, {len(after)} after")
+            continue
+        pairs = _pair_props(before, after)
+        for index, (p, q) in enumerate(pairs):
+            what = key if len(pairs) == 1 else f"{key} #{index + 1}"
+            if p.type_id != q.type_id:
+                breaking.append(
+                    f"{what}: blueprint {p.type_id or 'none'} before, "
+                    f"{q.type_id or 'none'} after"
+                )
+            apart = _apart(p, q)
+            if apart is None:
+                pass
+            elif apart > position_tolerance:
+                breaking.append(
+                    f"{what}: stood {apart:.2f} m apart (more than "
+                    f"{position_tolerance:g} m)"
+                )
+            elif apart > 0:
+                notes.append(f"{what}: stood at most {apart:.3f} m apart")
+            _compare_lifetime(
+                what,
+                (p.first_t, q.first_t),
+                (p.gone_t, q.gone_t),
+                time_tolerance,
+                breaking,
+                notes,
+            )
 
 
 def _check_tolerance(name: str, value: float) -> float:
@@ -304,6 +496,14 @@ def compare_runs(
         if role not in a.paths:
             breaking.append(f"actor {role}: only after")
             continue
+        _compare_lifetime(
+            f"actor {role}",
+            (a.paths[role][0][0], b.paths[role][0][0]),
+            (a.gone.get(role), b.gone.get(role)),
+            time_tolerance,
+            breaking,
+            notes,
+        )
         drift, when, shared = _max_drift(a.paths[role], b.paths[role])
         if shared == 0:
             breaking.append(f"actor {role}: the runs share no simulated time")
@@ -317,4 +517,5 @@ def compare_runs(
             )
         elif drift > 0:
             notes.append(f"actor {role}: drifted at most {drift:.3f} m")
+    _compare_props(a, b, position_tolerance, time_tolerance, breaking, notes)
     return comparison
