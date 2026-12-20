@@ -441,8 +441,7 @@ def _line_s(
     lanelet: ConstLanelet, line: Sequence[tuple[float, float]], length: float
 ) -> float:
     """Where on *lanelet* (of centreline *length*) the stop line *line* is (m
-    along it): minus infinity when it lies before *lanelet*, infinity past it
-    (:meth:`MapFeatures._stop_line_s`)."""
+    along it): minus infinity when it lies before *lanelet*, infinity past it."""
     mx = sum(p[0] for p in line) / len(line)
     my = sum(p[1] for p in line) / len(line)
     s, _t = _arc(lanelet, mx, my)
@@ -1239,45 +1238,29 @@ class MapFeatures:
             self._stop_index = StopLineIndex(self)
         return self._stop_index
 
-    def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
-        """Where on *lanelet* *element*'s stop line is (m along it), or -1.
-
-        -1 when the stop line lies before *lanelet* or past it: the junction
-        lanelets after a stop line often carry the same light.  An element
-        without a stop line stops at the lanelet's end.
-        """
-        s = self._stop_line_s(lanelet, element)
-        return s if math.isfinite(s) else -1.0
-
-    def _stop_line_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
-        """Where on *lanelet* *element*'s stop line is (m along it): minus
-        infinity when it lies before *lanelet*, infinity past it, and the
-        lanelet's end for an element without a stop line."""
-        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
-
-        length = self.length(lanelet)
-        lines = regulatory_element_stop_lines(element, set())
-        if not lines:
-            return length
-        line = [(float(p.x), float(p.y)) for p in lines[0]]
-        if not line:
-            return length
-        return _line_s(lanelet, line, length)
-
     def traffic_light_stops(self, lanelet: ConstLanelet) -> list[tuple[float, int]]:
         """The traffic lights it stops for, as ``(s, element id)``.
 
-        ``s`` (m along it) is where the light's stop line is; a light whose
-        stop line is not on it (on the lane before, say) is left out.
+        ``s`` (m along it) is where the light's stop line lies across it, as
+        the stop-line index has it (:attr:`stop_lines`); a light it names
+        without any stop line stops at its end.
         """
+        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
+        from .stop_index import TRAFFIC_LIGHT  # noqa: PLC0415
+
         key = int(lanelet.id)
         if key not in self._stops:
-            stops: list[tuple[float, int]] = []
-            for element in lanelet.regulatoryElements:
-                if MapFeatures.is_traffic_light(element):
-                    s = self._stop_s(lanelet, element)
-                    if s >= 0.0:
-                        stops.append((s, int(element.id)))
+            stops = [
+                (record.s, record.element_id)
+                for record in self.stop_lines.on(key)
+                if record.kind == TRAFFIC_LIGHT
+            ]
+            stops += [
+                (self.length(lanelet), int(element.id))
+                for element in lanelet.regulatoryElements
+                if MapFeatures.is_traffic_light(element)
+                and not regulatory_element_stop_lines(element, set())
+            ]
             self._stops[key] = stops
         return self._stops[key]
 

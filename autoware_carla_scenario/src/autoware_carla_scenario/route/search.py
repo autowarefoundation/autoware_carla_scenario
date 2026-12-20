@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -77,6 +77,8 @@ if TYPE_CHECKING:
 
     from lanelet2.core import ConstLanelet, LaneletMap, RegulatoryElement
     from lanelet2.routing import RoutingGraph
+
+    from .stop_index import StopLineAhead
 
 # junction_turn is route.geometry's, re-exported where it used to be defined.
 __all__ = ["find_route_matches", "junction_turn", "lane_shape"]
@@ -392,20 +394,34 @@ class _Search:
         f = self.features
         end = math.fsum(f.length(ll) for ll in lanelets[:-1])
         end += f.length(lanelets[-1]) if end_s is None else end_s
-        start = max(0.0, end - STOP_LINE_WINDOW_M)
         way = [*lanelets, *after]
-        for value, kinds in wanted:
-            found = f.stop_lines.next_stop_line(
-                way,
-                start,
-                kinds=kinds,
-                horizon=end + STOP_LINE_WINDOW_M - start,
-                then_any=then_any,
-                boundary=True,
+        return all(
+            tristate_holds(
+                value, self._line_near(way, end, kinds, then_any) is not None
             )
-            if not tristate_holds(value, found is not None):
-                return False
-        return True
+            for value, kinds in wanted
+        )
+
+    def _line_near(
+        self,
+        way: Sequence[ConstLanelet],
+        at: float,
+        kinds: Iterable[str],
+        then_any: bool = False,
+    ) -> Optional[StopLineAhead]:
+        """The first stop line of one of *kinds* within
+        :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of *at* metres
+        along *way* (then, with *then_any*, any way on), a line at a
+        junction's entry read at that entry."""
+        start = max(0.0, at - STOP_LINE_WINDOW_M)
+        return self.features.stop_lines.next_stop_line(
+            way,
+            start,
+            kinds=kinds,
+            horizon=at + STOP_LINE_WINDOW_M - start,
+            then_any=then_any,
+            boundary=True,
+        )
 
     def _junction_holds(
         self,
@@ -566,14 +582,7 @@ class _Search:
         f = self.features
         lead = [] if entry is None else [entry]
         boundary = math.fsum(f.length(ll) for ll in lead)
-        start = max(0.0, boundary - STOP_LINE_WINDOW_M)
-        found = f.stop_lines.next_stop_line(
-            [*lead, *way],
-            start,
-            kinds=(TRAFFIC_LIGHT,),
-            horizon=boundary + STOP_LINE_WINDOW_M - start,
-            boundary=True,
-        )
+        found = self._line_near([*lead, *way], boundary, (TRAFFIC_LIGHT,))
         lights = (
             [] if found is None else [f.stop_lines.element(found.record.element_id)]
         )
