@@ -245,6 +245,10 @@ two first touch, so the impact is measured from the frame *before* it: that
 frame's speeds, and its boxes moved on along their velocities to the
 instant they first touch, no later than the impact frame
 (`autoware_carla_scenario.impact`, `first_contact`, `contact_window_s`).
+The point is read 5 cm past first touch, as a bumper crushes, so that two
+faces meeting square read the middle of their overlap; a road user whose box
+has no area (a point or a segment) is read at first touch, on the face it
+hits.
 What it measures holds from the impact to the end of the run. Like the
 weaving, they read the run so far, which only the replay of the recorded frames gathers:
 `read_metric` reads nothing of them off a live world.

@@ -44,7 +44,9 @@ form, by the separating axes of the two boxes,
 :func:`sweep_to_contact`), takes that frame's speeds, and the contact point
 a bumper's crush (:data:`CONTACT_DEPTH_M`) past first touch, so that two
 faces meeting square still read the middle of their overlap and not the one
-corner that touches first.
+corner that touches first.  A box of no area (a point or a segment) has no
+overlap to take in, and pushed in would be inside the ego's box on no face:
+its contact point is the one of first touch.
 
 The velocities are what CARLA reports, checked against how far the actor
 moved since the tick before (:func:`moving_velocity`): CARLA reports 0 for
@@ -498,8 +500,10 @@ def first_contact(
     before the impact, Euro NCAP's -- and the contact point (the middle of
     the overlap, as :func:`measure_impact` reads it) :data:`CONTACT_DEPTH_M`
     along their relative motion past first touch (half-way through their
-    overlap if they cross in less).  :attr:`ImpactMeasurement.contact_time_s` is the instant
-    of first touch.
+    overlap if they cross in less); at first touch itself for an other box
+    of no area (a point or a segment), which has no overlap to take in and
+    pushed in would be wholly inside the ego's box, on none of its faces.
+    :attr:`ImpactMeasurement.contact_time_s` is the instant of first touch.
 
     ``None`` when the boxes do not touch in that window along their motion:
     they already overlap from before *earliest_s*, or their motion does not
@@ -517,7 +521,10 @@ def first_contact(
         other_velocity[0] - ego_velocity[0], other_velocity[1] - ego_velocity[1]
     )
     t_contact = t_enter
-    if relative > 0.0:
+    # A box of no area (a point or a segment, #1997) has no overlap with the
+    # ego's to take in: pushed in, it is wholly inside the ego's box and
+    # crosses no face (#3746).  At first touch it is on the face it hits.
+    if relative > 0.0 and _has_area(other_box):
         t_contact = min(t_enter + CONTACT_DEPTH_M / relative, (t_enter + t_exit) / 2.0)
     found = measure_impact(
         _moved(ego_box, ego_velocity, t_contact),
@@ -568,18 +575,78 @@ def _overlap_contact(ego_box: Box, other_box: Box, axes: _Axes) -> tuple[str, Po
     if len(met) == 1:
         name, a, b = met[0]
         return (name, _in_ego(_face_point(a, b, other_box), axes))
-    # Across both sides, or wholly inside the ego's box: its centre, on the
-    # side it is towards.
     point = _in_ego(box_centre(other_box), axes)
+    if not met and not _has_area(other_box):
+        # A point or a segment wholly inside the ego's box (#3746): the face
+        # nearest it, and the point of that face nearest it.
+        return _nearest_face(point, axes, ego_box)
+    # Across both sides, or a box wholly inside the ego's box: its centre, on
+    # the side it is towards.
     return ("right" if point[1] >= 0.0 else "left", point)
 
 
+def _has_area(box: Box) -> bool:
+    """Whether *box* has an area: not a point or a segment (#1997)."""
+    count = len(box)
+    twice = 0.0
+    for i in range(count):
+        p, q = box[i], box[(i + 1) % count]
+        twice += p[0] * q[1] - q[0] * p[1]
+    return abs(twice) > 1e-12
+
+
+def _nearest_face(point: Point, axes: _Axes, ego_box: Box) -> tuple[str, Point]:
+    """The face of the ego's box nearest *point* (in the ego's frame, inside
+    the box), the front before the rear before a side where two are as near,
+    and *point* moved onto it."""
+    _, half_length, half_width = _frame_of(ego_box, 0.0)
+    x, y = point
+    gaps = [
+        (half_length - x, "front"),
+        (half_length + x, "rear"),
+        (half_width + y, "left"),
+        (half_width - y, "right"),
+    ]
+    gap = min(found for found, _ in gaps)
+    face = next(name for found, name in gaps if found <= gap + _ON_FACE_M)
+    if face == "front":
+        return (face, (half_length, y))
+    if face == "rear":
+        return (face, (-half_length, y))
+    if face == "left":
+        return (face, (x, -half_width))
+    return (face, (x, half_width))
+
+
 def _face_point(a: Point, b: Point, other_box: Box) -> Point:
-    """The middle of the stretch of the face *ab* inside *other_box*; the
-    point of the face nearest the other box's centre when the box has no
-    area (a pedestrian of no extent)."""
+    """The middle of the stretch of the face *ab* inside *other_box*.  A box
+    of no area (a pedestrian of no extent) is the point or the segment it
+    is: the middle of the stretch of the face it lies along, or else the
+    point of the face nearest its centre."""
     stretch = _clip(a, b, other_box)
+    if stretch is None:
+        stretch = _along_face(a, b, other_box)
     if stretch is None:
         return _nearest_on_segment(box_centre(other_box), a, b)
     t = (stretch[0] + stretch[1]) / 2.0
     return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+
+
+def _along_face(a: Point, b: Point, other_box: Box) -> Optional[tuple[float, float]]:
+    """The stretch of the face *ab* that *other_box*, a segment of no area,
+    lies along, as the fractions ``(t0, t1)`` along it; ``None`` when it does
+    not lie along the face."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length <= 0.0:
+        return None
+    along: list[float] = []
+    for p in other_box:
+        across = (dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / length
+        if abs(across) > _ON_FACE_M:
+            return None
+        along.append(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (length * length))
+    t0, t1 = max(0.0, min(along)), min(1.0, max(along))
+    if t0 > t1:
+        return None
+    return (t0, t1)
