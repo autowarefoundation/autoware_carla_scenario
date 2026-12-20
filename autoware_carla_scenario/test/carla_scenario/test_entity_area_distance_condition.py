@@ -212,6 +212,20 @@ class TestMapArea:
         with pytest.raises(ValueError, match="unknown ground"):
             map_area_from_fields("PAVEMENT")
 
+    @pytest.mark.parametrize("name", ["CROSSWALK", "crosswalk", " Crosswalk "])
+    def test_a_ground_given_by_its_name_is_its_member(self, name: str) -> None:
+        # Kept as text, it failed later on .on_surface or in describe() (#3796).
+        area = MapArea(ground=name)  # type: ignore[arg-type]
+        assert area.ground is AreaGround.CROSSWALK
+        area.validate()
+        assert area.describe() == "crosswalks"
+
+    @pytest.mark.parametrize("ground", ["bogus", "", None, 1, "crosswalks"])
+    def test_a_ground_that_is_no_member_is_refused(self, ground: Any) -> None:
+        with pytest.raises(ValueError, match="MapArea: ground") as caught:
+            MapArea(ground=ground)
+        assert "SURFACE_RELIEF" in str(caught.value)
+
     def test_polygons_are_not_narrowed_by_picked_lanelets(self) -> None:
         with pytest.raises(ValueError, match="polygons, not lanelets"):
             MapArea(AreaGround.INTERSECTION_AREA, lanelet_ids=(12,)).validate()
