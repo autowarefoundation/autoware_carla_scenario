@@ -252,20 +252,16 @@ class _Search:
             for nxt in successors
             if f.is_junction(nxt) == (nxt_seg.kind == "junction")
         ]
-        # Into a junction, the stop line may be the junction lanelet's: asked
-        # per opener; otherwise once, of the last lanelet alone.
-        into_junction = nxt_seg.kind == "junction"
-        if (
-            fits
-            and openers
-            and self._lane_holds(path, starts, k, seg, None)
-            and (into_junction or self._stop_lines_hold(seg, path[-1], None, None))
-        ):
+        # The stop lines first: asking them is cheap, the shape walks the
+        # lanelets' headings.
+        if fits:
+            openers = [
+                nxt
+                for nxt in openers
+                if self._stop_lines_hold(seg, path[-1], None, nxt)
+            ]
+        if fits and openers and self._lane_holds(path, starts, k, seg, None):
             for nxt in openers:
-                if into_junction and not self._stop_lines_hold(
-                    seg, path[-1], None, nxt
-                ):
-                    continue
                 path.append(nxt)
                 self._extend(path, k + 1, starts + [len(path) - 1])
                 path.pop()
@@ -362,16 +358,15 @@ class _Search:
         seg: LaneSegmentSpec,
         last: ConstLanelet,
         end_s: Optional[float],
-        junction: Optional[ConstLanelet],
+        nxt: Optional[ConstLanelet],
     ) -> bool:
         """Whether a lane segment ending at ``end_s`` on *last* (its end:
-        ``None``), into the junction lanelet *junction* if any, has the stop
-        lines *seg* asks for (:meth:`~.geometry.MapFeatures.approach_stop_lines`)."""
+        ``None``), then going on to *nxt* if any, has the stop lines *seg*
+        asks for (:meth:`~.geometry.MapFeatures.approach_stop_lines`)."""
         if seg.stop_line == "any" and seg.traffic_light_stop_line == "any":
             return True
-        f = self.features
-        stop_line, traffic_light_stop_line = f.approach_stop_lines(
-            last, f.length(last) if end_s is None else end_s, junction
+        stop_line, traffic_light_stop_line = self.features.approach_stop_lines(
+            last, end_s, nxt
         )
         return tristate_holds(seg.stop_line, stop_line) and tristate_holds(
             seg.traffic_light_stop_line, traffic_light_stop_line
@@ -527,8 +522,8 @@ class _Search:
             return
         last = self.spec.segments[-1]
         if isinstance(last, LaneSegmentSpec) and not (
-            self._lane_holds(path, starts, len(starts) - 1, last, end_s)
-            and self._stop_lines_hold(last, path[-1], end_s, None)
+            self._stop_lines_hold(last, path[-1], end_s, None)
+            and self._lane_holds(path, starts, len(starts) - 1, last, end_s)
         ):
             return
         start_s = self._start_trim(path, starts)
