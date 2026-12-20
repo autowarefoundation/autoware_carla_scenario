@@ -1308,6 +1308,32 @@ class TestExpansion:
         assert len(through) < len(every)
         assert all(f"scenario.route.case_count={len(through)}" in c for c in through)
 
+    def test_exclude_matches_an_integer_against_the_float_spawn_s(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # A route match writes ego.spawn_s as a float; an exclude written as
+        # an integer still names it (#3795).
+        search = {"segments": [_junction(turn="right")], "ego_spawn_s": 5.0}
+        every = expand_sweep({"route": search}, road[0])
+        assert every
+        spawn_s = {o for c in every for o in c if o.startswith("ego.spawn_s=")}
+        assert spawn_s == {"ego.spawn_s=5.0"}
+
+        assert (
+            expand_sweep({"route": search, "exclude": {"ego.spawn_s": [5]}}, road[0])
+            == []
+        )
+        # ...and a float names the integer lanelet id it equals.
+        spawn_id = next(o for o in every[0] if o.startswith("ego.spawn_lanelet_id="))
+        kept = expand_sweep(
+            {
+                "route": search,
+                "exclude": {"ego.spawn_lanelet_id": [float(spawn_id.split("=")[1])]},
+            },
+            road[0],
+        )
+        assert not any(spawn_id in case for case in kept)
+
     def test_a_spawn_past_the_route_drops_the_case(self, road: tuple[Any, Any]) -> None:
         cases = expand_sweep(
             {"route": {"segments": [_junction(turn="right")], "ego_spawn_s": 500.0}},
