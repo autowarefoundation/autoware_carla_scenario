@@ -132,6 +132,15 @@ _TARGET_DEG: dict[TurnDirection, float] = {
     TurnDirection.RIGHT: _RIGHT_TARGET_DEG,
     TurnDirection.STRAIGHT: 0.0,
 }
+#: How far, in degrees, a way out of a junction may turn from a direction's
+#: target (:data:`_TARGET_DEG`) and still be taken that way: half the 90 deg
+#: between neighbouring directions, so a heading change counts as one of them
+#: (one exactly halfway, at 45 or 135 deg, borders two).  A slanted
+#: junction's turn of 60-70 deg is still a turn, a fork bearing 30 deg off is
+#: still straight on, and a junction without a way in the direction asked --
+#: a lane that only goes straight and right, a T-junction's stem asked to go
+#: straight, a U-turn -- has none.
+_TURN_TOLERANCE_DEG: float = 45.0
 
 
 #: How often the vehicles held to what their drivers see are worked out again,
@@ -3308,7 +3317,14 @@ def compute_turn_route(
     waypoint_step: float = TURN_WAYPOINT_STEP_M,
     post_junction_distance: float = TURN_POST_JUNCTION_DISTANCE_M,
 ) -> List["carla.Location"]:
-    """Build a waypoint path through the next junction in the desired direction."""
+    """Build a waypoint path through the next junction in the desired direction.
+
+    Empty when there is no junction within *search_distance*, or when the
+    junction has no way out from the vehicle's lane within
+    :data:`_TURN_TOLERANCE_DEG` of *direction* (:func:`_pick_branch`).  Unlike
+    the SUMO backend, a junction without the turn is not passed for a later
+    one that has it.
+    """
     pre_junction_wp, junction_entries = _walk_to_junction(
         current_wp, search_distance, waypoint_step
     )
@@ -3475,7 +3491,9 @@ def _pick_branch(
     branches: List[List["carla.Waypoint"]],
     direction: TurnDirection,
 ) -> Optional[List["carla.Waypoint"]]:
-    """Select the branch whose exit heading change is closest to the target.
+    """Select the branch whose exit heading change is closest to the target,
+    of those within :data:`_TURN_TOLERANCE_DEG` of it; ``None`` when the
+    junction has no way out in *direction* (#3866).
 
     CARLA yaw convention (left-hand, clockwise-positive when viewed from
     above):
@@ -3489,6 +3507,7 @@ def _pick_branch(
 
     best: Optional[List["carla.Waypoint"]] = None
     best_score = float("inf")
+    offered: List[float] = []
 
     for branch in branches:
         if not branch:
@@ -3496,25 +3515,35 @@ def _pick_branch(
         exit_yaw = branch[-1].transform.rotation.yaw
         diff = normalize_angle_deg(exit_yaw - entry_yaw)
         score = abs(diff - target)
+        offered.append(diff)
         logger.debug(
             "turn route: branch exit_yaw=%.1f, diff=%.1f, score=%.1f",
             exit_yaw,
             diff,
             score,
         )
-        if score < best_score:
+        if score <= _TURN_TOLERANCE_DEG and score < best_score:
             best_score = score
             best = branch
 
-    if best is not None:
-        exit_yaw = best[-1].transform.rotation.yaw
-        diff = normalize_angle_deg(exit_yaw - entry_yaw)
+    if best is None:
         logger.info(
-            "turn route: selected branch with heading change %.1f deg "
-            "(target: %.1f deg %s)",
-            diff,
+            "turn route: no branch within %.1f deg of %.1f deg (%s); "
+            "heading changes offered: %s",
+            _TURN_TOLERANCE_DEG,
             target,
             direction.value,
+            ", ".join(f"{diff:.1f}" for diff in offered) or "none",
         )
+        return None
 
+    exit_yaw = best[-1].transform.rotation.yaw
+    diff = normalize_angle_deg(exit_yaw - entry_yaw)
+    logger.info(
+        "turn route: selected branch with heading change %.1f deg "
+        "(target: %.1f deg %s)",
+        diff,
+        target,
+        direction.value,
+    )
     return best

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+import math
 from types import SimpleNamespace
 
 import pytest
 
 from autoware_carla_scenario.traffic import TurnDirection
 from autoware_carla_scenario.traffic.traffic_manager import (
+    TrafficManagerBackend,
     _clear_of_other_branches,
     _pick_branch,
+    compute_turn_route,
 )
 
 
@@ -30,6 +34,113 @@ _BRANCHES = {
 def test_each_direction_takes_its_own_way_out(direction: TurnDirection) -> None:
     picked = _pick_branch(_wp(0.0), list(_BRANCHES.values()), direction)
     assert picked is _BRANCHES[direction.value]
+
+
+def test_a_slanted_junctions_turn_is_still_a_turn() -> None:
+    # A junction meeting the road at an angle: its left turn is 65 deg, its
+    # straight way bends 20 deg right (#3866).
+    left = [_wp(0.0), _wp(-65.0)]
+    straight = [_wp(0.0), _wp(20.0)]
+    branches = [straight, left]
+    assert _pick_branch(_wp(0.0), branches, TurnDirection.LEFT) is left
+    assert _pick_branch(_wp(0.0), branches, TurnDirection.STRAIGHT) is straight
+    assert _pick_branch(_wp(0.0), branches, TurnDirection.RIGHT) is None
+
+
+@pytest.mark.parametrize(
+    ("direction", "offered"),
+    [
+        # A lane that goes straight on and right only.
+        (TurnDirection.LEFT, (2.0, 89.0)),
+        # A T-junction's stem: left and right, nothing straight on.
+        (TurnDirection.STRAIGHT, (-90.0, 90.0)),
+        # Straight on and a U-turn.
+        (TurnDirection.LEFT, (0.0, 180.0)),
+    ],
+)
+def test_a_direction_the_junction_does_not_offer_is_refused(
+    direction: TurnDirection, offered: tuple[float, ...]
+) -> None:
+    branches = [[_wp(0.0), _wp(yaw)] for yaw in offered]
+    assert _pick_branch(_wp(0.0), branches, direction) is None
+
+
+def test_the_entry_heading_is_what_the_turn_is_measured_from() -> None:
+    # Heading south-west (yaw 170): left ends near 80, across the wrap.
+    left = [_wp(170.0), _wp(82.0)]
+    straight = [_wp(170.0), _wp(-178.0)]
+    branches = [left, straight]
+    assert _pick_branch(_wp(170.0), branches, TurnDirection.LEFT) is left
+    assert _pick_branch(_wp(170.0), branches, TurnDirection.STRAIGHT) is straight
+    assert _pick_branch(_wp(170.0), branches, TurnDirection.RIGHT) is None
+
+
+class _Loc:
+    def __init__(self, x: float, y: float) -> None:
+        self.x, self.y, self.z = x, y, 0.0
+
+    def distance(self, other: "_Loc") -> float:
+        return math.hypot(self.x - other.x, self.y - other.y)
+
+
+class _Road:
+    """A waypoint on a road east (yaw 0) to x = 50, then a junction that
+    leaves it straight on (road 10) and, curving round, right (road 11, yaw
+    +90 in CARLA's clockwise yaw): no left turn from this lane."""
+
+    def __init__(self, x: float, y: float, yaw: float, kind: str, road: int) -> None:
+        self.kind = kind
+        self.road_id = road
+        self.lane_id = -1
+        self.is_junction = kind in ("straight", "right")
+        self.transform = SimpleNamespace(
+            location=_Loc(x, y), rotation=SimpleNamespace(yaw=yaw)
+        )
+
+    def next(self, d: float) -> list["_Road"]:
+        x = self.transform.location.x
+        y = self.transform.location.y
+        if self.kind == "road":
+            if x + d >= 50.0:
+                return [
+                    _Road(50.0, 0.0, 0.0, "straight", 10),
+                    _Road(50.0, 0.0, 0.0, "right", 11),
+                ]
+            return [_Road(x + d, 0.0, 0.0, "road", 1)]
+        if self.kind in ("straight", "out_straight"):
+            kind = "straight" if x + d < 60.0 else "out_straight"
+            return [_Road(x + d, 0.0, 0.0, kind, 10 if kind == "straight" else 20)]
+        kind = "right" if y + d < 10.0 else "out_right"
+        return [_Road(55.0, y + d, 90.0, kind, 11 if kind == "right" else 21)]
+
+
+def test_no_left_turn_route_where_the_junction_has_none() -> None:
+    start = _Road(0.0, 0.0, 0.0, "road", 1)
+    assert compute_turn_route(start, TurnDirection.LEFT) == []  # type: ignore[arg-type]
+    right = compute_turn_route(start, TurnDirection.RIGHT)  # type: ignore[arg-type]
+    assert right and right[-1].y > 10.0
+    straight = compute_turn_route(start, TurnDirection.STRAIGHT)  # type: ignore[arg-type]
+    assert straight and straight[-1].y == 0.0 and straight[-1].x > 60.0
+
+
+def test_a_turn_the_junction_does_not_offer_sets_no_path(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from autoware_carla_scenario.traffic import traffic_manager as tm_module
+
+    start = _Road(0.0, 0.0, 0.0, "road", 1)
+    carla_map = SimpleNamespace(get_waypoint=lambda location: start)
+    monkeypatch.setattr(tm_module, "run_carla_map", lambda world: carla_map)
+    tm = SimpleNamespace(paths=[])
+    tm.set_path = lambda vehicle, path: tm.paths.append(path)
+    backend = TrafficManagerBackend(client=SimpleNamespace())
+    monkeypatch.setattr(backend, "_require_tm", lambda name: tm)
+    actor = SimpleNamespace(id=7, get_location=lambda: start.transform.location)
+    entity = SimpleNamespace(actor=actor, role_name="npc")
+    with caplog.at_level(logging.WARNING):
+        backend.turn_at_junction(entity, SimpleNamespace(), TurnDirection.LEFT)  # type: ignore[arg-type]
+    assert tm.paths == []
+    assert "no left turn route found" in caplog.text
 
 
 def _point(road: int, x: float, y: float, junction: bool = True) -> SimpleNamespace:
