@@ -151,8 +151,9 @@ _STRAIGHT_MAX_DEG: float = 45.0
 #: and is straight on too: CARLA gives a junction's entry a waypoint per lane
 #: through it, so a leg can come twice.  Every other way is a turn to its
 #: side, a partial one (``L``/``R``) if it turns little: a highway off-ramp
-#: bearing 25 deg right, a turn pocket splitting off 12 deg left.  netconvert's choice in left-hand traffic is not mirrored:
-#: the TrafficManager backend does not know the map's traffic side.
+#: bearing 25 deg right, a turn pocket splitting off 12 deg left.
+#: netconvert's choice in left-hand traffic is not mirrored: the
+#: TrafficManager backend does not know the map's traffic side.
 _STRAIGHTER_BY_DEG: float = 5.0
 #: A way out turning more than this many degrees either way turns the vehicle
 #: round (SUMO ``t``): neither a left nor a right turn.  Approximate:
