@@ -46,6 +46,7 @@ S_IN, S_OUT = 401, 411
 ONE_WAY1, ONE_WAY2 = 501, 502
 CROSSWALK_W, CROSSWALK_E = 901, 902
 TRAFFIC_LIGHT = 951
+STOP_SIGN = 952
 
 #: Junction lanelets, by (from road, to road).
 J = {
@@ -202,12 +203,21 @@ SIDE_RIGHT = 604
 
 
 def crossroads(
-    split_path: bool = False, side_turn: bool = False, arrow: str | None = None
+    split_path: bool = False,
+    side_turn: bool = False,
+    arrow: str | None = None,
+    junction_stop_x: float | None = None,
 ) -> Any:
     """The map described in the module docstring (see also ``SPLIT_FIRST`` and
     ``SIDE_RIGHT``).  With *arrow*, the W approach's traffic light is an
     Autoware one whose light bulbs have a green arrow bulb, its ``arrow``
-    attribute that value."""
+    attribute that value.
+
+    With *junction_stop_x*, the stop lines are put as Autoware maps put
+    them, on the junction lanelets: the W approach's light, its stop line at
+    x = *junction_stop_x*, regulates the junction lanelets leaving W_IN2 but
+    not W_IN2; and the S approach has a stop sign (``STOP_SIGN``), its stop
+    line 0.5 m into the junction, on the junction lanelets leaving S_IN."""
     b = _Builder()
     # Road reference lines are the centre lines (y = 0 / x = 0).
     # --- W road ---------------------------------------------------------------
@@ -280,6 +290,7 @@ def crossroads(
             ends=(ha, hz),
         )
     # --- traffic light on the W approach --------------------------------------
+    stop_x = -12.0 if junction_stop_x is None else junction_stop_x
     light = LineString3d(
         next(b._next),
         [
@@ -291,8 +302,8 @@ def crossroads(
     stop_line = LineString3d(
         next(b._next),
         [
-            Point3d(next(b._next), -12.0, -3.5, 0.0),
-            Point3d(next(b._next), -12.0, 0.0, 0.0),
+            Point3d(next(b._next), stop_x, -3.5, 0.0),
+            Point3d(next(b._next), stop_x, 0.0, 0.0),
         ],
         AttributeMap({"type": "stop_line"}),
     )
@@ -330,7 +341,39 @@ def crossroads(
             [bulbs],
         )
     for lid in (W_IN2, J[("W", "E")], J[("W", "N")], J[("W", "S")]):
-        b.map.laneletLayer[lid].addRegulatoryElement(signal)
+        if lid != W_IN2 or junction_stop_x is None:
+            b.map.laneletLayer[lid].addRegulatoryElement(signal)
+    if junction_stop_x is not None:
+        sign = lanelet2.core.TrafficSign(
+            STOP_SIGN,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_sign"}),
+            lanelet2.core.TrafficSignsWithType(
+                [
+                    LineString3d(
+                        next(b._next),
+                        [
+                            Point3d(next(b._next), 4.0, -12.0, 2.0),
+                            Point3d(next(b._next), 4.5, -12.0, 2.0),
+                        ],
+                        AttributeMap({"type": "traffic_sign", "subtype": "stop"}),
+                    )
+                ]
+            ),
+            lanelet2.core.TrafficSignsWithType([]),
+            [
+                LineString3d(
+                    next(b._next),
+                    [
+                        Point3d(next(b._next), 0.0, -9.5, 0.0),
+                        Point3d(next(b._next), 3.5, -9.5, 0.0),
+                    ],
+                    AttributeMap({"type": "stop_line"}),
+                )
+            ],
+            [],
+        )
+        for lid in (J[("S", "N")], J[("S", "W")], J[("S", "E")]):
+            b.map.laneletLayer[lid].addRegulatoryElement(sign)
     # --- crosswalks -----------------------------------------------------------
     for lid, x in ((CROSSWALK_W, -15.0), (CROSSWALK_E, 15.0)):
         b.map.add(
