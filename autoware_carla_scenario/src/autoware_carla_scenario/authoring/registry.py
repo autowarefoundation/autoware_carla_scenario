@@ -852,6 +852,22 @@ def _temporary_stop_fields(place: str) -> tuple[FieldSpec, ...]:
             default=0.1,
             unit="m/s",
         ),
+        FieldSpec(
+            name="reference_point",
+            label="Measured at",
+            kind="select",
+            default="origin",
+            options=(
+                SelectOption("origin", "Its origin"),
+                SelectOption("front_bumper", "Its front bumper"),
+            ),
+            required=False,
+            help=(
+                f"Which point of the entity has to be within the margin of {place}: "
+                "a vehicle stops with its front bumper short of a line, its "
+                "origin half a car behind."
+            ),
+        ),
     )
 
 

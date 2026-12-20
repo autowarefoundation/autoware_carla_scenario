@@ -42,7 +42,8 @@ export interface ActionNode {
 
 export interface SValue {
   mode: "fixed" | "derived";
-  value: number;
+  /** A number, or an expression over the document's parameters (`${spawn_s}`). */
+  value: number | string;
   binding?: { type: string; params: Record<string, any> } | null;
 }
 
@@ -297,11 +298,23 @@ export function entityById(
   return id ? doc.entities.find((e) => e.id === id) : undefined;
 }
 
-/** The spawn's s as a number (a derived s uses its stored value). */
-export function spawnS(spawn: SpawnSpec): number {
+/**
+ * The spawn's s as a number (a derived s uses its stored value).  An s that is
+ * one of the document's parameters (`${spawn_s}`) is that parameter's default;
+ * any other expression, which only the framework evaluates, reads as 0.
+ */
+export function spawnS(
+  spawn: SpawnSpec,
+  parameters?: readonly { name: string; default: unknown }[],
+): number {
   const s = spawn.s;
   if (typeof s === "number") return s;
-  return typeof s?.value === "number" ? s.value : 0;
+  const value = s?.value;
+  if (typeof value === "number") return value;
+  const name =
+    typeof value === "string" ? /^\$\{\s*([a-z_][a-z0-9_]*)\s*\}$/.exec(value)?.[1] : undefined;
+  const fallback = parameters?.find((p) => p.name === name)?.default;
+  return typeof fallback === "number" ? fallback : 0;
 }
 
 export const ENTITY_COLORS = [

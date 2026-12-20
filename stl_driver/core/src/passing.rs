@@ -184,6 +184,28 @@ impl Obstacle {
     pub fn aside(&self) -> f64 {
         self.offset_m.abs()
     }
+
+    /// It and `next`, parked on from it on the same side, as one obstacle:
+    /// from its rear to the farther front, as far across as whichever needs
+    /// the wider shift ([`pass_shift`]). The box stays its own -- the one
+    /// the ego comes to first.
+    pub fn joined(&self, next: &Obstacle, geometry: &PassGeometry, passing: &Passing) -> Obstacle {
+        let wider = |o: &Obstacle| pass_shift(o, geometry, 0.0, passing).abs();
+        let across = if wider(next) > wider(self) {
+            next
+        } else {
+            self
+        };
+        Obstacle {
+            rear_m: self.rear_m.min(next.rear_m),
+            front_m: self.front_m.max(next.front_m),
+            offset_m: across.offset_m,
+            half_width_m: across.half_width_m,
+            disc_reach_m: across.disc_reach_m,
+            alignment: across.alignment,
+            ..*self
+        }
+    }
 }
 
 /// The four corners of a box: `+along+across, +along-across, -along+across,
@@ -206,6 +228,12 @@ pub(crate) fn corners(centre: P2, heading: P2, length: f64, width: f64) -> [P2; 
 /// `collision_free` could not hold, or perception follows it as a lead (a
 /// disc's centre within `lead_capture_half_width_m`) -- so the ego would
 /// queue behind it for ever.
+///
+/// Parked vehicles one after another on the same side, each less than
+/// [`PassGeometry::merge_gap_m`] on from the last, are one obstacle
+/// ([`Obstacle::joined`]), held until the ego's rear is past the last one's
+/// front: going round only the first, the shift would be given back into
+/// the next.
 pub fn find_stopped_obstacle(
     actors: &[VehicleBox],
     table: &RouteTable,
@@ -218,90 +246,118 @@ pub fn find_stopped_obstacle(
         actors.iter().map(|a| [a.length_m, a.width_m]),
         geometry.footprint_max_inflation_m,
     );
-    let mut best: Option<Obstacle> = None;
-    for a in actors {
-        if a.speed_mps > passing.stopped_speed_mps {
+    let mut found: Vec<Obstacle> = actors
+        .iter()
+        .filter(|a| a.speed_mps <= passing.stopped_speed_mps)
+        .filter_map(|a| blocking(a, table, geometry, n_discs))
+        .collect();
+    // `sort_by` is stable: of equal rears, the first actor leads.
+    found.sort_by(|a, b| a.rear_m.total_cmp(&b.rear_m));
+    let merge_gap_m = geometry.merge_gap_m(passing);
+    // Let go of once the ego's rear is past its front.
+    let let_go_m = station0_m - geometry.ego_rear_m;
+    let mut found = found.into_iter();
+    let mut obstacle = found.next()?;
+    let mut parked = is_parked(&obstacle, geometry, passing);
+    for next in found {
+        let next_parked = is_parked(&next, geometry, passing);
+        let joins = parked
+            && next_parked
+            && next.offset_m.signum() == obstacle.offset_m.signum()
+            && next.rear_m - obstacle.front_m < merge_gap_m;
+        if joins {
+            obstacle = obstacle.joined(&next, geometry, passing);
             continue;
         }
-        let projected: Vec<(f64, f64)> = corners(a.centre, a.heading, a.length_m, a.width_m)
-            .iter()
-            .map(|c| table.project(*c))
-            .collect();
-        let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let front = projected
-            .iter()
-            .map(|p| p.0)
-            .fold(f64::NEG_INFINITY, f64::max);
-        if front < station0_m - geometry.ego_rear_m
-            || rear > station0_m + geometry.ego_front_m + passing.reach_m
-            || best.is_some_and(|b| rear >= b.rear_m)
-        {
-            continue;
+        if obstacle.front_m >= let_go_m {
+            break;
         }
-        let (centre_s, centre_offset) = table.project(a.centre);
-        let near_edge = projected
-            .iter()
-            .map(|p| p.1.abs())
-            .fold(f64::INFINITY, f64::min);
-        let low = projected.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let high = projected
-            .iter()
-            .map(|p| p.1)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let straddles = low < 0.0 && 0.0 < high;
-        let (disc_offsets, disc_radius) = disc_layout(a.length_m, a.width_m, n_discs);
-        let disc_reach = disc_offsets
-            .iter()
-            .map(|o| {
-                let p = [
-                    a.centre[0] + o * a.heading[0],
-                    a.centre[1] + o * a.heading[1],
-                ];
-                (table.project(p).1 - centre_offset).abs()
-            })
-            .fold(0.0, f64::max)
-            + disc_radius;
-        let blocks = straddles
-            || near_edge < geometry.ego_half_width_m
-            || centre_offset.abs() < geometry.disc_gap_m(disc_reach)
-            || discs_in_lane(
-                a.centre,
-                a.heading,
-                a.length_m,
-                a.width_m,
-                &disc_offsets,
-                a.heading_unknown,
-                table,
-                geometry.lead_capture_half_width_m,
-            );
-        if !blocks {
-            continue;
-        }
-        let (ahead_s, _) = table.project([a.centre[0] + a.heading[0], a.centre[1] + a.heading[1]]);
-        best = Some(Obstacle {
-            rear_m: rear,
-            front_m: front,
-            offset_m: centre_offset,
-            half_width_m: projected
-                .iter()
-                .map(|p| (p.1 - centre_offset).abs())
-                .fold(f64::NEG_INFINITY, f64::max),
-            disc_reach_m: disc_reach,
-            centre_xy: a.centre,
-            heading_xy: a.heading,
-            length_m: a.length_m,
-            width_m: a.width_m,
-            // An unknown heading is never taken for one along the lane: the
-            // stand-in would make it parked, and passable, by how the road
-            // happens to lie.
-            alignment: if a.heading_unknown {
-                0.0
-            } else {
-                (ahead_s - centre_s).abs().min(1.0)
-            },
-        });
+        (obstacle, parked) = (next, next_parked);
     }
-    best
+    (obstacle.front_m >= let_go_m
+        && obstacle.rear_m <= station0_m + geometry.ego_front_m + passing.reach_m)
+        .then_some(obstacle)
+}
+
+/// `a`, a stopped vehicle, as an [`Obstacle`] if it is in our corridor
+/// ([`find_stopped_obstacle`]), its discs laid out `n_discs` to a vehicle.
+fn blocking(
+    a: &VehicleBox,
+    table: &RouteTable,
+    geometry: &PassGeometry,
+    n_discs: usize,
+) -> Option<Obstacle> {
+    let projected: Vec<(f64, f64)> = corners(a.centre, a.heading, a.length_m, a.width_m)
+        .iter()
+        .map(|c| table.project(*c))
+        .collect();
+    let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let front = projected
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (centre_s, centre_offset) = table.project(a.centre);
+    let near_edge = projected
+        .iter()
+        .map(|p| p.1.abs())
+        .fold(f64::INFINITY, f64::min);
+    let low = projected.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let high = projected
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let straddles = low < 0.0 && 0.0 < high;
+    let (disc_offsets, disc_radius) = disc_layout(a.length_m, a.width_m, n_discs);
+    let disc_reach = disc_offsets
+        .iter()
+        .map(|o| {
+            let p = [
+                a.centre[0] + o * a.heading[0],
+                a.centre[1] + o * a.heading[1],
+            ];
+            (table.project(p).1 - centre_offset).abs()
+        })
+        .fold(0.0, f64::max)
+        + disc_radius;
+    let blocks = straddles
+        || near_edge < geometry.ego_half_width_m
+        || centre_offset.abs() < geometry.disc_gap_m(disc_reach)
+        || discs_in_lane(
+            a.centre,
+            a.heading,
+            a.length_m,
+            a.width_m,
+            &disc_offsets,
+            a.heading_unknown,
+            table,
+            geometry.lead_capture_half_width_m,
+        );
+    if !blocks {
+        return None;
+    }
+    let (ahead_s, _) = table.project([a.centre[0] + a.heading[0], a.centre[1] + a.heading[1]]);
+    Some(Obstacle {
+        rear_m: rear,
+        front_m: front,
+        offset_m: centre_offset,
+        half_width_m: projected
+            .iter()
+            .map(|p| (p.1 - centre_offset).abs())
+            .fold(f64::NEG_INFINITY, f64::max),
+        disc_reach_m: disc_reach,
+        centre_xy: a.centre,
+        heading_xy: a.heading,
+        length_m: a.length_m,
+        width_m: a.width_m,
+        // An unknown heading is never taken for one along the lane: the
+        // stand-in would make it parked, and passable, by how the road
+        // happens to lie.
+        alignment: if a.heading_unknown {
+            0.0
+        } else {
+            (ahead_s - centre_s).abs().min(1.0)
+        },
+    })
 }
 
 /// What the passing rules read of the past: `(time_s, blocked, parked,
@@ -463,6 +519,14 @@ impl PassGeometry {
     /// `collision_free` to hold.
     fn disc_gap_m(&self, reach_m: f64) -> f64 {
         abreast_gap_m(self.ego_disc_radius_m, reach_m, self.collision_margin_m)
+    }
+
+    /// The least gap between two stopped vehicles one after the other that
+    /// a pass round the first gives its shift back in and a pass round the
+    /// second takes it on again ([`pass_offsets`]): a taper each way, and
+    /// the ego's discs clear of both, m.
+    pub fn merge_gap_m(&self, passing: &Passing) -> f64 {
+        2.0 * passing.taper_m + self.ego_ahead_m + self.ego_behind_m
     }
 }
 

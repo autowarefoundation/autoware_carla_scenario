@@ -342,7 +342,7 @@ _EGO_DOCUMENT_KEYS: dict[str, str] = {
 
 
 #: The ``ego`` keys whose document value may be an expression.
-_EGO_EXPRESSION_KEYS = frozenset({"initial_speed_kmh"})
+_EGO_EXPRESSION_KEYS = frozenset({"initial_speed_kmh", "spawn_s"})
 
 
 def _param_key(name: str) -> str:
