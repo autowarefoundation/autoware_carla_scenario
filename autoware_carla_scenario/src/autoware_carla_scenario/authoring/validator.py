@@ -2157,8 +2157,10 @@ def _check_timeout_cards(
     document's ``timeout_seconds`` is registered next to them, so a shorter
     ``timeout`` card ends the run first: raising the document's timeout, in
     the editor or with ``scenario.timeout_seconds=...``, would then change
-    nothing (#3834).  A card whose limit is an expression is left alone, as
-    is one nested in a composite, which need not end the run by itself.
+    nothing (#3834).  A parameterised document is checked case by case,
+    with its expressions resolved, so a ``${t/2}`` card against a ``${t}``
+    timeout warns too.  A card nested in a composite is left alone, as it
+    need not end the run by itself.
     """
     for index, condition in enumerate(document.assertions.fail_conditions):
         if condition.type != "timeout":
