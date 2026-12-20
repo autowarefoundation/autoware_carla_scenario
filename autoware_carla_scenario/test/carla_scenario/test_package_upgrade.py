@@ -246,6 +246,66 @@ class TestAWriteFailure:
             upgrade_package(aged, **OFFLINE)
         assert _snapshot(aged) == before
 
+    def test_a_write_that_fails_half_way_leaves_no_scratch_file(
+        self, aged: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = _snapshot(aged)
+        real = Path.write_bytes
+        count = 0
+
+        def write_bytes(self: Path, data: Any) -> int:
+            nonlocal count
+            if self.name.endswith(".tmp") and self.is_relative_to(aged):
+                count += 1
+                if count == 2:
+                    real(self, data[: len(data) // 2])
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return real(self, data)
+
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+        with pytest.raises(PackageUpgradeError, match="left as it was"):
+            upgrade_package(aged, **OFFLINE)
+        assert _snapshot(aged) == before
+
+    def test_a_removal_that_fails_puts_back_what_was_replaced(
+        self, package: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _age(package)
+        doomed = package / "tests/test_scenario.py"
+        before = _snapshot(package)
+        real = os.replace
+
+        def replace(src: Any, dst: Any) -> None:
+            if Path(src) == doomed:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace)
+        with pytest.raises(PackageUpgradeError, match="left as it was") as raised:
+            upgrade_package(package, **OFFLINE)
+        assert str(raised.value).startswith(f"{doomed}: ")
+        assert _snapshot(package) == before
+
+    def test_an_interruption_rolls_back(
+        self, aged: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = _snapshot(aged)
+        real = os.replace
+        count = 0
+
+        def replace(src: Any, dst: Any) -> None:
+            nonlocal count
+            if str(src).endswith(".tmp") and Path(dst).is_relative_to(aged):
+                count += 1
+                if count == 3:
+                    raise KeyboardInterrupt
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace)
+        with pytest.raises(KeyboardInterrupt):
+            upgrade_package(aged, **OFFLINE)
+        assert _snapshot(aged) == before
+
     def test_a_directory_in_a_files_place_is_reported(self, aged: Path) -> None:
         blocked = aged / "src/my_cut_in_scenario/py.typed"
         blocked.unlink()

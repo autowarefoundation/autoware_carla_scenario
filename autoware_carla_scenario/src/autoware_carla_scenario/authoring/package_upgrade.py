@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 import yaml  # type: ignore[import-untyped]
 from pydantic import ValidationError
 
+from ..atomic_file import _scratch as _new_scratch
 from .document_migrations import DocumentFormatError, document_format
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
 from .package_export import PackageExportError, export_package
@@ -217,10 +218,11 @@ def _files_under(root: Path) -> dict[str, Path]:
     }
 
 
-def _beside(path: Path, suffix: str) -> Path:
-    """A name for a scratch file beside *path*: hidden, unique, and short
-    enough for the system whatever the length of *path*'s name."""
-    return path.with_name(f".{path.name[:50]}.{uuid.uuid4().hex}.{suffix}")
+def _backup_name(path: Path) -> Path:
+    """A name for *path*'s backup beside it: hidden, unique, and short enough
+    for the system whatever the length of *path*'s name (as
+    :mod:`~autoware_carla_scenario.atomic_file` names its scratch files)."""
+    return path.with_name(f".{path.name[:50]}.{uuid.uuid4().hex}.bak")
 
 
 def _reason(exc: OSError) -> str:
@@ -235,7 +237,8 @@ def _apply(writes: list[tuple[Path, Path, bytes]], removals: list[Path]) -> None
     target's permission bits, or the new export's *source*'s for a new file).
     Only then is each target set aside under a backup name and the scratch
     file renamed over it, and each removal set aside; the backups are deleted
-    once every rename has succeeded.  When a write or a rename fails, the
+    once every rename has succeeded.  When a write or a rename fails (or the
+    upgrade is interrupted, Ctrl-C), the scratch files are removed, the
     targets already replaced get their backups back, and the directories
     made for new files are removed: the package is left as it was.
 
@@ -258,15 +261,17 @@ def _apply(writes: list[tuple[Path, Path, bytes]], removals: list[Path]) -> None
                     parent.mkdir()
                     made.append(parent)
                 real = Path(os.path.realpath(target))
-                scratch = _beside(real, "tmp")
-                scratch.write_bytes(data)
+                # Created empty (O_EXCL) and registered before it is
+                # written, so a write that fails half way is cleaned up too.
+                scratch = Path(_new_scratch(str(real)))
                 staged.append((real, scratch))
+                scratch.write_bytes(data)
                 shutil.copymode(real if real.is_file() else source, scratch)
             for real, scratch in staged:
                 current = real
                 backup: Optional[Path] = None
                 if real.is_file():
-                    backup = _beside(real, "bak")
+                    backup = _backup_name(real)
                     os.replace(real, backup)
                 moved.append((real, backup, False))
                 os.replace(scratch, real)
@@ -274,7 +279,7 @@ def _apply(writes: list[tuple[Path, Path, bytes]], removals: list[Path]) -> None
             for path in removals:
                 current = path
                 if path.is_file():
-                    backup = _beside(path, "bak")
+                    backup = _backup_name(path)
                     os.replace(path, backup)
                     moved.append((path, backup, False))
         except BaseException as exc:
@@ -326,10 +331,11 @@ def _roll_back(
             pass
     for target, backup, placed in reversed(moved):
         try:
-            if placed:
-                target.unlink(missing_ok=True)
             if backup is not None:
+                # Over the new file, if it is in place: no moment without one.
                 os.replace(backup, target)
+            elif placed:
+                target.unlink(missing_ok=True)
         except OSError:
             lost.append((target, backup))
     for directory in reversed(made):
