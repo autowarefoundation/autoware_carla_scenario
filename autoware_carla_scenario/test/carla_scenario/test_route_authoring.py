@@ -932,6 +932,39 @@ class TestTheUnexpandedRunExcludesWhatTheExpansionDoes:
                 _lane_only(ego_spawn_s=spawn_s, match_index=len(cases)), excluded
             )._prepare_route()
 
+    def test_it_logs_its_skips_quietly_naming_its_list(
+        self, loaded: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Each skip at debug level, naming scenario.route_exclude, and a
+        summary once: no warning with a traceback per match on every run."""
+        import logging
+
+        caplog.set_level(logging.DEBUG)
+        _unexpanded(_lane_only(ego_spawn_s=85.0), [102])._prepare_route()
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        skips = [
+            r.getMessage() for r in caplog.records if "skipping it" in r.getMessage()
+        ]
+        assert any("which scenario.route_exclude names" in m for m in skips)
+        assert any("cannot place the ego" in m for m in skips)
+        assert all(
+            r.levelno == logging.DEBUG and r.exc_info is None
+            for r in caplog.records
+            if "skipping it" in r.getMessage()
+        )
+        assert any("route match(es) skipped" in r.getMessage() for r in caplog.records)
+
+    def test_the_expansion_names_sweep_exclude(
+        self, road: tuple[Any, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        caplog.set_level(logging.INFO)
+        _expanded_routes(_lane_only(), road, [102])
+        assert any(
+            "which sweep.exclude names" in r.getMessage() for r in caplog.records
+        )
+
     def test_every_match_excluded_is_refused(
         self, loaded: None, road: tuple[Any, Any]
     ) -> None:

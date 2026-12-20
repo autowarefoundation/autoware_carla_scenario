@@ -600,7 +600,19 @@ class DeclarativeScenario(BaseScenario):
                 routing_graph,
                 exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
                 features=manager.features,
+                exclude_label="scenario.route_exclude",
+                quiet=True,
             )
+            if len(placed) < len(matches):
+                logger.info(
+                    "DeclarativeScenario '%s': %d of the %d route match(es) "
+                    "skipped, as an expansion skips them: the ego cannot be "
+                    "placed on them, or they hold a lanelet "
+                    "scenario.route_exclude names",
+                    self._document.id,
+                    len(matches) - len(placed),
+                    len(matches),
+                )
             if not placed:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': every one of "

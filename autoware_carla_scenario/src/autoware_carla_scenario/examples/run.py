@@ -3176,9 +3176,11 @@ class RunConfigError(ValueError):
 #: :func:`resolve_map_paths` reads (and :func:`_map_source`, the queue's
 #: record of where the map came from).  A batch shares one CARLA world, built
 #: from its first case's map, so its cases must agree on all of them.
-#: ``no_3d_model_lanelet_ids`` is not among them: only a sweep's constraints
-#: read it (``${map.no_3d_model_lanelet_ids}``), each case's own, when the
-#: sweep is expanded.
+#: ``no_3d_model_lanelet_ids`` is not among them: only what names it
+#: (``${map.no_3d_model_lanelet_ids}``) reads it, each case's own -- a sweep's
+#: constraints and ``sweep.exclude`` when the sweep is expanded, and a
+#: declarative scenario's ``scenario.route_exclude`` when a run that was not
+#: expanded searches its route (#3835).
 _BATCH_MAP_KEYS = (
     "name",
     "directory",

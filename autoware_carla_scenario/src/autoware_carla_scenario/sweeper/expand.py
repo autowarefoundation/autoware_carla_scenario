@@ -2035,6 +2035,8 @@ def placed_route_matches(
     *,
     exclude: Mapping[Any, Any] | None = None,
     features: Any = None,
+    exclude_label: str = "sweep.exclude",
+    quiet: bool = False,
 ) -> list[PlacedRoute]:
     """The *matches* a case is made of, in their order: each one the ego can
     be placed on that holds no value *exclude* (``sweep.exclude``) names.
@@ -2045,6 +2047,11 @@ def placed_route_matches(
     element of a list) -- #2454.  What :func:`expand_route` makes its cases
     of, and what a run that was not expanded takes ``match_index`` of (#3835),
     so that the two count the same list.
+
+    *exclude_label* names where *exclude* came from in the log
+    (``scenario.route_exclude`` for a run).  *quiet* logs each skip at debug
+    level, without the placement error's traceback: a run that searches its
+    route on every start says once how many it skipped instead.
     """
     from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
 
@@ -2061,13 +2068,21 @@ def placed_route_matches(
                 d_lane=spec.ego_spawn_d_lane,
                 side=spec.ego_spawn_side,
             )
-        except ValueError:
-            logger.warning(
-                "Route match %d (%s) cannot place the ego; skipping it.",
-                match.index,
-                list(match.lanelet_ids),
-                exc_info=True,
-            )
+        except ValueError as exc:
+            if quiet:
+                logger.debug(
+                    "Route match %d (%s) cannot place the ego (%s); skipping it.",
+                    match.index,
+                    list(match.lanelet_ids),
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "Route match %d (%s) cannot place the ego; skipping it.",
+                    match.index,
+                    list(match.lanelet_ids),
+                    exc_info=True,
+                )
             continue
         values: dict[str, Any] = {
             "ego.spawn_lanelet_id": spawn[0],
@@ -2080,13 +2095,14 @@ def placed_route_matches(
             values[f"scenario.route.{key}"] = value
         hit = _excluded_key(values, excluded)
         if hit is not None:
-            logger.info(
-                "Route match %d (%s) holds %s=%s, which sweep.exclude names; "
-                "skipping it.",
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %d (%s) holds %s=%s, which %s names; skipping it.",
                 match.index,
                 list(match.lanelet_ids),
                 hit,
                 _override_value(values[hit]),
+                exclude_label,
             )
             continue
         placed.append(PlacedRoute(match, frame, spawn, goal, values))

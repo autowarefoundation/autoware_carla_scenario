@@ -173,8 +173,10 @@ SCENARIO_RECORD_SETTINGS: tuple[tuple[str, ...], ...] = (
 #: map's exclusion list: ``scenario.route_exclude``
 #: (``${map.no_3d_model_lanelet_ids}``), which only a declarative run that was
 #: not expanded reads, to search its route off those lanelets (#3835).  An
-#: expanded case has its route already resolved into its config.  Left out of
-#: the digest, as the map's own list is.
+#: expanded case has its route already resolved into its config, which its
+#: hash pins; an unexpanded run does not, so its hash does not pin which
+#: route it drives once the map's list changes.  Left out of the digest, as
+#: the map's own list is.
 SCENARIO_SWEEP_SETTINGS: tuple[tuple[str, ...], ...] = (("route_exclude",),)
 
 #: Settings named so say where a run connects, not what it simulates.

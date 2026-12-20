@@ -2194,8 +2194,12 @@ ego cannot be placed on, and those whose spawn lanelet, goal lanelet or any
 route lanelet `scenario.route_exclude` names (#3835) -- and takes
 `match_index` of the matches left, so that it runs the route of the
 expansion's route case `match_index` (with a grid, the case of the first
-combination). It refuses to run when every match is dropped, or fewer are
-left than `match_index` asks for, saying how many the search found. It spawns
+combination). The run knows only the map's list (`scenario.route_exclude`):
+`sweep.exclude` entries written by hand, `sweep.relations`, a case-tag filter
+and `sweep.distinct` can drop cases after the route is expanded, and then
+`match_index` N need not be the expansion's case N. It refuses to run when
+every match is dropped, or fewer are left than `match_index` asks for, saying
+how many the search found. It spawns
 the ego `ego_spawn_s` along the match and sends it to the end (the config's
 `ego.spawn_lanelet_id`, the document's `0` for an ego the route places, is
 then not checked against the map's lanelets before the run, as an expanded
