@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
+from functools import cached_property
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
@@ -171,12 +172,9 @@ def parse_placement_side(where: str, value: Any) -> str:
     Raises:
         ValueError: *value* is none of them, naming *where*.
     """
-    side = PLACEMENT_SIDE_ALIASES.get(value, value) if isinstance(value, str) else value
-    if side not in PLACEMENT_SIDES:
-        raise ValueError(
-            f"{where} must be one of {list(PLACEMENT_SIDES)}, got {value!r}"
-        )
-    return str(side)
+    if isinstance(value, str):
+        value = PLACEMENT_SIDE_ALIASES.get(value.strip(), value)
+    return _choice(where, value, PLACEMENT_SIDES, None)
 
 
 def by_traffic(
@@ -597,6 +595,16 @@ class JunctionSegmentSpec:
         or :data:`TRAFFIC_NAMES`)."""
         return getattr(self, f"sight_{side}")  # type: ignore[no-any-return]
 
+    @cached_property
+    def sights(self) -> tuple[tuple[str, Range], ...]:
+        """``(side, wanted)`` for each of :data:`SIGHT_SIDES` the segment
+        asks a sight distance on: what a search, given the segment named by
+        direction (:meth:`RouteSearchSpec.by_traffic`), checks a junction
+        against."""
+        return tuple(
+            (side, self.sight(side)) for side in SIGHT_SIDES if self.sight(side).is_set
+        )
+
     @property
     def needs_sight(self) -> bool:
         """Whether the segment asks for a sight distance: the search needs
@@ -870,11 +878,7 @@ def _finite(name: str, value: Any, default: float) -> float:
 def _placement_side(name: str, value: Any) -> str:
     """A placement's side a route search sets under *name*
     (:func:`parse_placement_side`); null is ``left``."""
-    if value is None:
-        return "left"
-    return parse_placement_side(
-        name, value.strip() if isinstance(value, str) else value
-    )
+    return "left" if value is None else parse_placement_side(name, value)
 
 
 def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:

@@ -96,6 +96,7 @@ __all__ = [
     "junction_turn",
     "paths_from_left",
     "polylines_cross",
+    "shared_features",
     "shared_lead",
 ]
 
@@ -1566,6 +1567,25 @@ class MapFeatures:
                     if cid not in found:
                         found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
         return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
+
+
+#: The last map's :class:`MapFeatures` (:func:`shared_features`).  A list,
+#: so it is set without ``global``.
+_SHARED: list[MapFeatures] = []
+
+
+def shared_features(
+    lanelet_map: LaneletMap, routing_graph: RoutingGraph
+) -> MapFeatures:
+    """*lanelet_map*'s :class:`MapFeatures`, made once per map and shared by
+    whatever reads the same map -- the adversities' scene, a sweep's
+    bindings, a construction zone, a turn indicator named by the traffic --
+    so its per-lanelet caches and traffic side are read once.  One map at a
+    time: asked of another, it is made again for that one (and the last
+    map let go).  *routing_graph* is *lanelet_map*'s."""
+    if not _SHARED or _SHARED[0].map is not lanelet_map:
+        _SHARED[:] = [MapFeatures(lanelet_map, routing_graph)]
+    return _SHARED[0]
 
 
 def junction_turn(features: MapFeatures, way: list[ConstLanelet]) -> str:
