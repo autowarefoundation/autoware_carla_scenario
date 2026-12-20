@@ -36,6 +36,9 @@ pub struct Scenario {
     pub lead_speed_mps: f64,
     pub stop_station_m: f64,
     pub light_active: bool,
+    /// A stop line no light governs, still to be stopped at: its stop
+    /// station; `+inf` for none.
+    pub sign_station_m: f64,
     pub speed_limit_mps: Option<f64>,
     pub published_length_m: Option<f64>,
     pub route_end_station_m: Option<f64>,
@@ -53,6 +56,7 @@ impl Default for Scenario {
             lead_speed_mps: 0.0,
             stop_station_m: f64::INFINITY,
             light_active: false,
+            sign_station_m: f64::INFINITY,
             speed_limit_mps: None,
             published_length_m: None,
             route_end_station_m: None,
@@ -115,6 +119,12 @@ impl Scenario {
             lead_speed_mps: vec![self.lead_speed_mps; n_steps],
             stop_station_m: self.stop_station_m,
             light_gate: if self.light_active { gate } else { -gate },
+            sign_station_m: self.sign_station_m,
+            sign_gate: if self.sign_station_m.is_finite() {
+                gate
+            } else {
+                -gate
+            },
             speed_limit_mps: limit,
             progress_target_m: config.progress_target_m(target, self.speed0_mps),
             actor_role: Vec::new(),
