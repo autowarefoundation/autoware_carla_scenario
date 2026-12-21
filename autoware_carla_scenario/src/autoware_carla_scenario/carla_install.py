@@ -187,7 +187,8 @@ def install(
 
     Raises:
         RuntimeError: There is not room for the package, it has no launcher, or
-            *target* holds something other than a CARLA this function installed.
+            *target* holds something other than a CARLA this function installed,
+            or *target* is a mount point (refused before any download).
             A previous install is left as it was, and so is anything else.
             Also raised, before any download, on a Python whose ``tarfile``
             lacks extraction filters (before 3.10.12 / 3.11.4).
@@ -213,6 +214,14 @@ def install(
         raise RuntimeError(
             f"{target} is not empty and not a CARLA scenario-setup installed; "
             "pick an empty or new directory"
+        )
+    if os.path.ismount(target):
+        # The new tree replaces *target* by renames, which the kernel refuses
+        # for a mount point (EBUSY) -- only once the whole package is unpacked.
+        raise RuntimeError(
+            f"{target} is a mount point, which cannot be replaced by the rename "
+            f"that puts a finished install in place; pick a directory inside it, "
+            f"such as {target / 'carla'}"
         )
     with _locked(target) as writable:
         return _install(url, target, force, writable)

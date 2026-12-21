@@ -580,6 +580,33 @@ def test_a_directory_it_did_not_install_is_left_alone(
     assert (mine / "notes.txt").read_text() == "keep me"
 
 
+def test_a_mount_point_is_refused_before_any_download(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3950: the swap's rename of a mount point fails (EBUSY) after the download."""
+    import urllib.request
+
+    volume = (tmp_path / "volume").resolve()
+    volume.mkdir()
+    real_ismount = os.path.ismount
+    monkeypatch.setattr(
+        os.path, "ismount", lambda p: Path(p) == volume or real_ismount(p)
+    )
+    opened: list[object] = []
+
+    def download(request: object, **_: object) -> None:
+        opened.append(request)
+        raise AssertionError("downloaded")
+
+    monkeypatch.setattr(urllib.request, "urlopen", download)
+    with pytest.raises(RuntimeError, match="mount point") as refused:
+        install(_carla(tmp_path / "carla.tar.gz"), volume)
+    assert str(volume / "carla") in str(refused.value)
+    assert opened == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["carla.tar.gz", "volume"]
+    assert list(volume.iterdir()) == []
+
+
 def test_an_interrupted_download_leaves_nothing_behind(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
