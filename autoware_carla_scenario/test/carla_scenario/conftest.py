@@ -378,10 +378,11 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
         table.update(kept)
     conf_dirs[:] = found_conf_dirs
     runner_file = getattr(sys.modules.get(_RUNNER_MODULE), "__file__", None)
-    # The real runner, told by its file (a test may monkeypatch its
-    # attributes), not a stand-in a test put in sys.modules -- the test's
-    # monkeypatch may be torn down after this fixture: its first import,
-    # during this test, registered the framework's directory.
+    # The real runner's first import, during this test, registered the
+    # framework's directory.  Tell it by its file, since a test may
+    # monkeypatch its attributes, and not by its name, since a stand-in a
+    # test put in sys.modules may still be there (monkeypatch may be torn
+    # down after this fixture).
     if (
         not runner_imported
         and runner_file is not None
