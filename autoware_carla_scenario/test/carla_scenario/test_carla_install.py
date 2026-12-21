@@ -580,6 +580,73 @@ def test_a_directory_it_did_not_install_is_left_alone(
     assert (mine / "notes.txt").read_text() == "keep me"
 
 
+def _mounted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *points: Path) -> None:
+    """Make *points* the mount points ``carla_install`` reads, besides ``/``."""
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_bytes(
+        b"".join(
+            b"%d 1 0:%d / %s rw - ext4 /dev/sda1 rw\n"
+            % (n, n, os.fsencode(str(p)).replace(b" ", b"\\040"))
+            for n, p in enumerate((Path("/"), *points), 20)
+        )
+    )
+    monkeypatch.setattr(carla_install, "_MOUNTINFO", mountinfo)
+
+
+def test_mount_points_are_read_from_mountinfo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3950: a bind mount on the same filesystem, which ``os.path.ismount``
+    misses, and a mount point with a space, escaped as ``\\040``."""
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_bytes(
+        b"22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+        # docker run -v /data:/data -v /data/carla:/data/carla
+        b"36 22 8:1 /data/carla /data/carla rw,relatime - ext4 /dev/sda1 rw\n"
+        b"37 22 0:52 / /mnt/my\\040volume rw shared:30 - tmpfs tmpfs rw\n"
+    )
+    monkeypatch.setattr(carla_install, "_MOUNTINFO", mountinfo)
+    monkeypatch.setattr(os.path, "ismount", lambda p: pytest.fail("ismount"))
+    assert carla_install._is_mount_point(Path("/data/carla"))
+    assert carla_install._is_mount_point(Path("/mnt/my volume"))
+    assert not carla_install._is_mount_point(Path("/data"))
+    assert not carla_install._is_mount_point(Path("/data/carla/carla"))
+    assert not carla_install._is_mount_point(Path("/mnt/my\\040volume"))
+
+
+def test_mount_points_fall_back_to_ismount_without_mountinfo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(carla_install, "_MOUNTINFO", tmp_path / "missing")
+    monkeypatch.setattr(os.path, "ismount", lambda p: Path(p) == Path("/vol"))
+    assert carla_install._is_mount_point(Path("/vol"))
+    assert not carla_install._is_mount_point(Path("/vol/carla"))
+
+
+def test_a_mount_point_the_check_misses_fails_the_swap_plainly(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3950: EBUSY from renaming *target* aside is reported as a mount point."""
+    volume = (tmp_path / "volume").resolve()
+    url = _carla(tmp_path / "carla.tar.gz")
+    launcher = install(url, volume)
+    _mounted(monkeypatch, tmp_path)  # the check finds no mount point
+    real_rename = Path.rename
+
+    def rename(self: Path, to: Any) -> Path:
+        if self == volume:
+            raise OSError(errno.EBUSY, "Device or resource busy", str(self))
+        return real_rename(self, to)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(RuntimeError, match="mount point") as refused:
+        install(url, volume, force=True)
+    assert isinstance(refused.value.__cause__, OSError)
+    assert not carla_install._staging(volume).exists()
+    assert not carla_install._replaced(volume).exists()
+    assert launcher.is_file()
+
+
 def test_a_mount_point_is_refused_before_any_download(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,10 +655,7 @@ def test_a_mount_point_is_refused_before_any_download(
 
     volume = (tmp_path / "volume").resolve()
     volume.mkdir()
-    real_ismount = os.path.ismount
-    monkeypatch.setattr(
-        os.path, "ismount", lambda p: Path(p) == volume or real_ismount(p)
-    )
+    _mounted(monkeypatch, tmp_path, volume)
     opened: list[object] = []
 
     def download(request: object, **_: object) -> None:
@@ -603,7 +667,11 @@ def test_a_mount_point_is_refused_before_any_download(
         install(_carla(tmp_path / "carla.tar.gz"), volume)
     assert str(volume / "carla") in str(refused.value)
     assert opened == []
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["carla.tar.gz", "volume"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "carla.tar.gz",
+        "mountinfo",
+        "volume",
+    ]
     assert list(volume.iterdir()) == []
 
 
@@ -615,10 +683,7 @@ def test_a_mount_point_holding_a_current_install_is_kept(
     volume = (tmp_path / "volume").resolve()
     url = _carla(tmp_path / "carla.tar.gz")
     launcher = install(url, volume)
-    real_ismount = os.path.ismount
-    monkeypatch.setattr(
-        os.path, "ismount", lambda p: Path(p) == volume or real_ismount(p)
-    )
+    _mounted(monkeypatch, tmp_path, volume)
     unpacked: list[Path] = []
 
     def unpack(stream: object, destination: Path) -> None:

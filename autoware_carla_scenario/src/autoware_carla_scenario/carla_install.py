@@ -172,6 +172,33 @@ _RETRY_DELAY = 2.0
 """Seconds before the first reconnection; each failed one doubles it, up to 60."""
 
 
+_MOUNTINFO = Path("/proc/self/mountinfo")
+"""The mounts this process sees, each with its mount point in field 5."""
+
+
+def _is_mount_point(target: Path) -> bool:
+    """Whether *target*, a resolved path, is a mount point.
+
+    Read from :data:`_MOUNTINFO`, which also lists a bind mount on the same
+    filesystem (which ``os.path.ismount`` misses: same ``st_dev``) and not an
+    empty btrfs subvolume (which it takes for one: its own ``st_dev``, yet it
+    renames fine). ``os.path.ismount`` only where that file cannot be read.
+    """
+    try:
+        lines = _MOUNTINFO.read_bytes().splitlines()
+    except OSError:
+        return os.path.ismount(target)
+    wanted = os.fsencode(str(target))
+    for line in lines:
+        fields = line.split(b" ")
+        # A space, tab, newline or backslash in a path is written as \ooo.
+        if len(fields) > 4 and wanted == re.sub(
+            rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4]
+        ):
+            return True
+    return False
+
+
 def _mount_point(target: Path) -> RuntimeError:
     """The error for installing into *target*, a mount point.
 
@@ -202,8 +229,8 @@ def install(
     Raises:
         RuntimeError: There is not room for the package, it has no launcher, or
             *target* holds something other than a CARLA this function installed,
-            or *target* is a mount point that is not a current install
-            (refused before any download).
+            or *target* is a mount point (refused before any download),
+            unless it holds an install made from the same download (kept).
             A previous install is left as it was, and so is anything else.
             Also raised, before any download, on a Python whose ``tarfile``
             lacks extraction filters (before 3.10.12 / 3.11.4).
@@ -232,7 +259,7 @@ def install(
         )
     # A mount point holding no install would have to be replaced; one holding
     # an install is refused only once _install finds it must replace it.
-    if os.path.ismount(target) and not (target / _STAMP).is_file():
+    if _is_mount_point(target) and not (target / _STAMP).is_file():
         raise _mount_point(target)
     with _locked(target) as writable:
         return _install(url, target, force, writable)
@@ -286,7 +313,8 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
         # (a leftover that cannot be deleted does not stop a run that keeps the
         # install): the swap needs the name free, and would otherwise fail only
         # once the whole package is unpacked.
-        if os.path.ismount(target):
+        # A mount point cannot be swapped out: refused before the download.
+        if _is_mount_point(target):
             raise _mount_point(target)
         if _replaced(target).exists():
             raise RuntimeError(
@@ -319,7 +347,13 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
                     f"has it, or in {LAUNCHER.parent}/): not a CARLA Linux package"
                 )
             (staging / _STAMP).write_text(json.dumps(source, indent=2) + "\n")
-            _swap_into_place(staging, target)
+            try:
+                _swap_into_place(staging, target)
+            except OSError as exc:
+                # A mount point the check above missed; staging is deleted below.
+                if exc.errno == errno.EBUSY:
+                    raise _mount_point(target) from exc
+                raise
         # Ctrl-C, a dead connection, a failed swap: no 30 GB left over.
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
