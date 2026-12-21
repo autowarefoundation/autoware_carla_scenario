@@ -51,9 +51,9 @@ def setup() -> str:
 
 
 def derived_dir() -> str:
-    """Where the framework keeps what it derives from a map (the Lanelet2 z
-    offset), which the worker keeps in
-    IndexedDB across page loads.  Read after :func:`setup`, which sets the
+    """Where the framework keeps what it derives from a map
+    (``maps.cache.DERIVED_SUBDIR``), which the worker keeps in IndexedDB
+    across page loads.  Read after :func:`setup`, which sets the
     home it lies under."""
     from autoware_carla_scenario.maps.cache import DERIVED_SUBDIR, map_root
 

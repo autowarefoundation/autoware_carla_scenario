@@ -64,13 +64,13 @@ STL driver's rules). The preview runs the framework itself:
    calls its `setup()`; this is done once per tab. It then mounts
    Emscripten's IDBFS on the framework's derived-data directory
    (`boot.derived_dir()`, `~/autoware_data/maps/.derived`) and reads it in
-   (`app/src/preview/derivedCache.ts`): the Lanelet2 z offset of a map run
-   before, keyed by the map's content, so a page loaded again does not work
-   it out again. After each run
-   `boot.prune_derived()` keeps it within 64 MiB, the least recently used
-   files dropped first, and the
-   worker writes it back to IndexedDB while the result is shown; the next
-   run waits for that. Where IndexedDB cannot be used it stays in memory.
+   (`app/src/preview/derivedCache.ts`): what the framework derived from a
+   map run before (`maps.cache.DERIVED_SUBDIR`), keyed by the map's
+   content, so a page loaded again does not work it out again. After each
+   run `boot.prune_derived()` keeps it within 64 MiB, the least recently
+   used files dropped first, and the worker writes it back to IndexedDB
+   while the result is shown; the next run waits for that. Where IndexedDB
+   cannot be used it stays in memory.
 2. Each run writes the document (YAML) and the map loaded in the editor
    (`.xodr`, and the `.osm`, inflated) into `/preview/`, and calls
    `boot.run()`, which calls
