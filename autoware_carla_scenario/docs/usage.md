@@ -1286,9 +1286,10 @@ uv run scenario scenario='intersection_passing/*' \
   summary written before batches recorded their cases' stems (resume such a
   batch into a new directory, without `--resume-into`: which of its outputs
   belong to the cases run again cannot be told, so nothing is removed). A
-  case whose stem is not its scenario class's is refused the same way once
-  the scenarios are built (its class is known only then, after their static
-  check and the map's lookup), still before anything is removed or run. The summary does
+  case whose stem is not its scenario class's is refused the same way, but
+  only once the scenarios are built and statically checked and the map is
+  resolved (which may fetch it), since the check needs each case's class;
+  that is still before anything is removed or run. The summary does
   not record the command line's overrides: give the ones the batch ran with.
 - If the summary cannot be rewritten before the outputs are removed (a full
   disk, an I/O error), nothing is removed or run: the batch stops with
