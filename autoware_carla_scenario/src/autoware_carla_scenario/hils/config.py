@@ -752,6 +752,13 @@ def _codec(value: Any, base: Path, where: str) -> str:
     return codec
 
 
+def _is_raw(codec: str) -> bool:
+    """Whether *codec* is hilspy's ``raw`` (whose names it reads in any
+    case): its messages are bytes with no name, which a ``wait`` or an input
+    cannot match (#3900)."""
+    return codec.partition(":")[0].lower() == "raw"
+
+
 def _input_source(value: Any, where: str) -> InputSource:
     if isinstance(value, Mapping):
         _only(value, ("field", "scale", "offset"), where)
@@ -838,6 +845,13 @@ def _step(
                     f"got {_shown(expected)}"
                 )
         timeout = _seconds(_get(section, "timeout", 10.0), f"{where}.timeout")
+        # A raw channel's messages have no name (hilspy gives None), which
+        # the bridge's receiver skips: the wait could only time out (#3900).
+        if _is_raw(devices[device].codec):
+            raise HilsConfigError(
+                f"{where}: device {device}'s codec is raw: its messages have no "
+                "name to wait for"
+            )
         return StepSpec(
             kind="wait",
             device=device,
@@ -982,6 +996,13 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     if sensor is not None and (messages or inputs):
         raise HilsConfigError(
             f"{where}: a device with a sensor has no messages or inputs"
+        )
+    # A raw channel's messages have no name (hilspy gives None), which the
+    # bridge's receiver skips: an input could never drive the ego (#3900).
+    if inputs and _is_raw(codec):
+        raise HilsConfigError(
+            f"{where}.inputs: the device's codec is raw: its messages have no "
+            "name to drive the ego by"
         )
     if sensor is not None and sensor.is_lidar:
         _codec_rpm(options, sensor, where)

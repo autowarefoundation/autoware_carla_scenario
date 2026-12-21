@@ -26,6 +26,7 @@ from typing import Any
 
 from ..batch_report import _Result, print_summary
 from ..failure import Failure, FailureCategory
+from ..value_text import print_printable
 from .manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
     BatchLayout,
@@ -727,20 +728,20 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         stems=stems,
     )
     if unreadable and not quiet_hint:
-        print(  # noqa: T201
+        print_printable(
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
             + f"\nRun them again with: {again_hint}"
         )
     if stale and not quiet_hint:
-        print(  # noqa: T201
+        print_printable(
             f"{len(stale)} case(s) have a stale result (the submission that "
             "was to run them again stopped before it reached them): "
             + ", ".join(labels[i] for i in stale)
             + f"\nRun them again with: {again_hint}"
         )
     if missing and not quiet_hint:
-        print(  # noqa: T201
+        print_printable(
             f"{len(missing)} case(s) have no result: "
             + ", ".join(labels[i] for i in missing)
             + "\n"

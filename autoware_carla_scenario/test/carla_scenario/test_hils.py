@@ -26,6 +26,7 @@ from autoware_carla_scenario.hils import (
     parse_config,
 )
 from autoware_carla_scenario.hils.cli import example_config, main
+from autoware_carla_scenario.hils.config import PHASES
 from autoware_carla_scenario.hils.measurements import (
     LidarRevolution,
     camera_frame,
@@ -456,6 +457,91 @@ def test_fields_are_constants_signals_or_scaled_signals() -> None:
 def test_a_bad_configuration_is_refused(document: Any, message: str) -> None:
     with pytest.raises(HilsConfigError, match=message):
         parse_config(document)
+
+
+# A raw channel's messages have no name (hilspy gives None), which the
+# bridge's receiver skips: a wait on one always timed out, and its inputs
+# never drove the ego (#3900). The codec is raw when omitted, and hilspy
+# reads codec names in any case.
+_RAW_CODECS: list[dict[str, Any]] = [{}, {"codec": "raw"}, {"codec": "RAW"}]
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+@pytest.mark.parametrize("phase", PHASES)
+def test_a_wait_on_a_raw_device_is_refused(codec: dict[str, Any], phase: str) -> None:
+    document = {
+        **_device(**codec),
+        "lifecycle": {phase: [{"sleep": 0.1}, {"wait": "d", "name": "Ready"}]},
+    }
+    with pytest.raises(
+        HilsConfigError,
+        match=rf"^lifecycle\.{phase}\[1\]: device d's codec is raw: its messages "
+        "have no name to wait for$",
+    ):
+        parse_config(document)
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+def test_inputs_on_a_raw_device_are_refused(codec: dict[str, Any]) -> None:
+    document = _device(
+        **codec, inputs=[{"name": "Cmd", "command": {"throttle": "Accel"}}]
+    )
+    with pytest.raises(
+        HilsConfigError,
+        match=r"^devices\.d\.inputs: the device's codec is raw: its messages have "
+        "no name to drive the ego by$",
+    ):
+        parse_config(document)
+
+
+def test_check_reports_a_wait_on_a_raw_device(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  d: {url: 'mem://x', codec: raw}\n"
+        "lifecycle:\n"
+        "  startup:\n"
+        "    - {wait: d, name: Ready}\n"
+    )
+    assert main([str(path), "--check"]) == 2
+    assert (
+        "lifecycle.startup[0]: device d's codec is raw: its messages have no name "
+        "to wait for" in capsys.readouterr().err
+    )
+
+
+def test_a_raw_device_still_sends_raw_frames_and_has_no_inputs() -> None:
+    # Only what needs a message name is refused: raw sends, sleeps and an
+    # empty (or null) inputs list are as before, as are a wait and inputs on
+    # a codec that names its messages.
+    config = parse_config(
+        {
+            "devices": {
+                "d": {"url": "mem://x", "inputs": []},
+                "e": {"url": "mem://y", "codec": "RAW", "inputs": None},
+                "f": {
+                    "url": "mem://z",
+                    "codec": "nmea",
+                    "inputs": [{"name": "GGA", "command": {"throttle": 0.5}}],
+                },
+            },
+            "lifecycle": {
+                phase: [
+                    {"send": "d", "id": 0x7DF, "data": "02 11 01"},
+                    {"sleep": 0.1},
+                    {"wait": "f", "name": "GGA"},
+                ]
+                for phase in PHASES
+            },
+        }
+    )
+    assert [d.inputs for d in config.devices[:2]] == [(), ()]
+    assert all(
+        [s.kind for s in steps] == ["send", "sleep", "wait"]
+        for steps in config.lifecycle.values()
+    )
 
 
 def test_the_carla_timeout_takes_the_clients_longest() -> None:

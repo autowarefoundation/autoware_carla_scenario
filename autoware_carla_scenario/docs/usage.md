@@ -255,7 +255,11 @@ same on every supported Python version.
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it
   is
-- A summary table is printed at the end with per-scenario pass/fail status
+- A summary table is printed at the end with per-scenario pass/fail status;
+  text the terminal's encoding cannot show (such a file name's lone
+  surrogate) is printed as a backslash escape (`\udce9`) rather than ending
+  the table; a stdout that writes surrogates back as bytes (the C locale,
+  Python's UTF-8 mode) prints the file name's bytes as they are
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --
   does not end the batch: it is reported as `[ERROR]` with the error, its
@@ -1282,11 +1286,14 @@ uv run scenario scenario='intersection_passing/*' \
   `Error: --resume-into DIR: ...` and exit 2, before anything is built or
   removed: a directory that does not exist or holds no `batch_results.json`,
   a summary that cannot be read or lists other cases, a SLURM batch's
-  directory, a `--resume-from` past a case it has no result for, a case
-  whose stem is not its scenario class's, and a summary written before
-  batches recorded their cases' stems (resume such a batch into a new
-  directory, without `--resume-into`: which of its outputs belong to the
-  cases run again cannot be told, so nothing is removed). The summary does
+  directory, a `--resume-from` past a case it has no result for, and a
+  summary written before batches recorded their cases' stems (resume such a
+  batch into a new directory, without `--resume-into`: which of its outputs
+  belong to the cases run again cannot be told, so nothing is removed). A
+  case whose stem is not its scenario class's is refused the same way, but
+  only once the scenarios are built and statically checked and the map is
+  resolved (which may fetch it), since the check needs each case's class;
+  that is still before anything is removed or run. The summary does
   not record the command line's overrides: give the ones the batch ran with.
 - If the summary cannot be rewritten before the outputs are removed (a full
   disk, an I/O error), nothing is removed or run: the batch stops with
