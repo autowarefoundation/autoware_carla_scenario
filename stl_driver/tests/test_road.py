@@ -24,7 +24,8 @@ from tests.test_closed_loop import shared_policy
 
 
 class _Road:
-    """A road reaching ``left`` and ``right`` of every point; records what it was asked."""
+    """A road reaching ``left`` and ``right`` of every point, and nothing past
+    its edges; records what it was asked first."""
 
     def __init__(self, left: float, right: float) -> None:
         self.left, self.right = left, right
@@ -32,8 +33,11 @@ class _Road:
         self.headings: np.ndarray | None = None
 
     def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
+        if self.points is not None:
+            # A second question asks past the road's edges: nothing is there.
+            return np.zeros(n), np.zeros(n)
         self.points, self.headings = np.asarray(points), np.asarray(headings)
-        n = len(self.headings)
         return np.full(n, self.left), np.full(n, self.right)
 
 
@@ -171,12 +175,17 @@ def test_a_map_that_fails_otherwise_fails_the_step(policy):
 _MAP_ID = "Strip-000000000000"
 
 
-def _write_map_set(map_dir: Path) -> None:
-    """A Lanelet2 map set: the ego's lane (y -1.75..1.75) and an oncoming one left of it."""
+def _write_map_set(map_dir: Path, oncoming_from_m: float = 1.75) -> None:
+    """A Lanelet2 map set: the ego's lane (y -1.75..1.75), an oncoming one left
+    of it from ``oncoming_from_m``, and a bicycle lane right of it."""
     directory = map_dir / _MAP_ID
     directory.mkdir(parents=True)
     xs = np.linspace(-50.0, 1600.0, 34)
-    strips = {1: (-1.75, 1.75, "road"), 2: (1.75, 5.25, "road"), 3: (-4.75, -1.75, "bicycle_lane")}
+    strips = {
+        1: (-1.75, 1.75, "road"),
+        2: (oncoming_from_m, oncoming_from_m + 3.5, "road"),
+        3: (-4.75, -1.75, "bicycle_lane"),
+    }
     nodes, ways, relations = [], [], []
     for k, (y0, y1, subtype) in strips.items():
         left = [k * 1000 + j for j in range(len(xs))]
@@ -259,3 +268,22 @@ def test_it_drifts_to_the_road_edge_and_no_further(tmp_path: Path):
         policy.map_dir = None
     assert np.asarray(right.route_errors_m[-20:]) == pytest.approx(0.6, abs=0.1)
     assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(3.5, abs=0.1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("strip_m", "kept_m"), [(1.5, 3.5), (3.0, 0.6)])
+def test_it_drifts_across_a_strip_the_map_leaves_only_if_it_is_narrow(
+    tmp_path: Path, strip_m: float, kept_m: float
+):
+    # The oncoming lane `strip_m` past the edge of the ego's, nothing mapped
+    # between: across 1.5 m (under `road_bridge_m`) the road goes on to it.
+    _write_map_set(tmp_path, oncoming_from_m=1.75 + strip_m)
+    xs = np.arange(0.0, 1500.0, 2.0)
+    route = np.stack([xs, np.zeros_like(xs), np.zeros_like(xs)], axis=1)
+    policy = shared_policy()
+    policy.map_dir = str(tmp_path)
+    try:
+        left = _Drifting(route, speed_limit_mps=8.33, horizon_m=200.0, offset=3.5).run(policy, 120)
+    finally:
+        policy.map_dir = None
+    assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(kept_m, abs=0.1)

@@ -317,26 +317,50 @@ pub fn build_signalling_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Err
             format!("Show the {side} indicator only while a {side} turn or lane change is ahead."),
         ));
     }
-    // -- signal a lane change, and keep it on until the ego is across
-    for (side, _, indicate, _, _, change, _) in sides {
+    // -- signal a lane change, and keep it on until the ego is across --
+    // unless a turn the other way starts within `turn_lead_m`: that turn's
+    // indicator is the one the law asks for then, and the two cannot both
+    // be lit.
+    let other_turn_lead = |lead: usize| {
+        if lead == scol::LEFT_TURN_LEAD {
+            scol::RIGHT_TURN_LEAD
+        } else {
+            scol::LEFT_TURN_LEAD
+        }
+    };
+    let other_side = |side: &str| if side == "left" { "right" } else { "left" };
+    for (side, _, indicate, _, lead, change, _) in sides {
         rules.push(rule(
             format!("signal_{side}_lane_change"),
-            implies(gt(change, 0.0), gt(indicate, 0.0)),
+            implies(
+                and(vec![gt(change, 0.0), lt(other_turn_lead(lead), 0.0)]),
+                gt(indicate, 0.0),
+            ),
             format!(
                 "If the ego has to move {} m or more to the {side} to where it is asked to \
-                 drive, show the {side} indicator.",
-                fmt_g(s.lane_change_min_m)
+                 drive, and no {} turn starts within {} m, show the {side} indicator.",
+                fmt_g(s.lane_change_min_m),
+                other_side(side),
+                fmt_g(s.turn_lead_m)
             ),
         ));
     }
-    for (side, _, indicate, lit, _, _, across) in sides {
+    for (side, _, indicate, lit, lead, _, across) in sides {
         rules.push(rule(
             format!("keep_{side}_lit_across"),
-            implies(still_across(lit, across), gt(indicate, 0.0)),
+            implies(
+                and(vec![
+                    still_across(lit, across),
+                    lt(other_turn_lead(lead), 0.0),
+                ]),
+                gt(indicate, 0.0),
+            ),
             format!(
                 "Once the {side} indicator is lit, keep it lit until the ego is within {} m of \
-                 where it is asked to drive.",
-                fmt_g(s.lane_change_settled_m)
+                 where it is asked to drive, unless a {} turn starts within {} m.",
+                fmt_g(s.lane_change_settled_m),
+                other_side(side),
+                fmt_g(s.turn_lead_m)
             ),
         ));
     }

@@ -6,6 +6,7 @@
 mod common;
 
 use common::scenario::{curved_route, straight_route};
+use common::Strips;
 use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
@@ -16,7 +17,7 @@ use stl_driver_core::passing::{
 use stl_driver_core::perception::{
     disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
 };
-use stl_driver_core::road::{offsets_on_road, RoadMap};
+use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
 use stl_driver_core::signalling::{
@@ -385,6 +386,76 @@ fn an_asked_offset_of_a_lane_is_a_lane_change_too() {
     );
     settled.lateral_offset_m = -3.5;
     assert_eq!(driver.step(&settled).turn_indicator, TurnIndicator::Disable);
+}
+
+/// The indicator for moving `lane_change_m` across with `lit` showing, on
+/// a route that turns `angle_deg` `turn_m` ahead.
+fn choose_across_before(
+    turn_m: f64,
+    angle_deg: f64,
+    lane_change_m: f64,
+    lit: TurnIndicator,
+) -> TurnIndicator {
+    let config = config();
+    let rules = RuleSet::new(
+        build_signalling_rules(&config).unwrap(),
+        &SIGNALLING_COLUMNS,
+    )
+    .unwrap();
+    choose_indicator(
+        &rules,
+        &turn(turn_m, angle_deg),
+        lit,
+        lane_change_m,
+        None,
+        &config.signalling,
+    )
+    .0
+}
+
+/// Back into its lane after going round a parked vehicle, a few metres
+/// before a junction it turns away from that side at: the turn's indicator
+/// stays on. (The lane change's came on instead, the turn's going out
+/// inside the 30 m the law asks it to be shown for.)
+#[test]
+fn within_30_m_of_a_turn_its_indicator_outranks_a_lane_change_the_other_way() {
+    use TurnIndicator::{Disable, EnableLeft, EnableRight};
+    for lit in [Disable, EnableLeft, EnableRight] {
+        assert_eq!(choose_across_before(24.0, -90.0, 2.3, lit), EnableRight);
+        assert_eq!(choose_across_before(24.0, 90.0, -2.3, lit), EnableLeft);
+        // Still across, the lane change's indicator lit.
+        assert_eq!(choose_across_before(24.0, -90.0, 0.8, lit), EnableRight);
+    }
+    // Farther off, the lane change is signalled.
+    assert_eq!(choose_across_before(45.0, -90.0, 2.3, Disable), EnableLeft);
+    // A turn the same way is signalled either way.
+    assert_eq!(choose_across_before(24.0, 90.0, 2.3, Disable), EnableLeft);
+}
+
+/// [`within_30_m_of_a_turn_its_indicator_outranks_a_lane_change_the_other_way`]
+/// as the policy moves: the move away from the turn is not held back for an
+/// indicator that would never come on.
+#[test]
+fn a_move_across_away_from_a_turn_within_30_m_is_not_held_back() {
+    // The ego 2.3 m to the right of its route, which turns right 24 m on.
+    let route: Vec<P2> = turn(24.0, -90.0)
+        .iter()
+        .map(|p| [p[0], p[1] + 2.3])
+        .collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&context(&with_z(&route), 4.0, TIME_NOW_US));
+    assert_eq!(output.turn_indicator, TurnIndicator::EnableRight);
+    close(scalar(&output, "lane_change_m"), 2.3, 1e-6);
+    assert!(output.scalar("lane_change_held").is_none());
+    // Farther from the turn, it is held until signalled for 3 s.
+    let route: Vec<P2> = turn(60.0, -90.0)
+        .iter()
+        .map(|p| [p[0], p[1] + 2.3])
+        .collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&context(&with_z(&route), 4.0, TIME_NOW_US));
+    assert_eq!(output.turn_indicator, TurnIndicator::EnableLeft);
+    assert_eq!(scalar(&output, "lane_change_held"), 1.0);
 }
 
 #[test]
@@ -1296,6 +1367,11 @@ impl RoadMap for Road {
         headings: &[f64],
         _reach_m: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        // A second question asks past the road's edges, where it has
+        // nothing mapped.
+        if self.asked.is_some() {
+            return Ok((vec![0.0; points.len()], vec![0.0; points.len()]));
+        }
         self.asked = Some((points.to_vec(), headings.to_vec()));
         Ok((
             vec![self.left; points.len()],
@@ -1317,6 +1393,7 @@ fn kept(offset: f64, road: &mut Road, anchor: Pose) -> Vec<f64> {
         1.0,
         0.15,
         20.0,
+        2.5,
     )
     .unwrap()
 }
@@ -1377,6 +1454,83 @@ fn the_road_is_asked_in_the_maps_frame() {
     assert!(headings
         .iter()
         .all(|h| (h - std::f64::consts::FRAC_PI_2).abs() < 1e-12));
+}
+
+fn kept_on(offset: f64, spans: &[(f64, f64)], bridge_m: f64) -> (Vec<f64>, usize) {
+    let mut road = Strips::new(spans);
+    let kept = offsets_on_road(
+        &straight_rig(10),
+        &Pose::identity(),
+        &[offset; 10],
+        &mut road,
+        1.0,
+        0.15,
+        20.0,
+        bridge_m,
+    )
+    .unwrap();
+    (kept, road.asked)
+}
+
+/// The oncoming lane 1.7 m past the edge of the ego's, nothing mapped
+/// between -- as a map made from OpenDRIVE leaves where two roads part.
+const PARTED: [(f64, f64); 2] = [(-6.4, -3.2), (-1.5, 1.5)];
+
+#[test]
+fn an_offset_goes_on_across_an_unmapped_strip_to_the_road_beyond() {
+    let (kept, asked) = kept_on(-3.5, &PARTED, 2.5);
+    assert!(kept.iter().all(|o| *o == -3.5), "{kept:?}");
+    assert_eq!(asked, 2);
+    // As far as the far side of the road beyond, less the room kept.
+    let (kept, _) = kept_on(-6.0, &PARTED, 2.5);
+    assert!(
+        kept.iter().all(|o| (o + 6.4 - 1.15).abs() < 1e-9),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn a_strip_wider_than_road_bridge_m_ends_the_road() {
+    for (spans, bridge_m) in [
+        (vec![(-7.4, -4.2), (-1.5, 1.5)], 2.5),
+        (PARTED.to_vec(), 1.5),
+        (PARTED.to_vec(), 0.0),
+    ] {
+        let (kept, _) = kept_on(-3.5, &spans, bridge_m);
+        assert!(
+            kept.iter().all(|o| (o + 0.35).abs() < 1e-9),
+            "{spans:?} across {bridge_m} m: {kept:?}"
+        );
+    }
+}
+
+#[test]
+fn an_offset_the_road_has_room_for_asks_nothing_past_its_edge() {
+    let (kept, asked) = kept_on(0.3, &PARTED, 2.5);
+    assert!(kept.iter().all(|o| *o == 0.3), "{kept:?}");
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn road_extents_given_with_the_step_are_not_bridged() {
+    let left = [1.5; 10];
+    let right = [1.5; 10];
+    let mut road = PrecomputedExtents {
+        left: &left,
+        right: &right,
+    };
+    let kept = offsets_on_road(
+        &straight_rig(10),
+        &Pose::identity(),
+        &[-3.5; 10],
+        &mut road,
+        1.0,
+        0.15,
+        20.0,
+        2.5,
+    )
+    .unwrap();
+    assert!(kept.iter().all(|o| (o + 0.35).abs() < 1e-9), "{kept:?}");
 }
 
 struct Unreadable {

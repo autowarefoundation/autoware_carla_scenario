@@ -29,7 +29,9 @@ use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
-use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
+use crate::signalling::{
+    choose_indicator, indicator_command, Situation, TurnIndicator, SIGNALLING_COLUMNS,
+};
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
 use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
@@ -453,12 +455,22 @@ impl StlDriver {
             match pass {
                 Pass::Going { offsets, target } => {
                     passing = true;
+                    let asked = offsets;
                     let offsets = self.offsets_on_road(
                         route,
                         &anchor,
-                        &offsets,
+                        &asked,
                         road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
                     );
+                    if offsets != asked {
+                        // What the road leaves of `pass_shift_m`.
+                        let widest = offsets
+                            .iter()
+                            .copied()
+                            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                            .unwrap_or(0.0);
+                        pass_scalars.set("pass_shift_on_road_m", widest);
+                    }
                     pass_target = Some(offsets[target]);
                     shifted = Some(shift_route(route, &offsets));
                 }
@@ -508,8 +520,9 @@ impl StlDriver {
                 indicator_scalars.set(name, v);
             }
         }
-        let held =
-            ego_offset.filter(|_| !pending && self.holds_lane(lane_change_m, input.time_now_us));
+        let held = ego_offset.filter(|_| {
+            !pending && self.holds_lane(route, lane_change_m, junction_entry_m, input.time_now_us)
+        });
         if let Some(here) = held {
             // Not across before the indicator has been lit for
             // `lane_change_lead_s`: keep to where the ego is meanwhile. A
@@ -651,8 +664,17 @@ impl StlDriver {
 
     /// Whether a lane change of `lane_change_m` has to wait: it is one to
     /// signal (`Signalling::lane_change_min_m`) and its side's indicator has
-    /// not been lit for `Signalling::lane_change_lead_s` yet.
-    fn holds_lane(&self, lane_change_m: f64, time_now_us: i64) -> bool {
+    /// not been lit for `Signalling::lane_change_lead_s` yet. One towards
+    /// the side away from a turn that starts within `turn_lead_m` along
+    /// `route` never waits: that turn's indicator is lit instead of its own
+    /// (`signal_<side>_lane_change`), which would never come on.
+    fn holds_lane(
+        &self,
+        route: &[[f64; 3]],
+        lane_change_m: f64,
+        junction_entry_m: Option<f64>,
+        time_now_us: i64,
+    ) -> bool {
         let signalling = &self.config.signalling;
         if lane_change_m.abs() < signalling.lane_change_min_m {
             return false;
@@ -662,6 +684,17 @@ impl StlDriver {
         } else {
             TurnIndicator::EnableRight
         };
+        let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
+        let [left_turn, right_turn] =
+            Situation::read(&xy, lane_change_m, junction_entry_m, signalling).turn_start_m;
+        let turn_away = if lane_change_m > 0.0 {
+            right_turn
+        } else {
+            left_turn
+        };
+        if turn_away.is_some_and(|m| m < signalling.turn_lead_m) {
+            return false;
+        }
         let lit_s = match self.memory.indicator_since_us {
             Some(since) if self.memory.indicator == side => {
                 (time_now_us - since) as f64 / 1_000_000.0
@@ -905,6 +938,7 @@ impl StlDriver {
             limits.ego_width_m / 2.0,
             limits.road_edge_margin_m,
             20.0,
+            limits.road_bridge_m,
         ) {
             Ok(offsets) => offsets,
             Err(_) => {
