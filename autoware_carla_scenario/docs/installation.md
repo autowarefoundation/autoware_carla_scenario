@@ -184,15 +184,19 @@ converter separately when you need to generate a map.
     uv sync
     ```
 
-    The CARLA client arrives with its native library; nothing more to
-    build (see [CARLA client](#carla-client)).
+    The CARLA client arrives with its native library (see
+    [CARLA client](#carla-client)). The workspace's `stl_driver` member is
+    built by maturin from Rust, so in a checkout `uv sync` compiles it and
+    needs a Rust toolchain (stable `cargo`, via [rustup](https://rustup.rs));
+    installing the package from PyPI does not.
 
 !!! note
     The Lanelet2 binding comes from
     [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2)
     as a prebuilt wheel, so `uv sync` needs no apt packages and no C++
     toolchain on any host, and the CARLA client's wheel carries its native
-    library, so no `cc` either.
+    library, so no `cc` either. Only `stl_driver` is built from source, with
+    Rust (above).
 
 ### From a Wheel
 

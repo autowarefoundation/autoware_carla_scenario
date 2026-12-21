@@ -66,7 +66,10 @@ fetches its hooks with it, the map-cache tests and the git map sources run it,
 and on Python 3.10 to 3.12 uv also clones
 [t4-devkit](https://github.com/tier4/t4-devkit), the dev dependency the T4
 dataset tests read their datasets back with (it supports only Python 3.10 to
-3.12, so 3.13 and 3.14 skip it).
+3.12, so 3.13 and 3.14 skip it). The workspace's `stl_driver` member is built
+by maturin from Rust, so the sync also needs a Rust toolchain (stable `cargo`,
+via [rustup](https://rustup.rs)); installing `autoware-carla-scenario` from
+PyPI does not.
 
 ```bash
 uv sync --dev
