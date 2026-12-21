@@ -372,7 +372,8 @@ class CommonRoadWorker:
                 start_new_session=True,
                 pass_fds=(lifeline_read, status_write),
                 # Not the framework's VIRTUAL_ENV/UV_PROJECT_ENVIRONMENT
-                # (#3351): `uv run --project` would sync it to the worker's lock.
+                # (#3351): `uv run --project` would sync it to the worker's lock;
+                # nor its UV_PYTHON, which the worker's project refuses (#3920).
                 # The guard takes its own code out of it (_GUARD_STUB).
                 env=environment,
             )

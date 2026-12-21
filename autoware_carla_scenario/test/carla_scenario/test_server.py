@@ -669,3 +669,25 @@ def test_the_working_directorys_dotenv_is_loaded(tmp_path: Path) -> None:
         check=True,
     ).stdout.split()
     assert out == ["loaded", "from-env"]
+
+
+def test_a_dotenv_that_is_not_utf8_does_not_break_the_import(tmp_path: Path) -> None:
+    """A Latin-1 .env -- maybe an unrelated one up the tree -- is skipped with
+    a warning naming it; importing the server (every ``scenario`` command)
+    still works (#3921)."""
+    import os
+    import subprocess
+    import sys
+
+    (tmp_path / ".env").write_bytes(b"CARLA_EXECUTABLE=/opt/caf\xe9/CarlaUnreal.sh\n")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHON_DOTENV_DISABLED"}
+    result = subprocess.run(
+        [sys.executable, "-c", "import autoware_carla_scenario.server"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"Warning: ignoring {tmp_path / '.env'}: not UTF-8" in result.stderr
+    assert "Traceback" not in result.stderr
