@@ -304,14 +304,14 @@ def test_load_config_refuses_an_exponent_yaml_11_reads_as_text(
     path = tmp_path / "hils.yaml"
     path.write_text(
         "commands: {mode: control}\n"
-        "devices:\n  can:\n    url: mem://x\n"
+        "devices:\n  can:\n    url: mem://x\n    codec: nmea\n"
         "    inputs: [{name: Cmd, command: {throttle: Throttle, brake: 1e-3}}]\n",
         encoding="utf-8",
     )
     with pytest.raises(HilsConfigError) as info:
         load_config(path)
     message = str(info.value)
-    assert re.search(r":5:\d+: devices\.can\.inputs\[0\]\.command\.brake", message)
+    assert re.search(r":6:\d+: devices\.can\.inputs\[0\]\.command\.brake", message)
     assert "text, not a number; write 1.0e-3" in message
     path.write_text(path.read_text().replace("1e-3", "1.0e-3"), encoding="utf-8")
     [device] = load_config(path).devices
@@ -405,8 +405,19 @@ def test_the_docs_lifecycle_example_parses() -> None:
             for steps in document["lifecycle"].values()
             for step in steps
         } - {None}
+        waited = {
+            step.get("wait")
+            for steps in document["lifecycle"].values()
+            for step in steps
+        }
+        # A device waited on names its messages: a raw one's have no name
+        # (#3900).
         document["devices"] = {
-            name: {"url": "mem://x", "messages": [{"name": "M", "fields": {"F": 1}}]}
+            name: {
+                "url": "mem://x",
+                "messages": [{"name": "M", "fields": {"F": 1}}],
+                **({"codec": "nmea"} if name in waited else {}),
+            }
             for name in devices
         }
         try:
