@@ -195,7 +195,7 @@ converter separately when you need to generate a map.
     [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2)
     as a prebuilt wheel, so `uv sync` needs no apt packages and no C++
     toolchain on any host, and the CARLA client's wheel carries its native
-    library, so no `cc` either. Only `stl_driver` is built from source, with
+    library, so no `cc` either. Only `stl_driver` compiles native code, from
     Rust (above).
 
 ### From a Wheel
