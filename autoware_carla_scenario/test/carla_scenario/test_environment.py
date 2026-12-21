@@ -1152,9 +1152,8 @@ def _namespace_distribution(
     if top_level:
         (info / "top_level.txt").write_text("acme\n")
     for file in files or []:
-        if not file.endswith(".dist-info/RECORD"):
-            (site / file).parent.mkdir(parents=True, exist_ok=True)
-            (site / file).write_text("")
+        (site / file).parent.mkdir(parents=True, exist_ok=True)
+        (site / file).write_text("")
     if files is not None:
         record = [*files, f"{info.name}/RECORD"]
         (info / "RECORD").write_text("".join(f"{f},,\n" for f in record))
@@ -1336,7 +1335,7 @@ def test_a_listed_distribution_recording_the_module_beats_a_checkout(
     reads: list[str] = []
     records_file = environment._records_file
 
-    def counted(name: str, file: str) -> bool:
+    def counted(name: str, file: str) -> bool | None:
         reads.append(name)
         return records_file(name, file)
 
@@ -1372,7 +1371,7 @@ def test_an_unreadable_record_is_no_file_s(
     # UnicodeDecodeError) records nothing; the environment is not lost.
     info = acme.parent / "common" / "acme_common-1.0.dist-info"
     (info / "RECORD").write_bytes(record)
-    assert not environment._records_file("acme-common", __file__)
+    assert environment._records_file("acme-common", __file__) is None
     monkeypatch.setattr(
         environment.metadata,
         "packages_distributions",
@@ -1381,3 +1380,40 @@ def test_an_unreadable_record_is_no_file_s(
     env = _acme_environment()
     assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
     assert "# scenario: acme-scenarios==2.0" in env.lock(_Elsewhere())
+
+
+def test_one_listed_distribution_without_a_record_beats_a_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3922: one listed distribution whose files cannot settle it (no
+    # RECORD: files is None, or an egg-info install) stays the scenario's,
+    # though a venv inside an editable repository puts its module there.
+    repo = tmp_path / "repo"
+    site = repo / ".venv" / "site-packages"
+    module_file = site / "acme" / "scenarios" / "cut_in.py"
+    module_file.parent.mkdir(parents=True)
+    module_file.write_text("")
+    _namespace_distribution(site, "acme-scenarios", None, "2.0")
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-scenarios"]},
+    )
+    monkeypatch.setitem(
+        sys.modules, "acme.scenarios.cut_in", SimpleNamespace(__file__=str(module_file))
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    env = RunEnvironment(
+        [
+            {
+                "name": "repo",
+                "version": "1",
+                "source": {"kind": "editable", "path": str(repo)},
+            },
+            {"name": "acme-scenarios", "version": "2.0", "source": {"kind": "index"}},
+        ]
+    )
+    for _ in range(2):
+        assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    assert environment._records_file("acme-scenarios", str(module_file)) is None

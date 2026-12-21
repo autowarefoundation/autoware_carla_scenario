@@ -390,22 +390,24 @@ def _deepest_directory(file: str, directories: list[str]) -> int:
     return found
 
 
-def _records_file(name: str, file: str) -> bool:
+def _records_file(name: str, file: str) -> Optional[bool]:
     """Whether the installed distribution *name* records *file* among its
     files (``Distribution.files``, each located and resolved): which of the
     distributions sharing a namespace package ships a module (#3922).
 
-    False when the distribution is not found, records no files (``files``
-    is None) or its RECORD cannot be read (a malformed or unreadable one
-    raises TypeError, UnicodeDecodeError or OSError): the scenario's package
-    is then chosen otherwise, not the environment lost. An editable install
-    records a ``.pth`` or a finder module, not its sources, so it is never
-    found this way."""
+    True when it does; False when its RECORD was read and does not list
+    *file*; None when that is unknown: the distribution is not found, has no
+    RECORD (``files`` is None, or an egg-info install's ``SOURCES.txt``,
+    whose paths need not match) or its RECORD cannot be read (a malformed or
+    unreadable one raises TypeError, UnicodeDecodeError or OSError) -- the
+    scenario's package is then chosen otherwise, not the environment lost.
+    An editable install records a ``.pth`` or a finder module, not its
+    sources, so it is never found this way."""
     try:
         distribution = metadata.distribution(name)
         files = distribution.files
         if files is None:
-            return False
+            return None
         target = Path(file).resolve()
         for recorded in files:
             # Compare the names first: resolving every recorded file is the
@@ -414,8 +416,10 @@ def _records_file(name: str, file: str) -> bool:
                 continue
             if Path(str(distribution.locate_file(recorded))).resolve() == target:
                 return True
+        if distribution.read_text("RECORD") is None:
+            return None
     except Exception:  # noqa: BLE001 - an odd distribution records nothing
-        return False
+        return None
     return False
 
 
@@ -460,7 +464,7 @@ class RunEnvironment:
     _provided: Optional[dict[str, list[str]]]
     #: Whether a distribution records a module's file (_records_file), by
     #: (distribution, file): it reads the distribution's RECORD (#3922).
-    _records: dict[tuple[str, str], bool]
+    _records: dict[tuple[str, str], Optional[bool]]
 
     def __init__(self, packages: list[dict[str, Any]]) -> None:
         self.packages = packages
@@ -492,10 +496,12 @@ class RunEnvironment:
         the module's file (an editable install of a namespace package, which
         that metadata need not list: uv_build and hatchling write no
         ``top_level.txt``) -- the one of them whose recorded files hold the
-        module's file; else (an editable install records a ``.pth`` or a
-        finder module, not its sources) the editable or local distribution
-        whose directory holds it; else, as when the module has no file, the
-        first one listed.
+        module's file. Else the editable or local distribution whose
+        directory holds that file (an editable install records a ``.pth`` or
+        a finder module, not its sources), when several are listed or the
+        one listed has a RECORD that does not list the file; else, as when
+        the module has no file or the one listed has no readable RECORD (an
+        egg-info install, ``files`` None), the first one listed.
         """
         module = (
             getattr(type(scenario), "__module__", "") if scenario is not None else ""
@@ -525,12 +531,17 @@ class RunEnvironment:
         if file is not None:
             # A namespace package (#3922): the first listed may not ship the
             # scenario, or an unlisted editable install may.
+            records: Optional[bool] = None
             for name, candidate in candidates:
                 key = (name, file)
                 if key not in self._records:
                     self._records[key] = _records_file(name, file)
-                if self._records[key]:
+                records = self._records[key]
+                if records:
                     return candidate
+            if len(candidates) == 1 and records is None:
+                # The one listed cannot be ruled out: keep it.
+                return candidates[0][1]
         if holder is not None:
             return holder
         return candidates[0][1] if candidates else None
