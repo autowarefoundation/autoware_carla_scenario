@@ -179,6 +179,18 @@ function attempt(p: Pairing): void {
       toast(`The agent's bridge refused this page (${event.reason || event.code}).`, "error");
       return;
     }
+    if (event.code === 4409) {
+      // Another page paired with the same bridge (a duplicated tab copies
+      // this one's sessionStorage). Let it keep the link: retrying would
+      // take it back, and the two would replace each other forever.
+      savePairing(null);
+      agentStore.set({ pairing: null, status: "off", busy: null });
+      toast(
+        `${AGENT_LABELS[p.agent]} is now connected to another tab, so this one let go of it. Pair again here to take it back.`,
+        "error",
+      );
+      return;
+    }
     if (agentStore.get().status === "connected")
       toast(`${AGENT_LABELS[p.agent]} disconnected; waiting for it again.`);
     agentStore.set({ status: "waiting", busy: null });

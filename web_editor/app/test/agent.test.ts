@@ -1,9 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { answer, bridgeUrl, launchCommand, localCommand, newPairing } from "../src/agent/bridge";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  agentStore,
+  answer,
+  bridgeUrl,
+  connect,
+  disconnect,
+  launchCommand,
+  localCommand,
+  newPairing,
+} from "../src/agent/bridge";
 import { changedPaths, diffDocuments, hunks, lineDiff, summarise } from "../src/agent/changes";
 import { describeLanelet, findLanelets, nearestOnLine } from "../src/agent/tools";
 import type { Lanelet, LaneletMap } from "../src/map/osm";
 import { template } from "../src/model/doc";
+import { app } from "../src/state/app";
 
 const bytes = (fill: number) => (a: Uint8Array) => a.fill(fill);
 
@@ -163,5 +173,73 @@ describe("what an agent's edit changed", () => {
     expect(
       changedPaths({ a: { b: { c: { d: 1 } } } }, { a: { b: { c: { d: 2 } } } }, "", 2),
     ).toEqual(["a.b"]);
+  });
+});
+
+describe("the link to the bridge", () => {
+  class FakeSocket {
+    static OPEN = 1;
+    static made: FakeSocket[] = [];
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((e: { data: string }) => void) | null = null;
+    onclose: ((e: { code: number; reason: string }) => void) | null = null;
+    constructor(readonly url: string) {
+      FakeSocket.made.push(this);
+    }
+    send(): void {}
+    close(): void {}
+    /** The bridge closes the connection. */
+    closedBy(code: number, reason = ""): void {
+      this.readyState = 3;
+      this.onclose?.({ code, reason });
+    }
+  }
+
+  const stored = new Map<string, string>();
+
+  function setUp(): void {
+    vi.useFakeTimers();
+    FakeSocket.made = [];
+    stored.clear();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => stored.set(k, v),
+      removeItem: (k: string) => stored.delete(k),
+    });
+  }
+
+  afterEach(() => {
+    disconnect();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const pairing = { agent: "claude" as const, port: 41234, token: "abcdefghijklmnopqrstuvwx" };
+
+  it("tries again when the bridge goes away", () => {
+    setUp();
+    connect(pairing);
+    expect(FakeSocket.made).toHaveLength(1);
+    FakeSocket.made[0].closedBy(1006);
+    expect(agentStore.get().status).toBe("waiting");
+    vi.advanceTimersByTime(2000);
+    expect(FakeSocket.made).toHaveLength(2);
+  });
+
+  it("lets another tab keep the link once that tab has taken it over (4409)", () => {
+    setUp();
+    connect(pairing);
+    expect(stored.size).toBe(1);
+    FakeSocket.made[0].closedBy(4409, "replaced by another page");
+    expect(app.get().toast).toMatchObject({ level: "error" });
+    expect(app.get().toast?.text).toContain("another tab");
+    vi.advanceTimersByTime(10000);
+    // No reconnection, which would replace the other tab in turn.
+    expect(FakeSocket.made).toHaveLength(1);
+    expect(agentStore.get()).toMatchObject({ pairing: null, status: "off", busy: null });
+    // Forgotten, so a reload does not take the link back either.
+    expect(stored.size).toBe(0);
   });
 });
