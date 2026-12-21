@@ -7,6 +7,11 @@ environment (#3351).
 ``UV_PROJECT_ENVIRONMENT`` naming the caller's environment, an export's
 ``uv sync --locked`` synced that environment to the package's lock and
 uninstalled everything else in it.
+
+The worker's environment also leaves out the caller's ``UV_PYTHON``
+(:data:`~autoware_carla_scenario.uv_env.UV_PYTHON_REQUEST_VARS`), which an
+export keeps: ``commonroad_metrics`` is on Python 3.10 and 3.11 only, and
+``uv run --project`` refused it when the framework asked for 3.12 (#3920).
 """
 
 from __future__ import annotations
@@ -24,7 +29,11 @@ import pytest
 from autoware_carla_scenario.authoring import uv_tool
 from autoware_carla_scenario.commonroad import worker as cr_worker
 from autoware_carla_scenario.commonroad import worker_start
-from autoware_carla_scenario.uv_env import UV_PROJECT_ENV_VARS, uv_child_environment
+from autoware_carla_scenario.uv_env import (
+    UV_PROJECT_ENV_VARS,
+    UV_PYTHON_REQUEST_VARS,
+    uv_child_environment,
+)
 
 #: Variables the user relies on for every project, which a child keeps.
 _KEPT = {
@@ -54,6 +63,16 @@ def _assert_scrubbed(environment: dict[str, str]) -> None:
         assert environment[name] == value
 
 
+def _assert_scrubbed_for_the_worker(environment: dict[str, str]) -> None:
+    """As :func:`_assert_scrubbed`, but without the caller's Python request,
+    which the worker's own project does not take (#3920)."""
+    assert not UV_PROJECT_ENV_VARS & environment.keys()
+    assert "UV_PYTHON" not in environment
+    for name, value in _KEPT.items():
+        if name not in UV_PYTHON_REQUEST_VARS:
+            assert environment[name] == value
+
+
 def test_the_dropped_variables_are_the_ones_that_redirect_uv() -> None:
     for name in (
         "VIRTUAL_ENV",
@@ -72,6 +91,13 @@ def test_the_dropped_variables_are_the_ones_that_redirect_uv() -> None:
     # Not a uv variable (uv 0.11 has no environment variable for --active).
     assert "UV_ACTIVE" not in UV_PROJECT_ENV_VARS
     assert not UV_PROJECT_ENV_VARS & _KEPT.keys()
+
+
+def test_the_python_request_is_only_uv_python() -> None:
+    # The interpreter's version, which a project's requires-python may
+    # refuse; not how uv finds or fetches one, which picks no version.
+    assert UV_PYTHON_REQUEST_VARS == {"UV_PYTHON"}
+    assert not UV_PYTHON_REQUEST_VARS & UV_PROJECT_ENV_VARS
 
 
 def test_uv_child_environment_drops_them_and_keeps_the_rest(
@@ -105,7 +131,7 @@ def test_the_commonroad_worker_starts_without_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_all(monkeypatch)
-    _assert_scrubbed(worker_start.worker_environment())
+    _assert_scrubbed_for_the_worker(worker_start.worker_environment())
     calls: list[dict[str, Any]] = []
 
     def fake_popen(command: list[str], **kwargs: Any) -> Any:
@@ -119,7 +145,86 @@ def test_the_commonroad_worker_starts_without_them(
             tmp_path / "map.xml",
         )
     (call,) = calls
-    _assert_scrubbed(call["env"])
+    _assert_scrubbed_for_the_worker(call["env"])
+
+
+def test_the_commonroad_worker_starts_without_the_callers_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3920: the setup-env action's ``UV_PYTHON=3.12`` reached the
+    checkout's ``uv run --project commonroad_metrics``, which uv refused
+    (``>=3.10,<3.12``).  The worker's environment has no ``UV_PYTHON``; the
+    rest of the user's Python settings stay, and an export keeps it."""
+    monkeypatch.setenv("UV_PYTHON", "3.12")
+    monkeypatch.setenv("UV_PYTHON_PREFERENCE", "only-system")
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    environment = worker_start.worker_environment()
+    assert "UV_PYTHON" not in environment
+    assert environment["UV_PYTHON_PREFERENCE"] == "only-system"
+    assert environment["UV_PYTHON_DOWNLOADS"] == "never"
+    assert uv_child_environment()["UV_PYTHON"] == "3.12"
+    # Nor is this process's environment changed.
+    assert os.environ["UV_PYTHON"] == "3.12"
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_the_worker_project_runs_on_its_own_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The issue's reproduction, with real uv and offline: a stand-in for
+    ``commonroad_metrics`` that takes only this interpreter's minor version,
+    and a caller's ``UV_PYTHON`` naming another, as the framework's 3.12 does
+    for the worker's ``>=3.10,<3.12``.  ``uv run --project`` in the worker's
+    environment runs it on a Python its project takes."""
+    for name in [n for n in os.environ if n.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    # This interpreter's base first on the PATH, for uv to find (uv passes
+    # over one in a virtual environment there).
+    base = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(base.parent), os.environ["PATH"]]))
+    major, minor = sys.version_info[:2]
+    project = tmp_path / "worker"
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "worker"\nversion = "0.1"\n'
+        f'requires-python = "=={major}.{minor}.*"\ndependencies = []\n\n'
+        "[tool.uv]\npackage = false\n"
+    )
+    other = f"{major}.{minor + 1}" if minor < 20 else f"{major}.{minor - 1}"
+    monkeypatch.setenv("UV_PYTHON", other)
+    command = [
+        "uv",
+        "run",
+        "--quiet",
+        "--project",
+        str(project),
+        "python",
+        "-c",
+        "import sys; print('%d.%d' % sys.version_info[:2])",
+    ]
+    refused = subprocess.run(  # noqa: S603
+        command,
+        env=uv_child_environment(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert refused.returncode != 0, refused.stdout
+    ran = subprocess.run(  # noqa: S603
+        command,
+        env=worker_start.worker_environment(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == f"{major}.{minor}", ran.stdout
 
 
 #: A wheel uv installs offline: the exported package's dev group's stand-in

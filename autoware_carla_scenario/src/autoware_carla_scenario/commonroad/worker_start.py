@@ -10,7 +10,8 @@ The command is, in order:
 Whichever it is, it starts in :func:`worker_environment`: without the
 variables that would point a ``uv`` at the framework's own environment, which
 ``uv run --project`` would otherwise sync to the worker's lock (protobuf 3,
-#3351).
+#3351), nor the caller's ``UV_PYTHON``, which would ask the worker's project
+(Python 3.10 and 3.11 only) for the framework's Python (#3920).
 
 It needs neither ``select`` nor the worker's JSON: :mod:`.worker`, which
 starts the worker and speaks to it, re-exports it.  So are the checks of what
@@ -26,7 +27,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from ..uv_env import uv_child_environment
+from ..uv_env import UV_PYTHON_REQUEST_VARS, uv_child_environment
 
 __all__ = [
     "WORKER_ENV",
@@ -107,10 +108,18 @@ def worker_environment() -> dict[str, str]:
     variables (:data:`~autoware_carla_scenario.uv_env.UV_PROJECT_ENV_VARS`)
     that would have a ``uv`` in its command -- the checkout's ``uv run
     --project``, or one a configured command runs -- act on the framework's
-    environment instead of ``commonroad_metrics``'s own.  The worker never
-    runs in the framework's environment, so they are dropped whatever the
-    command."""
-    return uv_child_environment()
+    environment instead of ``commonroad_metrics``'s own, nor the caller's
+    Python request (:data:`~autoware_carla_scenario.uv_env.UV_PYTHON_REQUEST_VARS`,
+    ``UV_PYTHON``), which would have that ``uv`` refuse
+    ``commonroad_metrics`` (Python 3.10 and 3.11 only) when it names the
+    framework's 3.12 or later, even with the project's ``.venv`` on 3.10
+    (#3920): the project's ``requires-python`` picks its interpreter.  The
+    worker never runs in the framework's environment nor on its Python, so
+    they are dropped whatever the command."""
+    environment = uv_child_environment()
+    for name in UV_PYTHON_REQUEST_VARS:
+        environment.pop(name, None)
+    return environment
 
 
 #: The error the worker gives a measure it does not know.

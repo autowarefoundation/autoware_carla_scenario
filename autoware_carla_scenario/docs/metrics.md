@@ -887,7 +887,16 @@ not as an earlier case's `metrics.heavy` decided.
 The workers are started with, in order, the command in
 `$AUTOWARE_CARLA_SCENARIO_COMMONROAD_WORKER`, `commonroad-metrics-worker` on
 the `PATH`, or, in a checkout, `uv run --project commonroad_metrics
-commonroad-metrics-worker` (which builds its environment the first time). A run
+commonroad-metrics-worker` (which builds its environment the first time).
+Whichever it is, it starts without the variables that point uv at the
+framework's own environment (`VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT`, ...),
+which `uv run --project` would sync to the worker's lock, and without
+`UV_PYTHON`: `commonroad_metrics` is on Python 3.10 and 3.11 only, and picks its
+interpreter by its own `requires-python`, so a `UV_PYTHON=3.12` set for the
+framework does not have uv refuse it. The rest of your uv settings (indexes,
+cache, offline mode, `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, ...) reach
+it. To run it on a given Python, build its environment yourself
+(`uv sync --python 3.11` in `commonroad_metrics`). A run
 judged on a CommonRoad metric whose workers cannot be started fails with
 `CommonRoadWorkerError` rather than pass on a metric that read nothing. So
 does a run whose workers do not know a metric it judges on (a

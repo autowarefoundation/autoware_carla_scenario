@@ -11,6 +11,14 @@ the package's lock and uninstalled everything else in it (#3351).  Every
 ``uv`` the package starts on another project takes
 :func:`uv_child_environment`.
 
+``UV_PYTHON`` (:data:`UV_PYTHON_REQUEST_VARS`) is kept there: an export's
+package is built for, and tested on, the Python the user asks for.  The
+CommonRoad worker's ``commonroad_metrics`` is not: it is a project of its own
+on Python 3.10 and 3.11 only, so
+:func:`~autoware_carla_scenario.commonroad.worker_start.worker_environment`
+drops it too, or a ``UV_PYTHON=3.12`` set for the framework would have
+``uv run --project`` refuse the worker's project (#3920).
+
 Free of imports of the package, as :mod:`~autoware_carla_scenario.git_env`
 is, so that any module can use it
 (:mod:`~autoware_carla_scenario.authoring.uv_tool`,
@@ -22,7 +30,7 @@ from __future__ import annotations
 import os
 from typing import Mapping, Optional
 
-__all__ = ["UV_PROJECT_ENV_VARS", "uv_child_environment"]
+__all__ = ["UV_PROJECT_ENV_VARS", "UV_PYTHON_REQUEST_VARS", "uv_child_environment"]
 
 #: Variables that redirect uv to another project or environment, change what
 #: it does with the lock, strip groups from the project's sync, or load the
@@ -30,7 +38,8 @@ __all__ = ["UV_PROJECT_ENV_VARS", "uv_child_environment"]
 #: project.  (Names checked against uv 0.11's ``uv sync --help`` and
 #: ``uv run --help``.)  Everything else -- the index URLs and credentials, the
 #: cache, offline mode, the Python uv may use or download, TLS, proxies, the
-#: user's uv config file -- is the user's choice for every project and is kept.
+#: user's uv config file -- is the user's choice for every project and is kept
+#: (but see :data:`UV_PYTHON_REQUEST_VARS`).
 UV_PROJECT_ENV_VARS = frozenset(
     {
         # The active virtual environment: `uv pip` installs into it, and
@@ -77,6 +86,17 @@ UV_PROJECT_ENV_VARS = frozenset(
         "UV_ENV_FILE",
     }
 )
+
+#: The caller's request for one Python version (``--python``), which
+#: :func:`uv_child_environment` keeps -- an export builds and tests its package
+#: on the Python the user asked for -- but which a project with a Python range
+#: of its own must not get: ``uv run --project`` on it fails when the request
+#: falls outside its ``requires-python``, even when the project's ``.venv``
+#: already exists on a Python inside it (#3920).  The variables that say only
+#: *how* uv finds or fetches an interpreter (``UV_PYTHON_PREFERENCE``,
+#: ``UV_PYTHON_DOWNLOADS``, ``UV_PYTHON_INSTALL_DIR``, ...) pick no version, so
+#: they stay the user's choice for every project.
+UV_PYTHON_REQUEST_VARS = frozenset({"UV_PYTHON"})
 
 
 def uv_child_environment(
