@@ -29,7 +29,9 @@ use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
-use crate::signalling::{choose_indicator, indicator_command, TurnIndicator, SIGNALLING_COLUMNS};
+use crate::signalling::{
+    choose_indicator_in, indicator_command, Situation, TurnIndicator, SIGNALLING_COLUMNS,
+};
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
 use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
@@ -223,6 +225,11 @@ pub struct Memory {
     /// way round to clear.
     #[serde(default)]
     pub lane_anchor_m: Option<f64>,
+    /// Whether the ego has gone round something and is not back in its
+    /// lane yet (within `lane_change_settled_m` of where it is asked to
+    /// drive).
+    #[serde(default)]
+    pub pass_back: bool,
 }
 
 impl StepTrace {
@@ -453,12 +460,17 @@ impl StlDriver {
             match pass {
                 Pass::Going { offsets, target } => {
                     passing = true;
+                    let asked = offsets;
                     let offsets = self.offsets_on_road(
                         route,
                         &anchor,
-                        &offsets,
+                        &asked,
                         road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
                     );
+                    if offsets != asked {
+                        // What the road leaves of `pass_shift_m`.
+                        pass_scalars.set("pass_shift_on_road_m", widest_shift(&offsets));
+                    }
                     pass_target = Some(offsets[target]);
                     shifted = Some(shift_route(route, &offsets));
                 }
@@ -498,7 +510,7 @@ impl StlDriver {
             .junction_ahead_m
             .or(input.traffic_light.map(|light| light.distance_m))
             .filter(|m| m.is_finite() && *m >= 0.0);
-        let (indicator, mut indicator_scalars) =
+        let (indicator, mut indicator_scalars, situation) =
             self.indicator(route, lane_change_m, junction_entry_m, input.time_now_us);
         for (name, value) in [
             ("junction_ahead_m", input.junction_ahead_m),
@@ -516,7 +528,28 @@ impl StlDriver {
             (true, Some(here)) => offset_here - self.memory.lane_anchor_m.unwrap_or(here),
             _ => lane_change_m,
         };
-        let held = ego_offset.filter(|_| self.holds_lane(move_m, input.time_now_us));
+        let mut held = ego_offset.filter(|_| self.holds_lane(move_m, input.time_now_us));
+        // The way back into its lane after going round something, within
+        // `turn_lead_m` of a turn the other way, is not held: the turn's
+        // indicator is lit instead of the move's (`signal_<side>_lane_change`),
+        // which would never come on, and the ego would stand in the oncoming
+        // lane for good. It goes back unsignalled; a lane change the route or
+        // the runtime asks for still waits.
+        let returning = !passing && self.memory.pass_back;
+        let [left_turn, right_turn] = situation.turn_start_m;
+        let turn_away = if move_m > 0.0 { right_turn } else { left_turn };
+        if held.is_some()
+            && returning
+            && turn_away.is_some_and(|m| m < self.config.signalling.turn_lead_m)
+        {
+            held = None;
+            indicator_scalars.set("lane_change_unsignalled", 1.0);
+        }
+        if passing {
+            self.memory.pass_back = true;
+        } else if lane_change_m.abs() < self.config.signalling.lane_change_settled_m {
+            self.memory.pass_back = false;
+        }
         if let Some(here) = held {
             // Not across before the indicator has been lit for
             // `lane_change_lead_s`: keep to where the ego is meanwhile. A
@@ -630,15 +663,20 @@ impl StlDriver {
         lane_change_m: f64,
         junction_entry_m: Option<f64>,
         time_now_us: i64,
-    ) -> (TurnIndicator, Scalars) {
+    ) -> (TurnIndicator, Scalars, Situation) {
         let lit = self.memory.indicator;
         let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
-        let (wanted, scores) = choose_indicator(
+        let situation = Situation::read(
+            &xy,
+            lane_change_m,
+            junction_entry_m,
+            &self.config.signalling,
+        );
+        let (wanted, scores) = choose_indicator_in(
             &self.signalling_rules,
             &xy,
             lit,
-            lane_change_m,
-            junction_entry_m,
+            &situation,
             &self.config.signalling,
         );
         if wanted != lit || self.memory.indicator_since_us.is_none() {
@@ -653,7 +691,7 @@ impl StlDriver {
         if lane_change_m.abs() >= self.config.signalling.lane_change_settled_m {
             scalars.set("lane_change_m", lane_change_m);
         }
-        (indicator_command(wanted, lit), scalars)
+        (indicator_command(wanted, lit), scalars, situation)
     }
 
     /// Whether a lane change of `lane_change_m` has to wait: it is one to
@@ -817,16 +855,7 @@ impl StlDriver {
             scalars.set("pass_widen_m", widen);
         }
         let offsets = pass_offsets(&stations, ramp_from, going, geometry, widen, passing);
-        let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
-        let sum: f64 = offsets.iter().sum();
-        let sign = if sum > 0.0 {
-            1.0
-        } else if sum < 0.0 {
-            -1.0
-        } else {
-            0.0
-        };
-        scalars.set("pass_shift_m", largest * sign);
+        scalars.set("pass_shift_m", widest_shift(&offsets));
         // Where the ego is headed: beside the vehicle, until it is there.
         let target_m = going.rear_m.max(*station0);
         let target = stations
@@ -912,6 +941,7 @@ impl StlDriver {
             limits.ego_width_m / 2.0,
             limits.road_edge_margin_m,
             20.0,
+            limits.road_bridge_m,
         ) {
             Ok(offsets) => offsets,
             Err(_) => {
@@ -1196,4 +1226,18 @@ pub fn route_end_station_m(table: &RouteTable, station0_m: f64, config: &StlDriv
 fn plan_mean_speed(signal: &Signal<f64>) -> f64 {
     let speeds = signal.column(col::SPEED);
     speeds.iter().sum::<f64>() / speeds.len().max(1) as f64
+}
+
+/// A pass's shift as one number (`pass_shift_m`): the largest offset off
+/// the route, signed by the side the offsets lie on overall.
+fn widest_shift(offsets: &[f64]) -> f64 {
+    let largest = offsets.iter().fold(0.0f64, |m, o| m.max(o.abs()));
+    let sum: f64 = offsets.iter().sum();
+    if sum > 0.0 {
+        largest
+    } else if sum < 0.0 {
+        -largest
+    } else {
+        0.0
+    }
 }

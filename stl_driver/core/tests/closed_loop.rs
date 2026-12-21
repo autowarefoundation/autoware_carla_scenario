@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::World;
+use common::{Strips, World};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::Actor;
 use stl_driver_core::policy::RoadExtents;
@@ -774,27 +774,42 @@ fn round_a_parked_car(
         StlDriverConfig::default(),
         speed0,
         &[parked],
-        None,
+        Ground::Unbounded,
         traffic,
         steps,
         clear,
     )
 }
 
+/// Where [`round_parked_cars`] has road.
+#[derive(Clone)]
+enum Ground {
+    /// Everywhere: the policy has no map.
+    Unbounded,
+    /// `[left, right]` either side of the lane's centre, as a step's input
+    /// carries it.
+    Extents([f64; 2]),
+    /// Over each `(low y, high y)` across the road, as a map says.
+    Mapped(Vec<(f64, f64)>),
+}
+
 /// [`round_a_parked_car`], with every one of `parked` standing still ahead,
-/// and the road reaching `road`, `[left, right]`, either side of the lane's
-/// centre (unbounded without).
+/// on `ground`.
 fn round_parked_cars(
     config: StlDriverConfig,
     speed0: f64,
     parked: &[Vehicle],
-    road: Option<[f64; 2]>,
+    ground: Ground,
     mut traffic: Vec<Vehicle>,
     steps: usize,
     clear: impl Fn(&[Vehicle], f64) -> bool,
 ) -> ParkedRun {
     let limits = config.limits.clone();
     let mut driver = StlDriver::new(config).unwrap();
+    let mut map = match &ground {
+        Ground::Mapped(spans) => Some(Strips::new(spans)),
+        _ => None,
+    };
     let mut world = World::new();
     world.speed = speed0;
     world.lead_x = None;
@@ -830,10 +845,12 @@ fn round_parked_cars(
             })
             .collect();
         input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
-        input.road_extents = road.map(|[left, right]| RoadExtents {
-            left_m: vec![left; input.route.len()],
-            right_m: vec![right; input.route.len()],
-        });
+        if let Ground::Extents([left, right]) = ground {
+            input.road_extents = Some(RoadExtents {
+                left_m: vec![left; input.route.len()],
+                right_m: vec![right; input.route.len()],
+            });
+        }
         input.actors = parked
             .iter()
             .chain(&traffic)
@@ -844,7 +861,10 @@ fn round_parked_cars(
                 heading_unknown: false,
             })
             .collect();
-        let trace = driver.step_traced(&input);
+        let trace = match map.as_mut() {
+            Some(map) => driver.step_traced_with_road(&input, Some(map)),
+            None => driver.step_traced(&input),
+        };
         let output = &trace.output;
         if output.turn_indicator != TurnIndicator::NoCommand {
             lit = output.turn_indicator;
@@ -1021,7 +1041,7 @@ fn goes_round_two_cars_parked_one_after_the_other() {
                 config.clone(),
                 6.5,
                 &parked,
-                None,
+                Ground::Unbounded,
                 Vec::new(),
                 450,
                 |_, _| true,
@@ -1048,12 +1068,11 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
             Vehicle::at(first[0], first[1], 0.0, 0.0),
             Vehicle::at(second[0], second[1], 0.0, 0.0),
         ];
-        let road = Some([2.8, 3.0]);
         let run = round_parked_cars(
             config.clone(),
             6.5,
             &parked,
-            road,
+            Ground::Extents([2.8, 3.0]),
             Vec::new(),
             400,
             |_, _| true,
@@ -1062,4 +1081,39 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
         assert!(run.nearest > 0.3, "{case}");
         assert!(run.final_x > second[0] + 10.0, "never got by: {case}");
     }
+}
+
+/// Going round a car parked at the kerb's side of the ego's lane, on a map
+/// with nothing mapped between that lane's edge and the oncoming lane's for
+/// 1.7 m -- an area painted between two solid lines, where a median widens
+/// towards a junction -- and that runs on to another lane beyond the kerb's
+/// side the same way. (The pass was kept to
+/// the ego's own lane, too narrow to get by in: the ego stood behind the
+/// car for good, its indicator on.)
+#[test]
+fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
+    let parked = [Vehicle {
+        size: [4.6, 1.8],
+        ..Vehicle::at(30.0, 0.6, 0.0, 0.0)
+    }];
+    let ground = Ground::Mapped(vec![(-9.7, -6.4), (-6.4, -3.2), (-1.5, 1.5), (3.0, 6.3)]);
+    let run = round_parked_cars(
+        StlDriverConfig::default(),
+        6.0,
+        &parked,
+        ground.clone(),
+        Vec::new(),
+        300,
+        |_, _| true,
+    );
+    assert!(run.nearest > 0.3, "{run:?}");
+    assert!(
+        run.final_x > parked[0].xy[0] + 10.0,
+        "never got by: {run:?}"
+    );
+    // Kept to its own lane, it does not.
+    let mut config = StlDriverConfig::default();
+    config.limits.road_bridge_m = 0.0;
+    let run = round_parked_cars(config, 6.0, &parked, ground, Vec::new(), 300, |_, _| true);
+    assert!(run.final_x < parked[0].xy[0], "{run:?}");
 }

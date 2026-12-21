@@ -450,6 +450,7 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     lead = {side: column(f"{side}_turn_lead", cols[3]) for side, cols in sides.items()}
     change = {side: column(f"{side}_lane_change", cols[4]) for side, cols in sides.items()}
     across = {side: column(f"{side}_across", cols[5]) for side, cols in sides.items()}
+    other = {"left": "right", "right": "left"}
 
     def turn(side: str, degrees: float) -> Formula:
         return Eventually(swing[side] > degrees, interval=ahead)
@@ -508,22 +509,26 @@ def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         ),
         # -- signal a lane change, and keep it on until across -------------
         # The policy holds the move back until the indicator has been lit for
-        # `lane_change_lead_s`; these say when it is lit.
+        # `lane_change_lead_s`; these say when it is lit -- unless a turn the
+        # other way starts within `turn_lead_m`: that turn's indicator is the
+        # one the law asks for then, and the two cannot both be lit.
         *(
             rule(
                 f"signal_{side}_lane_change",
-                Implies(change[side] > 0.0, indicate[side] > 0.0),
+                Implies(And(change[side] > 0.0, lead[other[side]] < 0.0), indicate[side] > 0.0),
                 f"If the ego has to move {signalling.lane_change_min_m:g} m or more to the {side}"
-                f" to where it is asked to drive, show the {side} indicator.",
+                f" to where it is asked to drive, and no {other[side]} turn starts within"
+                f" {signalling.turn_lead_m:g} m, show the {side} indicator.",
             )
             for side in sides
         ),
         *(
             rule(
                 f"keep_{side}_lit_across",
-                Implies(still_across(side), indicate[side] > 0.0),
+                Implies(And(still_across(side), lead[other[side]] < 0.0), indicate[side] > 0.0),
                 f"Once the {side} indicator is lit, keep it lit until the ego is within"
-                f" {signalling.lane_change_settled_m:g} m of where it is asked to drive.",
+                f" {signalling.lane_change_settled_m:g} m of where it is asked to drive,"
+                f" unless a {other[side]} turn starts within {signalling.turn_lead_m:g} m.",
             )
             for side in sides
         ),

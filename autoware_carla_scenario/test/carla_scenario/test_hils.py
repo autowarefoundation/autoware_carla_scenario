@@ -3130,6 +3130,131 @@ def test_an_ecu_that_does_not_answer_fails_the_run(world: _World, dbc: Path) -> 
         ecu.close()
 
 
+def test_a_run_starting_while_carla_cannot_be_reached_gets_an_error(
+    world: _World, dbc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #3898: while the bridge retries CARLA, it still serves the run
+    link -- a run that starts then fails at once (not on its ready timeout),
+    and once CARLA is reached the next run is served as usual."""
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig, HilsEgoEntity
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_CONNECT_RETRY_S", 0.2)
+    carla = _carla(world)
+    reachable = threading.Event()
+    connect = carla.Client.get_world
+
+    def get_world(client: Any) -> _World:
+        if not reachable.is_set():
+            raise RuntimeError("time-out of 10000ms while waiting for the simulator")
+        return connect(client)
+
+    monkeypatch.setattr(carla.Client, "get_world", get_world)
+    url = _mem()
+    ecu = _Ecu(url, dbc)
+    bridge = bridge_module.HilsBridge(
+        parse_config(_hils_config(url, dbc)), carla_module=carla
+    )
+    thread = threading.Thread(target=bridge.run, daemon=True)
+    thread.start()
+    try:
+        assert _until(lambda: bridge.link_address is not None)
+        host, port = bridge.link_address  # type: ignore[misc]
+        ego: _Ego = world.actors[0]
+
+        # A ready timeout far beyond _until's bound: the error is the bridge's.
+        failed = HilsEgoEntity(
+            HilsEgoConfig(host=host, port=port, ready_timeout_s=60.0),
+            episode_name="t",
+        )
+        failed._vehicle = ego  # type: ignore[assignment]
+        failed.on_scenario_start(world)  # type: ignore[arg-type]
+        assert _until(
+            lambda: (
+                failed.on_tick(world, 0.0),  # type: ignore[func-returns-value, arg-type]
+                failed.termination_requested,
+            )[1]
+        )
+        # With the reason the last attempt to reach CARLA failed.
+        assert (
+            "CARLA at localhost:2000 cannot be reached (time-out of 10000ms"
+            " while waiting for the simulator)"
+        ) in str(failed.termination_reason)
+        assert not failed.is_initialized and not bridge.active
+        failed.on_scenario_end(world)  # type: ignore[arg-type]
+
+        reachable.set()
+        assert _until(lambda: bridge._world is not None)
+        entity = HilsEgoEntity(
+            HilsEgoConfig(host=host, port=port, ready_timeout_s=5.0), episode_name="t"
+        )
+        entity._vehicle = ego  # type: ignore[assignment]
+        entity.on_scenario_start(world)  # type: ignore[arg-type]
+        tick = lambda: entity.on_tick(world, 0.0)  # type: ignore[arg-type]  # noqa: E731
+        assert _until(lambda: (tick(), entity.is_initialized)[1], world)
+        assert not entity.termination_requested
+        assert bridge.active and bridge.ego is ego
+        entity.on_scenario_end(world)  # type: ignore[arg-type]
+        assert not bridge.active
+    finally:
+        bridge.stop()
+        thread.join(timeout=5.0)
+        bridge.close()
+        ecu.close()
+
+
+def test_a_stop_while_waiting_for_carla_does_not_report_ready(
+    world: _World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A stop during the wait for CARLA returns without claiming the bridge
+    is ready for scenarios."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    carla = _carla(world)
+    bridge = HilsBridge(
+        parse_config({"devices": {"d": {"url": _mem()}}}), carla_module=carla
+    )
+
+    def get_world(client: Any) -> _World:
+        bridge.stop()
+        raise RuntimeError("Connection refused")
+
+    monkeypatch.setattr(carla.Client, "get_world", get_world)
+    caplog.set_level(logging.INFO, logger="autoware_carla_scenario.hils.bridge")
+    try:
+        bridge.run()
+    finally:
+        bridge.close()
+    assert any("no CARLA at" in r.getMessage() for r in caplog.records)
+    assert not any("ready:" in r.getMessage() for r in caplog.records)
+
+
+def test_link_requests_without_a_world_are_answered(world: _World) -> None:
+    """Issue #3898: before CARLA is reached, a run's ``start`` is refused
+    (no assertion), its ``end`` and a ``disconnect`` answered as usual."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    bridge = HilsBridge(
+        parse_config({"devices": {"d": {"url": _mem()}}}), carla_module=_carla(world)
+    )
+    replies: List[Any] = []
+    bridge._link = types.SimpleNamespace(  # type: ignore[assignment]
+        send=lambda message, conn=None: replies.append(message),
+        current=lambda conn: True,
+    )
+    try:
+        bridge._handle(("start", {"ego_id": 1, "scenario": "s"}))
+        bridge._handle(("disconnect", {"id": "c", "device": "nope"}))
+        bridge._handle(("end", {}))
+    finally:
+        bridge._link = None
+        bridge.close()
+    assert [r["type"] for r in replies] == ["error", "error", "ended"]
+    # No attempt to reach CARLA yet: no reason to give.
+    assert replies[0]["message"] == "CARLA at localhost:2000 cannot be reached"
+    assert not bridge.active
+
+
 def _refused_periodic_config(url: str, dbc: Path, **extra: Any) -> dict[str, Any]:
     """A device whose second periodic message hilspy refuses: Wake has no
     GenMsgCycleTime, and no period is given (issue #3897)."""
