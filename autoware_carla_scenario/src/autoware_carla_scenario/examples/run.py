@@ -161,6 +161,7 @@ from autoware_carla_scenario.scenario_config import (
     EgoVehicleConfig,
     EntityConfig,
     MapConfig,
+    vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
@@ -437,20 +438,20 @@ _EGO_VEHICLE_TYPE_KEY = "ego.vehicle_type"
 def _ego_vehicle_type(ego_cfg: Any) -> str:
     """``ego.vehicle_type`` of the ``ego`` group *ego_cfg*: the CARLA
     blueprint the ego is spawned as, ``EgoVehicleConfig``'s when absent or
-    null.
+    null, checked as an NPC's is
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`).
 
     Raises:
         ValueError: naming the key, for a value that is not text or is blank
             (``''``, ``false``), which would otherwise reach CARLA as is
-            (#2294).
+            (#2294), or that names no vehicle (a ``walker.*`` id), which the
+            spawn refuses only once CARLA is up (#3880).
     """
-    value = _given(ego_cfg, "vehicle_type", EgoVehicleConfig.vehicle_type)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{_EGO_VEHICLE_TYPE_KEY} must be a CARLA blueprint id "
-            f"(non-empty text), got {value!r}"
-        )
-    return value
+    return vehicle_type_setting(
+        _EGO_VEHICLE_TYPE_KEY,
+        ego_cfg.get("vehicle_type"),
+        EgoVehicleConfig.vehicle_type,
+    )
 
 
 def _check_ego_vehicle_type(cfg: DictConfig) -> None:

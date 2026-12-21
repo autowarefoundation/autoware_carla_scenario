@@ -1545,7 +1545,7 @@ Defines the default config group composition:
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle |
+| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle: a `vehicle.*` one; `null` is the default, and anything else (blank, not text, a `walker.*` id) is refused before the run |
 | `ego.initial_speed_kmh` | float | `0.0` | Initial speed of ego vehicle (km/h); finite, `0` or more |
 | `ego.spawn_lanelet_id` | int | `242` | Lanelet ID for spawn position; a whole number (`242` or `242.0`, not `242.7`, which is refused rather than truncated) |
 | `ego.spawn_s` | float | `25.0` | Longitudinal offset along lanelet centerline (meters) |
@@ -2012,7 +2012,8 @@ npc_vehicles:
 
 Each entry is a mapping. Its `spawn_lanelet_id` is required and a whole
 number (`100` or `100.0`; not `abc`, `1.5` or `true`), its `spawn_s` must be
-finite and its `initial_speed_kmh` finite and not negative; a run or batch
+finite, its `initial_speed_kmh` finite and not negative, and its
+`vehicle_type` a `vehicle.*` blueprint id (`null`: the default); a run or batch
 refuses another value, or an entry that is no mapping (`[7]`), before
 anything starts (`Error: scenario.npc_vehicles[0].initial_speed_kmh must be
 finite and at least 0, got nan`).
@@ -2135,7 +2136,7 @@ ahead and placing NPC1 by the measured gap).
 | `scenario.npc_lanelet_id` | int | `0` | per config (above) | The lanelet beside the ego's spawn lanelet NPC1 starts on; a sweep binds it to the lane beside the pick |
 | `scenario.npc_ahead_m` | float | `10.0` | `10.0` | How far ahead of the ego NPC1 starts, along its lanelet (m) |
 | `scenario.npc_gap_m` | float \| null | null | null | The starting gap as `vehicle_ahead_gap_m` measures it (bumper to bumper, m); replaces `npc_ahead_m` when set |
-| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint |
+| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint: a `vehicle.*` one; `null` is the default, and anything else is refused before the run |
 | `scenario.npc_initial_speed_kmh` | float | `30.0` | `30.0` | NPC1's starting speed (km/h) |
 | `scenario.cut_in_after_seconds` | float | `2.0` | `2.0` | NPC1 changes into the ego's lane this long after the start |
 | `scenario.hold_seconds` | float | `3.0` | `3.0` | The run passes once NPC1 has been on the ego's lane this long without a collision |
@@ -2175,7 +2176,7 @@ which also covers the pedestrian who turns back).
 | `scenario.turn_back_ttc_s` | float \| null | null | null | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
 | `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
-| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult` (anything else is refused) |
+| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult`; `null` is the default, and anything else is refused before the run |
 | `scenario.pass_beyond_m` | float | `10.0` | `10.0` | How far past the pedestrian's crossing line, on the ego's own lanelet, the pass point lies (m): at least 3 |
 | `scenario.timeout_seconds` | float | `25.0` | `25.0` | Maximum scenario duration |
 
