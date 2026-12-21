@@ -531,7 +531,7 @@ zones:
 |---|---|---|
 | warning | from the start, `warning_zone_length` (200 m) but at most 0.3 of the approach | at most three signs, every `warning_zone_spacing` (30 m) |
 | work | to the merge taper (with no merge taper, to 0.9 of the approach) | along the closed side, 0.5 m inside the lane's edge, every `spacing` (10 m); for `construction_type="cone"`, every fifth object is a barrier |
-| merge_signs | before the merge taper | `merge_signs` (2) signs, 50 m apart, none before the start |
+| merge_signs | before the merge taper | `merge_signs` (2) signs, 50 m apart, none before the start or where a warning sign stands |
 | merge_taper | the last `merge_distance` (150 m) before the end | cones every half `spacing` (5 m), from 0.3 m inside the closed side's edge across to 0.3 m inside the other edge, shutting the lane before the intersection (TeraSim's `merge_before`) |
 
 An urban zone has no taper in, buffer or termination zone, and no
