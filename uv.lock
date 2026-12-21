@@ -408,7 +408,7 @@ requires-dist = [
     { name = "orjson", marker = "sys_platform != 'emscripten'", specifier = ">=3.13.0" },
     { name = "orjson", marker = "sys_platform == 'emscripten'", specifier = ">=3.11" },
     { name = "packaging", specifier = ">=23.0" },
-    { name = "protobuf", specifier = ">=6.31.1,<8" },
+    { name = "protobuf", specifier = ">=4.25.0,<8" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pytest", specifier = ">=9.0.1" },
     { name = "python-dotenv", specifier = ">=1.2.2" },

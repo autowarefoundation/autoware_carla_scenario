@@ -153,7 +153,8 @@ dependencies = [
     # motion client), and each imports it when it is used.
     "grpcio>=1.60; sys_platform != 'emscripten'",
     "t4scene>=1.1.0,<2",
-    "protobuf>=6.31.1,<8",
+    # The bridge uses 4.25 gencode. The SDK sets its own higher runtime floor.
+    "protobuf>=4.25.0,<8",
     # Serialises the trajectory log (trajectory_recorder.py) on every tick: a
     # Rust JSON encoder, several times faster than the stdlib's, writing the
     # same floats byte for byte. On Pyodide (#3570) the floor is the

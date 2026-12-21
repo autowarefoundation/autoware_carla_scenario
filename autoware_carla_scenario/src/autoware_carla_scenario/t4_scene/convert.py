@@ -47,7 +47,6 @@ from t4scene.protobuf.arrays import array_from_proto, array_to_proto
 
 from ..atomic_file import write_bytes_atomically
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
-from ..coordinate.projection import LOCAL_XY
 from ..regular_file import open_regular
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
@@ -530,6 +529,8 @@ def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
     """A Lanelet2 map in the run's local frame (``local_x``/``local_y``), on
     the scenes' ``map`` frame; ``None`` -- the run's own map then -- when that
     frame is offset from the local one."""
+    from ..coordinate.projection import LOCAL_XY  # noqa: PLC0415
+
     record = log.map or {}
     if any(float(v) for v in (record.get("mgrs_offset") or ())) or float(
         record.get("z_offset") or 0.0
