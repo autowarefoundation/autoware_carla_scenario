@@ -2830,7 +2830,7 @@ a <code>trajectory</code> writes the waypoints out, the last one the goal:</p>
 <tr>
 <td><code>initialDistanceOffset</code></td>
 <td><code>initial_distance_offset</code></td>
-<td>Start that many metres along. With a timing, the clock starts at the time the trajectory reaches that point, when the first vertex is due (<code>τ * scale + offset</code> for its time <code>τ</code>): the entity waits at the point until then -- out of the world with <code>hidden_outside_trajectory</code> -- and the rest of the trajectory is brought forward by the time the part skipped takes, in either domain, gated or not.</td>
+<td>Start that many metres along. With a timing, the clock starts at the time the trajectory reaches that point, when the first vertex is due (<code>τ * scale + offset</code> for its time <code>τ</code>): the entity waits at the point until then, and the rest of the trajectory is brought forward by the time the part skipped takes, in either domain, gated or not.</td>
 </tr>
 </tbody>
 </table>
@@ -3005,7 +3005,7 @@ added.</p>
 <p><strong>When.</strong> A trajectory with relative vertices is placed <strong>when the action
 starts</strong> -- the first tick of a run, against where each reference entity is at
 that tick -- and is then fixed: the vertices do not move with the reference
-entity afterwards, so the rest of the action (timing, both modes, hiding) works
+entity afterwards, so the rest of the action (timing, the modes) works
 on it exactly as on absolute vertices. A repeating action (<code>once=False</code>) places
 it again at the start of every run. A reference entity that is not in the world
 yet puts the start off until it is -- for as long as it takes: the action
@@ -3915,10 +3915,8 @@ reference to the card's own action but "is running" is refused, even under a
 with a message that gives the <code>trajectory_time</code> condition to write instead.</p>
 <p>The other fields are the action's: the time reference (from the action start,
 from the scenario start, or none -- the default), its scale and offset, the mode,
-how far along to start, and whether the entity is out of the world outside the
-trajectory's time. The validator checks what the fields only mean together: a
-time reference needs vertex times (or a speed, for lanelets), and keeping the
-entity out of the world needs the Position mode and a time reference. For
+and how far along to start. The validator checks what the fields only mean
+together: a time reference needs vertex times (or a speed, for lanelets). For
 relative vertices it checks the numbers, the timing and that the reference
 entity exists; whether the lanes they name exist is only known when the action
 starts.</p>
@@ -4071,7 +4069,7 @@ as Position mode is, with no entity behind it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 04:30:42 UTC"><span class="timeago" datetime="2026-12-20T04:30:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 04:30:42 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 06:00:51 UTC"><span class="timeago" datetime="2026-12-21T06:00:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 06:00:51 UTC">2026-12-21</span>
   </span>
 
     
