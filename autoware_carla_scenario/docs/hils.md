@@ -539,6 +539,12 @@ devices:
         command: {reverse: {field: Reverse}}
 ```
 
+An input is matched by the message's name, so its device's codec is one that
+names messages (`dbc:FILE`, `nmea`, ...): a `raw` channel (the codec when
+omitted) delivers bytes with no name, and `inputs` on one are refused when the
+file loads (`devices.d.inputs: the device's codec is raw: its messages have no
+name to drive the ego by`).
+
 A command field is a message field (`AccelPedal`), a scaled one
 (`{field: ..., scale: k, offset: c}`), or a constant. Several messages can each
 fill part of the command; the bridge merges the newest values into one command
@@ -633,7 +639,10 @@ that later ones of its name do not match (a one-frame `Ready: 1` pulse among
 periodic `Ready: 0` status frames). While steps run the bridge
 does not follow the world, and with `clock: simulation` its clock follows the
 wall clock instead, so periodic messages keep flowing to an ECU that is being
-waited on. `startup` and `shutdown` steps have no ego, so their fields are
+waited on. A `wait` names the message, so a `wait` on a device whose codec is
+`raw` (or omitted), whose messages have no name, is refused when the file loads
+(`lifecycle.startup[0]: device d's codec is raw: its messages have no name to
+wait for`) rather than time out at every run. `startup` and `shutdown` steps have no ego, so their fields are
 constants.
 
 ### Communication loss

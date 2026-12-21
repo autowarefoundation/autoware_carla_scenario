@@ -26,6 +26,7 @@ from autoware_carla_scenario.hils import (
     parse_config,
 )
 from autoware_carla_scenario.hils.cli import example_config, main
+from autoware_carla_scenario.hils.config import PHASES
 from autoware_carla_scenario.hils.measurements import (
     LidarRevolution,
     camera_frame,
@@ -426,6 +427,91 @@ def test_a_bad_configuration_is_refused(document: Any, message: str) -> None:
         parse_config(document)
 
 
+# A raw channel's messages have no name (hilspy gives None), which the
+# bridge's receiver skips: a wait on one always timed out, and its inputs
+# never drove the ego (#3900). The codec is raw when omitted, and hilspy
+# reads codec names in any case.
+_RAW_CODECS: list[dict[str, Any]] = [{}, {"codec": "raw"}, {"codec": "RAW"}]
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+@pytest.mark.parametrize("phase", PHASES)
+def test_a_wait_on_a_raw_device_is_refused(codec: dict[str, Any], phase: str) -> None:
+    document = {
+        **_device(**codec),
+        "lifecycle": {phase: [{"sleep": 0.1}, {"wait": "d", "name": "Ready"}]},
+    }
+    with pytest.raises(
+        HilsConfigError,
+        match=rf"^lifecycle\.{phase}\[1\]: device d's codec is raw: its messages "
+        "have no name to wait for$",
+    ):
+        parse_config(document)
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+def test_inputs_on_a_raw_device_are_refused(codec: dict[str, Any]) -> None:
+    document = _device(
+        **codec, inputs=[{"name": "Cmd", "command": {"throttle": "Accel"}}]
+    )
+    with pytest.raises(
+        HilsConfigError,
+        match=r"^devices\.d\.inputs: the device's codec is raw: its messages have "
+        "no name to drive the ego by$",
+    ):
+        parse_config(document)
+
+
+def test_check_reports_a_wait_on_a_raw_device(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  d: {url: 'mem://x', codec: raw}\n"
+        "lifecycle:\n"
+        "  startup:\n"
+        "    - {wait: d, name: Ready}\n"
+    )
+    assert main([str(path), "--check"]) == 2
+    assert (
+        "lifecycle.startup[0]: device d's codec is raw: its messages have no name "
+        "to wait for" in capsys.readouterr().err
+    )
+
+
+def test_a_raw_device_still_sends_raw_frames_and_has_no_inputs() -> None:
+    # Only what needs a message name is refused: raw sends, sleeps and an
+    # empty (or null) inputs list are as before, as are a wait and inputs on
+    # a codec that names its messages.
+    config = parse_config(
+        {
+            "devices": {
+                "d": {"url": "mem://x", "inputs": []},
+                "e": {"url": "mem://y", "codec": "RAW", "inputs": None},
+                "f": {
+                    "url": "mem://z",
+                    "codec": "nmea",
+                    "inputs": [{"name": "GGA", "command": {"throttle": 0.5}}],
+                },
+            },
+            "lifecycle": {
+                phase: [
+                    {"send": "d", "id": 0x7DF, "data": "02 11 01"},
+                    {"sleep": 0.1},
+                    {"wait": "f", "name": "GGA"},
+                ]
+                for phase in PHASES
+            },
+        }
+    )
+    assert [d.inputs for d in config.devices[:2]] == [(), ()]
+    assert all(
+        [s.kind for s in steps] == ["send", "sleep", "wait"]
+        for steps in config.lifecycle.values()
+    )
+
+
 def test_the_carla_timeout_takes_the_clients_longest() -> None:
     # 1e9 s is the longest a CARLA client takes (#3264).
     config = parse_config({**_messages({}), "carla": {"timeout": 1e9}})
@@ -508,6 +594,22 @@ def test_relative_files_are_relative_to_the_configuration(tmp_path: Path) -> Non
     assert config.devices[0].codec == f"dbc:{tmp_path / 'vehicle.dbc'}"
     # Not a file: a model name stays as it is.
     assert config.devices[1].codec == "lidar:vlp16"
+
+
+def test_a_codec_file_name_that_cannot_be_looked_up_is_kept(tmp_path: Path) -> None:
+    # Before Python 3.14, is_file() on too long a name raised an OSError out
+    # of load_config (#3899); the name is kept as it is, as a model name is.
+    name = "A" * 300 + ".dbc"
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  can:\n"
+        "    url: can://vcan0\n"
+        f"    codec: dbc:{name}\n"
+        "    messages: [{name: M, fields: {S: $speed}}]\n"
+    )
+    config = load_config(path)
+    assert config.devices[0].codec == f"dbc:{name}"
 
 
 def test_a_home_relative_file_is_expanded(
@@ -678,6 +780,41 @@ def test_a_lidar_revolution_is_paced_at_the_sensor_s_rotation_frequency() -> Non
     sent = _scan_packets(device.codec, dict(device.options))
     assert sent == _scan_packets(device.codec, {"rpm": 1200})
     assert sent < _scan_packets(device.codec, {})
+
+
+_NO_SUCH_USER = "~nosuchuser3908xyz"
+
+
+def test_a_config_path_for_an_unknown_user_is_a_config_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # expanduser() raises RuntimeError for a user there is none of (#3908).
+    with pytest.raises(HilsConfigError, match="cannot expand"):
+        load_config(f"{_NO_SUCH_USER}/hils.yaml")
+    assert main([f"{_NO_SUCH_USER}/hils.yaml", "--check"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("scenario-hils: configuration: cannot expand")
+    assert err.count("\n") == 1
+
+
+def test_a_canvas_for_an_unknown_user_is_a_config_error(tmp_path: Path) -> None:
+    path = tmp_path / "hils.yaml"
+    path.write_text(f"canvas: {_NO_SUCH_USER}/canvas.yaml\n")
+    with pytest.raises(HilsConfigError, match="canvas: cannot expand"):
+        load_config(path)
+
+
+def test_a_codec_file_for_an_unknown_user_is_kept(tmp_path: Path) -> None:
+    # A codec argument that names no file is kept as it is (#3899, #3908).
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  can:\n"
+        "    url: can://vcan0\n"
+        f"    codec: dbc:{_NO_SUCH_USER}/v.dbc\n"
+        "    messages: [{name: M, fields: {S: $speed}}]\n"
+    )
+    assert load_config(path).devices[0].codec == f"dbc:{_NO_SUCH_USER}/v.dbc"
 
 
 def test_a_missing_file_is_refused(tmp_path: Path) -> None:
