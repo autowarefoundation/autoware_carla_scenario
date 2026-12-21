@@ -462,3 +462,88 @@ def test_a_lone_surrogate_is_written_as_its_json_escape(tmp_path: Path) -> None:
         ensure_ascii=False,
     )
     assert raw == expected.encode("utf-8", "backslashreplace")
+
+
+def _surrogate_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: str
+) -> tuple[bool, str, Path]:
+    """print_summary of a batch whose every printed text holds a lone
+    surrogate, to a UTF-8 stdout with *errors*: (all passed, the bytes it
+    printed as UTF-8 with backslash escapes, the batch directory)."""
+    import io
+    import os
+    import sys
+
+    from autoware_carla_scenario.batch_report import print_summary
+    from autoware_carla_scenario.failure import Failure, FailureCategory
+
+    bad = os.fsdecode(b"caf\xe9")
+    output_dir = tmp_path / bad
+    status = ConditionStatus(
+        label=f"fail[0]({bad})",
+        satisfied=True,
+        message=f"reached {bad}",
+        condition_type="ReachCondition",
+        role="fail",
+        details={},
+    )
+    failure = Failure(
+        f"fail[0]({bad})", FailureCategory.PROGRESS, 1.0, "late", detail=f"at {bad}"
+    )
+    results = [
+        ScenarioResult(
+            False,
+            f"cannot read {bad}\nsecond {bad}",
+            1.0,
+            condition_statuses=[status],
+            failure=failure,
+            rerun_recording=f"{bad}.rrd",
+        ),
+        ScenarioResult(True, "ok", 2.0, rerun_recording=f"{bad}-2.rrd"),
+    ]
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="utf-8", errors=errors)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    passed = print_summary(
+        [f"A-{bad}", "B"],
+        results,
+        output_dir,
+        errored={0},
+        rerun_errors={1: f"cannot write {bad}-2.rrd"},
+    )
+    stdout.flush()
+    return passed, buffer.getvalue().decode("utf-8", "backslashreplace"), output_dir
+
+
+def test_a_lone_surrogate_prints_as_a_backslash_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case's name, failure category, message lines, condition label and message, recording
+    and recording error, and the result JSON's path can each hold a lone
+    surrogate (a file name that is not UTF-8): a strict stdout prints each
+    as a backslash escape, and the whole table and its verdict are printed
+    and the summary written, rather than a UnicodeEncodeError part way
+    (#3913)."""
+    passed, out, output_dir = _surrogate_summary(tmp_path, monkeypatch, "strict")
+    assert passed is False
+    assert "  [ERROR] A-caf\\udce9 (1.0s)" in out
+    assert "         [progress: at caf\\udce9]\n" in out
+    assert "         cannot read caf\\udce9\n         second caf\\udce9\n" in out
+    assert "    [OK] fail[0](caf\\udce9) : reached caf\\udce9" in out
+    assert "    Rerun: caf\\udce9.rrd\n" in out
+    assert "  [FAILED] B: cannot write caf\\udce9-2.rrd\n" in out
+    assert "caf\\udce9/batch_results.json\n" in out
+    assert out.endswith("1/2 scenarios passed, 1 errored\n" + "=" * 60 + "\n")
+    assert (output_dir / "batch_results.json").is_file()
+
+
+def test_a_surrogateescape_stdout_prints_the_file_name_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stdout that writes a surrogate back as its byte (the C locale, UTF-8
+    mode) prints a name that is not UTF-8 as the bytes it is (#3913)."""
+    passed, out, _ = _surrogate_summary(tmp_path, monkeypatch, "surrogateescape")
+    assert passed is False
+    # The byte \xe9 comes back, which UTF-8 decoding shows as \xe9.
+    assert "  [ERROR] A-caf\\xe9 (1.0s)" in out
+    assert "1/2 scenarios passed, 1 errored" in out

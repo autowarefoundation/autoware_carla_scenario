@@ -1181,3 +1181,39 @@ def test_the_hints_quote_a_batch_directory_with_a_space(
             output_dir=layout.batch_dir,
         )
     assert f"scenario-slurm resubmit {quoted})" in str(caught.value)
+
+
+def test_collect_prints_a_lone_surrogate_in_a_label_as_an_escape(
+    tmp_path: Path, clock: _Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case's label read from the manifest can hold a lone surrogate (the
+    JSON escape of a file name that is not UTF-8): a strict stdout prints it
+    as a backslash escape, in the table and in the hint after it, rather
+    than raise part way (#3913)."""
+    import io
+    import sys
+
+    from autoware_carla_scenario.slurm import collect as collect_module
+
+    monkeypatch.setattr(collect_module, "resubmit_target", lambda *_a: _TARGET)
+    layout = BatchLayout(tmp_path / "batch")
+    layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+    layout.manifest.write_text(
+        json.dumps(
+            {
+                "version": MANIFEST_VERSION,
+                "cases": [{"index": 0, "label": "caf\udce9#1"}],
+                "launcher": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    assert collect(layout) == 1
+    stdout.flush()
+    out = buffer.getvalue().decode("utf-8")
+    assert "  [ERROR] caf\\udce9#1 (0.0s)" in out
+    assert "0/1 scenarios passed, 1 errored" in out
+    assert "1 case(s) have no result: caf\\udce9#1\n" in out
