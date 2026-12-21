@@ -4311,9 +4311,15 @@ def test_key_and_sid_are_not_filtered_and_auth_only_as_the_whole_name() -> None:
     """``key`` and ``sid`` are not in the denylist, as the docs say: a
     control's ``key`` names a config key (#3968).  ``auth`` is, as the whole
     name only."""
-    from autoware_carla_scenario.crash_report_scrub import _name_is_secret
+    from autoware_carla_scenario.crash_report_scrub import (
+        _name_is_secret,
+        _scrub_argument,
+        _scrub_log_text,
+    )
 
     for name in ("key", "KEY", "sid", "lane_key", "inside", "author", "keys"):
         assert not _name_is_secret(name), name
     for name in ("auth", "Auth", "api_key", "access_key", "github_token"):
         assert _name_is_secret(name), name
+    assert _scrub_log_text("key=a sid=b auth=c") == "key=a sid=b auth=[Filtered]"
+    assert _scrub_argument("+db.key=a") == "+db.key=a"
