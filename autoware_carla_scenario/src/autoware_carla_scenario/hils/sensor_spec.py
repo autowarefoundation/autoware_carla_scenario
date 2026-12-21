@@ -363,7 +363,7 @@ def _relative_file(value: str, base: Path) -> str:
     *value* that names no file under *base* (a LiDAR codec's model name).
     One that cannot be looked up (too long a name, a directory it may not
     read) names no file either, as Python 3.14's ``is_file()`` has it; before
-    3.14 that raises an ``OSError`` (#3899).
+    3.14 that can raise an ``OSError`` (#3899).
     """
     path = Path(value).expanduser()
     if path.is_absolute():
