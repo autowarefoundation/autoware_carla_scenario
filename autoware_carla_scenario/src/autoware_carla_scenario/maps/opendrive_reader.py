@@ -104,7 +104,7 @@ def _spiral(curv_start: float, curv_end: float, length: float) -> _Shape:
     def shape(ds: _Array) -> tuple[_Array, _Array]:
         # Integrate (cos θ, sin θ) over pieces of at most _SPIRAL_PIECE
         # between the sorted samples, then add the pieces up to each sample.
-        reach = float(ds.max(initial=0.0))
+        reach = float(np.max(ds)) if ds.size else 0.0
         edges = np.union1d(np.append(np.arange(0.0, reach, _SPIRAL_PIECE), 0.0), ds)
         start, end = edges[:-1], edges[1:]
         half = 0.5 * (end - start)
@@ -137,7 +137,7 @@ def _by_arc_length(
     (``poly3``, whose parameter ``u`` runs as far as the arc length takes it,
     never past *length*)."""
     steps = max(_ARC_TABLE_MIN_STEPS, math.ceil(length / _ARC_TABLE_STEP))
-    table = np.linspace(0.0, upper, steps + 1)
+    table = np.linspace(0.0, upper, steps + 1, dtype=np.float64)
     us, vs = curve(table)
     arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(us), np.diff(vs)))])
     if scale and arc[-1] > 0.0:
@@ -250,13 +250,13 @@ def plan_view_at(road: etree._Element, s: npt.ArrayLike) -> _Array:
         ValueError: If the road has no ``<planView>/<geometry>``, or one cannot
             be read.
     """
-    return _plan_view_at(_geometries(road), np.atleast_1d(np.asarray(s, float)))
+    return _plan_view_at(_geometries(road), np.asarray(s, dtype=np.float64).reshape(-1))
 
 
 def elevation_at(road: etree._Element, s: npt.ArrayLike) -> _Array:
     """*road*'s elevation (m) at each *s* (m): the ``<elevation>`` record in
     force there (the first, before any starts), 0 without one."""
-    s = np.atleast_1d(np.asarray(s, float))
+    s = np.asarray(s, dtype=np.float64).reshape(-1)
     records = sorted(
         (
             (
@@ -292,5 +292,5 @@ def sample_road(
     start = geometries[0].s
     end = max(geometry.s + geometry.length for geometry in geometries)
     count = max(math.ceil((end - start) / resolution), 1) + 1
-    s = np.linspace(start, end, count)
+    s = np.linspace(start, end, count, dtype=np.float64)
     return _plan_view_at(geometries, s), elevation_at(road, s)
