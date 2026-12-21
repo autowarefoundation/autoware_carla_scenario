@@ -393,6 +393,68 @@ def test_a_sweep_read_off_a_late_first_point_catches_up(
     assert len(seen) == len(set(seen))  # no ray in two revolutions
 
 
+def _revolution_starts(
+    rotation_frequency: float,
+    dt: float,
+    lost: Tuple[int, ...],
+    empty: Tuple[float, float],
+    ticks: int = 40,
+) -> List[float]:
+    """When each revolution a sensor's stream (1 degree rays, from tick 1,
+    *lost* ticks never delivered, no hits at azimuths [*empty*)) yields
+    started, revolutions starting at azimuth 0."""
+    per_second = 360.0 * rotation_frequency
+    revolution = LidarRevolution(rotation_frequency, dt, 360.0, start_angle=180.0)
+    angle = 0
+    starts: List[float] = []
+    for tick in range(1, ticks + 1):
+        end = math.ceil(per_second * dt * tick - 1e-9)
+        rays = np.arange(angle, end)
+        angle = end
+        if tick in lost:
+            continue
+        azimuth = (rays - 180.0) % 360.0
+        rays = rays[(azimuth < empty[0]) | (azimuth >= empty[1])]
+        yaw = np.radians(rays - 180.0)
+        points = np.stack(
+            [10.0 * np.cos(yaw), 10.0 * np.sin(yaw), np.zeros(len(rays)), rays],
+            axis=1,
+        ).astype(np.float32)
+        if revolution.add(dt * tick, points) is not None:
+            assert revolution.start_time is not None
+            starts.append(revolution.start_time)
+    return starts
+
+
+def test_a_revolution_after_a_whole_one_starts_after_it_ended() -> None:
+    # An arc of a whole revolution (two lost ticks) is one; the sweep read
+    # off the next arc may reach back into it by the slack its missing hits
+    # leave: the next revolution started 43 ms before the whole one ended,
+    # and hilspy, pacing each from its stamp, sent packets back in time.
+    period = 1.0 / 7.0
+    starts = _revolution_starts(7.0, 0.05, (6, 7), (120.0, 270.0))
+    assert len(starts) >= 5
+    assert all(b - a >= period - 1e-9 for a, b in zip(starts, starts[1:])), starts
+
+
+@pytest.mark.parametrize("rotation_frequency", [7.0, 10.0, 15.0])
+@pytest.mark.parametrize(
+    "empty",
+    [(0.0, 0.0), (120.0, 270.0), (90.0, 180.0), (0.0, 150.0), (270.0, 360.0)],
+)
+def test_revolutions_are_a_period_apart_whatever_ticks_are_lost(
+    rotation_frequency: float, empty: Tuple[float, float]
+) -> None:
+    period = 1.0 / rotation_frequency
+    for first in range(2, 12):
+        for count in (1, 2, 3):
+            lost = tuple(range(first, first + count))
+            starts = _revolution_starts(rotation_frequency, 0.05, lost, empty, 30)
+            assert len(starts) >= 3, lost
+            gaps = [b - a for a, b in zip(starts, starts[1:])]
+            assert min(gaps) >= period - 1e-9, (lost, gaps)
+
+
 def test_15_hz_at_20_hz_ticks_emits_360_degree_revolutions() -> None:
     lidar = _CarlaLidar(15.0, 1, 1.0)
     revolution = LidarRevolution(15.0, 0.05)

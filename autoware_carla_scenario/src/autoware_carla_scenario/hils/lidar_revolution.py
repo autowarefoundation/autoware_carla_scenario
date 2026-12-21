@@ -169,6 +169,9 @@ class LidarRevolution:
     _parts: List[npt.NDArray[np.float32]]
     #: The simulated time the last revolution :meth:`add` returned started.
     _start_time: Optional[float]
+    #: With :attr:`_start_angle`, the simulated time the last revolution
+    #: :meth:`add` returned ended, since the revolutions last started over.
+    _last_end: Optional[float]
 
     def __init__(
         self,
@@ -205,6 +208,7 @@ class LidarRevolution:
         self._slack = 0.0
         self._parts = []
         self._start_time = None
+        self._last_end = None
 
     @property
     def start_time(self) -> Optional[float]:
@@ -245,6 +249,7 @@ class LidarRevolution:
             self._swept = 0.0
             self._start = 0.0
             self._anchored = False
+            self._last_end = None
             dt = self._first_dt
         self._time = time
         arc = self._per_second * dt
@@ -254,6 +259,7 @@ class LidarRevolution:
         if (
             self._anchored
             and self._start_angle is not None
+            and self._slack > 0.0
             and arc + _REVOLUTION_TOLERANCE_DEG < fov
             and len(points)
         ):
@@ -283,6 +289,17 @@ class LidarRevolution:
                     self._start = self._start_angle
                     before -= ahead
                     swept -= ahead
+                    began = time - swept / self._per_second
+                    if (
+                        self._last_end is not None
+                        and began < self._last_end - _WHOLE_TICKS * self.period
+                    ):
+                        # Never before the last revolution ended (an arc
+                        # of a whole revolution, which the slack reaches
+                        # back into): a scan is a period long, and the
+                        # next must not start inside it.
+                        before -= fov
+                        swept -= fov
                     self._parts = [p[self._relative(p) < before] for p in self._parts]
         if before < 0.0:
             if arc + _REVOLUTION_TOLERANCE_DEG < fov:
@@ -306,10 +323,14 @@ class LidarRevolution:
             # one revolution at most): the next arc's points tell.
             self._anchored = False
             self._start_time = time - self.period
+            if self._start_angle is not None:
+                self._last_end = time
             return points
         leftover = swept - fov
         # Where the arc crossed the revolution's end, in simulated time.
         self._start_time = time - max(leftover, 0.0) / self._per_second - self.period
+        if self._start_angle is not None:
+            self._last_end = self._start_time + self.period
         if leftover < _REVOLUTION_TOLERANCE_DEG:
             # The arc ends on the revolution's end (a sweep dividing fov).
             # The next one starts where it did end, a hair either side of it
