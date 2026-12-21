@@ -484,6 +484,95 @@ def test_a_category_is_classified_by_its_words(name: str, label: int) -> None:
     assert t4_bag._label(name) == label
 
 
+def _snapshot(directory: Path) -> dict[str, bytes]:
+    """Every file in *directory* (scratch files too) and its bytes."""
+    return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
+
+
+def _without_mcap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on a machine without the ``t4`` extra: no ``mcap*`` module."""
+    real = t4_bag.importlib.import_module
+
+    def missing(name: str) -> Any:
+        if name.startswith("mcap"):
+            raise ImportError(name)
+        return real(name)
+
+    monkeypatch.setattr(t4_bag.importlib, "import_module", missing)
+
+
+def test_a_rerun_without_the_modules_keeps_the_earlier_bag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure before anything is written leaves the earlier bag and its
+    metadata.yaml as they were (#3927)."""
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    before = _snapshot(_bag(root))
+    assert sorted(before) == ["CutInScenario_0.mcap", "metadata.yaml"]
+    _without_mcap(monkeypatch)
+    assert t4_bag.write_bag(root / "0", "CutInScenario") is None
+    assert _snapshot(_bag(root)) == before
+
+
+def test_a_rerun_failing_mid_write_keeps_the_earlier_bag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame file gone: the new bag fails half written, and only its scratch
+    file is removed (#3927)."""
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    before = _snapshot(_bag(root))
+    camera = [
+        item
+        for item in _table(root, "sample_data")
+        if str(item["filename"]).endswith(".jpg")
+    ][-1]
+    (root / "0" / camera["filename"]).unlink()
+    assert t4_bag.write_bag(root / "0", "CutInScenario") is None
+    assert _snapshot(_bag(root)) == before
+
+
+def test_a_first_bag_failing_mid_write_leaves_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _record(tmp_path, monkeypatch)
+    sweep = [
+        item
+        for item in _table(root, "sample_data")
+        if str(item["filename"]).endswith(".pcd.bin")
+    ][-1]
+    (root / "0" / sweep["filename"]).unlink()
+    assert t4_bag.write_bag(root / "0", "CutInScenario") is None
+    assert not _bag(root).exists()
+
+
+def test_a_rerun_from_a_dataset_without_samples_keeps_the_earlier_bag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing to replace the earlier bag with: it stays, metadata and all."""
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    before = _snapshot(_bag(root))
+    (root / "0" / "annotation" / "sample.json").write_text("[]")
+    assert t4_bag.write_bag(root / "0", "CutInScenario") is None
+    assert _snapshot(_bag(root)) == before
+
+
+def test_a_rerun_replaces_the_earlier_bag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that succeeds still replaces the bag and its metadata.yaml,
+    leaving no scratch file."""
+    root, _ = _record(tmp_path, monkeypatch, section=MCAP)
+    (_bag(root) / "CutInScenario_0.mcap").write_bytes(b"stale")
+    (_bag(root) / "metadata.yaml").write_text("stale: true\n")
+    assert t4_bag.write_bag(root / "0", "CutInScenario") == _bag(root)
+    assert sorted(_snapshot(_bag(root))) == ["CutInScenario_0.mcap", "metadata.yaml"]
+    assert len(_messages(root)[t4_bag.TF_TOPIC]) == 5
+    metadata = yaml.safe_load((_bag(root) / "metadata.yaml").read_text())
+    info = metadata["rosbag2_bagfile_information"]
+    assert info["relative_file_paths"] == ["CutInScenario_0.mcap"]
+    assert info["message_count"] == 31
+
+
 def test_a_dataset_without_samples_gets_no_bag(tmp_path: Path) -> None:
     (tmp_path / "annotation").mkdir()
     (tmp_path / "annotation" / "sample.json").write_text("[]")

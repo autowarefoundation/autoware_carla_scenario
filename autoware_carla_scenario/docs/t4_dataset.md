@@ -260,7 +260,11 @@ The message definitions are ROS 2 Humble's and `autoware_perception_msgs`'
 on the wire since its 2024 releases), embedded in the package
 (`_ros2_msgdefs.py`), and each type's definition is in the file as its schema,
 so a reader decodes it without either installed. The bag is best effort as the
-dataset is: a failure is logged and the bag removed, the dataset stays. It
+dataset is: a failure is logged, and the dataset stays. The bag and its
+`metadata.yaml` are written to scratch files and renamed into place only once
+both are whole, so a failed write -- or one from a dataset with no sample --
+leaves an earlier bag and its `metadata.yaml` as they were, and a first one
+leaves no `input_bag/`. It
 uses the `t4` extra's `mcap` and `mcap-ros2-support`; a run asking for a bag
 without them is refused before anything starts. Any finished T4 dataset can be
 given its bag the same way: `autoware_carla_scenario.t4_bag.write_bag(
