@@ -14,7 +14,14 @@ from autoware_carla_scenario.dotenv_file import load_run_dotenv
 
 VAR = "ACS_TEST_DOTENV_FILE"
 #: Every variable a test's .env defines.
-DEFINED = (VAR, "ACS_TEST_DOTENV_FIRST", "ACS_TEST_DOTENV_NUL", "X")
+DEFINED = (
+    VAR,
+    "ACS_TEST_DOTENV_FIRST",
+    "ACS_TEST_DOTENV_NUL",
+    "ACS_TEST_DOTENV_BARE",
+    "ACS_TEST_DOTENV_EXPORTED",
+    "X",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -190,3 +197,38 @@ def test_the_warning_reaches_a_strict_stderr(
         f"Warning: ignoring {tmp_path}/caf\\udce9/.env: "
         "not UTF-8 (invalid continuation byte at byte 2)\n"
     )
+
+
+def test_a_value_the_file_system_encoding_cannot_hold_skips_the_whole_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """os.environ encodes in the file system encoding, which need not be
+    UTF-8; one it cannot encode in is not set half way through the file."""
+
+    def ascii_only(text: str) -> bytes:
+        return text.encode("ascii")
+
+    monkeypatch.setattr(os, "fsencode", ascii_only)
+    monkeypatch.setattr(sys, "getfilesystemencoding", lambda: "ascii")
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(f"ACS_TEST_DOTENV_FIRST=1\n{VAR}=\u65e5\n", encoding="utf-8")
+    assert load_run_dotenv() == str(dotenv)
+    assert "ACS_TEST_DOTENV_FIRST" not in os.environ
+    assert VAR not in os.environ
+    assert capsys.readouterr().err == (
+        f"Warning: ignoring {dotenv}: {VAR} cannot be encoded for the "
+        "environment (ascii)\n"
+    )
+
+
+def test_a_name_alone_sets_nothing(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(f"ACS_TEST_DOTENV_BARE\n{VAR}=x\n")
+    load_run_dotenv()
+    assert "ACS_TEST_DOTENV_BARE" not in os.environ
+    assert os.environ[VAR] == "x"
+
+
+def test_an_export_line_is_loaded(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("export ACS_TEST_DOTENV_EXPORTED=v\n")
+    load_run_dotenv()
+    assert os.environ["ACS_TEST_DOTENV_EXPORTED"] == "v"

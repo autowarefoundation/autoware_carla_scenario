@@ -92,11 +92,20 @@ def _dotenv_values(path: str) -> Dict[str, Optional[str]]:
 def _unsettable(key: str, value: str) -> str:
     """Why ``os.environ[key] = value`` would raise (``""`` when it would
     not): putenv() refuses a NUL byte and a name that is empty or holds
-    ``=``."""
+    ``=``, and os.environ first encodes both in the file system encoding,
+    which need not be UTF-8 (a Latin-1 or a C locale without UTF-8 mode)."""
     if not key or "=" in key or "\0" in key:
         return f"{key!r} is not a variable name"
     if "\0" in value:
         return f"the value of {key} holds a NUL byte"
+    try:
+        os.fsencode(key)
+        os.fsencode(value)
+    except UnicodeEncodeError:
+        return (
+            f"{key} cannot be encoded for the environment "
+            f"({sys.getfilesystemencoding()})"
+        )
     return ""
 
 
