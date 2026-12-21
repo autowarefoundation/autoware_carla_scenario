@@ -187,19 +187,20 @@ def _remove_links_out(destination: Path, skipped: list[str]) -> None:
     (``x -> d/../..``, then ``d -> .``): the ``data`` filter does not look
     back, nor do the checks of a Python without it (#3939).  Removing one
     may make another leave that went through it, so the walk is repeated
-    until it removes nothing.
+    until it removes nothing.  It walks the real *destination*: a relative
+    one would not be found again from it.
     """
     root = os.path.realpath(destination)
     removed = True
     while removed:
         removed = False
-        for directory, directories, files in os.walk(destination):
+        for directory, directories, files in os.walk(root):
             for name in directories + files:
                 path = os.path.join(directory, name)
                 if os.path.islink(path) and _outside(root, path):
                     skipped.append(
                         "a link out of the export: "
-                        f"{os.path.relpath(path, destination)} -> {os.readlink(path)}"
+                        f"{os.path.relpath(path, root)} -> {os.readlink(path)}"
                     )
                     os.unlink(path)
                     removed = True
@@ -226,6 +227,9 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
     )
     skipped: list[str] = []
     keep = _export_filter(skipped)
+    # A RecursionError too: ``realpath`` recurses on a chain of links on
+    # Python 3.10-3.12.
+    failure: BaseException | None = None
     try:
         destination.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -246,9 +250,18 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
                     tar.extractall(destination, members, filter="fully_trusted")  # noqa: S202
                 else:
                     tar.extractall(destination, members)  # noqa: S202
+    except (tarfile.TarError, OSError, RecursionError) as exc:
+        failure = exc
+    # Also when the extraction failed partway: no link out of the export is
+    # left in it either way.  An error here does not hide the first one.
+    try:
         _remove_links_out(destination, skipped)
-    except (tarfile.TarError, OSError) as exc:
-        raise SideError(f"{side.name}: {side.spec}: cannot unpack: {exc}") from exc
+    except (OSError, RecursionError) as exc:
+        failure = failure or exc
+    if failure is not None:
+        raise SideError(
+            f"{side.name}: {side.spec}: cannot unpack: {failure}"
+        ) from failure
     if log is not None and skipped:
         # An OSError here is :func:`run_side`'s "cannot prepare".
         with log.open("a", encoding="utf-8") as out:
