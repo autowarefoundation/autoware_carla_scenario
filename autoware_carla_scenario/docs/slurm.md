@@ -342,9 +342,13 @@ expanded.
 | `port_base`, `port_slots` | `20000`, `1000` | where the tasks' port slots are ([Ports](#ports)); `port_base` at least 1024, `port_slots` at least 1, and every slot's ports within 65535 |
 | `port_lock_dir` | `null` | where the slots' locks are; `null`: `/dev/shm/acs-slurm-ports-<uid>` (per user, so slots are exclusive among your own tasks only), else `/tmp/acs-slurm-ports-<uid>`, each used only if private; users sharing nodes set one group directory ([Ports](#ports)) |
 
-Each value is checked before anything is written, and one of the wrong type is
-refused with an error naming its key (`launcher.<key>`), never quietly read
-as something else:
+Each value is checked before a scenario is built or the batch's directory
+made, and one of the wrong type is refused with an error naming its key
+(`launcher.<key>`), never quietly read as something else: one `Error: ...`
+line, exit 1, and no crash report. So is what is refused before the manifest
+is written -- an output directory holding a batch already, a line break or a
+backslash in it, or one not under the working directory with
+`launcher.remote_cwd`:
 
 - The counts (`cpus_per_task`, `array_parallelism`, `cases_per_task`),
   `signal_grace_seconds`, `port_base` and `port_slots` are whole numbers: `2`,
