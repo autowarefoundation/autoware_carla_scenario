@@ -2,6 +2,7 @@
 // and the UI around it; the preview's run has its own store, so its progress
 // re-renders only what shows it.
 
+import { changeStore } from "../agent/changes";
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
 import { DocumentFormatError, documentFormat } from "../model/migrations";
@@ -205,6 +206,17 @@ function mapSourceFor(doc: ScenarioDocument): MapSource | null {
   return builtin ? { kind: "builtin", key: builtin.key } : null;
 }
 
+/** What else forgets the open draft when another one replaces it (the
+ *  preview's controller, which imports this module). */
+const draftClosedListeners = new Set<() => void>();
+
+/** Call *fn* whenever another draft is opened in place of the open one;
+ *  returns the function that stops it. */
+export function onDraftClosed(fn: () => void): () => void {
+  draftClosedListeners.add(fn);
+  return () => draftClosedListeners.delete(fn);
+}
+
 /** Open draft *id*; whether it could be read. */
 export function openDraft(id: string): boolean {
   saveNow();
@@ -222,6 +234,12 @@ export function openDraft(id: string): boolean {
     toast(`${meta.name}: ${e instanceof Error ? e.message : String(e)}`, "error");
     return false;
   }
+  // Nothing of the previous draft carries over: the agent's change marks
+  // (its ids are shared between drafts) and the preview's run and outcome.
+  // A coding agent's own edit replaces the document with replaceDocument,
+  // which keeps its marks.
+  changeStore.set({ edit: null, open: false });
+  for (const fn of draftClosedListeners) fn();
   app.set({
     draft: meta,
     doc,
