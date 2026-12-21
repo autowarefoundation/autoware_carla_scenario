@@ -72,7 +72,7 @@ Public API re-exported for convenience::
     )
 
 Imports are deferred (PEP 562) so that lightweight subpackages such as
-``autoware_carla_scenario.ui`` can be imported without pulling in heavy
+``autoware_carla_scenario.authoring`` can be imported without pulling in heavy
 native dependencies (CARLA, lanelet2).
 """
 
@@ -225,6 +225,7 @@ if TYPE_CHECKING:
         TimeoutCondition as TimeoutCondition,
         TrafficSignalCondition as TrafficSignalCondition,
         TrafficSignalControllerCondition as TrafficSignalControllerCondition,
+        RequestedIndicator as RequestedIndicator,
         TurnIndicatorCondition as TurnIndicatorCondition,
         TurnIndicatorState as TurnIndicatorState,
         WaypointCheckType as WaypointCheckType,
@@ -376,6 +377,7 @@ if TYPE_CHECKING:
         TrafficManagerBackend as TrafficManagerBackend,
         TrafficManagerBackendConfig as TrafficManagerBackendConfig,
         TrafficParameterError as TrafficParameterError,
+        TrafficParameters as TrafficParameters,
         PedestrianParameters as PedestrianParameters,
         BicycleParameters as BicycleParameters,
         Spread as Spread,
@@ -423,6 +425,7 @@ __all__ = [
     "TrafficManagerBackend",
     "TrafficManagerBackendConfig",
     "TrafficParameterError",
+    "TrafficParameters",
     "PedestrianParameters",
     "BicycleParameters",
     "Spread",
@@ -486,6 +489,7 @@ __all__ = [
     "TemporaryStopCondition",
     "TimeHeadwayCondition",
     "TimeToCollisionCondition",
+    "RequestedIndicator",
     "TurnIndicatorCondition",
     "TurnIndicatorState",
     "AutowareEgoEntity",
@@ -791,6 +795,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "TemporaryStopCondition": (".conditions", "TemporaryStopCondition"),
     "TimeHeadwayCondition": (".conditions", "TimeHeadwayCondition"),
     "TimeToCollisionCondition": (".conditions", "TimeToCollisionCondition"),
+    "RequestedIndicator": (".conditions", "RequestedIndicator"),
     "TurnIndicatorCondition": (".conditions", "TurnIndicatorCondition"),
     "TurnIndicatorState": (".conditions", "TurnIndicatorState"),
     "TimeoutCondition": (".conditions", "TimeoutCondition"),
@@ -915,6 +920,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "TrafficManagerBackend": (".traffic.traffic_manager", "TrafficManagerBackend"),
     "TrafficManagerBackendConfig": (".traffic", "TrafficManagerBackendConfig"),
     "TrafficParameterError": (".traffic", "TrafficParameterError"),
+    "TrafficParameters": (".traffic", "TrafficParameters"),
     "PedestrianParameters": (".traffic", "PedestrianParameters"),
     "BicycleParameters": (".traffic", "BicycleParameters"),
     "Spread": (".traffic", "Spread"),

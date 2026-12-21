@@ -1,0 +1,1077 @@
+//! Plan parameters in, STL signal out -- differentiably (`rollout.py`).
+//!
+//! Written once over [`Real`]: at `f64` for sampling and scoring, at
+//! [`crate::real::Dual`]`<N_PARAMS>` where the gradient stage needs the
+//! objective's gradient. The derivative conventions are torch's: the clamps
+//! that remain on the live path pass no gradient on their boundary, the
+//! station index is taken from the value alone (a detached floor) while the
+//! fractional part stays live, and an exact minimum's gradient reaches only
+//! the element that attains it.
+//!
+//! Nothing plan-independent is computed here: the route table, the actor
+//! forecast and the stop station arrive in [`RolloutInputs`].
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{Horizon, Limits, StlDriverConfig};
+use crate::frenet::P2;
+use crate::jsonf;
+use crate::perception::PADDING_DISTANCE_M;
+use crate::real::Real;
+use crate::signals::{col, saturate, Signal};
+
+/// Four longitudinal acceleration knots plus two lateral control offsets.
+/// Small on purpose: the optimizer explores this space by quasi-random
+/// sampling, and sampling density falls off fast with dimension. The same
+/// in every mode -- passing and road offsets shift the route, not the plan.
+pub const N_PARAMS: usize = 6;
+
+/// A plan's parameters, unconstrained.
+pub type Params = [f64; N_PARAMS];
+
+/// How many points the acceleration profile is pinned at, `t = 0` included.
+const N_KNOTS: usize = 5;
+
+/// Below this path speed (m/s) a step counts as at rest.
+const REST_SPEED_MPS: f64 = 1e-3;
+
+/// Everything about the current step that does not depend on the plan
+/// (`RolloutInputs`), field for field.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RolloutInputs {
+    // -- route --------------------------------------------------------------
+    /// `(M, 2)` uniform centreline in the rig frame.
+    pub route_xy: Vec<P2>,
+    /// `(M, 2)` unit tangents.
+    pub route_tangent: Vec<P2>,
+    /// `(M,)` signed curvature, positive for a left turn.
+    pub route_curvature: Vec<f64>,
+    /// Station spacing of the table.
+    pub route_ds: f64,
+    /// Arc length of the route as published; beyond it the table extrapolates.
+    pub published_length_m: f64,
+    // -- ego ----------------------------------------------------------------
+    pub station0_m: f64,
+    pub offset0_m: f64,
+    pub speed0_mps: f64,
+    pub accel0_mps2: f64,
+    // -- environment --------------------------------------------------------
+    /// `(T, A, 2)` predicted actor disc centres, rig frame; `A` may be 0.
+    pub actor_centres: Vec<Vec<P2>>,
+    /// `(A,)` disc radii.
+    pub actor_radii: Vec<f64>,
+    /// How many vehicles those discs came from, for reporting.
+    pub n_actors: usize,
+    /// How many of the discs are real rather than padding, for reporting.
+    pub n_forecast_discs: usize,
+    /// `(E,)` ego footprint disc offsets along the heading from the rear
+    /// axle, and their shared radius.
+    pub ego_disc_offsets: Vec<f64>,
+    pub ego_disc_radius: f64,
+    /// `(T,)` station of the vehicle we follow; `+inf` when none.
+    #[serde(with = "jsonf::vec")]
+    pub lead_station_m: Vec<f64>,
+    /// `(T,)` that vehicle's speed along the route; 0 when there is none.
+    pub lead_speed_mps: Vec<f64>,
+    /// Station of the stop line when a light governs us; `+inf` when none.
+    #[serde(with = "jsonf::num")]
+    pub stop_station_m: f64,
+    /// `+gate` when a red or amber light applies, `-gate` otherwise.
+    pub light_gate: f64,
+    /// Station of a stop line no light governs, while it is still to be
+    /// stopped at (`stop_sign::read_stop_line`); `+inf` when none.
+    #[serde(default = "no_station", with = "jsonf::num")]
+    pub sign_station_m: f64,
+    /// `+gate` while that line is to be stopped at, `-gate` otherwise; read
+    /// as `-gate_magnitude_m`'s default when missing.
+    #[serde(default = "no_gate")]
+    pub sign_gate: f64,
+    /// The speed to hold ourselves to (`StlDriverConfig::target_speed_mps`).
+    pub speed_limit_mps: f64,
+    /// Distance `makes_progress` asks the plan to cover.
+    pub progress_target_m: f64,
+    /// `(A,)` what each disc is to the plan; missing entries (and an empty
+    /// list) are [`ActorRole::Obstacle`]. Read from `actor_excused` too, an
+    /// older `(A,)` of 1 for [`ActorRole::Aside`] (above 0.5 counts).
+    #[serde(
+        default,
+        alias = "actor_excused",
+        deserialize_with = "roles",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub actor_role: Vec<ActorRole>,
+    /// Station of the end of a route that ends; `+inf` when it goes on, and
+    /// `None` reads as `+inf`.
+    #[serde(default, with = "jsonf::opt")]
+    pub route_end_station_m: Option<f64>,
+    /// Stretches of the route with a lower limit than `speed_limit_mps`
+    /// (a turn through a junction, `turning.speed_mps`); usually none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_zones: Vec<SpeedZone>,
+    /// Per row, the speed `speed_limit` reads no lower a limit as
+    /// ([`speed_reference`]); empty for the limit alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_reference_mps: Vec<f64>,
+    /// Where the ego turns through a junction, as `(from, to)` stations of
+    /// its rear axle: its front in the junction until its rear axle is out
+    /// (`turning::turn_span`); `None` for no turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turning_m: Option<(f64, f64)>,
+}
+
+impl RolloutInputs {
+    pub fn n_actor_discs(&self) -> usize {
+        self.actor_radii.len()
+    }
+
+    /// The limit `speed_limit` holds the plan to at `station`: the lesser of
+    /// `speed_limit_mps` and every speed zone's there, a zone's as
+    /// [`SpeedZone::limit_m`] says with the rule's `tolerance_mps`. Generic so
+    /// the rollout keeps its gradient.
+    pub fn limit_at<R: Real>(&self, station: R, tolerance_mps: f64) -> R {
+        self.lowest_zone(station, tolerance_mps, false, self.speed_limit_mps)
+            .unwrap_or(R::cst(self.speed_limit_mps))
+    }
+
+    /// The least of the hard zones' limits at `station` (the `speed_zone`
+    /// rule's), with `speed_limit`'s `tolerance_mps`; `None` where none
+    /// applies.
+    pub fn hard_limit_at<R: Real>(&self, station: R, tolerance_mps: f64) -> Option<R> {
+        self.lowest_zone(station, tolerance_mps, true, f64::INFINITY)
+    }
+
+    /// The least zone limit at `station` under `above`, of the hard zones
+    /// alone when `hard_only`.
+    fn lowest_zone<R: Real>(
+        &self,
+        station: R,
+        tolerance_mps: f64,
+        hard_only: bool,
+        above: f64,
+    ) -> Option<R> {
+        let mut lowest: Option<R> = None;
+        for zone in self.speed_zones.iter().filter(|z| z.hard || !hard_only) {
+            // Checked in f64 first: the zone's curve is only built where it
+            // binds.
+            let limit = zone.limit_m(station.v(), tolerance_mps);
+            if limit < lowest.map_or(above, |l| l.v()) {
+                lowest = Some(zone.limit(station, tolerance_mps));
+            }
+        }
+        lowest
+    }
+}
+
+/// What a predicted disc is to the plan (`RolloutInputs::actor_role`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorRole {
+    /// Counts for `collision_free` and as an obstruction.
+    #[default]
+    Obstacle,
+    /// Standing still off the ego's path: counts for `collision_free`, but
+    /// is no reason to wait (`perception::standing_aside`).
+    Aside,
+    /// A road user coming up from behind, which keeps its own gap to the
+    /// ego (`perception::coming_from_behind`; `docs/RULES.md`,
+    /// `collision_free`): counts for neither until the plan answers for it.
+    Follower,
+}
+
+/// No stop line no light governs: `sign_station_m`'s default.
+fn no_station() -> f64 {
+    f64::INFINITY
+}
+
+/// Its gate then, `-gate_magnitude_m` at the default magnitude.
+fn no_gate() -> f64 {
+    -crate::config::Limits::default().gate_magnitude_m
+}
+
+/// [`RolloutInputs::actor_role`] from roles, or from `actor_excused`'s
+/// numbers; `null` for none.
+fn roles<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ActorRole>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Role(ActorRole),
+        Excused(f64),
+    }
+    let entries: Option<Vec<Entry>> = Option::deserialize(deserializer)?;
+    Ok(entries
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| match e {
+            Entry::Role(role) => role,
+            Entry::Excused(x) if x > 0.5 => ActorRole::Aside,
+            Entry::Excused(_) => ActorRole::Obstacle,
+        })
+        .collect())
+}
+
+/// A lower speed limit over a stretch of the route, in route-table stations:
+/// `speed_mps` from `from_m` to `to_m`, and before `from_m` the speed from
+/// which braking at `decel_mps2` reaches it at `from_m`, so a plan starts
+/// slowing early enough.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpeedZone {
+    pub from_m: f64,
+    pub to_m: f64,
+    pub speed_mps: f64,
+    pub decel_mps2: f64,
+    /// `speed_limit` lets a plan exceed a limit by its tolerance; a hard
+    /// zone is held that much under `speed_mps` (no lower than half of it),
+    /// so it is kept to.
+    pub hard: bool,
+}
+
+impl SpeedZone {
+    /// The zone's limit at `station`, with the rule's `tolerance_mps`;
+    /// meaningless past `to_m`, where [`SpeedZone::limit_m`] is `+inf`.
+    fn limit<R: Real>(&self, station: R, tolerance_mps: f64) -> R {
+        let speed = if self.hard {
+            (self.speed_mps - tolerance_mps).max(0.5 * self.speed_mps)
+        } else {
+            self.speed_mps
+        };
+        if station.v() >= self.from_m {
+            R::cst(speed)
+        } else {
+            ((-station + self.from_m) * (2.0 * self.decel_mps2) + speed * speed).sqrt()
+        }
+    }
+
+    /// [`SpeedZone::limit`] at `f64`, `+inf` past `to_m`.
+    pub fn limit_m(&self, station: f64, tolerance_mps: f64) -> f64 {
+        if station > self.to_m {
+            f64::INFINITY
+        } else {
+            self.limit(station, tolerance_mps)
+        }
+    }
+}
+
+/// Times at which the acceleration profile is pinned, spread over the
+/// horizon; the first is the measured acceleration, not a parameter.
+pub fn knot_times_s(horizon: &Horizon) -> [f64; N_KNOTS] {
+    let duration = horizon.duration_s();
+    knot_times_from(duration / (N_KNOTS - 1) as f64, duration)
+}
+
+/// Knot times with the first parameter knot at `first_s` and the rest
+/// evenly from there to `duration_s`.
+fn knot_times_from(first_s: f64, duration_s: f64) -> [f64; N_KNOTS] {
+    let spacing = (duration_s - first_s) / (N_KNOTS - 2) as f64;
+    let mut out = [0.0; N_KNOTS];
+    for (i, t) in out.iter_mut().enumerate().skip(1) {
+        *t = first_s + (i - 1) as f64 * spacing;
+    }
+    out
+}
+
+/// The largest acceleration change one knot interval may carry: bounding the
+/// change bounds the jerk of the piecewise-linear profile by construction.
+pub fn knot_step_limit(limits: &Limits, horizon: &Horizon) -> f64 {
+    step_limit_for(limits, horizon.duration_s() / (N_KNOTS - 1) as f64)
+}
+
+/// The jerk-bounded acceleration change over an interval of `spacing_s`.
+fn step_limit_for(limits: &Limits, spacing_s: f64) -> f64 {
+    limits.plan_jerk_limit() * spacing_s
+}
+
+/// Which accelerations a plan's parameters map to: the same parameters are
+/// a different plan in each, so a plan is its parameters *and* its envelope
+/// ([`Plan`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Envelope {
+    /// Within the comfort bounds (`Limits::plan_accel_envelope`), the
+    /// acceleration changing at no more than the plan's jerk limit, its knots
+    /// spread evenly over the horizon: every plan an ordinary step drives.
+    #[default]
+    Comfort,
+    /// Braking down to `Limits::emergency_decel_mps2`, reached within one
+    /// plan step as the emergency plan does ([`crate::fallback`]), and the
+    /// knots after it spread over the rest of the horizon at the plan's jerk
+    /// limit. What the optimizer searches when no comfortable plan keeps the
+    /// hard rules (`optimizer`): `comfort` is a soft rule, and breaking it is
+    /// the right price for keeping one that is hard.
+    Emergency,
+}
+
+/// A plan: its parameters, and the envelope they map through.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub params: Params,
+    #[serde(default)]
+    pub envelope: Envelope,
+}
+
+/// An [`Envelope`] made concrete for a config: the accelerations a knot may
+/// take, the knots' times, how far each interval may move the profile, and
+/// how far either side of the route a lateral parameter reaches. It depends
+/// on the config alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvelopeBounds {
+    pub envelope: Envelope,
+    pub lowest: f64,
+    pub highest: f64,
+    pub times: [f64; N_KNOTS],
+    pub steps: [f64; N_KNOTS - 1],
+    pub lane_half_width_m: f64,
+}
+
+impl Envelope {
+    pub fn bounds(self, config: &StlDriverConfig) -> EnvelopeBounds {
+        let (limits, horizon) = (&config.limits, &config.horizon);
+        let (lowest, highest) = limits.plan_accel_envelope();
+        let duration = horizon.duration_s();
+        let (lowest, times, steps) = match self {
+            Envelope::Comfort => (
+                lowest,
+                knot_times_s(horizon),
+                [knot_step_limit(limits, horizon); N_KNOTS - 1],
+            ),
+            Envelope::Emergency => {
+                let lowest = -limits.emergency_decel_mps2.max(-lowest);
+                // The first knot one plan step in (no later than the even
+                // spacing would put it), the rest evenly over what is left.
+                let first = horizon.step_s.min(duration / (N_KNOTS - 1) as f64);
+                let times = knot_times_from(first, duration);
+                let mut steps = [step_limit_for(limits, times[2] - times[1]); N_KNOTS - 1];
+                // Anywhere in the envelope within the first step.
+                steps[0] = highest - lowest;
+                (lowest, times, steps)
+            }
+        };
+        EnvelopeBounds {
+            envelope: self,
+            lowest,
+            highest,
+            times,
+            steps,
+            lane_half_width_m: limits.lane_half_width_m,
+        }
+    }
+}
+
+/// `atanh`, kept off the asymptote where it is infinite.
+pub(crate) fn atanh_clamped(fraction: f64) -> f64 {
+    fraction.clamp(-0.999, 0.999).atanh()
+}
+
+/// Parameters whose acceleration knots walk towards `knots`, each as far
+/// as one step of `bounds` from the last allows, and whose path holds the
+/// route's centre: the inverse of [`map_params`], from the measured
+/// acceleration.
+pub fn knot_params(knots: [f64; 4], bounds: &EnvelopeBounds, accel0_mps2: f64) -> Params {
+    let (lowest, highest) = (bounds.lowest, bounds.highest);
+    let mut current = accel0_mps2.clamp(lowest, highest);
+    let mut logits = [0.0; N_PARAMS];
+    for ((logit, knot), step) in logits.iter_mut().zip(knots).zip(bounds.steps) {
+        let delta = (knot.clamp(lowest, highest) - current).clamp(-step, step);
+        current += delta;
+        *logit = atanh_clamped(delta / step);
+    }
+    logits
+}
+
+/// The lateral parameters of a path that holds `offset_m` from the route:
+/// the inverse of [`map_params`]'s lateral mapping.
+pub fn offset_params(offset_m: f64, bounds: &EnvelopeBounds) -> [f64; 2] {
+    [atanh_clamped(offset_m / bounds.lane_half_width_m); 2]
+}
+
+/// Unconstrained parameters to physical acceleration knots and lateral
+/// offsets (`_map_params`): jerk-bounded changes from the measured
+/// acceleration, walked and then clamped just inside the envelope.
+fn map_params<R: Real>(
+    params: &[R; N_PARAMS],
+    accel0: f64,
+    bounds: &EnvelopeBounds,
+) -> ([R; N_KNOTS], [R; 2]) {
+    let (lowest, highest) = (bounds.lowest, bounds.highest);
+    let mut knots = [R::cst(accel0); N_KNOTS];
+    let mut sum = R::cst(accel0);
+    for i in 0..4 {
+        sum += params[i].tanh() * bounds.steps[i];
+        knots[i + 1] = sum;
+    }
+    for k in knots.iter_mut() {
+        *k = k.clamp(lowest, highest);
+    }
+    let offsets = [
+        params[4].tanh() * bounds.lane_half_width_m,
+        params[5].tanh() * bounds.lane_half_width_m,
+    ];
+    (knots, offsets)
+}
+
+/// The piecewise-linear acceleration profile at `t` (`_interpolate_knots`):
+/// half-open segments, the first closed; past the final knot, the last value.
+fn interpolate_knots<R: Real>(knots: &[R; N_KNOTS], t: f64, times: &[f64; N_KNOTS]) -> R {
+    if t > times[N_KNOTS - 1] {
+        return knots[N_KNOTS - 1];
+    }
+    for i in 0..N_KNOTS - 1 {
+        let (a, b) = (times[i], times[i + 1]);
+        let inside = if i == 0 {
+            t >= a && t <= b
+        } else {
+            t > a && t <= b
+        };
+        if inside {
+            let w = ((t - a) / (b - a)).clamp(0.0, 1.0);
+            return knots[i] + (knots[i + 1] - knots[i]) * w;
+        }
+    }
+    R::cst(0.0)
+}
+
+/// The integrated plan (`_kinematics`).
+#[derive(Clone, Debug)]
+pub struct Kinematics<R> {
+    pub raw_speed: Vec<R>,
+    pub speed: Vec<R>,
+    pub station: Vec<R>,
+    pub accel: Vec<R>,
+    pub jerk: Vec<R>,
+    pub offset: Vec<R>,
+    pub offset_ss: Vec<R>,
+}
+
+/// Distance over which a plan's lateral offset settles from the ego's to
+/// where the plan takes it, m: `max(8 m, cruise x horizon)`.
+pub fn offset_settle_m(config: &StlDriverConfig) -> f64 {
+    8.0f64.max(config.cruise_speed_mps * config.horizon.duration_s())
+}
+
+/// Distance covered in `duration_s` speeding up from `speed0_mps` at
+/// `accel_mps2` to `top_mps` and holding it there, m: the motion
+/// `makes_progress`'s pace and a pass's look ahead are reckoned with.
+/// `speed0_mps` is at most `top_mps`.
+pub fn ramp_distance_m(speed0_mps: f64, top_mps: f64, accel_mps2: f64, duration_s: f64) -> f64 {
+    let ramp_s = duration_s.min((top_mps - speed0_mps) / accel_mps2);
+    let ramp_m = speed0_mps * ramp_s + 0.5 * accel_mps2 * ramp_s.powi(2);
+    let end_speed = speed0_mps + accel_mps2 * ramp_s;
+    ramp_m + end_speed * (duration_s - ramp_s)
+}
+
+/// How long the motion of [`ramp_distance_m`] takes to cover `distance_m`,
+/// s: its inverse. `top_mps` is positive.
+pub fn ramp_time_s(speed0_mps: f64, top_mps: f64, accel_mps2: f64, distance_m: f64) -> f64 {
+    let distance = distance_m.max(0.0);
+    let ramp_s = (top_mps - speed0_mps) / accel_mps2;
+    let ramp_m = (top_mps * top_mps - speed0_mps * speed0_mps) / (2.0 * accel_mps2);
+    if distance >= ramp_m {
+        return ramp_s + (distance - ramp_m) / top_mps;
+    }
+    ((speed0_mps * speed0_mps + 2.0 * accel_mps2 * distance).sqrt() - speed0_mps) / accel_mps2
+}
+
+/// The integrated plan of `params` in `bounds`.
+pub fn kinematics<R: Real>(
+    params: &[R; N_PARAMS],
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    bounds: &EnvelopeBounds,
+) -> Kinematics<R> {
+    let horizon = &config.horizon;
+    let dt = horizon.step_s;
+    let n = horizon.n_steps;
+    let (knots, offsets) = map_params(params, inputs.accel0_mps2, bounds);
+    let times = bounds.times;
+    let reference = offset_settle_m(config);
+    let d0 = inputs.offset0_m;
+    let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
+    let mut k = Kinematics {
+        raw_speed: Vec::with_capacity(n),
+        speed: Vec::with_capacity(n),
+        station: Vec::with_capacity(n),
+        accel: Vec::with_capacity(n),
+        jerk: Vec::with_capacity(n),
+        offset: Vec::with_capacity(n),
+        offset_ss: Vec::with_capacity(n),
+    };
+    let mut accel_sum = R::cst(0.0);
+    let mut speed_sum = R::cst(0.0);
+    let mut previous = R::cst(inputs.accel0_mps2);
+    for i in 0..n {
+        let t = (i + 1) as f64 * dt;
+        let commanded = interpolate_knots(&knots, t, &times);
+        accel_sum += commanded;
+        // Floored at zero by a clamp, not a softplus: a softplus reports a
+        // stopped car as creeping, and the phantom acceleration that implies
+        // puts `comfort` out of reach of any plan pulling away from rest.
+        let raw_speed = accel_sum * dt + inputs.speed0_mps;
+        let speed = raw_speed.clamp_min(0.0);
+        speed_sum += speed;
+        let station = speed_sum * dt + inputs.station0_m;
+        // Lateral offset as a function of distance travelled, so braking
+        // does not also swerve: a quadratic Bezier from the measured offset.
+        let raw_progress = (station - inputs.station0_m) / reference;
+        let p = raw_progress.clamp(0.0, 1.0);
+        let q = -p + 1.0;
+        let offset = q * q * d0 + p * q * offsets[0] * 2.0 + p * p * offsets[1];
+        let inside = raw_progress.v() > 0.0 && raw_progress.v() < 1.0;
+        k.raw_speed.push(raw_speed);
+        k.speed.push(speed);
+        k.station.push(station);
+        // Acceleration and jerk as commanded, not differenced from the
+        // floored speed, whose kink at rest is no jerk anyone feels.
+        k.accel.push(commanded);
+        k.jerk.push((commanded - previous) / dt);
+        k.offset.push(offset);
+        k.offset_ss.push(if inside { bend } else { R::cst(0.0) });
+        previous = commanded;
+    }
+    k
+}
+
+/// Centreline point, unit tangent and curvature at a station
+/// (`_lookup_centreline`): the index from the value alone, the fractional
+/// part live; the point extrapolated past the table's ends, the tangent and
+/// curvature held there.
+#[inline]
+pub(crate) fn lookup_centreline<R: Real>(
+    station: R,
+    inputs: &RolloutInputs,
+) -> ([R; 2], [R; 2], R) {
+    let size = inputs.route_xy.len();
+    let index_real = station / inputs.route_ds;
+    let lower = (index_real.v().floor().max(0.0) as usize).min(size - 2);
+    let weight = index_real - lower as f64;
+    let held = weight.clamp(0.0, 1.0);
+    let (a, b) = (inputs.route_xy[lower], inputs.route_xy[lower + 1]);
+    let w0 = -weight + 1.0;
+    let point = [weight * b[0] + w0 * a[0], weight * b[1] + w0 * a[1]];
+    let h0 = -held + 1.0;
+    let (ta, tb) = (inputs.route_tangent[lower], inputs.route_tangent[lower + 1]);
+    let tx = held * tb[0] + h0 * ta[0];
+    let ty = held * tb[1] + h0 * ta[1];
+    let length = (tx * tx + ty * ty).sqrt().clamp_min(1e-9);
+    let curvature = held * inputs.route_curvature[lower + 1] + h0 * inputs.route_curvature[lower];
+    (point, [tx / length, ty / length], curvature)
+}
+
+/// `sqrt(dx^2 + dy^2)`, with no derivative at exactly zero (torch's norm).
+#[inline]
+fn hypot_r<R: Real>(dx: R, dy: R) -> R {
+    let s = dx * dx + dy * dy;
+    if s.v() == 0.0 {
+        R::cst(0.0)
+    } else {
+        s.sqrt()
+    }
+}
+
+/// The planned path in the rig frame, positions and headings (`plan_xy`):
+/// shared with [`rollout`] so what the rules judge and what the vehicle is
+/// asked to drive cannot drift apart.
+pub fn plan_xy(
+    params: &Params,
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    bounds: &EnvelopeBounds,
+) -> (Vec<P2>, Vec<f64>) {
+    let state = kinematics(params, inputs, config, bounds);
+    let mut positions = Vec::with_capacity(state.station.len());
+    let mut tangents = Vec::with_capacity(state.station.len());
+    for (s, d) in state.station.iter().zip(&state.offset) {
+        let (p, t, _) = lookup_centreline(*s, inputs);
+        positions.push([p[0] - d * t[1], p[1] + d * t[0]]);
+        tangents.push(t);
+    }
+    let dt = config.horizon.step_s;
+    let n = positions.len();
+    let mut headings = Vec::with_capacity(n);
+    let mut carried: Option<f64> = None;
+    for i in 0..n {
+        // Central differences, one-sided at the ends.
+        let (a, b, scale) = if n < 2 {
+            (i, i, 1.0)
+        } else if i == 0 {
+            (0, 1, 1.0)
+        } else if i == n - 1 {
+            (n - 2, n - 1, 1.0)
+        } else {
+            (i - 1, i + 1, 0.5)
+        };
+        let v = [
+            (positions[b][0] - positions[a][0]) * scale / dt,
+            (positions[b][1] - positions[a][1]) * scale / dt,
+        ];
+        // At rest, keep the heading of the last step that moved; before any
+        // has, the route's tangent at the station.
+        let heading = if (v[0] * v[0] + v[1] * v[1]).sqrt() > REST_SPEED_MPS {
+            let h = v[1].atan2(v[0]);
+            carried = Some(h);
+            h
+        } else {
+            carried.unwrap_or_else(|| tangents[i][1].atan2(tangents[i][0]))
+        };
+        headings.push(heading);
+    }
+    (positions, headings)
+}
+
+/// Per row, how fast the vehicle may still be without breaking `speed_limit`
+/// while it slows down to a limit below its speed: a comfortable slow-down
+/// from the measured speed and acceleration to the scalar limit (the posted
+/// one, or a velocity limit), its acceleration changing at no more than the
+/// plan's jerk limit, and easing off to arrive at the limit rather than
+/// reach it at full braking. It brakes at `pace_accel_mps2`, or, for a stop
+/// request (a target of 0), at three fifths of the envelope's braking --
+/// stopped from 12 m/s within five seconds -- easing off at half the jerk
+/// limit, so that the vehicle comes to rest gently and is held there.
+///
+/// A speed zone is not slowed down to comfortably: its approach curve is
+/// the limit, and a vehicle above the curve (a zone seen late, or a vehicle
+/// that lags) is held only to braking as hard as meeting the zone's speed at
+/// its start needs, up to the envelope's braking; inside a zone, over its
+/// speed, as hard as the envelope allows. Never above the measured speed
+/// except while a measured positive acceleration ramps off: by at most
+/// `accel0^2 / (2 jerk)`, what no plan can avoid either.
+pub fn speed_reference(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let jerk = limits.plan_jerk_limit();
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let tolerance = limits.speed_tolerance_mps;
+    let stop = inputs.speed_limit_mps <= 0.0;
+    let (brake, ease_jerk) = if stop {
+        (-lowest * 0.6, 0.5 * jerk)
+    } else {
+        (limits.pace_accel_mps2, jerk)
+    };
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let mut station = inputs.station0_m;
+    let mut out = Vec::with_capacity(config.horizon.n_steps);
+    for _ in 0..config.horizon.n_steps {
+        // Braking that eases off to nothing at the limit: `a^2 / (2 jerk)`
+        // is the speed shed while the braking ramps down.
+        let excess = speed - inputs.speed_limit_mps;
+        let eased = if excess > 0.0 {
+            brake.min((2.0 * ease_jerk * excess).sqrt())
+        } else {
+            0.0
+        };
+        let mut needed: f64 = 0.0;
+        for zone in &inputs.speed_zones {
+            let zone_speed = zone.limit_m(zone.from_m, tolerance);
+            if station > zone.to_m || speed <= zone_speed {
+                continue;
+            }
+            let gap = zone.from_m - station;
+            needed = needed.max(if gap > 0.0 {
+                (speed * speed - zone_speed * zone_speed) / (2.0 * gap)
+            } else {
+                f64::INFINITY
+            });
+        }
+        let wanted = -eased.max(needed.min(-lowest));
+        accel += (wanted - accel).clamp(-jerk * dt, jerk * dt);
+        speed = (speed + accel * dt).max(0.0);
+        station += speed * dt;
+        out.push(speed);
+    }
+    out
+}
+
+/// Turn plan parameters into the `[T, D]` signal the rules read (`rollout`),
+/// the plan's accelerations mapped through `bounds`: only what the
+/// parameters command depends on the envelope -- every rule, `comfort`
+/// included, reads the signal as it would any other plan's.
+pub fn rollout<R: Real>(
+    params: &[R; N_PARAMS],
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    bounds: &EnvelopeBounds,
+) -> Signal<R> {
+    let limits = &config.limits;
+    let cap = limits.saturation_m;
+    let state = kinematics(params, inputs, config, bounds);
+    let n = state.station.len();
+
+    let stopping = limits.stopping_distance(inputs.speed0_mps);
+    let gap = limits.liveness_stop_gap_m;
+    let route_end = inputs.route_end_station_m;
+    let stop_station = match route_end {
+        Some(end) => inputs.stop_station_m.min(end),
+        None => inputs.stop_station_m,
+    }
+    .min(inputs.sign_station_m);
+    // The lesser of free-flow progress and what the stop line (or the end of
+    // a route that ends) leaves room for, less the room the stop takes and
+    // the gap a stopped vehicle may leave; floored a little below zero.
+    let reachable = (stop_station - inputs.station0_m - stopping - gap).max(-gap);
+    let demanded = inputs.progress_target_m.min(reachable);
+    let scale = limits.speed_headroom_scale_mps;
+    let tolerance = limits.speed_tolerance_mps;
+    // A target of 0 is a request to stop. `makes_progress` then asks for
+    // the distance the speed reference covers stopping comfortably and pays
+    // for nothing beyond it: asking for nothing, braking hard to the stop
+    // scored best; paying for surplus distance bought a creep inside
+    // `speed_limit`'s tolerance once stopped.
+    let stop_requested = inputs.speed_limit_mps <= 0.0;
+    let stopping_m = limits.pace_fraction
+        * inputs.speed_reference_mps.iter().sum::<f64>()
+        * config.horizon.step_s;
+    // A hard zone is kept by a plan under its limit, or slowing at least as
+    // the plan braking at `pace_accel_mps2` does (`docs/RULES.md`,
+    // `speed_zone`).
+    let braking = inputs
+        .speed_zones
+        .iter()
+        .any(|z| z.hard)
+        .then(|| pace_braking_speeds(inputs, config));
+    let mut followers = Followers::new(inputs, limits);
+
+    let mut data = Vec::with_capacity(n * col::N_COLUMNS);
+    for t in 0..n {
+        let speed = state.speed[t];
+        let station = state.station[t];
+        let offset = state.offset[t];
+        let (point, tangent, curvature) = lookup_centreline(station, inputs);
+        let position = [
+            point[0] - offset * tangent[1],
+            point[1] + offset * tangent[0],
+        ];
+
+        // Lateral acceleration in the road's own frame: riding at offset `d`
+        // on a bend of curvature `k` tightens the radius to `k / (1 - k d)`,
+        // and steering across the road adds the offset profile's own `d''`.
+        let denominator = (-(curvature * offset) + 1.0).clamp_min(0.1);
+        let lateral_accel = speed * speed * (curvature / denominator + state.offset_ss[t]);
+
+        let roles = match followers.as_mut() {
+            Some(f) => {
+                let pose = (position.map(|x| x.v()), tangent.map(|x| x.v()));
+                f.row(t, station.v(), offset.v(), pose, inputs, limits)
+            }
+            None => &inputs.actor_role,
+        };
+        let (clearance, obstruction) = clearance(position, tangent, t, inputs, roles, limits);
+        let headway = headway_slack(station, speed, t, inputs, limits);
+        // How far short of a stop station the vehicle can still stop.
+        let slack_to = |stop_station_m: f64| {
+            saturate(
+                -station + stop_station_m - limits.stopping_distance(speed),
+                cap,
+            )
+        };
+        let stop_slack = slack_to(inputs.stop_station_m);
+        let sign_slack = slack_to(inputs.sign_station_m);
+        let mut route_slack = saturate(-station + inputs.published_length_m, cap);
+        let progress_slack = if stop_requested {
+            saturate(
+                (station - inputs.station0_m - stopping_m.min(reachable)).clamp_max(0.0),
+                cap,
+            )
+        } else {
+            saturate(station - inputs.station0_m - demanded, cap)
+        };
+        // Capped above only: further under the limit than the tolerance is
+        // not more legal; below zero it reads its true magnitude. Read
+        // against no lower a limit than the speed reference: over a limit
+        // that dropped below the speed, a plan slowing down to it as
+        // comfortably as the reference does is not blamed for the speed it
+        // has not shed yet.
+        let limit = inputs.limit_at(station, tolerance);
+        let allowed = match inputs.speed_reference_mps.get(t) {
+            Some(reference) if *reference > limit.v() => R::cst(*reference),
+            _ => limit,
+        };
+        // Stopping, the tolerance shrinks with the reference to nothing at
+        // rest: a stopped vehicle is held stopped, not let creep.
+        let raw_headroom = if stop_requested {
+            -speed + allowed - (tolerance - allowed.v().clamp(0.0, tolerance))
+        } else {
+            -speed + allowed
+        };
+        let speed_headroom = headroom(raw_headroom, scale);
+        let zone_headroom = match (&braking, inputs.hard_limit_at(station, tolerance)) {
+            (Some(braking), Some(limit)) if braking[t] > limit.v() => {
+                headroom(-speed + braking[t], scale)
+            }
+            (_, Some(limit)) => headroom(-speed + limit, scale),
+            (_, None) => R::cst(scale),
+        };
+        let route_end_slack = match route_end {
+            None => R::cst(cap),
+            Some(end) => {
+                if end.is_finite() {
+                    // Where the route ends, `stop_at_route_end` keeps the plan
+                    // short of it and `stay_on_route` stands aside.
+                    route_slack = R::cst(cap);
+                }
+                saturate(-station + end - limits.stopping_distance(speed), cap)
+            }
+        };
+
+        let row = [
+            speed,
+            state.accel[t],
+            state.jerk[t],
+            offset,
+            lateral_accel,
+            clearance,
+            headway,
+            stop_slack,
+            R::cst(inputs.light_gate),
+            route_slack,
+            progress_slack,
+            speed_headroom,
+            obstruction,
+            route_end_slack,
+            zone_headroom,
+            sign_slack,
+            R::cst(inputs.sign_gate),
+        ];
+        data.extend_from_slice(&row);
+    }
+    Signal::new(col::N_COLUMNS, data)
+}
+
+/// A limit less a speed, capped above only: further under the limit than
+/// `scale` is not more legal; below zero it reads its true magnitude.
+fn headroom<R: Real>(raw: R, scale: f64) -> R {
+    if raw.v() > 0.0 {
+        (raw / scale).tanh() * scale
+    } else {
+        raw
+    }
+}
+
+/// The speeds of the plan that brakes at `pace_accel_mps2` as soon as its
+/// jerk allows.
+fn pace_braking_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
+    let limits = &config.limits;
+    let comfort = Envelope::Comfort.bounds(config);
+    let params = knot_params([-limits.pace_accel_mps2; 4], &comfort, inputs.accel0_mps2);
+    kinematics(&params, inputs, config, &comfort).speed
+}
+
+/// A follower's state along a plan ([`Followers`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Follow {
+    /// Not yet in the forecast.
+    Unseen,
+    /// Seen first on this side of the ego, +1 left and -1 right, and
+    /// whether beside the ego's path then.
+    Seen(f64, bool),
+    /// Clear ahead of the ego's front: an obstacle from then on.
+    Ahead,
+}
+
+/// Each disc's role row by row, the [`ActorRole::Follower`]s resolved:
+/// left out of the row unless the plan answers for it there (`docs/RULES.md`,
+/// `collision_free`).
+struct Followers {
+    follow: Vec<Follow>,
+    /// The roles of the row at hand.
+    row: Vec<ActorRole>,
+    /// How far ahead of the rear axle a disc's near edge is clear ahead.
+    clear_ahead_m: f64,
+}
+
+impl Followers {
+    /// `None` without a follower.
+    fn new(inputs: &RolloutInputs, limits: &Limits) -> Option<Followers> {
+        if !inputs.actor_role.contains(&ActorRole::Follower) {
+            return None;
+        }
+        Some(Followers {
+            follow: vec![Follow::Unseen; inputs.actor_role.len()],
+            row: inputs.actor_role.clone(),
+            clear_ahead_m: limits.clear_ahead_m(&inputs.ego_disc_offsets, inputs.ego_disc_radius),
+        })
+    }
+
+    /// The roles on row `t`, the ego's rear axle at `station` and `offset`,
+    /// at a position facing a tangent (`pose`): a follower is an obstacle
+    /// once clear ahead of the ego's front, and on a row where the ego has
+    /// moved sideways towards it or is turning through a junction with it
+    /// beside its path; otherwise it is left out.
+    fn row(
+        &mut self,
+        t: usize,
+        station: f64,
+        offset: f64,
+        (p, tg): ([f64; 2], [f64; 2]),
+        inputs: &RolloutInputs,
+        limits: &Limits,
+    ) -> &[ActorRole] {
+        let turning = inputs
+            .turning_m
+            .is_some_and(|(from, to)| (from..=to).contains(&station));
+        let moved = offset - inputs.offset0_m;
+        let centres = &inputs.actor_centres[t];
+        for (k, follow) in self.follow.iter_mut().enumerate() {
+            if inputs.actor_role[k] != ActorRole::Follower {
+                continue;
+            }
+            let (dx, dy) = (centres[k][0] - p[0], centres[k][1] - p[1]);
+            let answers = if *follow == Follow::Ahead || centres[k] == [PADDING_DISTANCE_M; 2] {
+                // Out of the forecast on this row (behind the ego), it is
+                // out of reach.
+                true
+            } else if dx * tg[0] + dy * tg[1] - inputs.actor_radii[k] >= self.clear_ahead_m {
+                *follow = Follow::Ahead;
+                true
+            } else {
+                let (side, beside) = match *follow {
+                    Follow::Seen(side, beside) => (side, beside),
+                    _ => {
+                        let across = tg[0] * dy - tg[1] * dx;
+                        let side = if across >= 0.0 { 1.0 } else { -1.0 };
+                        let beside = across.abs() >= 0.5 * limits.ego_width_m;
+                        *follow = Follow::Seen(side, beside);
+                        (side, beside)
+                    }
+                };
+                (turning && beside) || moved * side > 0.5 * limits.lane_half_width_m
+            };
+            self.row[k] = if answers {
+                ActorRole::Obstacle
+            } else {
+                ActorRole::Follower
+            };
+        }
+        &self.row
+    }
+}
+
+/// Distance from the ego footprint to the nearest predicted actor, and to
+/// the nearest that can obstruct us (`_clearance`): the exact minimum over
+/// every pair of discs, whose gradient reaches only the pair attaining it.
+/// The pairs are compared by value, and only that pair is carried at `R`.
+/// A disc counts for each as its role on the row says ([`ActorRole`]).
+fn clearance<R: Real>(
+    position: [R; 2],
+    tangent: [R; 2],
+    t: usize,
+    inputs: &RolloutInputs,
+    roles: &[ActorRole],
+    limits: &Limits,
+) -> (R, R) {
+    let cap = limits.saturation_m;
+    if inputs.actor_radii.is_empty() {
+        return (R::cst(cap), R::cst(cap));
+    }
+    let centres = &inputs.actor_centres[t];
+    let p = [position[0].v(), position[1].v()];
+    let tg = [tangent[0].v(), tangent[1].v()];
+    let fixed = inputs.ego_disc_radius + limits.collision_margin_m;
+    // (value, ego disc, actor disc, whether the cap stands in for a disc
+    // left out)
+    let mut clear = (f64::INFINITY, 0usize, 0usize, false);
+    let mut obstruct = (f64::INFINITY, 0usize, 0usize, false);
+    for (e, o) in inputs.ego_disc_offsets.iter().enumerate() {
+        let ego = [p[0] + o * tg[0], p[1] + o * tg[1]];
+        for (a, c) in centres.iter().enumerate() {
+            let role = roles.get(a).copied().unwrap_or_default();
+            let g = if role == ActorRole::Follower {
+                cap
+            } else {
+                let (dx, dy) = (ego[0] - c[0], ego[1] - c[1]);
+                (dx * dx + dy * dy).sqrt() - fixed - inputs.actor_radii[a]
+            };
+            if g < clear.0 {
+                clear = (g, e, a, role == ActorRole::Follower);
+            }
+            let obstacle = role == ActorRole::Obstacle;
+            let value = if obstacle { g } else { cap };
+            if value < obstruct.0 {
+                obstruct = (value, e, a, !obstacle);
+            }
+        }
+    }
+    let pair = |(_, e, a, left_out): (f64, usize, usize, bool)| -> R {
+        if left_out {
+            return R::cst(cap);
+        }
+        let o = inputs.ego_disc_offsets[e];
+        let c = inputs.actor_centres[t][a];
+        let dx = position[0] + tangent[0] * o - c[0];
+        let dy = position[1] + tangent[1] * o - c[1];
+        hypot_r(dx, dy) - inputs.ego_disc_radius - inputs.actor_radii[a] - limits.collision_margin_m
+    };
+    let clearance = saturate(pair(clear), cap);
+    if roles.iter().all(|r| *r == ActorRole::Obstacle) {
+        return (clearance, clearance);
+    }
+    let obstruction = saturate(pair(obstruct), cap);
+    (clearance, obstruction)
+}
+
+/// How far apart across the route the ego's centreline and the centre of
+/// an actor whose discs reach `actor_reach_m` across from it (their offset
+/// across plus radius) must be for [`clearance`] to hold beside each other:
+/// its `distance - ego radius - actor radius - collision_margin_m` with the
+/// nearest pair abreast.
+pub(crate) fn abreast_gap_m(
+    ego_disc_radius: f64,
+    actor_reach_m: f64,
+    collision_margin_m: f64,
+) -> f64 {
+    ego_disc_radius + actor_reach_m + collision_margin_m
+}
+
+/// Gap to the lead vehicle beyond the RSS safe longitudinal distance,
+/// bumper to bumper (`_headway_slack`); exactly `cap` with no lead.
+fn headway_slack<R: Real>(
+    station: R,
+    speed: R,
+    t: usize,
+    inputs: &RolloutInputs,
+    limits: &Limits,
+) -> R {
+    let cap = limits.saturation_m;
+    let lead = inputs.lead_station_m[t];
+    if !lead.is_finite() {
+        return R::cst(cap);
+    }
+    let lead_speed = inputs.lead_speed_mps[t].max(0.0);
+    let rho = limits.rss_response_s;
+    let accel = limits.rss_response_accel_mps2;
+    let brake = limits.rss_brake_mps2;
+    let lead_brake = limits.rss_lead_brake_mps2;
+    let reaction = speed * rho + 0.5 * accel * rho * rho;
+    let ours = (speed + rho * accel).square() / (2.0 * brake);
+    let required = (reaction + ours - lead_speed * lead_speed / (2.0 * lead_brake))
+        .clamp_min(limits.standstill_gap_m);
+    let gap = -station + lead - limits.ego_front_m();
+    saturate(gap - required, cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ramp_time_is_the_inverse_of_the_ramp_distance() {
+        // From rest to 8 m/s at 1.5 m/s^2: 5.33 s and 21.3 m of speeding up.
+        for (speed0, distance) in [
+            (0.0, 5.0),
+            (0.0, 21.0),
+            (0.0, 47.0),
+            (3.0, 30.0),
+            (8.0, 40.0),
+        ] {
+            let t = ramp_time_s(speed0, 8.0, 1.5, distance);
+            assert!((ramp_distance_m(speed0, 8.0, 1.5, t) - distance).abs() < 1e-9);
+        }
+        assert!(
+            (ramp_time_s(0.0, 8.0, 1.5, 47.0) - (16.0 / 3.0 + (47.0 - 64.0 / 3.0) / 8.0)).abs()
+                < 1e-12
+        );
+        assert_eq!(ramp_time_s(5.0, 8.0, 1.5, -1.0), 0.0);
+    }
+}

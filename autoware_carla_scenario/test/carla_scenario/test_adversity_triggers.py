@@ -440,6 +440,65 @@ def test_a_pedestrian_at_the_junction_end_of_a_long_approach_is_at_it(
 
 
 @pytest.mark.parametrize(
+    ("x", "y", "road_id", "fires"),
+    [
+        # #3890: mirror images 2.5 m from the junction box (its edge at
+        # y = -10), beside S_IN (into the junction) and beside S_OUT (out of
+        # it): both are at the intersection.
+        (5.0, -12.5, rm.S_IN, True),
+        (-5.0, -12.5, rm.S_OUT, True),
+        # 30 m down either side, the junction is beyond the 25 m both ways.
+        (5.0, -40.0, rm.S_IN, False),
+        (-5.0, -40.0, rm.S_OUT, False),
+    ],
+)
+def test_a_pedestrian_beside_a_junction_is_at_it_on_either_side(
+    features: MapFeatures, x: float, y: float, road_id: int, fires: bool
+) -> None:
+    person = AgentSnapshot("p", x, y, 0.0, 0.0, 0.0, PERSON)
+    scene = _scene(features, person)
+    road = scene.pedestrian("p").nearest_road
+    assert road is not None and int(road.lanelet.id) == road_id
+    command = adversity_command(
+        AdversityKind.JAYWALKING,
+        scene,
+        "p",
+        AdversityLocation.INTERSECTION,
+        random.Random(0),
+    )
+    assert (command is not None) is fires
+    # Anywhere, it jaywalks wherever it stands: only the gate decides above.
+    assert (
+        adversity_command(
+            AdversityKind.JAYWALKING,
+            scene,
+            "p",
+            AdversityLocation.ANY,
+            random.Random(0),
+        )
+        is not None
+    )
+
+
+def test_a_vehicle_that_has_left_the_junction_is_not_at_it(
+    features: MapFeatures,
+) -> None:
+    # #3890 changes the pedestrians' gate only: a vehicle just past the
+    # junction, on E_OUT1, is not at the intersection behind it.
+    scene = _scene(features, _car("ego", 25.0), _car("behind", 12.0))
+    lane = scene.lane_of("ego")
+    assert lane is not None and int(lane.lanelet.id) == rm.E_OUT1
+    for location, fires in (
+        (AdversityLocation.INTERSECTION, False),
+        (AdversityLocation.ANY, True),
+    ):
+        command = adversity_command(
+            AdversityKind.BRAKE_CHECK, scene, "ego", location, random.Random(0)
+        )
+        assert (command is not None) is fires
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("lane_change_duration", 0.0),

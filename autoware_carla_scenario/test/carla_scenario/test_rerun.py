@@ -18,6 +18,7 @@ import pytest
 from autoware_carla_scenario.conditions import ScenarioResult
 from autoware_carla_scenario.rerun import (
     INSTALL_HINT,
+    MAX_JOBS,
     RerunConversion,
     RerunConverter,
     RerunStrictUnsupportedError,
@@ -253,6 +254,24 @@ def test_submit_returns_at_once_and_wait_waits_for_every_log(tmp_path: Path) -> 
         "output": str(recordings[0]),
         "ticks": 1,
     }
+
+
+def test_where_no_thread_starts_each_log_converts_as_it_is_submitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pyodide (#3570) cannot start a thread: the conversions run in the
+    # caller's, as each log is submitted, and wait() reports them as before.
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    fake = _FakeConverter(fail=("S-1.trajectory.jsonl",))
+    logs = [tmp_path / f"S-{k}.trajectory.jsonl" for k in range(2)]
+    with RerunConverter(converter=fake) as converter:
+        converter.submit(logs[0], "S-0")
+        assert [Path(c[0]).name for c in fake.calls] == ["S-0.trajectory.jsonl"]
+        converter.submit(logs[1], "S-1")
+        conversions = converter.wait()
+    assert fake.threads == [threading.current_thread().name] * 2
+    assert [c.ok for c in conversions] == [True, False]
+    assert conversions[1].error == "ValueError: cannot read S-1.trajectory.jsonl"
 
 
 def test_conversions_run_off_the_calling_thread_in_the_order_the_runs_ended(
@@ -802,10 +821,13 @@ class _FakeModule(_FakeConverter):
     def __init__(self, *, unreadable: tuple[str, ...] = (), **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.unreadable = unreadable
+        #: The ``jobs`` of each call: the threads the converter would start.
+        self.jobs: list[Any] = []
 
     def convert_dir(
         self, output_dir: str, *, jobs: Any = None, strict: bool = False, out_dir: str
     ) -> list[dict]:
+        self.jobs.append(jobs)
         if Path(output_dir).name in self.unreadable:
             raise self.ConversionError(f"{output_dir}: Permission denied (os error 13)")
         entries = []
@@ -929,6 +951,75 @@ def test_the_command_line_refuses_jobs_below_one(
     assert not (good / "A.rrd").exists()
 
 
+@pytest.mark.parametrize("jobs", [str(MAX_JOBS + 1), "100000", "99999999999999999999"])
+def test_the_command_line_refuses_jobs_above_the_cap(
+    tmp_path: Path,
+    no_sdk_cli: _FakeModule,
+    capsys: pytest.CaptureFixture[str],
+    jobs: str,
+) -> None:
+    """#3735: ``--jobs 100000`` started that many threads (on a directory
+    without a log too), and ``--jobs 99999999999999999999`` ended the run
+    with the converter's OverflowError."""
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "A.trajectory.jsonl").write_text("{}\n")
+    with pytest.raises(SystemExit) as exited:
+        main(["--jobs", jobs, str(good)])
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument --jobs: must be at most {MAX_JOBS}, got {jobs}" in err
+    assert "Traceback" not in err
+    assert no_sdk_cli.jobs == []
+    assert not (good / "A.rrd").exists()
+
+
+def test_the_command_line_takes_jobs_up_to_the_cap(
+    tmp_path: Path, no_sdk_cli: _FakeModule
+) -> None:
+    (tmp_path / "A.trajectory.jsonl").write_text("{}\n")
+    assert main(["--jobs", str(MAX_JOBS), str(tmp_path)]) == 0
+    # One log: one thread, however many were asked for.
+    assert no_sdk_cli.jobs == [1]
+    assert (tmp_path / "A.rrd").read_bytes() == b"RRD"
+
+
+@pytest.mark.parametrize(
+    ("logs", "jobs", "workers"),
+    [
+        (0, 100_000, 1),
+        (0, 99999999999999999999, 1),
+        (3, 100_000, 3),
+        (3, 2, 2),
+        (3, None, None),
+    ],
+)
+def test_convert_outputs_starts_no_more_threads_than_there_are_logs(
+    tmp_path: Path, no_sdk_cli: _FakeModule, logs: int, jobs: Any, workers: Any
+) -> None:
+    """#3735: the converter starts exactly *jobs* threads, so a large one is
+    cut down to the logs there are (one at least), and one past the
+    converter's integer type is no OverflowError."""
+    for i in range(logs):
+        sub = tmp_path / f"case-{i}"
+        sub.mkdir()
+        (sub / f"C{i}.trajectory.jsonl").write_text("{}\n")
+    conversions = convert_outputs(tmp_path, jobs=jobs)
+    assert no_sdk_cli.jobs == [workers]
+    assert len(conversions) == logs and all(c.ok for c in conversions)
+
+
+@pytest.mark.parametrize("jobs", [0, -1])
+def test_convert_outputs_refuses_jobs_below_one(
+    tmp_path: Path, no_sdk_cli: _FakeModule, jobs: int
+) -> None:
+    (tmp_path / "A.trajectory.jsonl").write_text("{}\n")
+    with pytest.raises(ValueError, match=f"jobs must be at least 1, got {jobs}"):
+        convert_outputs(tmp_path, jobs=jobs)
+    assert no_sdk_cli.jobs == []
+    assert not (tmp_path / "A.rrd").exists()
+
+
 @pytest.mark.parametrize("radius", ["-1", "nan", "inf", "-inf", "1e400"])
 def test_the_command_line_refuses_a_draw_radius_that_is_no_distance(
     tmp_path: Path,
@@ -963,6 +1054,69 @@ def test_a_bad_path_does_not_stop_the_others(
     assert "Rerun recordings: 1/2 written" in out
     assert f"[FAILED] {missing}: FileNotFoundError:" in out
     assert (good / "A.rrd").read_bytes() == b"RRD"
+
+
+@pytest.mark.parametrize("paths", [1, 2])
+def test_paths_holding_no_trajectory_log_are_a_usage_error(
+    tmp_path: Path,
+    no_sdk_cli: _FakeModule,
+    capsys: pytest.CaptureFixture[str],
+    paths: int,
+) -> None:
+    """#3767: ``all([])`` is True, so a directory holding no log (a mistyped
+    output directory) printed ``Rerun recordings: 0/0 written`` and exited 0.
+    It is a usage error, worded and exiting as ``scenario-t4scene`` and
+    ``scenario-wosac`` do, however many PATHs hold none."""
+    dirs = []
+    for i in range(paths):
+        empty = tmp_path / f"empty-{i}"
+        empty.mkdir()
+        (empty / "notes.txt").write_text("no log here\n")
+        dirs.append(str(empty))
+    with pytest.raises(SystemExit) as exited:
+        main(dirs)
+    assert exited.value.code == 2
+    captured = capsys.readouterr()
+    assert "error: no trajectory log found" in captured.err
+    assert "Traceback" not in captured.err
+    assert "Rerun recordings" not in captured.out
+    # Nothing is left behind: the scratch directories are removed.
+    for directory in dirs:
+        assert sorted(p.name for p in Path(directory).iterdir()) == ["notes.txt"]
+
+
+def test_a_path_holding_no_log_beside_one_holding_some_is_no_error(
+    tmp_path: Path, no_sdk_cli: _FakeModule, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3767: as for ``scenario-t4scene`` and ``scenario-wosac``, only no log
+    across all the PATHs is refused; a PATH holding none adds nothing."""
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "A.trajectory.jsonl").write_text("{}\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    assert main([str(empty), str(good)]) == 0
+    captured = capsys.readouterr()
+    assert "Rerun recordings: 1/1 written" in captured.out
+    assert "no trajectory log found" not in captured.err
+    assert (good / "A.rrd").read_bytes() == b"RRD"
+
+
+def test_a_missing_path_and_an_empty_one_are_a_failure_not_a_usage_error(
+    tmp_path: Path, no_sdk_cli: _FakeModule, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A PATH that does not exist stays a failed conversion (exit 1), so the
+    PATHs did not hold no log alone: that is reported, not refused."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    missing = tmp_path / "no-such-run"
+
+    assert main([str(empty), str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert "Rerun recordings: 0/1 written" in captured.out
+    assert f"[FAILED] {missing}: FileNotFoundError:" in captured.out
+    assert "no trajectory log found" not in captured.err
 
 
 def test_a_path_whose_scratch_directory_cannot_be_made_is_reported(
@@ -1210,27 +1364,6 @@ def test_a_single_run_waits_for_its_recording_and_reports_it(
     with pytest.raises(RuntimeError, match="closed"):
         seen["rerun"].submit(Path("x.trajectory.jsonl"), "x")
     assert "Rerun recordings: 0/0 written" in capsys.readouterr().out
-
-
-def test_the_viewer_shows_the_recording_rerun_enabled_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The viewer looks for a case's recording where ``rerun.enabled`` writes
-    it, and shows that one rather than making another."""
-    from autoware_carla_scenario.ui import recordings
-
-    for name in ("CutInScenario.trajectory.jsonl", "CutInScenario-3.trajectory.jsonl"):
-        log = tmp_path / name
-        assert recordings.recording_path(log) == recording_path(log)
-    log = tmp_path / "CutInScenario.trajectory.jsonl"
-    log.write_text("{}\n")
-    recording_path(log).write_bytes(b"RRD")
-
-    def convert(trajectory: Path, out: Path) -> None:
-        raise AssertionError(f"made {out} again")
-
-    monkeypatch.setattr(recordings, "_convert", convert)
-    assert recordings.ensure_recording(log) == recording_path(log)
 
 
 def test_a_failed_conversion_is_found_by_the_case_it_belongs_to(tmp_path: Path) -> None:

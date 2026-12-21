@@ -207,6 +207,8 @@ def _entity(
 ) -> Tuple[CarlaDriverEntity, _FakeDriverClient]:
     """Return an entity wired to a fake client, with the ego actor already 'spawned'."""
     config_overrides.setdefault("send_renderer_data", False)
+    # The fake world's OpenDRIVE is no map to write.
+    config_overrides.setdefault("map_dir", False)
     config = DriverClientConfig(
         cameras=cameras, rear_axle_offset_m=-1.4, **config_overrides
     )
@@ -1494,7 +1496,7 @@ def test_a_reused_entity_draws_its_route_line_again_each_run(
 
     drawn: List[Any] = []
 
-    def draw(carla_map: Any, ids: List[int]) -> Any:
+    def draw(carla_map: Any, ids: List[int], **_: Any) -> Any:
         line = SimpleNamespace(ids=list(ids), points=())
         drawn.append(line)
         return line
@@ -2171,13 +2173,16 @@ class _FakeLiveScene:
         self.started = 0
         self.ticks: list = []
         self.asked: list = []
+        self.unseen: list = []
         self.map_resource = None
+        self.max_distance_m = 100.0
 
     def start(self, world) -> None:
         self.started += 1
 
-    def record(self, world, elapsed, extras) -> None:
+    def record(self, world, elapsed, extras, *, unseen=()) -> None:
         self.ticks.append((elapsed, extras))
+        self.unseen.append(unseen)
 
     def scene(self, stem, **kwargs):
         from t4scene.protobuf import t4_scene_pb2
@@ -2188,7 +2193,7 @@ class _FakeLiveScene:
 
 class _FakeRenderer:
     def __init__(self, *args, **kwargs) -> None:
-        pass
+        self.asked_unseen: list = []
 
     def build(
         self,
@@ -2207,6 +2212,10 @@ class _FakeRenderer:
     def reset(self) -> None:
         pass
 
+    def unseen_actor_ids(self, pose, reach_m=None) -> frozenset:
+        self.asked_unseen.append((pose, reach_m))
+        return frozenset({7})
+
 
 def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch: pytest.MonkeyPatch,
@@ -2220,6 +2229,14 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     monkeypatch.setattr(module, "RendererDataBuilder", _FakeRenderer)
     monkeypatch.setattr(CarlaDriverEntity, "_write_map", lambda self: "town-1")
     monkeypatch.setattr(module, "_tire_steering_angle", lambda actor: 0.02)
+    observed: list = []
+    observe = CarlaDriverEntity._ego_observation
+
+    def ego_observation(self: CarlaDriverEntity, actor: Any) -> Any:
+        observed.append(observe(self, actor))
+        return observed[-1]
+
+    monkeypatch.setattr(CarlaDriverEntity, "_ego_observation", ego_observation)
     sent: list = []
 
     def road_ahead_in_map(self: CarlaDriverEntity) -> Any:
@@ -2243,6 +2260,13 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     # Every tick, with what the policy is told of the ego.
     assert len(live.ticks) == 3
     assert live.ticks[-1][1].tire_steering_angle == 0.02
+    # Without the road users the actor sensors miss then (#3534).
+    assert live.unseen == [frozenset({7})] * 3
+    # Of the tick's observed pose, out to the scene's reach.
+    renderer: Any = entity._renderer  # noqa: SLF001
+    assert [reach for _, reach in renderer.asked_unseen] == [100.0] * 3
+    poses = [pose for pose, _ in renderer.asked_unseen]
+    assert all(any(pose is o.pose for o in observed) for pose in poses)
     # Every drive (ticks 1 and 3 at 0.1 s), with the route and goal.
     assert len(client.renderer_payloads) == 2
     for payload, ticks in zip(client.renderer_payloads, (1, 3)):
@@ -2256,6 +2280,107 @@ def test_every_drive_carries_the_run_so_far_as_a_t4_scene(
     assert live.asked[-1]["goal_pose"] == (1.0, 2.0, 0.5, 7.0)
     entity.on_scenario_end(world)
     assert entity._t4 is None  # noqa: SLF001
+
+
+@pytest.mark.parametrize("carla_protocol", [False, True])
+def test_scene_clock_through_run_up_and_active_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+    carla_protocol: bool,
+) -> None:
+    """Through ``on_tick`` with the elapsed times the runner passes -- 0 on a
+    run-up's ticks, the clock's after it starts on frame 100, the first tick
+    the ego is told of 101 -- a frame keeps one time across the run-up's
+    scenes. Legacy scenes follow the run clock (#3537), while drive_carla
+    decisions stay on the session clock."""
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+    from t4scene.protobuf import t4_scene_pb2
+    from autoware_carla_scenario.t4_scene.live import LiveT4Scene
+
+    monkeypatch.setattr(
+        module, "_live_t4_scene", lambda config, offset: LiveT4Scene(31)
+    )
+    monkeypatch.setattr(module, "RendererDataBuilder", _FakeRenderer)
+    monkeypatch.setattr(CarlaDriverEntity, "_write_map", lambda self: "town-1")
+    monkeypatch.setattr(CarlaDriverEntity, "_road_ahead_in_map", lambda self: None)
+    entity, client = _entity(
+        policy_timestep_s=0.1,
+        send_renderer_data=True,
+        map_dir="/maps",
+        t4_scene=True,
+        carla_protocol=carla_protocol,
+    )
+    ego = SimpleNamespace(
+        id=1,
+        type_id="vehicle.lincoln.mkz",
+        attributes={"role_name": "ego"},
+        bounding_box=SimpleNamespace(
+            extent=SimpleNamespace(x=2.45, y=1.07, z=0.77),
+            location=SimpleNamespace(x=0.0, y=0.0, z=0.7),
+        ),
+        get_control=lambda: SimpleNamespace(throttle=0.0, steer=0.0, brake=0.0, gear=1),
+    )
+    world = _world_with_route()
+    world.get_actors.side_effect = lambda ids=None: (
+        MagicMock() if ids is None else [ego]
+    )
+    world.get_vehicles_light_states.return_value = {}
+    frame = [90]
+
+    def snapshot() -> MagicMock:
+        taken = MagicMock()
+        taken.frame = frame[0]
+        taken.timestamp.elapsed_seconds = frame[0] * _TICK_S
+        state = SimpleNamespace(
+            id=1,
+            get_transform=lambda: SimpleNamespace(
+                location=SimpleNamespace(x=0.5 * frame[0], y=0.0, z=0.0),
+                rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+            ),
+            get_velocity=lambda: SimpleNamespace(x=10.0, y=0.0, z=0.0),
+            get_angular_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        )
+        taken.__iter__.side_effect = lambda: iter([state])
+        return taken
+
+    world.get_snapshot.side_effect = snapshot
+    frame[0] = 89
+    entity.on_scenario_start(world)
+
+    def scenes() -> list[Any]:
+        found = []
+        for payload in client.renderer_payloads:
+            data = carla_driver_pb2.CarlaRendererData.FromString(payload)
+            scene = t4_scene_pb2.T4Scene.FromString(data.t4_scene)
+            frames = np.frombuffer(scene.frame_indices.data, dtype="<i8")
+            stamps = np.frombuffer(scene.timestamps_ns.data, dtype="<i8")
+            found.append(dict(zip(frames.tolist(), stamps.tolist())))
+        return found
+
+    for frame[0] in range(90, 96):  # a run-up: the ego is told 0
+        entity.on_tick(world, 0.0)
+    run_up = scenes()
+    # Drives on 90, 92 and 94, a row every 0.1 s back to the first tick.
+    origin = 89 if carla_protocol else 90
+    assert run_up == [
+        {f: (f - origin) * 50_000_000 for f in range(first, last + 1, 2)}
+        for first, last in ((90, 90), (90, 92), (90, 94))
+    ]
+    # The runner's own ticks (96..99), then the clock's first frame (100),
+    # which the ego is not told of.
+    for frame[0] in range(101, 108):
+        entity.on_tick(world, (frame[0] - 100) * _TICK_S)
+    run = scenes()[len(run_up) :]
+    # Drives on 101, 103, 105 and 107, back to the run-up's rows (before 0;
+    # the runner's ticks between are rows the ego is not on).
+    origin = 89 if carla_protocol else 100
+    assert run == [
+        {
+            f: (f - origin) * 50_000_000
+            for f in range(last - 2 * ((last - 90) // 2), last + 1, 2)
+        }
+        for last in (101, 103, 105, 107)
+    ]
+    entity.on_scenario_end(world)
 
 
 def test_the_scene_carries_the_first_lidars_sweep_or_none(
@@ -2326,7 +2451,7 @@ def test_the_route_line_is_made_once_and_anew_when_the_goal_is_routed_to_again(
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     made: list = []
 
-    def route_line(carla_map: Any, ids: list) -> str:
+    def route_line(carla_map: Any, ids: list, **_: Any) -> str:
         made.append(ids)
         return f"line{ids}"
 
@@ -2363,7 +2488,7 @@ def test_the_mission_route_is_the_route_line_in_carlas_frame_made_anew_per_route
     monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: next(routes))
     monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
     lines = iter([RouteLine([(0.0, 1.0, 0.5), (4.0, 2.0, 0.5)]), None])
-    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids: next(lines))
+    monkeypatch.setattr(module, "_route_line", lambda carla_map, ids, **_: next(lines))
     monkeypatch.setattr(
         module, "route_waypoints_in_rig", lambda *a, **k: np.zeros((0, 3))
     )
@@ -2501,3 +2626,59 @@ def test_plan_turn_indicator_and_carla_command(
     )
     entity.on_tick(world, 0.0)
     assert entity.turn_indicator == (indicator or TurnIndicator.ENABLE_LEFT)
+
+
+def _straight_lanelet(
+    lanelet_id: int, x0: float, x1: float, y: float
+) -> SimpleNamespace:
+    points = [SimpleNamespace(x=x0 + (x1 - x0) * k / 8, y=y, z=0.0) for k in range(9)]
+    return SimpleNamespace(id=lanelet_id, centerline=points)
+
+
+def _lane_change_map() -> Tuple[SimpleNamespace, SimpleNamespace]:
+    """Lanelets 1 and 2 side by side (0 to 40 m, y 0 and 3.5); 3 follows 2."""
+    layer = {
+        1: _straight_lanelet(1, 0.0, 40.0, 0.0),
+        2: _straight_lanelet(2, 0.0, 40.0, 3.5),
+        3: _straight_lanelet(3, 40.0, 80.0, 3.5),
+    }
+    follows = {1: [], 2: [layer[3]], 3: []}
+    graph = SimpleNamespace(following=lambda lanelet: follows[lanelet.id])
+    return SimpleNamespace(laneletLayer=layer), graph
+
+
+def test_a_route_with_a_lane_change_is_grouped_by_the_lanes_side_by_side() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _abreast_groups
+
+    lanelet_map, graph = _lane_change_map()
+    assert _abreast_groups([1, 2, 3], graph, lanelet_map) == [[1, 2], [3]]
+    assert _abreast_groups([2, 3], graph, lanelet_map) == [[2], [3]]
+
+
+def test_a_lane_change_at_the_start_of_the_route_starts_on_the_route_lane() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _from_the_route_lane
+
+    # The ego starts on 1, beside its route's 2: the road ahead is 2's lane,
+    # so the policy sees itself a lane off its route and changes lanes itself.
+    assert _from_the_route_lane([[1, 2], [3]]) == [[2], [3]]
+    # A lane change further on still moves across.
+    assert _from_the_route_lane([[4], [1, 2], [3]]) == [[4], [1, 2], [3]]
+    assert _from_the_route_lane([]) == []
+
+
+def test_the_route_line_moves_across_a_lane_change_rather_than_jumping_back() -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _across
+
+    lanelet_map, _graph = _lane_change_map()
+    line = _across([1, 2], lanelet_map)
+    xs = [p[0] for p in line]
+    ys = [p[1] for p in line]
+    # Forward all the way: no jump back to where lanelet 2 starts.
+    assert all(b >= a for a, b in zip(xs, xs[1:]))
+    assert xs[0] == pytest.approx(0.0) and xs[-1] == pytest.approx(40.0)
+    # On lanelet 1 at the start, on lanelet 2 at the end, moving over in between.
+    assert ys[0] == pytest.approx(0.0) and ys[-1] == pytest.approx(3.5)
+    assert all(b >= a - 1e-9 for a, b in zip(ys, ys[1:]))
+    assert 0.0 < ys[len(ys) // 2] < 3.5
+    # A lanelet on its own is its centreline.
+    assert _across([3], lanelet_map) == [(40.0 + 5.0 * k, 3.5, 0.0) for k in range(9)]

@@ -26,7 +26,11 @@ from autoware_carla_scenario.sweeper.distributions import (
     is_distribution,
     parse_distribution,
 )
-from autoware_carla_scenario.sweeper.expand import check_constraint_keys, expand_sweep
+from autoware_carla_scenario.sweeper.expand import (
+    SweepMap,
+    check_constraint_keys,
+    expand_sweep,
+)
 from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
@@ -324,6 +328,58 @@ def test_a_sweep_of_distributions_alone_needs_no_map() -> None:
         assert [o.split("=")[0] for o in case] == ["ego.initial_speed_kmh", _DIST]
 
 
+def _written(cases: list[list[str]], key: str) -> list[str]:
+    """What each case's override writes for *key*, checked to read back, as
+    Hydra parses it, as the float it shows."""
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    texts = [next(o for o in c if o.startswith(f"{key}=")) for c in cases]
+    parsed = OverridesParser.create().parse_overrides(texts)
+    for text, override in zip(texts, parsed):
+        assert override.value() == float(text.split("=", 1)[1])
+    return [t.split("=", 1)[1] for t in texts]
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"type": "uniform", "low": 1e-10, "high": 3e-10},
+        {"type": "uniform", "low": 0.5000000004, "high": 0.5000000009},
+        {"type": "normal", "mean": 0, "std": 1e-10, "high": -1e-10},
+        {
+            "type": "normal",
+            "mean": 0,
+            "std": 1,
+            "low": 2.0000000004,
+            "high": 2.0000000009,
+        },
+    ],
+)
+def test_a_drawn_value_is_not_rounded_out_of_its_bounds(spec: dict[str, Any]) -> None:
+    # Rounded to 1e-9, a=1e-10 was written as 0.0, below low, and all three
+    # samples were the one value; 2.0000000004 as 2.0 (#3658).
+    sweep = {"constraints": {"a.x": [spec]}, "samples": 3}
+    texts = _written(expand_sweep(sweep, None, scenario="S"), "a.x")
+    for text in texts:
+        assert spec.get("low", -math.inf) <= float(text) <= spec.get("high", math.inf)
+    assert len(set(texts)) == 3
+
+
+def test_a_drawn_value_inside_ordinary_bounds_is_written_rounded() -> None:
+    sweep = {
+        "constraints": {
+            "a.x": [{"type": "uniform", "low": 0.5, "high": 3.0}],
+            "a.y": [{"type": "normal", "mean": 40, "std": 5, "low": 30}],
+        },
+        "samples": 8,
+    }
+    for key in ("a.x", "a.y"):
+        for text in _written(expand_sweep(sweep, None, scenario="S"), key):
+            assert text == str(round(float(text), 9))
+
+
 def test_a_drawn_key_may_not_be_set_by_an_override_or_a_binding(
     nishishinjuku: Any,
 ) -> None:
@@ -565,7 +621,7 @@ def test_the_hydra_sweeper_loads_the_map_only_when_the_sweep_reads_it(
 
     def load(map_cfg: Any, **_: Any) -> Any:
         loaded.append(map_cfg)
-        return the_map
+        return SweepMap(the_map, None)
 
     def expand(sweep: Any, lanelet_map: Any, *_: Any, **__: Any) -> list[list[str]]:
         given.append(lanelet_map)

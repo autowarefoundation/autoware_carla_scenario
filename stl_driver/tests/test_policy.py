@@ -10,11 +10,16 @@ suite would notice.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import logging
+import math
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
-from carla_driver_interface.driver import DriveContext, SessionState
+from carla_driver_interface.driver import DriveContext, SessionState, TurnIndicator
 from carla_driver_interface.geometry import Pose, Trajectory
 from carla_driver_interface.protocol import (
     AABB,
@@ -27,8 +32,8 @@ from carla_driver_interface.protocol import (
 from carla_driver_interface.protocol import Pose as PoseProto
 from carla_driver_interface.protocol import Quat as QuatProto
 
-from stl_driver.config import Limits, STLDriverConfig
-from stl_driver.policy import EgoPolicy, _RolloutMemory
+from stl_driver.config import Limits, STLDriverConfig, config_from_mapping
+from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy
 from tests.conftest import curved_route, straight_route
 
 TIME_NOW_US = 1_700_000_000_000_000
@@ -67,6 +72,24 @@ def context(
         time_query_us=time_now_us + 100_000,
         renderer_data=renderer_data,
     )
+
+
+def memory(policy: EgoPolicy, uuid: str) -> dict[str, Any]:
+    """What session ``uuid`` carries between steps, as the core holds it."""
+    return json.loads(policy._memory(uuid).memory())
+
+
+def anchored(policy: EgoPolicy, uuid: str, reading: float, time_now_us: int) -> float:
+    """The acceleration session ``uuid``'s next plan is anchored at, given
+    ``reading``: a step with no route yet, which anchors and plans nothing."""
+    policy.drive(context(route=None, accel_mps2=reading, time_now_us=time_now_us, uuid=uuid))
+    return memory(policy, uuid)["anchor_accel_mps2"]
+
+
+def fresh(policy: EgoPolicy, uuid: str) -> str:
+    """``uuid`` started afresh, as a runtime starts a session."""
+    policy.on_session_start(SessionState(uuid=uuid, seed=0, scene_id="t", cameras={}))
+    return uuid
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +171,42 @@ def test_the_target_speed_scalar_is_the_target_not_the_plan_s_mean(policy, poste
     assert np.isfinite(scalars["plan_mean_speed_mps"])
 
 
+def plan_speeds(result) -> np.ndarray:
+    """The plan's speed between successive points, m/s."""
+    plan = result.trajectory_in_rig
+    steps = np.linalg.norm(np.diff(plan.positions[:, :2], axis=0), axis=1)
+    return steps / (np.diff(np.asarray(plan.timestamps_us, dtype=np.float64)) / 1e6)
+
+
+@pytest.mark.parametrize(
+    ("posted_mps", "velocity_limit_mps"),
+    [(5.0, None), (20.0, 2.0), (20.0, 0.0)],
+    ids=["posted_limit", "velocity_limit", "stop_request"],
+)
+def test_a_target_below_the_current_speed_is_planned_down_to(posted_mps, velocity_limit_mps):
+    """At 12 m/s under a lower target the plan slows down (#3625).
+
+    `speed_limit` used to be judged from t = 0, whose speed no plan can
+    change, and saturated like any soft rule: the plan held 12 m/s throughout.
+    """
+    driver = EgoPolicy()
+    driver.on_session_start(session("over"))
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=posted_mps,
+    )
+    if velocity_limit_mps is not None:
+        data.velocity_limit_mps = velocity_limit_mps
+    result = driver.drive(
+        context(route=straight_route(), speed_mps=12.0, renderer_data=data, uuid="over")
+    )
+    speeds = plan_speeds(result)
+    assert result.debug_scalars["stl_fallback"] == 0.0
+    assert speeds.max() < 12.0 + 0.1
+    assert speeds[-1] < 8.0
+
+
 def test_alternatives_are_reported_for_inspection(policy):
     result = policy.drive(context(route=straight_route()))
     assert len(result.sampled_trajectories_in_rig) == (
@@ -207,10 +266,13 @@ def test_an_implausible_measured_acceleration_is_confined(policy, measured):
 
 
 def test_the_acceleration_clamp_keeps_ordinary_readings_intact(policy):
+    # Each as at the start of a session: nothing to rate-limit it from.
     for reading in (1.2, -3.0):
-        memory = _RolloutMemory()  # as at the start of a session
-        assert policy._plausible_acceleration(reading, memory) == pytest.approx(reading)
-    assert policy._plausible_acceleration(float("nan"), _RolloutMemory()) == 0.0
+        assert anchored(policy, fresh(policy, "clamp"), reading, TIME_NOW_US) == pytest.approx(
+            reading
+        )
+    # A reading that is no number anchors that step at 0 and is not kept.
+    assert anchored(policy, fresh(policy, "clamp"), float("nan"), TIME_NOW_US) is None
 
 
 def test_the_anchor_moves_no_faster_than_the_vehicle_could(policy):
@@ -227,26 +289,28 @@ def test_the_anchor_moves_no_faster_than_the_vehicle_could(policy):
     """
     limits = CONFIG.limits
     step = limits.plan_jerk_limit() * CONFIG.horizon.step_s
+    period_us = int(round(CONFIG.horizon.step_s * 1e6))
+    clock = iter(range(TIME_NOW_US, TIME_NOW_US + 1000 * period_us, period_us))
 
-    memory = _RolloutMemory()
-    settled = policy._plausible_acceleration(0.0, memory)
+    uuid = fresh(policy, "ramp")
+    settled = anchored(policy, uuid, 0.0, next(clock))
     assert settled == pytest.approx(0.0)
 
     # A reading that jumps the whole envelope in one step is not acceleration.
-    jumped = policy._plausible_acceleration(-3.9, memory)
+    jumped = anchored(policy, uuid, -3.9, next(clock))
     assert jumped == pytest.approx(-step, abs=1e-6)
 
     # But a real change is followed, at the rate a real vehicle would make it.
     for _ in range(40):
-        following = policy._plausible_acceleration(-3.9, memory)
+        following = anchored(policy, uuid, -3.9, next(clock))
     assert following == pytest.approx(-3.9, abs=0.05)
 
     # And the ramp never exceeds what the plan itself may command.
-    memory = _RolloutMemory()
-    previous = policy._plausible_acceleration(0.0, memory)
+    uuid = fresh(policy, "ramp")
+    previous = anchored(policy, uuid, 0.0, next(clock))
     for reading in (3.0, -3.0, 3.0, -3.0):
         for _ in range(3):
-            current = policy._plausible_acceleration(reading, memory)
+            current = anchored(policy, uuid, reading, next(clock))
             assert abs(current - previous) <= step + 1e-6
             previous = current
 
@@ -260,11 +324,12 @@ def test_the_anchor_rate_limit_covers_the_time_since_the_last_step(policy, perio
     """
     jerk = CONFIG.limits.plan_jerk_limit()
     period_us = int(round(period_s * 1e6))
-    memory = _RolloutMemory()
-    assert policy._plausible_acceleration(0.0, memory, TIME_NOW_US) == pytest.approx(0.0)
-    anchored = policy._plausible_acceleration(-3.9, memory, TIME_NOW_US + period_us)
-    assert anchored == pytest.approx(-jerk * period_s, abs=1e-6)
-    assert memory.anchor_time_us == TIME_NOW_US + period_us
+    uuid = fresh(policy, "period")
+    assert anchored(policy, uuid, 0.0, TIME_NOW_US) == pytest.approx(0.0)
+    assert anchored(policy, uuid, -3.9, TIME_NOW_US + period_us) == pytest.approx(
+        -jerk * period_s, abs=1e-6
+    )
+    assert memory(policy, uuid)["anchor_time_us"] == TIME_NOW_US + period_us
 
 
 @pytest.mark.parametrize(
@@ -277,18 +342,25 @@ def test_the_anchor_rate_limit_covers_the_time_since_the_last_step(policy, perio
 )
 def test_an_implausible_interval_falls_back_or_is_capped(policy, elapsed_us, interval_s):
     jerk = CONFIG.limits.plan_jerk_limit()
-    memory = _RolloutMemory()
-    policy._plausible_acceleration(0.0, memory, TIME_NOW_US)
-    anchored = policy._plausible_acceleration(-3.9, memory, TIME_NOW_US + elapsed_us)
-    assert anchored == pytest.approx(max(-3.9, -jerk * interval_s), abs=1e-6)
+    uuid = fresh(policy, "interval")
+    anchored(policy, uuid, 0.0, TIME_NOW_US)
+    assert anchored(policy, uuid, -3.9, TIME_NOW_US + elapsed_us) == pytest.approx(
+        max(-3.9, -jerk * interval_s), abs=1e-6
+    )
 
 
 def test_without_a_previous_time_the_anchor_moves_one_horizon_step(policy):
+    """A memory restored without a time (`set_memory`) rate-limits over one
+    horizon step, the nominal policy period."""
     jerk = CONFIG.limits.plan_jerk_limit()
-    memory = _RolloutMemory()
-    policy._plausible_acceleration(0.0, memory)  # no time recorded
-    anchored = policy._plausible_acceleration(-3.9, memory, TIME_NOW_US)
-    assert anchored == pytest.approx(-jerk * CONFIG.horizon.step_s, abs=1e-6)
+    uuid = fresh(policy, "untimed")
+    anchored(policy, uuid, 0.0, TIME_NOW_US)
+    carried = memory(policy, uuid)
+    carried["anchor_time_us"] = None
+    policy._memory(uuid).set_memory(json.dumps(carried))
+    assert anchored(policy, uuid, -3.9, TIME_NOW_US + 500_000) == pytest.approx(
+        -jerk * CONFIG.horizon.step_s, abs=1e-6
+    )
 
 
 def test_drive_rate_limits_over_the_step_time_and_a_new_session_forgets_it():
@@ -296,16 +368,15 @@ def test_drive_rate_limits_over_the_step_time_and_a_new_session_forgets_it():
     jerk = driver.config.limits.plan_jerk_limit()
     driver.on_session_start(session("timed"))
     driver.drive(context(accel_mps2=0.0, uuid="timed"))  # no route: still anchors
-    memory = driver._memory("timed")
-    assert memory.anchor_time_us == TIME_NOW_US
+    assert memory(driver, "timed")["anchor_time_us"] == TIME_NOW_US
 
     driver.drive(context(accel_mps2=-3.9, time_now_us=TIME_NOW_US + 200_000, uuid="timed"))
-    assert memory.anchor_accel_mps2 == pytest.approx(-jerk * 0.2, abs=1e-6)
+    assert memory(driver, "timed")["anchor_accel_mps2"] == pytest.approx(-jerk * 0.2, abs=1e-6)
 
     # A new episode on the same uuid starts with no anchor and no time.
     driver.on_session_start(session("timed"))
-    fresh = driver._memory("timed")
-    assert fresh.anchor_time_us is None and fresh.anchor_accel_mps2 is None
+    carried = memory(driver, "timed")
+    assert carried["anchor_time_us"] is None and carried["anchor_accel_mps2"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -366,50 +437,19 @@ def route_ahead_of_the_ego() -> np.ndarray:
     return route
 
 
-def inputs_for(policy, route, *, renderer_data=None, speed_mps=0.0):
-    return policy._build_inputs(
-        route_in_rig=route,
-        anchor=Pose.identity(),
-        renderer_data=renderer_data,
-        speed_mps=speed_mps,
-        accel_mps2=0.0,
-        memory=_RolloutMemory(),
-    )
-
-
-def centreline_x(inputs, station_m: float) -> float:
-    """The table's ``x`` at one station; the route runs along ``x``."""
-    xy = inputs.route_xy.double().numpy()
-    return float(np.interp(station_m / inputs.route_ds, np.arange(len(xy)), xy[:, 0]))
-
-
-def test_the_ego_behind_the_route_start_gets_its_own_station(policy):
-    inputs = inputs_for(policy, route_ahead_of_the_ego())
-    assert centreline_x(inputs, float(inputs.station0_m)) == pytest.approx(0.0, abs=1e-5)
-    # The route's first point stays where it was published.
-    assert centreline_x(inputs, float(inputs.station0_m) + LEAD_M) == pytest.approx(
-        LEAD_M, abs=1e-5
-    )
-
-
 def test_the_red_light_stop_is_measured_from_the_ego_not_the_route_start(policy):
     """The light is 10 m ahead of the rig: the rule must hold the rear axle
-    ``stop_line_margin_m`` short of it, not 1.4 m further on."""
-    inputs = inputs_for(policy, route_ahead_of_the_ego(), renderer_data=red_light(10.0))
-    expected = 10.0 - CONFIG.limits.stop_line_margin_m
-    assert centreline_x(inputs, float(inputs.stop_station_m)) == pytest.approx(expected, abs=1e-4)
+    ``stop_line_margin_m`` short of it, not 1.4 m further on. From rest, the
+    plan goes no further than that."""
+    result = policy.drive(
+        context(route=route_ahead_of_the_ego(), speed_mps=0.0, renderer_data=red_light(10.0))
+    )
+    stop = 10.0 - CONFIG.limits.stop_line_margin_m
+    assert result.trajectory_in_rig.positions[:, 0].max() <= stop + 0.05
+    assert result.debug_scalars["stl_rule_stop_on_red"] >= 0.0
 
 
 def test_a_plan_at_rest_starts_at_the_ego(policy):
-    import torch
-
-    from stl_driver.rollout import plan_xy
-
-    inputs = inputs_for(policy, route_ahead_of_the_ego(), renderer_data=red_light(10.0))
-    hold = torch.tensor([-5.0, -5.0, -5.0, -5.0, 0.0, 0.0])
-    positions, _ = plan_xy(hold, inputs, CONFIG)
-    assert np.allclose(positions.detach().numpy(), 0.0, atol=1e-4)
-
     result = policy.drive(
         context(route=route_ahead_of_the_ego(), speed_mps=0.0, renderer_data=red_light(10.0))
     )
@@ -497,30 +537,24 @@ def test_an_explicit_config_is_respected():
     assert EgoPolicy(cruise_speed_mps=4.0, config=config).config.cruise_speed_mps == 4.0
 
 
-def test_it_loads_compiled_by_the_spec_a_scenario_names():
+def test_it_loads_by_the_spec_a_scenario_names():
     """`driver.policy=stl_driver.policy:warmed_up_policy` in autoware_carla_scenario
-    (and `carla-driver-interface serve --policy` upstream) loads it this way, and it
-    compiles while it loads, not inside the first `start_session` and its deadline."""
+    (and `carla-driver-interface serve --policy` upstream) loads it this way."""
     from carla_driver_interface.policies import load_policy
 
     policy = load_policy("stl_driver.policy:warmed_up_policy", cruise_speed_mps=5.0)
     assert isinstance(policy, EgoPolicy)
     assert policy.config.cruise_speed_mps == 5.0
-    assert policy.optimizer._compiled_batch is not None
-
-
-def test_a_new_session_does_not_compile_again(policy):
-    compiled = policy.optimizer._compiled_batch
-    assert compiled is not None
-    policy.on_session_start(SessionState(uuid="again", seed=0, scene_id="t", cameras={}))
-    assert policy.optimizer._compiled_batch is compiled
+    for spec in ("stl_driver.policy:EgoPolicy", "stl_driver.policy:warmed_up_policy"):
+        loaded = load_policy(spec)
+        assert len(loaded.drive(context(route=straight_route())).trajectory_in_rig) >= 2
 
 
 def test_a_new_session_clears_the_warm_start(policy):
     policy.drive(context(route=straight_route()))
-    assert policy._memory("s").warm_start is not None
+    assert memory(policy, "s")["warm_start"] is not None
     policy.on_session_start(SessionState(uuid="s", seed=1, scene_id="t", cameras={}))
-    assert policy._memory("s").warm_start is None
+    assert memory(policy, "s")["warm_start"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -539,16 +573,15 @@ def test_interleaved_sessions_keep_their_own_acceleration_anchor(policy):
     """A cruising rollout must not be anchored at another one's braking."""
     policy.on_session_start(session("anchor-a"))
     policy.on_session_start(session("anchor-b"))
-    for _ in range(20):
-        braking = policy._plausible_acceleration(-2.5, policy._memory("anchor-a"))
+    for step in range(20):
+        braking = anchored(policy, "anchor-a", -2.5, TIME_NOW_US + step * 100_000)
     assert braking == pytest.approx(-2.5)
 
     # B's first reading is its own, within the envelope: nothing to rate-limit
     # it from, as at the start of any session.
-    cruising = policy._plausible_acceleration(1.0, policy._memory("anchor-b"))
-    assert cruising == pytest.approx(1.0)
+    assert anchored(policy, "anchor-b", 1.0, TIME_NOW_US) == pytest.approx(1.0)
     # And A carries on from where it was, not from B.
-    assert policy._plausible_acceleration(-2.5, policy._memory("anchor-a")) == pytest.approx(-2.5)
+    assert anchored(policy, "anchor-a", -2.5, TIME_NOW_US + 2_100_000) == pytest.approx(-2.5)
 
 
 def test_interleaved_drives_keep_their_own_warm_start_and_light(policy):
@@ -560,23 +593,21 @@ def test_interleaved_drives_keep_their_own_warm_start_and_light(policy):
             route=straight_route(), speed_mps=6.0, renderer_data=red_light(40.0), uuid="drive-a"
         )
     )
-    held = policy._memory("drive-a")
-    assert held.light is not None and held.light.active
-    a_warm_start = held.warm_start
-    assert a_warm_start is not None
+    held = memory(policy, "drive-a")
+    assert held["light"] is not None and held["light"]["active"]
+    assert held["warm_start"] is not None
     # B has not driven: it starts as a fresh session does, A's state unseen.
-    fresh = policy._memory("drive-b")
-    assert fresh.warm_start is None
-    assert fresh.light is None
-    assert fresh.anchor_accel_mps2 is None
+    blank = memory(policy, "drive-b")
+    assert blank["warm_start"] is None
+    assert blank["light"] is None
+    assert blank["anchor_accel_mps2"] is None
 
     policy.drive(context(route=straight_route(), speed_mps=3.0, uuid="drive-b"))
-    other = policy._memory("drive-b")
-    assert other.light is not None and not other.light.active
-    assert other.warm_start is not None
+    other = memory(policy, "drive-b")
+    assert other["light"] is not None and not other["light"]["active"]
+    assert other["warm_start"] is not None
     # B's step changed nothing of A's.
-    assert policy._memory("drive-a").light is held.light
-    assert policy._memory("drive-a").warm_start is a_warm_start
+    assert memory(policy, "drive-a") == held
 
 
 def test_closing_or_starting_one_session_leaves_the_other_alone(policy):
@@ -591,17 +622,16 @@ def test_closing_or_starting_one_session_leaves_the_other_alone(policy):
         )
     )
     kept = policy._memory("keep")
-    before = (kept.warm_start, kept.anchor_accel_mps2, kept.light)
-    assert all(value is not None for value in before)
+    before = memory(policy, "keep")
+    assert all(before[key] is not None for key in ("warm_start", "anchor_accel_mps2", "light"))
 
     policy.on_session_start(session("other"))
     policy.drive(context(route=straight_route(), accel_mps2=1.0, uuid="other"))
     policy.on_session_close(session("other"))
     assert "other" not in policy._rollouts
 
-    after = policy._memory("keep")
-    assert after is kept
-    assert (after.warm_start, after.anchor_accel_mps2, after.light) == before
+    assert policy._memory("keep") is kept
+    assert memory(policy, "keep") == before
 
 
 def test_closing_a_session_forgets_it_and_the_memory_is_bounded():
@@ -633,14 +663,25 @@ def test_sessions_on_concurrent_threads_follow_their_own_readings(policy):
     def run(uuid: str, reading: float) -> None:
         barrier.wait()
         previous = None
-        for _ in range(400):
-            anchored = policy._plausible_acceleration(reading, policy._memory(uuid))
+        for step in range(200):
+            now = anchored(policy, uuid, reading, TIME_NOW_US + step * 100_000)
             if previous is None:
-                if anchored != pytest.approx(reading):
-                    failures.append(f"{uuid}: first anchor {anchored} != {reading}")
-            elif abs(anchored - previous) > 1e-9:
-                failures.append(f"{uuid}: anchor moved {previous} -> {anchored}")
-            previous = anchored
+                if now != pytest.approx(reading):
+                    failures.append(f"{uuid}: first anchor {now} != {reading}")
+            elif abs(now - previous) > 1e-9:
+                failures.append(f"{uuid}: anchor moved {previous} -> {now}")
+            previous = now
+            # And planned steps in between, which hold the driver longest.
+            if step % 20 == 0:
+                policy.drive(
+                    context(
+                        route=straight_route(),
+                        accel_mps2=reading,
+                        time_now_us=TIME_NOW_US + step * 100_000 + 1,
+                        uuid=uuid,
+                    )
+                )
+                previous = memory(policy, uuid)["anchor_accel_mps2"]
 
     threads = [threading.Thread(target=run, args=item) for item in readings.items()]
     for thread in threads:
@@ -756,11 +797,616 @@ def test_a_failed_warm_up_is_logged_not_swallowed(caplog):
     trace -- and whatever broke it breaks the first step too."""
     driver = EgoPolicy()
 
-    def broken(_inputs):
+    def broken():
         raise RuntimeError("warm-up broke (simulated)")
 
-    driver.optimizer.prepare = broken  # type: ignore[method-assign]
+    driver._new_driver = broken  # type: ignore[method-assign]
     with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
         driver.warm_up()
     assert "warm-up failed" in caplog.text
     assert "warm-up broke (simulated)" in caplog.text
+
+
+def test_a_route_published_short_ends_where_it_ends(policy):
+    """A route published shorter than `Limits.route_ends_within_m` is one that
+    stops: the plan stops before its end (`stop_at_route_end`)."""
+    result = policy.drive(context(route=straight_route(length_m=20.0), speed_mps=6.0))
+    assert result.trajectory_in_rig.positions[:, 0].max() <= 20.0 + 1e-6
+    assert result.debug_scalars["stl_rule_stop_at_route_end"] >= 0.0
+
+
+def test_custom_rules_are_driven_by():
+    """The README's promise: `EgoPolicy(rules=RuleSet(my_build_rules(config)))`."""
+    from stl_driver.rules import RuleSet, build_rules
+    from stl_driver.stl import Always, Col, Rule, column
+
+    def my_build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
+        crawl = Rule(
+            "crawl",
+            Always(column("speed", Col.SPEED) < 2.0),
+            weight=50.0,
+            margin=0.5,
+            description="Never above 2 m/s.",
+        )
+        return (*build_rules(config), crawl)
+
+    custom = EgoPolicy(rules=RuleSet(my_build_rules(CONFIG)))
+    result = custom.drive(context(route=straight_route(), speed_mps=1.0))
+    assert "stl_rule_crawl" in result.debug_scalars
+    assert result.debug_scalars["plan_mean_speed_mps"] < 2.5
+
+
+def test_a_rule_that_does_not_fit_the_horizon_is_refused_at_construction():
+    from stl_driver.rules import RuleSet
+    from stl_driver.stl import Always, Col, Rule, column
+
+    late = Rule("late", Always(column("speed", Col.SPEED) > 0.0, interval=[0, 400]), 1.0, 1.0)
+    with pytest.raises(ValueError, match="late"):
+        EgoPolicy(rules=RuleSet([late]))
+
+
+# ---------------------------------------------------------------------------
+# Non-finite inputs (#3626)
+# ---------------------------------------------------------------------------
+
+
+def _set_actor_reading(actor: CarlaActorState, field: str, value: float) -> None:
+    if field == "position":
+        actor.pose_local_to_aabb.vec.x = value
+    elif field == "quat_xyzw":
+        actor.pose_local_to_aabb.quat.w = value
+    elif field == "velocity_mps":
+        actor.dynamic_state.linear_velocity.y = value
+    else:
+        actor.aabb.size_y = value
+
+
+def scene_with_a_broken_actor(field: str, value: float) -> CarlaRendererData:
+    """A stopped car 30 m ahead, and a second actor with one reading broken."""
+    data = stopped_car_ahead(30.0)
+    broken = CarlaActorState()
+    broken.CopyFrom(data.actors[0])
+    broken.track_id = "broken"
+    broken.pose_local_to_aabb.vec.x = 12.0
+    _set_actor_reading(broken, field, value)
+    data.actors.append(broken)
+    return data
+
+
+#: 1e39 is finite as a float64 but beyond float32's range: the protocol's
+#: fields are float32, so it reads back infinite.
+NON_FINITE = [float("nan"), float("inf"), float("-inf"), 1e39]
+
+
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_position_is_dropped(policy, caplog, value):
+    """It used to be written as a bare NaN/Infinity token the core refused,
+    failing the whole step; the rest of the scene is planned as without it."""
+    expected = policy.drive(
+        context(
+            route=straight_route(), renderer_data=stopped_car_ahead(30.0), uuid=fresh(policy, "f")
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._actor_readings = type(policy._actor_readings)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor("position", value),
+                uuid=fresh(policy, "f"),
+            )
+        )
+    assert_same_plan(actual, expected)
+    assert actual.debug_scalars["n_actor_discs"] == expected.debug_scalars["n_actor_discs"]
+    assert "'broken' (vehicle.tesla.model3) dropped: position" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("field", "substitute", "logged"),
+    [
+        # The broken actor is a copy of the stopped car: zero velocity.
+        ("velocity_mps", 0.0, "read as zero"),
+        # `_set_actor_reading` breaks the width, size_y.
+        ("size_m", FALLBACK_ACTOR_SIZE_M[1], "read as [4.5, 2.2]"),
+    ],
+)
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_velocity_or_size_is_kept(
+    policy, caplog, field, substitute, logged, value
+):
+    """Its position is known, so it stays an obstacle: a parked car with a
+    broken velocity reading must not vanish from in front of the ego."""
+    expected = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=scene_with_a_broken_actor(field, substitute),
+            uuid=fresh(policy, "kept"),
+        )
+    )
+    without = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=stopped_car_ahead(30.0),
+            uuid=fresh(policy, "kept"),
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._actor_readings = type(policy._actor_readings)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor(field, value),
+                uuid=fresh(policy, "kept"),
+            )
+        )
+    assert_same_plan(actual, expected)
+    assert actual.debug_scalars["n_actor_discs"] > without.debug_scalars["n_actor_discs"]
+    assert f"'broken' (vehicle.tesla.model3) {field}" in caplog.text
+    assert logged in caplog.text
+
+
+def test_a_non_finite_velocity_is_read_as_zero_and_a_size_component_as_the_fallback():
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("velocity_mps", float("nan"))
+    broken = data.actors[1]
+    broken.dynamic_state.linear_velocity.x = 3.0
+    broken.aabb.size_x = float("inf")
+    notes: list[str] = []
+    converted = _actor(broken, notes)
+    assert converted is not None
+    # One bad component leaves the direction unknown: the whole vector is zero.
+    assert converted["velocity_mps"] == [0.0, 0.0, 0.0]
+    # A finite component is kept as reported.
+    assert converted["size_m"] == [FALLBACK_ACTOR_SIZE_M[0], 2.0]
+    assert len(notes) == 2
+
+
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_an_actor_with_a_non_finite_quaternion_is_kept_with_any_heading(policy, caplog, value):
+    """Its position is known, so it stays an obstacle, as a square the
+    diagonal of its size wide: it covers the actor whatever way it faces."""
+    without = policy.drive(
+        context(
+            route=straight_route(), renderer_data=stopped_car_ahead(30.0), uuid=fresh(policy, "q")
+        )
+    )
+    intact = policy.drive(
+        context(
+            route=straight_route(),
+            renderer_data=scene_with_a_broken_actor("quat_xyzw", 1.0),
+            uuid=fresh(policy, "q"),
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        policy._actor_readings = type(policy._actor_readings)()
+        actual = policy.drive(
+            context(
+                route=straight_route(),
+                renderer_data=scene_with_a_broken_actor("quat_xyzw", value),
+                uuid=fresh(policy, "q"),
+            )
+        )
+    assert actual.debug_scalars["n_actor_discs"] > without.debug_scalars["n_actor_discs"]
+    # The square is larger than the box it stands in for: at least as many discs.
+    assert actual.debug_scalars["n_actor_discs"] >= intact.debug_scalars["n_actor_discs"]
+    assert "'broken' (vehicle.tesla.model3) quat_xyzw" in caplog.text
+    assert "read as the identity" in caplog.text
+
+
+@pytest.mark.parametrize("size_y", [2.0, float("nan")])
+def test_the_square_for_an_unknown_heading_covers_the_box_at_any_heading(size_y):
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("quat_xyzw", float("nan"))
+    broken = data.actors[1]
+    broken.aabb.size_y = size_y
+    notes: list[str] = []
+    converted = _actor(broken, notes)
+    assert converted is not None
+    assert converted["pose"]["quat_xyzw"] == [0.0, 0.0, 0.0, 1.0]
+    # Any size fallback comes first: the square is built from the size used.
+    length = 4.5
+    width = 2.0 if size_y == 2.0 else FALLBACK_ACTOR_SIZE_M[1]
+    side = converted["size_m"][0]
+    assert converted["size_m"] == [side, side]
+    assert side == pytest.approx(np.hypot(length, width))
+    corners = np.array([[sx * length / 2, sy * width / 2] for sx in (-1, 1) for sy in (-1, 1)])
+    for yaw in np.linspace(0.0, 2.0 * np.pi, 73):
+        rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+        assert np.all(np.abs(corners @ rotation.T) <= side / 2 + 1e-9)
+    assert len(notes) == (1 if size_y == 2.0 else 2)
+
+
+def _parked_car(map_yaw_deg: float, quat_w: float) -> tuple[Pose, CarlaRendererData]:
+    """The ego facing ``map_yaw_deg`` in the local frame, and a car stopped
+    just ahead, off the centre of the lane and along it, with ``quat_w`` as
+    its quaternion's ``w`` (1 is the identity, along the map's x-axis)."""
+    yaw = math.radians(map_yaw_deg)
+    ego = Pose(np.zeros(3), np.array([0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0)]))
+    data = stopped_car_ahead(0.0)
+    car = data.actors[0]
+    ahead, left = CONFIG.limits.ego_front_m() + 4.0 + 2.25, 0.9
+    car.pose_local_to_aabb.vec.x = ahead * math.cos(yaw) - left * math.sin(yaw)
+    car.pose_local_to_aabb.vec.y = ahead * math.sin(yaw) + left * math.cos(yaw)
+    car.pose_local_to_aabb.quat.w = quat_w
+    return ego, data
+
+
+def _passing_after_the_wait(policy: EgoPolicy, map_yaw_deg: float, quat_w: float) -> float:
+    ego, data = _parked_car(map_yaw_deg, quat_w)
+    uuid = fresh(policy, f"parked-{map_yaw_deg}-{quat_w}")
+    for step in range(round((CONFIG.passing.wait_s + 0.5) / 0.1) + 1):
+        now_us = TIME_NOW_US + step * 100_000
+        ctx = context(
+            route=straight_route(),
+            speed_mps=0.0,
+            renderer_data=data,
+            time_now_us=now_us,
+            uuid=uuid,
+        )
+        ctx.session.ego_trajectory = Trajectory([now_us], [ego])
+        result = policy.drive(ctx)
+    return result.debug_scalars["passing"]
+
+
+@pytest.mark.parametrize("map_yaw_deg", [0.0, 90.0])
+def test_an_actor_with_an_unknown_heading_is_never_passed_as_parked(policy, map_yaw_deg):
+    """Its heading is a stand-in, so it may be stopped across the lane or
+    queued in it: the ego waits behind it, however the map lies (#3630)."""
+    assert _passing_after_the_wait(policy, map_yaw_deg, float("nan")) == 0.0
+
+
+def test_the_same_car_with_its_heading_known_is_passed(policy):
+    """The scene above is a parked car: known to lie along the lane, it is
+    gone round after the wait."""
+    assert _passing_after_the_wait(policy, 0.0, 1.0) == 1.0
+
+
+def test_an_unknown_heading_is_flagged_to_the_core():
+    from stl_driver.policy import _actor
+
+    intact = _actor(scene_with_a_broken_actor("quat_xyzw", 1.0).actors[1])
+    broken = _actor(scene_with_a_broken_actor("quat_xyzw", float("nan")).actors[1])
+    assert intact is not None and broken is not None
+    assert intact["heading_unknown"] is False
+    assert broken["heading_unknown"] is True
+
+
+def test_a_float32_reading_just_inside_its_range_is_kept():
+    """Only what is not finite is dropped, not what is merely large."""
+    from stl_driver.policy import _actor
+
+    data = scene_with_a_broken_actor("velocity_mps", 3.0e38)
+    notes: list[str] = []
+    converted = _actor(data.actors[1], notes)
+    assert converted is not None
+    assert converted["velocity_mps"][1] == pytest.approx(3.0e38, rel=1e-6)
+    assert notes == []
+
+
+def test_non_finite_actor_readings_are_warned_of_at_a_limited_rate(policy, caplog, monkeypatch):
+    """A broken actor arrives every step; the log says so once in a while,
+    with how many were dropped in between."""
+    from stl_driver import policy as policy_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(policy_module.time, "monotonic", lambda: clock[0])
+    policy._actor_readings = type(policy._actor_readings)()
+    uuid = fresh(policy, "rate")
+    data = scene_with_a_broken_actor("position", float("nan"))
+    with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
+        for _ in range(5):
+            policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
+            clock[0] += 0.1
+        assert len([r for r in caplog.records if "non-finite" in r.getMessage()]) == 1
+        clock[0] += policy_module.ACTOR_READING_WARNING_INTERVAL_S
+        policy.drive(context(route=straight_route(), renderer_data=data, uuid=uuid))
+    warnings = [r.getMessage() for r in caplog.records if "non-finite" in r.getMessage()]
+    assert len(warnings) == 2
+    assert warnings[0].startswith("1 non-finite actor reading(s)")
+    assert warnings[1].startswith("5 non-finite actor reading(s)")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_route_waypoint_is_refused_by_name(policy, value):
+    """Dropping or moving it would change the route without saying so."""
+    route = straight_route()
+    route[5, 1] = value
+    with pytest.raises(ValueError, match=r"route waypoint 5 of \d+ is not finite"):
+        policy.drive(context(route=route, uuid=fresh(policy, "route")))
+
+
+@pytest.mark.parametrize("field", ["position", "quat_xyzw"])
+def test_a_non_finite_anchor_is_refused_by_name(policy, field):
+    ctx = context(route=straight_route(), uuid=fresh(policy, "anchor"))
+    pose = Pose.identity()
+    # Set after construction: `Pose` itself refuses a quaternion it cannot
+    # normalise, but nothing stops a runtime's pose from holding a NaN.
+    getattr(pose, field)[0] = float("nan")
+    ctx.session.ego_trajectory = Trajectory([TIME_NOW_US], [pose])
+    with pytest.raises(ValueError, match=rf"anchor .* {field} is not finite"):
+        policy.drive(ctx)
+
+
+def test_any_non_finite_number_left_fails_readably(policy, monkeypatch):
+    """Should a reading slip past the checks, it is not written as a token
+    the core cannot parse."""
+    from stl_driver import policy as policy_module
+
+    real = policy_module._step_input
+
+    def leaky(*args, **kwargs):
+        step = real(*args, **kwargs)
+        step["speed_mps"] = float("nan")
+        return step
+
+    monkeypatch.setattr(policy_module, "_step_input", leaky)
+    with pytest.raises(ValueError, match="JSON compliant"):
+        policy.drive(context(route=straight_route(), uuid=fresh(policy, "leak")))
+
+
+# ---------------------------------------------------------------------------
+# Signalling at the usual traffic-law timings
+# ---------------------------------------------------------------------------
+
+
+def _across_a_junction() -> np.ndarray:
+    """45 m straight, then a right turn on a 12 m radius: across a wide
+    junction whose lanes run straight for 20 m before they bend."""
+    straight = [[float(x), 0.0, 0.0] for x in range(0, 45, 2)]
+    arc = [
+        [45.0 + 12.0 * math.sin(a), -12.0 + 12.0 * math.cos(a), 0.0]
+        for a in np.linspace(0.0, math.pi / 2, 20)
+    ]
+    out = [[57.0, -12.0 - float(d), 0.0] for d in range(2, 40, 2)]
+    return np.array(straight + arc + out)
+
+
+class _JunctionMap:
+    """A Lanelet2 map set as ``ctx.map`` is: its file, one junction lanelet
+    from x = 25 m (the junction's entry) on, round the corner."""
+
+    format = "lanelet2"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
+        return np.full(n, 5.0), np.full(n, 5.0)
+
+
+def _junction_osm(path: Path) -> Path:
+    nodes = {1: (25.0, 2.0), 2: (60.0, 2.0), 3: (60.0, -50.0), 4: (25.0, -2.0), 5: (54.0, -50.0)}
+    xml = ['<?xml version="1.0"?>', '<osm version="0.6">']
+    for i, (x, y) in nodes.items():
+        xml.append(
+            f'<node id="{i}" lat="0" lon="0">'
+            f'<tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+        )
+    xml.append('<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/></way>')
+    xml.append('<way id="11"><nd ref="4"/><nd ref="5"/></way>')
+    xml.append(
+        '<relation id="20"><member type="way" ref="10" role="left"/>'
+        '<member type="way" ref="11" role="right"/>'
+        '<tag k="type" v="lanelet"/><tag k="subtype" v="road"/>'
+        '<tag k="turn_direction" v="right"/></relation>'
+    )
+    xml.append("</osm>")
+    path.write_text("\n".join(xml))
+    return path
+
+
+def test_a_turn_across_a_wide_junction_is_signalled_from_30_m_before_its_entry(tmp_path):
+    route = _across_a_junction()
+    # Without a map the start of the bend, 45 m on, is all there is to go by.
+    blind = EgoPolicy()
+    assert (
+        blind.drive(context(route=route, uuid="blind")).turn_indicator == TurnIndicator.NO_COMMAND
+    )
+    seeing = EgoPolicy()
+    ctx = dataclasses.replace(
+        context(route=route, uuid="seeing"), map=_JunctionMap(_junction_osm(tmp_path / "map.osm"))
+    )
+    assert seeing.drive(ctx).turn_indicator == TurnIndicator.ENABLE_RIGHT
+
+
+def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
+    from stl_driver.policy import _Junctions
+
+    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()[:, :2]
+    assert junctions.span_ahead(route).entry_m == pytest.approx(24.0)
+    assert junctions.span_ahead(route[13:]).entry_m == 0.0
+    assert junctions.span_ahead(np.array([[0.0, 10.0], [20.0, 10.0]])) is None
+
+
+def test_the_junction_exit_is_read_off_the_map_along_the_route(tmp_path):
+    from stl_driver.policy import _Junctions
+
+    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()[:, :2]
+    assert junctions.span_ahead(route).exit_m > 90.0
+    straight = np.array([[30.0, 0.0], [40.0, 0.0], [70.0, 0.0], [80.0, 0.0]])
+    assert junctions.span_ahead(straight).exit_m == pytest.approx(40.0)
+
+
+def test_a_turn_through_a_junction_is_capped_only_when_asked(tmp_path):
+    road = _JunctionMap(_junction_osm(tmp_path / "map.osm"))
+    route = _across_a_junction()
+    ctx = dataclasses.replace(context(route=route, uuid="free"), map=road)
+    free = EgoPolicy().drive(ctx)
+    assert "zone_speed_limit_mps" not in free.debug_scalars
+    # Braking gently, from 24 m before the entry.
+    capped_policy = EgoPolicy(
+        config=config_from_mapping(
+            {"turning": {"speed_mps": 2.5}, "limits": {"pace_accel_mps2": 0.5}}
+        )
+    )
+    ctx = dataclasses.replace(context(route=route, uuid="capped"), map=road)
+    capped = capped_policy.drive(ctx)
+    # The braking curve down to the cap is under the cruise speed here.
+    assert capped.debug_scalars["zone_speed_limit_mps"] < capped.debug_scalars["target_speed_mps"]
+    assert capped.debug_scalars["stl_rule_speed_limit"] < free.debug_scalars["stl_rule_speed_limit"]
+
+
+def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):
+    # The route one lane to the left: signal, and keep to the lane meanwhile.
+    beside = straight_route() + np.array([0.0, 3.5, 0.0])
+    uuid = fresh(policy, "beside")
+    first = policy.drive(context(route=beside, uuid=uuid))
+    assert first.turn_indicator == TurnIndicator.ENABLE_LEFT
+    assert first.debug_scalars["lane_change_held"] == 1.0
+    assert abs(first.trajectory_in_rig.poses[-1].position[1]) < 0.3
+    later = policy.drive(context(route=beside, uuid=uuid, time_now_us=TIME_NOW_US + 3_100_000))
+    assert "lane_change_held" not in later.debug_scalars
+    assert later.trajectory_in_rig.poses[-1].position[1] > 1.5
+
+
+# ---------------------------------------------------------------------------
+# Stop lines no traffic light governs, read off the map set
+# ---------------------------------------------------------------------------
+
+
+class _StopLineMap:
+    """A map set as ``ctx.map`` is, as far as its stop lines go: its directory."""
+
+    format = "lanelet2"
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
+        return np.full(n, 5.0), np.full(n, 5.0)
+
+
+def _stop_line_map(
+    directory: Path,
+    lines: list[dict[str, Any]],
+    version: int | None = None,
+    *,
+    listed: bool = True,
+) -> _StopLineMap:
+    """A set listing ``lines`` in its manifest, as autoware_carla_scenario
+    writes them, in a file of ``version`` (this policy's by default);
+    ``listed`` false lists no file."""
+    from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
+
+    version = STOP_LINES_VERSION if version is None else version
+    (directory / "stop_lines.json").write_text(
+        json.dumps({"version": version, "stop_lines": lines})
+    )
+    manifest: dict[str, Any] = {"map_id": "m", "formats": {}}
+    if listed:
+        manifest["stop_lines"] = {"path": "stop_lines.json", "version": version}
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
+    return _StopLineMap(directory)
+
+
+#: The ego's lane (+x, y -1.75..1.75) and the oncoming one left of it.
+_EGO_LANE = {"y": (-1.75, 1.75), "heading_rad": 0.0}
+_ONCOMING_LANE = {"y": (1.75, 5.25), "heading_rad": math.pi}
+
+
+def _line(x: float, *lanes: dict[str, Any], kind: str = "stop_sign", y=None) -> dict[str, Any]:
+    """A line at ``x`` across ``lanes`` (the ego's by default), from ``y``
+    (the lanes' extent by default)."""
+    lanes = lanes or (_EGO_LANE,)
+    lo = min(lane["y"][0] for lane in lanes) if y is None else y[0]
+    hi = max(lane["y"][1] for lane in lanes) if y is None else y[1]
+    return {
+        "kind": kind,
+        "points": [[x, lo], [x, hi]],
+        "lanelets": [
+            {
+                "id": k,
+                "s": x,
+                "outline": [
+                    [-50.0, lane["y"][1]],
+                    [500.0, lane["y"][1]],
+                    [500.0, lane["y"][0]],
+                    [-50.0, lane["y"][0]],
+                ],
+                "heading_rad": lane["heading_rad"],
+            }
+            for k, lane in enumerate(lanes)
+        ],
+    }
+
+
+def _crossings(ctx, route=None):
+    from stl_driver.policy import _stop_lines_ahead
+
+    route = straight_route() if route is None else route
+    return _stop_lines_ahead(ctx, route, Pose.identity())
+
+
+def test_the_stop_lines_the_route_crosses_are_read_off_the_map_set(tmp_path):
+    road = _stop_line_map(tmp_path, [_line(30.0)])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    (found,) = _crossings(ctx)
+    assert found["route_m"] == pytest.approx(30.0)
+    assert found["position"] == pytest.approx([30.0, 0.0])
+    assert found["kind"] == "stop_sign"
+    # The route given from 10 m behind the ego: 40 m from the route's first
+    # point; which line is ahead of the ego is the core's to say.
+    behind = straight_route() - np.array([10.0, 0.0, 0.0])
+    assert _crossings(ctx, behind)[0]["route_m"] == pytest.approx(40.0)
+
+
+def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
+    lines = [
+        _line(50.0, kind="road_marking"),
+        # The oncoming lane's, crossed where it lies across that lane only.
+        _line(20.0, _ONCOMING_LANE, y=(-1.75, 5.25)),
+        # Across the ego's lane, but on a lanelet running the other way.
+        _line(25.0, {**_EGO_LANE, "heading_rad": math.pi}),
+        # Beside the route: not crossed.
+        _line(27.0, _ONCOMING_LANE),
+        _line(30.0),
+    ]
+    ctx = dataclasses.replace(context(route=straight_route()), map=_stop_line_map(tmp_path, lines))
+    found = _crossings(ctx)
+    assert [(c["route_m"], c["kind"]) for c in found] == [
+        (pytest.approx(30.0), "stop_sign"),
+        (pytest.approx(50.0), "road_marking"),
+    ]
+
+
+def test_without_a_listed_file_of_this_version_there_is_none(tmp_path, caplog):
+    ctx = dataclasses.replace(context(route=straight_route()), map=_StopLineMap(tmp_path))
+    assert _crossings(ctx) == []
+    assert _crossings(context(route=straight_route())) == []
+    unlisted = tmp_path / "unlisted"
+    unlisted.mkdir()
+    road = _stop_line_map(unlisted, [_line(30.0)], listed=False)
+    assert _crossings(dataclasses.replace(ctx, map=road)) == []
+    other = tmp_path / "other"
+    other.mkdir()
+    road = _stop_line_map(other, [_line(30.0)], 2)
+    with caplog.at_level(logging.WARNING):
+        assert _crossings(dataclasses.replace(ctx, map=road)) == []
+    assert "is version 2" in caplog.text
+
+
+def test_a_stop_line_ahead_is_stopped_at(tmp_path):
+    road = _stop_line_map(tmp_path, [_line(30.0)])
+    policy = EgoPolicy()
+    ctx = dataclasses.replace(context(route=straight_route(), uuid="sign"), map=road)
+    scalars = policy.drive(ctx).debug_scalars
+    assert scalars["stop_line_active"] == 1.0
+    assert scalars["stl_rule_stop_at_stop_line"] >= 0.0
+    # The same road without the line: nothing to stop at.
+    plain = EgoPolicy().drive(context(route=straight_route(), uuid="plain")).debug_scalars
+    assert plain["stop_line_active"] == 0.0
+    assert plain["plan_mean_speed_mps"] > scalars["plan_mean_speed_mps"]
+
+
+def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
+    """The runtime lists none: a detection area's, say, which Autoware stops
+    at only for an obstacle in the area (#3776)."""
+    road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
+    ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
+    assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0

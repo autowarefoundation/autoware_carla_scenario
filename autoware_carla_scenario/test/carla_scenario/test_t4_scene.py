@@ -490,6 +490,21 @@ def test_a_log_without_an_ego_or_a_tick_is_refused(tmp_path: Path) -> None:
         trajectory_log_to_t4_scene(no_tick, with_map=False)
 
 
+def test_a_log_with_more_than_one_ego_is_refused(tmp_path: Path) -> None:
+    # #3798: the scene's ego was the first of them in the log's order.
+    hero = {**CAR, "role": "hero"}
+    log = _write_log(
+        tmp_path / "Two.trajectory.jsonl",
+        EGO,
+        hero,
+        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
+    )
+    with pytest.raises(
+        ValueError, match=r"Two\.trajectory\.jsonl.*more than one ego.*1, 2"
+    ):
+        trajectory_log_to_t4_scene(log, with_map=False)
+
+
 def test_a_killed_runs_cut_off_last_tick_is_left_out(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -754,20 +769,6 @@ def test_a_row_without_the_ego_has_no_objects_near_it(tmp_path: Path) -> None:
     assert list(_numeric(everyone.annotations.box_offsets)) == [0, 1, 2]
 
 
-def test_a_second_ego_role_actor_is_a_road_user(tmp_path: Path) -> None:
-    hero = {**CAR, "role": "hero"}
-    log = _write_log(
-        tmp_path / "Run.trajectory.jsonl",
-        EGO,
-        hero,
-        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
-    )
-    values = trajectory_log_to_t4_scene(
-        log, with_map=False
-    ).scene.annotations.values.boxes
-    assert [track.value for track in values.track_ids.values] == ["2"]
-
-
 # -- unknown values: the schema's nulls (#2837) --------------------------------
 
 _TRAJECTORY_SCHEMA = importlib.resources.files("autoware_carla_scenario").joinpath(
@@ -931,6 +932,37 @@ def test_cli_refuses_a_map_file_that_does_not_exist(
     assert calls == []
     # --no-map reads neither.
     assert main([str(log), "--no-map", "--lanelet2", str(missing)]) == 0
+
+
+def test_cli_expands_tilde_paths_to_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    seen: dict[str, Any] = {}
+
+    def convert(log: Path, output_dir: Optional[Path], **kw: Any) -> tuple[Path, Any]:
+        seen.update(kw, log=log, output_dir=output_dir)
+        return Path(f"{log}.scene"), None
+
+    import autoware_carla_scenario.t4_scene.__main__ as cli
+
+    monkeypatch.setattr(cli, "write_t4_scene", convert)
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", EGO, _tick(100, _state(1, 0.0, 0.0))
+    )
+    (tmp_path / "map.osm").write_text("")
+    (tmp_path / "map.xodr").write_text("")
+    argv = ["~/Run.trajectory.jsonl", "--output-dir=~/out"]
+    assert main([*argv, "--lanelet2=~/map.osm", "--xodr=~/map.xodr"]) == 0
+    assert seen["log"] == log
+    assert seen["output_dir"] == tmp_path / "out"
+    assert seen["lanelet2_path"] == tmp_path / "map.osm"
+    assert seen["xodr_path"] == tmp_path / "map.xodr"
+    assert not any(elsewhere.iterdir())  # no directory named ~
 
 
 def test_an_unused_xodr_is_warned_about(
@@ -1171,7 +1203,7 @@ def test_a_light_whose_stop_waypoint_is_before_the_line_colours_its_lanelet(
 def test_a_light_its_controller_switches_colours_the_lanelet_wherever_it_stands(
     tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
 ) -> None:
-    from autoware_carla_scenario.maps.road_network_cache import open_road_network
+    from autoware_carla_scenario.maps.road_network import open_road_network
     from autoware_carla_scenario.utils.traffic_light import (
         get_signal_ids_for_controller,
         lanelet2_traffic_light_id_to_opendrive_controller_id,
@@ -1504,6 +1536,22 @@ def test_cli_fails_on_a_log_it_cannot_convert(
     assert "no ego" in capsys.readouterr().err
 
 
+def test_cli_fails_on_a_log_with_more_than_one_ego(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _write_log(
+        tmp_path / "Two.trajectory.jsonl",
+        EGO,
+        {**CAR, "role": "hero"},
+        _tick(100, _state(1, 0.0, 0.0), _state(2, 5.0, 0.0)),
+    )
+    assert main([str(bad), "--no-map", "-o", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert "Two.trajectory.jsonl" in err
+    assert "more than one ego" in err
+    assert not any((tmp_path / "out").glob(f"*{SCENE_SUFFIX}"))
+
+
 # -- the command line's logs and its stems, pinned before they moved ----------
 
 
@@ -1552,7 +1600,7 @@ def test_cli_takes_a_log_as_named_and_every_log_under_a_directory_sorted(
         runs / "a" / "sub" / "X.trajectory.jsonl",
         runs / "b" / "Z.trajectory.jsonl",
         runs / "c" / "W.trajectory.jsonl",
-        runs / "d" / "dir.trajectory.jsonl",
+        # The directory named like a log is no regular file: left out (#3604).
         runs / "d" / "dir.trajectory.jsonl" / "In.trajectory.jsonl",
         runs / "Ä" / "V.trajectory.jsonl",
     ]
@@ -1742,10 +1790,9 @@ def test_cli_checks_its_options_before_it_looks_for_logs(
 ) -> None:
     _recording_cli(monkeypatch)
     (tmp_path / "empty").mkdir()
-    line = _cli_error(capsys, [str(tmp_path / "empty"), "--step=0.03"])
+    line = _cli_error(capsys, [str(tmp_path / "empty"), "--step=0"])
     assert line == (
-        "scenario-t4scene: error: --step=0.03 is not a positive multiple of the "
-        "0.05 s tick\n"
+        "scenario-t4scene: error: --step must be positive and finite, got 0.0\n"
     )
 
 
@@ -2023,19 +2070,22 @@ def test_cli_refuses_a_distance_that_is_not_positive_and_finite(
     assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
 
 
-@pytest.mark.parametrize("override", ["0", "-0.1", "0.07", "nan", "inf", "1e308"])
-def test_cli_refuses_a_step_that_is_not_a_multiple_of_the_tick(
+@pytest.mark.parametrize("override", ["0", "-0.1", "nan", "inf"])
+def test_cli_refuses_an_invalid_step_before_reading_logs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], override: str
 ) -> None:
-    """#1384: refused up front (2), as --max-distance is, not once per log (1)."""
     log = _one_car_log(tmp_path)
-    with pytest.raises(SystemExit) as raised:
-        main([str(log), "--no-map", f"--step={override}"])
-    assert raised.value.code == 2
-    assert "is not a positive multiple of the 0.05 s tick" in (
-        err := capsys.readouterr().err
-    )
-    assert "--step=" in err
+    assert "--step" in _cli_error(capsys, [str(log), "--no-map", f"--step={override}"])
+    assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
+
+
+@pytest.mark.parametrize("step", ["0.07", "1e308"])
+def test_cli_checks_alignment_against_each_logs_tick(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], step: str
+) -> None:
+    log = _one_car_log(tmp_path)
+    assert main([str(log), "--no-map", f"--step={step}"]) == 1
+    assert "is not a positive multiple of the 0.05 s tick" in capsys.readouterr().err
     assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
 
 
@@ -2233,6 +2283,9 @@ def test_export_uses_the_recorded_world_tick(tmp_path: Path) -> None:
     scene = pb.T4Scene.FromString(scene_path.read_bytes())
     assert list(_numeric(scene.frame_indices)) == [100, 103, 106]
     assert list(_numeric(scene.timestamps_ns)) == [0, 30_000_000, 60_000_000]
+    assert main([str(log), "--step=0.01", "--no-map"]) == 0
+    cli = pb.T4Scene.FromString(scene_path.read_bytes())
+    assert list(_numeric(cli.frame_indices)) == list(range(100, 107))
 
 
 def test_export_joins_original_decisions_to_the_recording(tmp_path: Path) -> None:
@@ -2316,3 +2369,19 @@ def test_export_rejects_mixed_sessions_or_clocks(tmp_path: Path, changed: dict) 
     )
     with pytest.raises(ValueError, match="identity or clock changed"):
         write_t4_scene(log, with_map=False)
+
+
+def test_every_case_must_support_the_batch_physics_tick() -> None:
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    shared = [
+        "ego.entity=carla_driver",
+        "server.fixed_delta_seconds=0.01",
+        "driver.cameras=[]",
+    ]
+    first = _shipped([*shared, "driver.output_mode=control"])
+    second = _shipped([*shared, "driver.output_mode=trajectory"])
+    with pytest.raises(ValueError, match="second: a custom server.fixed_delta_seconds"):
+        run.check_batch_configs([first, second], labels=["first", "second"])

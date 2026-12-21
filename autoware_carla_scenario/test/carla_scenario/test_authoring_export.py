@@ -68,11 +68,12 @@ from autoware_carla_scenario.authoring.wheelhouse import (
 )
 
 from ._exported_config import resolved_config
+from ._searched_starter import searched_cut_in
 
 
 #: Options that keep an export offline: no lock, so no sync, no tests and no
 #: wheelhouse -- everything those steps would need the network for.
-OFFLINE = {
+OFFLINE: dict[str, Any] = {
     "dev_mode": True,
     "lock": False,
     "verify": False,
@@ -133,7 +134,7 @@ class TestHydraConfig:
         }
 
     def test_sweep_section_matches_the_sweepers_yaml_shape(self) -> None:
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         constraints = config["sweep"]["constraints"]
         assert list(constraints) == ["scenario.spawn_overrides.npc1.lanelet_id"]
         assert (
@@ -150,7 +151,7 @@ class TestHydraConfig:
         """The whole point of reusing the sweeper's syntax."""
         from autoware_carla_scenario.sweeper.constraints import parse_constraint
 
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         for target in config["sweep"]["constraints"].values():
             for entry in target:
                 assert parse_constraint(entry) is not None
@@ -241,13 +242,13 @@ class TestHydraConfig:
 
     def test_an_empty_exclusion_list_keeps_the_reference(self) -> None:
         """Left empty, the list is the group's: Hydra resolves the reference."""
-        config = build_scenario_config(new_document())
+        config = build_scenario_config(searched_cut_in())
         assert _in_set_values(config["sweep"]) == ["${map.no_3d_model_lanelet_ids}"]
 
     def test_a_listed_exclusion_list_replaces_the_reference(self) -> None:
         """On a built-in group the ``map`` keys lose to the group, so a list the
         author typed is written into the constraints that name it (#1523)."""
-        document = new_document()
+        document = searched_cut_in()
         document.map.no_3d_model_lanelet_ids = [1, 2]
         config = build_scenario_config(document)
         assert _in_set_values(config["sweep"]) == [[1, 2]]
@@ -785,7 +786,7 @@ class TestGeneratedPackage:
 
     def test_manifest_records_only_observed_values(self, package: Path) -> None:
         manifest = yaml.safe_load((package / "scenario/manifest.yaml").read_text())
-        assert manifest["format_version"] == 3
+        assert manifest["format_version"] == 4
         assert manifest["scenario"]["id"] == "my_cut_in"
         assert manifest["runtime"]["python"]
         assert "uv" in manifest["runtime"]
@@ -1154,6 +1155,35 @@ class TestTheDocumentDecides:
         assert (scenario._spawn_pose.lanelet_id, scenario._spawn_pose.s) == (183, 1.0)
         assert (scenario.goal_pose.lanelet_id, scenario.goal_pose.s) == (266, 2.0)
 
+    @pytest.mark.parametrize(
+        ("override", "key"),
+        [
+            ("++scenario.spawn_overrides.npc1.lanelet=999", "npc1.lanelet"),
+            ("++scenario.spawn_overrides.npc1.S=3.5", "npc1.S"),
+            ("++scenario.spawn_overrides.npc1.t=1.0", "npc1.t"),
+        ],
+    )
+    def test_an_unknown_spawn_override_field_is_refused_before_the_run(
+        self, installed: tuple[Path, Path], override: str, key: str
+    ) -> None:
+        """#3879: only ``lanelet_id`` and ``s`` are read, and a ``++``
+        override passes Hydra's struct mode: the field was dropped.  It is
+        refused by the run's pre-run check, before anything starts."""
+        from autoware_carla_scenario.examples.run import (
+            RunConfigError,
+            check_run_config,
+        )
+
+        package, _ = installed
+        check_run_config(_compose_exported(package, "map=nishishinjuku"))
+        cfg = _compose_exported(package, "map=nishishinjuku", override)
+        with pytest.raises(
+            RunConfigError,
+            match=rf"^scenario\.spawn_overrides\.{re.escape(key)} is no spawn "
+            r"override field",
+        ):
+            check_run_config(cfg)
+
     def test_a_document_without_a_goal_reads_null(
         self, installed: tuple[Path, Path]
     ) -> None:
@@ -1294,11 +1324,11 @@ class TestExcludedLaneletIds:
     def test_an_empty_list_inherits_the_groups(self, tmp_path: Path) -> None:
         group = _group_exclusions("nishishinjuku")
         assert len(group) > 2
-        package = export_package(new_document(), tmp_path, **OFFLINE).root
+        package = export_package(searched_cut_in(), tmp_path, **OFFLINE).root
         assert self._effective(package) == [group]
 
     def test_a_listed_one_replaces_the_groups(self, tmp_path: Path) -> None:
-        document = new_document()
+        document = searched_cut_in()
         document.map.no_3d_model_lanelet_ids = [1, 2]
         package = export_package(document, tmp_path, **OFFLINE).root
         assert self._effective(package) == [[1, 2]]
@@ -1318,48 +1348,6 @@ class TestExcludedLaneletIds:
         own = _document_on_own_map("source")
         own.map.no_3d_model_lanelet_ids = []
         assert effective_no_3d_model_lanelet_ids(own) == []
-
-    @pytest.mark.usefixtures("at_repo_root")
-    @pytest.mark.parametrize("listed", [False, True])
-    def test_the_preview_matches_what_the_sweep_enumerates(
-        self, tmp_path: Path, listed: bool
-    ) -> None:
-        """The preview's match count is the sweep's, list or no list."""
-        from autoware_carla_scenario.authoring.hydra_config import swept_slot
-        from autoware_carla_scenario.editor import map_preview
-        from autoware_carla_scenario.sweeper.constraints import (
-            create_routing_graph,
-            find_matching_lanelets,
-            parse_constraint,
-        )
-        from autoware_carla_scenario.sweeper.expand import load_sweep_map
-        from omegaconf import OmegaConf
-
-        document = new_document()
-        if listed:
-            # Lanelets the group excludes are back in; one it does not is out.
-            document.map.no_3d_model_lanelet_ids = [1, 2]
-        slot = swept_slot(document)
-        assert slot is not None
-        preview = map_preview.evaluate_slot(document, slot, load_map=True)
-        assert preview.map_loaded, preview.error
-
-        package = export_package(document, tmp_path, **OFFLINE).root
-        cfg = _compose_exported(package, "map=nishishinjuku")
-        sweep = OmegaConf.to_container(cfg.sweep, resolve=True)
-        assert isinstance(sweep, dict)
-        constraints = [
-            parse_constraint(entry)
-            for entries in sweep["constraints"].values()
-            for entry in entries
-        ]
-        lanelet_map = load_sweep_map(cfg.map)
-        swept = find_matching_lanelets(
-            constraints, lanelet_map, create_routing_graph(lanelet_map)
-        )
-
-        assert swept
-        assert sorted(preview.matched_ids) == sorted(swept)
 
 
 @pytest.fixture
@@ -1674,44 +1662,6 @@ class TestEveryPathRefusesAnotherMapBeforeReadingIt:
         monkeypatch.setattr(expand, "expand_config", lambda *_, **__: [[]])
         assert expand.main(["scenario=my_cut_in", "map=my_cut_in_map"]) == 0
 
-    def test_the_viewers_sweep_resolver(
-        self, exported_package: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from autoware_carla_scenario.ui import sweep_resolver
-
-        monkeypatch.setattr(sweep_resolver, "load_scenario_plugins", exported_package)
-        with pytest.raises(sweep_resolver.SweepResolutionError) as raised:
-            sweep_resolver.resolve_sweep("my_cut_in")
-        assert str(raised.value).startswith("my_cut_in: scenario 'my_cut_in'")
-        assert re.search(self._REFUSAL, str(raised.value))
-
-        from autoware_carla_scenario.sweeper import expand as sweeper_expand
-
-        monkeypatch.setattr(sweeper_expand, "expand_config", lambda *_, **__: [[]])
-        assert sweep_resolver.resolve_sweep("my_cut_in", ["map=my_cut_in_map"]) == [
-            ["scenario=my_cut_in"]
-        ]
-
-    def test_the_viewers_sweep_resolver_reports_what_the_check_raises(
-        self, exported_package: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An error reading the composed config is the resolver's own error."""
-        from omegaconf.errors import InterpolationResolutionError
-
-        from autoware_carla_scenario.authoring import hydra_config
-        from autoware_carla_scenario.ui import sweep_resolver
-
-        def refusal(*_: Any, **__: Any) -> None:
-            raise InterpolationResolutionError("map.name: no such key")
-
-        monkeypatch.setattr(sweep_resolver, "load_scenario_plugins", exported_package)
-        monkeypatch.setattr(hydra_config, "scenario_map_refusal", refusal)
-        with pytest.raises(
-            sweep_resolver.SweepResolutionError,
-            match=r"^my_cut_in: InterpolationResolutionError: map\.name: no such key",
-        ):
-            sweep_resolver.resolve_sweep("my_cut_in")
-
     def test_scenario_odd_route(
         self,
         exported_package: Any,
@@ -1956,12 +1906,13 @@ class TestDisabledActions:
         document = _document_with_disabled_actions()
         compiled = compile_document(document)
         assert compiled.disabled_actions == ("a_off", "a_npc2")
-        assert len(compiled.actions) == 1
+        # The starter's three: the cut-in and the two speed holds.
+        assert len(compiled.actions) == 3
 
         package = export_package(document, tmp_path, **OFFLINE).root
         test = (package / "tests" / "test_package.py").read_text()
         assert (
-            "assert len(compiled.actions) + len(compiled.disabled_actions) == 3" in test
+            "assert len(compiled.actions) + len(compiled.disabled_actions) == 5" in test
         )
 
     def test_the_exported_packages_own_tests_pass(self, tmp_path: Path) -> None:
@@ -2239,6 +2190,136 @@ class TestForcedReExport:
         )
 
 
+class TestASymlinkAtTheTarget:
+    """A symlink at the target occupies it, dangling or not (#3664).
+
+    ``exists()`` follows the link, so a dangling one used to read as free:
+    the export ran every step and then failed with a raw ``FileExistsError``,
+    ``force`` or not.
+    """
+
+    @pytest.fixture
+    def stubbed(self, stubbed_export: Any) -> Any:
+        return stubbed_export
+
+    @staticmethod
+    def _names() -> dict[str, str]:
+        return package_names(new_document())
+
+    @pytest.mark.parametrize("which", ["package", "wheelhouse"])
+    def test_a_dangling_link_is_refused_before_any_lock(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stubbed: Any,
+        which: str,
+    ) -> None:
+        names = self._names()
+        name = names["package_name"]
+        link = tmp_path / (name if which == "package" else f"{name}_wheelhouse")
+        link.symlink_to(tmp_path / "missing")
+
+        def _never(_root: Path) -> str:
+            raise AssertionError("the lock ran for an occupied target")
+
+        monkeypatch.setattr(stubbed, "_lock", _never)
+        monkeypatch.setattr(stubbed, "_verify_sync", _never)
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), tmp_path, dev_mode=True)
+        assert link.is_symlink()
+        assert os.readlink(link) == str(tmp_path / "missing")
+        assert [p.name for p in tmp_path.iterdir()] == [link.name]
+
+    def test_force_replaces_a_dangling_link(self, tmp_path: Path, stubbed: Any) -> None:
+        name = self._names()["package_name"]
+        package = tmp_path / name
+        wheelhouse = tmp_path / f"{name}_wheelhouse"
+        package.symlink_to(tmp_path / "missing")
+        wheelhouse.symlink_to(tmp_path / "missing_too")
+
+        result = export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert result.root == package
+        assert not package.is_symlink() and package.is_dir()
+        assert (package / "pyproject.toml").is_file()
+        assert not wheelhouse.is_symlink()
+        assert (wheelhouse / "stub-0.1.0-py3-none-any.whl").is_file()
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+            [package.name, wheelhouse.name]
+        )
+
+    def test_a_failed_forced_export_puts_the_dangling_link_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stubbed: Any
+    ) -> None:
+        package = tmp_path / self._names()["package_name"]
+        package.symlink_to(tmp_path / "missing")
+
+        def _refuse(_root: Path) -> str:
+            raise PackageExportError("lock no longer matches")
+
+        monkeypatch.setattr(stubbed, "_check_lock", _refuse)
+        with pytest.raises(PackageExportError):
+            export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert package.is_symlink()
+        assert os.readlink(package) == str(tmp_path / "missing")
+        assert [p.name for p in tmp_path.iterdir()] == [package.name]
+
+    def test_put_in_place_moves_a_dangling_link_aside(self, tmp_path: Path) -> None:
+        """The reproduction from the issue, one level down."""
+        target = tmp_path / "x_scenario"
+        target.symlink_to(tmp_path / "missing")
+        staging = tmp_path / ".x_scenario.export-1"
+        staging.mkdir()
+        (staging / "NEW").write_text("new", encoding="utf-8")
+
+        package_export._put_in_place(
+            tmp_path,
+            target,
+            tmp_path / "x_scenario_wheelhouse",
+            staging,
+            None,
+            check_lock=False,
+        )
+        assert not target.is_symlink()
+        assert (target / "NEW").read_text(encoding="utf-8") == "new"
+        assert [p.name for p in tmp_path.iterdir()] == ["x_scenario"]
+
+    def test_a_link_to_a_directory_is_occupied_and_force_replaces_the_link(
+        self, tmp_path: Path, stubbed: Any
+    ) -> None:
+        """As before #3664: a link to a directory is refused without force,
+        and with it the link -- not the directory it points at -- is
+        replaced."""
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "KEEP").write_text("keep", encoding="utf-8")
+        destination = tmp_path / "out"
+        destination.mkdir()
+        package = destination / self._names()["package_name"]
+        package.symlink_to(elsewhere, target_is_directory=True)
+
+        with pytest.raises(PackageExportError, match="already exists"):
+            export_package(new_document(), destination, dev_mode=True)
+        assert package.is_symlink()
+
+        export_package(new_document(), destination, dev_mode=True, force=True)
+        assert not package.is_symlink()
+        assert (package / "pyproject.toml").is_file()
+        assert sorted(p.name for p in elsewhere.iterdir()) == ["KEEP"]
+
+    def test_a_link_to_a_file_is_still_no_directory(
+        self, tmp_path: Path, stubbed: Any
+    ) -> None:
+        file = tmp_path / "file"
+        file.write_text("", encoding="utf-8")
+        destination = tmp_path / "out"
+        destination.mkdir()
+        package = destination / self._names()["package_name"]
+        package.symlink_to(file)
+        with pytest.raises(PackageExportError, match="not a directory"):
+            export_package(new_document(), destination, dev_mode=True, force=True)
+        assert package.is_symlink()
+
+
 class TestCarlaClient:
     """The client is typesafe_carla, a plain dependency of the framework."""
 
@@ -2256,10 +2337,10 @@ class TestCarlaClient:
         assert "find-links" not in data.get("tool", {}).get("uv", {})
         assert not (package / "carla_wheels").exists()
 
-    def test_the_readme_names_the_client_and_its_prebuilt_package(
+    def test_the_readme_names_the_client_and_its_native_library(
         self, package: Path
     ) -> None:
-        """The client is typesafe_carla, whose wheel carries its CPython package.
+        """The client is typesafe_carla, whose wheel carries its native library.
 
         The README has to name the import a scenario uses -- never the official
         `carla` package -- and tell an offline installer that nothing has to be
@@ -2267,7 +2348,8 @@ class TestCarlaClient:
         """
         readme = (package / "README.md").read_text()
         assert "import typesafe_carla.carla as carla" in readme
-        assert "prebuilt" in readme
+        assert "native library its wheel carries" in readme
+        assert "compiles nothing" in readme
         assert "carla-*.whl" not in readme
         assert "extra" not in readme
 
@@ -2826,13 +2908,13 @@ class TestExportSelfCheck:
         assert wheelhouse is not None, result.log
         assert wheelhouse.root.is_dir()
         # The scenario's own wheel and the framework -- the two that are not
-        # on any index -- and the CARLA client with the Codon toolchain it
-        # pins, without which the scenario cannot import carla.
+        # on any index -- and the CARLA client, without which the scenario
+        # cannot import carla.
         names = " ".join(wheelhouse.wheels)
         assert "my_cut_in_scenario-" in names
         assert "autoware_carla_scenario-" in names
         assert "typesafe_carla-" in names
-        assert "typesafe_carla_toolchain-" in names
+        assert "typesafe_carla_toolchain-" not in names
         assert (wheelhouse.root / "requirements.txt").is_file()
         readme = (wheelhouse.root / "README.md").read_text()
         # The venv layout is the exporting platform's, because that is the only

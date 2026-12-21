@@ -58,10 +58,9 @@ On the machine you run `scenario` on (a SLURM submit host):
    batch is refused until 600 s (`SBATCH_IN_FLIGHT_SECONDS`) after it was
    made, saying that its sbatch timed out and to check `squeue --me`; after
    that a `resubmit` is taken -- one that would run the cases a still-queued
-   job also runs, so check `squeue --me` first. `status` and the viewer show
+   job also runs, so check `squeue --me` first. `status` shows
    such a submission as `no job id: sbatch timed out at <time>; the job may
-   exist all the same: check squeue --me`, its cases `unknown` in the viewer
-   (not `missing`), and `wait` says it has no job id to follow and where to
+   exist all the same: check squeue --me`, and `wait` says it has no job id to follow and where to
    look for the job (and, within those 600 s, that a `resubmit` is refused);
    `collect` reports each of its cases as `task <n> of submission <i> never
    started` with the same note, never `job None`, and (within those 600 s)
@@ -77,7 +76,9 @@ On the machine you run `scenario` on (a SLURM submit host):
    `batch_results.json`, as a local batch does, and exits 0 when every case
    passed. Ctrl-C cancels the batch's jobs: it says which, then `scancel`s,
    in one call and without asking `squeue` first, every job the batch's
-   submission records name -- each submission's array job and collect job,
+   submission records name on the default cluster (one on another cluster is
+   skipped, with the `scancel -M` that cancels it) -- each submission's
+   array job and collect job,
    as `scenario-slurm cancel` does, so also one resubmitted with `--force`
    beside the one followed -- says whether `scancel` succeeded (it reports an
    error for a job that had already ended too, so `scenario` then says that
@@ -104,8 +105,15 @@ Each task, on its node:
    (`backend_<name>-<array job id>_<task>.log`), so tasks never append to
    one file (#2247). What a local batch decides once
    for all its cases, every task decides the same, however the cases are
-   split into tasks (`cases_per_task`): the queue's settings (server, traffic,
-   `t4`, `t4scene`, world reset, backends) are the batch's first case's,
+   split into tasks (`cases_per_task`): the queue's settings (server, the
+   traffic backend, `t4`, `t4scene`, world reset, backends) are the batch's
+   first case's -- the cases must share the traffic backend's
+   `traffic.backend`, `traffic_manager.port` and `traffic.options`, or the
+   batch is refused before it is submitted, while each case runs with its own
+   `traffic.vehicles`, `traffic.pedestrians` and `traffic.bicycles` (#3568);
+   so must their `server` settings (#3572), their `backends` (#3575) and their
+   `odd` (#3573), refused alike and again by each task, once every case of it
+   is moved to the task's own ports --
    Rerun recordings are made when any case sets `rerun.enabled` (strict when
    any sets `rerun.strict`), and the canvas and the heavy metrics are the
    batch's. The manifest records which cases decide them
@@ -124,7 +132,13 @@ Each task, on its node:
    `SIGKILL` that ends a `scancel` after SLURM's `KillWait` (CARLA runs in a
    session of its own, which that signal misses): a small watchdog process of
    its own, started once the slot is taken, stops CARLA when the worker ends
-   without having done so, and keeps the slot locked until then.
+   without having done so, and keeps the slot locked until then. The worker,
+   that watchdog and the job script all find the simulator by the slot's
+   `-carla-rpc-port=<port>`, which CARLA carries, and so does the process
+   that leads the process group every server the framework launches runs in
+   (the one that stops the server when the run dies): they stop that whole
+   group, so a `server.backend=mini_carla` server, whose own command line
+   has no such argument, is found and stopped the same way (#3850).
 
 ## Following, collecting, resubmitting
 
@@ -139,7 +153,13 @@ scenario-slurm cancel   outputs/2026-10-18/12-00-00   # scancel the batch's jobs
 ```
 
 `cancel` gives `scancel` 60 s; one that has not returned by then is
-stopped, `cancel` says so on one line and exits 1. Ctrl-C prints
+stopped, `cancel` says so on one line and exits 1. Every command refuses a
+directory that holds no batch -- one that does not exist, an empty one, a
+file, or the date directory above the batch's -- with `Error: <dir> holds no
+SLURM batch (no <dir>/slurm/manifest.json)` and exit 1; `cancel` too, rather
+than finding no job to cancel. `cancel` asks only that the manifest be there,
+not that it can be read: it cancels the jobs the submission records name even
+when `status` cannot read the manifest. Ctrl-C prints
 `scenario-slurm: interrupted` and exits 130, except while a command follows
 a submission (`wait`, `resubmit --wait`), which stops as above
 (`launcher.cancel_on_interrupt`). The same 120 s limit on
@@ -167,9 +187,9 @@ Before the command, `--own-files` (`scenario-slurm --own-files collect
 outputs/...`) reads none of the batch's records -- its manifest, submission
 records, task statuses and case outcomes -- through a symbolic link, the
 record's own or a directory's between it and the batch directory
-(`slurm/results/`, say): one reached through a link is taken as missing. The
-results viewer runs `resubmit`, `collect` and `cancel` with it, as its SLURM
-panel shows no such record; without it, links are followed.
+(`slurm/results/`, say): one reached through a link is taken as missing:
+for a tool that runs `scenario-slurm` on batch directories other users can
+write. Without it, links are followed.
 
 A task that raised, every failed attempt of a case and a native crash in a
 task leave a [crash report](crash_reports.md) in the batch's `crash_reports/`,
@@ -185,16 +205,27 @@ without requeue, a `SIGKILL` for memory, `scancel -s KILL`, a hang past
 `KillWait`) writes no final state, and its status still says `running`; but
 as it starts, a task removes the outcome and outputs an earlier submission
 left for each of its cases (#2418), so such a case has none, not the earlier
-one counted as current. Where the case's task may still be queued
-or running (it has a job, and it has no status yet, or its status says
-`starting`, `waiting`, `building` or `running` -- or `cancelled`, which a
-task preempted and requeued says too), to wait for it with
-`scenario-slurm wait` (with `--submission <k>` when its submission is not the
-latest) if `squeue --me` still lists it and to `resubmit` once it has ended;
-where its submission is in flight, to try again once sbatch returns; where its
-sbatch timed out less than 600 s ago, to `collect` once the job ends if
-`squeue --me` lists it, and otherwise to `resubmit`, which is refused until
-those 600 s have passed unless with `--force`; and otherwise to `resubmit`. So
+one counted as current. Where the case's job is on another cluster
+([Configuration](#configuration)), whatever its task's state, `collect`
+advises to check it with `squeue -M <cluster> -j <job>`, to `collect` once it
+has ended, and then to `resubmit --force`. Where the case's task may still be
+queued or running (it has a job, and it has no status yet, or its status says
+`starting`, `waiting`, `building` or `running` -- or `cancelled`, which a task
+preempted and requeued says too), to wait for it with `scenario-slurm wait`
+(with `--submission <k>` when its submission is not the latest) if
+`squeue --me` still lists it and to `resubmit` once it has ended; where its
+submission is in flight, to try again once sbatch returns; where its sbatch
+timed out less than 600 s ago, to `collect` once the job ends if `squeue --me`
+lists it, and otherwise to `resubmit`, which is refused until those 600 s have
+passed unless with `--force`; and otherwise to `resubmit`. The hint on all the
+cases with no outcome gives the first of these that applies to any of them, in
+that order: a task that may still be queued or running, a submission in
+flight, an sbatch that timed out, a job on another cluster, a `resubmit` --
+the order in which `resubmit` names what refuses it. While the batch has a job
+on another cluster, every `resubmit` these messages and hints advise (and
+those on a stale outcome or one with no verdict) is a `resubmit --force`, to
+run once the batch's jobs on the default cluster have ended, since `--force`
+skips that check; the hints say so, once. So
 is a case whose recorded outcome holds no verdict -- no `result` object, or a
 `passed` that is not `true` or `false` (`"false"` and `1` are none) -- or a
 result that cannot be reported: a `message` that is missing or not a string,
@@ -206,8 +237,8 @@ always is readable; `rerun_recording` and `failure` may be missing. It did not
 pass, and `collect` reports it as `ERROR` naming its file; a `rerun_error` the
 task recorded for it is kept in `batch_results.json`, beside the
 `rerun_recording` the record names (one that names none has no recording to
-fail, and the error is left out). `status`, `wait` and the
-viewer count it as not passed: the results pages show it as an error.
+fail, and the error is left out). `status` and `wait`
+count it as not passed.
 An outcome is stale when the last submission that gave the case was to run
 it again and its task stopped (`failed` or `cancelled`) before it removed it,
 so the one there names an earlier submission: a task removes an earlier
@@ -216,8 +247,8 @@ runs the case, but one stopped before that -- or one of an earlier version,
 which removed it only before the case ran -- leaves it. Only an earlier
 submission's outcome is removed as the task starts: one naming the task's own
 submission or a later one (a `--force` resubmit running beside it) is kept.
-`collect` reports a stale outcome as `ERROR` saying so, `status` and the
-viewer count it as without a result (#2247), and `scenario-gate` counts it as
+`collect` reports a stale outcome as `ERROR` saying so, `status` counts it
+as without a result (#2247), and `scenario-gate` counts it as
 unrecorded whatever gate record is at its stem (#2418, [gate](gate.md)).
 `resubmit` submits again the cases with no outcome, no verdict or a stale
 one and those that raised on every attempt (`ERROR`); `--failed` adds the ones that ran and
@@ -238,8 +269,7 @@ the summary's verdict even when `batch_results.json` cannot be written, and
 writes `slurm/collected.json` after its hints, so the verdict is not lost
 (#1740).
 
-Two resubmits of one batch may run at once -- from two viewer tabs, or from
-the viewer and `scenario-slurm resubmit`. Each submission's record,
+Two resubmits of one batch may run at once -- from two shells, say. Each submission's record,
 `slurm/submissions/<k>.json`, is created exclusively before sbatch runs,
 which reserves its index `k`: a submitter that finds `k` taken takes the next
 one, so no record is written over and no job id lost. The record is
@@ -250,7 +280,8 @@ be; a reader never sees it empty. Until sbatch returns, its `job_id` is
 resubmit checks the submissions before it once more, and refuses should one
 be in flight or queued, so of two resubmits at once the later one submits
 nothing. A record whose sbatch fails is removed; one whose sbatch timed out
-or was interrupted is kept (above). One left with no job id by a
+or was interrupted is kept (above), and so is one whose job sbatch queued on
+another cluster ([Configuration](#configuration)). One left with no job id by a
 submitter that was killed stops counting as in flight 600 s
 (`SBATCH_IN_FLIGHT_SECONDS`) after it was made. `wait` follows a
 submission only once it has a job id: on one still in flight it asks `squeue`
@@ -260,24 +291,17 @@ has returned; on one whose sbatch timed out, that the job may exist (check
 it says the record is stale. `status` asks `squeue` nothing about a
 submission with no job id either: it never reads as a job that ended, but as
 `no job id yet (sbatch in flight)`, as one whose sbatch timed out (above), or
-as a stale record; the viewer shows its cases pending, unknown or missing
-respectively.
+as a stale record.
 A record that cannot be read
 (empty, or not a JSON object) refuses a resubmit for as long after the file
 was last modified, then is ignored with a warning. The other readers skip
 such a record with a warning naming it: `status` lists it as unreadable,
 `cancel` says it skipped it (cancel its job with `scancel` if it had one),
-`collect` counts its cases as not submitted by it, and the viewer's batch page
-shows the batch with a note on that submission.
+and `collect` counts its cases as not submitted by it.
 `collect` can be run any number of times.
 
 `sacct` is not needed: the batch is followed through `squeue` and the files the
 tasks write.
-
-The result viewer does the same from its pages: its run panel submits a
-batch with `launcher=slurm`, and a SLURM batch's page shows its cases, jobs
-and tasks as they run and resubmits, collects or cancels it
-([Running through SLURM](usage.md#running-through-slurm)).
 
 ## Configuration
 
@@ -318,9 +342,10 @@ expanded.
 | `port_base`, `port_slots` | `20000`, `1000` | where the tasks' port slots are ([Ports](#ports)); `port_base` at least 1024, `port_slots` at least 1, and every slot's ports within 65535 |
 | `port_lock_dir` | `null` | where the slots' locks are; `null`: `/dev/shm/acs-slurm-ports-<uid>` (per user, so slots are exclusive among your own tasks only), else `/tmp/acs-slurm-ports-<uid>`, each used only if private; users sharing nodes set one group directory ([Ports](#ports)) |
 
-Each value is checked before anything is written, and one of the wrong type is
-refused with an error naming its key (`launcher.<key>`), never quietly read
-as something else:
+Each value is checked before a scenario is built or the batch's directory
+made, and one of the wrong type is refused with an error naming its key
+(`launcher.<key>`), never quietly read as something else: one `Error: ...`
+line, exit 1, and no crash report:
 
 - The counts (`cpus_per_task`, `array_parallelism`, `cases_per_task`),
   `signal_grace_seconds`, `port_base` and `port_slots` are whole numbers: `2`,
@@ -353,10 +378,36 @@ as something else:
   cluster, so following, `resubmit`'s check that the batch is not running,
   and `cancel` would miss it. Should `sbatch` report a cluster all the same
   (`SBATCH_CLUSTERS` in the environment), the submission fails, naming the
-  job to `scancel -M` (#2247).
+  job to `scancel -M` (#2247). That job is queued all the same, and its
+  tasks read their cases from its submission record, so the record is kept
+  (#3673), naming the job (`job_id`) and its `cluster`: its index is not
+  given to another submission. Nothing asks the default cluster's `squeue`
+  or `scancel` about it, which would not find it, or would take another job
+  of the same id for it: a `resubmit` is refused (`squeue could not tell
+  whether job(s) <job> (on cluster <cluster>: squeue -M <cluster>) ...`)
+  unless it is passed `--force`. The refusal never clears by itself:
+  launcher=slurm cannot tell when that job ends, so every `resubmit` of the
+  batch needs `--force` for as long as the record exists -- pass it once
+  the job has ended or been cancelled. No command retires the record:
+  removing it would give its index, and the job script its tasks ran, to
+  the next submission. `status` shows the submission as
+  `job <job> on cluster <cluster>`, with the `squeue -M` and `scancel -M`
+  commands; `cancel` and Ctrl-C skip the job, saying
+  `scancel -M <cluster> <job>` cancels it; `wait` does not follow it and exits
+  non-zero; and `collect` names it as `job <job> on cluster <cluster>`,
+  advising to check it with `squeue -M`, `collect` once it has ended, then
+  `resubmit --force`. A collect job `sbatch` sent to another cluster is
+  recorded likewise (`collect_job_id`, `collect_cluster`, beside
+  `collect_error`; `scenario` says it went to that cluster), and `cancel`
+  skips it the same way.
 - `0`, `false` or `[]` is a value, checked as any other, never read as
   unset; `launcher.type` is `local` only when it is missing or null (`""`,
   `false` or `0` is refused).
+
+What is refused before the manifest is written -- an output directory holding
+a batch already, a line break or a backslash in it, or one not under the
+working directory with `launcher.remote_cwd` -- ends the same way: one
+`Error: ...` line, exit 1, and no crash report.
 
 `cases_per_task` trades a task's start -- CARLA takes about 50 s to start, and
 a driver policy about as long to load -- against how evenly the cases spread
@@ -391,7 +442,7 @@ or `launcher.python`) and its environment:
    from another shell runs the cases as they were submitted;
 3. `launcher.setup` runs, in the directory the batch was submitted from
    (`launcher.remote_cwd` with it), whichever directory `sbatch` ran in -- a
-   resubmit from the batch's directory or the viewer included -- so a
+   resubmit from the batch's directory included -- so a
    relative `source .venv/bin/activate` finds the batch's venv; and with
    `set +u`, so a script that reads an unset variable
    (`source /opt/ros/humble/setup.bash`, colcon's, Lmod's) does not end the
@@ -418,6 +469,12 @@ With `launcher.remote_cwd` set, none of this comes from the submit host: the
 job has the environment SLURM gives it on the node (`export: NONE`), the
 variables `env_passthrough` names only when it is given, then `setup` and
 `env` ([A submit host with other paths](#a-submit-host-with-other-paths)).
+
+Either way the worker selects the CARLA client its cases' `server.backend`
+needs before it imports typesafe_carla -- mini-carla's ue58-dev
+(`TYPESAFE_CARLA_CARLA_REF`, [The client](mini_carla.md#the-client)), as
+`scenario` does -- unless `launcher.env` sets `TYPESAFE_CARLA_CARLA_REF`
+itself.
 
 A config that reads the environment (`${oc.env:ONEPLANNER_MAP_DIR}`) is
 resolved in the task too; a case whose config resolves differently there than
@@ -625,7 +682,8 @@ another's `auto` build uses it rather than build again.
   uses `--mem` only to schedule, so set it, and `array_parallelism`, to what
   the node has.
 - **Shared state.** The tasks share the map caches (`~/autoware_data/maps`), the
-  map files a driver policy reads (`driver.map_dir`) and the batch's output
+  map files a driver policy reads (`driver.map_dir`, by default under the
+  user's `~/.cache`) and the batch's output
   directory, so these must be on a file system every node sees. Map files,
   and the OpenDRIVE a run captures from the loaded world on a map's first run,
   are written atomically, so tasks that fill a cache at once do not break it.

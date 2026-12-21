@@ -218,7 +218,7 @@ def write_batch_result_json(
 
     With *pending*, each name past *results* (a case the batch has not run,
     or never will: it was cut short) is written too, as SLURM's cases without
-    an outcome are (``ui.cases``): ``"passed": null``, ``"pending": true``,
+    an outcome are (``run_results.cases``): ``"passed": null``, ``"pending": true``,
     its *overrides* when they are given.  Without it those names are left
     out.
 

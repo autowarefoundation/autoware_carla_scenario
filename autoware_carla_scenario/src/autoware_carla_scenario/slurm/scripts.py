@@ -92,13 +92,13 @@ class BatchPaths:
     :class:`~autoware_carla_scenario.slurm.manifest.BatchLayout` derives from
     it, and reads the files.
 
-    With *own_files* (the results viewer's, #2549), the batch's records are
-    read only when they are its own: neither the file nor a directory
-    between it and *batch_dir* (``slurm``, ``slurm/results``, ...) is a
-    symbolic link, which may name a file outside the viewer's base
+    With *own_files* (#2549), the batch's records are read only when they
+    are their own: neither the file nor a directory between it and
+    *batch_dir* (``slurm``, ``slurm/results``, ...) is a symbolic link,
+    which may name a file outside the directory a tool serves
     (:meth:`own`).  One that is not is taken as missing.  The
     ``scenario-slurm`` commands follow links, as they always have, unless
-    given ``--own-files`` (as the viewer runs them).
+    given ``--own-files``.
     """
 
     batch_dir: Path
@@ -343,7 +343,7 @@ def job_script(
         ]
     else:
         # sbatch starts the job where it was run, which for a resubmit (from
-        # the batch's directory, or the viewer) is not where the batch was
+        # the batch's directory) is not where the batch was
         # submitted from: launcher.setup (source .venv/bin/activate) runs in
         # the batch's working directory, as the worker does (#2483).
         lines += [
@@ -385,12 +385,30 @@ def job_script(
         "done",
         "",
         "# The worker stops its CARLA however it ends, and removes the port file",
-        "# once it has; if it was killed outright, its CARLA is stopped here.",
+        "# once it has; if it was killed outright, its CARLA is stopped here:",
+        "# what carries the port's marker, and the process group one of them",
+        "# leads -- the server's, led by its watchdog, mini-carla's too.",
         'if [ -s "$PORT_FILE" ]; then',
         '  port=$(cat "$PORT_FILE")',
-        '  if pkill -TERM -f -- "-carla-rpc-port=${port}( |$)"; then',
+        '  marker="-carla-rpc-port=${port}( |$)"',
+        "  # The groups whose leader carries the marker now: found again before",
+        "  # the SIGKILL, as a group gone meanwhile may have left its id to",
+        "  # another one.  Nothing here may stop the script under a set -e.",
+        "  marked_groups() {",
+        '    for pid in $(pgrep -f -- "$marker"); do',
+        '      if [ "$(ps -o pgid= -p "$pid" | tr -d " ")" = "$pid" ]; then',
+        '        printf " -%s" "$pid"',
+        "      fi",
+        "    done",
+        "    true",
+        "  }",
+        "  groups=$(marked_groups)",
+        '  if pkill -TERM -f -- "$marker"; then',
+        '    [ -z "$groups" ] || kill -TERM -- $groups 2>/dev/null || true',
         "    sleep 5",
-        '    pkill -KILL -f -- "-carla-rpc-port=${port}( |$)"',
+        "    groups=$(marked_groups)",
+        '    [ -z "$groups" ] || kill -KILL -- $groups 2>/dev/null || true',
+        '    pkill -KILL -f -- "$marker" || true',
         "  fi",
         '  rm -f "$PORT_FILE"',
         "fi",

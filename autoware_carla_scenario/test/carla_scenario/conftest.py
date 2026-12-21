@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import os
 import socket
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, TypeVar
 
 import pytest
 
@@ -102,6 +105,51 @@ def umask_022() -> Iterator[None]:
         os.umask(previous)
 
 
+_T = TypeVar("_T")
+
+
+def _release_fifos(root: Path) -> None:
+    """Open each FIFO under *root* for writing, without blocking, and close
+    it: a reader blocked opening one returns, and reads its end of file."""
+    for path in root.rglob("*"):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:  # Not a FIFO, or no reader is waiting on it.
+            continue
+        os.close(fd)
+
+
+@pytest.fixture
+def promptly(tmp_path: Path) -> Callable[..., Any]:
+    """Call ``function(*args)`` and return what it returns, failing the test
+    if it has not returned within 30 seconds rather than hanging it: a FIFO
+    under ``tmp_path`` blocks whoever opens it to read until a writer comes
+    (#3591).  A call still blocked is released (each FIFO under ``tmp_path``
+    opened for writing) before the test fails."""
+
+    def call(function: Callable[..., _T], *args: Any) -> _T:
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["value"] = function(*args)
+            except BaseException as exc:  # Re-raised in the test's thread.
+                box["error"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(30.0)
+        if thread.is_alive():
+            _release_fifos(tmp_path)
+            thread.join(5.0)
+            pytest.fail(f"{function.__name__} blocked (on a FIFO?)")
+        if "error" in box:
+            raise box["error"]
+        return box["value"]  # type: ignore[no-any-return]
+
+    return call
+
+
 @pytest.fixture
 def free_port() -> Iterator[int]:
     """A local TCP port nothing listens on, for as long as the test runs.
@@ -118,6 +166,18 @@ def free_port() -> Iterator[int]:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(("localhost", 0))
         yield int(probe.getsockname()[1])
+
+
+@pytest.fixture(autouse=True)
+def _server_version_forgotten() -> Iterator[None]:
+    """Forget the server version a test's version check recorded
+    (``carla_release.note_server_version``), so a mini-carla one does not
+    make the next test's followers steer by their vehicles' response."""
+    from autoware_carla_scenario import carla_release
+
+    carla_release.note_server_version(None)
+    yield
+    carla_release.note_server_version(None)
 
 
 @pytest.fixture(autouse=True)
@@ -225,6 +285,26 @@ def _vehicle_entity_run_state_cleared() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _ego_motion_forgotten() -> Iterator[None]:
+    """Forget the ego's motion and the values a replay publishes that a test
+    left behind.
+
+    Only the replay of a run's frames (``metric_batch``) tracks the ego's
+    motion, and it puts back what the module held when it ends.  A test that
+    calls ``track_ego_motion`` itself (``test_metrics``' weaving tests) leaves
+    the motion of its fake ego, whose id a later test's fake ego shares: a
+    live read of an impact metric there would find it tracked and read 0.0,
+    no impact, where a live run reads None (#3830).
+    """
+    from autoware_carla_scenario import metrics
+
+    yield
+    metrics.reset_ego_motion()
+    metrics._RUN.clear()
+    metrics._RUN["weight"] = None
+
+
+@pytest.fixture(autouse=True)
 def _switched_lights_forgotten() -> Iterator[None]:
     """Forget the episode whose lights a test switched.
 
@@ -236,3 +316,54 @@ def _switched_lights_forgotten() -> Iterator[None]:
 
     yield
     world_reset._LIGHTS_SWITCHED.clear()
+
+
+@pytest.fixture(autouse=True)
+def _scenario_registry_left_as_found() -> Iterator[None]:
+    """Put back the scenarios and config directories the registry held when
+    a test started.
+
+    The registry is module-level: a scenario, document or config directory a
+    test registered (``preview.main`` registers the previewed document and its
+    ``conf``) would stay registered for every later test of the same xdist
+    worker, and a ``'*'`` pattern there would match it (#3646).  The tables
+    the test found are refilled in place, so a test that swapped them with
+    ``monkeypatch`` is undone whichever teardown runs first.  For the same
+    reason every module attribute is read once, here, and never at teardown:
+    ``monkeypatch``, which other autouse fixtures request, may be torn down
+    after this fixture, and an attribute read then would be the test's copy
+    (#3781).
+
+    Two things a test may do once per process are kept consistent with that:
+    whether the plugins were loaded is put back too, so a later call walks
+    them again and registers the framework's config directory the restored
+    list lacks; and the built-in scenarios a first import of
+    ``examples.run`` registered during the test stay registered, since that
+    import does not run again.
+    """
+    from autoware_carla_scenario import registry
+
+    tables = (
+        registry._SCENARIO_REGISTRY,
+        registry._SCENARIO_CLASSES,
+        registry._SCENARIO_DOCUMENTS,
+    )
+    found = [dict(table) for table in tables]
+    conf_dirs = registry._CONF_DIRS
+    found_conf_dirs = list(conf_dirs)
+    # The table itself, not only its names: a test may swap the attribute
+    # for another table (``TestPluginCollisions`` empties it) after a first
+    # import of ``examples.run`` filled the real one, and the names read from
+    # that table would keep none of those built-ins (#3781).
+    builtins = registry._BUILTIN_SCENARIOS
+    found_builtins = set(builtins)
+    plugins_loaded = registry._plugins_loaded
+    yield
+    new_builtins = set(builtins) - found_builtins
+    for table, copy in zip(tables, found):
+        kept = {name: table[name] for name in new_builtins if name in table}
+        table.clear()
+        table.update(copy)
+        table.update(kept)
+    conf_dirs[:] = found_conf_dirs
+    registry._plugins_loaded = plugins_loaded

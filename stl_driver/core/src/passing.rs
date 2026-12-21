@@ -1,0 +1,924 @@
+//! Passing a stopped vehicle, decided by STL (`passing.py`).
+//!
+//! The driving rules keep the ego in a corridor round its route, so a vehicle
+//! stopped in that corridor is something the ego would queue behind for
+//! ever: every rule holds while it waits, and `makes_progress` excuses it.
+//! When the passing rules ([`crate::rules::build_passing_rules`]) say so, the
+//! route is shifted sideways round the vehicle and the driving rules plan on
+//! the shifted route -- `collision_free` still guards the manoeuvre.
+//!
+//! The signal is the ego's recent past, sampled every `sample_s` from now
+//! backwards (index 0 is now): `BLOCKED`, `PARKED`, `RED`, the candidate
+//! `PASS`, and `PASSING`, what the policy did last step. "Stay" and "pass"
+//! are both evaluated and the more robust taken; a tie keeps what the policy
+//! was doing.
+
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::StlDriverConfig;
+use crate::frenet::{dist, RouteTable, P2};
+use crate::perception::{disc_layout, discs_in_lane, shared_disc_count};
+use crate::rollout::abreast_gap_m;
+use crate::ruleset::RuleSet;
+use crate::signals::Signal;
+use crate::Error;
+
+/// The constants the passing rules and the shift are written with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Passing {
+    /// How long a stopped vehicle has to have blocked us before we go round,
+    /// s: long enough that one pulling away is not overtaken.
+    #[serde(with = "crate::jsonf::num")]
+    pub wait_s: f64,
+    /// Spacing of the history signal, s.
+    #[serde(with = "crate::jsonf::num")]
+    pub sample_s: f64,
+    /// Below this speed a vehicle counts as stopped, m/s.
+    #[serde(with = "crate::jsonf::num")]
+    pub stopped_speed_mps: f64,
+    /// How far ahead of the ego's front a stopped vehicle blocks us, m.
+    #[serde(with = "crate::jsonf::num")]
+    pub reach_m: f64,
+    /// How far off the route's centreline a stopped vehicle's centre must sit
+    /// to count as parked rather than queued, m.
+    #[serde(with = "crate::jsonf::num")]
+    pub aside_m: f64,
+    /// Largest angle between a stopped vehicle and the route at which it
+    /// still lies along the lane and can be parked, deg.
+    #[serde(with = "crate::jsonf::num")]
+    pub aligned_deg: f64,
+    /// Room kept between the ego's side and the side of what it passes, m:
+    /// the least edge-to-edge gap of a pass. The shift keeps more when
+    /// `collision_free` needs more ([`PassClearance::centre_gap_m`]).
+    #[serde(with = "crate::jsonf::num")]
+    pub side_margin_m: f64,
+    /// Largest shift asked for, m: about a lane.
+    #[serde(with = "crate::jsonf::num")]
+    pub max_shift_m: f64,
+    /// Distance over which the shift is taken on and given back, m.
+    #[serde(with = "crate::jsonf::num")]
+    pub taper_m: f64,
+    /// Magnitude of the gate columns.
+    #[serde(with = "crate::jsonf::num")]
+    pub gate: f64,
+}
+
+impl Default for Passing {
+    fn default() -> Self {
+        Passing {
+            wait_s: 3.0,
+            sample_s: 0.1,
+            stopped_speed_mps: 0.3,
+            reach_m: 20.0,
+            aside_m: 0.3,
+            aligned_deg: 30.0,
+            side_margin_m: 0.6,
+            max_shift_m: 3.5,
+            taper_m: 12.0,
+            gate: 10.0,
+        }
+    }
+}
+
+impl Passing {
+    /// Samples in the history signal: now and `wait_s` back.
+    pub fn n_samples(&self) -> usize {
+        crate::config::round_half_even(self.wait_s / self.sample_s) as usize + 1
+    }
+
+    /// Index of the oldest sample.
+    pub fn last(&self) -> usize {
+        self.n_samples() - 1
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        for (name, value) in [
+            ("wait_s", self.wait_s),
+            ("sample_s", self.sample_s),
+            ("stopped_speed_mps", self.stopped_speed_mps),
+            ("reach_m", self.reach_m),
+            ("aligned_deg", self.aligned_deg),
+            ("side_margin_m", self.side_margin_m),
+            ("max_shift_m", self.max_shift_m),
+            ("taper_m", self.taper_m),
+            ("gate", self.gate),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(Error::new(format!(
+                    "{name} must be positive, got {}",
+                    crate::config::py_float(value)
+                )));
+            }
+        }
+        if self.aligned_deg > 90.0 {
+            return Err(Error::new(format!(
+                "aligned_deg must be at most 90, got {}",
+                crate::config::py_float(self.aligned_deg)
+            )));
+        }
+        if !self.aside_m.is_finite() || self.aside_m < 0.0 {
+            return Err(Error::new(format!(
+                "aside_m must be non-negative, got {}",
+                crate::config::py_float(self.aside_m)
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Column index of each quantity in the passing signal (`PCol`).
+pub mod pcol {
+    pub const BLOCKED: usize = 0;
+    pub const PARKED: usize = 1;
+    pub const RED: usize = 2;
+    pub const PASS: usize = 3;
+    pub const PASSING: usize = 4;
+    pub const N_COLUMNS: usize = 5;
+}
+
+/// The passing signal's column names.
+pub const PASSING_COLUMNS: [&str; pcol::N_COLUMNS] =
+    ["blocked", "parked", "red", "pass", "passing"];
+
+/// A vehicle in the rig frame, as [`find_stopped_obstacle`] takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehicleBox {
+    pub centre: P2,
+    /// Unit heading along its length.
+    pub heading: P2,
+    pub speed_mps: f64,
+    pub length_m: f64,
+    pub width_m: f64,
+    /// `heading` is a stand-in for one the runtime could not report.
+    pub heading_unknown: bool,
+}
+
+/// A box: its centre, unit heading along its length, length and width.
+pub type BoxXY = (P2, P2, f64, f64);
+
+/// How far outside a box gone round a point still counts as on it, m.
+pub const ON_BOX_M: f64 = 0.5;
+
+/// How near the centres of two boxes, seen a step apart, are to be taken
+/// for one vehicle's, m.
+pub const SAME_BOX_M: f64 = 1.0;
+
+/// Whether `p` lies in `b` grown by `margin_m`.
+pub fn in_box(p: P2, (centre, heading, length_m, width_m): BoxXY, margin_m: f64) -> bool {
+    let r = [p[0] - centre[0], p[1] - centre[1]];
+    let along = r[0] * heading[0] + r[1] * heading[1];
+    let across = r[0] * -heading[1] + r[1] * heading[0];
+    along.abs() <= length_m / 2.0 + margin_m && across.abs() <= width_m / 2.0 + margin_m
+}
+
+/// Whether `p` is on one of `boxes`, the vehicles a pass goes round: in
+/// one, grown by [`ON_BOX_M`].
+pub fn on_any_box(boxes: &[BoxXY], p: P2) -> bool {
+    boxes.iter().any(|&b| in_box(p, b, ON_BOX_M))
+}
+
+/// Whether `a` and `b` are the vehicles of one pass: a vehicle of one is
+/// one of the other, its centre within [`SAME_BOX_M`]. A group gone round
+/// stays the same pass as long as any one of its vehicles is still in it.
+pub fn share_a_box(a: &[BoxXY], b: &[BoxXY]) -> bool {
+    a.iter()
+        .any(|&(p, ..)| b.iter().any(|&(q, ..)| dist(p, q) < SAME_BOX_M))
+}
+
+/// A stopped vehicle in our corridor, in the route's Frenet frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ObstacleFields", into = "ObstacleFields")]
+pub struct Obstacle {
+    /// Nearest and farthest station of its box along the route, m.
+    pub rear_m: f64,
+    pub front_m: f64,
+    /// Signed offset of its centre from the route, positive left, m.
+    pub offset_m: f64,
+    /// Half its extent across the route, m.
+    pub half_width_m: f64,
+    /// How far across the route its discs (`collision_free`'s, as
+    /// perception lays them out) reach from its centre, m.
+    pub disc_reach_m: f64,
+    /// The box of every vehicle it stands for -- more than one when
+    /// vehicles are joined as one ([`Obstacle::joined`]) -- in the rig
+    /// frame, nearest first: the one the ego comes to first. Never empty.
+    pub boxes: Vec<BoxXY>,
+    /// Cosine of the angle between it and the route, either way along; 0
+    /// (across the lane) when its heading is unknown.
+    pub alignment: f64,
+}
+
+/// An [`Obstacle`] as the golden fixtures write it: its first box flat,
+/// the boxes joined on to it after.
+#[derive(Serialize, Deserialize)]
+struct ObstacleFields {
+    rear_m: f64,
+    front_m: f64,
+    offset_m: f64,
+    half_width_m: f64,
+    disc_reach_m: f64,
+    centre_xy: P2,
+    heading_xy: P2,
+    length_m: f64,
+    width_m: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joined_boxes: Vec<BoxXY>,
+    alignment: f64,
+}
+
+impl From<ObstacleFields> for Obstacle {
+    fn from(f: ObstacleFields) -> Obstacle {
+        let first = (f.centre_xy, f.heading_xy, f.length_m, f.width_m);
+        Obstacle {
+            rear_m: f.rear_m,
+            front_m: f.front_m,
+            offset_m: f.offset_m,
+            half_width_m: f.half_width_m,
+            disc_reach_m: f.disc_reach_m,
+            boxes: std::iter::once(first).chain(f.joined_boxes).collect(),
+            alignment: f.alignment,
+        }
+    }
+}
+
+impl From<Obstacle> for ObstacleFields {
+    fn from(o: Obstacle) -> ObstacleFields {
+        let mut boxes = o.boxes.into_iter();
+        let (centre_xy, heading_xy, length_m, width_m) = boxes
+            .next()
+            .expect("an obstacle stands for one vehicle at least");
+        ObstacleFields {
+            rear_m: o.rear_m,
+            front_m: o.front_m,
+            offset_m: o.offset_m,
+            half_width_m: o.half_width_m,
+            disc_reach_m: o.disc_reach_m,
+            centre_xy,
+            heading_xy,
+            length_m,
+            width_m,
+            joined_boxes: boxes.collect(),
+            alignment: o.alignment,
+        }
+    }
+}
+
+impl Obstacle {
+    /// How far off the centreline it sits, m.
+    pub fn aside(&self) -> f64 {
+        self.offset_m.abs()
+    }
+
+    /// It and `next`, parked on from it on the same side, as one obstacle:
+    /// from its rear to the farther front, as far across as whichever needs
+    /// the wider shift ([`pass_shift`]), `next`'s boxes after its own.
+    pub fn joined(
+        mut self,
+        next: Obstacle,
+        geometry: &PassGeometry,
+        passing: &Passing,
+    ) -> Obstacle {
+        let wider = |o: &Obstacle| pass_shift(o, geometry, 0.0, passing).abs();
+        if wider(&next) > wider(&self) {
+            self.offset_m = next.offset_m;
+            self.half_width_m = next.half_width_m;
+            self.disc_reach_m = next.disc_reach_m;
+            self.alignment = next.alignment;
+        }
+        self.rear_m = self.rear_m.min(next.rear_m);
+        self.front_m = self.front_m.max(next.front_m);
+        self.boxes.extend(next.boxes);
+        self
+    }
+}
+
+/// The four corners of a box: `+along+across, +along-across, -along+across,
+/// -along-across`.
+pub(crate) fn corners(centre: P2, heading: P2, length: f64, width: f64) -> [P2; 4] {
+    let along = [heading[0] * length / 2.0, heading[1] * length / 2.0];
+    let across = [-heading[1] * width / 2.0, heading[0] * width / 2.0];
+    let at = |a: f64, c: f64| {
+        [
+            centre[0] + a * along[0] + c * across[0],
+            centre[1] + a * along[1] + c * across[1],
+        ]
+    };
+    [at(1.0, 1.0), at(1.0, -1.0), at(-1.0, 1.0), at(-1.0, -1.0)]
+}
+
+/// The nearest stopped vehicle in our corridor, ahead or still alongside
+/// (`find_stopped_obstacle`): one whose box reaches across the ego's side,
+/// or that holds up an ego driving the route all the same -- beside it
+/// `collision_free` could not hold, or perception follows it as a lead (a
+/// disc's centre within `lead_capture_half_width_m`) -- so the ego would
+/// queue behind it for ever.
+///
+/// Parked vehicles one after another on the same side, each less than
+/// [`PassGeometry::merge_gap_m`] on from the last, are one obstacle
+/// ([`Obstacle::joined`]), held until the ego's rear is past the last one's
+/// front: going round only the first, the shift would be given back into
+/// the next. Only a pass `under_way` holds on to vehicles the ego is already
+/// past: otherwise one behind it would size a pass that has yet to start.
+pub fn find_stopped_obstacle(
+    actors: &[VehicleBox],
+    table: &RouteTable,
+    station0_m: f64,
+    under_way: bool,
+    geometry: &PassGeometry,
+    passing: &Passing,
+) -> Option<Obstacle> {
+    // Laid out as perception lays out every actor in view.
+    let n_discs = shared_disc_count(
+        actors.iter().map(|a| [a.length_m, a.width_m]),
+        geometry.footprint_max_inflation_m,
+    );
+    let mut found: Vec<Obstacle> = actors
+        .iter()
+        .filter(|a| a.speed_mps <= passing.stopped_speed_mps)
+        .filter_map(|a| blocking(a, table, geometry, n_discs))
+        .collect();
+    // `sort_by` is stable: of equal rears, the first actor leads.
+    found.sort_by(|a, b| a.rear_m.total_cmp(&b.rear_m));
+    let merge_gap_m = geometry.merge_gap_m(passing);
+    // Let go of once the ego's rear is past its front.
+    let let_go_m = station0_m - geometry.ego_rear_m;
+    let held = |o: &Obstacle| o.front_m >= let_go_m;
+    // A joined obstacle is parked if the ones joined are.
+    let parked = |o: &Obstacle| is_parked(o, geometry, passing);
+    let mut found = found.into_iter().filter(|o| under_way || held(o));
+    let mut obstacle = found.next()?;
+    for next in found {
+        let joins = next.offset_m.signum() == obstacle.offset_m.signum()
+            && next.rear_m - obstacle.front_m < merge_gap_m
+            && parked(&obstacle)
+            && parked(&next);
+        obstacle = if joins {
+            obstacle.joined(next, geometry, passing)
+        } else if held(&obstacle) {
+            break;
+        } else {
+            next
+        };
+    }
+    (held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + passing.reach_m)
+        .then_some(obstacle)
+}
+
+/// `a`, a stopped vehicle, as an [`Obstacle`] if it is in our corridor
+/// ([`find_stopped_obstacle`]), its discs laid out `n_discs` to a vehicle.
+fn blocking(
+    a: &VehicleBox,
+    table: &RouteTable,
+    geometry: &PassGeometry,
+    n_discs: usize,
+) -> Option<Obstacle> {
+    let projected = corners(a.centre, a.heading, a.length_m, a.width_m).map(|c| table.project(c));
+    let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let front = projected
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (centre_s, centre_offset) = table.project(a.centre);
+    let near_edge = projected
+        .iter()
+        .map(|p| p.1.abs())
+        .fold(f64::INFINITY, f64::min);
+    let low = projected.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let high = projected
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let straddles = low < 0.0 && 0.0 < high;
+    let (disc_offsets, disc_radius) = disc_layout(a.length_m, a.width_m, n_discs);
+    let disc_reach = disc_offsets
+        .iter()
+        .map(|o| {
+            let p = [
+                a.centre[0] + o * a.heading[0],
+                a.centre[1] + o * a.heading[1],
+            ];
+            (table.project(p).1 - centre_offset).abs()
+        })
+        .fold(0.0, f64::max)
+        + disc_radius;
+    let blocks = straddles
+        || near_edge < geometry.ego_half_width_m
+        || centre_offset.abs() < geometry.disc_gap_m(disc_reach)
+        || discs_in_lane(
+            a.centre,
+            a.heading,
+            a.length_m,
+            a.width_m,
+            &disc_offsets,
+            a.heading_unknown,
+            table,
+            geometry.lead_capture_half_width_m,
+        );
+    if !blocks {
+        return None;
+    }
+    let (ahead_s, _) = table.project([a.centre[0] + a.heading[0], a.centre[1] + a.heading[1]]);
+    Some(Obstacle {
+        rear_m: rear,
+        front_m: front,
+        offset_m: centre_offset,
+        half_width_m: projected
+            .iter()
+            .map(|p| (p.1 - centre_offset).abs())
+            .fold(f64::NEG_INFINITY, f64::max),
+        disc_reach_m: disc_reach,
+        boxes: vec![(a.centre, a.heading, a.length_m, a.width_m)],
+        // An unknown heading is never taken for one along the lane: the
+        // stand-in would make it parked, and passable, by how the road
+        // happens to lie.
+        alignment: if a.heading_unknown {
+            0.0
+        } else {
+            (ahead_s - centre_s).abs().min(1.0)
+        },
+    })
+}
+
+/// What the passing rules read of the past: `(time_s, blocked, parked,
+/// red)` per policy step, newest last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PassingHistory {
+    pub entries: VecDeque<(f64, bool, bool, bool)>,
+}
+
+impl PassingHistory {
+    pub fn record(&mut self, time_s: f64, blocked: bool, parked: bool, red: bool, keep_s: f64) {
+        self.entries.push_back((time_s, blocked, parked, red));
+        while self
+            .entries
+            .front()
+            .is_some_and(|e| e.0 < time_s - keep_s - 1.0)
+        {
+            self.entries.pop_front();
+        }
+    }
+}
+
+/// The `[n_samples, 5]` signal for one candidate (`passing_signal`): sample
+/// `k` holds the newest entry at or before `now_s - k * sample_s`; a time
+/// before the oldest entry reads as not blocked.
+pub fn passing_signal(
+    history: &PassingHistory,
+    now_s: f64,
+    candidate: bool,
+    passing_now: bool,
+    passing: &Passing,
+) -> Signal<f64> {
+    let gate = passing.gate;
+    let flag = |on: bool| if on { gate } else { -gate };
+    let n = passing.n_samples();
+    let mut signal = Signal::<f64>::filled(n, pcol::N_COLUMNS, -gate);
+    let times: Vec<f64> = history.entries.iter().map(|e| e.0).collect();
+    for k in 0..n {
+        let at = now_s - k as f64 * passing.sample_s + 1e-6;
+        let count = times.partition_point(|t| *t <= at);
+        if count == 0 {
+            continue;
+        }
+        let (_, blocked, parked, red) = history.entries[count - 1];
+        signal.set(k, pcol::BLOCKED, flag(blocked));
+        signal.set(k, pcol::PARKED, flag(parked));
+        signal.set(k, pcol::RED, flag(red));
+    }
+    for k in 0..n {
+        signal.set(k, pcol::PASS, flag(candidate));
+        signal.set(k, pcol::PASSING, flag(passing_now));
+    }
+    signal
+}
+
+/// Whether the passing rules are better satisfied by passing than by
+/// staying, and both scores, `(stay, go)`; a tie keeps `passing_now`
+/// (`choose_pass`).
+pub fn choose_pass(
+    rules: &RuleSet,
+    history: &PassingHistory,
+    now_s: f64,
+    passing_now: bool,
+    passing: &Passing,
+) -> (bool, (f64, f64)) {
+    let score = |candidate| {
+        rules.spec_robustness(&passing_signal(
+            history,
+            now_s,
+            candidate,
+            passing_now,
+            passing,
+        ))
+    };
+    let stay = score(false);
+    let go = score(true);
+    if go == stay {
+        return (passing_now, (stay, go));
+    }
+    (go > stay, (stay, go))
+}
+
+/// Room the shift keeps beyond what `collision_free` needs, m: without it a
+/// pass sized exactly to the rule's boundary leaves the plan no robustness
+/// to make progress with.
+pub const CLEARANCE_EPSILON_M: f64 = 0.05;
+
+/// How long a pass has to have stood still before it widens its shift, s:
+/// the passing rules have already waited `Passing::wait_s` to commit to it.
+pub(crate) const STALL_WAIT_S: f64 = 1.0;
+
+/// How fast a stalled pass widens its shift, m/s.
+pub(crate) const STALL_WIDEN_MPS: f64 = 0.5;
+
+/// The ego as passing sees it, from the config alone: its box, and the
+/// discs `collision_free` judges it by (`rollout::clearance`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassGeometry {
+    /// Half the ego's width, m.
+    pub ego_half_width_m: f64,
+    /// Rig origin to the front and to the rear bumper, m.
+    pub ego_front_m: f64,
+    pub ego_rear_m: f64,
+    /// How far ahead of and behind the rig origin the ego's discs reach,
+    /// `collision_margin_m` included, and never short of its bumpers, m
+    /// (`Limits::clear_ahead_m`, `Limits::clear_behind_m`).
+    pub ego_ahead_m: f64,
+    pub ego_behind_m: f64,
+    /// Radius of the ego's discs, which sit on its centreline, m.
+    pub ego_disc_radius_m: f64,
+    pub collision_margin_m: f64,
+    pub footprint_max_inflation_m: f64,
+    pub lead_capture_half_width_m: f64,
+}
+
+impl PassGeometry {
+    pub fn new(config: &StlDriverConfig) -> PassGeometry {
+        let limits = &config.limits;
+        let (offsets, radius) = config.ego_footprint();
+        PassGeometry {
+            ego_half_width_m: limits.ego_width_m / 2.0,
+            ego_front_m: limits.ego_front_m(),
+            ego_rear_m: limits.ego_rear_m(),
+            ego_ahead_m: limits
+                .ego_front_m()
+                .max(limits.clear_ahead_m(&offsets, radius)),
+            ego_behind_m: limits
+                .ego_rear_m()
+                .max(limits.clear_behind_m(&offsets, radius)),
+            ego_disc_radius_m: radius,
+            collision_margin_m: limits.collision_margin_m,
+            footprint_max_inflation_m: limits.footprint_max_inflation_m,
+            lead_capture_half_width_m: limits.lead_capture_half_width_m,
+        }
+    }
+
+    /// How far apart across the route the ego's centreline and the centre of
+    /// an actor whose discs reach `reach_m` across must be, abreast, for
+    /// `collision_free` to hold.
+    fn disc_gap_m(&self, reach_m: f64) -> f64 {
+        abreast_gap_m(self.ego_disc_radius_m, reach_m, self.collision_margin_m)
+    }
+
+    /// How far before an obstacle's rear a pass starts to take its shift
+    /// on ([`pass_offsets`]): a taper, and the ego's discs clear of it, m.
+    pub fn lead_in_m(&self, passing: &Passing) -> f64 {
+        self.ego_ahead_m + passing.taper_m
+    }
+
+    /// How far past an obstacle's front a pass has given its shift all
+    /// back ([`pass_offsets`]): the ego's discs clear of it, and a taper, m.
+    pub fn run_out_m(&self, passing: &Passing) -> f64 {
+        self.ego_behind_m + passing.taper_m
+    }
+
+    /// The least gap between two stopped vehicles one after the other that
+    /// a pass round the first gives its shift back in and a pass round the
+    /// second takes it on again ([`pass_offsets`]), m.
+    pub fn merge_gap_m(&self, passing: &Passing) -> f64 {
+        self.run_out_m(passing) + self.lead_in_m(passing)
+    }
+}
+
+/// How far sideways to go round `obstacle`, positive left, unclipped
+/// (`pass_shift`): the ego's centreline keeps from its centre the larger of
+/// what `collision_free` needs, with `CLEARANCE_EPSILON_M` to spare, and
+/// `side_margin_m` between the two boxes' sides -- the least edge-to-edge
+/// gap of a pass -- and `widen_m` more (a stalled pass's widening).
+pub fn pass_shift(
+    obstacle: &Obstacle,
+    geometry: &PassGeometry,
+    widen_m: f64,
+    passing: &Passing,
+) -> f64 {
+    let boxes = geometry.ego_half_width_m + obstacle.half_width_m + passing.side_margin_m;
+    let discs = geometry.disc_gap_m(obstacle.disc_reach_m) + CLEARANCE_EPSILON_M;
+    let gap = boxes.max(discs) + widen_m;
+    if obstacle.offset_m >= 0.0 {
+        // Parked on the left: go round it on the right.
+        return (obstacle.offset_m - gap).min(0.0);
+    }
+    (obstacle.offset_m + gap).max(0.0)
+}
+
+/// Whether `obstacle` is parked: off the centre of the lane, along it, and
+/// passable within the largest shift (`is_parked`).
+pub fn is_parked(obstacle: &Obstacle, geometry: &PassGeometry, passing: &Passing) -> bool {
+    obstacle.aside() >= passing.aside_m
+        && obstacle.alignment.abs() >= passing.aligned_deg.to_radians().cos()
+        && pass_shift(obstacle, geometry, 0.0, passing).abs() <= passing.max_shift_m
+}
+
+/// How often over its horizon [`way_round_is_clear`] looks, s.
+const WAY_ROUND_STEP_S: f64 = 0.5;
+
+/// Where a pass round `obstacle` has the ego back in its lane, m: once its
+/// rear is past the obstacle's front, where [`find_stopped_obstacle`] lets
+/// go of it, and the plans' lateral offset has settled onto the route again
+/// over [`crate::rollout::offset_settle_m`] more. Never behind
+/// `station0_m`, the station of the ego's rig now.
+pub fn pass_back_m(
+    config: &StlDriverConfig,
+    geometry: &PassGeometry,
+    station0_m: f64,
+    obstacle: &Obstacle,
+) -> f64 {
+    (obstacle.front_m + geometry.ego_rear_m).max(station0_m)
+        + crate::rollout::offset_settle_m(config)
+}
+
+/// How long and how far a move across into the next lane keeps the ego in
+/// that lane before it is back out of the way, from `station0_m` to
+/// `back_m` (`docs/RULES.md`, passing): what [`way_round_is_clear`] has to
+/// look over. A pass round a stopped vehicle ends at [`pass_back_m`]; the
+/// sweep itself knows nothing of the vehicle, and serves a lane change the
+/// same way (#3563).
+///
+/// The time to get to `back_m` is reckoned as `makes_progress` paces the
+/// ego: speeding up from its speed at `pace_accel_mps2` to the target speed
+/// (never below `creep_speed_mps`) and holding it
+/// ([`crate::rollout::ramp_time_s`]) -- plus one plan horizon: until it is
+/// back, its plans see what comes within that horizon, and an ego still
+/// out of its lane stops for it there rather than get back. How far the
+/// ego can have got by a time is reckoned the other way, as fast as a plan
+/// may go: speeding up at the plan envelope's highest acceleration to
+/// `speed_tolerance_mps` over the target.
+///
+/// Only road users the runtime reports are looked at: an oncoming one
+/// farther off than its actor range is not held for (`docs/RULES.md`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassSweep {
+    /// Station of the ego's rig now, and where it is back in its lane, m.
+    pub station0_m: f64,
+    pub back_m: f64,
+    /// How long until the ego is back in its lane, and a plan horizon on, s.
+    pub horizon_s: f64,
+    speed0_mps: f64,
+    top_mps: f64,
+    accel_mps2: f64,
+}
+
+impl PassSweep {
+    pub fn new(
+        config: &StlDriverConfig,
+        station0_m: f64,
+        back_m: f64,
+        speed_mps: f64,
+        target_speed_mps: f64,
+    ) -> PassSweep {
+        let limits = &config.limits;
+        // Two motions, on purpose: the time out of the lane at the pace the
+        // ego is expected to keep (slow, so long), the reach by a time as
+        // fast as a plan may go (so far) -- each the cautious end.
+        let pace_mps = target_speed_mps.max(limits.creep_speed_mps);
+        let envelope_mps = target_speed_mps.max(0.0) + limits.speed_tolerance_mps;
+        let horizon_s = crate::rollout::ramp_time_s(
+            speed_mps.clamp(0.0, pace_mps),
+            pace_mps,
+            limits.pace_accel_mps2,
+            back_m - station0_m,
+        ) + config.horizon.duration_s();
+        PassSweep {
+            station0_m,
+            back_m,
+            horizon_s,
+            speed0_mps: speed_mps.clamp(0.0, envelope_mps),
+            top_mps: envelope_mps,
+            accel_mps2: limits.plan_accel_envelope().1,
+        }
+    }
+
+    /// The farthest along the route the ego's rig can be `t_s` from now,
+    /// out of its lane, m.
+    pub fn reach_m(&self, t_s: f64) -> f64 {
+        let ahead =
+            crate::rollout::ramp_distance_m(self.speed0_mps, self.top_mps, self.accel_mps2, t_s);
+        (self.station0_m + ahead).min(self.back_m)
+    }
+}
+
+/// The band [`way_round_is_clear`] keeps traffic out of, and the times it
+/// looks at.
+struct WayRound {
+    side: f64,
+    here_m: f64,
+    ego_m: f64,
+    margin_m: f64,
+    /// Across, from where the ego is towards the side it moves to, m.
+    swept_m: f64,
+    /// Along the route from; to, by each time looked at: `(t, to)`.
+    from_m: f64,
+    steps: Vec<(f64, f64)>,
+    /// How far from the rig a point in the band can be, its own extent
+    /// aside, m.
+    reach_m: f64,
+}
+
+impl WayRound {
+    fn new(
+        table: &RouteTable,
+        here_m: f64,
+        shift_m: f64,
+        sweep: &PassSweep,
+        geometry: &PassGeometry,
+    ) -> WayRound {
+        let side = shift_m.signum();
+        let ego_m = geometry.ego_half_width_m;
+        let margin_m = geometry.collision_margin_m;
+        let swept_m = side * (shift_m - here_m) + ego_m;
+        let from_m = sweep.station0_m - geometry.ego_behind_m;
+        let horizon_s = sweep.horizon_s;
+        let n = (horizon_s / WAY_ROUND_STEP_S).ceil() as usize;
+        let steps: Vec<(f64, f64)> = (0..=n)
+            .map(|k| {
+                let t = (k as f64 * WAY_ROUND_STEP_S).min(horizon_s);
+                (t, sweep.reach_m(t) + geometry.ego_ahead_m)
+            })
+            .collect();
+        let to_m = steps.iter().fold(f64::NEG_INFINITY, |m, s| m.max(s.1));
+        // A point the band holds projects within this of the ego's station
+        // along the route, the table's polyline no longer than its
+        // stations, and at most this far off the route square to an
+        // interpolated tangent -- twice which bounds its true distance off
+        // the polyline for any turn under 60 degrees a grid step.
+        let along = (sweep.station0_m - from_m).max(to_m - sweep.station0_m) + margin_m;
+        let across = here_m.abs() + swept_m + margin_m;
+        let rig = table.lookup(sweep.station0_m).0;
+        WayRound {
+            side,
+            here_m,
+            ego_m,
+            margin_m,
+            swept_m,
+            from_m,
+            steps,
+            reach_m: along + 2.0 * across + rig[0].hypot(rig[1]),
+        }
+    }
+
+    /// `actor`, moving at `velocity`, cannot get near enough the band to
+    /// be in it within the horizon: a cheap test before projecting it.
+    fn out_of_reach(&self, actor: &VehicleBox, velocity: P2) -> bool {
+        let horizon_s = self.steps.last().map_or(0.0, |s| s.0);
+        let extent = actor.length_m / 2.0 + 2.0 * (actor.width_m / 2.0);
+        actor.centre[0].hypot(actor.centre[1]) - velocity[0].hypot(velocity[1]) * horizon_s
+            > self.reach_m + extent
+    }
+
+    /// `actor`, moving at `velocity`, is forecast in the band.
+    fn holds(&self, actor: &VehicleBox, velocity: P2, table: &RouteTable) -> bool {
+        let (half_length, half_width) = (actor.length_m / 2.0, actor.width_m / 2.0);
+        self.steps.iter().any(|&(t, to)| {
+            let (s, d) = table.project([
+                actor.centre[0] + velocity[0] * t,
+                actor.centre[1] + velocity[1] * t,
+            ]);
+            let across = self.side * (d - self.here_m);
+            let in_band = across > self.ego_m && across - half_width - self.margin_m < self.swept_m;
+            let alongside = s + half_length + self.margin_m > self.from_m
+                && s - half_length - self.margin_m < to;
+            in_band && alongside
+        })
+    }
+}
+
+/// Whether the way round is clear of moving traffic until the ego is back
+/// in its lane (`docs/RULES.md`, passing): no road user moving at more than
+/// `stopped_speed_mps` -- in the lane the ego moves into, coming up behind
+/// in it or coming the other way -- is forecast, at constant velocity over
+/// `sweep.horizon_s`, to be on the ego's side of where it is now and within
+/// `collision_margin_m` of the band the ego sweeps moving `shift_m` across
+/// from `here_m`, anywhere from beside the ego to as far as it can have got
+/// by then ([`PassSweep::reach_m`]). `velocities` are the actors' velocities
+/// in the rig frame, in `actors`' order; `gone_round`, the obstacle a pass
+/// goes round, is not traffic.
+#[allow(clippy::too_many_arguments)]
+pub fn way_round_is_clear(
+    actors: &[VehicleBox],
+    velocities: &[P2],
+    table: &RouteTable,
+    here_m: f64,
+    gone_round: Option<&Obstacle>,
+    shift_m: f64,
+    sweep: &PassSweep,
+    geometry: &PassGeometry,
+    passing: &Passing,
+) -> bool {
+    let band = WayRound::new(table, here_m, shift_m, sweep, geometry);
+    actors.iter().zip(velocities).all(|(a, v)| {
+        a.speed_mps <= passing.stopped_speed_mps
+            || gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
+            || band.out_of_reach(a, *v)
+            || !band.holds(a, *v, table)
+    })
+}
+
+/// The lateral offset at each route waypoint that takes the ego round
+/// `obstacle`, positive left (`pass_offsets`): taken on from `ramp_from_m`
+/// to where the ego's discs reach its rear (over at least 3 m), and given
+/// back over `taper_m` once its front has cleared them.
+pub fn pass_offsets(
+    waypoint_stations_m: &[f64],
+    ramp_from_m: f64,
+    obstacle: &Obstacle,
+    geometry: &PassGeometry,
+    widen_m: f64,
+    passing: &Passing,
+) -> Vec<f64> {
+    let shift = pass_shift(obstacle, geometry, widen_m, passing)
+        .clamp(-passing.max_shift_m, passing.max_shift_m);
+    let full_from = obstacle.rear_m - geometry.ego_ahead_m;
+    let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(passing));
+    let ramp_length = (full_from - ramp_on_from).max(3.0);
+    let off_to = obstacle.front_m + geometry.run_out_m(passing);
+    waypoint_stations_m
+        .iter()
+        .map(|s| {
+            let on = ((s - ramp_on_from) / ramp_length).clamp(0.0, 1.0);
+            let off = ((off_to - s) / passing.taper_m).clamp(0.0, 1.0);
+            shift * on.min(off)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cheap test never lets off a road user the band would hold: the
+    /// verdicts are the same as projecting every one of them.
+    #[test]
+    fn out_of_reach_traffic_is_never_in_the_way_round() {
+        let config = StlDriverConfig::default();
+        let geometry = PassGeometry::new(&config);
+        let straight: Vec<P2> = (0..151).map(|i| [i as f64 * 2.0, 0.0]).collect();
+        // A tight left turn, 25 m round, and a gentle one.
+        let turn = |radius: f64| -> Vec<P2> {
+            (0..200)
+                .map(|i| {
+                    let a = i as f64 * 1.5 / radius;
+                    [radius * a.sin(), radius * (1.0 - a.cos())]
+                })
+                .collect()
+        };
+        let (mut rejected, mut held) = (0, 0);
+        for route in [straight, turn(25.0), turn(80.0)] {
+            let table = RouteTable::build(&route, 1.0, 250.0, 30.0).unwrap();
+            for (here, shift, speed) in [(0.0, -2.6, 0.0), (0.4, 2.9, 6.0), (-0.3, -3.1, 12.0)] {
+                let back = 14.0 + geometry.ego_rear_m + crate::rollout::offset_settle_m(&config);
+                let sweep = PassSweep::new(&config, 0.0, back, speed, config.cruise_speed_mps);
+                let band = WayRound::new(&table, here, shift, &sweep, &geometry);
+                for i in -30..=30 {
+                    for j in -12..=12 {
+                        for v in [
+                            [0.0f64, 0.0],
+                            [-14.0, 0.0],
+                            [9.0, 0.0],
+                            [3.0, -4.0],
+                            [0.0, 8.0],
+                        ] {
+                            let actor = VehicleBox {
+                                centre: [i as f64 * 10.0, j as f64 * 10.0],
+                                heading: [1.0, 0.0],
+                                speed_mps: v[0].hypot(v[1]),
+                                length_m: 4.6,
+                                width_m: 2.0,
+                                heading_unknown: false,
+                            };
+                            let holds = band.holds(&actor, v, &table);
+                            held += usize::from(holds);
+                            if band.out_of_reach(&actor, v) {
+                                rejected += 1;
+                                assert!(!holds, "{:?} {v:?}", actor.centre);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(rejected > 0 && held > 0, "{rejected} {held}");
+    }
+}

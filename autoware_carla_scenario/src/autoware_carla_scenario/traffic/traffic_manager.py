@@ -132,6 +132,33 @@ _TARGET_DEG: dict[TurnDirection, float] = {
     TurnDirection.RIGHT: _RIGHT_TARGET_DEG,
     TurnDirection.STRAIGHT: 0.0,
 }
+# Which way out of a junction counts as which direction is decided
+# approximately as SUMO's netconvert labels its links (``s``, ``l``/``L``,
+# ``r``/``R``, ``t``), which the SUMO backend's turns go by (#3866): by each
+# way's heading change and by how it compares with the straightest way out,
+# not by its distance from -90/0/+90 deg alone.  Only approximately: SUMO
+# measures the angles at the edges next to the junction, the TrafficManager
+# backend from the waypoint before it to some 20 m past it, and a junction
+# near a threshold may be classed differently by the two.
+#: A way out turning less than this many degrees either way may be the
+#: straight one; one turning this much or more is a turn (netconvert: 44 deg).
+_STRAIGHT_MAX_DEG: float = 45.0
+#: Ways out under :data:`_STRAIGHT_MAX_DEG` turning less than this many
+#: degrees more than the straightest are equally straight, and the leftmost of
+#: them is the straight one -- as netconvert picks it in right-hand traffic
+#: (a symmetric Y-fork's left leg is its ``s``, the right leg ``R``).  A way
+#: within this many degrees of the straight one's heading change goes its way
+#: and is straight on too: CARLA gives a junction's entry a waypoint per lane
+#: through it, so a leg can come twice.  Every other way is a turn to its
+#: side, a partial one (``L``/``R``) if it turns little: a highway off-ramp
+#: bearing 25 deg right, a turn pocket splitting off 12 deg left.
+#: netconvert's choice in left-hand traffic is not mirrored: the
+#: TrafficManager backend does not know the map's traffic side.
+_STRAIGHTER_BY_DEG: float = 5.0
+#: A way out turning more than this many degrees either way turns the vehicle
+#: round (SUMO ``t``): neither a left nor a right turn.  Approximate:
+#: netconvert labels a 160 deg left ``t`` but a 160 deg right ``r``.
+_TURNAROUND_MIN_DEG: float = 160.0
 
 
 #: How often the vehicles held to what their drivers see are worked out again,
@@ -1627,12 +1654,16 @@ class TrafficManagerBackend(TrafficBackend):
             return
 
         current = run_carla_map(world).get_waypoint(actor.get_location())
-        path = compute_turn_route(
-            current,
-            direction,
-            search_distance=search_distance,
-            waypoint_step=waypoint_step,
-            post_junction_distance=post_junction_distance,
+        path = (
+            []
+            if current is None  # a map without a driving lane
+            else compute_turn_route(
+                current,
+                direction,
+                search_distance=search_distance,
+                waypoint_step=waypoint_step,
+                post_junction_distance=post_junction_distance,
+            )
         )
         if not path:
             logger.warning(
@@ -3304,7 +3335,13 @@ def compute_turn_route(
     waypoint_step: float = TURN_WAYPOINT_STEP_M,
     post_junction_distance: float = TURN_POST_JUNCTION_DISTANCE_M,
 ) -> List["carla.Location"]:
-    """Build a waypoint path through the next junction in the desired direction."""
+    """Build a waypoint path through the next junction in the desired direction.
+
+    Empty when there is no junction within *search_distance*, or when the
+    junction has no way out from the vehicle's lane in *direction*
+    (:func:`_pick_branch`).  Unlike the SUMO backend, a junction without the
+    turn is not passed for a later one that has it.
+    """
     pre_junction_wp, junction_entries = _walk_to_junction(
         current_wp, search_distance, waypoint_step
     )
@@ -3471,46 +3508,87 @@ def _pick_branch(
     branches: List[List["carla.Waypoint"]],
     direction: TurnDirection,
 ) -> Optional[List["carla.Waypoint"]]:
-    """Select the branch whose exit heading change is closest to the target.
+    """The branch out of the junction in *direction*, or ``None`` when the
+    junction has none (#3866).
 
-    CARLA yaw convention (left-hand, clockwise-positive when viewed from
-    above):
+    CARLA's yaw is clockwise-positive seen from above, so a left turn's
+    heading change is negative.  The branches are classed approximately as
+    SUMO's netconvert labels its links in right-hand traffic
+    (:data:`_STRAIGHT_MAX_DEG`, :data:`_STRAIGHTER_BY_DEG`,
+    :data:`_TURNAROUND_MIN_DEG`):
 
-    - Left turn  ≈ −90° heading change
-    - Right turn ≈ +90° heading change
-    - Straight on ≈ 0°
+    - straight: exactly one branch, if any turns less than
+      :data:`_STRAIGHT_MAX_DEG` -- of those turning less than
+      :data:`_STRAIGHTER_BY_DEG` more than the straightest, the leftmost;
+    - left: any other branch turning left, more than
+      :data:`_STRAIGHTER_BY_DEG` from the straight one's heading change (a
+      branch going its way, such as another lane through the junction
+      beside it, is straight on too), that is not a turnaround; right
+      likewise.
+
+    LEFT and RIGHT take their branch nearest a 90 deg turn.  The SUMO backend
+    takes the first link of the direction its network lists.
     """
     entry_yaw = pre_junction_wp.transform.rotation.yaw
     target = _TARGET_DEG[direction]
 
-    best: Optional[List["carla.Waypoint"]] = None
-    best_score = float("inf")
-
+    turns: List[tuple[float, List["carla.Waypoint"]]] = []
     for branch in branches:
         if not branch:
             continue
         exit_yaw = branch[-1].transform.rotation.yaw
         diff = normalize_angle_deg(exit_yaw - entry_yaw)
-        score = abs(diff - target)
-        logger.debug(
-            "turn route: branch exit_yaw=%.1f, diff=%.1f, score=%.1f",
-            exit_yaw,
-            diff,
-            score,
-        )
-        if score < best_score:
-            best_score = score
-            best = branch
+        logger.debug("turn route: branch exit_yaw=%.1f, diff=%.1f", exit_yaw, diff)
+        turns.append((diff, branch))
+    if not turns:
+        return None
 
-    if best is not None:
-        exit_yaw = best[-1].transform.rotation.yaw
-        diff = normalize_angle_deg(exit_yaw - entry_yaw)
+    straightest = min(abs(diff) for diff, _ in turns)
+    straight: Optional[List["carla.Waypoint"]] = None
+    straight_diff = math.inf
+    for diff, branch in turns:
+        if (
+            abs(diff) < _STRAIGHT_MAX_DEG
+            and abs(diff) - straightest < _STRAIGHTER_BY_DEG
+            and diff < straight_diff
+        ):
+            straight_diff = diff
+            straight = branch
+
+    best: Optional[List["carla.Waypoint"]] = None
+    if direction is TurnDirection.STRAIGHT:
+        best = straight
+    else:
+        best_score = math.inf
+        for diff, branch in turns:
+            side = diff < 0.0 if direction is TurnDirection.LEFT else diff > 0.0
+            if (
+                side
+                # A leg going the straight one's way -- another lane of
+                # it, which the junction's entry gives a waypoint of its
+                # own -- is straight on too.
+                and (straight is None or abs(diff - straight_diff) > _STRAIGHTER_BY_DEG)
+                and abs(diff) <= _TURNAROUND_MIN_DEG
+                and abs(diff - target) < best_score
+            ):
+                best_score = abs(diff - target)
+                best = branch
+
+    if best is None:
         logger.info(
-            "turn route: selected branch with heading change %.1f deg "
-            "(target: %.1f deg %s)",
-            diff,
-            target,
+            "turn route: no %s branch; heading changes offered: %s deg",
             direction.value,
+            ", ".join(f"{diff:.1f}" for diff, _ in turns),
         )
+        return None
 
+    exit_yaw = best[-1].transform.rotation.yaw
+    diff = normalize_angle_deg(exit_yaw - entry_yaw)
+    logger.info(
+        "turn route: selected branch with heading change %.1f deg "
+        "(target: %.1f deg %s)",
+        diff,
+        target,
+        direction.value,
+    )
     return best

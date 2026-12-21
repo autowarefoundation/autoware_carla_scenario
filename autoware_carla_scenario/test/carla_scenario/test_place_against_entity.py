@@ -33,6 +33,7 @@ from autoware_carla_scenario.trajectory.model import (
     MapPose,
     RelativeLanePose,
     RouteCrossingPose,
+    RouteCrosswalkPose,
     RouteLanePose,
     RouteOppositePose,
     RouteRoadsidePose,
@@ -177,6 +178,7 @@ class TestResolveAlongLane:
             RouteLanePose(ds=5.0, offset=0.5, d_lane=-1),
             RouteOppositePose(ds=5.0, lane=2, offset=0.5, anchor="start"),
             RouteRoadsidePose(ds=5.0, side="right", kerb_distance=1.0),
+            RouteCrosswalkPose(junction=1, leg="exit", side="left", along=2.0),
         ],
     )
     def test_no_yaw_becomes_along_the_lane(

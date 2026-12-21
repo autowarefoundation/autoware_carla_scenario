@@ -222,3 +222,63 @@ def test_one_counted_from_an_anchor_reads_the_road_near_the_ego(
     assert place is not None
     assert place[2] == pytest.approx(LOWER_Z)
     assert world.map.queried == [pytest.approx(LOWER_Z)]
+
+
+def test_a_roadside_place_without_a_yaw_faces_along_the_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A roadside place is on no lane to take a heading from: it faces along
+    the route, as a place written against an entity does, not East (a
+    vehicle parked at the kerb of a road running North stood across it)."""
+    world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
+    # The route runs North: CARLA yaw -90 deg along it; no yaw of its own.
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_position",
+        lambda position, reference: (10.0, 20.0, None, None),
+    )
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_along_lane",
+        lambda position, reference: (10.0, 20.0, None, -90.0),
+    )
+    place = _place(world, RouteRoadsidePose(ds=10.0, anchor="junction:0:entry"))
+    assert place is not None
+    assert place[3] == pytest.approx(-90.0)
+
+
+def test_a_roadside_place_with_a_yaw_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_position",
+        lambda position, reference: (10.0, 20.0, None, 45.0),
+    )
+    place = _place(
+        world, RouteRoadsidePose(ds=10.0, anchor="junction:0:entry", yaw=0.5)
+    )
+    assert place is not None
+    assert place[3] == pytest.approx(45.0)
+
+
+def test_a_crosswalk_place_without_a_yaw_faces_across_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A crosswalk place is on no lane either: it faces across the crosswalk,
+    as the pose says, not East (#3512)."""
+    world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_position",
+        lambda position, reference: (10.0, 20.0, None, None),
+    )
+    monkeypatch.setattr(
+        spawn_module,
+        "resolve_along_lane",
+        lambda position, reference: (10.0, 20.0, None, -90.0),
+    )
+    place = _place(
+        world, RouteCrosswalkPose(junction=0, leg="entry", side="right", along=2.0)
+    )
+    assert place is not None
+    assert place[3] == pytest.approx(-90.0)

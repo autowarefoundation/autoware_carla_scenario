@@ -50,6 +50,7 @@ from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
 from ..entity.vehicle_entity import _blueprints_of_base_type
 from ..kinematics.walker_motion import is_walker
 from ..replay import KINDS, PEDESTRIAN, RecordedPose, RecordedTrack, load_recording
+from ..replay.recording import is_gap
 from ..trajectory_recorder import map_frame_offset
 from ._trajectory_run import HIDDEN_DEPTH_M, _as_walker
 from .base import ActionState, BaseAction, TickTiming
@@ -115,15 +116,24 @@ class ReplayTrafficAction(BaseAction):
     Args:
         path: The recording: a T4Scene file (``.t4scene.pb``) or a T4 dataset
             directory (``Run.t4``, one of its versions, or its
-            ``annotation/``).  Relative to the working directory.  A
-            directory is read as a T4 dataset, a file as a T4Scene.
+            ``annotation/``).  Relative to the working directory; a
+            leading ``~`` is the home directory.  A directory is read as a
+            T4 dataset, a file as a T4Scene.
         start_time_s: How far into the recording (s) the replay starts when
-            the action fires.
+            the action fires: from 0 to the recording's duration (and the
+            half frame its last frame is held for).
         include_pedestrians: Replay the recording's pedestrians too; by
             default only its vehicles (cars, trucks, buses, motorcycles,
             bicycles).
         max_gap_s: A road user is not shown between two of its samples more
-            than this far apart (s): it was not seen in between.
+            than this far apart (s): it was not seen in between.  Positive,
+            and not below the recording's frame interval
+            (:attr:`~autoware_carla_scenario.replay.Recording.step_s`, the
+            median of its intervals), which is refused: most intervals would
+            be gaps, and road users would stand still and jump from sample
+            to sample.  The median alone does not keep that off a recording
+            whose frames jitter: leave a margin, about 1.5 times the frame
+            interval.
         blueprints: The CARLA blueprint a kind (``car``, ``truck``, ``bus``,
             ``motorcycle``, ``bicycle``, ``pedestrian``) is played by; a kind
             it does not name takes the server's own.
@@ -134,8 +144,10 @@ class ReplayTrafficAction(BaseAction):
 
     Raises:
         ValueError: If the recording cannot be read, a kind of *blueprints*
-            is unknown, or *start_time_s* or *max_gap_s* is
-            negative or not finite.
+            is unknown, *start_time_s* or *max_gap_s* is negative or not
+            finite, *start_time_s* is past the recording's end (nothing would
+            be replayed), or *max_gap_s* is 0 or below the recording's frame
+            interval (#3764).
     """
 
     REISSUES_BY_DEFAULT = True
@@ -182,6 +194,11 @@ class ReplayTrafficAction(BaseAction):
                 raise ValueError(
                     f"{key} must be finite and not negative, not {value!r}"
                 )
+        if max_gap_s == 0:
+            raise ValueError(
+                "max_gap_s must be positive, not 0: every interval between "
+                "samples would be a gap"
+            )
         chosen = dict(blueprints or {})
         for kind in chosen:
             if kind not in KINDS:
@@ -197,6 +214,31 @@ class ReplayTrafficAction(BaseAction):
             until=ended if until is None else OrCondition([until, ended]),
         )
         recording = load_recording(path)
+        # Past the end, the first execute() would find the recording over and
+        # replay nothing (#3764).  Its end is execute()'s: its last frame and
+        # the half frame that is held -- which also keeps a start at the
+        # duration itself, rounded from the frames' timestamps, in.
+        if start_time_s > recording.duration_s + recording.hold_s:
+            raise ValueError(
+                f"start_time_s {start_time_s!r} is past the end of "
+                f"{recording.source} ({recording.duration_s:g} s long): "
+                "nothing would be replayed"
+            )
+        # pose_at() treats two samples farther apart than max_gap_s as unseen
+        # in between: below the frame interval, most are, and road users
+        # would stand still and jump at each sample (#3764).  Tested as
+        # pose_at() tests an interval, with its tolerance of the stamps'
+        # rounding: a 10 Hz recording's median interval may be
+        # 0.10000000000000142 s, and a max_gap_s of 0.1 is no gap below it.
+        step_s = recording.step_s
+        if is_gap(step_s, max_gap_s):
+            raise ValueError(
+                f"max_gap_s {max_gap_s!r} is below the frame interval of "
+                f"{recording.source} ({step_s:.6g} s, the median of its "
+                "frames' intervals): road users would stand still and jump "
+                f"from sample to sample; give at least {step_s:.6g}, or "
+                f"about {1.5 * step_s:.6g} to leave a margin for jitter"
+            )
         self._tracks = tuple(
             track
             for track in recording.tracks

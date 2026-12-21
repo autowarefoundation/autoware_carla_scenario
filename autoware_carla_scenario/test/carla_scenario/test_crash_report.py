@@ -679,6 +679,40 @@ def test_the_settings_read_from_the_environment() -> None:
         ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "0.0001KB"),
         ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "-1"),
         ("SCENARIO_CRASH_REPORT_LOG_LINES", "0"),
+        # #3766: more digits than a float holds raised OverflowError.
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 400, id="size-400-digits"
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE",
+            "9" * 400 + "GiB",
+            id="size-400-digits-GiB",
+        ),
+        # Within a float's range, but over the largest size taken (#3766).
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 309, id="size-309-digits"
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE",
+            "9" * 300 + "GiB",
+            id="size-300-digits-GiB",
+        ),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "9" * 5000, id="size-5000-digits"
+        ),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "inf"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "nan"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "1e400"),
+        ("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", "-1"),
+        pytest.param(
+            "SCENARIO_CRASH_REPORT_MAX_REPORTS", "9" * 5000, id="reports-5000-digits"
+        ),
+        ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "inf"),
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "nan"),
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "1e400"),
+        # #3766: over a C ssize_t, which a deque's maxlen takes.
+        ("SCENARIO_CRASH_REPORT_LOG_LINES", "99999999999999999999"),
+        ("SCENARIO_CRASH_REPORT_MAX_REPORTS", "99999999999999999999"),
     ],
 )
 def test_a_setting_that_cannot_be_read_keeps_its_default(
@@ -686,6 +720,140 @@ def test_a_setting_that_cannot_be_read_keeps_its_default(
 ) -> None:
     assert crash_report.read_settings({name: value}) == crash_report.Settings()
     assert name in caplog.text
+
+
+def test_a_parser_overflow_keeps_the_default(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: whatever setting's parser overflows, the reader warns and keeps
+    # the default rather than stop the run.
+    def overflow(name: str, text: str, **_: object) -> int:
+        raise OverflowError("cannot convert float infinity to integer")
+
+    monkeypatch.setattr(crash_report, "_parse_count", overflow)
+    settings = crash_report.read_settings({"SCENARIO_CRASH_REPORT_LOG_LINES": "7"})
+    assert settings == crash_report.Settings()
+    assert "SCENARIO_CRASH_REPORT_LOG_LINES" in caplog.text
+    assert "using the default" in caplog.text
+
+
+_SETTING_FIELDS = {
+    "SCENARIO_CRASH_REPORT_MAX_FILE_SIZE": "max_file_size",
+    "SCENARIO_CRASH_REPORT_MAX_REPORTS": "max_reports",
+    "SCENARIO_CRASH_REPORT_LOG_LINES": "log_lines",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETTING_FIELDS))
+def test_the_largest_size_or_count_is_sys_maxsize(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: one rule for every unit and parser; the boundary pinned.
+    field_name = _SETTING_FIELDS[name]
+    settings = crash_report.read_settings({name: str(sys.maxsize)})
+    assert getattr(settings, field_name) == sys.maxsize
+    assert not caplog.text
+    settings = crash_report.read_settings({name: str(sys.maxsize + 1)})
+    assert settings == crash_report.Settings()
+    assert "too large" in caplog.text
+
+
+def test_the_largest_size_holds_for_every_unit() -> None:
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    for unit, factor in crash_report._SIZE_UNITS.items():
+        largest = sys.maxsize // factor
+        assert _parse_size("N", f"{largest}{unit}") == largest * factor
+        with pytest.raises(ValueError, match="too large"):
+            _parse_size("N", f"{largest + 1}{unit}")
+    # Exact, not a float's: 4.1 MB is 4100000 bytes, not 4099999.
+    assert _parse_size("N", "4.1mb") == 4_100_000
+    # A fraction of a byte is cut, as before.
+    assert _parse_size("N", "1.5") == 1
+    assert _parse_size("N", "1.5MiB") == 1024**2 * 3 // 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("1" * 1_000_005, id="a-million-digits"),
+        pytest.param("1" * 1_000_005 + "GiB", id="a-million-digits-GiB"),
+    ],
+)
+def test_a_size_of_a_million_digits_is_too_large(text: str) -> None:
+    # #3766: past the decimal context's Emax, the product raised
+    # decimal.Overflow, not the ValueError a warning names the setting by.
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    with pytest.raises(ValueError, match="too large a size"):
+        _parse_size("N", text)
+
+
+def test_a_size_with_a_million_fraction_digits_is_exact() -> None:
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    assert _parse_size("N", "1." + "0" * 1_000_000 + "1k") == 1000
+    with pytest.raises(ValueError, match="less than a byte"):
+        _parse_size("N", "0." + "0" * 1_000_000 + "1GiB")
+
+
+def test_a_size_with_much_whitespace_is_read_in_linear_time() -> None:
+    # #3766: whitespace matched by the unit's ``\s*`` and the trailing one
+    # made the match quadratic: 60000 spaces took seconds, now milliseconds.
+    import time
+
+    from autoware_carla_scenario.crash_report_settings import _parse_size
+
+    start = time.monotonic()
+    for text in ("1" + " " * 60_000 + "!", " " * 60_000 + "1" + " " * 60_000 + "x!"):
+        with pytest.raises(ValueError, match="is not a size"):
+            _parse_size("N", text)
+    assert time.monotonic() - start < 2.0
+    # Whitespace around the number and the unit is still read.
+    assert _parse_size("N", " 5 MiB ") == 5 * 1024**2
+    assert _parse_size("N", "\t5\tmib\n") == 5 * 1024**2
+
+
+@pytest.mark.parametrize(
+    "name", ["SCENARIO_CRASH_REPORT_LOG_LINES", "SCENARIO_CRASH_REPORT_MAX_REPORTS"]
+)
+def test_a_count_too_large_does_not_stop_the_install(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #3766: a count over a C ssize_t passed the parser, and the log
+    # buffer's deque(maxlen=) raised OverflowError in install(), which wraps
+    # every run.
+    monkeypatch.setenv(name, "99999999999999999999")
+    with _installed(tmp_path, monkeypatch):
+        reporter = crash_report._REPORTER[0]
+        assert reporter is not None
+        assert reporter.settings == crash_report.Settings()
+        assert reporter.log_buffer.lines.maxlen == crash_report.Settings().log_lines
+    assert "too large" in caplog.text
+
+
+def test_a_value_that_cannot_be_read_is_shown_cut(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #3766: a value of thousands of characters is not logged whole.
+    for name in (*_SETTING_FIELDS, "SCENARIO_CRASH_REPORT_ITEMS"):
+        caplog.clear()
+        crash_report.read_settings({name: "9" * 5000})
+        assert name in caplog.text
+        assert "(5000 characters)" in caplog.text
+        assert "9" * 100 not in caplog.text
+    caplog.clear()
+
+    def overflow(name: str, text: str, **_: object) -> int:
+        raise OverflowError("overflow")
+
+    monkeypatch.setattr(crash_report, "_parse_count", overflow)
+    crash_report.read_settings({"SCENARIO_CRASH_REPORT_LOG_LINES": "7" * 5000})
+    assert "(5000 characters)" in caplog.text
+    assert "7" * 100 not in caplog.text
 
 
 def test_a_report_holds_only_the_items_chosen(
@@ -862,6 +1030,8 @@ def test_crash_report_re_exports_the_checked_settings() -> None:
     with pytest.raises(ValueError, match="less than a byte"):
         crash_report_settings._parse_size("N", "0.0001k")
     assert crash_report_settings._parse_size("N", "1k") == 1000
+    with pytest.raises(ValueError, match="too large"):
+        crash_report_settings._parse_size("N", "9" * 400 + "GiB")
     assert crash_report_settings._parse_count("N", "0", zero_is_none=True) is None
     assert crash_report_settings._parse_count("N", "3", zero_is_none=True) == 3
 

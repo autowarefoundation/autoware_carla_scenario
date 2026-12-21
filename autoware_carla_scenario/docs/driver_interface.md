@@ -8,8 +8,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.7.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.7.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.9.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.9.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -81,6 +81,17 @@ is not used. Every scenario of a batch opens its own session on it, so a model i
 loaded once. Over the wire nothing changes: by default the scenario still dials it
 over gRPC, exactly as it dials a policy in another process, and with
 `driver.transport=direct` it exchanges the same messages without a socket (below).
+
+`driver.policy_settings` names a YAML (or JSON) file of the keyword arguments the
+policy is built with -- a mapping, passed to `load_policy` as is. What it may hold
+is the policy's own: stl_driver takes `config`, its `STLDriverConfig` by field
+(stl_driver/README.md, "Settings"). It needs `driver.policy`; a policy served in a
+process of its own is given its settings where it is started.
+
+```bash
+uv run scenario ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
+  driver.policy_settings=/path/to/settings.yaml
+```
 
 To run the policy as a process of its own (another environment, a GPU host, an
 alpasim driver), leave `driver.policy` unset and start the policy first. It is a
@@ -165,7 +176,7 @@ driver:
   control:
     lookahead_gain_s: 0.6
     wheelbase_m: 2.8
-    max_steer_angle_deg: null   # null: the server's, 53 deg on CARLA 1.0, 56 on 0.10
+    max_steer_angle_deg: null   # null: the server's, 53 deg on CARLA 1.0, 56 on 0.10; the vehicle's own on mini-carla
     max_steer_angle_rad: null   # ... or the same in radians; set one of the two
     steer_exponent: null        # null: the server's, 1 (53 deg * steer) on CARLA 1.0, 2 (56 deg * steer**2) on 0.10
     yaw_rate_ki: 3.0            # integral trim on the measured yaw rate
@@ -192,7 +203,9 @@ and `warmup_s` must count in 0.05 s ticks without overflowing (no more than
 about 9e306);
 `route_horizon_m`, `route_resolution_m` and `t4_scene_wheel_base_m` (when not
 `null`) must be positive; `timeout_s`, `policy_timestep_s` positive as well,
-and `t4_scene_history_s` not negative.
+and `t4_scene_history_s` not negative and a multiple of 0.1 s, the time
+between a T4Scene's rows (within 1e-9 s: `0.3` is 4 rows; `0.15` or `0.04`
+is refused, not rounded).
 
 The switches `send_ground_truth`, `send_renderer_data`,
 `send_actor_ground_truth` and `t4_scene` are each `true` or `false`, or one of
@@ -205,9 +218,10 @@ null) is refused as the config is read, naming the key
 `driver.address` must be a non-empty string (`host:port`, or
 `unix:///path/policy.sock`): `null` is refused too, naming the key, rather
 than dialled as `None`; leave it out for the default `localhost:50051`.
-`driver.policy` and `driver.map_dir` are each a non-empty string or `null`
-(no policy served, no map written): an empty or blank string, `false` or a
-number is refused as the config is read, naming the key
+`driver.policy`, `driver.policy_settings` and `driver.map_dir` are each a non-empty string or `null`
+(no policy served; the map written to [the default directory](#the-map-as-files)),
+and `driver.map_dir` may also be `false` (no map written, no lights sent): an empty or
+blank string, `true` or a number is refused as the config is read, naming the key
 (`driver.policy must be a non-empty string, or null, got ''`).
 `driver.map_formats` is a list of format names (`[lanelet2, opendrive]`),
 each one of those [the map set](#the-map-as-files) is written in: a bare
@@ -227,13 +241,29 @@ keys (`driver.control.max_steer_angle_deg and max_steer_angle_rad set the same
 angle, ...; set one of them to null`), since neither may silently win. `conf/driver/default.yaml` leaves both
 of the full lock's null, so `driver.control.max_steer_angle_rad=0.6` and
 `driver.control.max_steer_angle_deg=35` each work as an override.
+On mini-carla (`server.backend=mini_carla`, [mini_carla.md](mini_carla.md)),
+whose vehicles do not steer as CARLA 1.0's MKZ the default map is measured on,
+the follower leaves both of the steering map's keys at their defaults
+(`max_steer_angle_deg` and `steer_exponent` null) for the vehicle's own
+response: linear in the steer, full lock the front wheel's `max_steer_angle`
+times its `steering_curve` at the current speed (70 degrees times 0.93 at
+4 m/s, 0.86 at 10 m/s on mini-carla 0.15.1), read off the ego's physics
+control once (#3522). The 53 degree map would turn mini-carla's wheels 14-22%
+more than it asks. A map set in the config is steered by as set -- except one
+set to the defaults themselves (`max_steer_angle_deg: 53` with
+`steer_exponent: 1`, under the 1.0 and ue58-dev clients), which cannot be told
+from leaving them null and so also gives way to the vehicle's; on CARLA
+the defaults are the server's, as above. mini-carla is told by the server
+version the server manager reads as it starts or reuses the server
+(`1.0.0-mini-carla`), not by the client, which is ue58-dev's for both.
 What the controller divides by -- `wheelbase_m`,
 `max_steer_angle_deg` (or `_rad`), `steer_exponent`, `min_lookahead_m` and
 `velocity_lookahead_time` -- must be positive, and `max_lookahead_m` at least
 `min_lookahead_m`. So must `max_steer_rate` (a steering rate limit of 0 would
 not steer at all; a large one barely limits). The pedal values `stop_brake` and
 `throttle_deadband` (0: no floor) and the low-pass gains `lpf_vel_error_gain`,
-`lpf_acc_error_gain` and `accel_lowpass_gain` are in [0, 1], and
+`lpf_acc_error_gain`, `accel_lowpass_gain` and `lpf_pitch_gain` are in [0, 1],
+`min_pitch_deg` (or `_rad`) is at most `max_pitch_deg`, and
 `lookahead_gain_s` is not negative. A value out of these bounds is refused
 before the run starts, naming its key (`driver.control.steer_exponent must be positive, got
 0.0`), not once the ego first steers.
@@ -261,7 +291,11 @@ A `null` setting of a `driver.cameras` or `driver.lidars` entry is its default,
 as an absent one, the way a ROS 2 camera's is: `logical_id: null` is
 `camera_front_wide_120fov` (a LiDAR's `lidar_top`), `fov: null` 120 degrees,
 `range_m: null` 100 m; `lens: null` is CARLA's pinhole and a LiDAR's
-`noise_seed: null` the run's seed, as by default. An entry refused names
+`noise_seed: null` the run's seed, as by default. So is a lens setting:
+`linear_cde: null` is `[1.0, 0.0, 0.0]`, and a null `principal_point` is
+refused as an absent one is. A lens list given anything but a list
+(`principal_point: 5`) is refused naming the key
+(`lens.principal_point must be a list of numbers, got 5`). An entry refused names
 itself by its place in the list and its logical id
 (`driver.lidars[1] ('lidar_rear'): LiDAR channels must be positive`), and
 `driver.cameras` and `driver.lidars` must each be a list of mappings.
@@ -320,7 +354,7 @@ pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
 RPC that returns planning and control outputs, turn indicators and the
 termination flag in one reply. Both sides need a version of
-`carla-driver-interface` with this RPC. The published 2.7.0 and 2.8.0 packages
+`carla-driver-interface` with this RPC. Releases through 2.10.1
 do not include it. Use the same [CDI build](https://github.com/hakuturu583/carla_driver_interface/pull/30)
 on both sides until a release includes the method. The default trajectory mode uses
 alpasim's legacy trajectory API unless the CARLA protocol is selected.
@@ -342,12 +376,12 @@ longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
 the output must match the Scene anchor. Without a Scene, use the request's
 `time_now_us * 1000` in nanoseconds. Stale commands fail the active tick. ACS converts the positive-left target to the server's
 Ackermann convention. UE CARLA takes positive-right steering. The pinned
-mini-carla 0.15.1 takes positive-left steering. ACS holds the target
+mini-carla 1.6.0 takes positive-left steering. ACS holds the target
 between policy steps. CARLA's Ackermann controller applies
 the targets directly.
 
 Both backends track speed internally. UE CARLA takes the absolute steering
-rate and acceleration as limits. Mini-carla 0.15.1 uses the acceleration
+rate and acceleration as limits. Mini-carla 1.6.0 uses the acceleration
 magnitude to cap positive acceleration and applies its own steering dynamics.
 Neither backend tracks signed acceleration or jerk directly. The trajectory
 log retains the original fields in a separate `control` record for every
@@ -365,7 +399,7 @@ ACS calls the same RPC when either is due and sets
 `CarlaRendererData.decisions.plan` and `.control` to request the corresponding
 outputs. A policy should run only those decisions. It holds the latest validated command and
 plan between their updates. The trajectory log writes one `control` record
-per new target and one `plan` record per published plan. For 100 ms plans
+per new target and includes each new plan in its `driver_scene` record. For 100 ms plans
 and 30 ms controls, use `server.fixed_delta_seconds=0.01`. Both periods must
 be whole multiples of the physics tick. A custom tick is currently supported
 in control mode without cameras, LiDARs, or T4 dataset sensors.
@@ -416,8 +450,15 @@ behind an end-to-end planner:
 
 What differs from Autoware, because CARLA or the plan has no counterpart:
 
-- The plan carries no pitch, so there is no slope compensation; CARLA's towns are
-  flat where the scenarios drive.
+- Slope compensation (`enable_slope_compensation`, on) reads the vehicle's pitch
+  off CARLA every tick, for every vehicle the follower drives (Autoware's
+  `raw_pitch` source, low-passed by `lpf_pitch_gain` from the first one read,
+  clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's -0.1..0.1 rad), and adds
+  `g sin(pitch)` to the acceleration asked of the vehicle interface, with either
+  longitudinal controller: the powertrain model knows a flat road only. A policy
+  that plans from the ego's measured speed wipes the tracking error a grade makes
+  at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
+  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why).
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.
@@ -471,6 +512,13 @@ on the speed it has the ego at *now* and a pull towards where it has it (`speed_
 `speed_preview_s`, `stop_distance_m`); `RoutingAction` in `follow` mode drives timed
 trajectories with it. Those keys are ignored, with a warning, for `pid`.
 
+A policy that plans on its own clock and re-plans from the measured state every
+step -- stl_driver, say -- is best tracked with `time_indexed`. `pid` aims about
+half a second ahead of the plan (the eight-point forward average and
+`delay_compensation_time`), and against such a policy that lead is added again
+at every re-plan, so the vehicle accelerates harder than any plan asked for
+(stl_driver/README.md).
+
 ### Autoware's lateral chain: `driver.lateral`
 
 `driver.lateral.controller: mpc` steers the plan the way the X2 does behind an
@@ -516,7 +564,8 @@ Autoware's does. Where the chain differs from the replay:
 - The steering actuator and the yaw response are CARLA's vehicle physics, not the
   replay's identified X2 plant (`PLANT_SCHED`, `PLANT_CENTRE`, `PLANT_FRICTION`,
   `PLANT_YAW`); the MPC's command reaches CARLA through `control`'s steering map
-  (`max_steer_angle_deg`, `steer_exponent`).
+  (`max_steer_angle_deg`, `steer_exponent`; on mini-carla, by default, the
+  vehicle's own, at the ego's speed).
 - The MPC ticks on its own 0.03 s clock, but CARLA steps every 0.05 s: a step runs
   the ticks that fell due within it, all on the pose at the step.
 - The localization lag delays only what the controller reads; the policy is told
@@ -676,7 +725,7 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
-| `map_id`, `traffic_lights[]` | With `driver.map_dir`: which map file set describes the world, and every light with its state and stop points |
+| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state and stop points |
 
 On a step where collecting the ground truth failed, the payload still carries the
 sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
@@ -733,16 +782,20 @@ between. `driver.actor_sensors` narrows that to what the ego's sensors would see
 driver:
   actor_horizon_m: 150.0
   actor_sensors:
-    - {logical_id: front, position_x: 2.0, horizontal_fov_deg: 120.0, range_m: 120.0}
+    - {logical_id: front, position_x: 2.0, position_z: 1.6, horizontal_fov_deg: 120.0, range_m: 120.0}
     - {logical_id: rear, position_x: -1.0, yaw: 180.0, horizontal_fov_deg: 90.0, range_m: 40.0}
   actor_occlusion: true
 ```
 
 Each sensor is mounted on the ego in CARLA's convention, relative to the vehicle's
-origin (`position_x` forward, `position_y` right, `yaw` in degrees, positive turning
+origin (`position_x` forward, `position_y` right, `position_z` up -- read only
+against a static background, below; `driver.actor_sensors.0.position_z=2.0`
+on the command line -- `yaw` in degrees, positive turning
 right, 180 looking backwards), and sees the ground-plane sector of `horizontal_fov_deg`
 (more than 0, at most 360, the default: all round) out to `range_m` (positive, or
-`.inf`). It renders nothing: it only decides what the policy is told. An actor within
+`.inf`). It renders nothing: it only decides what the policy is told -- in
+`renderer_data.actors` and, with `driver.t4_scene`, in the live T4Scene's boxes (below).
+An actor within
 `actor_horizon_m` is reported when at least one sensor sees part of it: one of nine
 points of its bounding box seen from above -- the centre, the four corners, the middles
 of the four sides -- within that sensor's range and field of view.
@@ -752,12 +805,30 @@ sensor to it crosses no other road user's or prop's footprint. So a pedestrian b
 parked truck is not reported until it steps out, and a car half behind another still
 is. `actor_occlusion` needs `actor_sensors`; logical ids must be unique.
 
-The check is planar and knows only the road users and props: there is no vertical
-field of view, and buildings, terrain and the ego's own body hide nothing -- neither
-CARLA's actor list nor mini-carla gives their geometry. An actor hides another by its
+The check is planar: there is no vertical field of view, and road users and props
+hide one another by their footprints. With `actor_occlusion: true`, the map's static
+background -- the point cloud map of a content pack's Autoware map
+([logical_scenarios.md](logical_scenarios.md#sight-distances), the model
+[mini_carla.md](mini_carla.md#static-background)) -- hides them too: a point then
+counts only when the three-dimensional line from the sensor, `position_z` (default
+1.6 m) above the ego's origin, to it, at the height of the road user's box centre,
+crosses no occupied voxel. On any other map only road users and props hide one
+another (logged once at the start); terrain and the ego's own body never do. An
+actor hides another by its
 true box, whatever a [perception fault](#perception-faults) has the policy told of it;
 a fault then applies to what is seen as before. `actor_sensors: []`, the default,
 keeps the circle.
+
+The live T4Scene (`driver.t4_scene`) leaves out the same road users, tick by
+tick: a row has no box for one the sensors did not see on that row's tick, as a
+perception stack's history would, while the rows before still show it. The
+T4Scene keeps its own reach (100 m), not `actor_horizon_m`, and the same sensors
+judge every road user in it: within `actor_horizon_m` it leaves out exactly the
+ones `renderer_data.actors` does, and beyond it, out to the scene's reach, the
+ones no sensor sees (any road user out there can hide another). The ego is
+never left out. What is recorded is not
+filtered: the trajectory log, the T4 dataset, a T4Scene converted after the run,
+the metrics and the conditions keep every road user, as CARLA has them.
 
 ### LiDAR
 
@@ -854,9 +925,10 @@ server:
 ### The map, as files
 
 alpasim's services read a scene's map from its artifact, never off the wire; this is the
-CARLA counterpart. With `driver.map_dir` set (and the `map` extra installed), the world's
-OpenDRIVE is converted by [roadgen](https://pypi.org/project/roadgen/) at scenario start
-and written to `<map_dir>/<map_id>/`, in the formats `driver.map_formats` names
+CARLA counterpart. At scenario start the world's
+OpenDRIVE is converted by [roadgen](https://pypi.org/project/roadgen/) (a dependency of
+the package on Linux x86_64 and aarch64) and written to `<map_dir>/<map_id>/`, in the
+formats `driver.map_formats` names
 (Lanelet2 by default; `lanelet2`, `opendrive`, `osm`, `clipgt` and `commonroad`, a
 CommonRoad 2020a scenario), beside the OpenDRIVE source, roadgen's IR and its traces. `map_id`
 is `<map name>-<first 12 hex digits of the OpenDRIVE's SHA-256>` (with the SHA-256 of
@@ -876,6 +948,24 @@ neither replace nor put back (another run's set took its place meanwhile, or the
 killed) stays in `<map_dir>/.<map_id>.*/old`: later runs read its formats into the set
 they write, and never delete it.
 
+`driver.map_dir` is where the sets go:
+
+| `driver.map_dir` | Map set written to | Lights sent |
+| --- | --- | --- |
+| `null` (the default) | `$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps` (`~/.cache/...` without an absolute `XDG_CACHE_HOME`) | yes |
+| a directory, `/shared/maps` | that directory | yes |
+| `false` | nothing | no |
+
+The default directory is per user and kept between runs, so a map is converted once
+(a few seconds to a minute, by its size) and later runs reuse its set (about a second).
+A map that cannot be written there fails the run, naming the error and
+`driver.map_dir=false`, which runs without a map; so does one that cannot be written
+to a directory `driver.map_dir` names. Where roadgen is not installed -- it is no
+dependency on Pyodide, where the Scenario Editor's preview runs -- an unset
+`driver.map_dir` writes no map, as before, and says so once. Before 34.0.0 the default, `null`, wrote no map
+([Migrating](migration.md)). The map id and the lights ride in `renderer_data`, so
+`driver.send_renderer_data=false` sends neither, whatever `driver.map_dir` is.
+
 Each step then carries only what changes: every light's state, named by its OpenDRIVE
 signal id, with its stop points on OpenDRIVE lanes. A policy that sets `map_dir` (its
 own copy of the directory) gets the set opened as `ctx.map`, and `ctx.stop_lines()`
@@ -885,7 +975,7 @@ line strings:
 
 ```python
 class MyPolicy(BaseDriver):
-    map_dir = "/shared/maps"   # the runtime's driver.map_dir, as this process sees it
+    map_dir = "/shared/maps"   # the runtime's map directory, as this process sees it
 
     def drive(self, ctx):
         for stop in ctx.stop_lines():
@@ -893,16 +983,16 @@ class MyPolicy(BaseDriver):
 ```
 
 A policy the run serves itself (`driver.policy`) shares the run's file system, so
-the run gives it `driver.map_dir` when it names none of its own: set `map_dir` on
-the run, and the policy gets `ctx.map`.
+the run gives it its map directory -- `driver.map_dir`, or the default one when that
+is unset -- when it names none of its own: the policy gets `ctx.map` with no
+setting at all.
 
 To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
 with `driver.lanelet2_path`:
 
 ```yaml
 driver:
-  map_dir: /shared/maps
-  lanelet2_path: /path/to/lanelet2_map.osm
+  lanelet2_path: /path/to/lanelet2_map.osm   # into the default map directory
 ```
 
 The file is copied into the set as `lanelet2_map.osm`, as it is (with the
@@ -933,6 +1023,55 @@ refuses, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the 
 `driver.map_formats: [lanelet2]` nothing is left for roadgen to convert, so it is not
 run at all (the set's IR and read trace are left empty). Any other format in
 `driver.map_formats` still goes through roadgen, and fails the same way.
+
+#### Stop lines no light governs: `stop_lines.json`
+
+The wire carries the lights and nothing of a stop sign: `carla_driver.v0` comes
+from carla-driver-interface, which has no field for one, and this repository
+cannot add one. So a run also writes into the set the stop lines of its own
+Lanelet2 map (the `MapManager`'s, not the set's, so a set converted from
+OpenDRIVE and a given map without `local_x` / `local_y` have them too) that no
+light governs, and lists the file in the set's manifest with its version:
+
+```json
+"stop_lines": {"path": "stop_lines.json", "version": 3, "key": "<sha256>"}
+```
+
+The lines are those of a regulatory element a lanelet refers to: a
+`traffic_sign` whose sign type is a stop sign (its `ref_line`), a
+`road_marking` (a `stop_line` it refers to); on a junction lanelet only one
+at its entry, as route search
+counts them (the map's stop-line index, [logical_scenarios.md](logical_scenarios.md#stop-lines)).
+A traffic light's line is not among them, nor a detection area's (Autoware
+stops there only for an obstacle in the area), nor a `stop_line` line string
+nothing refers to. Each line carries its kind and the lanelets it lies
+across:
+
+```json
+{"version": 3, "frame": "local", "key": "<sha256>",
+ "stop_lines": [{"kind": "stop_sign", "element_id": 12, "line_id": 34,
+                 "points": [[x, y], ...],
+                 "lanelets": [{"id": 56, "s": 41.2,
+                               "outline": [[x, y], ...], "heading_rad": 1.57}]}]}
+```
+
+`points` and `outline` are in the `local` frame (the map's less the run's MGRS
+offset); `s` is where the line lies along the lanelet, `outline` is the
+lanelet's left bound and then its right bound back, and `heading_rad` the way
+the lanelet runs there. `key` is a digest of the Lanelet2 file's content, the
+offset and the version: a run finding the file with its own key leaves it as
+it is, and writes it whole otherwise; it lists the file in the manifest after
+writing it. A map without any writes an empty list; a run that cannot write it
+says so and goes on.
+
+The STL driver policy reads only a file of the version it knows, and stops at
+a stop sign's or a road marking's line, on a lanelet the line lies across: it
+stops before the first its route crosses there, stands for a second, and goes
+on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
+Version 2 also listed a detection area's line, which the policy did not stop
+at; version 3 leaves it out. What the
+policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
+1 s at no more than `speed_threshold` 0.1 m/s).
 
 ### Diagnostics coming back
 
@@ -1058,8 +1197,8 @@ Two conversions sit between CARLA and the contract, both handled in
 
 !!! warning "Rear-axle offset on CARLA 0.9.x, 0.10 and 1.0"
     The offset is derived from the rear wheels' reported positions, whose unit
-    depends on the server: CARLA 1.0 reports them in world coordinates and metres,
-    CARLA 0.9.x and mini_carla in world coordinates and centimetres. They are read
+    depends on the server: CARLA 1.0 and mini_carla report them in world coordinates
+    and metres, CARLA 0.9.x in world coordinates and centimetres. They are read
     in metres first, then in centimetres, and a unit is taken only when every rear
     wheel lands where a wheel can be in the actor's frame: within 5 m ahead or
     behind, within twice the box's half width (`extent.y`) to either side, and
@@ -1175,6 +1314,7 @@ drift from the `.proto` files (`compile_protos.py --check` runs the same check).
   walk starts), there is nothing to measure from and it is the one CARLA reports.
 * With `actor_sensors` set, an actor within `actor_horizon_m` is reported only when
   one of those sensors sees it, and with `actor_occlusion` only when another road user
-  does not hide it: see [Reporting only what the sensors see](#reporting-only-what-the-sensors-see).
+  -- or, on a content pack's Autoware map with a point cloud map, the static
+  background -- does not hide it: see [Reporting only what the sensors see](#reporting-only-what-the-sensors-see).
 * Actor `dynamic_state` carries linear velocity; angular velocity and acceleration are
   left zero, matching the reference runtime.

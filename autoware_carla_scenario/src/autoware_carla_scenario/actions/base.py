@@ -6,6 +6,7 @@ import enum
 import logging
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ..enum_settings import bool_setting
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 #: Re-exported so ``from .base import ActionState`` keeps working for callers
 #: that already have the action in hand.
-__all__ = ["ActionState", "BaseAction", "TickTiming"]
+__all__ = ["ActionState", "BaseAction", "TickTiming", "check_required_blueprints"]
 
 #: How far apart (m) the points of :meth:`BaseAction._path_ahead` are.
 PATH_AHEAD_STEP_M = 0.5
@@ -234,6 +235,13 @@ class BaseAction(ABC):
         run's log; none unless the action removes entities."""
         none: list[tuple[str, int]] = []
         return none
+
+    def required_blueprints(self) -> Mapping[str, frozenset[str]]:
+        """The CARLA blueprints the action needs the server to have, checked
+        once at setup (:func:`check_required_blueprints`): by what needs them
+        (a label, in the error), the blueprint ids at least one of which must
+        be there.  None by default."""
+        return {}
 
     @property
     def sets_tire_friction(self) -> bool:
@@ -838,3 +846,41 @@ def reset_control_slots() -> None:
     """Forget who controls which entity, as a run begins: what an action of a
     previous run that never finished held is not this run's."""
     _SLOTS.clear()
+
+
+def check_required_blueprints(
+    actions: Sequence[BaseAction],
+    world: "carla.World",
+    library: Optional["carla.BlueprintLibrary"] = None,
+) -> None:
+    """Refuse a scenario, at setup, one of whose *actions* needs blueprints
+    none of which the server has (:meth:`BaseAction.required_blueprints`).
+
+    Such an action -- a prop, a construction zone, on a server without
+    ``static.prop.*`` -- would put nothing in the scene, and the run would be
+    judged, passed or failed, on a scene without what it was written to test.
+    It errors instead, with no verdict, as a run does whose route search
+    matches nothing on the map or whose vehicle has no blueprint on
+    the server: the scenario cannot be run on this server.  Checked at setup,
+    before the warm-up and the drive up to the action's trigger, and whether
+    or not its trigger ever holds (docs/adversity.md, "Construction zones").
+    The world's blueprint library is read once, and only when an action
+    needs a blueprint -- or is *library*, read already.
+
+    Raises:
+        ValueError: Naming the action's label and the blueprints it needs.
+    """
+    wanted = [needs for needs in (a.required_blueprints() for a in actions) if needs]
+    if not wanted:
+        return
+    if library is None:
+        library = world.get_blueprint_library()
+    for needs in wanted:
+        for label, alternatives in needs.items():
+            if any(len(library.filter(name)) > 0 for name in alternatives):
+                continue
+            names = ", ".join(repr(name) for name in sorted(alternatives))
+            raise ValueError(
+                f"{label}: the server has none of the blueprints it needs "
+                f"({names}); the scenario cannot be run on this server"
+            )

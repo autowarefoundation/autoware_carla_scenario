@@ -676,7 +676,7 @@ class TestEntityLanePositionAddress:
         mm = MapManager.get_instance()
         mm.initialize(XODR_PATH, OSM_PATH)
         yield
-        # Release lanelet2/pyxodr objects explicitly during teardown so they are
+        # Release lanelet2 objects explicitly during teardown so they are
         # destroyed while the C++ runtime is still in a valid state, not during
         # Python interpreter shutdown (which can trigger std::terminate).
         mm._routing_graph = None
@@ -725,7 +725,7 @@ def _load_map(xodr: Path, osm: Path) -> Generator[None, None, None]:
     mm = MapManager.get_instance()
     mm.initialize(xodr, osm)
     yield
-    # Release lanelet2/pyxodr objects while the C++ runtime is still valid.
+    # Release lanelet2 objects while the C++ runtime is still valid.
     mm._routing_graph = None
     mm._lanelet_map = None
     mm._road_network = None
@@ -1260,20 +1260,24 @@ def _junction_network(
 ) -> MagicMock:
     """A MapManager whose road network is the roads and junctions of *xml*,
     each road's reference line running through its *lines* points."""
-    import xml.etree.ElementTree as ET  # noqa: PLC0415
-
     import numpy as np  # noqa: PLC0415
+    from lxml import etree  # noqa: PLC0415
 
-    root = ET.fromstring(xml)
-    roads = {
-        road.attrib["id"]: MagicMock(
-            road_xml=road, reference_line=np.array(lines[road.attrib["id"]])
+    from autoware_carla_scenario.maps.road_network import (  # noqa: PLC0415
+        OpenDriveNetwork,
+        OpenDriveRoad,
+        ReferenceLine,
+    )
+
+    root = etree.fromstring(xml)
+    roads = {}
+    for road in root.findall("road"):
+        line = np.array(lines[road.attrib["id"]])
+        roads[road.attrib["id"]] = OpenDriveRoad(
+            road, ReferenceLine(line, np.zeros(len(line)))
         )
-        for road in root.findall("road")
-    }
     manager = MagicMock()
-    manager.road_network.road_ids_to_object = roads
-    manager.road_network.root = root
+    manager.road_network = OpenDriveNetwork(root, roads)
     return manager
 
 

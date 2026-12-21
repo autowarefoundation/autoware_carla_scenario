@@ -7,8 +7,15 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.base import BaseCondition, find_actor_in_list
 from ..entity_role import EntityRole
-from ..enum_settings import enum_setting
-from ..utils.turn_indicator import TurnIndicatorState, is_vehicle, set_turn_indicators
+from ..route.active import map_traffic_side
+from ..utils.turn_indicator import (
+    RequestedIndicator,
+    TurnIndicatorState,
+    is_vehicle,
+    on_map,
+    requested_indicator,
+    set_turn_indicators,
+)
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
 
@@ -35,7 +42,9 @@ class TurnIndicatorAction(BaseAction):
 
     Args:
         entity_name: ``role_name`` of the vehicle whose indicators to set.
-        state: The indicators to show: ``OFF``, ``LEFT``, ``RIGHT`` or ``HAZARD``.
+        state: The indicators to show, e.g. ``LEFT``, or ``KERB`` read on
+            the loaded map when the action runs
+            (:func:`~autoware_carla_scenario.utils.turn_indicator.on_map`).
         condition: Trigger condition (see :class:`BaseCondition`).
         timing: Tick phase (``PRE_TICK`` or ``POST_TICK``).
         label: Human-readable identifier.
@@ -46,12 +55,12 @@ class TurnIndicatorAction(BaseAction):
 
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
-    _state: TurnIndicatorState
+    _state: RequestedIndicator
 
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
-        state: TurnIndicatorState,
+        state: Union[RequestedIndicator, TurnIndicatorState],
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         *,
@@ -68,7 +77,7 @@ class TurnIndicatorAction(BaseAction):
         )
         self._entity_name = str(entity_name)
         # A name as text matched no member and turned the indicators off (#3292).
-        self._state = enum_setting("state", TurnIndicatorState, state)
+        self._state = requested_indicator(state)
 
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's indicators: its lighting domain."""
@@ -91,9 +100,10 @@ class TurnIndicatorAction(BaseAction):
                     self._entity_name,
                 )
             return
-        set_turn_indicators(actor, self._state)
+        shown = on_map(self._state, map_traffic_side)
+        set_turn_indicators(actor, shown)
         logger.info(
             "TurnIndicatorAction: '%s' turn indicators %s",
             self._entity_name,
-            self._state.name,
+            shown.name,
         )

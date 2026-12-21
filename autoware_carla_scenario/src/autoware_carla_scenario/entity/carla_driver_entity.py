@@ -22,8 +22,10 @@ then the entity is not initialized, so the runner holds the scenario clock.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import logging
 import math
+import sys
 import uuid
 from pathlib import Path
 from typing import (
@@ -46,19 +48,14 @@ from carla_driver_interface.protocol import LidarSweep, pack_lidar_sweep
 from ..coordinate.map_manager import run_carla_map
 from ..debug_markers import DebugMarkers
 from ..driver.base import (
+    T4_SCENE_ROW_S,
     BaseEgoDriverClient,
     DriverClientConfig,
     EgoObservation,
     PolicyStep,
 )
-from ..driver.control import (
-    ControlConfig,
-    TrajectoryFollower,
-    steer_angle,
-    steer_command,
-)
+from ..driver.control import ControlConfig, TrajectoryFollower
 from ..driver.control_output import apply_control_output, snapshot_control_output
-from ..driver.egodriver_client import EgoDriverGrpcClient
 from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
     AccelerationEstimate,
@@ -78,6 +75,7 @@ from ..ego_plan import ego_plan_markers
 from ..ego_route import EgoRoute
 from ..rerun_lidar import active_recorder
 from ..rerun_sensor_mount import CameraMount
+from ..route.model import side_sign
 from ..server import BACKEND_CARLA, BACKEND_MINI_CARLA, check_backend
 from ..t4 import active_recording, offer_driver_sensors, withdraw_driver_sensors
 from ..utils.powertrain import ChaosPowertrain
@@ -111,6 +109,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+#: Whether :meth:`CarlaDriverEntity._no_roadgen_for_the_default_map` has said,
+#: in this process, that the default map is skipped.
+_WARNED_NO_ROADGEN = False
 
 #: The lane width a lateral shift moves by where the map gives none, m.
 _LANE_WIDTH_M: float = 3.5
@@ -225,9 +227,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._config.check_lateral_controller(
             lateral_config is not None and lateral_config.enabled
         )
-        self._client = (
-            client if client is not None else EgoDriverGrpcClient(self._config)
-        )
+        if client is None:
+            # Imported here: the gRPC client needs grpcio, which a platform
+            # without it (Pyodide) lacks; it then fails naming what needed it.
+            from ..driver.egodriver_client import EgoDriverGrpcClient  # noqa: PLC0415
+
+            client = EgoDriverGrpcClient(self._config)
+        self._client = client
         self._follower = (
             TrajectoryFollower(control_config)
             if self._config.output_mode == "trajectory"
@@ -311,6 +317,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: Whether this run already tried to draw the route line: a route the
         #: map cannot draw is not tried again each step.
         self._route_line_tried = False
+        #: Where on the route's last lanelet the road ahead ends (its s), when
+        #: the goal is a place the ego stops on its way (``route.ego_stops``,
+        #: :func:`~autoware_carla_scenario.route.active.is_ego_stop`): the
+        #: policy is shown the road ending there, and stops at its end, rather
+        #: than walked on past it.  ``None`` for a goal to drive on from.
+        self._route_stop_s: Optional[float] = None
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
@@ -323,7 +335,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The run so far as T4Scenes (``driver.t4_scene``), while one runs.
         self._t4: Optional["LiveT4Scene"] = None
         self._scene_id: str = ""
-        self._driver_sample: Optional[DriverSample] = None
+        self._driver_samples: tuple[DriverSample, ...] = ()
         #: The highest speed the scenario lets the policy drive, m/s
         #: (:meth:`set_desired_speed`); ``None`` until it sets one.
         self._velocity_limit_mps: Optional[float] = None
@@ -390,6 +402,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
             start = CarlaWorldPose.from_carla_transform(self.actor.get_transform())
         if start is not None:
+            from ..route.active import is_ego_stop  # noqa: PLC0415
+
+            self._route_stop_s = float(goal.s) if is_ego_stop(goal) else None
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -519,7 +534,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         session_uuid = str(uuid.uuid4())
         #: What the run's T4Scenes are named: the session's.
         self._scene_id = session_uuid
-        self._driver_sample = None
+        self._driver_samples = ()
         try:
             self._client.start_session(
                 session_uuid,
@@ -610,7 +625,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             return
 
         # The tire angle Autoware's chain reads, once a tick (two wheel queries).
-        steer = self._measured_steer(actor) if self._lateral is not None else 0.0
+        steer = (
+            self._measured_steer(actor, observation.speed_mps)
+            if self._lateral is not None
+            else 0.0
+        )
 
         if actuate and self._needs_active_control:
             # The policy may have withheld control during the run-up. Ask on
@@ -730,7 +749,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if waypoint is not None and float(waypoint.lane_width) > 0.0:
                 width = float(waypoint.lane_width)
         del world
-        sign = 1.0 if direction.value == "left" else -1.0
+        sign = side_sign(direction.value)
         start = self._odometer_m + max(0.0, float(start_after_m))
         self._shift = _LateralShift(
             start_m=start,
@@ -906,11 +925,60 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _write_map(self) -> str:
         """Write the world's map for the policy (``map_dir``); its id, or ``""``.
 
+        Unset, ``map_dir`` is the user cache's
+        (:attr:`~.DriverClientConfig.map_directory`); ``false`` writes none.
         With T4Scenes, the run's Lanelet2 map they reference goes into the set
         too, as its ``t4`` format.
+
+        Unset, on a platform roadgen is not a dependency on (Pyodide, the
+        editor's preview), it writes none either, saying so once per process.
+
+        Raises:
+            RuntimeError: The map could not be written to the default
+                directory: the error, naming ``driver.map_dir=false`` to run
+                without a map. One named by ``driver.map_dir`` raises as it is.
         """
-        if self._config.map_dir is None or self._map is None:
+        directory = self._config.map_directory
+        if directory is None or self._map is None:
             return ""
+        if self._config.map_dir is not None:
+            return self._export_map(directory)
+        if self._no_roadgen_for_the_default_map():
+            return ""
+        try:
+            return self._export_map(directory)
+        except Exception as exc:
+            raise RuntimeError(
+                f"could not write the map {self._map.name} for the driver policy "
+                f"to {directory}, driver.map_dir's default: {exc}. Set "
+                "driver.map_dir to another directory, or driver.map_dir=false "
+                "to run without a map (the policy then gets no traffic lights)"
+            ) from exc
+
+    def _no_roadgen_for_the_default_map(self) -> bool:
+        """Whether the default map is skipped: roadgen, which converts it, is
+        not installed, and nothing asks for a map (no ``lanelet2_path``, no
+        ``t4_scene``), as on Pyodide, where it is no dependency (#3621)."""
+        config = self._config
+        if config.lanelet2_path is not None or config.t4_scene:
+            return False
+        if importlib.util.find_spec("roadgen") is not None:
+            return False
+        global _WARNED_NO_ROADGEN
+        if not _WARNED_NO_ROADGEN:
+            _WARNED_NO_ROADGEN = True
+            # Expected where roadgen has no build; a broken install elsewhere.
+            log = logger.info if sys.platform == "emscripten" else logger.warning
+            log(
+                "roadgen is not installed, so the driver policy gets no map and "
+                "no traffic lights (driver.map_dir is unset); install roadgen, "
+                "or set driver.map_dir=false to say so"
+            )
+        return True
+
+    def _export_map(self, map_dir: str) -> str:
+        """Write the map set under *map_dir*; its id (:meth:`_write_map`)."""
+        assert self._map is not None
         from ..driver.hdmap_export import MAP_FORMATS, export_map  # noqa: PLC0415
 
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
@@ -919,18 +987,16 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             plain = export_map(
                 str(self._map.to_opendrive()),
                 str(self._map.name),
-                self._config.map_dir,
+                map_dir,
                 ("lanelet2",),
                 lanelet2_path=self._config.lanelet2_path,
             )
-            self._t4.use_map(
-                Path(self._config.map_dir) / plain / MAP_FORMATS["lanelet2"]
-            )
+            self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
         resource = None if self._t4 is None else self._t4.map_resource
-        return export_map(
+        map_id = export_map(
             str(self._map.to_opendrive()),
             str(self._map.name),
-            self._config.map_dir,
+            map_dir,
             self._config.map_formats,
             lanelet2_path=self._config.lanelet2_path,
             t4_map=(
@@ -939,6 +1005,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 else resource.SerializeToString(deterministic=True)
             ),
         )
+        _write_stop_lines(Path(map_dir) / map_id)
+        return map_id
 
     def _remember_pose(
         self, world: "carla.World", pose: Pose, actor: Optional["carla.Actor"] = None
@@ -1096,7 +1164,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             and not self._route_line_tried
             and self._route_lanelet_ids
         ):
-            self._route_line = _route_line(self._map, self._route_lanelet_ids)
+            self._route_line = _route_line(
+                self._map, self._route_lanelet_ids, stop_s=self._route_stop_s
+            )
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
@@ -1195,42 +1265,23 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         has_plan = self._config.output_mode != "control" or bool(len(plan))
         if has_plan:
             self._plan = plan
-        if step.control:
-            self._control_output = None
-        if self._config.output_mode == "control" and outcome.control_output is not None:
-            target = outcome.control_output
-            if (
-                self._config.t4_scene
-                and scene_anchor_ns is None
-                and self._warmup is None
-                and actuate
-            ):
-                raise RuntimeError(
-                    "cannot apply ControlOutput without the requested live T4Scene"
-                )
-            if scene_anchor_ns is not None:
-                if target.timestamp_ns != scene_anchor_ns:
-                    raise RuntimeError(
-                        f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
-                        f"the current T4Scene anchor {scene_anchor_ns} ns"
-                    )
-            elif (
-                not self._config.t4_scene
-                and target.timestamp_ns != self._sim_time_us * 1000
-            ):
-                raise RuntimeError(
-                    f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
-                    f"the request time {self._sim_time_us * 1000} ns"
-                )
-            if not step.control:
-                raise RuntimeError(
-                    "received ControlOutput outside a scheduled control step"
-                )
-            self._control_output = snapshot_control_output(target)
-        if scene is not None and scene_anchor_ns is not None:
+        if self._config.output_mode == "control":
+            self._accept_control(outcome.control_output, step, scene_anchor_ns, actuate)
+        if self._config.uses_carla_protocol and scene is not None:
             from ..t4_scene.decisions import DriverSample  # noqa: PLC0415
 
-            self._driver_sample = DriverSample(scene, outcome.planning_output)
+            sample = DriverSample(
+                scene,
+                outcome.planning_output,
+                self._t4.local_map if self._t4 is not None else None,
+            )
+            # Recording can begin between decisions. Retain the input that
+            # produced the held plan even after a control-only request.
+            previous = self._driver_samples
+            if not sample.plan and previous and previous[0].plan:
+                self._driver_samples = (previous[0], sample)
+            else:
+                self._driver_samples = (sample,)
         if self._lateral is not None and len(plan):
             self._lateral.submit(
                 plan,
@@ -1270,6 +1321,41 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
         if actuate and (self._config.output_mode != "control" or self._warmup is None):
             self._show_turn_indicator(actor, indicator, outcome.policy_name)
+
+    def _accept_control(
+        self,
+        target: Optional[ControlOutput],
+        step: PolicyStep,
+        scene_anchor_ns: Optional[int],
+        actuate: bool,
+    ) -> None:
+        """Hold across plan-only ticks. Never reuse a missed control decision."""
+        if not step.control:
+            if target is not None:
+                raise RuntimeError(
+                    "received ControlOutput outside a scheduled control step"
+                )
+            return
+        self._control_output = None
+        if target is None:
+            return
+        if scene_anchor_ns is not None:
+            expected, clock = scene_anchor_ns, "current T4Scene anchor"
+        elif not self._config.t4_scene:
+            expected, clock = self._sim_time_us * 1000, "request time"
+        elif self._warmup is None and actuate:
+            raise RuntimeError(
+                "cannot apply ControlOutput without the requested live T4Scene"
+            )
+        else:
+            # An unanchored pre-roll command cannot be held into active driving.
+            return
+        if target.timestamp_ns != expected:
+            raise RuntimeError(
+                f"ControlOutput timestamp {target.timestamp_ns} ns does not match "
+                f"the {clock} {expected} ns"
+            )
+        self._control_output = snapshot_control_output(target)
 
     def _show_turn_indicator(
         self, actor: "carla.Actor", requested: int, policy_name: str
@@ -1323,13 +1409,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         scene = self._t4_scene(sweeps)
         anchor_ns = None
         if self._config.uses_carla_protocol and scene is not None:
-            # ACS just built the unmasked int64 timestamp column. Use its
-            # current row before serialization rather than decode the payload.
-            start = 8 * scene.current_index
-            anchor = scene.timestamps_ns.data[start : start + 8]
-            if len(anchor) != 8:
-                raise RuntimeError("live T4Scene has no timestamp at its current row")
-            anchor_ns = int.from_bytes(anchor, "little", signed=True)
+            from ..t4_scene.decisions import scene_anchor_ns  # noqa: PLC0415
+
+            anchor_ns = scene_anchor_ns(scene)
         payload = self._renderer.build(
             self._sim_time_us,
             observation.pose,
@@ -1349,7 +1431,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         observation: EgoObservation,
     ) -> None:
         """Add the tick to the run's T4Scenes, with what the policy is told of
-        the ego then."""
+        the ego then, and without the road users ``driver.actor_sensors``
+        have it not see then: ``renderer_data.actors`` leaves them out too
+        (#3534)."""
         from ..t4_scene.live import EgoExtras  # noqa: PLC0415
 
         assert self._t4 is not None  # noqa: S101 - checked by the caller
@@ -1358,6 +1442,17 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             steering = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - the scene goes on without it
             steering = None
+        unseen = (
+            frozenset()
+            if self._renderer is None
+            else self._renderer.unseen_actor_ids(
+                observation.pose, reach_m=self._t4.max_distance_m
+            )
+        )
+        # A decision can outlive the run-up. Keep its anchor and subsequent
+        # control samples on the same session clock across scenario time zero.
+        if self._config.uses_carla_protocol:
+            elapsed = observation.timestamp_us / _US_PER_S
         self._t4.record(
             world,
             elapsed,
@@ -1367,6 +1462,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 tire_steering_angle=steering,
                 velocity_rig=observation.linear_velocity[:2],
             ),
+            unseen=unseen,
         )
 
     def _t4_scene(self, sweeps: Sequence[LidarSweep]) -> Optional[t4_scene_pb2.T4Scene]:
@@ -1491,9 +1587,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         except Exception:  # noqa: BLE001 - a lost frame must not stop the run
             logger.exception("recording camera %s's frame failed", logical_id)
 
-    def _measured_steer(self, actor: "carla.Actor") -> float:
+    def _measured_steer(self, actor: "carla.Actor", speed_mps: float) -> float:
         """The ego's tire angle, rad, positive left: CARLA's front wheels', else
-        the angle the last command asked for."""
+        the angle the last command asked for at *speed_mps*."""
         try:
             angle = _tire_steering_angle(actor)
         except Exception:  # noqa: BLE001 - a carried or fake actor has no wheels
@@ -1503,7 +1599,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         steer = float(actor.get_control().steer)
         # CARLA steers positive right; the rig frame is positive left.
         assert self._follower is not None  # noqa: S101 - lateral tracking only
-        return -steer_angle(steer, self._follower.config)
+        return -self._follower.steer_angle(steer, speed_mps)
 
     def _apply_control(
         self, actor: "carla.Actor", observation: EgoObservation, steer: float
@@ -1536,6 +1632,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 velocities = published.velocities
                 accelerations = published.accelerations
         self._follower.follow_wheel_grip(actor)
+        self._follower.follow_steering(actor)
+        self._follower.follow_pitch(actor)
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1552,7 +1650,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if angle is not None and math.isfinite(angle):
                 # Rig frame positive left; CARLA steers positive right.
                 command = dataclasses.replace(
-                    command, steer=-steer_command(angle, self._follower.config)
+                    command,
+                    steer=-self._follower.steer_command(angle, observation.speed_mps),
                 )
             elif angle is not None and not self._warned_steer:
                 self._warned_steer = True
@@ -1568,9 +1667,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         plan itself (:class:`~autoware_carla_scenario.ego_plan.PlanMarkers`)."""
         return self._plan_markers
 
-    def driver_sample(self) -> Optional[DriverSample]:
+    def driver_samples(self) -> tuple[DriverSample, ...]:
         """Original CDI evidence before reducing a plan to geometry for rendering."""
-        return self._driver_sample
+        return self._driver_samples
 
     def debug_control_output(self) -> Optional["ControlOutput"]:
         """The most recent control target, independent of plan updates."""
@@ -1591,6 +1690,32 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             "rear_axle_offset_m": self._rear_axle_offset_m,
             "turn_indicator": float(self._turn_indicator),
         }
+
+
+def _write_stop_lines(directory: Path) -> None:
+    """Write the run's stop lines no traffic light governs into the map set at
+    *directory* (:mod:`~..driver.stop_signs`), for the policy to stop at,
+    unless it holds them for this map and offset already.
+
+    Best effort: without a loaded map (no ``MapManager``), or on a map it
+    cannot read, the policy stops at none, which is said in the log; the run
+    goes on.
+    """
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+    from ..driver.hdmap_files import file_digest  # noqa: PLC0415
+    from ..driver.stop_signs import write_stop_lines  # noqa: PLC0415
+
+    try:
+        mm = MapManager.get_instance()
+        digest = file_digest(Path(mm.lanelet2_path)).hex()
+        write_stop_lines(directory, mm.features, mm.mgrs_offset, digest)
+    except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
+        logger.warning(
+            "could not write the stop lines for the driver policy to %s: %s; "
+            "it stops at no stop sign",
+            directory,
+            exc,
+        )
 
 
 def _route_lanelets(
@@ -1655,10 +1780,14 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
 _ROUTE_END_BACK_M = 0.5
 
 
-def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[RouteLine]:
+def _route_line(
+    carla_map: "carla.Map", lanelet_ids: List[int], *, stop_s: Optional[float] = None
+) -> Optional[RouteLine]:
     """The centre line of *lanelet_ids*' lanes in the local frame, with the
     CARLA lane point to walk on from at its end; ``None``, said once, when the
-    map cannot draw it."""
+    map cannot draw it.  With *stop_s* the line ends there on the last
+    lanelet, and has no lane point to walk on from: the road ahead ends at a
+    place to stop (``route.ego_stops``)."""
     from ..coordinate import Lanelet2Pose, to_carla_location  # noqa: PLC0415
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
     from ..coordinate.transform import map_xy_to_carla  # noqa: PLC0415
@@ -1666,16 +1795,20 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
     try:
         mm = MapManager.get_instance()
         points: List[Tuple[float, float, float]] = []
-        for lanelet_id in lanelet_ids:
-            for point in mm.lanelet_map.laneletLayer[lanelet_id].centerline:
-                x, y = map_xy_to_carla(point.x, point.y, mm.mgrs_offset)
+        groups = _abreast_groups(lanelet_ids, mm.routing_graph, mm.lanelet_map)
+        for group in _from_the_route_lane(groups):
+            for px, py, pz in _across(group, mm.lanelet_map):
+                x, y = map_xy_to_carla(px, py, mm.mgrs_offset)
                 # The local frame is CARLA's with y flipped (to_local_vector).
-                points.append((x, -y, point.z - mm.z_offset))
+                points.append((x, -y, pz - mm.z_offset))
         line = RouteLine(points)
         if len(line.points) < 2:
             return None
         last = lanelet_ids[-1]
         length = _lanelet_length(mm.lanelet_map.laneletLayer[last])
+        if stop_s is not None:
+            line.cut_at(line.length_m - max(length - stop_s, 0.0))
+            return line if len(line.points) >= 2 else None
         line.end = carla_map.get_waypoint(
             to_carla_location(Lanelet2Pose(last, max(length - _ROUTE_END_BACK_M, 0.0)))
         )
@@ -1687,6 +1820,103 @@ def _route_line(carla_map: "carla.Map", lanelet_ids: List[int]) -> Optional[Rout
             exc_info=True,
         )
         return None
+
+
+#: The share of a lane change's lanelets at either end driven straight on its
+#: own lane: the move across is made over the middle of them.
+_LANE_CHANGE_MARGIN = 0.15
+
+#: Points per lanelet where a route's line moves across onto a lane beside.
+_LANE_CHANGE_SAMPLES = 40
+
+
+def _abreast_groups(
+    lanelet_ids: Sequence[int], routing_graph: Any, lanelet_map: Any
+) -> List[List[int]]:
+    """*lanelet_ids* in runs of lanelets side by side: a lanelet that is not
+    one the one before leads on to is a lane change onto it (the lane route
+    is made with lane changes allowed), and joins that one's run."""
+    layer = lanelet_map.laneletLayer
+    groups: List[List[int]] = []
+    for lanelet_id in lanelet_ids:
+        if groups:
+            following = {
+                int(f.id) for f in routing_graph.following(layer[groups[-1][-1]])
+            }
+            if int(lanelet_id) not in following:
+                groups[-1].append(int(lanelet_id))
+                continue
+        groups.append([int(lanelet_id)])
+    return groups
+
+
+def _from_the_route_lane(groups: List[List[int]]) -> List[List[int]]:
+    """*groups* (:func:`_abreast_groups`) with a lane change at the start of
+    the route dropped onto its last lane: an ego that starts beside its route
+    (``route.ego_spawn_d_lane``) is shown the road ahead on the route's own
+    lane from the start, so the policy sees itself a lane off it and changes
+    lanes as a driver does -- signalling first (the STL driver lights the
+    indicator and holds the move for ``Signalling.lane_change_lead_s``). A
+    line that drifts across over the lanelets' length could not be told from
+    a bend. Lane changes further on still move across (:func:`_across`)."""
+    if groups and len(groups[0]) > 1:
+        return [groups[0][-1:], *groups[1:]]
+    return groups
+
+
+def _at_fraction(
+    points: Sequence[Tuple[float, float, float]], stations: Sequence[float], u: float
+) -> Tuple[float, float, float]:
+    """The point *u* (0 to 1) of the way along the line through *points*."""
+    target = u * stations[-1]
+    for i in range(len(points) - 1):
+        if target <= stations[i + 1] or i == len(points) - 2:
+            along = stations[i + 1] - stations[i]
+            f = (
+                0.0
+                if along <= 0
+                else min(max((target - stations[i]) / along, 0.0), 1.0)
+            )
+            (x0, y0, z0), (x1, y1, z1) = points[i], points[i + 1]
+            return (x0 + f * (x1 - x0), y0 + f * (y1 - y0), z0 + f * (z1 - z0))
+    return points[-1]
+
+
+def _across(group: Sequence[int], lanelet_map: Any) -> List[Tuple[float, float, float]]:
+    """The map-frame line of a run of lanelets: one lanelet's centreline, or,
+    across lanelets side by side, a line from the first's centreline onto the
+    last's, moving over between them along the middle of their length rather
+    than jumping back to where the next one starts (#3520)."""
+    layer = lanelet_map.laneletLayer
+    lines = []
+    for lanelet_id in group:
+        pts = [(p.x, p.y, p.z) for p in layer[lanelet_id].centerline]
+        stations = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            stations.append(stations[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        lines.append((pts, stations))
+    if len(lines) == 1:
+        return list(lines[0][0])
+    out: List[Tuple[float, float, float]] = []
+    steps = _LANE_CHANGE_SAMPLES * (len(lines) - 1)
+    for k in range(steps + 1):
+        u = k / steps
+        w = min(
+            max((u - _LANE_CHANGE_MARGIN) / (1.0 - 2.0 * _LANE_CHANGE_MARGIN), 0.0), 1.0
+        )
+        f = (w * w * (3.0 - 2.0 * w)) * (len(lines) - 1)
+        j = min(int(f), len(lines) - 2)
+        t = f - j
+        a = _at_fraction(*lines[j], u)
+        b = _at_fraction(*lines[j + 1], u)
+        out.append(
+            (
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+                a[2] + t * (b[2] - a[2]),
+            )
+        )
+    return out
 
 
 def _mission_route(lanelet_ids: Sequence[int], line: Optional[RouteLine]) -> EgoRoute:
@@ -1752,7 +1982,8 @@ def _live_t4_scene(
     from ..t4_scene.live import LiveT4Scene  # noqa: PLC0415
 
     return LiveT4Scene(
-        round(config.t4_scene_history_s / 0.1) + 1,
+        config.t4_scene_history_rows,
+        step_s=T4_SCENE_ROW_S,
         tick_s=config.simulation_timestep_s,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,

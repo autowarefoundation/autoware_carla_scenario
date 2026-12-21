@@ -2,7 +2,7 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-([`d6d3683`](https://github.com/tier4/T4Scene/commit/d6d3683ebd1a20df833265c9f2bad312a02458c2)),
+([`v1.1.0`](https://github.com/tier4/T4Scene/releases/tag/v1.1.0)),
 which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
 a training pipeline or an evaluation tool
 works on. It
@@ -23,7 +23,7 @@ uv run scenario scenario=cut_in/left t4scene.enabled=true
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `t4scene.enabled` | bool | `false` | Write each run as `{ScenarioName}.t4scene.pb` and `{ScenarioName}.t4scene.map.pb` |
-| `t4scene.step_s` | float | `0.1` | The scenes' time step, a positive multiple of the 0.05 s tick (`--step`); another value, a bool (`true`, which would otherwise read as 1 s) or a string is refused before anything runs; `null` is the default |
+| `t4scene.step_s` | float | `0.1` | The scenes' time step, a positive multiple of the simulation tick (default 0.05 s) (`--step`); another value, a bool (`true`, which would otherwise read as 1 s) or a string is refused before anything runs; `null` is the default |
 | `t4scene.max_distance_m` | float or null | `100.0` | The road users within this distance of the ego are a scene's objects: a positive, finite distance, another value is refused before anything runs; `null` takes all of them (`--max-distance`, `--all-objects`; `--all-objects` ignores `--max-distance`, which is then not checked) |
 
 A batch takes the first case's settings, as it does `t4`'s -- a SLURM batch
@@ -47,13 +47,13 @@ the policy), for a policy that plans from scenes --
 
 ```bash
 uv run scenario scenario=cut_in/left ego.entity=carla_driver \
-    driver.map_dir=/tmp/maps driver.t4_scene=true
+    driver.t4_scene=true
 ```
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `driver.t4_scene` | bool | `false` | Send each drive's scene; needs `driver.map_dir` and `driver.send_renderer_data` |
-| `driver.t4_scene_history_s` | float | `3.0` | How far back a scene reaches, the current row aside |
+| `driver.t4_scene` | bool | `false` | Send each drive's scene; needs a map (`driver.map_dir` not `false`) and `driver.send_renderer_data` |
+| `driver.t4_scene_history_s` | float | `3.0` | How far back a scene reaches, the current row aside: a multiple of 0.1 s, the time between two rows (3.0 s is 31 rows); a value between two rows is refused as the config is read |
 | `driver.t4_scene_wheel_base_m` | float or null | `null` | The ego's wheel base in the scenes' ego shape; `null` leaves it out |
 | `driver.t4_scene_goal` | `scenario` or `road_ahead` | `scenario` | The scenes' goal (`goal_poses_3d`): where the scenario routes the ego (`route_to`; none without one), at its lanelet's elevation there, or the far end of the road ahead the policy is sent -- where a policy reading the egodriver observations has its goal -- at the ego's elevation (the road ahead is planar) |
 | `driver.t4_scene_map` | `run` or `map_set` | `run` | The scenes' map: the run's Lanelet2 map, or the map set's (`map_dir`: roadgen's from the world's OpenDRIVE, or `lanelet2_path`), the one a policy reading the egodriver observations is given. The route and the lights are placed on it |
@@ -64,10 +64,28 @@ drive's own tick -- and the rows before it 0.1 s apart, counted back from it,
 its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a `driver.policy_timestep_s` that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
-with the current sweep on it at its true time; with one that is (the default),
-the rows are the ones the log converts to. Every row's time is still
-nanoseconds since the run's first tick, so two scenes' rows need not fall on
-the same times. A run younger than `t4_scene_history_s` sends the rows it has.
+with the current sweep on it at its true time.
+
+The RPC determines which clock the scene uses.
+
+- **Legacy egodriver** follows the scenario clock. The export starts at zero.
+  During the run-up the live scene counts from its first tick. When the scenario
+  starts, those history rows acquire negative timestamps.
+- **drive_carla** uses the driver session clock for observations, plans and
+  commands. The clock advances through warm-up and brake release so a controller
+  can track the same plan across the start of the scenario. The exported scene
+  keeps these timestamps. Its first row can therefore start after zero.
+
+A drive a
+whole number of 0.1 s after the run's first frame has the rows the log
+converts to, but for that frame itself: the runner records it before it steps
+the world and tells the ego of the next tick first, so a live scene never
+holds it, and a young run's scene lacks the export's first row. For the same
+reason the policy is first asked a tick after it, so with a step that is a
+multiple of 0.1 s (the default) the drives usually fall a tick off the
+exported scene's grid: their rows are the log's ticks between the export's,
+0.1 s apart, at the log's times, and two scenes' rows need not fall on the
+same times. A run younger than `t4_scene_history_s` sends the rows it has.
 On top of what the log holds, a scene carries what the policy is told and
 a log does not: the ego's velocity and acceleration as the egodriver
 observations carry them (of `base_link`, the acceleration an estimate), the
@@ -96,6 +114,15 @@ their own: if it fails (logged), the history stops there, and the policy is
 sent no scene from then on -- as before the first tick -- rather than the
 frozen history as now; that is logged once, and the run goes on.
 
+A scene's boxes are the road users the policy is told of, row by row: one a
+[perception fault](driver_interface.md#perception-faults) makes invisible, or
+that `driver.actor_sensors` do not see
+([Reporting only what the sensors see](driver_interface.md#reporting-only-what-the-sensors-see)),
+is left out of the rows of the ticks it was not reported on, as it is left out
+of `renderer_data.actors` -- each row keeps what was reported on it. The ego is
+never left out. The log a finished run converts (below), and the T4 dataset,
+keep every road user: they are ground truth.
+
 ## After a run
 
 ```bash
@@ -109,6 +136,12 @@ A path that does not exist, or a directory with no log under it, is a usage
 error (exit 2) before anything is written, and so is a `--lanelet2` or
 `--xodr` that is not a file (unless `--no-map`, which reads neither). Ctrl-C prints
 `scenario-t4scene: interrupted` and exits 130.
+
+Under a directory, only regular files (or links to them) are logs: a
+`*.trajectory.jsonl` that is a FIFO, a socket, a directory or a dangling
+link is left out with a warning naming it, rather than blocking the command
+until something writes to it (#3604). A log named on the command line that
+is no regular file fails, naming it, without being opened.
 
 A log whose last line is cut off -- a run killed while it wrote its last
 tick -- is converted without that line, with a warning; a line that is not
@@ -148,9 +181,9 @@ always has the map it names beside it.
 | T4Scene | From the log |
 |---|---|
 | `scene_metadata` | `scene_id`: the live session ID when recorded, otherwise the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
-| `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row |
+| `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the simulation tick). Each row has a timestamp in nanoseconds on the clock described above and a CARLA frame number |
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
-| `ego` | The actor whose role is `ego` or `hero`, its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
+| `ego` | The actor whose role is `ego` or `hero` (a log has exactly one: one with none or more than one is refused), its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
 | `annotations` | Every other vehicle and walker within `--max-distance` (default 100 m) of the ego, as a box (the `boxes` group): its box's centre, size `(width, length, height)`, heading and quaternion, velocity, `labels` (`vehicle` 1, `bicycle` 6 for CARLA's bicycle blueprints, `pedestrian` 7) and `track_ids` (the CARLA actor id) |
 | `traffic_lights` | One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source |
 | `map` | The `MapResource`'s SHA-256, `scope` full, with elevation, `map_id` `lanelet2-sha256:{the .osm file's SHA-256}` |
@@ -284,9 +317,10 @@ individual `PlanningOutput` and `ControlOutput` messages received over
 `CarlaVehicleService.drive_carla`. The SDK checks field presence, shapes, masks
 and finite targets. ACS checks the Scene timestamp and applies the simulator's
 time units and steering convention.
+
 ### Driver decisions
 
-With `t4scene.enabled=true`, a live T4Scene driver records each new decision
+With `t4scene.enabled=true`, a `drive_carla` policy using live T4Scenes records each new decision
 once. The exporter writes `{stem}.t4scene.planning.pb` (PlanningOutputs) and,
 only for a driver returning control targets, `{stem}.t4scene.control.pb`
 (ControlOutputs). Each nonempty batch references the exported Scene through

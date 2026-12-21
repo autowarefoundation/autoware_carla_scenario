@@ -20,7 +20,9 @@ from autoware_carla_scenario.carla_release import (
     default_max_steer_angle_deg,
     default_steer_exponent,
 )
+from autoware_carla_scenario.driver import hdmap_files
 from autoware_carla_scenario.driver.base import DriverCameraConfig, DriverClientConfig
+from autoware_carla_scenario.utils.cache_dir import user_cache_dir
 from autoware_carla_scenario.driver.control import ControlConfig
 
 
@@ -579,10 +581,10 @@ def test_vision_pilot_preset_keeps_the_other_driver_defaults() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"t4_scene": True},
+        {"t4_scene": True, "map_dir": False},
         {"t4_scene": True, "map_dir": "/maps", "send_renderer_data": False},
     ],
-    ids=["no map_dir", "no renderer data"],
+    ids=["no map", "no renderer data"],
 )
 def test_t4_scenes_need_the_map_set_and_renderer_data(overrides: dict) -> None:
     with pytest.raises(ValueError, match="driver.t4_scene"):
@@ -593,8 +595,75 @@ def test_t4_scenes_are_off_by_default_and_reach_three_seconds_back() -> None:
     config = DriverClientConfig()
     assert config.t4_scene is False and config.t4_scene_history_s == 3.0
     assert DriverClientConfig(t4_scene=True, map_dir="/maps").t4_scene
+    # The default map directory serves (#3621).
+    assert DriverClientConfig(t4_scene=True).t4_scene
     with pytest.raises(ValueError, match="t4_scene_history_s"):
         DriverClientConfig(t4_scene_history_s=-1.0)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "rows"),
+    [(0.0, 1), (0, 1), (0.1, 2), (0.3, 4), (0.7, 8), (1.1, 12), (3.0, 31), (3, 31)],
+)
+def test_t4_scene_history_counts_its_rows_without_float_drift(
+    seconds: float, rows: int
+) -> None:
+    """0.3 / 0.1 is 2.9999999999999996 in floats: still three rows back (#3538)."""
+    config = DriverClientConfig.from_mapping({"t4_scene_history_s": seconds})
+    assert config.t4_scene_history_rows == rows
+
+
+@pytest.mark.parametrize("seconds", [0.04, 0.05, 0.15, 0.25, 0.35, 0.45, 2.95, 3.01])
+def test_t4_scene_history_between_two_rows_is_refused(seconds: float) -> None:
+    """A value that is not a multiple of the 0.1 s between a scene's rows is
+    refused as the config is read, not rounded (x.x5 rounded down, 0.04 to no
+    history at all, #3538)."""
+    match = r"^driver\.t4_scene_history_s=.* is not a multiple of the 0\.1 s"
+    with pytest.raises(ValueError, match=match):
+        DriverClientConfig(t4_scene_history_s=seconds)
+    with pytest.raises(ValueError, match=match):
+        DriverClientConfig.from_mapping({"t4_scene_history_s": seconds})
+
+
+@pytest.mark.parametrize(
+    ("seconds", "nearest"),
+    [(0.04, "use 0.0 or 0.1"), (0.15, "use 0.1 or 0.2"), (2.95, "use 2.9 or 3.0")],
+)
+def test_t4_scene_history_refused_names_the_nearest_valid_values(
+    seconds: float, nearest: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"; {re.escape(nearest)}$"):
+        DriverClientConfig(t4_scene_history_s=seconds)
+
+
+def test_t4_scene_history_within_a_float_error_of_a_row_is_kept() -> None:
+    assert DriverClientConfig(t4_scene_history_s=0.1 + 0.2).t4_scene_history_rows == 4
+    assert DriverClientConfig(t4_scene_history_s=1e9).t4_scene_history_rows == (
+        10**10 + 1
+    )
+    # 100000000.99999999 rows: a few float steps off, so still a multiple.
+    config = DriverClientConfig(t4_scene_history_s=10000000.1)
+    assert config.t4_scene_history_rows == 100000002
+    with pytest.raises(ValueError, match="not a multiple"):
+        DriverClientConfig(t4_scene_history_s=10000000.15)
+
+
+@pytest.mark.parametrize(("seconds", "rows"), [(0.3, 4), (0.7, 8), (1.1, 12)])
+def test_the_live_scene_holds_the_configs_rows(seconds: float, rows: int) -> None:
+    """The entity builds the scene with the config's rows: 0.7 / 0.1 is
+    6.999999999999999 in floats, and 0.7 s is still 8 rows."""
+    from autoware_carla_scenario.entity.carla_driver_entity import _live_t4_scene
+
+    live = _live_t4_scene(DriverClientConfig(t4_scene_history_s=seconds), 0.0)
+    assert live.history_rows == rows
+
+
+def test_the_live_scene_never_sees_a_history_the_old_rounding_mangled() -> None:
+    """0.15 s was 2 rows and 0.04 s was 1 (no history) through the entity;
+    the config now refuses both before a scene is built (#3538)."""
+    for seconds in (0.04, 0.15):
+        with pytest.raises(ValueError, match="t4_scene_history_s"):
+            DriverClientConfig(t4_scene_history_s=seconds)
 
 
 def test_t4_scenes_take_the_scenarios_goal_and_the_runs_map_by_default() -> None:
@@ -895,6 +964,15 @@ def test_a_driver_distance_at_its_documented_zero_is_kept() -> None:
         ({"accel_lowpass_gain": 1.5}, r"^accel_lowpass_gain must be in \[0, 1\]"),
         ({"lpf_vel_error_gain": -0.1}, r"^lpf_vel_error_gain must be in \[0, 1\]"),
         ({"lpf_acc_error_gain": 2}, r"^lpf_acc_error_gain must be in \[0, 1\]"),
+        ({"lpf_pitch_gain": 1.1}, r"^lpf_pitch_gain must be in \[0, 1\]"),
+        (
+            {"min_pitch_rad": 0.2},
+            r"^min_pitch_rad must be at most max_pitch_rad, got 0\.2 and 0\.1 rad$",
+        ),
+        (
+            {"max_pitch_deg": -10.0},
+            r"^min_pitch_rad must be at most max_pitch_deg",
+        ),
         ({"max_steer_rate": 0.0}, r"^max_steer_rate must be positive, got 0\.0$"),
         ({"max_steer_rate": -1.0}, r"^max_steer_rate must be positive"),
         ({"lookahead_gain_s": -1.0}, r"^lookahead_gain_s must not be negative"),
@@ -907,6 +985,12 @@ def test_control_mapping_refuses_pedals_gains_and_rates_out_of_range(
     1 and a steering rate limit of 0 are refused (#2277)."""
     with pytest.raises(ValueError, match=message):
         ControlConfig.from_mapping(mapping)
+
+
+def test_control_mapping_takes_the_pitch_limits_in_degrees() -> None:
+    config = ControlConfig.from_mapping({"max_pitch_deg": 3.0, "min_pitch_deg": -3.0})
+    assert config.max_pitch_rad == pytest.approx(math.radians(3.0))
+    assert config.min_pitch_rad == pytest.approx(math.radians(-3.0))
 
 
 def test_control_mapping_keeps_the_ends_of_the_pedal_and_gain_ranges() -> None:
@@ -1147,23 +1231,125 @@ def test_a_driver_address_that_is_no_address_is_refused(address: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("key", ["policy", "map_dir"])
 @pytest.mark.parametrize(
     ("value", "shown"), [("", "''"), ("  ", "'  '"), (False, "False"), (0, "0")]
 )
-def test_a_policy_or_map_dir_that_is_no_name_is_refused(
-    key: str, value: Any, shown: str
-) -> None:
+def test_a_policy_that_is_no_name_is_refused(value: Any, shown: str) -> None:
     with pytest.raises(
         ValueError,
-        match=rf"^driver\.{key} must be a non-empty string, or null, got {shown}$",
+        match=rf"^driver\.policy must be a non-empty string, or null, got {shown}$",
     ):
-        DriverClientConfig.from_mapping({key: value})
+        DriverClientConfig.from_mapping({"policy": value})
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"), [("", "''"), ("  ", "'  '"), (True, "True"), (0, "0")]
+)
+def test_a_map_dir_that_is_no_name_is_refused(value: Any, shown: str) -> None:
+    """false is no map (#3621); true names no directory."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^driver\.map_dir must be a non-empty string, or null, or false "
+            rf"\(no map\), got {shown}$"
+        ),
+    ):
+        DriverClientConfig.from_mapping({"map_dir": value})
 
 
 @pytest.mark.parametrize("key", ["policy", "map_dir"])
 def test_a_null_policy_or_map_dir_keeps_its_meaning(key: str) -> None:
     assert getattr(DriverClientConfig.from_mapping({key: None}), key) is None
+
+
+# ---------------------------------------------------------------------------
+# map_dir: the user cache by default, false for no map (#3621)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def _user_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user cache as a run finds it: the suite's conftest points the map
+    sets' at a temporary directory."""
+    monkeypatch.setattr(hdmap_files, "user_cache_dir", user_cache_dir)
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_writes_the_map_to_the_user_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    for config in (DriverClientConfig(), DriverClientConfig.from_mapping({})):
+        assert config.map_dir is None
+        assert config.map_directory == str(
+            tmp_path / "autoware_carla_scenario" / "driver_maps"
+        )
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_falls_back_to_the_home_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert DriverClientConfig().map_directory == str(
+        tmp_path / ".cache" / "autoware_carla_scenario" / "driver_maps"
+    )
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_an_unset_map_dir_with_no_cache_directory_says_how_to_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.driver import hdmap_files
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(hdmap_files, "user_cache_dir", no_home)
+    with pytest.raises(ValueError, match=r"driver\.map_dir=false for no map"):
+        DriverClientConfig().map_directory
+
+
+@pytest.mark.parametrize("value", [False, "false", "False", " FALSE "])
+def test_a_false_map_dir_writes_no_map(value: Any) -> None:
+    config = DriverClientConfig.from_mapping({"map_dir": value})
+    assert config.map_dir is False
+    assert config.map_directory is None
+
+
+def test_a_named_map_dir_is_where_the_map_goes() -> None:
+    config = DriverClientConfig.from_mapping({"map_dir": "/shared/maps"})
+    assert config.map_directory == "/shared/maps"
+
+
+@pytest.mark.usefixtures("_user_cache")
+def test_the_shipped_default_writes_the_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """driver/default.yaml leaves map_dir null: the policy gets the map."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    shipped = yaml.safe_load(
+        (_CONF / "driver" / "default.yaml").read_text(encoding="utf-8")
+    )["driver"]
+    assert shipped["map_dir"] is None
+    assert DriverClientConfig.from_mapping(
+        {"map_dir": shipped["map_dir"]}
+    ).map_directory
+
+
+@pytest.mark.parametrize("override", ["driver.map_dir=false", "driver.map_dir='false'"])
+def test_a_hydra_override_turns_the_map_off(override: str) -> None:
+    """driver.map_dir=false, on the command line, is no map, as the public
+    structured schema reads it too."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario import DriverConfig
+
+    driver = _composed([override]).driver
+    assert DriverClientConfig.from_mapping(driver).map_directory is None
+    merged = OmegaConf.merge(OmegaConf.structured(DriverConfig), {"map_dir": False})
+    assert merged.map_dir is False
 
 
 @pytest.mark.parametrize(
@@ -1219,3 +1405,77 @@ def test_a_carla_driver_run_refuses_bare_map_formats_up_front() -> None:
         run.RunConfigError, match=r"^driver\.map_formats must be a list"
     ):
         run.check_run_config(cfg)
+
+
+# ---------------------------------------------------------------------------
+# Null and non-list lens lists (#3844)
+# ---------------------------------------------------------------------------
+
+#: A valid F-theta lens, as a mapping.
+_LENS: dict[str, Any] = {
+    "principal_point": [400.0, 240.0],
+    "pixeldist_to_angle_poly": [0.0, 0.0024],
+    "angle_to_pixeldist_poly": [0.0, 411.0],
+    "max_angle": 1.2,
+}
+
+
+def test_a_null_lens_setting_is_its_default() -> None:
+    """``linear_cde: null`` is its default, not a TypeError (#3844)."""
+    from autoware_carla_scenario.driver.base import DriverCameraLens
+
+    lens = DriverCameraLens.from_mapping(
+        {**_LENS, "linear_cde": None, "reference_poly": None, "model": None}
+    )
+    assert lens == DriverCameraLens.from_mapping(_LENS)
+    assert lens.linear_cde == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [
+        ("principal_point", r"lens\.principal_point must be \[x, y\]"),
+        ("pixeldist_to_angle_poly", r"lens: an F-theta lens needs both"),
+        ("angle_to_pixeldist_poly", r"lens: an F-theta lens needs both"),
+    ],
+)
+def test_a_null_required_lens_list_is_refused_naming_the_camera(
+    key: str, message: str
+) -> None:
+    """A null required list is refused as an absent one, with the camera's
+    prefix, not as a bare TypeError (#3844)."""
+    with pytest.raises(
+        ValueError, match=rf"^driver\.cameras\[0\] \('cam'\): {message}"
+    ):
+        DriverCameraConfig.from_mapping(
+            {"logical_id": "cam", "lens": {**_LENS, key: None}},
+            key="driver.cameras[0]",
+        )
+
+
+@pytest.mark.parametrize("value", [5, 1.5, True, "400", {"x": 400.0}])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "principal_point",
+        "pixeldist_to_angle_poly",
+        "angle_to_pixeldist_poly",
+        "linear_cde",
+    ],
+)
+def test_a_lens_list_that_is_no_list_is_refused_naming_the_camera(
+    key: str, value: Any
+) -> None:
+    """A scalar, a string or a mapping is refused naming the key and the
+    camera, not iterated (#3844)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^driver\.cameras\[0\] \('cam'\): "
+            rf"lens\.{key} must be a list of numbers, got "
+        ),
+    ):
+        DriverCameraConfig.from_mapping(
+            {"logical_id": "cam", "lens": {**_LENS, key: value}},
+            key="driver.cameras[0]",
+        )

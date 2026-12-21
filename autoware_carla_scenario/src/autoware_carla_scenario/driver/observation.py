@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from ..platform_dependency import missing_dependency
 from ..utils.vehicles import WHEEL_UNIT_SCALES, wheel_unit_scale
 from .base import EgoObservation
 from .geometry import Pose, Trajectory
@@ -262,8 +263,8 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         wheels = []
 
     # CARLA 0.9.x names a wheel's position ``position`` and reports it in world
-    # coordinates and centimetres (as mini_carla's ``location`` is); CARLA 1.0
-    # names it ``location`` and reports it in world coordinates and metres.
+    # coordinates and centimetres; CARLA 1.0 and mini_carla name it ``location``
+    # and report it in world coordinates and metres.
     # CARLA 0.10 names it ``location`` and leaves it at zero, which says nothing
     # about where the axle is: the bounding box below is all there is then.
     rear_points = []
@@ -280,7 +281,7 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
         world = np.array(
             [[point.x, point.y, point.z] for point in rear_points], dtype=np.float64
         )
-        # Metres first (CARLA 1.0), then centimetres (CARLA 0.9.x, mini_carla):
+        # Metres first (CARLA 1.0, mini_carla), then centimetres (CARLA 0.9.x):
         # the first unit every rear wheel's whole position is plausible in. Read
         # in the other unit, a wheel lands tens of metres (or kilometres) off the
         # car on some axis, though its forward offset alone can look right
@@ -399,8 +400,9 @@ def _axle_offset(
 def _wheel_point(wheel: "carla.WheelPhysicsControl") -> "Optional[carla.Location]":
     """A wheel's ``position`` (CARLA 0.9.x) or else its ``location`` (CARLA 1.0,
     0.10 and mini_carla), in world coordinates and whatever unit the server
-    reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0), then
-    centimetres (CARLA 0.9.x, mini_carla), and CARLA 0.10's zeros say nothing.
+    reports it in: :func:`rear_axle_offset` tries metres (CARLA 1.0,
+    mini_carla), then centimetres (CARLA 0.9.x), and CARLA 0.10's zeros say
+    nothing.
 
     A false position gives way to the location, or to None without one.
     """
@@ -591,7 +593,12 @@ def encode_frame_jpeg(
     Returns:
         The encoded bytes, or ``None`` if the encoder failed.
     """
-    import cv2  # noqa: PLC0415
+    try:
+        import cv2  # noqa: PLC0415
+    except ImportError as exc:
+        raise missing_dependency(
+            "opencv-python-headless", "JPEG-encoding a driver camera image", "cv2"
+        ) from exc
 
     success, buffer = cv2.imencode(
         ".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)]
@@ -792,6 +799,16 @@ class RouteLine:
     def length_m(self) -> float:
         return self.stations[-1]
 
+    def cut_at(self, station: float) -> None:
+        """End the line *station* along it (``end`` is left as it is)."""
+        station = min(max(station, 0.0), self.length_m)
+        keep = [
+            i for i, s in enumerate(self.stations) if s < station - _ROUTE_LINE_SAME_M
+        ]
+        cut = self.at(station)
+        self.points = [self.points[i] for i in keep] + [cut]
+        self.stations = [self.stations[i] for i in keep] + [station]
+
     def locate(self, x: float, y: float) -> float:
         """How far along the line the point nearest local ``(x, y)`` is, no
         more than ``_ROUTE_LINE_BACK_M`` behind where the ego last was; it is
@@ -951,9 +968,16 @@ def _along_the_route_line(
     if end is not None and here >= route_line.length_m - step:
         return _rolled_on(route_line, here, end, ego_pose, horizon_m, step, route_roads)
     route_line.past_end = None
+    # A line with nowhere to walk on from ends where it ends (a place to stop,
+    # ``route.ego_stops``): at least two points of it are sent, the first
+    # behind the rig once the ego is at its end, so the road ahead still has a
+    # direction and the policy sees the ego at its end rather than no road.
+    start = (
+        here if end is not None else min(here, max(route_line.length_m - 2 * step, 0.0))
+    )
     points: List[npt.NDArray[np.float64]] = [
         np.array([x, y, z])
-        for x, y, z in route_line.between(here, here + horizon_m, step)
+        for x, y, z in route_line.between(start, here + horizon_m, step)
     ]
     left_m = horizon_m - step * (len(points) - 1)
     if route_line.end is not None and left_m > step:

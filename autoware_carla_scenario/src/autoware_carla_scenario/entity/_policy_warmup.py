@@ -80,7 +80,15 @@ class _LanePath:
     ) -> None:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        self._samples = [(0.0, start)]
         waypoint = carla_map.get_waypoint(start.location, project_to_road=True)
+        if waypoint is None:  # a map without a driving lane: nowhere to go back
+            logger.warning(
+                "Policy warm-up: %s is on no driving lane; it waits at its "
+                "first-frame pose until it is due to leave",
+                name,
+            )
+            return
         centre, lane_yaw = waypoint.transform.location, waypoint.transform.rotation.yaw
         right = math.radians(lane_yaw + 90.0)
         lateral = (start.location.x - centre.x) * math.cos(right) + (
@@ -88,7 +96,6 @@ class _LanePath:
         ) * math.sin(right)
         height = start.location.z - centre.z
         heading = normalize_angle_deg(start.rotation.yaw - lane_yaw)
-        self._samples: List[Tuple[float, "carla.Transform"]] = [(0.0, start)]
         travelled = 0.0
         while travelled < length_m:
             behind = waypoint.previous(_PATH_STEP_M)

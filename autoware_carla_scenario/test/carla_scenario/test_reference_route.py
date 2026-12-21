@@ -686,7 +686,7 @@ def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
         with pytest.raises(ValueError, match="lanelet 999999 is not on the map"):
             MapRoute(lanelet_ids=(242, 999999), speed_kmh=30.0).resolve()
     finally:
-        # Release lanelet2/pyxodr objects while the C++ runtime is still valid.
+        # Release lanelet2 objects while the C++ runtime is still valid.
         mm._routing_graph = None
         mm._lanelet_map = None
         mm._road_network = None

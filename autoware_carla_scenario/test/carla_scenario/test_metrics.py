@@ -6,6 +6,7 @@ along +x with driving lanes side by side, and boxes on it.
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -485,6 +486,139 @@ def test_props_are_not_road_users() -> None:
 
     assert _read(COLLISION_ANY, _world(prop)) == 0.0
     assert _read(MIN_DISTANCE_TO_OBSTACLE_M, _world(prop)) is None
+
+
+_NON_FINITE_PLACES = [
+    (math.nan, 0.0),
+    (0.0, math.nan),
+    (math.inf, 0.0),
+    (0.0, -math.inf),
+]
+
+
+@pytest.mark.parametrize("at", _NON_FINITE_PLACES)
+def test_a_road_user_that_cannot_be_placed_is_out_of_the_scene(
+    at: tuple[float, float],
+) -> None:
+    """A road user whose x or y is NaN or infinite is nowhere: no phantom
+    collision, and no distance (#3653)."""
+    world = _world(_car(2, (30.0, 0.0)), _car(3, at))
+
+    assert set(_collisions(world).values()) == {0.0}
+    assert _read(OFFROAD_OR_COLLISION_AT_FAULT, world) == 0.0
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == pytest.approx(25.4)
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, _world(_car(3, at))) is None
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_a_road_user_that_cannot_be_placed_leaves_the_nearest_as_it_is(
+    last: bool,
+) -> None:
+    """Whichever order the road users come in, the nearest is the one 1 m
+    away (#3653)."""
+    lost = _car(4, (math.nan, 0.0))
+    others = [_car(2, (30.0, 0.0)), _car(3, (5.6, 0.0))]
+    others.insert(2 if last else 1, lost)
+
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, _world(*others)) == pytest.approx(1.0)
+
+
+def test_a_replayed_road_user_that_cannot_be_placed_is_out_of_the_scene() -> None:
+    """The issue's case, through :func:`evaluate_metrics` (#3653)."""
+    from autoware_carla_scenario.metric_batch import ActorFrame, Frame
+
+    def car(actor_id: int, role: str, x: float) -> ActorFrame:
+        return ActorFrame(
+            id=actor_id,
+            type_id="vehicle.test",
+            role=role,
+            base_type="car",
+            x=x,
+            y=0.0,
+            z=0.0,
+            roll=0.0,
+            pitch=0.0,
+            yaw=0.0,
+            vx=0.0,
+            vy=0.0,
+            vz=0.0,
+            extent=(2.3, 1.0, 0.8),
+            centre=(0.0, 0.0, 0.8),
+        )
+
+    frames = [
+        Frame(
+            frame=k,
+            t=0.05 * k,
+            weight=None,
+            actors=(car(1, "Ego", 0.0), car(2, "npc", 30.0), car(3, "npc", math.nan)),
+        )
+        for k in range(2)
+    ]
+    series = evaluate_metrics(
+        frames,
+        None,
+        [COLLISION_ANY, COLLISION_AT_FAULT, MIN_DISTANCE_TO_OBSTACLE_M],
+    )
+
+    assert series[COLLISION_ANY].values == [0.0, 0.0]
+    assert series[COLLISION_AT_FAULT].values == [0.0, 0.0]
+    assert series[MIN_DISTANCE_TO_OBSTACLE_M].values == pytest.approx([25.4] * 2)
+
+
+def test_a_road_user_that_cannot_be_placed_is_warned_about_once(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(metrics, "_warned_unplaceable", set())
+    with caplog.at_level(logging.DEBUG, logger=metrics.__name__):
+        for _ in range(3):
+            _read(COLLISION_ANY, _world(_car(4, (math.nan, 0.0))))
+        _read(COLLISION_ANY, _world(_car(6, (0.0, math.inf))))
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2
+    assert "road user 4 " in warnings[0] and "road user 6 " in warnings[1]
+
+
+def test_the_unplaceable_warnings_stay_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warned: set[int] = set()
+    monkeypatch.setattr(metrics, "_warned_unplaceable", warned)
+    for actor_id in range(metrics._WARNED_UNPLACEABLE_MAX + 10):
+        metrics._log_unplaceable(actor_id)
+    assert len(warned) <= metrics._WARNED_UNPLACEABLE_MAX
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_a_placed_road_user_whose_box_cannot_be_read_reads_as_touching(
+    last: bool,
+) -> None:
+    """Placed, but turned NaN degrees: its box cannot be read, so it reads as
+    touching the ego -- a loud failure, not a silent pass -- whichever order
+    the road users come in."""
+    turned = _car(3, (0.5, 0.0), yaw=math.nan)
+    others = [_car(2, (30.0, 0.0))]
+    others.insert(1 if last else 0, turned)
+    world = _world(*others)
+
+    assert _read(COLLISION_ANY, world) == 1.0
+    assert _read(COLLISION_AT_FAULT, world) == 1.0
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("at", "yaw"),
+    [((math.nan, 0.0), 0.0), ((0.0, math.inf), 0.0), ((0.0, 0.0), math.nan)],
+)
+def test_an_ego_that_cannot_be_read_reads_as_touching(
+    at: tuple[float, float], yaw: float
+) -> None:
+    """An ego whose position or heading is not finite fails loudly too: it
+    reads as touching every road user, however far."""
+    world = _world(_car(2, (30.0, 0.0)), at=at, yaw=yaw)
+
+    assert _read(COLLISION_ANY, world) == 1.0
+    assert _read(MIN_DISTANCE_TO_OBSTACLE_M, world) == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -2235,6 +2369,44 @@ def test_a_world_metric_that_raises_in_every_frame_fails_the_evaluation(
     logged = [r for r in caplog.records if "reads nothing" in r.getMessage()]
     assert len(logged) == 2
     assert all(r.exc_info is not None for r in logged)
+
+
+def _frames_with_one_egoless(xs: list[float]) -> list[Any]:
+    """Frames of the ego at each of *xs*, and, after the first, one in which
+    the ego is missing (the runner logs "ego actor NOT FOUND" and records
+    on)."""
+    recorder = FrameRecorder()
+    t = 0.0
+    for i, x in enumerate(xs):
+        recorder.record(_world(at=(x, 0.0)), t, None)  # type: ignore[arg-type]
+        t += 0.1
+        if i == 0:
+            egoless = _World([_car(2, (30.0, 0.0))], _TWO_WAY)
+            recorder.record(egoless, t, None)  # type: ignore[arg-type]
+            t += 0.1
+    return recorder.frames
+
+
+def test_a_world_metric_that_raises_in_every_ego_frame_fails_despite_an_egoless_one() -> (
+    None
+):
+    """#3825: a frame without an ego, in which the metric reads nothing
+    without raising, is not one it was evaluated in."""
+    from autoware_carla_scenario.metric_batch import MetricEvaluationError
+
+    broken = _BrokenRoad(_TWO_WAY.lanes, from_x=-math.inf)
+    frames = _frames_with_one_egoless([0.0, 1.0])
+    assert [frame.ego_pose() is not None for frame in frames] == [True, False, True]
+    with pytest.raises(MetricEvaluationError) as info:
+        evaluate_metrics(frames, broken, [OFFROAD])
+    message = str(info.value)
+    assert "offroad (failed: RuntimeError: map gone)" in message
+    assert "every frame evaluated (2)" in message
+
+
+def test_a_world_metric_that_reads_in_the_ego_frames_passes_an_egoless_one() -> None:
+    series = evaluate_metrics(_frames_with_one_egoless([0.0, 1.0]), _TWO_WAY, [OFFROAD])
+    assert series[OFFROAD].values == [0.0, None, 0.0]
 
 
 def test_a_world_metric_that_raises_in_some_frames_reads_nothing_there() -> None:

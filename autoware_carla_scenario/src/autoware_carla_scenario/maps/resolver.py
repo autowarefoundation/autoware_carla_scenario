@@ -344,7 +344,7 @@ def _find_xodr(
     ``map.overwrite_xodr`` installs into CARLA, so it is never picked by
     the alphabet (#2269).  A shipped file that is a git-lfs pointer is
     refused, as the ``.osm`` is: handed out as the map's OpenDRIVE, it would
-    be installed into CARLA or fail in pyxodr as a broken file (#2792).
+    be installed into CARLA or fail to parse as a broken file (#2792).
 
     Args:
         directory: The map directory.

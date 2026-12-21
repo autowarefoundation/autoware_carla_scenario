@@ -37,7 +37,7 @@ from .conditions.base import (
     find_actor_by_role_name,
     is_post_run,
 )
-from .actions.base import reset_control_slots
+from .actions.base import check_required_blueprints, reset_control_slots
 from .perception_fault import reset_perception_faults
 from .constants import (
     DEFAULT_TM_PORT,
@@ -69,6 +69,7 @@ from .ego_base_link import clear_ego_base_link
 from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
 from .signals.registry import clear_signal_controllers
+from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
 from .seed import check_seed, set_run_seed
 from .server import CarlaServerManager
@@ -660,6 +661,39 @@ def _judge_metrics(
     )
 
 
+def _metrics_not_judged(
+    scenario: BaseScenario,
+    world: "carla.World",
+    result: ScenarioResult,
+    error: BaseException,
+) -> ScenarioResult:
+    """*result*, a run its live conditions already failed, once judging its
+    MetricConditions raised *error* (:func:`_judge_metrics`): the failure
+    stands -- a metric can only fail a run, never pass a failed one
+    (:func:`_merge_metric_verdicts`) -- and each MetricCondition is marked
+    not judged, with the error, unless it was already for a reason of its
+    own (the heavy metrics off), its status in *result* replaced in place.
+
+    Reads nothing off *world*: a MetricCondition's status does not, and the
+    error may be a server that is gone (#3585)."""
+    reason = f"{type(error).__name__}: {error}"
+    statuses: dict[str, ConditionStatus] = {}
+    for i, c in enumerate(scenario._fail_conditions):
+        if not is_post_run(c):
+            continue
+        condition = cast(MetricCondition, c)
+        if condition.get_details().get("judged") is not False:
+            condition.mark_not_judged(reason)
+        status = _build_condition_status(
+            condition, i, "fail", world, result.elapsed_seconds
+        )
+        statuses[status.label] = status
+    result.condition_statuses = [
+        statuses.pop(s.label, s) for s in result.condition_statuses
+    ] + list(statuses.values())
+    return result
+
+
 def _merge_metric_verdicts(
     scenario: BaseScenario,
     result: ScenarioResult,
@@ -1144,20 +1178,33 @@ class _ScenarioClock:
 MIN_TICK_RATE_HZ: float = 1e-9
 
 
-def check_max_tick_rate(rate: Optional[float]) -> None:
-    """Refuse a positive ``max_tick_rate_hz`` below :data:`MIN_TICK_RATE_HZ`,
-    whose interval time.sleep() cannot wait out.
+def check_max_tick_rate(rate: Optional[float]) -> Optional[float]:
+    """*rate* as ``max_tick_rate_hz``, checked: a finite number, and a positive
+    one at least :data:`MIN_TICK_RATE_HZ`, whose interval time.sleep() can
+    wait out.
 
-    *None*, as a rate of 0 or less, leaves the run uncapped, as before.
+    *None*, as a rate of 0 or less, leaves the run uncapped, as before.  A
+    bool (``True`` is no 1 Hz cap), a string or anything else that is not a
+    number is refused as
+    :func:`~autoware_carla_scenario.number_settings.number_setting` refuses
+    it, and so are a NaN and an infinity, which used to run uncapped (#3660),
+    as ``server.max_tick_rate_hz`` refuses them.
+
+    Returns:
+        *None*, or *rate* as a ``float``.
 
     Raises:
         ValueError: naming the key.
     """
-    if rate is not None and 0.0 < rate < MIN_TICK_RATE_HZ:
+    if rate is None:
+        return None
+    number = finite_number_setting("max_tick_rate_hz", rate)
+    if 0.0 < number < MIN_TICK_RATE_HZ:
         raise ValueError(
             f"max_tick_rate_hz must be at least 1e-9 Hz (one tick every 1e9 s), "
             f"got {shown(rate)}"
         )
+    return number
 
 
 class ScenarioRunner:
@@ -1273,8 +1320,9 @@ class ScenarioRunner:
                 world, or *None* to step as fast as the server allows.  Slow
                 that down to the rate of the slowest client reading the
                 simulation: a client that cannot service every tick sees the
-                world jump, not step.  A positive rate is at least
-                :data:`MIN_TICK_RATE_HZ` (:func:`check_max_tick_rate`).
+                world jump, not step.  The rate is a finite number, and a
+                positive one is at least :data:`MIN_TICK_RATE_HZ`
+                (:func:`check_max_tick_rate`).
             traffic_backend: What drives the vehicles the scenario did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*,
                 which is what every scenario written before the backend seam
@@ -1299,15 +1347,15 @@ class ScenarioRunner:
             ValueError: *world_reset* is not ``"reload"`` or ``"soft"``, or
                 *reload_every* is no whole number (a bool included) or is
                 negative, or *timeout_seconds* is not positive and finite,
-                or *max_tick_rate_hz* is positive but below
-                :data:`MIN_TICK_RATE_HZ`.
+                or *max_tick_rate_hz* is not a finite number, or is positive
+                but below :data:`MIN_TICK_RATE_HZ`.
         """
         check_world_reset(world_reset, reload_every)
         # Refused now, not once a run has set the world up and spawned the
         # ego, where the default timeout is registered (#2287).
         check_run_timeout(timeout_seconds, key="timeout_seconds")
         # Refused now, not as an OverflowError at the second tick (time.sleep).
-        check_max_tick_rate(max_tick_rate_hz)
+        max_tick_rate_hz = check_max_tick_rate(max_tick_rate_hz)
         tick_multiple(fixed_delta_seconds, "server.fixed_delta_seconds", 1e-6)
         self._fixed_delta_seconds = fixed_delta_seconds
         self._world_reset = world_reset
@@ -2235,6 +2283,8 @@ class ScenarioRunner:
             # previous scenario injected misreports nothing in this one.
             reset_perception_faults()
             scenario.setup()
+            # Before the warm-up: see check_required_blueprints.
+            check_required_blueprints(scenario.registered_actions(), world)
             # What setup() registered may need a backend the queue could not
             # see before (a Python scenario's actions): started now, before
             # the run ticks, or the run is refused.
@@ -2708,18 +2758,49 @@ class ScenarioRunner:
 
                 # The MetricConditions, on the metrics of the recorded frames,
                 # while the run's map is still loaded.
-                result = _judge_metrics(
-                    scenario,
-                    metric_recorder,
-                    world,
-                    result,
-                    scenario_name,
-                    trajectory,
-                    ended_by_condition=ended_by_condition,
-                )
+                loop_result: ScenarioResult = result
+                try:
+                    result = _judge_metrics(
+                        scenario,
+                        metric_recorder,
+                        world,
+                        loop_result,
+                        scenario_name,
+                        trajectory,
+                        ended_by_condition=ended_by_condition,
+                    )
+                except Exception as error:
+                    # A pass the metrics could not judge cannot be trusted:
+                    # the run errors (a dead CommonRoad worker, a metric that
+                    # read nothing, a route that cannot be placed).  A
+                    # failure stands -- a metric can only fail a run -- and
+                    # is written: raised, it would be lost, the case retried
+                    # and a retry that passes reported (#3585).
+                    if loop_result.passed:
+                        raise
+                    logger.error(
+                        "[%s] Judging the metric conditions failed; the run's "
+                        "failure stands (%s), its metric conditions not judged",
+                        scenario_name,
+                        loop_result.message,
+                        exc_info=True,
+                    )
+                    result = _metrics_not_judged(scenario, world, loop_result, error)
 
-                # Sampled before teardown, while the ego still exists.
-                coverage.end(world, clock.simulated)
+                # Sampled before teardown, while the ego still exists.  Best
+                # effort, as the coverage file (#2747): it does not judge the
+                # run, whose verdict is decided by now.  A collector whose end
+                # failed writes no file rather than one without its end.
+                try:
+                    coverage.end(world, clock.simulated)
+                except Exception:  # noqa: BLE001 - the verdict matters more
+                    logger.warning(
+                        "[%s] Sampling the coverage at the run's end failed; "
+                        "no coverage file is written",
+                        scenario_name,
+                        exc_info=True,
+                    )
+                    coverage = None
                 verdict_final = True
 
         finally:

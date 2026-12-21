@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -116,3 +117,50 @@ def test_the_servers_physics_follow_the_selected_client(
     assert carla_release.default_max_steer_angle_deg() == lock
     assert carla_release.walker_speed_scale() == scale
     assert carla_release.walker_max_speed_mps() == most
+
+
+def test_mini_carla_is_told_by_its_server_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mini-carla speaks ue58-dev's RPC, so its family is CARLA 1.0's; its
+    version string tells it apart (#3522)."""
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    assert not carla_release.server_is_mini_carla()
+    carla_release.note_server_version("1.0.0-mini-carla")
+    assert carla_release.server_is_mini_carla()
+    carla_release.note_server_version("1.0-82c52a7c2")
+    assert not carla_release.server_is_mini_carla()
+    carla_release.note_server_version(None)
+    assert not carla_release.server_is_mini_carla()
+
+
+def test_a_batch_selects_the_client_its_cases_agree_on() -> None:
+    mini = {"config": {"server": {"backend": "mini_carla"}}}
+    carla = {"config": {"server": {"backend": "carla"}}}
+    ref = carla_release.batch_client_ref
+    assert ref([mini, mini]) == carla_release.MINI_CARLA_CLIENT_REF
+    assert ref([mini], {"OTHER": "1"}) == carla_release.MINI_CARLA_CLIENT_REF
+    # CARLA's client is the environment's.
+    assert ref([carla]) is None
+    assert ref([{"config": {}}, {"config": {"server": None}}]) is None
+    # Cases that need different clients: none selected for them.
+    assert ref([mini, carla]) is None
+    assert ref([]) is None
+    # A case without a resolved config says nothing of its backend.
+    assert ref([mini, {"config": None}, {}]) == carla_release.MINI_CARLA_CLIENT_REF
+    assert ref([{"config": None}]) is None
+    # launcher.env's choice wins.
+    assert ref([mini], {CARLA_REF_ENV: "1.0"}) is None
+
+
+def test_selecting_a_client_forgets_the_loaded_library(tmp_path: Path) -> None:
+    import typesafe_carla
+
+    shipped = str(Path(typesafe_carla.__file__).parent / "_native" / "lib.so")
+    env = {carla_release.CARLA_LIB_ENV: shipped}
+    carla_release.select_client("ue58-dev", env)
+    assert env == {CARLA_REF_ENV: "ue58-dev"}
+    own = str(tmp_path / "lib.so")
+    env = {carla_release.CARLA_LIB_ENV: own}
+    carla_release.select_client("ue58-dev", env)
+    assert env == {CARLA_REF_ENV: "ue58-dev", carla_release.CARLA_LIB_ENV: own}

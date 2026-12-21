@@ -30,10 +30,13 @@ Free of heavy imports: the sweeper's parent process writes it.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
+from ..nesting import loads_json
 from ..atomic_file import write_text_atomically
+from ..regular_file import read_regular_text
 
 # A member laid out as in the object json.dumps() writes: batch_report's,
 # which lays out a batch's summary the same way.
@@ -43,10 +46,12 @@ __all__ = [
     "CASE_ERRORED",
     "CASE_ERRORED_SCHEMA",
     "find_case_errored",
+    "marker_mtime",
     "marker_since",
     "read_case_errored",
     "UNFINISHED_REASON",
     "remove_case_errored",
+    "unfinished_since",
     "write_case_errored",
     "write_case_unfinished",
     "written_since",
@@ -87,7 +92,7 @@ def write_case_errored(
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / CASE_ERRORED
-    since: Optional[float] = None if unfinished else _unfinished_since(path)
+    since: Optional[float] = None if unfinished else unfinished_since(path)
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
     # member at a time.  The overrides, the one
     # member that can nest, are laid out with json.dump(), which takes json's
@@ -121,8 +126,15 @@ def write_case_errored(
             _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
         )
     # An override that is not UTF-8 (a file name) as its JSON escape (#3482).
+    # Whatever is at the marker's own name is replaced, a symbolic link or a
+    # FIFO too, not written through: the readers do not follow a link
+    # (marker_mtime()), and would date the attempt by the link's own time,
+    # older than a gate record an earlier run left (#3591).
     write_text_atomically(
-        path, "{\n" + ",\n".join(members) + "\n}", errors="backslashreplace"
+        path,
+        "{\n" + ",\n".join(members) + "\n}",
+        errors="backslashreplace",
+        follow_symlinks=False,
     )
     return path
 
@@ -176,17 +188,46 @@ def remove_case_errored(directory: Path) -> bool:
     return True
 
 
+def marker_mtime(path: Path) -> Optional[float]:
+    """The modification time of whatever is at *path* (a marker), not
+    following a symbolic link; ``None`` when there is nothing there.
+
+    Anything at the marker's name marks its job, a regular file or not: a
+    FIFO, a symbolic link (dangling or not) or a directory there is a marker
+    that cannot be read (:func:`read_case_errored`), which counts (#3591).
+    """
+    try:
+        return os.lstat(path).st_mtime
+    except (OSError, ValueError):  # ValueError: an embedded NUL
+        return None
+
+
+def _marker_text(path: Path) -> str:
+    """The text of the marker at *path*, opened only when it is a regular
+    file of its own: not a FIFO, whose open() or read() blocks until a
+    writer comes, which may be never (#3591), nor a device, nor a symbolic
+    link, which may name any file on the machine, and whose target a job
+    given up did not write (:func:`~autoware_carla_scenario.regular_file.read_regular_text`).
+
+    Raises:
+        OSError: When it is anything else, or cannot be read.
+    """
+    return read_regular_text(path, follow_symlinks=False)
+
+
 def read_case_errored(path: Path) -> Optional[dict[str, Any]]:
     """The marker at *path* as a JSON object; ``None`` when it cannot be read
-    or is not one (it still marks its job as given up)."""
+    or is not one (it still marks its job as given up).  Only a regular file
+    is opened (:func:`_marker_text`): a marker that is anything else -- a
+    FIFO, a symbolic link -- cannot be read, and is never opened (#3591)."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, RecursionError, ValueError):
+        data = loads_json(_marker_text(path))
+    except (OSError, RecursionError, ValueError):  # ValueError: not UTF-8 too
         return None
     return data if isinstance(data, dict) else None
 
 
-def _unfinished_since(path: Path) -> Optional[float]:
+def unfinished_since(path: Path) -> Optional[float]:
     """When the marker at *path* was written, if it says its job did not
     finish (``"unfinished": true``); ``None`` when it does not, or cannot be
     read."""
@@ -197,10 +238,7 @@ def _unfinished_since(path: Path) -> Optional[float]:
     unfinished = data.get("unfinished")
     if not (isinstance(unfinished, bool) and bool(unfinished)):
         return None
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
+    return marker_mtime(path)
 
 
 def marker_since(marker: Path) -> Optional[float]:
@@ -222,10 +260,7 @@ def marker_since(marker: Path) -> Optional[float]:
                 return float(since)
             except OverflowError:
                 pass
-    try:
-        return marker.stat().st_mtime
-    except OSError:
-        return None
+    return marker_mtime(marker)
 
 
 def written_since(path: Path, since: float) -> bool:
@@ -239,7 +274,18 @@ def written_since(path: Path, since: float) -> bool:
 
 
 def find_case_errored(path: Path) -> list[Path]:
-    """Every marker under the directory *path*, sorted; none for a file."""
+    """Every marker under the directory *path*, sorted; none for a file.
+    Anything at the marker's name is one (:func:`marker_mtime`), a regular
+    file or not: one that is not cannot be read, and counts (#3591)."""
     if not path.is_dir():
         return []
-    return sorted(p for p in path.rglob(CASE_ERRORED) if p.is_file())
+    # Walked by hand rather than with rglob: Python 3.10's rglob checks a
+    # literal name with exists(), which follows links and so misses a
+    # dangling one. Like rglob, this does not descend into linked directories.
+    found: list[Path] = []
+    for directory, dirnames, filenames in os.walk(path):
+        if CASE_ERRORED in dirnames or CASE_ERRORED in filenames:
+            marker = Path(directory) / CASE_ERRORED
+            if marker_mtime(marker) is not None:
+                found.append(marker)
+    return sorted(found)

@@ -12,10 +12,12 @@ specification nobody can read is not much better than no specification.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import sys
 from collections.abc import Sequence
+from typing import Any
 
 from stl_driver import __version__
 
@@ -84,6 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="speed to aim for when nothing else binds, m/s (above zero)",
     )
     serve.add_argument(
+        "--settings",
+        default=None,
+        help=(
+            "a JSON file of the policy's keyword arguments, as autoware_carla_scenario's "
+            'driver.policy_settings: {"config": {"limits": {"max_accel_mps2": 1.0}}}'
+        ),
+    )
+    serve.add_argument(
         "--map-dir",
         default=None,
         help=(
@@ -112,15 +122,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _settings(path: str | None) -> dict[str, Any]:
+    """The keyword arguments the JSON file at *path* holds; none for ``None``."""
+    if path is None:
+        return {}
+    with open(path, encoding="utf-8") as stream:
+        settings = json.load(stream)
+    if not isinstance(settings, dict):
+        raise SystemExit(
+            f"--settings {path} must hold a JSON object, got {type(settings).__name__}"
+        )
+    return settings
+
+
 def _serve(args: argparse.Namespace) -> int:
     from carla_driver_interface.server import run_server
 
     from stl_driver.policy import EgoPolicy
 
-    policy = EgoPolicy(cruise_speed_mps=args.cruise_speed)
+    settings = _settings(args.settings)
+    if args.cruise_speed is not None:
+        settings["cruise_speed_mps"] = args.cruise_speed
+    policy = EgoPolicy(**settings)
     if args.map_dir is not None:
         policy.map_dir = args.map_dir
-    logging.info("compiling the search before serving")
+    logging.info("checking the policy steps before serving")
     policy.warm_up()
     logging.info(
         "serving %s on %s:%d with %d rules",
@@ -178,21 +204,45 @@ def _demo(args: argparse.Namespace) -> int:
 def _explain(args: argparse.Namespace) -> int:
     """Print the specification: what this policy is promising to do."""
     from stl_driver.config import STLDriverConfig
-    from stl_driver.rules import build_rules
+    from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
+    from stl_driver.stl import Rule
 
     config = STLDriverConfig()
     rules = build_rules(config)
+    signalling_rules = build_signalling_rules(config)
+    passing_rules = build_passing_rules(config)
 
-    print(
+    def show(header: str, ruleset: Sequence[Rule], *, weights: bool = False) -> None:
+        print(header + "\n")
+        for rule in ruleset:
+            if weights:
+                kind = "hard" if rule.hard else "soft"
+                if rule.unbounded_penalty and not rule.hard:
+                    kind += ", unbounded penalty"
+                print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
+            else:
+                print(f"  {rule.name}")
+            print(f"      {rule.description}")
+            print(f"      {rule.formula}")
+            print()
+
+    signalling, passing = config.signalling, config.passing
+    show(
         f"stl-driver {__version__} -- {len(rules)} rules over a "
-        f"{config.horizon.duration_s:.1f} s horizon at {config.horizon.step_s:.2f} s\n"
+        f"{config.horizon.duration_s:.1f} s horizon at {config.horizon.step_s:.2f} s",
+        rules,
+        weights=True,
     )
-    for rule in rules:
-        kind = "hard" if rule.hard else "soft"
-        print(f"  {rule.name}  [{kind}, weight {rule.weight:g}, margin {rule.margin:g}]")
-        print(f"      {rule.description}")
-        print(f"      {rule.formula}")
-        print()
+    show(
+        f"turn indicators -- {len(signalling_rules)} rules over the next "
+        f"{signalling.lookahead_m:g} m of route at {signalling.sample_m:g} m",
+        signalling_rules,
+    )
+    show(
+        f"passing a stopped vehicle -- {len(passing_rules)} rules over the last "
+        f"{passing.wait_s:g} s at {passing.sample_s:g} s",
+        passing_rules,
+    )
     return 0
 
 

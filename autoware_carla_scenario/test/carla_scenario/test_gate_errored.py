@@ -13,14 +13,17 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
+from autoware_carla_scenario.gate import errored
 from autoware_carla_scenario.gate.errored import (
     CASE_ERRORED,
     CASE_ERRORED_SCHEMA,
     UNFINISHED_REASON,
+    find_case_errored,
+    marker_mtime,
     marker_since,
     read_case_errored,
     write_case_errored,
@@ -353,3 +356,104 @@ def test_the_exit_code_none_is_null(tmp_path: Path) -> None:
         tmp_path, overrides=["a"], exit_code=None, attempts=1, reason="r"
     )
     assert '"exit_code": null,\n' in path.read_text(encoding="utf-8")
+
+
+# --- a marker that is not a regular file (#3591) -----------------------------
+
+
+def _opens_recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The paths gate.errored opens from now on."""
+    opened: list[str] = []
+    real_open = os.open
+
+    def recording_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        opened.append(os.fspath(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(errored.os, "open", recording_open)
+    return opened
+
+
+def _given_up(directory: Path, reason: str = "timed out") -> Path:
+    return write_case_errored(
+        directory, overrides=["a=1"], exit_code=1, attempts=1, reason=reason
+    )
+
+
+def test_a_fifo_marker_counts_and_is_never_opened(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    promptly: Callable[..., Any],
+) -> None:
+    marker = tmp_path / "sweep" / "0" / CASE_ERRORED
+    marker.parent.mkdir(parents=True)
+    os.mkfifo(marker)
+    os.utime(marker, (1000.0, 1000.0), follow_symlinks=False)
+    opened = _opens_recorded(monkeypatch)
+    assert promptly(read_case_errored, marker) is None
+    assert promptly(marker_since, marker) == 1000.0
+    assert promptly(find_case_errored, tmp_path) == [marker]
+    assert str(marker) not in opened
+    assert stat.S_ISFIFO(os.lstat(marker).st_mode)
+
+
+def test_a_symlinked_marker_counts_and_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symbolic link at the marker's name counts as a marker that cannot be
+    read, whatever it names: a regular marker saying its job did not finish
+    is not read through it (a result beside it would let the gate pass the
+    job), a FIFO is not opened through it, and a dangling one counts too."""
+    target = write_case_unfinished(tmp_path / "elsewhere", overrides=[], attempt=1)
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    links = []
+    for name, to in (("good", target), ("fifo", fifo), ("dangling", tmp_path / "x")):
+        link = tmp_path / "sweep" / name / CASE_ERRORED
+        link.parent.mkdir(parents=True)
+        link.symlink_to(to)
+        links.append(link)
+    opened = _opens_recorded(monkeypatch)
+    for link in links:
+        assert read_case_errored(link) is None
+        assert marker_mtime(link) == os.lstat(link).st_mtime
+        assert marker_since(link) == os.lstat(link).st_mtime
+    assert find_case_errored(tmp_path / "sweep") == sorted(links)
+    assert opened == []
+    # The marker the link names is read as it is.
+    assert read_case_errored(target) is not None
+
+
+def test_a_marker_that_is_a_directory_counts(tmp_path: Path) -> None:
+    marker = tmp_path / "0" / CASE_ERRORED
+    marker.mkdir(parents=True)
+    assert read_case_errored(marker) is None
+    assert marker_since(marker) == os.lstat(marker).st_mtime
+    assert find_case_errored(tmp_path) == [marker]
+
+
+def test_a_regular_marker_is_read_as_before(tmp_path: Path) -> None:
+    marker = _given_up(tmp_path / "0")
+    data = read_case_errored(marker)
+    assert data is not None and data["reason"] == "timed out"
+    assert marker_mtime(marker) == marker.stat().st_mtime
+    assert find_case_errored(tmp_path) == [marker]
+    assert marker_mtime(tmp_path / "1" / CASE_ERRORED) is None
+
+
+def test_writing_over_a_fifo_marker_replaces_it(
+    tmp_path: Path, promptly: Callable[..., Any]
+) -> None:
+    """The sweeper writes a job's marker over the one there, which it reads
+    for when the attempt started: a FIFO there is not opened, and the attempt
+    is not dated by it."""
+    job = tmp_path / "0"
+    job.mkdir()
+    os.mkfifo(job / CASE_ERRORED)
+    marker = promptly(lambda: write_case_unfinished(job, overrides=["a=1"], attempt=1))
+    assert stat.S_ISREG(os.lstat(marker).st_mode)
+    os.unlink(marker)
+    os.mkfifo(marker)
+    marker = promptly(_given_up, job)
+    data = read_case_errored(marker)
+    assert data is not None and "since" not in data

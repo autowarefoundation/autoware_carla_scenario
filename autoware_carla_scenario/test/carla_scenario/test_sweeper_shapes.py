@@ -80,7 +80,9 @@ class TestMergedCases:
     @pytest.fixture
     def _picks(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
-        monkeypatch.setattr(expand_module, "create_routing_graph", lambda m: "graph")
+        monkeypatch.setattr(
+            expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
+        )
         monkeypatch.setattr(
             expand_module, "find_matching_lanelets", lambda c, m, g: [5, 6, 7, 8]
         )

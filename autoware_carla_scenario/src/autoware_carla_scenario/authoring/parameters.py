@@ -7,9 +7,9 @@ width.  A :class:`~.models.ScenarioDocument` is written once for all of them:
 * ``parameters`` declare the numbers the scenario is written in
   (:class:`~.models.DocumentParameter`: a name, a default, a unit, a range);
 * any action or condition parameter, a route vertex, a spawn card's
-  ``route_pose``, an entity's initial speed, an entity's or an action's
-  ``enabled``, the timeout and the route search's distances and lengths may
-  be an **expression** over them, written ``${...}``;
+  ``route_pose``, an entity's initial speed and fixed spawn ``s``, an entity's or an action's
+  ``enabled``, the timeout and the route search's distances, lengths and
+  sight distances may be an **expression** over them, written ``${...}``;
 * the document's ``sweep`` (:class:`~.models.DocumentSweep`) says which
   values a sweep runs them at -- the grid -- with the sweeper's own
   machinery (``docs/logical_scenarios.md``, "Parameters and the grid").
@@ -49,6 +49,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional, cast
 
+from ..nesting import NestedTooDeep, check_expression_depth
+from ..route.model import SEGMENT_LENGTH_KEYS
 from .expression_math import (
     _ARITY,
     _arity_text,
@@ -68,6 +70,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PARAMS_KEY",
+    "choice_index",
+    "kind_choice_indices",
     "EXPRESSION_CONSTANTS",
     "EXPRESSION_FUNCTIONS",
     "Expression",
@@ -258,6 +262,10 @@ def _parse_source(source: str) -> Expression:
     if not source:
         raise ExpressionError("an empty expression, ${}")
     names: set[str] = set()
+    try:
+        check_expression_depth(source)
+    except NestedTooDeep:
+        raise ExpressionError(_too_deep(source)) from None
     try:
         tree = ast.parse(source, mode="eval").body
         _check(tree, source, names)
@@ -523,16 +531,31 @@ def parameter_values(
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
-    initial speed and ``enabled``, each action's ``enabled``, each action's
+    initial speed, ``enabled``, size, model choice (``vehicle_type.by``) and
+    kind choice (``kind.by``, and each choice's size), each action's
+    ``enabled``, each action's
     and condition's params (triggers, waypoint
     conditions and assertions, nested ones too; at ``<card>.<key>``, as the
     validator's field checks name them, so the follow-on problems of an
     expression's error are left unsaid, #2874), and the route search's
-    distances and lengths."""
+    distances and ranges (:func:`_segment_ranges`)."""
     sites: list[tuple[str, Any]] = [("timeout_seconds", document.timeout_seconds)]
     for index, entity in enumerate(document.entities):
         sites.append((f"entities[{index}].initial_speed_kmh", entity.initial_speed_kmh))
+        sites.append((f"entities[{index}].spawn.s.value", entity.spawn.s.value))
         sites.append((f"entities[{index}].enabled", entity.enabled))
+        if entity.size is not None:
+            sites.append((f"entities[{index}].size.length", entity.size.length))
+            sites.append((f"entities[{index}].size.width", entity.size.width))
+        if not isinstance(entity.vehicle_type, str):
+            sites.append((f"entities[{index}].vehicle_type.by", entity.vehicle_type.by))
+        if not isinstance(entity.kind, str):
+            sites.append((f"entities[{index}].kind.by", entity.kind.by))
+            for option_index, option in enumerate(entity.kind.choices):
+                if option.size is not None:
+                    path = f"entities[{index}].kind.choices[{option_index}].size"
+                    sites.append((f"{path}.length", option.size.length))
+                    sites.append((f"{path}.width", option.size.width))
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
@@ -564,6 +587,43 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 _ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin")
 
 
+def _segment_range_items(
+    segment: Mapping[str, Any],
+) -> Iterator[tuple[str, Any, str]]:
+    """Each range of the route *segment* an expression may be written in --
+    its ranges of metres (:data:`~..route.model.SEGMENT_LENGTH_KEYS`) and its
+    paths' ``before`` / ``after`` -- as ``(path, holder, key)``: *path* the
+    range's path in the segment (``paths[0].before``), the range
+    ``holder[key]``."""
+    for key in SEGMENT_LENGTH_KEYS:
+        if isinstance(segment.get(key), Mapping):
+            yield key, segment, key
+    paths = segment.get("paths")
+    if isinstance(paths, list):
+        for index, junction_path in enumerate(paths):
+            if not isinstance(junction_path, Mapping):
+                continue
+            for reach in ("before", "after"):
+                if isinstance(junction_path.get(reach), Mapping):
+                    yield f"paths[{index}].{reach}", junction_path, reach
+
+
+def _segment_ranges(
+    segment: Mapping[str, Any], fn: Callable[[str, Mapping[str, Any]], Any]
+) -> dict[str, Any]:
+    """A copy of the route *segment* with each of its ranges
+    (:func:`_segment_range_items`) replaced by ``fn(path, range)``."""
+    out = dict(segment)
+    if isinstance(out.get("paths"), list):
+        out["paths"] = [
+            dict(junction_path) if isinstance(junction_path, Mapping) else junction_path
+            for junction_path in out["paths"]
+        ]
+    for path, holder, key in _segment_range_items(out):
+        holder[key] = fn(path, holder[key])
+    return out
+
+
 def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
     sites: list[tuple[str, Any]] = []
     for key in _ROUTE_DISTANCE_KEYS:
@@ -572,19 +632,11 @@ def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
     for index, segment in enumerate(route.get("segments") or []):
         if not isinstance(segment, Mapping):
             continue
-        path = f"route.segments[{index}]"
-        for bound in ("min", "max"):
-            value = (segment.get("length") or {}).get(bound)
-            if value is not None:
-                sites.append((f"{path}.length.{bound}", value))
-        for path_index, junction_path in enumerate(segment.get("paths") or []):
-            for reach in ("before", "after"):
-                for bound in ("min", "max"):
-                    value = ((junction_path or {}).get(reach) or {}).get(bound)
-                    if value is not None:
-                        sites.append(
-                            (f"{path}.paths[{path_index}].{reach}.{bound}", value)
-                        )
+        for path, holder, key in _segment_range_items(segment):
+            for bound in ("min", "max"):
+                value = holder[key].get(bound)
+                if value is not None:
+                    sites.append((f"route.segments[{index}].{path}.{bound}", value))
     return sites
 
 
@@ -593,7 +645,7 @@ def resolve_route_dict(
 ) -> dict[str, Any]:
     """A ``sweep.route`` mapping with its expressions evaluated at *values*
     (only the keys an expression may be written in: the distances and the
-    lengths' bounds; the rest is copied).
+    ranges' bounds, :func:`_segment_ranges`; the rest is copied).
 
     Raises:
         ExpressionError: When one does not evaluate.
@@ -602,30 +654,64 @@ def resolve_route_dict(
     for key in _ROUTE_DISTANCE_KEYS:
         if key in out:
             out[key] = substitute(out[key], values)
-    segments = []
-    for segment in route.get("segments") or []:
-        if not isinstance(segment, Mapping):
-            segments.append(segment)
-            continue
-        copied = dict(segment)
-        if isinstance(copied.get("length"), Mapping):
-            copied["length"] = substitute(dict(copied["length"]), values)
-        if isinstance(copied.get("paths"), list):
-            paths = []
-            for junction_path in copied["paths"]:
-                if isinstance(junction_path, Mapping):
-                    junction_path = dict(junction_path)
-                    for reach in ("before", "after"):
-                        if isinstance(junction_path.get(reach), Mapping):
-                            junction_path[reach] = substitute(
-                                dict(junction_path[reach]), values
-                            )
-                paths.append(junction_path)
-            copied["paths"] = paths
-        segments.append(copied)
     if "segments" in route:
-        out["segments"] = segments
+
+        def resolved(_path: str, bounds: Mapping[str, Any]) -> Any:
+            return substitute(dict(bounds), values)
+
+        out["segments"] = [
+            _segment_ranges(segment, resolved)
+            if isinstance(segment, Mapping)
+            else segment
+            for segment in route.get("segments") or []
+        ]
     return out
+
+
+def choice_index(by: str, count: int, values: Mapping[str, float]) -> int:
+    """The index of the choice a :class:`~.models.ModelChoice` or a
+    :class:`~.models.KindChoice` of *count* choices, chosen *by*, makes at
+    *values*: *by*'s value.
+
+    Raises:
+        ExpressionError: When *by* does not evaluate, or its value is not a
+            whole number from 0 to ``count - 1``.
+    """
+    index = substitute(by, values)
+    if not isinstance(index, int) or not 0 <= index < count:
+        raise ExpressionError(
+            f"{by} is {format_number(float(index))}, which is no index of the "
+            f"choices: a whole number from 0 to {count - 1} chooses one"
+        )
+    return index
+
+
+def kind_choice_indices(
+    document: "ScenarioDocument", values: Mapping[str, float], *, strict: bool = True
+) -> dict[int, int]:
+    """The index of the choice each entity of *document* whose ``kind`` a
+    parameter chooses (:class:`~.models.KindChoice`) takes at *values*
+    (:func:`choice_index`), by the entity's index.  With *strict* off, one
+    whose ``by`` does not evaluate takes its first choice, as
+    :func:`resolve_document` takes it.
+
+    Raises:
+        ExpressionError: With *strict*, when a ``by`` does not evaluate or is
+            no index of its choices.
+    """
+    taken: dict[int, int] = {}
+    for index, entity in enumerate(document.entities):
+        if isinstance(entity.kind, str):
+            continue
+        try:
+            taken[index] = choice_index(
+                entity.kind.by, len(entity.kind.choices), values
+            )
+        except ExpressionError:
+            if strict:
+                raise
+            taken[index] = 0
+    return taken
 
 
 def resolve_document(
@@ -646,13 +732,18 @@ def resolve_document(
     An ``enabled`` expression (an entity's, an action's) becomes ``True``
     where its value is not 0 and ``False`` where it is; the disabled entity
     or action stays in the document, for the compiler to leave out
-    (:func:`~.compiler.compile_document`).
+    (:func:`~.compiler.compile_document`).  A ``vehicle_type`` chosen by a
+    parameter (:class:`~.models.ModelChoice`) becomes the choice it makes
+    (:func:`choice_index`), and so does a ``kind`` chosen by one
+    (:class:`~.models.KindChoice`, :func:`kind_choice_indices`): the
+    choice's kind, blueprint, size and colour become the entity's.
 
     With *strict* off (the validator's), an expression that does not
     evaluate is left as written, and a typed number field holding one (an
     entity's initial speed, the timeout) is set to ``nan``, an ``enabled``
-    to ``True``, a route distance to 0 and a route length's bound left open:
-    the validator reports the expression itself.
+    to ``True``, a route distance to 0, a route range's bound left open, a
+    size to 1 m and a model or kind choice to its first choice: the validator
+    reports the expression itself.
 
     Raises:
         ValueError: From :func:`parameter_values`.
@@ -697,13 +788,48 @@ def resolve_document(
         resolved = number(value, 1)
         return bool(resolved != 0)
 
+    def chosen(choice: Mapping[str, Any]) -> int:
+        # The index of a model choice's pick; one that does not evaluate
+        # (not strict) its first: the validator reports the expression.
+        try:
+            return choice_index(choice["by"], len(choice["choices"]), numbers)
+        except ExpressionError:
+            if strict:
+                raise
+            return 0
+
+    kinds = kind_choice_indices(document, numbers, strict=strict)
+
+    def chosen_kind(index: int, entity: dict[str, Any]) -> None:
+        # The choice's kind and model become the entity's; a model it leaves
+        # out is the kind's default (the model fills an unset blueprint).
+        option = entity["kind"]["choices"][kinds[index]]
+        entity["kind"] = option["kind"]
+        entity["size"] = option["size"]
+        entity["color"] = option["color"]
+        if option["vehicle_type"] is None:
+            entity.pop("vehicle_type", None)
+        else:
+            entity["vehicle_type"] = option["vehicle_type"]
+
     data = document.model_dump(mode="python", by_alias=True)
     data["parameters"] = []
     data["sweep"] = None
     data["timeout_seconds"] = number(data["timeout_seconds"])
-    for entity in data["entities"]:
+    for index, entity in enumerate(data["entities"]):
+        if isinstance(entity["kind"], Mapping):
+            chosen_kind(index, entity)
         entity["initial_speed_kmh"] = number(entity["initial_speed_kmh"])
+        entity["spawn"]["s"]["value"] = number(entity["spawn"]["s"]["value"])
         entity["enabled"] = flag(entity["enabled"])
+        if entity.get("size") is not None:
+            for key in ("length", "width"):
+                # Not evaluating: a length the field takes; the validator
+                # reports the expression.
+                entity["size"][key] = number(entity["size"][key], 1.0)
+        model = entity.get("vehicle_type")
+        if isinstance(model, Mapping):
+            entity["vehicle_type"] = model["choices"][chosen(model)]
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])
@@ -726,12 +852,16 @@ def resolve_document(
         # Not evaluating: the distance's own default, a bound left open.
         for key in _ROUTE_DISTANCE_KEYS:
             route[key] = number(route.get(key), 0.0)
-        for segment in route.get("segments") or []:
-            ranges = [segment.get("length")]
-            for junction_path in segment.get("paths") or []:
-                ranges.extend([junction_path.get("before"), junction_path.get("after")])
-            for bounds in ranges:
-                if isinstance(bounds, dict):
-                    for bound in ("min", "max"):
-                        bounds[bound] = number(bounds.get(bound), None)
+
+        def bounds_open(_path: str, bounds: Mapping[str, Any]) -> dict[str, Any]:
+            return {
+                **bounds,
+                "min": number(bounds.get("min"), None),
+                "max": number(bounds.get("max"), None),
+            }
+
+        route["segments"] = [
+            _segment_ranges(segment, bounds_open)
+            for segment in route.get("segments") or []
+        ]
     return ScenarioDocument.model_validate(data)

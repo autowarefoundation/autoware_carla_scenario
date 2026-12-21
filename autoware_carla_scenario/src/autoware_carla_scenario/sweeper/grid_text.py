@@ -24,7 +24,9 @@ TAG_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
 def number_text(value: float) -> str:
     """*value* as an override writes it: a whole number without a decimal
-    point; else rounded to 1e-9, as a drawn value is."""
+    point; else rounded to 1e-9, as a drawn value is.  A ``type: values``
+    list holds only values rounding keeps (:mod:`.distributions`, #3658), so
+    each case writes one of them."""
     rounded = round(float(value), 9)
     if float(rounded).is_integer():
         return str(int(rounded))

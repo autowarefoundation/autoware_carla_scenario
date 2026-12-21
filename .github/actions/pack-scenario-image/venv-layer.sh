@@ -3,8 +3,8 @@
 # Split an installed virtualenv into the layers of the runtime image.
 #
 # The Dockerfile next to this script fills /opt/venv in four steps -- the
-# CARLA client (typesafe-carla, with its prebuilt CPython package, and its
-# Codon toolchain), the rest of the framework's third-party dependency
+# CARLA client (typesafe-carla, with its native library, and
+# typing-extensions), the rest of the framework's third-party dependency
 # closure, the framework wheels, the scenario wheel -- and calls `capture`
 # after each one.  Everything the step added to (or rewrote in) the
 # virtualenv is exported into <export-root>/<name> -- a step that removed

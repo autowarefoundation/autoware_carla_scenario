@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from omegaconf import OmegaConf
 
@@ -31,7 +32,7 @@ class TestExpandSweep:
         def _set(ids, bindings=None):
             monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
             monkeypatch.setattr(
-                expand_module, "create_routing_graph", lambda m: "graph"
+                expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
             )
             monkeypatch.setattr(
                 expand_module, "find_matching_lanelets", lambda c, m, g: list(ids)
@@ -278,16 +279,83 @@ class TestExpandSweep:
             ["ego.spawn_lanelet_id=96", "ego.spawn_s=28.6", "ego.goal_lanelet_id=42"]
         ]
 
-    def test_distinct_on_a_key_a_case_does_not_set_reads_it_as_unset(
+    def test_distinct_on_a_key_some_cases_do_not_set_reads_it_as_unset(
+        self,
+    ) -> None:
+        # Only the first case sets the goal: the other two read it as unset,
+        # alike, and the first of them is kept.
+        cases, picks = expand_module._distinct_cases(
+            [
+                ["ego.spawn_lanelet_id=5", "ego.goal_lanelet_id=41"],
+                ["ego.spawn_lanelet_id=6"],
+                ["ego.spawn_lanelet_id=7"],
+            ],
+            [5, 6, 7],
+            ["ego.goal_lanelet_id"],
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=5", "ego.goal_lanelet_id=41"],
+            ["ego.spawn_lanelet_id=6"],
+        ]
+        assert picks == [5, 6]
+
+    @pytest.mark.parametrize(
+        "distinct",
+        [
+            # A misspelling, alone: every case would read it alike and the
+            # sweep would run one case of three (#3871).
+            ["ego.spawn_lanelet_idd"],
+            # Beside a key the cases set, it distinguishes nothing.
+            ["ego.spawn_lanelet_id", "ego.goal_lanelet_id"],
+        ],
+    )
+    def test_distinct_on_a_key_no_case_sets_is_refused(
+        self, _matching, distinct
+    ) -> None:
+        sweep = self._three_turns_from_one_approach(_matching)
+
+        with pytest.raises(
+            ValueError,
+            match=r"^sweep\.distinct names (ego\.spawn_lanelet_idd|ego\.goal_lanelet_id),"
+            r" which no lanelet case sets .* the cases set ego\.spawn_lanelet_id,"
+            r" ego\.spawn_s, scenario\.expected_route_lanelet_ids\.",
+        ):
+            expand_sweep({**sweep, "distinct": distinct}, lanelet_map=object())
+
+    def test_distinct_refuses_a_key_no_case_sets_before_the_relations_drop(
         self, _matching
     ) -> None:
         sweep = self._three_turns_from_one_approach(_matching)
 
-        cases = expand_sweep(
-            {**sweep, "distinct": ["ego.goal_lanelet_id"]}, lanelet_map=object()
-        )
+        # The relation may drop every case, which raises an error of its own;
+        # the anchored match tells the two apart, so this passes only if the
+        # distinct key is refused first.
+        with pytest.raises(ValueError, match=r"^sweep\.distinct names ego\.goal"):
+            expand_sweep(
+                {
+                    **sweep,
+                    "distinct": ["ego.goal_lanelet_id"],
+                    "relations": ["ego.spawn_s > 100"],
+                },
+                lanelet_map=object(),
+            )
 
-        assert len(cases) == 1
+    def test_distinct_on_a_sweep_with_no_lanelet_case_refuses_nothing(
+        self, _matching
+    ) -> None:
+        _matching([], {})
+
+        assert (
+            expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "distinct": ["ego.spawn_lanelet_idd"],
+                },
+                lanelet_map=object(),
+            )
+            == []
+        )
 
     @pytest.mark.parametrize(
         "distinct, message",
@@ -358,6 +426,87 @@ class TestExpandSweep:
             ["ego.spawn_lanelet_id=5", "scenario.expected_route_lanelet_ids=[5,6]"],
             ["ego.spawn_lanelet_id=9", "scenario.expected_route_lanelet_ids=[9,10]"],
         ]
+
+    def test_exclude_matches_numbers_by_value(self, _matching) -> None:
+        # 10 names 10.0 and 41.0 names 41: sweep.exclude compares numbers by
+        # value, not by how they are written (#3795).
+        _matching(
+            [29, 30],
+            {
+                "ego.spawn_s": lambda lid, m, g: SimpleNamespace(
+                    value=10.0 if lid == 29 else 12.5, lanelet_id_override=None
+                )
+            },
+        )
+
+        def run(exclude: dict) -> list[list[str]]:
+            return expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "bindings": {"ego.spawn_s": {}},
+                    "exclude": exclude,
+                },
+                lanelet_map=object(),
+            )
+
+        assert run({"ego.spawn_s": [10]}) == [
+            ["ego.spawn_lanelet_id=30", "ego.spawn_s=12.5"]
+        ]
+        assert run({"ego.spawn_lanelet_id": [30.0]}) == [
+            ["ego.spawn_lanelet_id=29", "ego.spawn_s=10.0"]
+        ]
+        # The case still writes the value as it was bound.
+        assert run({"ego.spawn_s": [12.0]}) == [
+            ["ego.spawn_lanelet_id=29", "ego.spawn_s=10.0"],
+            ["ego.spawn_lanelet_id=30", "ego.spawn_s=12.5"],
+        ]
+
+    @pytest.mark.parametrize(
+        ("value", "names", "hit"),
+        [
+            (10.0, [10], True),
+            (10, [10.0], True),
+            (587, [587.0], True),
+            (10.5, [10], False),
+            ([5.0, 6.0], [[5, 6]], True),
+            ([5, 6], [6.0], True),
+            (True, [1], False),
+            (1, [True], False),
+            (False, [0.0], False),
+            (True, [True], True),
+            # A quoted number reads as the number (#3795 review).
+            (10.0, ["10.0"], True),
+            (10.0, ["10"], True),
+            (10, ["10.0"], True),
+            ("10", [10.0], True),
+            ("10.50", [10.5], True),
+            (10.5, ["10.5"], True),
+            ("1e1", [10], True),
+            (10.5, ["10"], False),
+            ("10", ["10"], True),
+            # ...but nothing else does.
+            ("abc", ["abc"], True),
+            ("abc", ["abd"], False),
+            (True, ["1"], False),
+            (float("nan"), ["nan"], True),
+            ("nan", [0], False),
+            ("inf", [float("inf")], True),
+            ("1_0", [10], False),
+            (" 10", [10], False),
+            ("\u0661\u0660", [10], False),
+            # Numbers that are not Python's (numpy's) compare by value too.
+            (np.float32(10.0), [10], True),
+            (np.int64(587), [587.0], True),
+            (np.float64(10.5), [10.5], True),
+            (np.float32(10.5), [10.5], True),
+            (np.bool_(True), [1], False),
+        ],
+    )
+    def test_excluded_key_compares_numbers_by_value(
+        self, value: object, names: list, hit: bool
+    ) -> None:
+        excluded = expand_module._excluded_overrides({"exclude": {"k": names}})
+        assert (expand_module._excluded_key({"k": value}, excluded) == "k") is hit
 
     def test_each_case_keeps_its_pick_for_the_odd_to_read(
         self, _matching, monkeypatch: pytest.MonkeyPatch
@@ -481,7 +630,9 @@ class TestCaseIndex:
     @pytest.fixture
     def _three_lanelets(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
-        monkeypatch.setattr(expand_module, "create_routing_graph", lambda m: "graph")
+        monkeypatch.setattr(
+            expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
+        )
         monkeypatch.setattr(
             expand_module, "find_matching_lanelets", lambda c, m, g: [5, 6, 7]
         )
@@ -523,7 +674,9 @@ class TestCaseIndex:
             raise AssertionError("the sweep was searched")
 
         monkeypatch.setattr(expand_module, "parse_constraint", lambda c: c)
-        monkeypatch.setattr(expand_module, "create_routing_graph", lambda m: "graph")
+        monkeypatch.setattr(
+            expand_module, "map_features", lambda m: SimpleNamespace(graph="graph")
+        )
         monkeypatch.setattr(expand_module, "find_matching_lanelets", never)
         with pytest.raises(ValueError) as error:
             expand_sweep(self._sweep(value), object())
@@ -1012,6 +1165,46 @@ def test_the_cli_refuses_a_hydra_sweep_override(
         f"Error: scenario-expand does not expand Hydra sweep overrides "
         f"({override}): list each value's cases with its own command\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "swept"),
+    [
+        ([], []),
+        (["seed=1", "map=town10hd_opt", "+a=[1,2]"], []),
+        (["seed=1,2", "map=x"], ["seed=1,2"]),
+        (["seed=range(0,8)", "a=choice(1,2)"], ["seed=range(0,8)", "a=choice(1,2)"]),
+        # One that does not parse is left to composing to report.
+        (["=bad"], []),
+    ],
+)
+def test_hydra_sweep_overrides_are_those_hydra_sweeps(
+    overrides: list[str], swept: list[str]
+) -> None:
+    from autoware_carla_scenario.sweeper.expand import hydra_sweep_overrides
+
+    assert hydra_sweep_overrides(overrides) == swept
+
+
+# A Hydra sweep among a sweep's overrides was appended to every case, none
+# of which composed (#3740): the expansion refuses it, naming it, before it
+# searches or draws anything.
+@pytest.mark.parametrize("where", ["arguments", "composed"])
+def test_expand_sweep_refuses_a_hydra_sweep_override(where: str) -> None:
+    sweep = {"constraints": {"ego.spawn_lanelet_id": [{"type": "is_junction"}]}}
+    with pytest.raises(ValueError, match=re.escape("Hydra sweep override (seed=1,2)")):
+        # No map: refused before one is searched.
+        if where == "arguments":
+            expand_sweep(sweep, None, arguments=["map=x", "seed=1,2"])
+        else:
+            expand_sweep(sweep, None, composed=["map=x", "seed=1,2"])
+
+
+def test_expand_config_refuses_a_hydra_sweep_override_of_a_concrete_config() -> None:
+    cfg = OmegaConf.create({"seed": 0})
+    with pytest.raises(ValueError, match=re.escape("(seed=range(0,2))")):
+        expand_config(cfg, ["seed=range(0,2)"])
+    assert expand_config(cfg, ["seed=1"]) == [["seed=1"]]
 
 
 def test_the_cli_ctrl_c_prints_one_line_and_exits_130(

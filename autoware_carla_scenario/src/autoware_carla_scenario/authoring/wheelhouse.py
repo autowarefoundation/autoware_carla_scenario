@@ -29,20 +29,16 @@ wheelhouse rather than of this code:
   lets the same wheelhouse install under ROS 2 Humble's Python 3.10 and
   Jazzy's 3.12, which is the difference between a scenario that runs on a
   vehicle and one that needs a PPA first;
-* it is **large** -- the CARLA client (``typesafe-carla`` and the Codon
-  compiler it pins, ``typesafe-carla-toolchain``), OpenCV and the lanelet2
-  bindings alone are well over a hundred megabytes.  That is the cost of not
+* it is **large** -- the CARLA client (``typesafe-carla`` and its native
+  library), OpenCV and the lanelet2 bindings alone are well over a hundred
+  megabytes.  That is the cost of not
   needing a network.
 
 The CARLA client needs nothing beyond its wheels either: the released
-``typesafe-carla`` wheel the wheelhouse holds carries typesafe_carla's CPython
-package (``typesafe_carla.carla``) prebuilt, one build for every Python 3.10+,
-so an offline vehicle install is ``pip install`` and nothing else -- no
-``cc``, no build step.  Only where that prebuilt package does not match (a
-``typesafe-carla-toolchain`` other than the one the wheel was built with, for
-instance) does the first ``import typesafe_carla.carla`` build it (15 to 50
-minutes, about 14 GB of RAM, ``cc``), still without a network: the compiler is
-the toolchain wheel already in the directory.
+``typesafe-carla`` wheel the wheelhouse holds is a Python package
+(``typesafe_carla.carla``) over a native library it carries, one wheel for
+every Python 3.10+, so an offline vehicle install is ``pip install`` and
+nothing else -- no ``cc``, no build step.
 """
 
 from __future__ import annotations

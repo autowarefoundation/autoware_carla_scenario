@@ -39,12 +39,12 @@ needs no socket; they are re-exported here.
 
 from __future__ import annotations
 
-import json
 import selectors
 import socket
 import time
 from typing import Any, Dict, List, NoReturn, Optional
 
+from ..nesting import loads_json
 from .wire import (
     COMMAND_FIELDS,
     COMMAND_MODES,
@@ -89,7 +89,7 @@ def _parse(line: bytes) -> Dict[str, Any]:
         ValueError: The line is not a JSON object with a ``type``.
     """
     try:
-        message = json.loads(line)
+        message = loads_json(line)
     except Exception as exc:
         # Not only ValueError: a deeply nested line is a RecursionError.
         raise ValueError(

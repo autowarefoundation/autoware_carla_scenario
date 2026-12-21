@@ -9,6 +9,7 @@ last test runs the package template's two versions on mini-carla.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -39,7 +40,9 @@ from autoware_carla_scenario.difftest.sides import (
     module_command,
     parse_side,
     run_command,
+    run_side,
 )
+from autoware_carla_scenario.hydra_override import OutputDirRefused
 from autoware_carla_scenario.difftest.trajectory import (
     TrajectoryError,
     read_trajectory,
@@ -192,11 +195,15 @@ def test_a_multirun_is_read_case_by_case(tmp_path: Path) -> None:
 
 def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
     """The marker gate.errored writes reads as ``error`` with its reason,
-    not as ``none`` (#3200); one older than the job's result is an earlier
-    attempt's."""
+    not as ``none`` (#3200); one saying the job did not finish, older than
+    the job's result, gives way to it (#3807)."""
     import os
 
-    from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
+    from autoware_carla_scenario.gate.errored import (
+        CASE_ERRORED,
+        write_case_errored,
+        write_case_unfinished,
+    )
 
     runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS, 4: _XS})
     (runs / "1" / "Demo_result.json").unlink()
@@ -213,9 +220,7 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
         attempts=1,
         reason="RuntimeError: boom",
     )
-    write_case_errored(
-        runs / "2", overrides=["seed=3"], exit_code=1, attempts=1, reason="old"
-    )
+    write_case_unfinished(runs / "2", overrides=["seed=3"], attempt=1)
     result = runs / "2" / "Demo_result.json"
     marker = runs / "2" / CASE_ERRORED
     os.utime(marker, (marker.stat().st_mtime - 10,) * 2)
@@ -229,6 +234,80 @@ def test_a_multirun_job_given_up_is_an_error(tmp_path: Path) -> None:
     ]
     assert cases[3].conditions == {}
     assert cases[3].trajectory is None
+
+
+@pytest.mark.parametrize("offset", [-10.0, 0.0, 10.0])
+def test_a_multirun_job_given_up_after_its_result_is_an_error(
+    tmp_path: Path, offset: float
+) -> None:
+    """A job given up stays an error whatever its result's time -- older
+    than the marker, on its tick (a coarse NFS or SMB clock) or newer (a
+    leftover process): as the gate counts it (#3807).  A marker that cannot
+    be read counts the same; one saying the job did not finish gives way to
+    a result no older than it."""
+    from autoware_carla_scenario.gate.errored import (
+        CASE_ERRORED,
+        UNFINISHED_REASON,
+        write_case_errored,
+        write_case_unfinished,
+    )
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS})
+    # The run wrote its result in an attempt, then raised in its teardown.
+    write_case_unfinished(runs / "0", overrides=["seed=1"], attempt=1)
+    write_case_errored(
+        runs / "0", overrides=["seed=1"], exit_code=1, attempts=1, reason="teardown"
+    )
+    (runs / "1" / CASE_ERRORED).write_text("{not json")
+    write_case_unfinished(runs / "2", overrides=["seed=3"], attempt=1)
+    for job in ("0", "1", "2"):
+        when = (runs / job / CASE_ERRORED).stat().st_mtime + offset
+        os.utime(runs / job / "Demo_result.json", (when, when))
+    cases = load_runs(runs)
+    assert [(c.outcome, c.message) for c in cases] == [
+        ("error", "teardown"),
+        ("error", ""),
+        ("pass", "arrived") if offset >= 0 else ("error", UNFINISHED_REASON),
+    ]
+    # The gate counts the same jobs.
+    (line,) = _errored_jobs(tmp_path)
+    named = {"0 (teardown)", "1"}
+    if offset < 0:
+        named.add(f"2 ({UNFINISHED_REASON})")
+    assert f"{len(named)} job(s)" in line
+    assert all(name in line for name in named)
+
+
+def test_a_multirun_job_whose_marker_is_no_regular_file_is_an_error(
+    tmp_path: Path, promptly: Any
+) -> None:
+    """A FIFO at a job's marker name is never opened (#3591), nor a marker
+    through a symbolic link: each is a marker that cannot be read, and its
+    job an error without a reason, even beside a newer result than the
+    link's own target; a job with a regular marker reads as before."""
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, write_case_errored
+
+    runs = _multirun(tmp_path / "runs", {1: _XS, 2: _XS, 3: _XS})
+    os.mkfifo(runs / "0" / CASE_ERRORED)
+    target = write_case_errored(
+        tmp_path / "other", overrides=[], exit_code=1, attempts=1, reason="far"
+    )
+    os.utime(target, (1000.0, 1000.0))
+    (runs / "1" / CASE_ERRORED).symlink_to(target)
+    for job in ("0", "1"):
+        os.utime(runs / job / CASE_ERRORED, (1000.0, 1000.0), follow_symlinks=False)
+    write_case_errored(
+        runs / "2", overrides=[], exit_code=1, attempts=1, reason="RuntimeError"
+    )
+    for job in ("0", "1", "2"):
+        (runs / job / "Demo_result.json").unlink()
+    cases = promptly(load_runs, runs)
+    assert [(c.outcome, c.message) for c in cases] == [
+        ("error", ""),
+        ("error", ""),
+        ("error", "RuntimeError"),
+    ]
 
 
 def test_a_batch_is_read_from_its_summary(tmp_path: Path) -> None:
@@ -263,6 +342,17 @@ def test_cases_with_one_key_are_numbered(tmp_path: Path) -> None:
     entries = [{"scenario": "demo/one", "overrides": [], **_result(True)}] * 2
     (batch / "batch_results.json").write_text(json.dumps(entries))
     assert [c.key for c in load_runs(batch)] == ["demo/one#1", "demo/one#2"]
+
+
+def test_a_single_run_is_the_newest_run_of_its_directory(tmp_path: Path) -> None:
+    """#3671: a run of a class sorting first, after another class's run in
+    the same directory, is the run read."""
+    for stem, passed, at in (("Zeta", False, 100.0), ("Alpha", True, 200.0)):
+        for name in (f"{stem}_result.json", f"{stem}.trajectory.jsonl"):
+            (tmp_path / name).write_text(json.dumps({"passed": passed}))
+            os.utime(tmp_path / name, (at, at))
+    [case] = load_runs(tmp_path)
+    assert case.label == "Alpha" and case.outcome == "pass"
 
 
 def test_a_directory_without_runs_is_refused(tmp_path: Path) -> None:
@@ -455,6 +545,196 @@ def test_a_case_run_by_one_side_only(tmp_path: Path) -> None:
     assert [d.kind for d in report.cases[1].differences] == ["missing"]
 
 
+def _sweep(root: Path, task: list[str], jobs: list[list[str]]) -> Path:
+    """A Hydra multirun as the issue (#3749) writes it by hand: the command
+    line in ``multirun.yaml``, each job's overrides and a passing result."""
+    root.mkdir(parents=True)
+    (root / "multirun.yaml").write_text(
+        "hydra:\n  overrides:\n    task:\n"
+        + "".join(f"    - {json.dumps(o)}\n" for o in task)
+    )
+    for index, overrides in enumerate(jobs):
+        job = root / str(index)
+        (job / ".hydra").mkdir(parents=True)
+        (job / ".hydra" / "overrides.yaml").write_text(
+            "".join(f"- {json.dumps(o)}\n" for o in overrides)
+        )
+        (job / "cut_in_result.json").write_text(json.dumps(_result(True)))
+    return root
+
+
+def _grid(speeds: list[int], seeds: list[str]) -> list[list[str]]:
+    return [
+        ["scenario=cut_in", f"ego.speed={speed}", seed]
+        for speed in speeds
+        for seed in seeds
+    ]
+
+
+_BASE_TASK = ["scenario=cut_in", "ego.speed=10,20", "seed=0,1"]
+
+
+def _seed_sweep(root: Path) -> Path:
+    return _sweep(root, _BASE_TASK, _grid([10, 20], ["seed=0", "seed=1"]))
+
+
+@pytest.mark.parametrize("seed", ["seed=0", "+seed=0", "++seed=0"])
+def test_a_sweep_narrowed_to_one_value_keeps_its_pairs(
+    tmp_path: Path, seed: str
+) -> None:
+    """#3749: the candidate ran one of the base's seeds.  Its cases pair with
+    the base's of that seed, however the override is spelt; only the other
+    seed's are missing."""
+    task = ["scenario=cut_in", "ego.speed=10,20", seed]
+    base = load_runs(_seed_sweep(tmp_path / "a"))
+    candidate = load_runs(_sweep(tmp_path / "b", task, _grid([10, 20], [seed])))
+    for first, second in ((base, candidate), (candidate, base)):
+        report = compare_runs(first, second)
+        counts = report.counts()
+        assert counts["cases"] == 4
+        assert counts["same"] == 2
+        assert counts["only_base"] + counts["only_candidate"] == 2
+        assert sorted(c.key for c in report.cases if c.same) == [
+            "cut_in|ego.speed=10|seed=0",
+            "cut_in|ego.speed=20|seed=0",
+        ]
+        assert sorted(c.key for c in report.cases if not c.same) == [
+            "cut_in|ego.speed=10|seed=1",
+            "cut_in|ego.speed=20|seed=1",
+        ]
+    # What the sides read is left as it was: the pairing keys them.
+    assert [c.key for c in candidate] == ["cut_in|ego.speed=10", "cut_in|ego.speed=20"]
+
+
+def test_the_cli_pairs_a_narrowed_sweep(tmp_path: Path) -> None:
+    task = ["scenario=cut_in", "ego.speed=10,20", "seed=0"]
+    base = _seed_sweep(tmp_path / "a")
+    candidate = _sweep(tmp_path / "b", task, _grid([10, 20], ["seed=0"]))
+    report = tmp_path / "report.json"
+    code = cli.main(
+        [str(base), str(candidate), "--fail-on", "outcome", "--json", str(report)]
+    )
+    assert code == 1  # the seed=1 cases are the base's only
+    counts = json.loads(report.read_text())["counts"]
+    assert (counts["cases"], counts["same"], counts["only_base"]) == (4, 2, 2)
+
+
+def test_a_value_the_other_side_did_not_sweep_pairs_with_none(tmp_path: Path) -> None:
+    """A candidate's single seed the base never ran is no case of the
+    base's: every case of either side is missing from the other."""
+    task = ["scenario=cut_in", "ego.speed=10,20", "seed=5"]
+    base = load_runs(_seed_sweep(tmp_path / "a"))
+    candidate = load_runs(_sweep(tmp_path / "b", task, _grid([10, 20], ["seed=5"])))
+    counts = compare_runs(base, candidate).counts()
+    assert (counts["cases"], counts["only_base"], counts["only_candidate"]) == (
+        6,
+        4,
+        2,
+    )
+
+
+def test_one_value_shared_by_both_sides_stays_out_of_the_keys(tmp_path: Path) -> None:
+    """Neither side sweeps the seed, so it is the command line's on both and
+    no part of a key, as before #3749: two sides of different single seeds
+    pair, and their cases compare as they ran."""
+    sides = []
+    for name, seed in (("a", "seed=0"), ("b", "seed=1")):
+        task = ["scenario=cut_in", "ego.speed=10,20", seed]
+        sides.append(load_runs(_sweep(tmp_path / name, task, _grid([10, 20], [seed]))))
+    report = compare_runs(sides[0], sides[1])
+    assert [c.key for c in report.cases] == [
+        "cut_in|ego.speed=10",
+        "cut_in|ego.speed=20",
+    ]
+    assert all(c.same for c in report.cases)
+
+
+def test_repeated_narrowed_jobs_are_numbered_and_pair_with_nothing(
+    tmp_path: Path,
+) -> None:
+    """Jobs the narrowed side cannot tell apart are numbered once the
+    single value is in their keys, so none of them is lost.  Numbered keys
+    (``#1``, ``#2``) pair only with numbered keys, so no case pairs here:
+    the expected result is two cases missing on each side, not a merge."""
+    task = ["scenario=cut_in", "seed=0"]
+    base_task = ["scenario=cut_in", "seed=0,1"]
+    base = load_runs(
+        _sweep(
+            tmp_path / "a",
+            base_task,
+            [["scenario=cut_in", "seed=0"], ["scenario=cut_in", "seed=1"]],
+        )
+    )
+    candidate = load_runs(
+        _sweep(tmp_path / "b", task, [["scenario=cut_in", "seed=0"]] * 2)
+    )
+    report = compare_runs(base, candidate)
+    assert [c.key for c in report.cases] == [
+        "cut_in|seed=0",
+        "cut_in|seed=1",
+        "cut_in|seed=0#1",
+        "cut_in|seed=0#2",
+    ]
+    counts = report.counts()
+    assert (counts["only_base"], counts["only_candidate"]) == (2, 2)
+
+
+def test_a_shared_override_is_put_back_only_for_the_scenario_that_sweeps_it(
+    tmp_path: Path,
+) -> None:
+    """A batch sweeps ``x`` for A only; the candidate multirun shares
+    ``x=1`` across A and B.  A's case keeps ``x=1`` and pairs, B's does
+    not take it from A's sweep and pairs too."""
+    batch = tmp_path / "a"
+    batch.mkdir()
+    entries = [
+        {"scenario": "A", "overrides": ["x=1"], **_result(True)},
+        {"scenario": "A", "overrides": ["x=2"], **_result(True)},
+        {"scenario": "B", "overrides": [], **_result(True)},
+    ]
+    (batch / "batch_results.json").write_text(json.dumps(entries))
+    task = ["scenario=A,B", "x=1"]
+    candidate = _sweep(
+        tmp_path / "b", task, [["scenario=A", "x=1"], ["scenario=B", "x=1"]]
+    )
+    report = compare_runs(load_runs(batch), load_runs(candidate))
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [
+        ("A|x=1", True, True),
+        ("A|x=2", True, False),
+        ("B", True, True),
+    ]
+
+
+def test_a_single_job_multirun_pairs_with_the_others_sweep(tmp_path: Path) -> None:
+    """Without a ``multirun.yaml`` a one-job multirun shares all its
+    overrides; the seed the base sweeps is still its key."""
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS, 2: _XS}))
+    candidate = load_runs(_multirun(tmp_path / "b", {2: _XS}))
+    report = compare_runs(base, candidate)
+    assert [(c.key, c.same) for c in report.cases] == [
+        ("demo/one|seed=1", False),
+        ("demo/one|seed=2", True),
+    ]
+
+
+def test_a_single_run_is_paired_as_before(tmp_path: Path) -> None:
+    """A single run's key is its scenario, and a multirun beside it keeps
+    its keys: nothing is swept by the single run."""
+    single = tmp_path / "single"
+    _job(tmp_path, 0, 7, _XS)
+    (tmp_path / "0").rename(single)
+    base = load_runs(single)
+    candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 2: _XS}))
+    report = compare_runs(base, candidate)
+    assert [c.key for c in report.cases] == [
+        "demo/one",
+        "demo/one|seed=1",
+        "demo/one|seed=2",
+    ]
+
+
 def _route_batch(root: Path, matches: list[tuple[list[int], float]]) -> Path:
     """A route sweep's batch: a case per match, each with its position
     among the matches and their number, as ``expand_route`` writes them."""
@@ -531,6 +811,85 @@ def test_the_cli_compares_runs_and_writes_its_reports(
     assert "demo/one\\|seed=1" in markdown.read_text()
     # A trajectory that moved fails only --fail-on any.
     assert cli.main([str(base), str(moved), "--fail-on", "outcome"]) == 0
+
+
+#: A message naming a file whose name is not UTF-8 (#3482): its result holds
+#: the JSON escape ``"\\udce9"``, which ``json.loads`` reads as a lone
+#: surrogate.
+_SURROGATE_MESSAGE = "cannot open /data/caf\udce9.xodr"
+
+
+def _surrogate_runs(root: Path, stem: str = "Foo") -> tuple[Path, Path]:
+    """Two single runs of *stem*: the base passed, the candidate failed with
+    :data:`_SURROGATE_MESSAGE`."""
+    sides = (root / "base", root / "cand")
+    for directory, passed in zip(sides, (True, False)):
+        directory.mkdir(parents=True)
+        result = _result(passed)
+        if not passed:
+            result["message"] = _SURROGATE_MESSAGE
+        (directory / f"{stem}_result.json").write_text(json.dumps(result))
+        _trajectory(directory / f"{stem}.trajectory.jsonl", _XS, passed=passed)
+    return sides
+
+
+def _strict_stdout(monkeypatch: pytest.MonkeyPatch) -> io.TextIOWrapper:
+    """A stdout that cannot encode a lone surrogate
+    (``PYTHONIOENCODING=utf-8:strict``)."""
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    return stdout
+
+
+def test_a_lone_surrogate_in_a_result_reads_as_a_replacement(tmp_path: Path) -> None:
+    """A single run's and a multirun job's result are read as a batch
+    entry is: a lone surrogate reads as U+FFFD (#2767, #3789)."""
+    _, candidate = _surrogate_runs(tmp_path / "single")
+    [case] = load_runs(candidate)
+    assert case.message == "cannot open /data/caf\ufffd.xodr"
+    multirun = _multirun(tmp_path / "multirun", {1: _XS})
+    result = {**_result(False), "message": _SURROGATE_MESSAGE}
+    (multirun / "0" / "Demo_result.json").write_text(json.dumps(result))
+    [case] = load_runs(multirun)
+    assert case.message == "cannot open /data/caf\ufffd.xodr"
+
+
+def test_a_lone_surrogate_in_a_message_is_reported_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure naming a file that is not UTF-8 is reported on a strict
+    stdout and in both reports, and exits 1 as a case that differs, not as a
+    UnicodeEncodeError (#3789)."""
+    base, candidate = _surrogate_runs(tmp_path)
+    stdout = _strict_stdout(monkeypatch)
+    report, markdown = tmp_path / "r.json", tmp_path / "r.md"
+    command = [str(base), str(candidate), "--json", str(report)]
+    assert cli.main([*command, "--markdown", str(markdown)]) == 1
+    stdout.flush()
+    printed = stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+    assert "pass -> fail (cannot open /data/caf\ufffd.xodr)" in printed
+    document = json.loads(report.read_text(encoding="utf-8"))
+    assert document["exit_code"] == 1
+    assert "caf\ufffd.xodr" in document["cases"][0]["differences"][0]["detail"]
+    assert "caf\ufffd.xodr" in markdown.read_text(encoding="utf-8")
+
+
+def test_a_case_named_by_a_file_name_that_is_not_utf8_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case labelled by a file name that is not UTF-8 is printed and
+    written with a backslash escape, as ``scenario-gate`` writes it (#2956),
+    rather than failing every report (#3789)."""
+    base, candidate = _surrogate_runs(tmp_path, stem=os.fsdecode(b"Caf\xe9"))
+    stdout = _strict_stdout(monkeypatch)
+    report, markdown = tmp_path / "r.json", tmp_path / "r.md"
+    command = [str(base), str(candidate), "--json", str(report)]
+    assert cli.main([*command, "--markdown", str(markdown)]) == 1
+    stdout.flush()
+    printed = stdout.buffer.getvalue().decode("utf-8")  # type: ignore[attr-defined]
+    assert "Caf\\udce9 [pass -> fail]" in printed
+    assert json.loads(report.read_text(encoding="utf-8"))["exit_code"] == 1
+    assert "| Caf\\udce9 |" in markdown.read_text(encoding="utf-8")
 
 
 def test_one_file_for_the_json_and_the_markdown_exits_2(
@@ -632,6 +991,31 @@ def test_a_workdir_or_cwd_that_cannot_be_used_is_an_exit_2(
     assert not (workdir / "base").exists()  # refused before the install
 
 
+def test_tilde_paths_are_the_home_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    base = _multirun(tmp_path / "a", {1: _XS})
+    same = _multirun(tmp_path / "b", {1: _XS})
+    assert cli.main([str(base), str(same), "--json=~/r.json", "--markdown=~/r.md"]) == 0
+    assert json.loads((tmp_path / "r.json").read_text())["exit_code"] == 0
+    assert (tmp_path / "r.md").is_file()
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    command = [str(package), str(base), "scenario=x"]
+    # The workdir is created before --cwd is checked, so both are seen here.
+    assert cli.main([*command, "--workdir=~/wd", "--cwd=~/missing"]) == 2
+    assert f"--cwd {tmp_path / 'missing'}: not a directory" in capsys.readouterr().err
+    assert (tmp_path / "wd").is_dir()
+    assert not any(elsewhere.iterdir())  # no directory named ~
+
+
 @pytest.mark.parametrize("inside", ["candidate/runs", "candidate"])
 def test_a_side_the_workdir_would_replace_is_refused_not_deleted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], inside: str
@@ -693,15 +1077,79 @@ def test_a_side_imports_its_install_not_the_working_directorys(tmp_path: Path) -
 def test_the_runs_directory_reaches_hydra_as_it_is(tmp_path: Path, name: str) -> None:
     # A `--workdir` Hydra's override grammar would misread (#3237).
     from hydra.core.override_parser.overrides_parser import OverridesParser
+    from omegaconf import OmegaConf
 
     runs = tmp_path / name / "main" / "runs"
     command = run_command([], runs)
     dirs = [arg for arg in command if arg.startswith("hydra.")]
     parsed = OverridesParser.create().parse_overrides(dirs)
-    assert [(o.key_or_group, o.value()) for o in parsed] == [
-        ("hydra.sweep.dir", str(runs)),
-        ("hydra.run.dir", str(runs)),
-    ]
+    cfg = OmegaConf.create()
+    for override in parsed:
+        OmegaConf.update(cfg, override.key_or_group, override.value(), force_add=True)
+    assert OmegaConf.to_container(cfg, resolve=True) == {
+        "hydra": {"sweep": {"dir": str(runs)}, "run": {"dir": str(runs)}}
+    }
+
+
+#: Directory names holding a `${`: Hydra re-reads its resolved output
+#: directory as hydra.runtime.output_dir, interpolating the `${` again
+#: whatever the quoting (#3665).
+INTERPOLATION_NAMES = ["${now:%H}", "a\\${b", "$${x}", "${"]
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_runs_directory_holding_an_interpolation_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(OutputDirRefused, match="choose a directory without one"):
+        run_command([], tmp_path / name / "runs")
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_side_is_not_run_in_a_workdir_holding_an_interpolation(
+    tmp_path: Path, name: str
+) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / name
+    with pytest.raises(SideError, match=r"base: the runs directory .* holds '\$\{'"):
+        run_side(parse_side("base", str(package)), ["scenario=x"], workdir, tmp_path)
+    assert not workdir.exists()  # refused before anything is written
+
+
+@pytest.mark.parametrize("name", INTERPOLATION_NAMES)
+def test_a_workdir_holding_an_interpolation_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / "wd" / name
+    code = cli.main([str(package), str(runs), "scenario=x", "--workdir", str(workdir)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert f"--workdir {str(workdir.resolve())!r} holds '${{'" in err
+    assert "choose a directory without one" in err
+    assert not (tmp_path / "wd").exists()  # refused before it is made
+
+
+def test_a_temporary_directory_holding_an_interpolation_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    temp = tmp_path / "t ${x}"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    runs = _multirun(tmp_path / "a", {1: _XS})
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    assert cli.main([str(package), str(runs), "scenario=x"]) == 2
+    assert "the temporary directory" in capsys.readouterr().err
+    assert not any(temp.iterdir())  # no scenario-difftest-* made
 
 
 def _git(directory: Path, *args: str) -> None:
@@ -781,6 +1229,8 @@ def test_two_versions_of_a_package_on_mini_carla(
 ) -> None:
     if shutil.which("uv") is None:
         pytest.skip("uv is not installed")
+    from mini_carla import free_port  # noqa: PLC0415
+
     config = (
         package_repo / "src/my_scenario_package/conf/scenario/reach_goal/default.yaml"
     )
@@ -793,6 +1243,8 @@ def test_two_versions_of_a_package_on_mini_carla(
         f"map.xodr_path={_REPO / 'data' / 'nishishinjuku_carla.xodr'}",
         "ego.vehicle_type=vehicle.lincoln.mkz",
         "seed=1",
+        # Not the default 2000, which another test may use meanwhile (#3560).
+        f"server.port={free_port()}",
     ]
     workdir = tmp_path / "work"
     code = cli.main(

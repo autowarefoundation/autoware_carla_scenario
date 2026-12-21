@@ -979,6 +979,66 @@ def test_a_batch_with_an_unknown_launcher_key_is_refused_before_anything_runs(
     assert not (fake_slurm.state / "sbatch.log").exists()
 
 
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("launcher.time=12h", "launcher.time is sbatch's --time"),
+        ("launcher.port_base=80", "launcher.port_base"),
+        ("+launcher.bogus=1", "Unknown launcher setting(s) ['bogus']"),
+    ],
+)
+def test_a_bad_slurm_setting_is_an_error_line_before_anything_is_built(
+    fake_slurm: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    override: str,
+    message: str,
+) -> None:
+    """#3893: a bad ``launcher.*`` setting under SLURM ends in one ``Error:``
+    line and exit status 1, as Flyte's does: no ValueError for the crash
+    reporter, no scenario built and no batch directory made."""
+    from autoware_carla_scenario.slurm import submit
+
+    run = fake_slurm.run
+    monkeypatch.setattr(
+        submit, "submit_batch", lambda **_: pytest.fail("submitted the batch")
+    )
+    monkeypatch.setattr(
+        run, "_make_batch_output_dir", lambda: pytest.fail("made the output dir")
+    )
+    monkeypatch.setattr(
+        run, "_build_batch_scenarios", lambda *_a, **_k: pytest.fail("built")
+    )
+    with pytest.raises(SystemExit) as exited:
+        run.run_batch([_CONCRETE], ["launcher=slurm", override])
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: ") and message in err, err
+    assert not (fake_slurm.state / "sbatch.log").exists()
+
+
+def test_a_slurm_batch_into_a_directory_holding_one_is_an_error_line(
+    fake_slurm: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3893: what submit_batch refuses before it writes anything -- here a
+    directory holding a batch already -- ends in one ``Error:`` line and exit
+    status 1, not a ValueError or FileExistsError the crash reporter keeps."""
+    output = fake_slurm.batch_dir("taken")
+    layout = BatchLayout(output)
+    layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+    layout.manifest.write_text("{}")
+    fake_slurm.monkeypatch.setattr(
+        fake_slurm.run, "_make_batch_output_dir", lambda: output
+    )
+    with pytest.raises(SystemExit) as exited:
+        fake_slurm.run.run_batch([_CONCRETE], _slurm(fake_slurm), expand=True)
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: " in err and "already holds a SLURM batch" in err, err
+    assert layout.manifest.read_text() == "{}"
+    assert not (fake_slurm.state / "sbatch.log").exists()
+
+
 #: One ``map`` setting a batch's second case sets differently: each decides
 #: the map its run is on (#1241).
 _MAP_SETTINGS = [
@@ -3636,15 +3696,18 @@ def test_an_unreadable_manifest_is_one_error_line(
     batch directory with none keeps its message."""
     from autoware_carla_scenario.slurm import cli
 
+    from autoware_carla_scenario.slurm import manifest as manifest_mod
+
     layout = _batch_on_disk(tmp_path)
-    read_text = Path.read_text
+    # The manifest is read with read_regular_text() (#3603).
+    read_regular_text = manifest_mod.read_regular_text
 
     def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:
         if path == layout.manifest:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return read_text(path, *args, **kwargs)
+        return read_regular_text(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(manifest_mod, "read_regular_text", unreadable)
     assert cli.main([command, str(layout.batch_dir)]) == 1
     line = _one_error_line(capsys.readouterr().err)
     assert line == f"Error: [Errno 13] Permission denied: '{layout.manifest}'"
@@ -3656,6 +3719,68 @@ def test_an_unreadable_manifest_is_one_error_line(
     assert line == (
         f"Error: {empty} holds no SLURM batch (no {BatchLayout(empty).manifest})"
     )
+
+
+@pytest.mark.parametrize("command", ["status", "collect", "wait", "resubmit", "cancel"])
+@pytest.mark.parametrize("kind", ["missing", "empty", "file", "manifest-dir"])
+def test_a_directory_with_no_batch_is_refused_by_every_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    kind: str,
+) -> None:
+    """#3782: ``cancel`` refused a directory that holds no batch as the
+    other commands do, not with "no job to cancel" and exit 0: a typo, or
+    the date directory, left the batch's jobs running."""
+    from autoware_carla_scenario.slurm import cli
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    cancelled: list[list[str]] = []
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancelled.append)
+    target = tmp_path / "batch"
+    if kind == "empty":
+        target.mkdir()
+    elif kind == "file":
+        target.write_text("not a batch\n")
+    elif kind == "manifest-dir":
+        # Submission records, but a directory where the manifest goes.
+        layout = BatchLayout(target)
+        layout.manifest.mkdir(parents=True)
+        write_json(layout.submission(0), {"index": 0, "job_id": "77", "chunks": []})
+    assert cli.main([command, str(target)]) == 1
+    captured = capsys.readouterr()
+    assert _one_error_line(captured.err) == (
+        f"Error: {target} holds no SLURM batch (no {BatchLayout(target).manifest})"
+    )
+    assert "no job to cancel" not in captured.out
+    assert cancelled == []
+
+
+def test_cancel_cancels_a_batch_whose_manifest_cannot_be_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3782: cancel asks only that the manifest be there, not that it be
+    read: one of a version this framework does not read, or not JSON, does
+    not keep the batch's jobs running."""
+    from autoware_carla_scenario.slurm import cli
+
+    layout = _batch_on_disk(tmp_path)
+    cancelled: list[list[str]] = []
+
+    def cancel_jobs(jobs: list[str]) -> bool:
+        cancelled.append(jobs)
+        return True
+
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancel_jobs)
+    for content in ('{"version": 999, "cases": []}', "not JSON"):
+        layout.manifest.write_text(content)
+        assert cli.main(["status", str(layout.batch_dir)]) == 1
+        assert cli.main(["cancel", str(layout.batch_dir)]) == 0
+        assert "Cancelling job(s) 77" in capsys.readouterr().out
+    assert cancelled == [["77"], ["77"]]
 
 
 def test_a_result_with_no_verdict_keeps_its_rerun_error(
@@ -3816,6 +3941,261 @@ def test_sbatch_that_names_another_cluster_is_refused(
     message = str(caught.value)
     assert "job 4242 to cluster 'other'" in message
     assert "scancel -M other 4242" in message
+
+
+def _sbatch_printing(
+    monkeypatch: pytest.MonkeyPatch, outputs: list[str]
+) -> list[list[str]]:
+    """sbatch, as slurm.queue runs it, printing *outputs* in turn; the
+    command lines it ran."""
+    from autoware_carla_scenario.slurm import queue, submit
+
+    ran: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0, outputs[len(ran) - 1], "")
+
+    monkeypatch.setattr(queue, "require_sbatch", lambda: "sbatch")
+    monkeypatch.setattr(queue.subprocess, "run", run)
+    monkeypatch.setattr(submit, "job_script", lambda *_a, **_k: "#!/bin/sh\n")
+    monkeypatch.setattr(submit, "max_array_size", lambda: 1001)
+    return ran
+
+
+def test_a_job_on_another_cluster_keeps_its_submission_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: sbatch printing ``<job>;<cluster>`` has queued the job, whose
+    tasks read their chunks from the submission record.  The record is kept,
+    naming the job and its cluster, so the next submission takes another
+    index; resubmits are refused, and status, cancel and wait name the job
+    without asking the default cluster's squeue or scancel about it."""
+    from autoware_carla_scenario.slurm import cli, submit
+
+    layout = _batch_on_disk(tmp_path)
+    _sbatch_printing(monkeypatch, ["4242;other\n", "4243\n"])
+    settings = SlurmSettings.from_mapping({"wait": False, "collect_job": False})
+    with pytest.raises(RuntimeError) as caught:
+        submit.submit_cases(layout, layout.read_manifest(), settings, [0, 2])
+    # The record its tasks read survives, and its index is not reused.
+    assert layout.submissions() == [0, 1]
+    assert submit.submit_cases(layout, layout.read_manifest(), settings, [2]) == 2
+    record = _record_json(layout, 1)
+    assert record["job_id"] == "4242" and record["cluster"] == "other"
+    assert record["chunks"] == [[0], [2]]
+    assert "sbatch_timed_out" not in record
+    layout.submission(2).unlink()
+    assert type(caught.value) is submit.SbatchOnOtherCluster
+    assert (caught.value.job, caught.value.cluster) == ("4242", "other")
+    message = str(caught.value)
+    assert "scancel -M other 4242" in message
+    assert f"record ({layout.submission(1)}) is kept" in message
+    assert "every resubmit of this batch needs --force" in message
+
+    def squeue(job: str) -> dict[int, str]:
+        assert job != "4242", "the default cluster's squeue was asked"
+        return {}
+
+    monkeypatch.setattr(slurm_status, "squeue_states", squeue)
+    monkeypatch.setattr(slurm_follow, "squeue_states", squeue)
+    cancelled: list[list[str]] = []
+
+    def cancel(jobs: list[str]) -> bool:
+        cancelled.append(jobs)
+        return True
+
+    monkeypatch.setattr(slurm_status, "cancel_jobs", cancel)
+    capsys.readouterr()
+    assert cli.main(["resubmit", str(layout.batch_dir), "--dry-run"]) == 1
+    err = capsys.readouterr().err
+    assert "4242 (on cluster other: squeue -M other)" in err and "--force" in err
+    assert cli.main(["status", str(layout.batch_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "submission 1: job 4242 on cluster other" in out
+    assert "scancel -M other 4242" in out
+    assert slurm_status.batch_jobs(layout) == ["77"]
+    assert "scancel -M other 4242" in capsys.readouterr().err
+    assert cli.main(["cancel", str(layout.batch_dir)]) == 0
+    assert cancelled == [["77"]]
+    capsys.readouterr()
+    assert cli.main(["wait", str(layout.batch_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "job 4242 of submission 1 of this batch is on cluster other" in err
+
+
+def test_collect_advises_on_a_job_on_another_cluster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3673: a case whose job is on another cluster is advised to be
+    checked there (`squeue --me` does not list it, and `wait` does not
+    follow it), collected once it has ended, then resubmitted with --force
+    (a plain resubmit is refused) -- whatever its task's state.  The other
+    cases of the batch are advised --force too, after this batch's jobs on
+    the default cluster have ended; and a case that may still run there is
+    the hint's first concern, as it is resubmit's (``cli._busy``)."""
+    from autoware_carla_scenario.slurm import collect as collect_mod
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path)
+    write_json(
+        layout.submission(1),
+        {"index": 1, "job_id": "4242", "cluster": "other", "chunks": [[0], [2]]},
+    )
+    layout.task(1, 1).parent.mkdir(parents=True)
+    write_json(layout.task(1, 1), {"state": "failed"})
+    target = shlex.quote(str(layout.batch_dir))
+    forced = (
+        f"scenario-slurm resubmit --force {target} (once this batch's jobs on "
+        "the default cluster have ended: --force skips the check that none is "
+        "queued or running, and a resubmit needs it while the batch has a job "
+        f"on another cluster; see the batch's jobs with: scenario-slurm status "
+        f"{target})"
+    )
+    # A task that may still run on the default cluster comes first, as it
+    # does for resubmit (cli._busy): --force would run cases under it.
+    hint = collect_mod._missing_hint(
+        layout, target, {collect_mod._RUNNING: {0}, collect_mod._OTHER_CLUSTER: {1}}
+    )
+    assert hint.startswith(
+        "Some may still be queued or running: if `squeue --me` lists their "
+        f"tasks, wait for them with: scenario-slurm wait --submission 0 {target}"
+    )
+    assert hint.endswith(f"run them again with: {forced}")
+    steps = (
+        "check it with: squeue -M other -j 4242; once it has ended, collect "
+        f"the batch: scenario-slurm collect {target}; then run the case again "
+        f"with: scenario-slurm resubmit --force {target}"
+    )
+    message, kind, about = collect_mod._missing_message(layout, 0, target)
+    assert message == (
+        "No result: the case did not finish under SLURM (task 0 of job 4242 "
+        "on cluster other never started). Its job is on cluster other, which "
+        f"launcher=slurm does not follow: {steps}"
+    )
+    assert (kind, about) == (collect_mod._OTHER_CLUSTER, 1)
+    message, kind, _about = collect_mod._missing_message(layout, 2, target)
+    assert "(task 1 of job 4242 on cluster other failed)" in message
+    assert message.endswith(steps) and kind == collect_mod._OTHER_CLUSTER
+    assert "squeue --me" not in message and "wait" not in message
+    # Case 1's job, 77, is on the default cluster and may still run.
+    message, running, about = collect_mod._missing_message(layout, 1, target)
+    assert (running, about) == (collect_mod._RUNNING, 0)
+    assert message.endswith(
+        f"once it has ended, run the case again with: scenario-slurm resubmit "
+        f"--force {target}"
+    )
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._OTHER_CLUSTER: {1}}
+    ) == (
+        "Some were given to a job on another cluster, which launcher=slurm "
+        "does not follow: check it with: squeue -M other -j 4242; once it has "
+        f"ended, collect the batch: scenario-slurm collect {target}; then run "
+        f"them again with: {forced}"
+    )
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._RESUBMIT: set()}
+    ) == (f"Run them again with: {forced}")
+    # A record gone since its cases were read: no empty command to run.
+    layout.submission(1).unlink()
+    assert collect_mod._missing_hint(
+        layout, target, {collect_mod._OTHER_CLUSTER: {1}}, force=True
+    ).startswith(
+        "Some were given to a job on another cluster, which launcher=slurm "
+        f"does not follow: check it with: scenario-slurm status {target}, "
+        "which names it; "
+    )
+
+
+def test_collect_says_resubmit_force_in_a_batch_with_a_job_on_another_cluster(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3673: while a record names a job on another cluster, a plain
+    resubmit is refused, so no line `collect` prints advises one."""
+    from autoware_carla_scenario.slurm import cli
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path)
+    write_json(
+        layout.submission(0), {"index": 0, "job_id": "77", "chunks": [[0, 1, 2]]}
+    )
+    layout.task(0, 0).parent.mkdir(parents=True)
+    write_json(layout.task(0, 0), {"state": "failed"})
+    write_json(
+        layout.submission(1),
+        {"index": 1, "job_id": "4242", "cluster": "other", "chunks": [[2]]},
+    )
+    target = shlex.quote(str(layout.batch_dir))
+    capsys.readouterr()
+    cli.main(["collect", str(layout.batch_dir)])
+    out = capsys.readouterr().out
+    assert f"resubmit --force {target}" in out
+    assert f"resubmit {target}" not in out
+    assert "squeue -M other -j 4242" in out
+
+
+def test_collect_reads_the_records_for_force_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: whether a resubmit needs --force is read once a collect, not
+    for each case with no outcome (which made collect read every record
+    once a case); and the reason for --force is said once, in the hint, not
+    on every case's line."""
+    from autoware_carla_scenario.slurm import collect as collect_mod
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=6)
+    write_json(
+        layout.submission(1),
+        {"index": 1, "job_id": "4242", "cluster": "other", "chunks": [[5]]},
+    )
+    real = collect_mod.has_other_cluster_job
+    calls: list[BatchLayout] = []
+
+    def counted(target: BatchLayout) -> bool:
+        calls.append(target)
+        return real(target)
+
+    monkeypatch.setattr(collect_mod, "has_other_cluster_job", counted)
+    capsys.readouterr()
+    collect_mod.collect(layout)
+    out = capsys.readouterr().out
+    assert len(calls) == 1
+    target = shlex.quote(str(layout.batch_dir))
+    assert out.count(f"resubmit --force {target}") == 7  # 6 cases, the hint
+    assert out.count("once this batch's jobs on the default cluster") == 1
+
+
+def test_a_collect_job_on_another_cluster_is_named_in_the_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#3673: a collect job sbatch queued on another cluster is queued all
+    the same: the record names it (and why it is not followed), and cancel
+    says how to cancel it rather than forgetting it."""
+    from autoware_carla_scenario.slurm import submit
+
+    layout = _batch_on_disk(tmp_path)
+    _sbatch_printing(monkeypatch, ["4242\n", "4243;other\n"])
+    monkeypatch.setattr(submit, "collect_script", lambda *_a: "#!/bin/sh\n")
+    monkeypatch.setattr(
+        submit, "_collect_command", lambda *_a: ["sbatch", "--parsable", "c.sh"]
+    )
+    settings = SlurmSettings.from_mapping({"wait": False, "collect_job": True})
+    assert submit.submit_cases(layout, layout.read_manifest(), settings, [0]) == 1
+    record = _record_json(layout, 1)
+    assert record["job_id"] == "4242" and "cluster" not in record
+    assert record["collect_job_id"] == "4243"
+    assert record["collect_cluster"] == "other"
+    assert "cluster 'other'" in record["collect_error"]
+    capsys.readouterr()
+    assert slurm_status.batch_jobs(layout) == ["77", "4242"]
+    assert "scancel -M other 4243" in capsys.readouterr().err
 
 
 def test_active_states_classify_every_squeue_state() -> None:
@@ -4176,7 +4556,7 @@ def test_a_new_batch_is_refused_a_directory_that_holds_a_batch(
         return "1"
 
     monkeypatch.setattr(submit, "_run_sbatch", run_sbatch)
-    with pytest.raises(FileExistsError, match="already holds a SLURM batch"):
+    with pytest.raises(submit.SubmitRefusedError, match="already holds a SLURM batch"):
         submit.submit_batch(
             scenario_names=["s"],
             cases=[("s", [])],
@@ -4261,6 +4641,186 @@ def test_the_worker_takes_its_slot_in_launcher_port_lock_dir(
     assert seen["lock_dir"] == tmp_path / "locks"
     status = layout.read_task(0, 0)
     assert status is not None and "stop here" in status.get("error")
+
+
+_MINI = {"server": {"backend": "mini_carla"}}
+_REMOTE = {"remote_cwd": "work", "python": "python3"}
+
+
+@pytest.mark.parametrize(
+    ("launcher", "configs", "selected"),
+    [
+        # The three ways a task starts: SLURM without remote_cwd (the
+        # submitting shell's variables, which a program submitting from its
+        # own main() may not have set), SLURM with remote_cwd and Flyte (none
+        # of them): each selects mini-carla's client itself (#3864).
+        ({}, [_MINI], "ue58-dev"),
+        (_REMOTE, [_MINI, _MINI], "ue58-dev"),
+        ({"type": "flyte"}, [_MINI], "ue58-dev"),
+        # launcher.env's choice wins, as the job script exports it.
+        ({**_REMOTE, "env": {"TYPESAFE_CARLA_CARLA_REF": "1.0"}}, [_MINI], "1.0"),
+        # CARLA's client is the environment's, and so is a chunk's whose
+        # cases need different ones.
+        (_REMOTE, [{"server": {"backend": "carla"}}], "1.0"),
+        ({"type": "flyte"}, [{}], "1.0"),
+        (_REMOTE, [_MINI, {"server": {"backend": "carla"}}], "1.0"),
+    ],
+)
+def test_a_task_selects_the_client_its_backend_needs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    launcher: dict[str, Any],
+    configs: list[dict[str, Any]],
+    selected: str,
+) -> None:
+    import typesafe_carla
+
+    from autoware_carla_scenario.carla_release import (
+        CARLA_LIB_ENV,
+        CARLA_REF_ENV,
+        backend_client_problem,
+    )
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import worker
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=len(configs))
+    manifest = read_json(layout.manifest)
+    manifest["launcher"] = launcher
+    for case, config in zip(manifest["cases"], configs):
+        case.update(scenario="x", overrides=[], stem="S", config=config)
+    write_json(layout.manifest, manifest)
+    seen: dict[str, Any] = {}
+
+    def acquire(*_args: object, **_kw: object) -> Any:
+        # Where the task starts its server: the issue's repro.
+        seen["ref"] = os.environ.get(CARLA_REF_ENV)
+        seen["lib"] = os.environ.get(CARLA_LIB_ENV)
+        seen["problem"] = backend_client_problem("mini_carla")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(worker, "acquire_slot", acquire)
+    monkeypatch.setattr(run, "load_scenario_plugins", lambda: None)
+    monkeypatch.setattr(run, "_cap_malloc_arenas", lambda: None)
+    # A task's process as it starts: the package selected CARLA 1.0's client
+    # (carla_release.select_default_client), typesafe_carla not yet loaded,
+    # and the library a submitting process loaded handed over with its
+    # variables (launcher.env_passthrough's TYPESAFE_CARLA_*).
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    shipped = Path(typesafe_carla.__file__).parent / "_native" / "libtypesafe_carla.so"
+    monkeypatch.setenv(CARLA_LIB_ENV, str(shipped))
+    monkeypatch.delitem(sys.modules, "typesafe_carla.carla", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGUSR1)}
+    try:
+        assert worker.run_task(layout.manifest, 0, 0) == 1
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    assert seen["ref"] == selected
+    if selected == "ue58-dev":
+        assert seen["problem"] is None
+        # The library of the client it replaced would win over the ref.
+        assert seen["lib"] is None
+    else:
+        assert seen["lib"] == str(shipped)
+
+
+#: Runs a task's entry point (``-m`` module and arguments after it), with
+#: the slot it would take refused (no server starts) and the client selected
+#: when ``typesafe_carla.carla`` is first imported printed at exit.
+_FIRST_CLIENT = """
+import atexit, importlib.abc, os, runpy, sys
+seen = []
+class Hook(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name == "typesafe_carla.carla" and not seen:
+            seen.append(os.environ.get("TYPESAFE_CARLA_CARLA_REF"))
+        return None
+sys.meta_path.insert(0, Hook())
+atexit.register(lambda: print("FIRST-CLIENT", seen, file=sys.stderr))
+from autoware_carla_scenario.slurm import ports, worker
+def refused(*_args, **_kw):
+    raise RuntimeError("no slot here")
+# The worker run as __main__ imports it from ports again.
+ports.acquire_slot = worker.acquire_slot = refused
+module = sys.argv[1]
+sys.argv = [module, *sys.argv[2:]]
+runpy.run_module(module, run_name="__main__", alter_sys=True)
+"""
+
+
+@pytest.mark.parametrize("entry", ["slurm", "remote_cwd", "flyte"])
+def test_a_task_selects_the_client_before_typesafe_carla_is_imported(
+    tmp_path: Path, entry: str
+) -> None:
+    """#3864, through the entry points a job script and a Flyte pod run,
+    with the crash reporter on (its report imports the scenarios, and so
+    typesafe_carla) and nothing of the submitting shell's environment."""
+    from autoware_carla_scenario.slurm.manifest import write_json
+
+    layout = _batch_on_disk(tmp_path, cases=2)
+    manifest = read_json(layout.manifest)
+    manifest["launcher"] = {
+        "slurm": {},
+        "remote_cwd": {"remote_cwd": "work", "python": "python3"},
+        "flyte": {"type": "flyte"},
+    }[entry]
+    for case in manifest["cases"]:
+        case.update(
+            scenario="no_such_scenario",
+            overrides=[],
+            stem="S",
+            config={"server": {"backend": "mini_carla"}},
+        )
+    write_json(layout.manifest, manifest)
+    if entry == "flyte":
+        record = read_json(layout.submission(0))
+        write_json(layout.submission(0), {**record, "scheduler": "flyte"})
+        args = [
+            "autoware_carla_scenario.flyte.cli",
+            "run-task",
+            str(layout.batch_dir),
+            "0",
+            "--submission",
+            "0",
+        ]
+    else:
+        args = ["autoware_carla_scenario.slurm.worker", str(layout.manifest), "0", "0"]
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("TYPESAFE_CARLA_")
+        and not name.startswith("SCENARIO_CRASH_REPORT")
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", _FIRST_CLIENT, *args],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert "no slot here" in completed.stderr, completed.stderr
+    assert "FIRST-CLIENT ['ue58-dev']" in completed.stderr, completed.stderr
+
+
+def test_a_task_leaves_the_client_typesafe_carla_loaded_already(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.carla_release import CARLA_REF_ENV
+    from autoware_carla_scenario.slurm import worker
+
+    monkeypatch.setenv(CARLA_REF_ENV, "1.0")
+    monkeypatch.setitem(sys.modules, "typesafe_carla.carla", SimpleNamespace())
+    worker._select_task_client([{"config": _MINI}], {})
+    # Too late to change: the server manager says what to set.
+    assert os.environ[CARLA_REF_ENV] == "1.0"
+    monkeypatch.setenv(CARLA_REF_ENV, "ue58-dev")
+    worker._select_task_client([{"config": _MINI}], {})
+    assert os.environ[CARLA_REF_ENV] == "ue58-dev"
 
 
 def test_a_failing_task_port_propagates_and_releases_the_slot(
@@ -5619,24 +6179,3 @@ def test_resubmit_refuses_an_out_of_range_option_with_nothing_to_resubmit(
     assert "launcher.array_parallelism" in captured.err
     assert "Nothing to resubmit" not in captured.out
     assert collected == []
-
-
-@pytest.mark.parametrize(
-    "stamp",
-    [0, 1, 951782400, 1767225599, 1767225600, 4102444799, 253402300799],
-)
-def test_now_iso_matches_aware_datetime_isoformat(
-    monkeypatch: pytest.MonkeyPatch, stamp: int
-) -> None:
-    """A Submission's start time is spelled out from time.gmtime(); it must be
-    exactly what
-    ``datetime.now(timezone.utc).isoformat(timespec="seconds")`` gives."""
-    from datetime import datetime, timezone
-
-    from autoware_carla_scenario.ui import slurm_launch
-
-    real_gmtime = time.gmtime
-    monkeypatch.setattr(slurm_launch.time, "gmtime", lambda *args: real_gmtime(stamp))
-    expected = datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds")
-    assert slurm_launch._now_iso() == expected
-    assert slurm_launch.Submission(command=["sbatch"]).started == expected

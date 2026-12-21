@@ -1,0 +1,238 @@
+# Web Scenario Editor — design
+
+The Scenario Editor is a **static web application** served from GitHub Pages
+(next to the documentation, at `<site>/editor/`). There is no server: drafts
+live in the browser, the scenario is exported as the Scenario IR YAML
+(`ScenarioDocument`, `autoware_carla_scenario.authoring.models`), and a
+**preview** runs the scenario in the browser: the framework itself, on
+Pyodide.
+
+It replaces the server-rendered editor (`scenario-editor`, removed) and the
+Scenario Result Viewer (`viewer`, removed; it was the UI that launched runs).
+
+## Preview: the framework itself, on Pyodide
+
+The preview's code must be the code that runs a scenario for real. It
+replaced `acs-preview` (#3570), a Rust crate built to WebAssembly that
+re-implemented the framework (a ScenarioDocument interpreter, a port of the
+STL driver's rules). The preview runs the framework itself:
+
+- **A Web Worker runs Pyodide** and, in it, `autoware_carla_scenario` as
+  published, with its own dependencies built for Pyodide:
+  `typesafe-carla` (the LibCarla client and its C ABI compiled to wasm, and
+  mini-carla in the same module, served in-process), `stl-driver` (the
+  Rust core through PyO3), `simple-lanelet2`, `openodd-py` and
+  `autoware-carla-scenario-rerun`.
+- **The simulator is in-process:** `server.backend=in_process` finds an
+  implementation of `InProcessSimulator` (`serve_map(name, xodr_path)`,
+  `close()`) in the entry point group
+  `autoware_carla_scenario.in_process_simulator`; typesafe_carla registers
+  `mini_carla`. The client connects to it as to any server.
+- **Results are a Rerun recording.** The run writes its `.rrd` as
+  `rerun.enabled=true` does natively, with the same converter, and the
+  editor shows it in Rerun's web viewer (`@rerun-io/web-viewer`, the same
+  minor version as the recording, which an `.rrd` requires).
+- **The site holds a lock, and only the wheels nobody else serves.** The
+  docs build puts the bundle's lock under `<site>/editor/wheels/`, with the
+  wheels only it has: the framework's and `stl_driver`'s. Every other wheel
+  is named by the URL it is published at -- PyPI's for the wheels
+  `pins.json` pins (our own Pyodide wheels among them, published to PyPI
+  with each package's release), Pyodide's CDN for Pyodide's core and
+  packages -- and installed from there, checked against the lock's SHA-256.
+  Both serve immutable files, so a published editor keeps installing the
+  same wheels. Rerun's viewer loads its wasm from the CDN that publishes its
+  npm package, in the version the app is built with. This was
+  self-contained at first; with every version of the docs holding a copy
+  (137 MiB a version), the site grew past what GitHub Pages serves (#3675).
+  The price: the preview needs `files.pythonhosted.org` and
+  `cdn.jsdelivr.net` to be reachable. `bundle.py` without `--remote` still
+  writes a self-contained bundle (the `preview` job runs one under Node).
+- **The same, not bit for bit.** Emscripten's libm rounds differently from
+  glibc's, so a run in the browser and a native run agree to a tolerance,
+  not to the bit. CI runs a set of scenarios both ways (Pyodide and native
+  mini-carla) and compares them within that tolerance.
+
+### How a run goes
+
+1. `app/src/preview/worker.ts` (a module Web Worker) fetches
+   `<base>/wheels/bundle.json`, imports `pyodide.mjs` from its `index_url`
+   (Pyodide's CDN; the bundle itself when it names none) and starts Pyodide
+   with `indexURL` there and `lockFileURL` the bundle's `pyodide-lock.json`:
+   `loadPackage(bundle.json's roots)` installs the closure from the URLs the
+   lock names, a relative one from the bundle (no micropip). It writes
+   `app/src/preview/python/boot.py` into the in-memory file system and
+   calls its `setup()`; this is done once per tab. It then mounts
+   Emscripten's IDBFS on the framework's derived-data directory
+   (`boot.derived_dir()`, `~/autoware_data/maps/.derived`) and reads it in
+   (`app/src/preview/derivedCache.ts`): what the framework derived from a
+   map run before (`maps.cache.DERIVED_SUBDIR`), keyed by the map's
+   content, so a page loaded again does not work it out again. After each
+   run `boot.prune_derived()` keeps it within 64 MiB, the least recently
+   used files dropped first, and the worker writes it back to IndexedDB
+   while the result is shown; the next run waits for that. Where IndexedDB
+   cannot be used it stays in memory.
+2. Each run writes the document (YAML) and the map loaded in the editor
+   (`.xodr`, and the `.osm`, inflated) into `/preview/`, and calls
+   `boot.run()`, which calls
+   `autoware_carla_scenario.authoring.preview.run_preview(...,
+   backend="in_process")`. That registers the document as an exported
+   package registers it, writes its Hydra config, and runs it with
+   `examples.run` as `scenario` does, with these overrides:
+   `ego.entity=carla_driver`, `driver.policy=stl_driver.policy:EgoPolicy`,
+   `driver.transport=direct` (the policy called in-process, no gRPC
+   server), no cameras, `rerun.enabled=true`, `typecheck=off`.
+3. The worker returns the run's `<scenario>_result.json` and its `.rrd`;
+   the Preview pane shows the verdict and the final condition statuses
+   (linked to the document's nodes by the node id in each status label,
+   `fail[0](collision:<node id>)`), and the recording in
+   `@rerun-io/web-viewer`.
+
+The same `boot.py` runs under Node (`pyodide/run.mjs`), which is how CI
+runs a document in Pyodide.
+
+What Pyodide changes, and how the framework copes:
+
+- **No threads.** `RerunConverter` converts each log as it is submitted
+  where no thread starts (`rerun.py`'s `_InlineExecutor` on emscripten).
+- **No gRPC.** grpcio has no Pyodide build; carla-driver-interface 2.9.0
+  does not require it there, and the direct transport calls no gRPC. But
+  its `service`, `inprocess` and `contract` modules, and the framework's
+  `driver/egodriver_client.py`, still import `grpc`. TEMPORARY: the worker
+  stands `python/grpc_stub.py` in for it (the base classes, `StatusCode`,
+  `RpcError`, the generated stubs' helpers; anything that would open a
+  channel raises). Remove it once those modules import without grpcio.
+- **No solver, no tests.** The bundle leaves out what a preview never
+  imports (`bundle.py`'s `EXCLUDED`, and with each what only it needs):
+  `z3-solver` (the sweeper's) and `pytest` and its closure (#3683); the
+  `preview` job compares the run with a native one, so a package left out
+  that a run needs fails there. The framework reads OpenDRIVE with lxml and
+  numpy alone (`maps/opendrive_reader.py`), so no plotting library is in
+  the closure (#3876).
+- **orjson** is Pyodide's own 3.11 (the framework's `orjson` requirement
+  has an emscripten marker).
+- A run takes about 30 s for the starter scenario after a 7-9 s load, in a
+  wasm heap of about 460 MB (under Node 22; in Chromium the whole preview,
+  load included, took 46 s).
+
+### The bundle (`pyodide/bundle.py`)
+
+`uv run web_editor/pyodide/bundle.py --wheels DIR ... -o OUT` writes one
+directory, served as `<site>/editor/wheels/`. Self-contained, it holds:
+
+```
+OUT/
+  pyodide.mjs pyodide.asm.mjs pyodide.asm.wasm python_stdlib.zip package.json
+                       Pyodide's core, from its release (pinned, SHA-256 checked)
+  *.whl                the run's whole closure
+  pyodide-lock.json    Pyodide's lock format, listing only those wheels
+  bundle.json          the roots the worker installs; where each wheel came from
+```
+
+Sources, first match wins: the local wheels (`--wheels`: the framework's
+`uv build` wheel, `stl_driver`'s Pyodide wheel from
+`stl_driver/pyodide/build.sh`, and any Pyodide wheel PyPI lacks for the
+version the framework asks for); Pyodide's own packages (numpy, scipy, pydantic, lxml, shapely, ...);
+PyPI, pinned by `pyodide/pins.json` (`--update` resolves again): a pinned
+project is the file its pin names, checked against the pin's SHA-256. A
+pure-Python project published only as an sdist is built with `uv build`.
+`--require SPEC` holds a package to a version (CI holds the native run's);
+it does not override a pin, so a pinned version it rules out stops the run
+until `--update` pins the version it allows.
+The starter's closure is about 33 packages, 46 MiB; the Rerun web viewer
+adds about 51 MB of wasm (16 MB gzipped).
+
+With `--remote` (what the docs and release workflows build) the directory
+holds only `pyodide-lock.json`, `bundle.json` and the wheels nothing else
+serves (the local ones, and a wheel built from an sdist), about 3.5 MiB: the
+lock names Pyodide's packages by their URL on Pyodide's CDN
+(`PYODIDE_CDN`, the same release) and the pinned PyPI wheels by their URL on
+PyPI, and `bundle.json`'s `index_url` names the CDN for Pyodide's core. The
+bundle still downloads every file and checks its SHA-256; Pyodide checks it
+again as it installs it. `npm run build:site` leaves out the viewer's wasm,
+which a built site loads from the CDN (`app/src/preview/rerunViewer.ts`).
+
+### Checked against a native run
+
+`.github/workflows/web-editor.yml`'s `preview` job builds the bundle, runs
+the starter document in Pyodide under Node and natively on mini-carla
+(`python -m autoware_carla_scenario.authoring.preview`), and compares the
+two with `pyodide/compare.py`: the result and the trajectory log must
+agree, after renaming the simulator's ids and frames (each server numbers
+from its own start), dropping what names the machine (paths, episode,
+wall-clock timings), comparing a tick's actors as a multiset, and floats
+within a relative 1e-12 (libm's last bits, times counted from another
+start).
+
+### Upgrading a package in the browser (`app/src/upgrade/`)
+
+The Upgrade dialog runs `scenario-document upgrade` and `compare-runs` in
+Pyodide on a package folder the user chooses (the File System Access API
+where the browser has it, so the changes can be written back; a directory
+`<input>` and a zip of the changes elsewhere). The worker gains two
+requests: `upgrade` (the package's files into its file system,
+`boot.upgrade`, the changed files back) and `compare` (a run's files beside
+the worker's last run, `boot.compare`). The run before the upgrade is the
+old release's: a second worker on that release's bundle, which every
+released site keeps (`<site>/<old>/editor/wheels/`), runs the document with
+this release's `boot.py` (`run_preview`'s signature has not changed since
+the bundles began) and without the derived-map cache, whose data is this
+release's. Only its result and trajectory log come back.
+
+uv cannot run in Pyodide, so the upgraded package is locked from the
+release's lock template (`authoring/package_lock.py`): two packages exported
+with one release lock identically but for their own `[[package]]` entry, so
+a template exported once and renamed is the lock `uv lock` would write (a
+slow test checks it against uv). The release workflow's
+`editor-lock-template` job writes it to `<site>/<version>/editor/
+lock-template.json` after the release reaches PyPI
+(`.github/scripts/publish-lock-template.sh`; a `mike` redeploy of the
+version drops it: run the script again). An export from a template is
+otherwise an export (`export_package(lock_template=...)`) without `uv sync
+--locked`, the package's tests and the wheelhouse, which the manifest and
+README say.
+
+## Layout of this directory
+
+```
+web_editor/
+  DESIGN.md            this file
+  app/                 TypeScript SPA (Vite), no framework server
+    src/generated/editor_schema.json   generated by `scenario-document schema`
+    src/preview/       the preview: worker.ts (Pyodide), client.ts, controller.ts
+    src/upgrade/       a package's upgrade in the browser: folder.ts, upgrade.ts
+      python/          boot.py and grpc_stub.py, which the worker runs
+    public/maps/       (build time) the sample map copied from /data
+    public/wheels/     (local only, git-ignored) a bundle for `npm run dev`
+    dist/              (build time) the site; copied to docs/editor/ for Pages
+  pyodide/             the preview's bundle: bundle.py, pins.json, run.mjs
+                       (a run under Node), compare.py (against a native run)
+```
+
+The framework itself stays the authority on what a document means:
+`scenario-document validate <doc.yaml>` runs the real validator and
+`scenario-document export <doc.yaml>` builds the wheelhouse the old editor's
+*Export* built. The browser validates only what the schema says.
+
+## Coordinates
+
+Everything the map view draws is in **CARLA world
+coordinates** (left-handed, x≈East, y≈South, yaw in degrees, clockwise seen
+from above). The Lanelet2 `.osm` is read in the browser:
+
+```
+mgrs_offset = MGRS(forward(geo origin of the .xodr geoReference))   # UTM mod 100 km
+carla_x =  (local_x - mgrs_offset.x)
+carla_y = -(local_y - mgrs_offset.y)
+```
+
+For a `+proj=tmerc +lat_0=0 +lon_0=<CM> +k=0.9996 +x_0=X0 +y_0=Y0` geoReference
+(what the converter writes) the offset is
+`((-X0) mod 100000, (-Y0) mod 100000)`; in general the geo origin is the
+tmerc false origin (`coordinate/projection.py::_tmerc_frame_origin`) and the
+offset is its UTM coordinates modulo 100 km. When a node has no
+`local_x`/`local_y`, use UTM(lat, lon) modulo 100 km. Without an `.xodr` the
+offset is (0, 0).
+
+Test vectors (nishishinjuku, from the framework):
+`mgrs_offset = (81655.730002272, 50137.430248167366)`;
+lanelet 183 s=0 → see `web_editor/app/test/coord_vectors.json`.

@@ -42,8 +42,12 @@ from ..metrics import BUILT_IN_METRICS
 # value_text, which imports nothing else).  Every
 # seed field is bounded by MAX_SEED, as its constructor's check_seed is.
 from ..seed import MAX_SEED
+
+# Free to import: `route.model` is the route search as data, which the editor
+# reads with no map (route/__init__.py).  A placement's sides are its own.
+from ..route.model import PLACEMENT_SIDES, TRAFFIC_SIDES
 from dataclasses import dataclass, replace
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from typing import Any, Literal, Optional
 
 __all__ = [
@@ -73,7 +77,6 @@ __all__ = [
     "TRAFFIC_LIGHT_STATES",
     "TRUTHY_VALUES",
     "FALSY_VALUES",
-    "is_checked",
     "read_bool",
     "action_specs",
     "binding_specs",
@@ -167,9 +170,7 @@ INT_LIST_KINDS: tuple[FieldKind, ...] = ("int_list", "lanelet_list")
 #: would promise that a search fills the whole set.
 SEARCHABLE_LANELET_KINDS: frozenset[str] = frozenset({"lanelet"})
 
-#: Values a checked HTML checkbox may submit, and the strings a hand-edited
-#: document may spell a ``bool`` field with.  One set, so form parsing and
-#: document coercion cannot drift on what counts as true.
+#: The strings a hand-edited document may spell a true ``bool`` field with.
 TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 
 #: The strings that spell false, the counterpart of :data:`TRUTHY_VALUES`.
@@ -177,17 +178,6 @@ TRUTHY_VALUES = frozenset({"1", "true", "on", "yes"})
 #: nothing else: anything outside both (``"ture"``, ``"enabled"``, ``"2"``) is
 #: a validation error, never a quiet ``False`` (#1459).
 FALSY_VALUES = frozenset({"0", "false", "off", "no"})
-
-
-def is_checked(form: Mapping[str, Any], name: str) -> bool:
-    """Return whether a checkbox named *name* was submitted as checked.
-
-    An unchecked HTML checkbox submits nothing, so a missing field is
-    unchecked; a present one is checked when it spells one of
-    :data:`TRUTHY_VALUES`.  The editor's routes and its service read their
-    checkboxes through this one function.
-    """
-    return str(form.get(name, "")).lower() in TRUTHY_VALUES
 
 
 def read_bool(value: Any) -> Optional[bool]:
@@ -632,12 +622,16 @@ _VEHICLE_LIGHT_SETTINGS: tuple[SelectOption, ...] = (
     SelectOption("off", "Off"),
 )
 
-#: A vehicle's turn indicators, by ``TurnIndicatorState`` member.
+#: A vehicle's turn indicators, by ``RequestedIndicator`` member.
 _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("OFF", "Off"),
     SelectOption("LEFT", "Left"),
     SelectOption("RIGHT", "Right"),
     SelectOption("HAZARD", "Hazard (both)"),
+    # Named by the traffic: the map's traffic side reads them as LEFT or
+    # RIGHT (docs/logical_scenarios.md, "Sides named by the traffic").
+    SelectOption("KERB", "Towards the kerb"),
+    SelectOption("OFFSIDE", "Towards opposite traffic"),
 )
 
 #: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
@@ -679,6 +673,29 @@ TRAFFIC_LIGHT_STATES: tuple[SelectOption, ...] = (
 _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("left", "Left"),
     SelectOption("right", "Right"),
+)
+
+#: How the editor labels each of ``route.model.PLACEMENT_SIDES``.
+_SIDE_LABELS: dict[str, str] = {
+    "left": "Left",
+    "right": "Right",
+    "kerb": "The kerb side",
+    "opposite": "The opposite-traffic side",
+}
+#: ``route.model.TRAFFIC_SIDES``: sides a placement names by the traffic,
+#: which the map resolves to the left or the right lane by lane.
+_TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = tuple(
+    SelectOption(side, _SIDE_LABELS[side]) for side in TRAFFIC_SIDES
+)
+_TRAFFIC_SIDE_HELP = (
+    "kerb: the side away from the lane's opposite traffic (the left in "
+    "left-hand traffic, the right in right-hand); opposite: the side towards "
+    "it.  Read off the map where it is placed, so the document runs on either."
+)
+#: A placement's side (``route.model.PLACEMENT_SIDES``): the left, the
+#: right, or by the traffic.
+_PLACEMENT_SIDES: tuple[SelectOption, ...] = tuple(
+    SelectOption(side, _SIDE_LABELS[side]) for side in PLACEMENT_SIDES
 )
 
 #: Mirrors ``hils.protocol.LINK_DIRECTIONS`` (same reason as above).
@@ -847,6 +864,22 @@ def _temporary_stop_fields(place: str) -> tuple[FieldSpec, ...]:
             minimum=0.0,
             default=0.1,
             unit="m/s",
+        ),
+        FieldSpec(
+            name="reference_point",
+            label="Measured at",
+            kind="select",
+            default="origin",
+            options=(
+                SelectOption("origin", "Its origin"),
+                SelectOption("front_bumper", "Its front bumper"),
+            ),
+            required=False,
+            help=(
+                f"Which point of the entity has to be within the margin of {place}: "
+                "a vehicle stops with its front bumper short of a line, its "
+                "origin half a car behind."
+            ),
         ),
     )
 
@@ -1621,7 +1654,10 @@ register_action_spec(
                 minimum=0.0,
                 default=0.0,
                 unit="s",
-                help="How far into the recording the replay starts when it fires.",
+                help=(
+                    "How far into the recording the replay starts when it "
+                    "fires: at most the recording's duration."
+                ),
             ),
             FieldSpec(
                 name="include_pedestrians",
@@ -1634,12 +1670,13 @@ register_action_spec(
                 name="max_gap_s",
                 label="Longest unseen gap",
                 kind="number",
-                minimum=0.0,
+                exclusive_minimum=0.0,
                 default=1.0,
                 unit="s",
                 help=(
                     "A road user is hidden between two of its samples farther "
-                    "apart than this."
+                    "apart than this.  Not below the recording's frame "
+                    "interval; about 1.5 times it leaves a margin for jitter."
                 ),
             ),
         ),
@@ -1912,7 +1949,7 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_despawn_action",
         target="..actions:DespawnAction",
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         fields=(
@@ -1928,7 +1965,8 @@ register_action_spec(
         description=(
             "Take a vehicle or pedestrian out of the world for good: its "
             "traffic backend lets go of it, its actor is destroyed and it is "
-            "forgotten. Trigger it on its Set Goal card's Action state "
+            "forgotten (a prop entity is taken away). Trigger it on its Set "
+            "Goal card's Action state "
             "(Complete) to have a road user leave where its route ends, "
             "rather than drive on wherever its traffic takes it."
         ),
@@ -1943,7 +1981,7 @@ register_action_spec(
         builder="build_spawn_action",
         target="..actions:SpawnAction",
         argmap=(("speed_ms", "speed"),),
-        actor_kinds=("vehicle", "pedestrian"),
+        actor_kinds=("vehicle", "pedestrian", "prop"),
         actor_optional=True,
         visual_kind="instant",
         builds=(
@@ -2032,7 +2070,10 @@ register_action_spec(
                 kind="text",
                 default="static.prop.constructioncone",
                 required=False,
-                help="With no actor: the CARLA prop (static.prop.*) it is.",
+                help=(
+                    "With no actor: the CARLA prop (static.prop.*) it is. A "
+                    "prop entity is its own blueprint (vehicle_type)."
+                ),
             ),
             FieldSpec(
                 name="on_ground",
@@ -2109,7 +2150,8 @@ register_action_spec(
             "Bring a vehicle or pedestrian spawned out of the world (Spawn "
             "hidden) into the scene at a place, facing along its lane, at a "
             "speed -- or, with no actor, add a prop (a cone, a barrier...) by "
-            "name. The counterpart of Despawn. Trigger an entity's Set Goal "
+            "name; a prop entity (kind: prop) is put at the place. The "
+            "counterpart of Despawn. Trigger an entity's Set Goal "
             "card on this card's Action state (Complete) to drive it on."
         ),
     )
@@ -2416,6 +2458,33 @@ _ADVERSITY_KINDS: tuple[SelectOption, ...] = (
     SelectOption("merge", "Cut off a merge"),
 )
 
+#: The route pose a construction zone's lane is measured from, in place of
+#: its lanelet: a logical scenario places the zone on its route, on any map.
+_ZONE_ROUTE_POSE = BuiltArgument(
+    kwarg="route_pose",
+    target="..trajectory.authoring:authored_route_pose",
+    parts=(BuiltPart(args=(("route_vertex", "route_pose"),)),),
+)
+
+
+def _zone_route_pose_field(what: str) -> FieldSpec:
+    """A construction zone card's ``route_pose`` field; *what* names what its
+    start and end are (the work, the approach)."""
+    return FieldSpec(
+        name="route_pose",
+        label="Route pose",
+        kind="route_trajectory",
+        default=None,
+        required=False,
+        help=(
+            "Where the lane is measured from, as one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...', as Route vertices take "
+            "them), placed on the scenario's route when the zone appears; it "
+            f"takes the place of the lanelet, and {what} count from it."
+        ),
+    )
+
+
 _CONSTRUCTION_SETTINGS = (
     "construction_type",
     "spacing",
@@ -2448,14 +2517,19 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the work's start and end"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lane the zone is on is measured from this lanelet's start.",
+                help=(
+                    "The lane the zone is on is measured from this lanelet's "
+                    "start. Not needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",
@@ -2510,7 +2584,9 @@ register_action_spec(
                 options=(
                     SelectOption("right", "The right"),
                     SelectOption("left", "The left"),
+                    *_TRAFFIC_SIDE_OPTIONS,
                 ),
+                help=_TRAFFIC_SIDE_HELP,
             ),
             FieldSpec(
                 name="spacing",
@@ -2642,14 +2718,19 @@ register_action_spec(
                     ),
                 ),
             ),
+            _ZONE_ROUTE_POSE,
         ),
         fields=(
+            _zone_route_pose_field("the approach's start and the intersection"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The approach is measured from this lanelet's start.",
+                help=(
+                    "The approach is measured from this lanelet's start. Not "
+                    "needed with a route pose."
+                ),
             ),
             FieldSpec(
                 name="start_s",
@@ -2704,7 +2785,9 @@ register_action_spec(
                 options=(
                     SelectOption("right", "The right"),
                     SelectOption("left", "The left"),
+                    *_TRAFFIC_SIDE_OPTIONS,
                 ),
+                help=_TRAFFIC_SIDE_HELP,
             ),
             FieldSpec(
                 name="spacing",
@@ -3188,6 +3271,19 @@ register_action_spec(
                 required=False,
                 unit="m",
                 help="Or for this far before arriving (needs a final speed).",
+            ),
+            FieldSpec(
+                name="lead_time_s",
+                label="Ahead of the partner by",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="s",
+                help=(
+                    "Arrive this long before the partner reaches its point "
+                    "(negative: after it), timed from the partner's progress "
+                    "every tick. 0: together."
+                ),
             ),
             FieldSpec(
                 name="tolerance_m",
@@ -3810,18 +3906,23 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= yaw= anchor= | "
-                    "opposite ds= lane= offset= yaw= anchor= | "
-                    "crossing junction= approach=same|left|right|opposite distance= "
-                    "turn= offset= yaw= d_lane= path= origin=entry|cross|centre | "
-                    "crosswalk junction= leg=entry|exit side=left|right along= "
-                    "yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  "
+                    "lane ds= offset= d_lane= side= yaw= anchor= | "
+                    "opposite ds= lane= offset= side= yaw= anchor= | "
+                    "crossing junction= "
+                    "approach=same|left|right|opposite|kerb|offside distance= "
+                    "turn= offset= yaw= d_lane= side= path= "
+                    "origin=entry|cross|centre | "
+                    "crosswalk junction= leg=entry|exit side=left|right|kerb|opposite "
+                    "along= yaw= | roadside ds= side=left|right|kerb|opposite "
+                    "kerb_distance= yaw= anchor=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end, "
                     "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
                     "without one, from the ego.  A crossing's distance counts "
                     "from its junction entry, or with origin=cross from where it "
                     "crosses the route, origin=centre from its point nearest the "
-                    "junction's centre.  "
+                    "junction's centre.  A lane, opposite or crossing vertex's "
+                    "side (left|right|kerb|opposite, default left) is the side "
+                    "a positive offset and d_lane go towards.  "
                     "Placed when the action starts."
                 ),
             ),
@@ -4055,8 +4156,14 @@ register_action_spec(
                     SelectOption("left", "From the left"),
                     SelectOption("right", "From the right"),
                     SelectOption("opposite", "Opposite"),
+                    SelectOption("kerb", "From the kerb side"),
+                    SelectOption("offside", "From the offside"),
                 ),
-                help="Where the path enters the junction, seen from the ego.",
+                help=(
+                    "Where the path enters the junction, seen from the ego; "
+                    "kerb and offside name the left and the right by the "
+                    "map's traffic."
+                ),
             ),
             FieldSpec(
                 name="route_turn",
@@ -4069,6 +4176,8 @@ register_action_spec(
                     SelectOption("left", "Left"),
                     SelectOption("right", "Right"),
                     SelectOption("straight", "Straight"),
+                    SelectOption("kerb", "Towards the kerb"),
+                    SelectOption("offside", "Across opposite traffic"),
                 ),
                 help="Which way the path turns.",
             ),
@@ -6055,9 +6164,9 @@ register_condition_spec(
                 default=None,
                 minimum=1,
                 help=(
-                    "Typed, not picked: the viewer's regulatory layer reports "
-                    "the linestring that draws a sign, not the id of the "
-                    "regulatory element itself."
+                    "Typed, not picked: a map's regulatory layer draws the "
+                    "linestring of a sign, not the id of the regulatory "
+                    "element itself."
                 ),
             ),
             FieldSpec(
@@ -6413,7 +6522,7 @@ register_constraint_spec(
         type_id="has_stop_line",
         title="Has stop line",
         category="Regulatory",
-        description="The lanelet owns a stop-line regulatory element.",
+        description="A stop line a vehicle stops at (a traffic light's, a stop sign's or a road marking's) lies across the lanelet, as the map's stop-line index places it.",
     )
 )
 register_constraint_spec(
@@ -6421,7 +6530,7 @@ register_constraint_spec(
         type_id="has_traffic_light_stop_line",
         title="Has traffic-light stop line",
         category="Regulatory",
-        description="The stop line comes from a traffic-light element.",
+        description="A traffic light's stop line lies across the lanelet, as the map's stop-line index places it.",
     )
 )
 register_constraint_spec(
@@ -6527,7 +6636,8 @@ register_binding_spec(
                 label="Side",
                 kind="select",
                 default="left",
-                options=_DIRECTIONS,
+                options=_PLACEMENT_SIDES,
+                help=_TRAFFIC_SIDE_HELP,
             ),
         ),
         description=(

@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import lanelet2
@@ -191,9 +192,39 @@ class TestMapArea:
             AreaGround.JUNCTION, (12,), (("turn_direction", "left"),)
         )
 
+    def test_a_bare_lanelet_id_is_the_one_lanelet(self) -> None:
+        # The loop of int() failed on a bare id with a TypeError (#3765).
+        assert map_area_from_fields("crosswalk", 587).lanelet_ids == (587,)
+        assert MapArea(lanelet_ids=587).lanelet_ids == (587,)  # type: ignore[arg-type]
+        assert MapArea(lanelet_ids=[1, 2.0]).lanelet_ids == (1, 2)  # type: ignore[arg-type]
+        assert map_area_from_fields("crosswalk", None).lanelet_ids == ()
+
+    @pytest.mark.parametrize("ids", [[587.5], [True], True, ["12"], "12", [None]])
+    def test_a_lanelet_id_that_is_no_whole_number_is_refused(self, ids: Any) -> None:
+        # int() read 587.5 as 587 and True as 1 (#3765), as EntityFilter
+        # refuses them.
+        with pytest.raises(ValueError, match="lanelet_ids"):
+            map_area_from_fields("crosswalk", ids)
+        with pytest.raises(ValueError, match="MapArea: lanelet_ids"):
+            MapArea(lanelet_ids=ids)
+
     def test_an_unknown_ground_is_refused(self) -> None:
         with pytest.raises(ValueError, match="unknown ground"):
             map_area_from_fields("PAVEMENT")
+
+    @pytest.mark.parametrize("name", ["CROSSWALK", "crosswalk", " Crosswalk "])
+    def test_a_ground_given_by_its_name_is_its_member(self, name: str) -> None:
+        # Kept as text, it failed later on .on_surface or in describe() (#3796).
+        area = MapArea(ground=name)  # type: ignore[arg-type]
+        assert area.ground is AreaGround.CROSSWALK
+        area.validate()
+        assert area.describe() == "crosswalks"
+
+    @pytest.mark.parametrize("ground", ["bogus", "", None, 1, "crosswalks"])
+    def test_a_ground_that_is_no_member_is_refused(self, ground: Any) -> None:
+        with pytest.raises(ValueError, match="MapArea: ground") as caught:
+            MapArea(ground=ground)
+        assert "SURFACE_RELIEF" in str(caught.value)
 
     def test_polygons_are_not_narrowed_by_picked_lanelets(self) -> None:
         with pytest.raises(ValueError, match="polygons, not lanelets"):

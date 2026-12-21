@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 
 import pytest
 
+from autoware_carla_scenario.maps.road_network import OpenDriveNetwork
 from autoware_carla_scenario.coordinate.traffic_light import (
     find_nearest_traffic_light,
 )
@@ -190,11 +191,9 @@ class TestFindNearestTrafficLight:
 # ---------------------------------------------------------------------------
 
 
-class _FakeRoadNetwork:
-    """Just enough of pyxodr's RoadNetwork: something with a `.root`."""
-
-    def __init__(self, xml: str) -> None:
-        self.root = ElementTree.fromstring(xml)
+def _FakeRoadNetwork(xml: str) -> OpenDriveNetwork:
+    """Just enough of the OpenDRIVE road network: something with a `.root`."""
+    return OpenDriveNetwork(ElementTree.fromstring(xml), {})
 
 
 _CONTROLLERS = """

@@ -30,12 +30,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from ..coordinate.poses import CarlaWorldPose
-from ..enum_settings import bool_setting
+from ..enum_settings import bool_setting, enum_setting
 from ..entity_role import _raw_role_name_in, _role_name_in, canonical_role_name
-from ..seed import check_whole_number
+from ..seed import check_whole_numbers
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..value_text import shown
 
@@ -92,7 +92,10 @@ class EntityFilter:
             one it was spawned under: the ego by ``Ego`` and, spawned as
             ``hero``, by ``hero`` too
             (:func:`~autoware_carla_scenario.entity_role.canonical_role_name`).
-        kind: Vehicles, pedestrians, or both.
+        kind: Vehicles, pedestrians, or both: a :class:`RoadUserKind`, or a
+            member's name in any case (``"vehicle"``); ``None`` is ``ANY``.
+            Anything else is refused: a text kind matched every road user
+            (#3748).
         reference: The entity the relative bounds are measured from; the
             ego under any of its role names (``ego``, ``hero``:
             :func:`~autoware_carla_scenario.entity_role.canonical_role_name`).
@@ -153,17 +156,16 @@ class EntityFilter:
         object.__setattr__(self, "names", patterns)
         # A bare id is the one lanelet: it used to fail only once the filter
         # was applied.
-        ids: Any = self.lanelet_ids
-        if (
-            isinstance(ids, (str, bytes))
-            or not hasattr(ids, "__iter__")
-            or getattr(ids, "ndim", None) == 0  # a 0-d numpy array
-        ):
-            ids = (ids,)
         object.__setattr__(
             self,
             "lanelet_ids",
-            tuple(check_whole_number("EntityFilter: lanelet_ids", i) for i in ids),
+            check_whole_numbers("EntityFilter: lanelet_ids", self.lanelet_ids),
+        )
+        # A name as text ("VEHICLE", or the typo "PEDESTRAIN") matched
+        # neither kind, so the filter took every road user (#3748).
+        kind: Any = RoadUserKind.ANY if self.kind is None else self.kind
+        object.__setattr__(
+            self, "kind", enum_setting("EntityFilter: kind", RoadUserKind, kind)
         )
         # "false" would read as true (#3468).
         bool_setting("include_reference", self.include_reference)
@@ -367,26 +369,28 @@ def entity_filter_from_fields(
     max_ahead_m: Optional[float] = None,
     min_left_m: Optional[float] = None,
     max_left_m: Optional[float] = None,
-    lanelet_ids: Optional[Sequence[int]] = None,
+    lanelet_ids: Union[int, Sequence[int], None] = None,
     include_reference: bool = False,
 ) -> EntityFilter:
     """An :class:`EntityFilter` from a scenario document's fields: *names*
     is one text of patterns, apart by commas or spaces; *kind* a
-    :class:`RoadUserKind` by name; no *reference* is the ego.
+    :class:`RoadUserKind` by name; no *reference* is the ego; *lanelet_ids*
+    as :class:`EntityFilter` takes them (a bare id is the one lanelet, each a
+    whole number).
 
     Raises:
-        ValueError: An unknown *kind*, or bounds that can never hold.
+        ValueError: An unknown *kind*, a lanelet id that is no whole number,
+            or bounds that can never hold.
     """
+    # EntityFilter's own rules, not a copy of them: a bare id is the one
+    # lanelet, and each is a whole number (#3765).
+    lanelets: Any = () if lanelet_ids is None else lanelet_ids
     patterns: list[str] = []
     for part in names.replace(",", " ").split():
         patterns.append(part)
-    lanelets: list[int] = []
-    if lanelet_ids is not None:
-        for lanelet in lanelet_ids:
-            lanelets.append(int(lanelet))
     built = EntityFilter(
         names=tuple(patterns),
-        kind=_kind_named(kind),
+        kind=enum_setting("EntityFilter: kind", RoadUserKind, kind),
         reference=_reference_or_ego(reference),
         min_distance_m=min_distance_m,
         max_distance_m=max_distance_m,
@@ -394,19 +398,11 @@ def entity_filter_from_fields(
         max_ahead_m=max_ahead_m,
         min_left_m=min_left_m,
         max_left_m=max_left_m,
-        lanelet_ids=tuple(lanelets),
+        lanelet_ids=lanelets,
         include_reference=include_reference,
     )
     built.validate()
     return built
-
-
-def _kind_named(name: str) -> RoadUserKind:
-    wanted = str(name).upper()
-    for kind in (RoadUserKind.ANY, RoadUserKind.VEHICLE, RoadUserKind.PEDESTRIAN):
-        if kind.name == wanted:
-            return kind
-    raise ValueError(f"no road user kind {name!r}: ANY, VEHICLE or PEDESTRIAN")
 
 
 def _reference_or_ego(reference: Optional[str]) -> str:

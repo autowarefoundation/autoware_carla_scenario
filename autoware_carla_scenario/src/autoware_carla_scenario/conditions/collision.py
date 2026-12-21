@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import math
 import threading
-from typing import Any, ClassVar, Optional, Union
+from typing import Any, ClassVar, Optional, Union, cast
 
 import typesafe_carla.carla as carla
 
@@ -843,7 +843,14 @@ class CollisionCondition(BaseCondition):
         with self._lock:
             generation = self._generation
         try:
-            sensor.listen(lambda data: self._on_sensor_data(data, generation))
+            # typesafe_carla passes the measurement's own class (a
+            # CollisionEvent), but types a listener Callable[[SensorData],
+            # object] for every sensor.
+            sensor.listen(
+                lambda data: self._on_sensor_data(
+                    cast("carla.CollisionEvent", data), generation
+                )
+            )
         except Exception:
             # Not kept half attached: a sensor that does not listen would
             # leave the condition deaf for the run, never attaching again.

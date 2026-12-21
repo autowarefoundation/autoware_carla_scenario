@@ -8,14 +8,19 @@ actor's footprint lies within its range and its horizontal field of view, and,
 with ``driver.actor_occlusion``, when the straight line from the sensor to that
 part crosses no other reported actor's footprint.
 
-The check is planar, in the ground plane of the local frame: no height, no
-vertical field of view, and nothing but the road users and props hides one
-another -- not buildings, terrain or the ego's own body, of which neither CARLA's
-actor list nor mini-carla has a geometry.  Each footprint is the actor's
-bounding box seen from above, and an actor counts as seen when any of nine
-points on it is: its centre, its four corners and the middles of its four
-sides.  So a car half hidden behind a truck is still seen, as a detector would
-see it, and one wholly behind is not.
+The check is planar, in the ground plane of the local frame: no vertical
+field of view, and the road users and props hide one another by their
+footprints.  Each footprint is the actor's bounding box seen from above, and
+an actor counts as seen when any of nine points on it is: its centre, its four
+corners and the middles of its four sides.  So a car half hidden behind a
+truck is still seen, as a detector would see it, and one wholly behind is not.
+
+With ``driver.actor_occlusion``, the map's static background hides road users
+too (:class:`StaticBackground`, :func:`~autoware_carla_scenario.route.sight.pack_background`;
+docs/driver_interface.md): the sight line is then three-dimensional, from the
+sensor, :attr:`ActorSensorConfig.position_z` above the ego's origin, to each of
+the nine points at the height of the actor's box centre.  Terrain and the
+ego's own body never hide one.
 
 This module holds no CARLA: it works on poses and sizes, so it is tested
 without a world.
@@ -25,18 +30,22 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Sequence
 
 from ..kinematics.angle import normalize_angle_rad
 from ..number_settings import finite_number_setting, number_setting
 from ..utils.polygon import Point, cross, oriented_box, point_segment_distance
 from .geometry import Pose
 
+if TYPE_CHECKING:
+    from ..route.sight import Occlusion, Point3
+
 __all__ = [
     "DEFAULT_ACTOR_SENSOR_LOGICAL_ID",
     "ActorFootprint",
     "ActorSensorConfig",
     "SensorView",
+    "StaticBackground",
     "visible_actors",
 ]
 
@@ -52,7 +61,8 @@ _AT_MOUNT_M: float = 1e-9
 class ActorSensorConfig:
     """One sensor on the ego whose view decides which road users a policy is told of.
 
-    It renders nothing: it only limits ``renderer_data.actors``.  The mount uses
+    It renders nothing: it only limits ``renderer_data.actors``, and the
+    live T4Scene's boxes (``driver.t4_scene``) alike.  The mount uses
     CARLA's convention relative to the ego vehicle's origin, as a camera's and
     a LiDAR's do (x forward, y right; yaw in degrees, positive turning right).
     """
@@ -65,6 +75,10 @@ class ActorSensorConfig:
 
     position_y: float = 0.0
     """Mount, right of the ego's origin (m)."""
+
+    position_z: float = 1.6
+    """Mount, above the ego's origin (m).  Only a static background
+    (:class:`StaticBackground`) has a height to look over."""
 
     yaw: float = 0.0
     """Heading of the view's centre, from the ego's forward axis, in degrees;
@@ -83,7 +97,7 @@ class ActorSensorConfig:
                 "actor sensor logical_id must be a non-empty string, "
                 f"got {self.logical_id!r}"
             )
-        for key in ("position_x", "position_y", "yaw"):
+        for key in ("position_x", "position_y", "position_z", "yaw"):
             object.__setattr__(
                 self, key, finite_number_setting(key, getattr(self, key))
             )
@@ -139,7 +153,7 @@ class ActorSensorConfig:
                 frame, where y points left: the mount's y and yaw flip into it.
         """
         mount = ego @ Pose.from_xyz_yaw(
-            self.position_x, -self.position_y, 0.0, -math.radians(self.yaw)
+            self.position_x, -self.position_y, self.position_z, -math.radians(self.yaw)
         )
         return SensorView(
             x=float(mount.position[0]),
@@ -147,6 +161,7 @@ class ActorSensorConfig:
             heading=mount.yaw,
             half_fov=math.radians(self.horizontal_fov_deg) / 2.0,
             range_m=self.range_m,
+            z=float(mount.position[2]),
         )
 
 
@@ -161,6 +176,8 @@ class SensorView:
     half_fov: float
     """Half the view's width, radians; pi or more is all round."""
     range_m: float
+    z: float = 0.0
+    """Height of the mount: only a :class:`StaticBackground` reads it."""
 
     def covers(self, point: Point) -> bool:
         """Whether *point* is within this sensor's range and field of view."""
@@ -188,6 +205,8 @@ class ActorFootprint:
     """Along the actor's own x."""
     width: float
     """Along the actor's own y."""
+    z: float = 0.0
+    """Height of the box centre: only a :class:`StaticBackground` reads it."""
 
     def corners(self) -> List[Point]:
         """The four corners, counter-clockwise (the local frame is right-handed)."""
@@ -252,11 +271,34 @@ class _Occluder:
         return _inside(((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0), corners)
 
 
+@dataclass(frozen=True)
+class StaticBackground:
+    """A map's static background (a content pack's point cloud map), placed
+    relative to the local frame."""
+
+    occlusion: Occlusion
+    offset: Point3 = (0.0, 0.0, 0.0)
+    """The local frame's origin in the background's (the map frame): CARLA's
+    world is the map's with y flipped, shifted by the projector's offset and
+    the elevation's (:attr:`~autoware_carla_scenario.coordinate.MapManager.mgrs_offset`,
+    :attr:`~autoware_carla_scenario.coordinate.MapManager.z_offset`)."""
+
+    def visible(self, eye: Point3, targets: Sequence[Point3]) -> List[bool]:
+        """Whether each of *targets* is seen from *eye*, both in the local
+        frame."""
+        dx, dy, dz = self.offset
+        return self.occlusion.visible(
+            (eye[0] + dx, eye[1] + dy, eye[2] + dz),
+            [(x + dx, y + dy, z + dz) for x, y, z in targets],
+        )
+
+
 def visible_actors(
     sensors: Sequence[SensorView],
     footprints: Sequence[ActorFootprint],
     *,
     occlusion: bool,
+    background: Optional[StaticBackground] = None,
 ) -> List[bool]:
     """Which of *footprints* at least one of *sensors* sees, in their order.
 
@@ -266,6 +308,8 @@ def visible_actors(
             others; the ego is not among them, so it hides nothing.
         occlusion: Whether another actor between a sensor and a point hides
             the point.
+        background: A static background that hides a point too, with
+            *occlusion* only: from the sensor's height to the footprint's.
 
     Returns:
         One flag per footprint.
@@ -291,11 +335,34 @@ def visible_actors(
             if other_index != index
         )
 
-    return [
-        any(
-            seen(index, sensor, point)
-            for point in _samples(occluder.corners, occluder.centre)
-            for sensor in sensors
-        )
-        for index, occluder in enumerate(occluders)
-    ]
+    if not occlusion:
+        background = None
+    samples = [_samples(o.corners, o.centre) for o in occluders]
+    flags = [False] * len(occluders)
+    for sensor in sensors:
+        # Only the actors no sensor before has seen.
+        pending = [index for index, flag in enumerate(flags) if not flag]
+        if background is None:
+            for index in pending:
+                flags[index] = any(
+                    seen(index, sensor, point) for point in samples[index]
+                )
+            continue
+        # The sight lines no road user cut, of every actor, asked of the
+        # background last and in one call.
+        spans: list[tuple[int, int, int]] = []
+        targets: list[Point3] = []
+        for index in pending:
+            height = footprints[index].z
+            start = len(targets)
+            targets.extend(
+                (x, y, height) for x, y in samples[index] if seen(index, sensor, (x, y))
+            )
+            if len(targets) > start:
+                spans.append((index, start, len(targets)))
+        if not spans:
+            continue
+        visible = background.visible((sensor.x, sensor.y, sensor.z), targets)
+        for index, start, end in spans:
+            flags[index] = any(visible[start:end])
+    return flags

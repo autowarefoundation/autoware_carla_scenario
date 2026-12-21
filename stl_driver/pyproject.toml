@@ -1,10 +1,18 @@
+# A maturin mixed project: the Python package in `src/stl_driver`, and its
+# compiled core, `stl_driver._core`, built from the Rust crate in `python/`
+# (which binds `core/`, the decision step). Building from source needs a Rust
+# toolchain; the wheels carry the compiled module.
 [build-system]
-requires = ["hatchling>=1.26"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
 
 [project]
 name = "stl-driver"
-version = "0.1.0"
+# Released with the framework, under its version: the release workflow
+# (.github/workflows/release.yml) bumps both and publishes both to PyPI, so a
+# release of stl-driver is the policy as it was in that release of the
+# framework (test_stl_driver_dependencies.py checks they agree).
+version = "36.0.2"
 description = "An ego policy whose driving behaviour is written in Signal Temporal Logic and optimised for STL robustness"
 readme = "README.md"
 # autoware_carla_scenario's range, so the policy loads in the scenario's own
@@ -17,13 +25,7 @@ dependencies = [
   # geometry. The same range as autoware_carla_scenario's, so the policy loads
   # in the scenario's own process (`driver.transport=direct`);
   # `test_stl_driver_dependencies.py` in the framework checks the lower bound.
-  "carla-driver-interface>=2.8.0,<3",
-  # STLCG++. Pinned to a commit because upstream has no releases and no tags.
-  # It ships a setup.py only and has no `stlcgpp/__init__.py`, so it installs
-  # as a PEP 420 namespace package -- see `stl_driver.stl_backend`. This direct
-  # reference is why stl-driver is not published to PyPI.
-  "stlcgpp @ git+https://github.com/UW-CTRL/stlcg-plus-plus@44467eec5c21763597e5f6753cec6759a5bc0ac0",
-  "torch>=2.6,<3",
+  "carla-driver-interface>=2.9.0,<3",
   "numpy>=1.24",
 ]
 
@@ -33,11 +35,24 @@ dev = ["pytest>=8", "pytest-timeout>=2.3"]
 [project.scripts]
 stl-driver = "stl_driver.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/stl_driver"]
+[tool.maturin]
+python-source = "src"
+module-name = "stl_driver._core"
+manifest-path = "python/Cargo.toml"
+features = ["pyo3/extension-module"]
 
-[tool.hatch.metadata]
-allow-direct-references = true
+[tool.uv]
+# Rebuild the compiled core on `uv sync` / `uv run` when its Rust changes:
+# by default uv only watches pyproject.toml.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "Cargo.lock" },
+  { file = "core/Cargo.toml" },
+  { file = "core/src/**/*.rs" },
+  { file = "python/Cargo.toml" },
+  { file = "python/src/**/*.rs" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

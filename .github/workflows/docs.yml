@@ -43,6 +43,11 @@ on:
       - "autoware_carla_scenario/mkdocs.yml"
       - "autoware_carla_scenario/overrides/**"
       - ".github/actions/build-docs/**"
+      - ".github/actions/setup-web-editor/**"
+      - ".github/actions/build-preview-bundle/**"
+      - "web_editor/**"
+      - "data/nishishinjuku.osm"
+      - "data/nishishinjuku_carla.xodr"
       - ".github/scripts/publish-docs.sh"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
@@ -126,11 +131,28 @@ jobs:
         with:
           install-dev-deps: "true"
 
+      # The Scenario Editor's preview runs the framework in Pyodide from
+      # this bundle. A failure fails the deploy of master's docs (dev and
+      # latest), so the editor is never published without its preview
+      # unnoticed. Only the docs of an older release, whose framework may
+      # ask for a version PyPI has no Pyodide wheel of, are published
+      # without one.
+      - name: Build the Scenario Editor's preview bundle
+        id: bundle
+        continue-on-error: ${{ steps.v.outputs.mode == 'older' }}
+        uses: ./.github/actions/build-preview-bundle
+        with:
+          output: ${{ runner.temp }}/preview-bundle
+          # PyPI's and Pyodide's wheels by URL: each version of the site
+          # holds only the framework's and stl_driver's (#3675).
+          remote: "true"
+
       # Builds once to fail early, before mike's own build below.
       - name: Build carla-scenario documentation
         uses: ./.github/actions/build-docs
         with:
           package-dir: autoware_carla_scenario
+          preview-wheels: ${{ steps.bundle.outcome == 'success' && steps.bundle.outputs.bundle || '' }}
 
       - name: Deploy to GitHub Pages with mike
         env:

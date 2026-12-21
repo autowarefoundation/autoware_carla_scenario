@@ -12,7 +12,7 @@ shaped -- spawn points, NPC timing, lights -- before the real stack is run
 against it. [Running it in a scenario](#running-it-in-a-scenario) shows how.
 
 The point is that the driving rules are not spread through a planner as
-heuristics and thresholds.  They are nine formulas in
+heuristics and thresholds.  They are eleven formulas in
 [`src/stl_driver/rules.py`](src/stl_driver/rules.py), which you can read,
 test, and change:
 
@@ -20,6 +20,8 @@ test, and change:
 speed_limit      □ (speed_headroom > -0.5)
 no_reverse       □ (speed > -0.05)
 stop_on_red      □ ((light_gate > 0) ⇒ (stop_slack > 0))
+stop_at_stop_line □ ((sign_gate > 0) ⇒ (sign_slack > 0))
+stop_at_route_end □ (route_end_slack > 0)
 collision_free   □ (clearance > 0)
 safe_headway     □ (headway_slack > 0)
 stay_on_route    □ (route_slack > 0)
@@ -28,18 +30,32 @@ comfort          □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lat_accel| < 2.5)
 makes_progress   (□ clear) ⇒ ◇[0,4s] (progress_slack > 0)
 ```
 
+With the turn speed cap set (`turning.speed_mps`), a twelfth,
+`speed_zone □ (zone_headroom > 0)`, keeps to it.
+
 `uv run stl-driver explain` prints the live specification with its bounds.
 [`docs/RULES.md`](docs/RULES.md) explains why each rule is phrased the way it
 is.
 
-That file is *only* the specification -- what a rule is and how a set of them
-is scored lives in `ruleset.py`, which knows nothing about driving. To drive
+That file is *only* the specification -- what a formula and a rule are lives
+in `stl.py`, a small pure-Python DSL that knows nothing about driving. To drive
 by different rules, replace `build_rules` and hand the result over; nothing
 else needs editing:
 
 ```python
 EgoPolicy(rules=RuleSet(my_build_rules(config)))
 ```
+
+The policy itself runs in Rust ([`core/`](core/README.md), called through the
+PyO3 binding in [`python/`](python), `stl_driver._core`). The DSL only builds
+formulas: each becomes a small JSON tree the core evaluates, so a custom rule
+costs nothing extra at run time, and `formula.robustness(signal)` evaluates one
+on a signal of your own. The Rust core also carries the same eleven rules as
+built-ins (`core/src/rules.rs`), for callers without Python such as its Rust
+tests. `rules.py` stays the specification the Python policy drives
+by, and `tests/test_binding.py` checks it builds exactly the core's built-ins
+for several configs, so a change to one that is not mirrored in the other
+fails there.
 
 **It aims at the rules; it does not guarantee them.** The search maximises
 robustness with a fixed amount of work rather than solving a constraint
@@ -54,15 +70,16 @@ Built on:
 - [`carla_driver_interface`](https://github.com/hakuturu583/carla_driver_interface)
   — the policy half of the alpasim-compatible egodriver contract; the CARLA
   half is `autoware_carla_scenario`, next door
-- [`stlcg++`](https://github.com/UW-CTRL/stlcg-plus-plus) — differentiable STL
-  robustness in PyTorch
+- [`stlcg++`](https://github.com/UW-CTRL/stlcg-plus-plus) — the STL robustness
+  semantics; the Rust core reimplements them (it is no longer a dependency)
+- [PyO3](https://pyo3.rs) and [maturin](https://www.maturin.rs) — the binding
 
 ## How a step works
 
 ```
 route + ego state + CARLA ground truth
             │
-            ▼   (numpy, once per step)
+            ▼   (Rust core, once per step)
       RolloutInputs ──────────────────────────┐
             │                                 │
    plan parameters (6-D) ──► differentiable ──► signal [40 × 12]
@@ -89,20 +106,46 @@ plans, in one batch, against a smoothed robustness with a sharpening
 temperature. This is what turns "brake somewhat" into "brake exactly hard
 enough to stop at the line".
 
-Plans are ranked in three tiers: one that satisfies every rule first; then,
-when none does, one that violates no `hard` rule within its first
-`fallback_window_s` (1.2 s); and within a tier, the best objective. The plan
-chosen is checked against the rules marked `hard` over that window. If one is
-violated there and the vehicle is moving faster than `creep_speed_mps` — so
-that braking harder can still change the outcome — the policy emits an
-emergency stop instead of that plan: driving a plan that violates a rule you
-said you would never violate is what makes `hard` meaningless. Because of the
-middle tier, that happens only when no plan the search found keeps the `hard`
-rules over the window. A violation later in the horizon, or one braking cannot
-help, is reported and the plan is driven; the next replan gets another say.
+Plans are ranked in tiers: one that satisfies every rule first; then, when
+none does, the one that keeps every `hard` rule for longest -- over the whole
+horizon if it can; then, rule priority by rule priority, the one keeping the
+rules with a `priority` or breaking them least; and within a tier, the best
+objective. Keeping the
+`hard` rules longest is what a plan that must break one is judged by before
+its objective: the objective prefers the plan that breaks it least deeply *as
+forecast*, which, for a cyclist setting off across the lane, is the one racing
+past in front of it, while the plan that puts the violation off -- shedding
+speed before the conflict -- is the one the next replan can still turn into
+one that keeps it.
 
-Median step: **73 ms** against the runtime's 100 ms control period, measured
-by `tests/test_latency.py`. By default nothing cuts the search short: it does
+**Then, if need be, brake harder.** Plans keep to the comfort bounds
+(`max_decel_mps2`, reached at the jerk limit). When no plan the search found
+keeps the `hard` rules over the fallback window (below) and the vehicle is
+moving, the search runs again over plans that may brake down to
+`emergency_decel_mps2`, reached within a plan step, and one of those is driven
+if it keeps them for longer (`stl_beyond_comfort` is then 1): `comfort` is a
+soft rule, and breaking it is the right price for keeping one that is hard.
+Under a `time_budget_s`, that second search runs only if what is left of the
+budget covers the first search's sampling stage.
+
+The plan chosen is checked against the rules marked `hard` over the fallback
+window: `fallback_window_s` (1.2 s), or the time a comfortable stop from the
+current speed takes, jerk-limited ramp included, whichever is longer -- within it, comfortable braking
+cannot be relied on to prevent the violation, however early it is seen. If
+one is violated there, the vehicle is moving faster than `creep_speed_mps`,
+and an emergency stop would keep the `hard` rules at least as long, the policy
+emits an emergency stop instead of that plan: driving a plan that violates a
+rule you said you would never violate is what makes `hard` meaningless.
+Because the search has already tried braking beyond comfort, that happens only
+when no plan keeps the `hard` rules over the window. A violation later in the
+horizon, or one braking cannot help, is reported and the plan is driven; the
+next replan gets another say.
+
+Median step: **6.8 ms** (p95 7.5 ms) through `EgoPolicy.drive` against the
+runtime's 100 ms control period, measured by `tests/test_latency.py`: 3.8 ms
+of search in the Rust core, about 2.6 ms building the `DriveResult`'s poses,
+and 0.2 ms of JSON. The torch implementation it replaced took 73 ms. The core
+releases the GIL while it steps, so sessions on other threads run alongside. By default nothing cuts the search short: it does
 the same work every step, so the same input gives the same plan, and the step
 count is chosen to fit the period rather than enforced against it. A
 deployment that must hold a deadline sets `OptimizerConfig.time_budget_s`;
@@ -180,18 +223,49 @@ almost nothing.
 
 ## Setup
 
-stl_driver is a project of its own in this repository, with its own lock, not
-a member of the uv workspace: it pulls torch, and a workspace member would be
-installed by every `uv sync` and `uv run` of the framework. Python 3.10 to
-3.14, as the framework.
+stl_driver is a member of the repository's uv workspace: one lock (the root
+`uv.lock`) and one environment with the framework. It is built by maturin
+from Rust, so `uv sync` compiles the core and needs a Rust toolchain (stable,
+via [rustup](https://rustup.rs)). The framework does not depend on it, so
+installing `autoware-carla-scenario` needs none. Python 3.10 to 3.14, as the
+framework; the binding is one abi3 wheel per platform for all of them.
 
 ```bash
-cd stl_driver
-uv sync                      # the policy and its tests
+uv sync                      # from anywhere in the repository: builds the Rust core too
+cd stl_driver && uv run pytest
 ```
 
-It is not published to PyPI: STLCG++ has no release, and a package depending
-on a git commit cannot be uploaded there.
+A change to the Rust sources is rebuilt by the next `uv sync` or `uv run`
+(`[tool.uv] cache-keys`).
+
+It is published to PyPI as `stl-driver`, with the framework and under its
+version (`.github/workflows/release.yml` bumps and releases both): abi3 wheels
+for Linux x86_64 and aarch64 (manylinux_2_28), and an sdist that builds
+anywhere with a Rust toolchain. So a scenario's environment -- an exported
+package's, or a release of the framework other than this checkout's -- gets
+the policy without the repository:
+
+```bash
+uv pip install stl-driver               # or: stl-driver==<framework version>
+```
+
+### In Pyodide
+
+The binding also builds for Pyodide (314.0.8, CPython 3.14), as an abi3 wheel
+of about 450 KB:
+
+```bash
+stl_driver/pyodide/build.sh            # -> stl_driver/pyodide/dist/*.whl
+cd stl_driver/pyodide && npm ci && node smoke.mjs
+```
+
+`build.sh` fetches what it lacks (pyodide-build, the cross-build environment
+and its Emscripten, the Rust toolchain Pyodide names). `smoke.mjs` loads the
+wheel under Node and steps `stl_driver._core` through the golden fixtures,
+checking every step against them: a step takes a median 5.2 ms there, against
+3.8 ms natively. `stl_driver._core`, the config and the rules DSL load as they
+are. `stl_driver.policy` does not yet: carla_driver_interface's `driver` and
+`protocol` modules import `grpc`, and grpcio has no Pyodide build.
 
 ## Running it in a scenario
 
@@ -203,34 +277,54 @@ speed needs more than 80 m of road ahead (four seconds at 20 m/s) wants a
 longer `driver.route_horizon_m`.
 
 The shift stays on the road when the policy has the map, as Autoware's side
-shift stays in its drivable area. Give the run a `driver.map_dir` (and, for a
-map of your own, `driver.lanelet2_path`). The policy then cuts the offset back,
+shift stays in its drivable area. The run writes the map by default (into the
+user's cache, or the directory `driver.map_dir` names; for a map of your own,
+`driver.lanelet2_path`). The policy then cuts the offset back,
 waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
 inside the road. The road here is every lanelet a vehicle drives on, whichever
 way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
 onto the oncoming lane is driven as asked. A drift towards a road edge, a
 bicycle lane or a walkway stops short of it. `debug_scalars` carries
 `lateral_offset_asked_m` and `lateral_offset_on_road_m`. Without a map, the
-offset is driven as asked. A policy loaded into the run's own process gets the
-run's `driver.map_dir` unless it names its own. `stl-driver serve --map-dir`
+offset is driven as asked (`driver.map_dir=false` runs without one). A policy
+loaded into the run's own process gets the run's map directory unless it names
+its own. `stl-driver serve --map-dir`
 gives one served elsewhere its copy.
+
+The map set also tells the policy where to stop with no light to say so. The
+run writes the stop lines of its Lanelet2 map that are a stop sign's or a road
+marking's into it, each with its kind and the lanelets it lies across, and
+lists the file in the set's manifest. The policy stops before the first line
+its route crosses on a lanelet the line lies across, stands there for a second
+(`stop_sign.dwell_s`), and goes on (`stop_at_stop_line`, `docs/RULES.md`). A
+detection area's line is not written: Autoware stops there only for an
+obstacle in the area. Without a map it stops at none.
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
-so add it to the framework's environment and name it as the driver policy.
-From the repository root:
+and the workspace's environment has it, so name it as the driver policy. From
+the repository root:
 
 ```bash
-uv run --with-editable ./stl_driver scenario scenario=cut_in/left map=town10hd_opt \
+uv run scenario scenario=cut_in/left map=town10hd_opt \
   ego.spawn_lanelet_id=324 scenario.npc_lanelet_id=446 \
   ego.entity=carla_driver driver.policy=stl_driver.policy:warmed_up_policy \
-  driver.transport=direct
+  driver.transport=direct driver.control.longitudinal_controller=time_indexed
 ```
 
-`warmed_up_policy` compiles the search while the policy loads. Named as
-`stl_driver.policy:EgoPolicy` instead, the compile happens inside the first
-session's `start_session`, which on a cold torch cache takes about a minute --
-longer than the run's 60 s deadline for it.
+Track the plan with the `time_indexed` longitudinal controller, which reads
+the plan on its own clock. The default `pid` is Autoware's: its target speed
+is a forward moving average over the next eight plan points, plus a 0.17 s
+delay compensation, so it aims about half a second ahead of the plan. Against a
+planner that re-plans from the measured speed every step, as this one does,
+that lead is added on every step: pulling out of a turn with plans inside
+0.78 m/s^2, `pid` drove the vehicle to 1.05 m/s^2, where `time_indexed` kept it
+within 0.86 m/s^2. Stops at a stop line or at a route's end held either way.
+
+`warmed_up_policy` runs one step while the policy loads, so a broken
+installation shows up before the run starts. There is nothing to compile any
+more, so `stl_driver.policy:EgoPolicy` works as well; the first step takes a
+few milliseconds either way.
 
 To run the policy in a process of its own, serve it and point the scenario at
 it (`driver.address`, no `driver.policy`):
@@ -238,6 +332,36 @@ it (`driver.address`, no `driver.policy`):
 ```bash
 cd stl_driver && uv run stl-driver serve --port 50051
 ```
+
+### Settings
+
+Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the
+cruise speed, and the `limits`, `horizon`, `optimizer`, `signalling`,
+`passing` and `turning` it nests. A settings file changes the fields it names
+and keeps the rest -- the comfort bounds of a vehicle with passengers
+standing, say:
+
+```json
+{"config": {"cruise_speed_mps": 11.1,
+            "limits": {"max_accel_mps2": 1.0, "max_decel_mps2": 2.5}}}
+```
+
+It holds the policy's keyword arguments, so the same file serves both ways: as
+`driver.policy_settings=<file>` to a run that loads the policy itself, and as
+`stl-driver serve --settings <file>` (JSON) to one served elsewhere
+(`--cruise-speed`, given too, wins). In Python, `EgoPolicy(config=...)` takes
+the mapping, and `config_from_mapping` builds the config from it. A key that is
+no setting, a value of the wrong kind (a field that defaults to `null`, such as
+`optimizer.time_budget_s`, takes a number or `null`; a string field such as
+`optimizer.device` only a string), a number that does not convert (`inf` for
+an integer), or one out of its range (an `n_samples` below 1, a negative
+`n_reported_candidates`, a NaN) is refused by name. The torch implementation's
+`optimizer.torch_threads`, `compile_search` and `device` are still read, and
+checked, so that an old settings file loads, but nothing uses them.
+
+`{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
+at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
+`speed_limit`).
 
 Without a simulator, against carla_driver_interface's fake straight road:
 
@@ -248,24 +372,21 @@ uv run stl-driver demo --steps 200
 ## Tests
 
 ```bash
-uv run pytest -m "not slow"   # rules, rollout, perception, policy  (~30 s)
-uv run pytest                 # plus closed-loop rollouts and latency  (~6 min)
+uv run pytest -m "not slow"   # binding, rules, policy, road  (~20 s)
+uv run pytest                 # plus closed-loop rollouts and latency  (~70 s)
 uv run pytest -m latency      # the step-time budgets alone; on a quiet machine
 ```
 
 The tests worth knowing about:
 
-- `test_stlcgpp_contract.py` pins the upstream STL semantics this depends on.
-  STLCG++ is installed from an unreleased commit, so a bump fails here rather
-  than as a policy that mysteriously drives into things.
-- `test_rules.py` asserts exact robustness values per rule, not just signs — a
-  sign-only test passes just as happily on a rule reading the wrong column.
-- `test_rollout.py` checks the gradient by finite differences. A rollout can
-  produce perfectly sensible trajectories while silently reporting a zero
-  gradient, and the only symptom is a policy that never steers.
-- `test_optimizer.py::test_on_an_empty_road_it_drives` is the anti-parking
-  regression: standing still satisfies every safety rule, so if the liveness
-  argument breaks, this is what catches it.
+- `test_binding.py` checks the Python side against the core: the config's
+  fields and defaults, `rules.py` against the core's built-in rules, the DSL's
+  robustness semantics, golden policy steps, and that a step releases the GIL.
+- The rules, the rollout and its gradient, the search and the STL semantics
+  are tested in Rust (`cargo test --release`, [`core/README.md`](core/README.md)),
+  against fixtures the torch implementation wrote. That includes the
+  anti-parking regression: standing still satisfies every safety rule, so if
+  the liveness argument breaks, a test fails rather than a policy that parks.
 - `test_closed_loop.py` drives the whole loop over real gRPC against
   `tests/fake_world.py`, with subclasses that inject a red light and a parked
   vehicle — the stock fake world reports neither, so those rules would

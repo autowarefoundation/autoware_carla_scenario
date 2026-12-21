@@ -1,0 +1,504 @@
+"""The bridge between a coding agent and the web Scenario Editor (#3635):
+``agent/editor_bridge.py`` and ``scenario-agent --editor``.
+
+The page is played by a ``websockets`` client; the agent by JSON-RPC
+messages handed to :class:`McpServer`, and once by a real stdio session.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import socket
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from autoware_carla_scenario.agent import cli, editor_bridge
+from autoware_carla_scenario.agent.editor_bridge import (
+    DEFAULT_ORIGINS,
+    TOOLS,
+    EditorLink,
+    McpServer,
+    origin_allowed,
+    parse_editor_url,
+)
+from autoware_carla_scenario.agent.launch import AGENTS, EDITOR_SERVER, launch_command
+
+TOKEN = "t0k3n-abcdefghijklmnop"
+SITE = "https://autowarefoundation.github.io"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+# ---------------------------------------------------------------------------
+# The URL and the origins
+# ---------------------------------------------------------------------------
+
+
+def test_the_editor_url_names_a_local_port_and_a_token() -> None:
+    url = parse_editor_url(f"ws://127.0.0.1:41234/#{TOKEN}")
+    assert (url.host, url.port, url.token) == ("127.0.0.1", 41234, TOKEN)
+    assert parse_editor_url(f"ws://localhost:41234/#{TOKEN}").host == "127.0.0.1"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"wss://127.0.0.1:41234/#{TOKEN}",
+        f"ws://example.org:41234/#{TOKEN}",
+        f"ws://0.0.0.0:41234/#{TOKEN}",
+        f"ws://127.0.0.1/#{TOKEN}",
+        "ws://127.0.0.1:41234/",
+        "ws://127.0.0.1:41234/#short",
+    ],
+)
+def test_other_urls_are_refused(url: str) -> None:
+    with pytest.raises(ValueError):
+        parse_editor_url(url)
+
+
+@pytest.mark.parametrize(
+    ("port", "message"),
+    [
+        ("0", " must be within 1-65535, got 0"),
+        ("00", " must be within 1-65535, got 0"),
+        ("65536", " must be within 1-65535, got 65536"),
+        ("99999999999", " must be within 1-65535, got 99999999999"),
+        ("abc", ": expected an integer, got 'abc'"),
+        ("-1", ": expected an integer, got '-1'"),
+    ],
+)
+def test_a_port_outside_1_to_65535_is_refused(port: str, message: str) -> None:
+    """0 would have the system pick a port the editor does not know (#3734)."""
+    with pytest.raises(ValueError, match=f"port{message}"):
+        parse_editor_url(f"ws://127.0.0.1:{port}/#{TOKEN}")
+
+
+def test_the_ports_ends_are_accepted() -> None:
+    assert parse_editor_url(f"ws://127.0.0.1:1/#{TOKEN}").port == 1
+    assert parse_editor_url(f"ws://127.0.0.1:65535/#{TOKEN}").port == 65535
+
+
+@pytest.mark.parametrize(
+    ("origin", "allowed"),
+    [
+        (SITE, True),
+        (SITE + ".evil.example", False),
+        ("http://localhost:5173", True),
+        ("http://127.0.0.1:8000", True),
+        ("http://localhost.evil.example", False),
+        ("https://example.org", False),
+        (None, False),
+    ],
+)
+def test_the_page_must_come_from_the_site_or_this_machine(
+    origin: str | None, allowed: bool
+) -> None:
+    assert origin_allowed(origin, DEFAULT_ORIGINS) is allowed
+
+
+# ---------------------------------------------------------------------------
+# The agent's side
+# ---------------------------------------------------------------------------
+
+
+def test_initialize_lists_the_tools_and_answers_ping() -> None:
+    server = McpServer(EditorLink(TOKEN))
+
+    async def go() -> list[Any]:
+        return [
+            await server.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": "2025-03-26", "capabilities": {}},
+                }
+            ),
+            await server.handle(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            ),
+            await server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            await server.handle({"jsonrpc": "2.0", "id": 3, "method": "ping"}),
+            await server.handle({"jsonrpc": "2.0", "id": 4, "method": "nope"}),
+        ]
+
+    init, note, tools, ping, unknown = asyncio.run(go())
+    assert init["result"]["protocolVersion"] == "2025-03-26"
+    assert init["result"]["capabilities"] == {"tools": {}}
+    assert note is None
+    assert [t["name"] for t in tools["result"]["tools"]] == [t["name"] for t in TOOLS]
+    assert ping == {"jsonrpc": "2.0", "id": 3, "result": {}}
+    assert unknown["error"]["code"] == -32601
+
+
+def test_every_tool_has_an_object_schema() -> None:
+    for tool in TOOLS:
+        assert tool["inputSchema"]["type"] == "object"
+        assert tool["description"]
+
+
+def test_a_call_without_an_editor_says_how_to_connect() -> None:
+    server = McpServer(EditorLink(TOKEN))
+    response = asyncio.run(
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "get_scenario", "arguments": {}},
+            }
+        )
+    )
+    assert response is not None
+    result = response["result"]
+    assert result["isError"] is True
+    assert "not connected" in result["content"][0]["text"]
+
+
+class _ClosingSocket:
+    """A page that went away just before the call was sent (#3842)."""
+
+    async def send(self, _message: str) -> None:
+        raise ConnectionClosed(None, None)
+
+
+def test_a_page_that_closes_as_the_call_is_sent_fails_the_call() -> None:
+    link = EditorLink(TOKEN)
+    link._socket = _ClosingSocket()
+    server = McpServer(link)
+    response = asyncio.run(
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "validate", "arguments": {}},
+            }
+        )
+    )
+    assert response is not None
+    assert response["id"] == 7
+    result = response["result"]
+    assert result["isError"] is True
+    assert "not connected" in result["content"][0]["text"]
+    assert link._pending == {}
+
+
+def test_an_unexpected_failure_still_answers_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = EditorLink(TOKEN)
+
+    async def broken(*_args: Any) -> Any:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(link, "call", broken)
+    response = asyncio.run(
+        McpServer(link).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "validate", "arguments": {}},
+            }
+        )
+    )
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "error": {"code": -32603, "message": "internal error: boom"},
+    }
+
+
+# ---------------------------------------------------------------------------
+# The page's side
+# ---------------------------------------------------------------------------
+
+Page = Callable[[dict[str, Any]], Awaitable[Any]]
+
+
+@asynccontextmanager
+async def _bridge() -> AsyncIterator[tuple[EditorLink, McpServer, int]]:
+    link = EditorLink(TOKEN)
+    port = _free_port()
+    async with serve(link.serve, "127.0.0.1", port):
+        yield link, McpServer(link), port
+
+
+async def _call(server: McpServer, name: str, arguments: dict[str, Any]) -> Any:
+    response = await server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+    )
+    assert response is not None
+    return response["result"]
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    for _ in range(200):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("timed out")
+
+
+def test_a_tool_call_runs_in_the_page() -> None:
+    async def go() -> tuple[Any, Any, list[Any]]:
+        seen: list[Any] = []
+        async with _bridge() as (link, server, port):
+            async with connect(f"ws://127.0.0.1:{port}/", origin=SITE) as page:  # type: ignore[arg-type]
+                await page.send(json.dumps({"type": "hello", "token": TOKEN}))
+                assert json.loads(await page.recv()) == {"type": "welcome"}
+
+                async def answer() -> None:
+                    for _ in range(2):
+                        call = json.loads(await page.recv())
+                        seen.append(call)
+                        if call["tool"] == "validate":
+                            await page.send(
+                                json.dumps({"id": call["id"], "error": "boom"})
+                            )
+                        else:
+                            await page.send(
+                                json.dumps({"id": call["id"], "result": {"issues": []}})
+                            )
+
+                task = asyncio.create_task(answer())
+                ok = await _call(server, "set_scenario", {"yaml": "id: x\n"})
+                failed = await _call(server, "validate", {})
+                await task
+                return ok, failed, seen
+
+    ok, failed, seen = asyncio.run(go())
+    assert ok == {
+        "content": [{"type": "text", "text": json.dumps({"issues": []}, indent=1)}],
+        "isError": False,
+    }
+    assert failed["isError"] is True
+    assert failed["content"][0]["text"] == "boom"
+    assert [(c["type"], c["tool"], c["args"]) for c in seen] == [
+        ("call", "set_scenario", {"yaml": "id: x\n"}),
+        ("call", "validate", {}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("origin", "hello", "code"),
+    [
+        ("https://example.org", {"token": TOKEN}, 4403),
+        (SITE, {"token": "wrong-token-0000000000"}, 4401),
+        (SITE, "not json", 4400),
+    ],
+)
+def test_a_page_without_the_token_or_from_elsewhere_is_closed(
+    origin: str, hello: Any, code: int
+) -> None:
+    async def go() -> tuple[int | None, bool]:
+        async with _bridge() as (link, _server, port):
+            async with connect(f"ws://127.0.0.1:{port}/", origin=origin) as page:  # type: ignore[arg-type]
+                with pytest.raises(ConnectionClosed):
+                    # Refused by origin, the page is closed before it can say hello.
+                    await page.send(
+                        hello if isinstance(hello, str) else json.dumps(hello)
+                    )
+                    await page.recv()
+                return page.close_code, link.connected
+
+    close_code, connected = asyncio.run(go())
+    assert close_code == code
+    assert connected is False
+
+
+def test_a_page_that_goes_away_fails_the_waiting_call() -> None:
+    async def go() -> Any:
+        async with _bridge() as (link, server, port):
+            page = await connect(f"ws://127.0.0.1:{port}/", origin=SITE)  # type: ignore[arg-type]
+            await page.send(json.dumps({"type": "hello", "token": TOKEN}))
+            await page.recv()
+            pending = asyncio.create_task(_call(server, "run_preview", {}))
+            await page.recv()  # the call arrived; the page closes without answering
+            await page.close()
+            result = await pending
+            await _until(lambda: not link.connected)
+            return result
+
+    result = asyncio.run(go())
+    assert result["isError"] is True
+    assert "not connected" in result["content"][0]["text"]
+
+
+def test_the_bridge_speaks_mcp_on_stdio() -> None:
+    """The process the agent starts: stdin/stdout JSON-RPC, logs on stderr."""
+    port = _free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "autoware_carla_scenario.agent.editor_bridge",
+            f"ws://127.0.0.1:{port}/#{TOKEN}",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+    )
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        for message in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ):
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
+        first = json.loads(process.stdout.readline())
+        second = json.loads(process.stdout.readline())
+        process.stdin.close()
+        assert process.wait(timeout=20) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+    assert first["result"]["serverInfo"]["name"] == "scenario-editor"
+    assert len(second["result"]["tools"]) == len(TOOLS)
+
+
+# ---------------------------------------------------------------------------
+# scenario-agent --editor
+# ---------------------------------------------------------------------------
+
+
+def test_claude_gets_the_bridge_through_mcp_config() -> None:
+    command = launch_command(
+        AGENTS["claude"], "make it rain", ["/py", "-m", "bridge", "ws://x"]
+    )
+    # The prompt first: --mcp-config takes every argument after it.
+    assert command[:3] == ["claude", "make it rain", "--mcp-config"]
+    assert json.loads(command[3]) == {
+        "mcpServers": {
+            EDITOR_SERVER: {"command": "/py", "args": ["-m", "bridge", "ws://x"]}
+        }
+    }
+    assert len(command) == 4
+
+
+def test_codex_gets_the_bridge_through_config_overrides() -> None:
+    command = launch_command(AGENTS["codex"], None, ["/py", "-m", "bridge", "ws://x"])
+    assert command == [
+        "codex",
+        "-c",
+        f'mcp_servers.{EDITOR_SERVER}.command="/py"',
+        "-c",
+        f'mcp_servers.{EDITOR_SERVER}.args=["-m", "bridge", "ws://x"]',
+    ]
+
+
+def _fake_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
+    executed: list[list[str]] = []
+    agent = tmp_path / "claude"
+    agent.write_text("#!/bin/sh\n", encoding="utf-8")
+    agent.chmod(0o755)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: str(agent))
+    monkeypatch.setattr(
+        cli.os, "execv", lambda _path, argv: executed.append(list(argv))
+    )
+    return executed
+
+
+def test_editor_outside_a_repository_starts_the_agent_without_skills(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    executed = _fake_agent(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "find_repository_root", lambda _: None)
+
+    def no_install(*args: object) -> None:
+        raise AssertionError("installed skills outside a repository")
+
+    monkeypatch.setattr(cli, "install", no_install)
+    url = f"ws://127.0.0.1:41234/#{TOKEN}"
+    cli.main(["claude", "--editor", url, "add", "a", "pedestrian"])
+    assert len(executed) == 1
+    argv = executed[0]
+    config = json.loads(argv[argv.index("--mcp-config") + 1])
+    server = config["mcpServers"][EDITOR_SERVER]
+    assert server["command"] == sys.executable
+    assert server["args"] == ["-m", "autoware_carla_scenario.agent.editor_bridge", url]
+    # The request goes to the agent as it is, not to the write-scenario skill.
+    assert argv[1] == "add a pedestrian"
+
+
+def test_editor_in_a_repository_installs_the_skills_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    executed = _fake_agent(monkeypatch, tmp_path)
+    installed: list[Path] = []
+    monkeypatch.setattr(cli, "find_repository_root", lambda _: tmp_path)
+
+    def fake_install(_agents: object, root: Path) -> list[str]:
+        installed.append(root)
+        return []
+
+    monkeypatch.setattr(cli, "install", fake_install)
+    monkeypatch.chdir(tmp_path)
+    cli.main(["claude", "--editor", f"ws://127.0.0.1:41234/#{TOKEN}"])
+    assert installed == [tmp_path]
+    assert "--mcp-config" in executed[0]
+
+
+def _refuse_to_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Fail a test that installs skills or starts the agent, and keep a
+    regression from installing skills into the checkout."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "install", lambda *_: pytest.fail("installed skills"))
+    monkeypatch.setattr(cli.os, "execv", lambda *_: pytest.fail("started the agent"))
+
+
+def test_a_bad_editor_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _refuse_to_start(monkeypatch, tmp_path)
+    assert cli.main(["claude", "--editor", "http://example.org"]) == 2
+    assert "--editor" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("port", ["0", "70000", "abc"])
+def test_an_editor_url_with_a_bad_port_is_a_usage_error(
+    port: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _refuse_to_start(monkeypatch, tmp_path)
+    url = f"ws://127.0.0.1:{port}/#{TOKEN}"
+    assert cli.main(["claude", "--editor", url]) == 2
+    assert "--editor" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("port", ["0", "70000", "abc"])
+def test_the_bridge_refuses_a_bad_port_before_listening(
+    port: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert editor_bridge.main([f"ws://127.0.0.1:{port}/#{TOKEN}"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("scenario-editor-mcp: ")
+    assert "1-65535" in err or "expected an integer" in err

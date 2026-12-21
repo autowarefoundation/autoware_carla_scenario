@@ -1,15 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """**The driving specification.** This is the file to edit.
 
-Nine formulas in Signal Temporal Logic that say what the vehicle may and may
-not do.  Everything else in the package -- the rollout, the search, the gRPC
-plumbing -- exists so that these can be evaluated on a candidate plan and
-maximised.  Change the behaviour here, not in the planner.
+Eleven formulas in Signal Temporal Logic (twelve with the turn speed cap) that
+say what the vehicle may and may not do, ten more (:func:`build_signalling_rules`)
+that say when it signals a turn or a lane change, and three
+(:func:`build_passing_rules`) that say when it goes round a stopped vehicle.
+Everything else in the package -- the rollout, the search, the gRPC plumbing
+-- exists so that these can be evaluated on a candidate plan and maximised.
+Change the behaviour here, not in the planner.
 
-The file is deliberately nothing but the specification: :class:`Rule` and
-:class:`RuleSet`, which say what a rule *is* and how a set of them is scored,
-live in :mod:`stl_driver.ruleset` and do not need touching to change what the
-car does.
+The file is deliberately nothing but the specification, written in the small
+STL language of :mod:`stl_driver.stl`. The policy builds its rules from the
+functions here and hands them to the Rust core, which evaluates and optimises
+them: editing this file changes how the car drives, with no Rust to rebuild.
+
+The core carries the same rules built in (``core/src/rules.rs``) for the
+callers that have no Python -- the Rust tests -- and
+``tests/test_binding.py`` checks that the two say the same thing, formula for
+formula. An edit here that is meant to stay is made there too; one that is
+an experiment fails that test as a reminder, and drives as edited.
 
 Replacing it wholesale
 ----------------------
@@ -17,7 +26,7 @@ Replacing it wholesale
 alternative specification is a module that offers the same function::
 
     from stl_driver.policy import EgoPolicy
-    from stl_driver.ruleset import RuleSet
+    from stl_driver.rules import RuleSet
     from my_rules import build_rules
 
     policy = EgoPolicy(rules=RuleSet(build_rules(config)))
@@ -41,7 +50,17 @@ How a rule takes part
     Whether a violation may summon the emergency plan, and how the objective
     treats a violation.  See :meth:`RuleSet.objective`.
 
-Every rule reads the ``[T, D]`` signal described in :mod:`stl_driver.signals`,
+``unbounded_penalty``
+    Score a soft rule's violation as a hard rule's is: linearly and without
+    limit, so that however deep the violation, the rule still pulls the plan
+    back.  It does not summon the emergency plan.
+
+``priority``
+    Above 0, where the search ranks the rule ahead of the objective: a plan
+    keeping it (or breaking it least) comes first, after one satisfying every
+    rule.
+
+Every rule reads the ``[T, D]`` signal described by :class:`stl_driver.stl.Col`,
 whose columns are all *slacks* -- quantities that should stay positive -- so
 each rule compares against the constant ``0``.  Speed limits, stop-line
 positions and route lengths change every step; folding them into the column
@@ -52,13 +71,31 @@ at 10 Hz.
 from __future__ import annotations
 
 from stl_driver.config import STLDriverConfig
-from stl_driver.ruleset import Rule, RuleSet, validate_rules
-from stl_driver.signals import Col, column
-from stl_driver.stl_backend import Always, And, Eventually, Implies
+from stl_driver.stl import (
+    Always,
+    And,
+    Col,
+    Eventually,
+    Formula,
+    Implies,
+    Or,
+    PCol,
+    Rule,
+    RuleSet,
+    SCol,
+    column,
+    validate_rules,
+)
 
 # Re-exported so that `from stl_driver.rules import RuleSet` keeps working and
 # a replacement specification can import everything it needs from one place.
-__all__ = ["Rule", "RuleSet", "build_rules"]
+__all__ = ["Rule", "RuleSet", "build_passing_rules", "build_rules", "build_signalling_rules"]
+
+#: The weight of the rules that stop the vehicle short of a line,
+#: `stop_on_red` and `stop_at_stop_line`: one stop is worth what the other is.
+_STOP_WEIGHT = 6.0
+#: Their margin (`stop_on_red` says why it is small).
+_STOP_MARGIN = 0.5
 
 
 def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
@@ -84,6 +121,11 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     route = column("route_slack", Col.ROUTE_SLACK)
     progress = column("progress_slack", Col.PROGRESS_SLACK)
     headroom = column("speed_headroom", Col.SPEED_HEADROOM)
+    obstruction = column("obstruction", Col.OBSTRUCTION)
+    route_end = column("route_end_slack", Col.ROUTE_END_SLACK)
+    zone_headroom = column("zone_headroom", Col.ZONE_HEADROOM)
+    sign_slack = column("sign_slack", Col.SIGN_SLACK)
+    sign = column("sign_gate", Col.SIGN_GATE)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -101,18 +143,44 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     # one satisfies the rule rather than being excused from it -- and a rule
     # that is satisfied still has a gradient, which is what carries the
     # vehicle up to the line instead of leaving it stopped short of it.
+    #
+    # Clearance to what can obstruct us, not to everything: a stopped vehicle
+    # the policy is going round (`stl_driver.passing`) is passed close by on
+    # purpose, and counted here it would excuse standing behind it for ever.
     unobstructed_now = And(
         headway > limits.standstill_gap_m,
-        clearance > limits.liveness_clearance_m,
+        obstruction > limits.liveness_clearance_m,
     )
 
     rules = (
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
+            # Every row is judged, against a limit no lower than the speed
+            # reference there (the rollout's `speed_headroom`,
+            # `rollout::speed_reference`): a comfortable slow-down to the
+            # limit. Over a limit that just dropped below the speed, slowing
+            # down as the reference does is not a violation; slowing down
+            # less is. Judged from t = 0
+            # against the limit itself, the worst row was the first one
+            # whatever the plan did, so braking scored no better than holding
+            # the speed, and the search held it.
             Always(headroom > -limits.speed_tolerance_mps),
             weight=2.0,
             margin=1.0,
+            # Soft -- being over the limit is no emergency -- but a violation
+            # is scored without limit. Saturated like any soft rule's, the
+            # rule's pull died once the vehicle was a couple of m/s over:
+            # under a limit that dropped below its speed, or a stop request,
+            # `makes_progress` still paid for distance, and the vehicle sped
+            # up. All the rule ever asks for is less speed. Braking can still
+            # trade against safety -- less clearance to an actor behind or
+            # crossing -- but to a lower target it never asks for more
+            # braking than the reference's `pace_accel_mps2`, and braking
+            # harder earns it nothing; a stop request, and a speed zone the
+            # comfortable rate no longer reaches in time, ask for more
+            # (`rollout::speed_reference`, docs/RULES.md).
+            unbounded_penalty=True,
             # Checked against the target speed, not the posted limit
             # (`STLDriverConfig.target_speed_mps`): a legal speed more than
             # the tolerance above the cruise speed violates it too.
@@ -142,7 +210,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # light makes this vacuously true at exactly +gate_magnitude
             # instead of at whatever the stop slack happens to be.
             Always(Implies(light > 0.0, stop_slack > 0.0)),
-            weight=6.0,
+            weight=_STOP_WEIGHT,
             # Where having room to spare stops being worth more, and it has to
             # be small for the same reason `collision_free`'s does: at 2.0 the
             # rule paid the vehicle to stay away from the line.
@@ -159,9 +227,40 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # argument changes: the rule is hard, so below zero the penalty
             # stays linear and unbounded, and only the reward for surplus is
             # capped.
-            margin=0.5,
+            margin=_STOP_MARGIN,
             hard=True,
             description="While a red or amber light governs us, never cross its stop line.",
+        ),
+        Rule(
+            "stop_at_stop_line",
+            # A stop line no light governs -- a stop sign's or a road
+            # marking's -- read off the map. The gate is up from the
+            # moment the route is seen to cross the line until the ego has
+            # stood at it for `stop_sign.dwell_s`; the line is then done with
+            # (`core/src/stop_sign.rs`). Weighted, margined and hard as
+            # `stop_on_red`, for the same reasons.
+            Always(Implies(sign > 0.0, sign_slack > 0.0)),
+            weight=_STOP_WEIGHT,
+            margin=_STOP_MARGIN,
+            hard=True,
+            description=(
+                "At a stop line no light governs, stop before it and stand there before going on."
+            ),
+        ),
+        Rule(
+            "stop_at_route_end",
+            # Where a route ends -- one published shorter than
+            # `Limits.route_ends_within_m`, a stop the runtime sends the
+            # vehicle to -- always have room to stop before its end. The
+            # column is the room left at the cap while the route goes on, so
+            # the rule is satisfied and silent there; no gate is needed.
+            Always(route_end > 0.0),
+            weight=6.0,
+            # Small for the reason `stop_on_red`'s is: a larger margin pays
+            # the vehicle to stop short of where it was sent.
+            margin=0.5,
+            hard=True,
+            description="Where the route ends, stop before its end.",
         ),
         # -- safety --------------------------------------------------------
         Rule(
@@ -281,6 +380,211 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             description="Cover a reasonable distance over the planning horizon.",
         ),
     )
+    # -- a law's cap, kept to whatever else it costs ----------------------
+    # Only with one to keep to: the turn speed cap is off by default. Its
+    # priority ranks keeping it above everything but satisfying every rule
+    # (docs/RULES.md, `speed_zone`); the small margin keeps the objective from
+    # paying to stay further under it.
+    if config.turning.speed_mps is not None:
+        rules += (
+            Rule(
+                "speed_zone",
+                Always(zone_headroom > 0.0),
+                weight=1.0,
+                margin=0.05,
+                priority=1,
+                description=(
+                    "Keep under a hard speed zone's limit (a turn through a junction under"
+                    " turning.speed_mps), or slow towards it at limits.pace_accel_mps2."
+                ),
+            ),
+        )
 
     validate_rules(rules, horizon.n_steps)
+    return rules
+
+
+def build_signalling_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
+    """When to show the turn indicators.
+
+    These read a different signal from the driving rules: the route ahead,
+    sampled every `Signalling.sample_m` metres from the ego (:class:`SCol`),
+    so a window such as ``[0, last]`` counts metres of route, not steps of
+    plan. Each is judged at the ego's own point, where the signal also says how
+    far ahead a turn starts and whether the ego has to move across to where it
+    is asked to drive -- the usual traffic-law timings: the indicator from
+    `Signalling.turn_lead_m` (30 m) before a turn, and for
+    `Signalling.lane_change_lead_s` (3 s) before a lane change, which the
+    policy holds the move back for. The policy evaluates the three things it
+    can show -- nothing, left, right -- against them and shows whichever
+    satisfies them best.
+
+    Replace it as :func:`build_rules` is replaced::
+
+        EgoPolicy(signalling_rules=RuleSet(my_build_signalling_rules(config)))
+    """
+    signalling = config.signalling
+    ahead = [0, signalling.last]
+
+    sides = {
+        "left": (
+            SCol.LEFT_SWING,
+            SCol.INDICATE_LEFT,
+            SCol.LIT_LEFT,
+            SCol.LEFT_TURN_LEAD,
+            SCol.LEFT_LANE_CHANGE,
+            SCol.LEFT_ACROSS,
+        ),
+        "right": (
+            SCol.RIGHT_SWING,
+            SCol.INDICATE_RIGHT,
+            SCol.LIT_RIGHT,
+            SCol.RIGHT_TURN_LEAD,
+            SCol.RIGHT_LANE_CHANGE,
+            SCol.RIGHT_ACROSS,
+        ),
+    }
+    swing = {side: column(f"{side}_swing", cols[0]) for side, cols in sides.items()}
+    indicate = {side: column(f"indicate_{side}", cols[1]) for side, cols in sides.items()}
+    lit = {side: column(f"lit_{side}", cols[2]) for side, cols in sides.items()}
+    lead = {side: column(f"{side}_turn_lead", cols[3]) for side, cols in sides.items()}
+    change = {side: column(f"{side}_lane_change", cols[4]) for side, cols in sides.items()}
+    across = {side: column(f"{side}_across", cols[5]) for side, cols in sides.items()}
+
+    def turn(side: str, degrees: float) -> Formula:
+        return Eventually(swing[side] > degrees, interval=ahead)
+
+    def still_across(side: str) -> Formula:
+        return And(lit[side] > 0.0, across[side] > 0.0)
+
+    def rule(name: str, formula: Formula, description: str) -> Rule:
+        return Rule(name, formula, weight=1.0, margin=1.0, description=description)
+
+    rules = (
+        # -- signal before turning ----------------------------------------
+        # From `turn_lead_m` before the turn starts -- at a junction, about
+        # its entry -- and whenever the route swings `on_deg` within
+        # `lookahead_m`, which is where a turn whose start was not seen (the
+        # ego set down on it) is still caught.
+        *(
+            rule(
+                f"signal_{side}_turn",
+                Implies(Or(turn(side, signalling.on_deg), lead[side] > 0.0), indicate[side] > 0.0),
+                f"If a {side} turn starts within {signalling.turn_lead_m:g} m, or the route swings"
+                f" {signalling.on_deg:g} deg or more to the {side} within"
+                f" {signalling.lookahead_m:g} m, show the {side} indicator.",
+            )
+            for side in sides
+        ),
+        # -- keep it on round the corner ----------------------------------
+        # Without these the indicator would go out as soon as the swing left
+        # ahead fell below the threshold that lit it -- about halfway round a
+        # right-angle turn -- and flicker wherever the swing hovers there.
+        *(
+            rule(
+                f"keep_{side}_lit",
+                Implies(And(lit[side] > 0.0, turn(side, signalling.off_deg)), indicate[side] > 0.0),
+                f"Once the {side} indicator is lit, keep it lit while the route still"
+                f" swings {signalling.off_deg:g} deg or more to the {side} ahead.",
+            )
+            for side in sides
+        ),
+        # -- and not otherwise ---------------------------------------------
+        *(
+            rule(
+                f"no_needless_{side}",
+                Implies(
+                    indicate[side] > 0.0,
+                    Or(
+                        turn(side, signalling.off_deg),
+                        lead[side] > 0.0,
+                        change[side] > 0.0,
+                        still_across(side),
+                    ),
+                ),
+                f"Show the {side} indicator only while a {side} turn or lane change is ahead.",
+            )
+            for side in sides
+        ),
+        # -- signal a lane change, and keep it on until across -------------
+        # The policy holds the move back until the indicator has been lit for
+        # `lane_change_lead_s`; these say when it is lit.
+        *(
+            rule(
+                f"signal_{side}_lane_change",
+                Implies(change[side] > 0.0, indicate[side] > 0.0),
+                f"If the ego has to move {signalling.lane_change_min_m:g} m or more to the {side}"
+                f" to where it is asked to drive, show the {side} indicator.",
+            )
+            for side in sides
+        ),
+        *(
+            rule(
+                f"keep_{side}_lit_across",
+                Implies(still_across(side), indicate[side] > 0.0),
+                f"Once the {side} indicator is lit, keep it lit until the ego is within"
+                f" {signalling.lane_change_settled_m:g} m of where it is asked to drive.",
+            )
+            for side in sides
+        ),
+    )
+
+    validate_rules(rules, signalling.n_samples)
+    return rules
+
+
+def build_passing_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
+    """When to go round a stopped vehicle in our lane.
+
+    These read the ego's recent past, sampled every `Passing.sample_s` from
+    now backwards (:mod:`stl_driver.passing`): index 0 is now, so
+    ``□[0, last]`` reads "for the whole of the last `Passing.wait_s`". The
+    policy evaluates staying and passing against them and does whichever
+    satisfies them better; passing shifts the route round the vehicle, and
+    the driving rules -- `collision_free` above all -- plan the manoeuvre.
+
+    Replace it as :func:`build_rules` is replaced::
+
+        EgoPolicy(passing_rules=RuleSet(my_build_passing_rules(config)))
+    """
+    passing = config.passing
+    waited = [0, passing.last]
+
+    blocked = column("blocked", PCol.BLOCKED)
+    parked = column("parked", PCol.PARKED)
+    red = column("red", PCol.RED)
+    do_pass = column("pass", PCol.PASS)
+    passing_now = column("passing", PCol.PASSING)
+
+    rules = (
+        Rule(
+            "pass_a_parked_vehicle",
+            Implies(
+                Always(And(And(blocked > 0.0, parked > 0.0), red < 0.0), interval=waited),
+                do_pass > 0.0,
+            ),
+            weight=1.0,
+            margin=1.0,
+            description=(
+                "If a parked vehicle -- off the lane's centre, along the lane, passable --"
+                f" has blocked us for {passing.wait_s:g} s with no red light, go round it."
+            ),
+        ),
+        Rule(
+            "finish_the_pass",
+            Implies(And(passing_now > 0.0, blocked > 0.0), do_pass > 0.0),
+            weight=1.0,
+            margin=1.0,
+            description="Once going round a vehicle, keep going round it until it is behind us.",
+        ),
+        Rule(
+            "pass_only_what_blocks",
+            Implies(do_pass > 0.0, blocked > 0.0),
+            weight=1.0,
+            margin=1.0,
+            description="Leave the lane only while a stopped vehicle blocks it.",
+        ),
+    )
+
+    validate_rules(rules, passing.n_samples)
     return rules

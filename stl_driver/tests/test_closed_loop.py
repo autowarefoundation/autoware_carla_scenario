@@ -38,12 +38,9 @@ pytestmark = pytest.mark.slow
 
 @functools.cache
 def shared_policy() -> EgoPolicy:
-    """One policy for the module, warmed up as a runtime should load it.
-
-    On a cold torch cache the compile takes longer than the loop's deadline
-    for ``start_session``, and it is paid per instance; every session resets
-    the per-rollout state, as it would for a runtime's scenarios.
-    """
+    """One policy for the module, loaded as a runtime should load it; every
+    session resets the per-rollout state, as it would for a runtime's
+    scenarios."""
     return warmed_up_policy()
 
 
@@ -374,3 +371,128 @@ def test_the_fallback_is_not_needed_on_an_ordinary_rollout(monkeypatch):
     monkeypatch.setattr(policy, "drive", recording)
     run_rollout(steps=150)
     assert sum(fallbacks) == 0.0
+
+
+def test_an_actor_with_a_non_finite_reading_does_not_end_the_rollout():
+    """One actor's NaN used to fail every drive call over the RPC (#3626).
+
+    It is dropped instead and the rest of the scene is still driven by: the
+    parked car stops the ego as it does without the broken actor beside it.
+    """
+
+    class BrokenActorWorld(ObstacleWorld):
+        def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+            data = super().environment(pose, now_us)
+            data.actors.append(
+                CarlaActorState(
+                    track_id="broken",
+                    type_id="walker.pedestrian.0001",
+                    pose_local_to_aabb=PoseProto(
+                        vec=Vec3(x=float("nan"), y=0.0, z=0.0),
+                        quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                    ),
+                    aabb=AABB(size_x=0.5, size_y=0.5, size_z=1.8),
+                    dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=0.0, z=0.0)),
+                )
+            )
+            return data
+
+    world = BrokenActorWorld(obstacle_station_m=35.0)
+    rollout = run_rollout(world, steps=220)
+    assert len(rollout.poses) == 220
+    closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
+    assert closest > 3.0
+    assert rollout.speeds[-10:].mean() < 1.5
+
+
+def test_a_parked_car_with_a_non_finite_velocity_and_size_is_still_stopped_behind():
+    """Its position is known, so it is not dropped: a zero velocity and a
+    fallback size keep it an obstacle the ego stops for (#3626)."""
+
+    class BrokenReadingsWorld(ObstacleWorld):
+        def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+            data = super().environment(pose, now_us)
+            data.actors[0].dynamic_state.linear_velocity.y = float("nan")
+            data.actors[0].aabb.size_x = float("inf")
+            return data
+
+    world = BrokenReadingsWorld(obstacle_station_m=35.0)
+    rollout = run_rollout(world, steps=220)
+    closest = np.linalg.norm(rollout.positions - world.obstacle_xy, axis=1).min()
+    assert closest > 3.0
+    assert rollout.speeds[-10:].mean() < 1.5
+
+
+# ---------------------------------------------------------------------------
+# A stop line no traffic light governs
+# ---------------------------------------------------------------------------
+
+
+class StopSignWorld(FakeWorld):
+    """A straight road whose map set lists a stop line no light governs
+    (in its manifest, as autoware_carla_scenario writes it): the policy
+    finds it on the map, as it would in a run."""
+
+    def __init__(self, *args, map_id: str, **kwargs) -> None:
+        kwargs.setdefault("route", straight_then_curve_route(straight_m=150.0))
+        super().__init__(*args, **kwargs)
+        self.map_id = map_id
+
+    def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+        data = super().environment(pose, now_us)
+        data.map_id = self.map_id
+        return data
+
+
+def test_it_stops_at_a_stop_line_stands_and_goes_on(tmp_path):
+    """A full stop, the front at or before the line, a stand of at least
+    `stop_sign.dwell_s` at under the scenario conditions' standstill speed,
+    and then on past the line, not stopping for it again."""
+    import json
+
+    from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
+    from tests.test_road import _MAP_ID, _write_map_set
+
+    _write_map_set(tmp_path)
+    line_m = 40.0
+    directory = tmp_path / _MAP_ID
+    ego_lane = [[-50.0, 1.75], [1600.0, 1.75], [1600.0, -1.75], [-50.0, -1.75]]
+    line = {
+        "kind": "stop_sign",
+        "points": [[line_m, -1.75], [line_m, 1.75]],
+        "lanelets": [{"id": 100, "s": line_m + 50.0, "outline": ego_lane, "heading_rad": 0.0}],
+    }
+    (directory / "stop_lines.json").write_text(
+        json.dumps({"version": STOP_LINES_VERSION, "stop_lines": [line]})
+    )
+    manifest = json.loads((directory / MANIFEST_FILE).read_text())
+    manifest["stop_lines"] = {"path": "stop_lines.json", "version": STOP_LINES_VERSION}
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
+    policy = shared_policy()
+    settings = policy.config.stop_sign
+    front = policy.config.limits.ego_front_m()
+    policy.map_dir = str(tmp_path)
+    try:
+        rollout = run_rollout(StopSignWorld(map_id=_MAP_ID, speed_limit_mps=8.0), steps=260)
+    finally:
+        policy.map_dir = None
+
+    stations = np.asarray(rollout.stations_m)
+    still = rollout.speeds <= settings.standstill_mps
+    # The longest run of steps at a standstill once under way.
+    runs, run = [], 0
+    for k, s in enumerate(still):
+        run = run + 1 if s and stations[k] > 1.0 else 0
+        runs.append(run)
+    longest = max(runs)
+    longest_end = runs.index(longest)
+    stood_s = longest * 0.1
+    stood_at = stations[longest_end]
+    assert stood_s >= settings.dwell_s - 1e-9, stood_s
+    assert stood_at + front <= line_m, (stood_at, front)
+    assert line_m - (stood_at + front) < 2.5, (stood_at, front)
+    # Before that stand the front never reached the line.
+    assert stations[: longest_end + 1].max() + front <= line_m + 1e-6
+    # And on past the line, never standing at it again.
+    assert stations[-1] > line_m + 15.0
+    assert not still[longest_end + 1 :].any()

@@ -18,7 +18,9 @@ with exit status 2: every case after it would be refused for the same reason.
 A sweep whose config sets a value its runs refuse (``t4scene.step_s`` that is
 not a multiple of the tick, a negative ``server.cooldown_max_retries``, ...),
 or asks for an extra that is not installed, exits 2 before any case is forked
-(:func:`_refuse_before_forking`).
+(:func:`_refuse_before_forking`).  So does one whose command line sweeps a
+value the Hydra way (``seed=1,2``), which every case would be given and none
+would compose with (:func:`_refuse_hydra_sweep_overrides`, #3740).
 A sweep with no case to run (nothing expanded, or ``--resume-from`` past the
 last case) raises :class:`SweepFailedError` too, before anything runs.
 
@@ -82,7 +84,7 @@ from ..gate.errored import written_since
 from ..gate.sweep_plan import write_sweep_plan
 from ..rerun import RerunUnavailableError
 from ..run_outputs import run_output_stems as _run_output_stems
-from ..ui.case_paths import last_result_path
+from ..run_results.case_paths import last_result_path
 from ..value_text import shown
 from .expand import (
     EMPTY_SWEEP_MESSAGE,
@@ -90,7 +92,9 @@ from .expand import (
     check_constraint_keys,
     check_sweep_shape,
     environment_rules,
+    SweepMap,
     expand_sweep,
+    hydra_sweep_overrides,
     load_sweep_map,
     config_lookup,
     scenario_name,
@@ -233,7 +237,7 @@ def _resume_from(config_value: Any, env_value: str | None) -> int:
 def _read_verdict(output_dir: Path, since: float | None = None) -> bool | None:
     """The verdict of the scenario result JSON the case just launched wrote in
     its job's output directory: the last run's
-    (:func:`..ui.case_paths.last_result_path`), and, given *since* (when the
+    (:func:`..run_results.case_paths.last_result_path`), and, given *since* (when the
     attempt's unfinished marker was written), only one written no earlier
     (:func:`..gate.errored.written_since`): an earlier attempt's or run's is
     no verdict of this one (#2416).  A retry
@@ -443,6 +447,29 @@ def _refuse_before_forking(cfg: DictConfig) -> None:
         sys.exit(_REFUSED_EXIT_CODE)
     except (RerunUnavailableError, T4UnavailableError) as exc:
         print(exc, file=sys.stderr)  # noqa: T201
+        sys.exit(_REFUSED_EXIT_CODE)
+
+
+def _refuse_hydra_sweep_overrides(arguments: list[str]) -> None:
+    """Exit :data:`_REFUSED_EXIT_CODE`, naming them, when *arguments* (the
+    command line's overrides) hold a Hydra sweep (``seed=1,2``,
+    ``'seed=range(0,8)'``; :func:`.expand.hydra_sweep_overrides`).
+
+    The sweeper expands the scenario's ``sweep:``, not the command line's
+    values: each case would be given the override as it is, and every one
+    would fail to compose, asking for the ``--multirun`` already given
+    (#3740).  Refused as ``scenario-expand`` refuses it (#3493), with one
+    line on stderr, before any map is loaded or case forked.
+    """
+    swept = hydra_sweep_overrides(arguments)
+    if swept:
+        print(  # noqa: T201
+            "Error: the lanelet_constraint sweeper does not expand Hydra sweep "
+            f"overrides ({', '.join(swept)}): enumerate the values in the "
+            "scenario's sweep (sweep.constraints: {<key>: [{type: values, "
+            "values: [...]}]}) or run each value with its own command",
+            file=sys.stderr,
+        )
         sys.exit(_REFUSED_EXIT_CODE)
 
 
@@ -674,8 +701,10 @@ class LaneletConstraintSweeper(Sweeper):
                 them failed or timed out; or at once, when the sweep has no
                 case to run (none expanded, or ``--resume-from`` past the
                 last).
-            SystemExit: With status 2, at once, when the sweep sets a config
-                value its runs refuse, a ``sweep.job_timeout_seconds`` or
+            SystemExit: With status 2, at once, when the command line holds
+                a Hydra sweep override (``seed=1,2``), which every case would
+                be given, or when the sweep sets a config value its runs
+                refuse, a ``sweep.job_timeout_seconds`` or
                 ``sweep.resume_from`` (or ``SWEEP_RESUME_FROM``) it refuses,
                 or asks for Rerun recordings or T4 datasets without the
                 extra, or when a case is refused;
@@ -724,6 +753,11 @@ class LaneletConstraintSweeper(Sweeper):
         assert self.launcher is not None
 
         cfg = self.config
+
+        # A Hydra sweep on the command line (`seed=1,2`) is no case of the
+        # scenario's sweep: given to every case, it would fork each to fail
+        # composing (#3740).  Refused first, as it needs no config.
+        _refuse_hydra_sweep_overrides(arguments)
 
         # A `sweep` that is not a mapping is the sweep's own refusal, as in
         # step 1, before step 0 refuses it as a config value a run refuses
@@ -778,13 +812,13 @@ class LaneletConstraintSweeper(Sweeper):
         # (#1447), in one line (#1705).  Only a lanelet constraint or a route
         # search reads it: a sweep drawing from the ODD or from distributions
         # alone needs none, as expand_config does not load one (#2607).
-        lanelet_map: Any = None
+        loaded = SweepMap(None, None)
         if sweep_dict.get("route") or any(
             not is_distribution(constraint_list)
             for constraint_list in (sweep_dict.get("constraints") or {}).values()
         ):
             try:
-                lanelet_map = load_sweep_map(
+                loaded = load_sweep_map(
                     OmegaConf.select(cfg, "map"), prefix="LaneletConstraintSweeper: "
                 )
             except ValueError as exc:
@@ -798,7 +832,7 @@ class LaneletConstraintSweeper(Sweeper):
                 tuple(case)
                 for case in expand_sweep(
                     sweep_dict,
-                    lanelet_map,
+                    loaded.lanelet_map,
                     arguments,
                     odd=odd,
                     controls=controls,
@@ -807,6 +841,7 @@ class LaneletConstraintSweeper(Sweeper):
                     environment_rules=environment_rules(cfg),
                     scenario=scenario_name(cfg),
                     config_value=config_lookup(cfg),
+                    lanelet2_path=loaded.lanelet2_path,
                 )
             ]
         except ValueError as exc:

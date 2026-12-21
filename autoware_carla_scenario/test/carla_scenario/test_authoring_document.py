@@ -49,6 +49,17 @@ from autoware_carla_scenario.authoring.starter import blank_document, new_docume
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 
+from ._searched_starter import searched_cut_in
+
+
+def _cut_in_only() -> ScenarioDocument:
+    """The starter with the cut-in as its only action: NPC1's lane then holds
+    one card, which the layout tests move about."""
+    document = new_document()
+    document.actions = document.actions[:1]
+    document.sync_layout()
+    return document
+
 
 class TestStarterDocuments:
     def test_cut_in_example_is_valid(self) -> None:
@@ -59,16 +70,33 @@ class TestStarterDocuments:
         report = validate_document(blank_document())
         assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
 
-    def test_cut_in_example_exercises_every_spawn_feature(self) -> None:
-        """The starter is the tutorial; if it stops showing a feature, say so."""
+    def test_cut_in_example_is_the_same_run_every_time(self) -> None:
+        """The starter is the tutorial, and its cut-in has to happen: both
+        vehicles spawn at fixed places, NPC1 in the lane to the ego's right
+        (184 beside 183), and the cut-in waits for NPC1 to be ahead."""
         document = new_document()
-        npc = document.entity("npc1")
-        assert npc is not None
-        assert npc.spawn.mode == "constraint_search"
-        assert npc.spawn.constraints
-        assert npc.spawn.s.mode == "derived"
-        assert npc.spawn.s.binding is not None
-        assert any(a.trigger is not None for a in document.actions)
+        npc, ego = document.entity("npc1"), document.ego
+        assert npc is not None and ego is not None
+        assert (ego.spawn.mode, ego.spawn.lanelet_id, ego.spawn.s.value) == (
+            "fixed",
+            183,
+            20.0,
+        )
+        assert (npc.spawn.mode, npc.spawn.lanelet_id, npc.spawn.s.value) == (
+            "fixed",
+            184,
+            0.0,
+        )
+        cut_in = document.actions[0]
+        assert (cut_in.type, cut_in.actor) == ("lane_change", "npc1")
+        assert cut_in.params["direction"] == "left"
+        assert cut_in.trigger is not None
+        assert cut_in.trigger.type == "entity_distance"
+        assert cut_in.trigger.params["distance"] == -8.0
+        assert cut_in.trigger.params["signed"] is True
+        holds = {a.actor: a.params["target_speed_kmh"] for a in document.actions[1:]}
+        assert holds == {"npc1": 30.0, "ego": 10.0}
+        assert validate_document(document).ok
 
     @pytest.mark.parametrize("make", [new_document, blank_document])
     def test_map_paths_ignore_the_map_config_variables(
@@ -84,6 +112,68 @@ class TestStarterDocuments:
         document = make()
         assert document.map.lanelet2_path == "data/nishishinjuku.osm"
         assert document.map.xodr_path == "data/nishishinjuku_carla.xodr"
+
+
+class TestDocumentTimeout:
+    """The document's ``timeout_seconds`` is what ends a run (#3834)."""
+
+    @staticmethod
+    def _timeout_card(seconds: float) -> ConditionNode:
+        return ConditionNode(type="timeout", params={"timeout_seconds": seconds})
+
+    @staticmethod
+    def _timeout_warnings(document: ScenarioDocument) -> list[str]:
+        return [
+            i.path
+            for i in validate_document(document).warnings
+            if "Timeout card" in i.message
+        ]
+
+    def test_the_starter_has_no_timeout_card(self) -> None:
+        """A fixed card would end the run before a raised timeout could."""
+        document = new_document()
+        assert [c.type for c in document.assertions.fail_conditions] == ["collision"]
+        compiled = compile_document(document)
+        assert [c.spec.type_id for c in compiled.fail_conditions] == ["collision"]
+
+    def test_no_fail_condition_is_no_warning(self) -> None:
+        """The document's own timeout still ends such a run."""
+        document = blank_document()
+        document.assertions.fail_conditions = []
+        report = validate_document(document)
+        assert report.ok
+        assert not [i for i in report.warnings if i.path == "assertions.fail"]
+
+    def test_a_shorter_timeout_card_is_a_warning(self) -> None:
+        document = new_document()
+        document.timeout_seconds = 60.0
+        card = self._timeout_card(30.0)
+        document.assertions.fail_conditions.append(card)
+        report = validate_document(document)
+        assert report.ok
+        (warning,) = [i for i in report.warnings if "Timeout card" in i.message]
+        assert warning.path == "assertions.fail[1].timeout_seconds"
+        assert warning.object_id == card.id
+        assert "30 s" in warning.message and "60 s" in warning.message
+
+    @pytest.mark.parametrize("seconds", [30.0, 45.0])
+    def test_a_timeout_card_no_shorter_is_no_warning(self, seconds: float) -> None:
+        document = new_document()
+        document.assertions.fail_conditions.append(self._timeout_card(seconds))
+        document.timeout_seconds = 30.0
+        assert not self._timeout_warnings(document)
+
+    def test_a_nested_timeout_card_is_no_warning(self) -> None:
+        """Under a composite it need not end the run by itself."""
+        document = new_document()
+        document.timeout_seconds = 60.0
+        document.assertions.fail_conditions.append(
+            ConditionNode(
+                type="and",
+                children=[self._timeout_card(10.0), ConditionNode(type="collision")],
+            )
+        )
+        assert not self._timeout_warnings(document)
 
 
 class TestNodeIds:
@@ -165,7 +255,7 @@ class TestNodeIds:
         )
         assert self._id_errors(document) == [
             (
-                "actions[1]",
+                f"actions[{len(document.actions) - 1}]",
                 f"Duplicate action id {document.actions[0].id!r}: the action at "
                 "actions[0] has it too.",
             )
@@ -239,7 +329,7 @@ class TestRoundTrip:
     @staticmethod
     def _non_finite_document() -> ScenarioDocument:
         """The cut-in example with a non-finite number in every kind of params."""
-        document = new_document()
+        document = searched_cut_in()
         action = document.actions[0]
         action.params["start_after_m"] = float("nan")
         action.params["lane_change_length_m"] = float("inf")
@@ -461,7 +551,7 @@ class TestLayoutIsPresentationOnly:
         assert with_layout.roles == without_layout.roles
 
     def test_column_hints_only_reorder_the_lane(self) -> None:
-        document = new_document()
+        document = _cut_in_only()
         action = document.actions[0]
         document.ui.set_column(action.id, 7)
         assert document.actions_for("npc1")[0].id == action.id
@@ -473,7 +563,7 @@ class TestLayoutIsPresentationOnly:
         The ego's own track is empty in between, so the gap has to survive into
         the rendered lane rather than being packed away.
         """
-        document = new_document()
+        document = _cut_in_only()
         action = document.actions[0]
         document.ui.set_column(action.id, 2)
         slots = document.action_slots("npc1")
@@ -519,7 +609,7 @@ class TestLayoutIsPresentationOnly:
         they really do run alongside each other; spreading them across two
         columns would draw an order the runtime does not have.
         """
-        document = new_document()
+        document = _cut_in_only()
         first = document.actions[0]
         second = ActionNode(id="a_second", type="lane_change", actor="npc1")
         document.actions.append(second)
@@ -781,7 +871,7 @@ class TestValidation:
         document = new_document()
         action = document.actions[0]
         assert action.trigger is not None
-        action.trigger.children[0].params["target"] = "ghost"
+        action.trigger.params["target"] = "ghost"
         assert any(
             "unknown entity" in i.message for i in validate_document(document).errors
         )
@@ -801,7 +891,7 @@ class TestValidation:
         )
 
     def test_a_childless_composition_is_an_error(self) -> None:
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [ConstraintNode(type="not")]
@@ -812,7 +902,7 @@ class TestValidation:
 
     def test_an_overfull_wrapper_is_an_error(self) -> None:
         """``not`` takes one child, so a second one is rejected rather than dropped."""
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [
@@ -830,7 +920,7 @@ class TestValidation:
         )
 
     def test_a_leaf_constraint_takes_no_children(self) -> None:
-        document = new_document()
+        document = searched_cut_in()
         npc = document.entity("npc1")
         assert npc is not None
         npc.spawn.constraints = [
@@ -856,7 +946,7 @@ class TestValidation:
 
     def test_a_second_constraint_search_warns_about_the_sweeper_limit(self) -> None:
         """The sweeper enumerates one target key; the rest keep their defaults."""
-        document = new_document()
+        document = searched_cut_in()
         ego = document.ego
         assert ego is not None
         ego.spawn = SpawnSpec(
@@ -1093,7 +1183,7 @@ class TestCompilation:
         compiled = compile_document(new_document())
         trigger = compiled.actions[0].trigger
         assert trigger is not None
-        distance = trigger.children[0]
+        distance = trigger
         assert distance.params["source"] == "npc1"
         assert distance.params["target"] == EGO_ROLE
 
@@ -1106,7 +1196,10 @@ class TestCompilation:
 
     def test_warnings_survive_compilation(self) -> None:
         document = new_document()
-        document.assertions.fail_conditions = []
+        # A Timeout card shorter than the document's timeout is a warning.
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="timeout", params={"timeout_seconds": 10.0})
+        )
         assert compile_document(document).warnings
 
 
@@ -1208,65 +1301,6 @@ class TestEnvironmentTrack:
             )
 
 
-class TestAddingToTheInitPhase:
-    """A card added to the init cell stays in the init cell.
-
-    Reported from the editor: adding a second action to init made it vanish.
-    It had not vanished -- the add control's phase was dropped on the way in,
-    so the card was created on the tick loop and drawn out on the step track,
-    where it then warned about firing on the first tick.
-    """
-
-    @staticmethod
-    def _document():
-        from autoware_carla_scenario.authoring.models import Entity, ScenarioDocument
-
-        document = ScenarioDocument(id="s", title="s")
-        document.entities.append(Entity(id="npc1", kind="vehicle"))
-        return document
-
-    def test_the_requested_phase_is_honoured(self):
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-
-        first = service.add_action(document, "lane_change", "npc1", "init")
-        second = service.add_action(document, "lane_change", "npc1", "init")
-
-        assert [first.phase, second.phase] == ["init", "init"]
-        assert [a.id for a in document.init_actions("npc1")] == [first.id, second.id]
-
-    def test_init_actions_take_no_step(self):
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-
-        service.add_action(document, "lane_change", "npc1", "init")
-        stepped = service.add_action(document, "lane_change", "npc1", "pre_tick")
-        document.sync_layout()
-
-        # The run's own first card is step 1, not step 2.
-        assert document.ui.column_of(stepped.id) == 0
-        assert document.action_slots("npc1") == [[stepped]]
-
-    def test_an_init_action_is_not_warned_about_firing_immediately(self):
-        from autoware_carla_scenario.authoring.validator import validate_document
-        from autoware_carla_scenario.editor.service import EditorService
-
-        document = self._document()
-        service = EditorService.__new__(EditorService)
-        service.add_action(document, "lane_change", "npc1", "init")
-        service.add_action(document, "lane_change", "npc1", "init")
-        document.sync_layout()
-
-        report = validate_document(document)
-        assert not [
-            w for w in report.warnings if "fires on the first tick" in w.message
-        ]
-
-
 class TestWaitingOnAnInitAction:
     """An init action sets no column floor for what waits on it (#3477).
 
@@ -1277,38 +1311,31 @@ class TestWaitingOnAnInitAction:
 
     @staticmethod
     def _document():
-        from autoware_carla_scenario.editor.service import EditorService
+        from autoware_carla_scenario.authoring.models import ActionNode, Entity
 
-        service = EditorService.__new__(EditorService)
         document = ScenarioDocument(id="s", title="s")
-        service.add_entity(document, "ego")
-        npc = service.add_entity(document, "vehicle")
-        assert document.ego is not None
-        init = service.add_action(document, "set_speed", npc.id, "init")
-        waiting = service.add_action(document, "set_speed", document.ego.id)
-        waiting.trigger = ConditionNode(type="action_state", params={"action": init.id})
-        return document, service, init, waiting
+        document.entities.append(Entity(id="ego", kind="ego"))
+        document.entities.append(Entity(id="npc1", kind="vehicle"))
+        init = ActionNode(type="set_speed", actor="npc1", phase="init")
+        waiting = ActionNode(
+            type="set_speed",
+            actor="ego",
+            trigger=ConditionNode(type="action_state", params={"action": init.id}),
+        )
+        document.actions.extend([init, waiting])
+        return document, init, waiting
 
     def test_the_dependent_stays_in_step_one(self):
-        document, _, _, waiting = self._document()
+        document, _, waiting = self._document()
         document.sync_layout()
 
         assert document.ui.column_of(waiting.id) == 0
         assert document.ego is not None
         assert document.action_slots(document.ego.id) == [[waiting]]
 
-    def test_the_dependent_moves_back_to_step_one(self):
-        document, service, _, waiting = self._document()
-        document.sync_layout()
-        service.move_action(document, waiting.id, 1)
-        assert document.ui.column_of(waiting.id) == 1
-
-        service.move_action(document, waiting.id, -1)
-        assert document.ui.column_of(waiting.id) == 0
-
     def test_a_stored_column_for_the_init_action_sets_no_floor(self):
         """A hand-written file may store a node for an init action."""
-        document, _, init, waiting = self._document()
+        document, init, waiting = self._document()
         document.ui.set_column(init.id, 3)
         document.ui.set_column(waiting.id, 0)
 
@@ -1320,17 +1347,18 @@ class TestWaitingOnAnInitAction:
             if w.path.endswith(".column_hint")
         ]
 
-    def test_moving_the_init_action_writes_no_column(self):
-        document, service, init, _ = self._document()
+    def test_the_init_action_gets_no_column(self):
+        document, init, _ = self._document()
         document.sync_layout()
 
-        service.move_action(document, init.id, 1)
         assert init.id not in document.ui.nodes
 
     def test_a_tick_dependency_still_sets_the_floor(self):
-        document, service, init, waiting = self._document()
-        npc = document.ordered_entities()[-1]
-        tick = service.add_action(document, "set_speed", npc.id)
+        from autoware_carla_scenario.authoring.models import ActionNode
+
+        document, init, waiting = self._document()
+        tick = ActionNode(type="set_speed", actor="npc1")
+        document.actions.append(tick)
         waiting.trigger = ConditionNode(
             type="all",
             children=[
@@ -1342,8 +1370,6 @@ class TestWaitingOnAnInitAction:
 
         assert document.ui.column_of(tick.id) == 0
         assert document.ui.column_of(waiting.id) == 1
-        service.move_action(document, waiting.id, -1)
-        assert document.ui.column_of(waiting.id) == 1
 
 
 class TestInitTakesNoCondition:
@@ -1354,50 +1380,18 @@ class TestInitTakesNoCondition:
     already true would silently never run.
     """
 
-    @staticmethod
-    def _document_with_an_init_action():
-        from autoware_carla_scenario.authoring.models import Entity, ScenarioDocument
-        from autoware_carla_scenario.editor.service import EditorService
+    def test_a_hand_edited_document_is_rejected(self):
+        from autoware_carla_scenario.authoring.models import (
+            ActionNode,
+            ConditionNode,
+            Entity,
+        )
+        from autoware_carla_scenario.authoring.validator import validate_document
 
         document = ScenarioDocument(id="s", title="s")
         document.entities.append(Entity(id="npc1", kind="vehicle"))
-        service = EditorService.__new__(EditorService)
-        action = service.add_action(document, "lane_change", "npc1", "init")
-        return document, service, action
-
-    def test_a_condition_cannot_be_attached_to_one(self):
-        import pytest
-
-        from autoware_carla_scenario.editor.service import EditorError
-
-        document, service, action = self._document_with_an_init_action()
-
-        with pytest.raises(EditorError, match="initialization phase"):
-            service.add_condition(document, f"trigger:{action.id}", "elapsed_time")
-
-        assert action.trigger is None
-
-    def test_an_action_that_waits_cannot_move_into_init(self):
-        import pytest
-
-        from autoware_carla_scenario.editor.service import EditorError
-
-        document, service, action = self._document_with_an_init_action()
-        action.phase = "pre_tick"
-        service.add_condition(document, f"trigger:{action.id}", "elapsed_time")
-
-        with pytest.raises(EditorError, match="Remove the trigger first"):
-            service.update_action(document, action.id, {"phase": "init"})
-
-        # Refused, not silently repaired by deleting what the author wrote.
-        assert action.phase == "pre_tick"
-        assert action.trigger is not None
-
-    def test_a_hand_edited_document_is_rejected(self):
-        from autoware_carla_scenario.authoring.models import ConditionNode
-        from autoware_carla_scenario.authoring.validator import validate_document
-
-        document, _, action = self._document_with_an_init_action()
+        action = ActionNode(type="lane_change", actor="npc1", phase="init")
+        document.actions.append(action)
         action.trigger = ConditionNode(type="elapsed_time", params={"duration": 1.0})
 
         report = validate_document(document)

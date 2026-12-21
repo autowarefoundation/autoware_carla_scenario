@@ -19,15 +19,15 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
-from .authoring.models import Entity, ScenarioDocument, color_attribute
+from .authoring.models import PROP_KINDS, Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
 from .action_state import ActionState
-from .actions.base import TickTiming
+from .actions.base import TickTiming, check_required_blueprints
 from .conditions import TimeoutCondition
 from .signals import (
     build_controllers,
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from .conditions import ScenarioResult
     from .coordinate import OpenDrivePose
     from .gate.record import GateRecord
-    from .route.model import RouteMatch
+    from .route.model import EgoStopSpec, RouteMatch
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +149,15 @@ class DeclarativeScenarioConfig:
             parameters drawn for the case, which its gate case does not key
             by).  Empty -- a run that was not expanded -- searches the map the run
             is on and takes the document's ``route.match_index``.
+        route_exclude: The lanelets a run that was not expanded keeps its
+            route off, as ``scenario-expand`` keeps its cases off those
+            ``sweep.exclude`` names (#3835): a match is skipped when the ego's
+            spawn or goal lanelet, or any lanelet of the route, is one of
+            them, and ``route.match_index`` counts the matches left -- the
+            expansion's cases, in its order.  An export writes
+            ``${map.no_3d_model_lanelet_ids}``, the list its ``sweep.exclude``
+            names for those keys; an expanded case, given its match, does not
+            read it.
         params: The document's parameter values, ``{name: value}``
             (``scenario.params.<name>``), each in place of its default;
             ``None`` leaves the default.  A case of the document's sweep
@@ -165,8 +174,14 @@ class DeclarativeScenarioConfig:
     spawn_overrides: dict[str, Any] = field(default_factory=dict)
     param_overrides: dict[str, Any] = field(default_factory=dict)
     route: dict[str, Any] = field(default_factory=dict)
+    route_exclude: list[int] = field(default_factory=list)
     params: dict[str, Any] = field(default_factory=dict)
     case_tags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Refuse a spawn override's field other than ``lanelet_id`` / ``s``
+        (:func:`check_spawn_override_fields`, #3879)."""
+        check_spawn_override_fields(self.spawn_overrides)
 
 
 class DeclarativeScenario(BaseScenario):
@@ -291,7 +306,8 @@ class DeclarativeScenario(BaseScenario):
         Only null leaves a value as the document has it.  ``lanelet_id`` is a
         whole number (``int()`` alone read ``2.7`` as 2 and ``true`` as 1) and
         ``s`` a finite number, not a boolean or a blank (#2143); an override
-        that is not a mapping is refused, naming its key.
+        that is not a mapping is refused, naming its key, as is a field other
+        than those two (:func:`check_spawn_override_fields`).
 
         An unknown entity is logged and skipped, a stale override being the
         run's opinion about a document.  The ego's is refused unless every
@@ -308,6 +324,9 @@ class DeclarativeScenario(BaseScenario):
         overrides = self._config.spawn_overrides or {}
         if not overrides:
             return
+        # Checked again: the config may have been written to since it was
+        # built.
+        check_spawn_override_fields(overrides)
         # odd.sampler pulls openodd in; only a run with overrides needs it.
         from .odd.sampler import whole_number_setting  # noqa: PLC0415
 
@@ -518,17 +537,21 @@ class DeclarativeScenario(BaseScenario):
 
         The match an expansion wrote (``scenario.route``) is taken as it is;
         the ego's spawn and goal came with it.  Without one the route search
-        runs on the loaded map and match ``route.match_index`` is taken, the
-        ego spawning ``ego_spawn_s`` along it and -- unless the run named a
-        goal -- sent to its end.  Either way the route becomes the scenario's
+        runs on the loaded map and match ``route.match_index`` is taken of
+        the matches an expansion would make cases of -- those the ego can be
+        placed on, none through a lanelet of ``scenario.route_exclude``
+        (:func:`~autoware_carla_scenario.sweeper.expand.placed_route_matches`,
+        #3835) -- the ego spawning ``ego_spawn_s`` along it and -- unless the
+        run named a goal -- sent to its end.  Either way the route becomes the scenario's
         (:func:`~autoware_carla_scenario.route.set_scenario_route`), and the ego
         is sent along it: an Autoware ego through the route's lanelets as
         waypoints, an ego the TrafficManager drives by a turn at each of the
         route's junctions as it comes to it.
 
         Raises:
-            ValueError: If the map has no matching route, or fewer matches than
-                ``match_index`` asks for.
+            ValueError: If ``scenario.route_exclude`` is not a list of whole
+                numbers, the map has no matching route, every match is
+                skipped, or fewer are left than ``match_index`` asks for.
         """
         from .coordinate.map_manager import MapManager  # noqa: PLC0415
         from .route import clear_scenario_route, set_scenario_route  # noqa: PLC0415
@@ -538,7 +561,7 @@ class DeclarativeScenario(BaseScenario):
         search = self._document.route
         if search is None:
             return
-        from .route.frame import RouteFrame, ego_placement  # noqa: PLC0415
+        from .route.frame import RouteFrame  # noqa: PLC0415
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
@@ -561,28 +584,67 @@ class DeclarativeScenario(BaseScenario):
         # Route s of the ego's spawn, when the run placed it along the route.
         placed_at: Optional[float] = None
         if match is None:
+            from .authoring.hydra_config import ROUTE_EXCLUDED_KEYS  # noqa: PLC0415
             from .route.search import find_route_matches  # noqa: PLC0415
+            from .sweeper.expand import placed_route_matches  # noqa: PLC0415
 
-            matches = find_route_matches(spec, lanelet_map, routing_graph)
+            excluded = _route_exclude_setting(self._config.route_exclude)
+            matches = find_route_matches(
+                spec,
+                lanelet_map,
+                routing_graph,
+                lanelet2_path=manager.lanelet2_path if spec.needs_sight else None,
+            )
             if not matches:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': no route of "
                     "this map matches the document's route search"
                 )
-            if spec.match_index >= len(matches):
+            # The matches an expansion makes its cases of, in its order: the
+            # ego placed on each, none through an excluded lanelet (#3835).
+            placed = placed_route_matches(
+                spec,
+                matches,
+                lanelet_map,
+                routing_graph,
+                exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
+                features=manager.features,
+                exclude_label="scenario.route_exclude",
+                quiet=True,
+            )
+            if len(placed) < len(matches):
+                logger.info(
+                    "DeclarativeScenario '%s': %d of the %d route match(es) "
+                    "skipped, as an expansion skips them: the ego cannot be "
+                    "placed on them, or they hold a lanelet "
+                    "scenario.route_exclude names",
+                    self._document.id,
+                    len(matches) - len(placed),
+                    len(matches),
+                )
+            if not placed:
+                raise ValueError(
+                    f"DeclarativeScenario '{self._document.id}': every one of "
+                    f"the {len(matches)} route(s) of this map matching the "
+                    "document's route search cannot place the ego or goes "
+                    "through a lanelet scenario.route_exclude names "
+                    f"({excluded})"
+                )
+            if spec.match_index >= len(placed):
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': route.match_index "
-                    f"is {spec.match_index}, but this map has {len(matches)} "
-                    "matching route(s)"
+                    f"is {spec.match_index}, but this map has {len(placed)} "
+                    f"matching route(s) the ego can be placed on, none through "
+                    f"a lanelet scenario.route_exclude names (of "
+                    f"{len(matches)} found)"
                 )
-            match = matches[spec.match_index]
-            # Unexpanded, the run counts the matches itself (those the ego
-            # cannot be placed on included, which an expansion skips).
-            self._case_count = len(matches)
-            placed_on = RouteFrame(match, lanelet_map, routing_graph)
-            (spawn_id, spawn_s), goal = ego_placement(
-                placed_on, spec.ego_spawn_s, spec.ego_goal, spec.ego_goal_margin
-            )
+            chosen = placed[spec.match_index]
+            match = chosen.match
+            # Unexpanded, the run counts the matches itself, as the
+            # expansion counts its cases.
+            self._case_count = len(placed)
+            placed_on = chosen.frame
+            (spawn_id, spawn_s), goal = chosen.spawn, chosen.goal
             placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned
             # against it is still what the run asked for.
@@ -606,7 +668,155 @@ class DeclarativeScenario(BaseScenario):
             match.length,
             len(match.segments),
         )
+        self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
+
+    def _plan_ego_stops(
+        self,
+        stops: "Sequence[EgoStopSpec]",
+        match: "RouteMatch",
+        spawn_s: Optional[float] = None,
+    ) -> None:
+        """Send the ego to its first stop, and on from each once it has stood
+        there its dwell (``route.ego_stops``, docs/logical_scenarios.md).
+
+        The goal the route gave the ego becomes its last leg's: the ego is
+        routed to the first stop -- the route's lanelets up to it its
+        waypoints, as for a goal (:meth:`_send_ego_along`) -- and a
+        :class:`~autoware_carla_scenario.actions.RoutingAction` per stop
+        re-routes it to the next stop, or the goal, once it has stood still
+        for the stop's ``dwell_s`` within
+        :data:`~autoware_carla_scenario.route.model.EGO_STOP_REACH_M` of it
+        along the route.
+
+        The stops must lie in order along the route, ahead of the ego's spawn
+        (*spawn_s*, its route s; ``None`` measures the spawn pose) and before
+        its goal: the ego is first routed to the first stop, and one behind
+        its spawn it would never reach, nor depart from (#3544).
+
+        Raises:
+            ValueError: A stop the route cannot place, or stops not in order
+                along the route, ahead of the spawn and before the goal.
+        """
+        if not stops:
+            return
+        goal = self.goal_pose
+        if goal is None:
+            logger.warning(
+                "DeclarativeScenario '%s': route.ego_stops needs a goal for the "
+                "ego (route.ego_goal, or its own); the ego is not stopped",
+                self._document.id,
+            )
+            return
+        from .actions import RoutingAction  # noqa: PLC0415
+        from .conditions import (  # noqa: PLC0415
+            AndCondition,
+            RouteProgressCondition,
+            StandstillCondition,
+        )
+        from .conditions.comparison import ComparisonRule  # noqa: PLC0415
+        from .constants import EGO_ROLE_NAME  # noqa: PLC0415
+        from .route.active import scenario_route_frame  # noqa: PLC0415
+        from .route.model import EGO_STOP_REACH_M  # noqa: PLC0415
+        from .route.positions import resolve_route_pose  # noqa: PLC0415
+        from .trajectory.model import RouteLanePose  # noqa: PLC0415
+
+        frame = scenario_route_frame()
+        places: list[tuple[Lanelet2Pose, float]] = []
+        for index, stop in enumerate(stops):
+            pose = resolve_route_pose(
+                RouteLanePose(
+                    ds=stop.ds,
+                    offset=stop.offset,
+                    anchor=stop.anchor or "start",
+                    side=stop.side,
+                ),
+                frame,
+            )
+            if not isinstance(pose, Lanelet2Pose):  # A lane pose always is.
+                raise ValueError(f"route.ego_stops[{index}] is not on a lane")
+            places.append((pose, frame.route_s_of(pose.lanelet_id, pose.s)))
+        goal_s = frame.route_s_of(goal.lanelet_id, goal.s)
+        if spawn_s is None and self._spawn_pose is not None:
+            try:
+                spawn_s = frame.route_s_of(
+                    self._spawn_pose.lanelet_id, self._spawn_pose.s
+                )
+            except ValueError:
+                # A spawn not on the route's map: nothing to measure it by
+                # (_spawn_route_s() warns of it); only the stops' order is
+                # checked.
+                spawn_s = None
+        stops_s = [s for _, s in places]
+        along = ([] if spawn_s is None else [spawn_s]) + stops_s + [goal_s]
+        if any(b <= a for a, b in zip(along, along[1:])):
+            # The authored place too: a ds before the route's start is
+            # clamped to route s 0, which alone would mislead.
+            authored = ", ".join(
+                f"{stop.anchor or 'start'} {stop.ds:+g} m (route s {s:.1f} m)"
+                for stop, s in zip(stops, stops_s)
+            )
+            if spawn_s is None:
+                where, spawn = "before the ego's goal", ""
+            else:
+                where = "ahead of the ego's spawn and before its goal"
+                spawn = f"spawn route s {spawn_s:.1f} m, "
+            raise ValueError(
+                f"route.ego_stops must lie in order along the route, {where}: "
+                f"{authored}; {spawn}goal route s {goal_s:.1f} m"
+            )
+        ids = list(match.lanelet_ids)
+        targets = [pose for pose, _ in places[1:]] + [goal]
+        for index, ((pose, s), target) in enumerate(zip(places, targets)):
+            first = ids.index(pose.lanelet_id) + 1 if pose.lanelet_id in ids else 0
+            last = (
+                ids.index(target.lanelet_id) if target.lanelet_id in ids else len(ids)
+            )
+            dwell = stops[index].dwell_s
+            self.register_pre_tick(
+                RoutingAction(
+                    EGO_ROLE_NAME,
+                    target,
+                    condition=AndCondition(
+                        [
+                            RouteProgressCondition(
+                                EGO_ROLE_NAME,
+                                s - EGO_STOP_REACH_M,
+                                label=f"ego_stop_{index}_reached",
+                            ),
+                            RouteProgressCondition(
+                                EGO_ROLE_NAME,
+                                s + EGO_STOP_REACH_M,
+                                ComparisonRule.LESS_THAN_OR_EQUAL,
+                                label=f"ego_stop_{index}_not_passed",
+                            ),
+                            StandstillCondition(
+                                EGO_ROLE_NAME,
+                                dwell,
+                                label=f"ego_stop_{index}_dwell",
+                            ),
+                        ],
+                        label=f"ego_stop_{index}_done",
+                    ),
+                    ground_projection=self._ground_projection,
+                    waypoints=[
+                        Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)
+                        for lanelet_id in ids[first:last]
+                    ],
+                    label=f"ego_stop_{index}_depart",
+                )
+            )
+        logger.info(
+            "DeclarativeScenario '%s': the ego stops %d time(s) on its way, at "
+            "route s %s m",
+            self._document.id,
+            len(places),
+            [round(s, 1) for _, s in places],
+        )
+        self.goal_pose = places[0][0]
+        from .route.active import set_ego_stops  # noqa: PLC0415
+
+        set_ego_stops([pose for pose, _ in places])
 
     def _spawn_route_s(self) -> float:
         """Route s of the ego's spawn pose on the scenario's route.
@@ -631,6 +841,26 @@ class DeclarativeScenario(BaseScenario):
                 exc_info=True,
             )
             return 0.0
+
+    def _abreast_of_spawn(self, ids: list[int]) -> int:
+        """Where *ids* (the route's lanelets) are waypoints from, for an ego
+        spawned off them: after the route lanelet its spawn is abreast of.
+
+        An ego spawned lanes across from the route (``ego_spawn_d_lane``) is
+        on none of its lanelets; a waypoint at the start of the one beside it
+        would be behind it, and the route to it would go round a loop (#3520).
+        0 -- every lanelet -- with no spawn pose, or one the route has no
+        lanelet abreast of.
+        """
+        if self._spawn_pose is None:
+            return 0
+        from .route.active import scenario_route_frame  # noqa: PLC0415
+
+        try:
+            abreast, _s = scenario_route_frame().locate(self._spawn_route_s())
+        except ValueError:
+            return 0
+        return ids.index(abreast) + 1 if abreast in ids else 0
 
     def _send_ego_along(
         self, match: "RouteMatch", spawn_s: Optional[float] = None
@@ -659,7 +889,9 @@ class DeclarativeScenario(BaseScenario):
             ids = list(match.lanelet_ids)
             spawn = self._spawn_pose.lanelet_id if self._spawn_pose else None
             goal = self.goal_pose.lanelet_id if self.goal_pose else None
-            first = ids.index(spawn) + 1 if spawn in ids else 0
+            first = (
+                ids.index(spawn) + 1 if spawn in ids else self._abreast_of_spawn(ids)
+            )
             last = ids.index(goal) if goal in ids else len(ids)
             self.waypoint_poses = [
                 Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)
@@ -884,7 +1116,7 @@ class DeclarativeScenario(BaseScenario):
             return None
         pose = _spawn_pose(entity)
         try:
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 at = to_carla_world(pose)
             else:
                 at = snap_to_carla_road(
@@ -921,14 +1153,33 @@ class DeclarativeScenario(BaseScenario):
         :meth:`~.entity.vehicle_entity.VehicleEntity.defer`).  Its box is
         read now (:func:`~.entity.fit.blueprint_sizes`), while the world can
         still be ticked, for the place it is brought in at to be cleared for.
+
+        A prop entity (:data:`~.authoring.models.PROP_KINDS`) is put in as a
+        prop (:meth:`_place_prop`), every one's blueprint checked against the
+        server before any entity is spawned.
         """
         world = self.world
         self._declared = {}
+        npcs = self._compiled.npcs
+        props = {
+            entity.id: self._place_prop(entity, world)
+            for entity in npcs
+            if entity.concrete_kind in PROP_KINDS
+        }
+        placed = [place for place in props.values() if place is not None]
+        library = world.get_blueprint_library() if placed else None
+        # As the runner checks the actions' props, but now: they are put now.
+        check_required_blueprints(placed, world, library)
         deferred: list[tuple[Union[VehicleEntity, PedestrianEntity], str]] = []
-        for entity in self._compiled.npcs:
+        for entity in npcs:
             hidden = entity.spawn.hidden
+            if entity.id in props:
+                place = props[entity.id]
+                if place is not None:
+                    place.apply(world, library=library)
+                continue
             made: Union[VehicleEntity, PedestrianEntity]
-            if entity.kind == "pedestrian":
+            if entity.concrete_kind == "pedestrian":
                 made = self._build_pedestrian(entity, world)
             else:
                 made = self._build_npc(entity, world)
@@ -943,7 +1194,7 @@ class DeclarativeScenario(BaseScenario):
             logger.info(
                 "%s %s %s (%s) on lanelet %d at s=%.1f",
                 "Declared, not spawned until brought in," if hidden else "Spawned",
-                entity.kind,
+                entity.concrete_kind,
                 entity.id,
                 self._compiled.role_of(entity.id),
                 entity.spawn.lanelet_id,
@@ -955,6 +1206,32 @@ class DeclarativeScenario(BaseScenario):
             sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+
+    def _place_prop(
+        self, entity: Entity, world: "carla.World"
+    ) -> Optional[SpawnAction]:
+        """Declare the prop *entity* -- a static obstacle no traffic drives
+        and no entity registry holds -- and, unless it is spawned hidden,
+        return the action that puts it at its spawn, on the road surface
+        under it.  Either way it is put in as a Spawn card's prop is
+        (:class:`SpawnAction`'s *actor_prop*), under its role, by which a
+        condition finds it as it finds a road user; hidden, its Spawn card
+        puts it in."""
+        role = self._compiled.role_of(entity.id)
+        transform = self._declare(entity, world, snapped=False)
+        if entity.spawn.hidden:
+            logger.info(
+                "Declared, not spawned until brought in, prop %s (%s)",
+                entity.id,
+                role,
+            )
+            return None
+        return SpawnAction(
+            role,
+            label=entity.id,
+            position=CarlaWorldPose.from_carla_transform(transform),
+            actor_prop=entity.blueprint,
+        )
 
     def _build_pedestrian(
         self, entity: Entity, world: "carla.World"
@@ -977,7 +1254,7 @@ class DeclarativeScenario(BaseScenario):
             PedestrianEntityConfig(
                 role_name=self._compiled.role_of(entity.id),
                 spawn_location=SpawnTransform(transform),
-                walker_type=entity.vehicle_type,
+                walker_type=entity.blueprint,
             )
         )
 
@@ -986,7 +1263,7 @@ class DeclarativeScenario(BaseScenario):
         a :class:`MotorcycleEntity` for a ``motorcycle``, a
         :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
-        npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
+        npc_class = _NPC_CLASSES.get(entity.concrete_kind, VehicleEntity)
         return npc_class(
             VehicleEntityConfig(
                 # The role the compiler already resolved every condition to.
@@ -1050,29 +1327,29 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     is none)."""
     from .authoring.models import AUTO_MODEL, DEFAULT_MODELS  # noqa: PLC0415
 
-    if entity.vehicle_type != AUTO_MODEL:
-        return entity.vehicle_type
-    if entity.kind == "motorcycle":
+    if entity.blueprint != AUTO_MODEL:
+        return entity.blueprint
+    if entity.concrete_kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
-    if entity.kind == "bicycle":
+    if entity.concrete_kind == "bicycle":
         # BicycleEntity picks the server's bicycle when it spawns.
         return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415
 
-    size = entity.size
-    if size is not None:
-        chosen = fitted_vehicle(world, size.length, size.width)
+    if entity.size is not None:
+        length, width = entity.size.metres
+        chosen = fitted_vehicle(world, length, width)
         if chosen is not None:
             logger.info(
                 "%s: %s, the vehicle nearest %.2f x %.2f m",
                 entity.id,
                 chosen,
-                size.length,
-                size.width,
+                length,
+                width,
             )
             return chosen
-    fallback = DEFAULT_MODELS[entity.kind]
+    fallback = DEFAULT_MODELS[entity.concrete_kind]
     logger.warning(
         "%s: no vehicle of this server fits its size; spawned as %s",
         entity.id,
@@ -1086,7 +1363,7 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
     spawn = entity.spawn
     return Lanelet2Pose(
         lanelet_id=spawn.lanelet_id,
-        s=spawn.s.value,
+        s=float(spawn.s.value),
         t=spawn.t,
         heading=spawn.heading,
     )
@@ -1136,6 +1413,31 @@ def _tags_setting(value: Any) -> list[str]:
     return [str(tag) for tag in value]
 
 
+def _route_exclude_setting(value: Any) -> list[int]:
+    """``scenario.route_exclude`` as a list of lanelet ids; null is none.
+
+    Raises:
+        ValueError: When it is not a list of whole numbers, naming the key.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            "scenario.route_exclude must be a list of lanelet ids, got "
+            f"{shown(value)}"
+        )
+    from .odd.sampler import whole_number_setting  # noqa: PLC0415
+
+    ids: list[int] = []
+    for position, item in enumerate(value):
+        key = f"scenario.route_exclude[{position}]"
+        number = whole_number_setting(key, item)
+        if number is None:
+            raise ValueError(f"{key} must be a lanelet id, got null")
+        ids.append(number)
+    return ids
+
+
 def _params_setting(value: Any) -> dict[str, Any]:
     """``scenario.params`` as a plain mapping.
 
@@ -1149,6 +1451,51 @@ def _params_setting(value: Any) -> dict[str, Any]:
             f"scenario.params must be a mapping of parameter values, got {shown(value)}"
         )
     return {str(name): raw for name, raw in value.items()}
+
+
+#: The fields of a ``scenario.spawn_overrides.<entity>`` override: all that
+#: :meth:`DeclarativeScenario._apply_spawn_overrides` reads.
+SPAWN_OVERRIDE_FIELDS: tuple[str, ...] = ("lanelet_id", "s")
+
+
+def check_spawn_override_fields(overrides: Any) -> None:
+    """Refuse a field of a ``scenario.spawn_overrides.<entity>`` override
+    other than ``lanelet_id`` and ``s`` (:data:`SPAWN_OVERRIDE_FIELDS`).
+
+    Only those two are read, so a misspelled one (``lanelet``, ``S``) or one
+    no spawn override has (``t``) was dropped, and the entity spawned where
+    the document put it (#3879).  Refused whatever entity it names, an
+    unknown one included: the fields are the same for every entity.
+
+    Only the field names are read.  An override that is null, or that is no
+    mapping, and *overrides* when it is no mapping, are left to what reads
+    them (:meth:`DeclarativeScenario._apply_spawn_overrides`, which refuses
+    an entity's override that is no mapping, naming its key).
+
+    Raises:
+        ValueError: naming the first unknown field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``, the closest field
+            where there is one, and the fields.
+    """
+    if not isinstance(overrides, Mapping):
+        return
+    import difflib  # noqa: PLC0415
+
+    for entity_id, override in overrides.items():
+        if not isinstance(override, Mapping):
+            continue
+        for name, value in override.items():
+            if name in SPAWN_OVERRIDE_FIELDS:
+                continue
+            close = difflib.get_close_matches(
+                str(name).lower(), SPAWN_OVERRIDE_FIELDS, n=1, cutoff=0.6
+            )
+            hint = f" (did you mean {close[0]}?)" if close else ""
+            raise ValueError(
+                f"scenario.spawn_overrides.{entity_id}.{name!s} is no spawn "
+                f"override field, got {shown(value)}{hint}: the fields are "
+                f"{', '.join(SPAWN_OVERRIDE_FIELDS)}"
+            )
 
 
 def _check_override_mapping(key: str, override: Any) -> None:

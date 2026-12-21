@@ -1,10 +1,11 @@
 """Starter documents -- what "New scenario" gives you.
 
 A blank canvas is a bad first experience for a declarative editor: nothing on
-screen explains what a swimlane, a trigger condition or a spawn constraint is.
-:func:`new_document` therefore returns a small but *complete and valid* cut-in
-scenario -- an ego, one NPC, a triggered lane change, and PASS/FAIL assertions --
-that a user can run, then edit into whatever they actually wanted.
+screen explains what a swimlane or a trigger condition is.  :func:`new_document`
+therefore returns a small but *complete and valid* cut-in scenario -- an ego,
+one NPC, their speeds, a triggered lane change, and PASS/FAIL assertions --
+that a user can run, and that passes, then edit into whatever they actually
+wanted.
 """
 
 from __future__ import annotations
@@ -12,9 +13,7 @@ from __future__ import annotations
 from .models import (
     ActionNode,
     Assertions,
-    BindingRef,
     ConditionNode,
-    ConstraintNode,
     Entity,
     GoalSpec,
     MapRef,
@@ -80,7 +79,7 @@ def _action(type_id: str, actor: str, title: str, **params: object) -> ActionNod
 def blank_document(
     scenario_id: str = "new_scenario", title: str = ""
 ) -> ScenarioDocument:
-    """Return the smallest document that still validates: an ego and a timeout."""
+    """Return the smallest document that still validates: an ego, a PASS and a FAIL."""
     document = ScenarioDocument(
         id=scenario_id,
         title=title or "New scenario",
@@ -113,91 +112,71 @@ def new_document(
     Its id is ``my_cut_in``, not ``cut_in``: that names the built-in cut-in
     scenario, which an exported package may not take (#1808).
 
-    The NPC spawns by constraint search (a lane with a left neighbour, long
-    enough, not in a junction, not on the map's exclusion list) with its
-    longitudinal offset derived from the nearest stop line -- i.e. every spawn
-    feature the editor offers is already switched on and visible.
+    The ego starts 20 m into lanelet 183 and NPC1 level with the start of
+    183, in lanelet 184: the lane to the ego's right, in the same direction,
+    across a dashed line that allows the change, and 83.7 m long.  NPC1 is
+    faster; once it is more than 8 m ahead of the ego it changes lanes to the
+    left, into the ego's lane.  That has to happen on 183/184: 184 runs into
+    188, whose left neighbour 187 is across a solid line, so a cut-in that
+    started there could not happen (the reason the starter used to time out).
+    Both spawns are fixed, so every run is the same.
     """
     ego = Entity(
         id="ego",
         kind="ego",
         title="Ego",
         initial_speed_kmh=10.0,
-        spawn=SpawnSpec(mode="fixed", lanelet_id=183, s=SValue(value=0.0)),
+        spawn=SpawnSpec(mode="fixed", lanelet_id=183, s=SValue(value=20.0)),
         goal=GoalSpec(lanelet_id=_DEFAULT_GOAL_LANELET_ID),
     )
     npc = Entity(
         id="npc1",
         kind="vehicle",
         title="NPC1",
-        initial_speed_kmh=25.0,
-        spawn=SpawnSpec(
-            mode="constraint_search",
-            # The lane the ego is *not* in.  A run without a sweep falls back to
-            # this id, and starting NPC1 on the ego's own lanelet would satisfy
-            # the PASS assertion below before the cut-in ran at all -- the
-            # scenario would report a successful cut-in that never happened.
-            # 184's left neighbour is 183, which is what the left lane change
-            # and the `has_adjacent left` constraint below are describing.
-            lanelet_id=184,
-            s=SValue(
-                mode="derived",
-                value=10.0,
-                binding=BindingRef(type="stop_line_offset", params={"offset": 15.0}),
-            ),
-            constraints=[
-                ConstraintNode(
-                    type="and",
-                    constraints=[
-                        ConstraintNode(type="has_adjacent", params={"value": "left"}),
-                        ConstraintNode(
-                            type="lanelet_length",
-                            params={"rule": "greater_than_or_equal", "value": 10.0},
-                        ),
-                        ConstraintNode(
-                            type="not",
-                            constraints=[ConstraintNode(type="is_junction")],
-                        ),
-                        ConstraintNode(
-                            type="not",
-                            constraints=[
-                                ConstraintNode(
-                                    type="in_set",
-                                    params={"values": "${map.no_3d_model_lanelet_ids}"},
-                                )
-                            ],
-                        ),
-                    ],
-                )
-            ],
-        ),
+        initial_speed_kmh=30.0,
+        # The lane the ego is *not* in: starting NPC1 on the ego's own lanelet
+        # would satisfy the PASS assertion below before the cut-in ran at all.
+        # 184's left neighbour is 183, which is what the left lane change
+        # below describes.
+        spawn=SpawnSpec(mode="fixed", lanelet_id=184, s=SValue(value=0.0)),
     )
 
+    # Both speeds are held, not only started at.  The TrafficManager would
+    # otherwise take each vehicle up to the speed limit: the autopilot ego
+    # would then be the faster of the two and NPC1 would never get ahead of
+    # it, and the TrafficManager does not carry out a forced lane change at
+    # such a speed (on this map NPC1 still changes lanes at 30 km/h, and does
+    # not at 40 km/h).  An ego that Autoware drives keeps its own speed, so
+    # drop "Hold 10 km/h" and move the trigger if it drives faster.
+    ego_speed = _action(
+        "set_speed", actor="ego", title="Hold 10 km/h", target_speed_kmh=10.0
+    )
+    npc_speed = _action(
+        "set_speed", actor="npc1", title="Hold 30 km/h", target_speed_kmh=30.0
+    )
     lane_change = _action("lane_change", actor="npc1", title="Cut in", direction="left")
-    lane_change.trigger = ConditionNode(
-        type="all",
-        children=[
-            _condition(
-                "entity_distance",
-                source="npc1",
-                target="ego",
-                rule="less_than",
-                distance=20.0,
-            ),
-            _condition(
-                "ttc", source="npc1", target="ego", rule="less_than", seconds=4.0
-            ),
-        ],
+    # How far the ego is ahead of NPC1, along the road the two share:
+    # negative once NPC1 has passed it, so -8 reads "NPC1 is more than 8 m
+    # ahead of the ego".  NPC1 then cuts in ahead of the ego, as a cut-in
+    # does, rather than into it from beside or behind.
+    lane_change.trigger = _condition(
+        "entity_distance",
+        source="npc1",
+        target="ego",
+        rule="less_than",
+        distance=-8.0,
+        measure="lane",
+        signed=True,
     )
 
     document = ScenarioDocument(
         id=scenario_id,
         title=title,
-        description="NPC1 cuts into the ego lane once it is close and closing.",
+        description="NPC1 overtakes the ego and cuts into its lane 8 m ahead of it.",
         timeout_seconds=30.0,
         map=_default_map(),
         entities=[ego, npc],
-        actions=[lane_change],
+        actions=[lane_change, npc_speed, ego_speed],
         assertions=Assertions(
             **{
                 "pass": [
@@ -216,12 +195,16 @@ def new_document(
                         ],
                     )
                 ],
-                "fail": [
-                    _condition("collision"),
-                    _condition("timeout", timeout_seconds=30.0),
-                ],
+                # No timeout card: the document's own ``timeout_seconds``
+                # already ends the run, and a fixed card would end it first
+                # whatever that field or ``scenario.timeout_seconds=...``
+                # said (#3834).
+                "fail": [_condition("collision")],
             }
         ),
     )
+    # The hold is armed from the first tick, as the cut-in is, and neither
+    # waits on the other: one step, not two (the cut-in waits on its trigger).
+    document.ui.set_column(npc_speed.id, 0)
     document.sync_layout()
     return document

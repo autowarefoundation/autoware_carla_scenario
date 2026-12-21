@@ -1,0 +1,138 @@
+name: Upgrade scenario package
+description: >
+  Upgrade a Scenario Package exported with `scenario-document export` to a
+  newer autoware-carla-scenario release, check that the upgrade kept the
+  scenario (its preview on both releases, compared with `compare-runs`), and
+  open or update a pull request with the result. Needs nothing on the runner
+  but git and gh (GitHub's runners have both): uv is set up here.
+  See this directory's README.md.
+
+inputs:
+  package-path:
+    description: >
+      The package's folder (the one holding scenario/manifest.yaml), in a git
+      checkout of the repository the pull request goes to.
+    required: false
+    default: "."
+  version:
+    description: >
+      The release to upgrade to (e.g. 34.18.0), or "latest": the newest on
+      PyPI. A package already on it (or a newer one) is left alone.
+    required: false
+    default: latest
+  xodr:
+    description: >
+      The scenario's OpenDRIVE map. With osm, the preview runs before and
+      after the upgrade and the two runs are compared. Left empty (with osm),
+      the files the document's map section names (map.xodr_path and
+      map.lanelet2_path) are used when they are in the package or the
+      checkout, and failing those the map the document fetches (map.source);
+      without maps the upgrade is not compared.
+    required: false
+    default: ""
+  osm:
+    description: The scenario's Lanelet2 map (.osm). See xodr.
+    required: false
+    default: ""
+  run-tests:
+    description: Run the upgraded package's own tests (scenario-document upgrade does).
+    required: false
+    default: "true"
+  create-pr:
+    description: >
+      Commit the upgrade on its own branch and open or update its pull
+      request. "false" leaves the upgrade in the working tree (a dry run, or
+      a workflow that opens the pull request itself).
+    required: false
+    default: "true"
+  on-behavior-change:
+    description: >
+      What to do when the upgrade changed what the scenario does: "label"
+      opens the pull request labelled scenario-behavior-changed; "fail"
+      opens none and fails the step.
+    required: false
+    default: label
+  branch-prefix:
+    description: The pull request's branch is this followed by the release.
+    required: false
+    default: scenario-upgrade/
+  base:
+    description: The pull request's base branch. Defaults to the branch checked out.
+    required: false
+    default: ""
+  labels:
+    description: >
+      More labels for the pull request, comma- or newline-separated
+      (scenario-upgrade is always added).
+    required: false
+    default: ""
+  token:
+    description: >
+      The token that pushes the branch and opens the pull request: needs
+      contents and pull-requests write. A pull request opened with the
+      workflow's own GITHUB_TOKEN starts no workflows, so pass a GitHub App's
+      or a personal access token to have the package's CI run on it.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  upgraded:
+    description: '"true" when the upgrade changed the package.'
+    value: ${{ steps.upgrade.outputs.upgraded }}
+  from:
+    description: The release the package was on.
+    value: ${{ steps.upgrade.outputs.from }}
+  to:
+    description: The release it was upgraded to.
+    value: ${{ steps.upgrade.outputs.to }}
+  compatible:
+    description: >
+      "true" when the runs before and after agree, "false" when they differ,
+      empty when they were not compared.
+    value: ${{ steps.upgrade.outputs.compatible }}
+  branch:
+    description: The pull request's branch (empty without one).
+    value: ${{ steps.upgrade.outputs.branch }}
+  pr-url:
+    description: The pull request (empty without one).
+    value: ${{ steps.upgrade.outputs.pr-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.3.3
+      with:
+        version: latest
+        enable-cache: false
+
+    - name: Upgrade the package
+      id: upgrade
+      shell: bash
+      env:
+        UPGRADE_TOKEN: ${{ inputs.token }}
+        PACKAGE_PATH: ${{ inputs.package-path }}
+        VERSION: ${{ inputs.version }}
+        XODR: ${{ inputs.xodr }}
+        OSM: ${{ inputs.osm }}
+        RUN_TESTS: ${{ inputs.run-tests }}
+        CREATE_PR: ${{ inputs.create-pr }}
+        ON_CHANGE: ${{ inputs.on-behavior-change }}
+        BRANCH_PREFIX: ${{ inputs.branch-prefix }}
+        BASE: ${{ inputs.base }}
+        LABELS: ${{ inputs.labels }}
+      run: |
+        set -euo pipefail
+        uv run --no-project --python 3.12 --with pyyaml \
+          "${GITHUB_ACTION_PATH}/upgrade.py" \
+          --package-path "${PACKAGE_PATH}" \
+          --version "${VERSION}" \
+          --xodr "${XODR}" \
+          --osm "${OSM}" \
+          --run-tests "${RUN_TESTS}" \
+          --create-pr "${CREATE_PR}" \
+          --on-behavior-change "${ON_CHANGE}" \
+          --branch-prefix "${BRANCH_PREFIX}" \
+          --base "${BASE}" \
+          --labels "${LABELS}" \
+          --work "${RUNNER_TEMP}/scenario-upgrade"

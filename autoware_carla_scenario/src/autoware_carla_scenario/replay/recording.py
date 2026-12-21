@@ -9,8 +9,9 @@ this module knows no format, and no CARLA: it is numpy alone.
 
 Between two samples a track is interpolated -- its centre linearly, its
 heading the short way round -- unless they are farther apart than the gap
-the replay allows (``max_gap_s``): the road user was not seen in between,
-so it is not shown.  Before its first sample and after its last -- and on
+the replay allows (``max_gap_s``, up to :data:`GAP_TOLERANCE`:
+:func:`is_gap`): the road user was not seen in between, so it is not
+shown.  Before its first sample and after its last -- and on
 either side of such a gap -- a track is held for half the recording's sample
 interval (:attr:`Recording.step_s`), so a road user seen on one frame alone
 is shown for about that frame.
@@ -35,9 +36,11 @@ __all__ = [
     "VEHICLE_KINDS",
     "RecordedPose",
     "RecordedTrack",
+    "GAP_TOLERANCE",
     "Recording",
     "TrackSamples",
     "frame_step",
+    "is_gap",
     "log_skipped",
     "tracks_of",
 ]
@@ -51,6 +54,18 @@ VEHICLE_KINDS: tuple[str, ...] = ("car", "truck", "bus", "motorcycle", "bicycle"
 PEDESTRIAN = "pedestrian"
 #: Every kind a track may have.
 KINDS: tuple[str, ...] = (*VEHICLE_KINDS, PEDESTRIAN)
+
+#: How far (relative) two samples may be farther apart than ``max_gap_s``
+#: and still not be a gap: sample times are read from integer micro- or
+#: nanosecond stamps, so a 10 Hz recording's intervals come out a hair either
+#: side of 0.1 s, and a ``max_gap_s`` of 0.1 has to take them all (#3764).
+GAP_TOLERANCE = 1e-3
+
+
+def is_gap(dt: float, max_gap_s: float) -> bool:
+    """Whether two samples *dt* (s) apart are a gap the road user was not
+    seen in: more than *max_gap_s* apart, beyond :data:`GAP_TOLERANCE`."""
+    return dt > max_gap_s * (1.0 + GAP_TOLERANCE)
 
 
 @dataclass(frozen=True)
@@ -130,7 +145,7 @@ class RecordedTrack:
         i = int(np.searchsorted(times, t, side="right")) - 1
         t0, t1 = float(times[i]), float(times[i + 1])
         dt = t1 - t0
-        if dt > max_gap_s:
+        if is_gap(dt, max_gap_s):
             # Not seen in between: held at either side of the gap as at the
             # track's ends, so a sample between two gaps shows too (#3190).
             if t - t0 <= hold_s:
@@ -158,7 +173,7 @@ class RecordedTrack:
         if i + 1 >= len(self.times_s):
             return (0.0, 0.0, 0.0)
         dt = float(self.times_s[i + 1] - self.times_s[i])
-        if dt > max_gap_s:
+        if is_gap(dt, max_gap_s):
             return (0.0, 0.0, 0.0)
         c0, c1 = self.centres[i], self.centres[i + 1]
         turn = normalize_angle_rad(float(self.yaws[i + 1]) - float(self.yaws[i]))

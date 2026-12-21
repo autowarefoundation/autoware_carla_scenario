@@ -39,16 +39,15 @@ import dataclasses
 import json
 import logging
 import math
-import importlib.util
 import itertools
 import os
 import signal
 import sys
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import typesafe_carla.carla as carla
 import hydra
@@ -162,7 +161,12 @@ from autoware_carla_scenario.run_outputs import (
     result_json_line as _result_json_line,
 )
 from autoware_carla_scenario.run_timeout import run_timeout_seconds
-from autoware_carla_scenario.scenario_config import EgoVehicleConfig, EntityConfig
+from autoware_carla_scenario.scenario_config import (
+    EgoVehicleConfig,
+    EntityConfig,
+    MapConfig,
+    vehicle_type_setting,
+)
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
@@ -171,15 +175,16 @@ from autoware_carla_scenario.scenario_hash import (
 from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.carla_release import (
-    CARLA_LIB_ENV,
     CARLA_REF_ENV,
     client_ref_for_backend,
+    select_client,
 )
 from autoware_carla_scenario.server import (
     BACKEND_CARLA,
     BACKENDS,
     RAY_TRACING_CVAR,
     fog_density_scale_args,
+    maps_dir_problem,
     quality_level_args,
 )
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
@@ -191,7 +196,10 @@ from autoware_carla_scenario.typecheck.mode import (
     typecheck_mode,
 )
 from autoware_carla_scenario.traffic.base import check_background_speed
-from autoware_carla_scenario.traffic.config import traffic_backend_name
+from autoware_carla_scenario.traffic.config import (
+    TrafficParameters,
+    traffic_backend_name,
+)
 from autoware_carla_scenario.traffic.registry import takes_null_options, tm_port_option
 from autoware_carla_scenario.traffic import (
     TrafficBackend,
@@ -249,7 +257,7 @@ from .traffic_light_compliance import TrafficLightComplianceScenario
 
 if TYPE_CHECKING:
     from autoware_carla_scenario import AutowareBridgeConfig
-    from autoware_carla_scenario.driver import ControlConfig
+    from autoware_carla_scenario.driver import ControlConfig, DriverClientConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
     from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
 
@@ -272,8 +280,8 @@ register_conf_dir(_CONF_DIR)
 
 
 # Register built-in scenarios.  As built-ins: a scenario plugin that replaced
-# one before this module was imported (the viewer and ``scenario-expand`` load
-# the plugins first) keeps it, and the plugin walk does not take a built-in an
+# one before this module was imported (``scenario-expand`` loads the
+# plugins first) keeps it, and the plugin walk does not take a built-in an
 # import of this module registers for the importing plugin's own (#2034).
 _register_builtin_scenario(
     "intersection_passing", IntersectionPassingScenario, IntersectionPassingConfig
@@ -434,20 +442,20 @@ _EGO_VEHICLE_TYPE_KEY = "ego.vehicle_type"
 def _ego_vehicle_type(ego_cfg: Any) -> str:
     """``ego.vehicle_type`` of the ``ego`` group *ego_cfg*: the CARLA
     blueprint the ego is spawned as, ``EgoVehicleConfig``'s when absent or
-    null.
+    null, checked as an NPC's is
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`).
 
     Raises:
         ValueError: naming the key, for a value that is not text or is blank
             (``''``, ``false``), which would otherwise reach CARLA as is
-            (#2294).
+            (#2294), or that names no vehicle (a ``walker.*`` id), which the
+            spawn refuses only once CARLA is up (#3880).
     """
-    value = _given(ego_cfg, "vehicle_type", EgoVehicleConfig.vehicle_type)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{_EGO_VEHICLE_TYPE_KEY} must be a CARLA blueprint id "
-            f"(non-empty text), got {value!r}"
-        )
-    return value
+    return vehicle_type_setting(
+        _EGO_VEHICLE_TYPE_KEY,
+        ego_cfg.get("vehicle_type"),
+        EgoVehicleConfig.vehicle_type,
+    )
 
 
 def _check_ego_vehicle_type(cfg: DictConfig) -> None:
@@ -1506,12 +1514,7 @@ def build_traffic_backend(cfg: DictConfig) -> TrafficBackend:
     # Third-party backends first, so a name from another package resolves.
     load_traffic_backend_plugins()
 
-    traffic_cfg = cfg.get("traffic")
-    config = (
-        TrafficConfig.from_mapping(_to_dict(traffic_cfg))
-        if traffic_cfg is not None
-        else TrafficConfig(options=_legacy_traffic_manager_options(cfg))
-    )
+    config = _traffic_config(cfg)
 
     # The groups declare their keys, null included, so that plain
     # `traffic.options.x=y` overrides work under Hydra's struct mode.  A
@@ -1532,6 +1535,23 @@ def build_traffic_backend(cfg: DictConfig) -> TrafficBackend:
         "Traffic backend: %s (registered: %s)", config.backend, available_backends()
     )
     return backend
+
+
+def _traffic_config(cfg: DictConfig) -> TrafficConfig:
+    """``cfg.traffic`` as :func:`build_traffic_backend` reads it: a config with
+    no ``traffic`` group selects the TrafficManager, on ``traffic_manager.port``.
+    """
+    traffic_cfg = cfg.get("traffic")
+    if traffic_cfg is None:
+        return TrafficConfig(options=_legacy_traffic_manager_options(cfg))
+    return TrafficConfig.from_mapping(_to_dict(traffic_cfg))
+
+
+def traffic_parameters(cfg: DictConfig) -> TrafficParameters:
+    """The parameters *cfg*'s road users are driven with: its
+    ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``, which a batch's
+    queue hands its one backend before the case runs (#3568)."""
+    return _traffic_config(cfg).parameters
 
 
 def _traffic_manager_port_text(cfg: DictConfig) -> str:
@@ -1830,8 +1850,8 @@ def _fog_density_scale(cfg: DictConfig) -> float | None:
 
 
 def server_backend(cfg: DictConfig) -> str:
-    """``server.backend``, checked: ``carla`` (absent or null too) or
-    ``mini_carla`` (docs/mini_carla.md).
+    """``server.backend``, checked: ``carla`` (absent or null too),
+    ``mini_carla`` or ``in_process`` (docs/mini_carla.md).
 
     Raises:
         ValueError: naming the key, for any other value.
@@ -1850,6 +1870,9 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
     """``server.mini_carla_maps_dir``: a directory, or *None* (absent, null
     or blank).
 
+    Whether the directory exists is :func:`_check_mini_carla_maps_dir`'s:
+    it is read where mini-carla runs, which for a remote launcher is not here.
+
     Raises:
         ValueError: naming the key, when it is not a string.
     """
@@ -1861,6 +1884,34 @@ def _mini_carla_maps_dir(cfg: DictConfig) -> str | None:
             f"server.mini_carla_maps_dir must be a directory (got {shown(value)})"
         )
     return value.strip() or None
+
+
+def _check_mini_carla_maps_dir(cfg: DictConfig) -> None:
+    """Refuse *cfg*'s ``server.mini_carla_maps_dir`` when it is not an
+    existing directory here, for a mini-carla a run on this machine launches
+    (``server.backend: mini_carla`` at a local ``server.host``) or the
+    in-process simulator (``server.backend: in_process``, #3598).  It was
+    accepted, and mini-carla started without its maps: a ``map.name`` from
+    it then failed at ``load_world`` with an unexplained "not found"
+    (#3556).  Only a run on this machine checks it, as
+    :func:`_check_map_files`: a remote launcher's cases read it on their
+    node, where :class:`~autoware_carla_scenario.CarlaServerManager` refuses
+    it.
+
+    Raises:
+        ValueError: naming the key and the resolved path.
+    """
+    maps_dir = _mini_carla_maps_dir(cfg)
+    if maps_dir is None:
+        return
+    host = (cfg.get("server") or {}).get("host")
+    problem = maps_dir_problem(
+        server_backend(cfg),
+        host.strip() if isinstance(host, str) else "localhost",
+        maps_dir,
+    )
+    if problem is not None:
+        raise ValueError(f"server.mini_carla_maps_dir {problem}")
 
 
 def server_ray_tracing(cfg: DictConfig) -> bool | None:
@@ -2152,7 +2203,10 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
     Called before anything runs, so a run asking for recordings without the
     ``rerun`` extra installed, or with a ``rerun.lidar_max_points`` that is not
     a non-negative integer or a ``rerun.draw_radius_m`` that is not a finite
-    distance in any of its cases, is refused at once.
+    distance in any of its cases, is refused at once.  That each case's ego
+    can record the sensors it asks for is checked by
+    :func:`check_batch_configs` and :func:`build_scenario`
+    (:func:`_check_rerun_sensors`, #3580), not here.
 
     Raises:
         ValueError: A case asking for LiDAR sweeps sets a
@@ -2570,9 +2624,8 @@ def _resolve_scenario_glob(pattern: str) -> list[str]:
 
     Each returned name is a Hydra config path relative to ``scenario/`` without
     the ``.yaml`` suffix (e.g. ``"intersection_passing/left_turn"``).  Matches
-    from external scenario packages are included alongside the built-ins.  The
-    viewer's launcher resolves its patterns with the same
-    :func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`.
+    from external scenario packages are included alongside the built-ins
+    (:func:`~autoware_carla_scenario.scenario_glob.resolve_scenario_glob`).
     An invalid pattern (a ``**`` that is not a whole path component, a
     leading or trailing ``/`` or a ``..`` component), like one that matches nothing, is
     reported on stderr, with the closest configs, and exits with status 2, as
@@ -2631,12 +2684,19 @@ def _has_sweep(cfg: DictConfig) -> bool:
     check_sweep_shape(sweep)
     if sweep is None:
         return False
+    # An odd_sample of {} draws, its settings at their defaults, as
+    # expand_config reads it (#3827).
     if isinstance(sweep, DictConfig):
-        return any(
-            OmegaConf.select(sweep, key)
-            for key in ("constraints", "route", "odd_sample")
+        return bool(
+            OmegaConf.select(sweep, "constraints")
+            or OmegaConf.select(sweep, "route")
+            or OmegaConf.select(sweep, "odd_sample") is not None
         )
-    return any(sweep.get(key) for key in ("constraints", "route", "odd_sample"))
+    return bool(
+        sweep.get("constraints")
+        or sweep.get("route")
+        or sweep.get("odd_sample") is not None
+    )
 
 
 def _batch_sweep_setting(cfg: DictConfig, key: str) -> Any:
@@ -2912,14 +2972,31 @@ def _batch_queue(
     output_dir: Path,
     extra_server_args: list[str] | None = None,
     rerun: RerunConverter | None = None,
+    case_configs: Sequence[DictConfig] = (),
 ) -> ScenarioQueue:
     """The queue a batch runs its cases in, on one CARLA, from its first config.
+
+    Its traffic backend is built from the first config too, but each case
+    runs with its own ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``
+    (``queue.add(..., traffic=traffic_parameters(cfg))``); what a backend is
+    built with -- ``traffic.backend``, ``traffic.options``,
+    ``traffic_manager.port`` -- the cases share (:func:`check_batch_traffic`).
+    So do its server (``server.host`` and ``.port`` among its settings), its
+    backends and its ODD (:func:`check_batch_shared`): each case's ``odd_case`` is its
+    own.
 
     *map_paths* is what :func:`resolve_map_paths` gave for the batch's map;
     *extra_server_args* are added to the server's own (a SLURM task's ports);
     *rerun* converts each case's trajectory log as the case ends
     (:func:`build_rerun_converter`); the first config's ``t4`` writes each
     case as a T4 dataset (:func:`build_t4_recorder`).
+
+    *case_configs* are the configs of the cases the queue runs: the queue
+    prepares, names the logs of and closes the Autoware launcher of each
+    (:func:`build_autoware_launcher`, which hands each case's ego the same
+    one), besides the first config's -- a first case that is not an Autoware
+    one has none, and a case whose ``autoware.launcher`` differs has another
+    (#3574).
     """
     cooldown = _cooldown_seconds(first_cfg)
     max_retries = cooldown_max_retries(first_cfg)
@@ -2942,6 +3019,12 @@ def _batch_queue(
         traffic_backend=build_traffic_backend(first_cfg),
         odd=_odd_spec(first_cfg),
         autoware_launcher=build_autoware_launcher(first_cfg),
+        # Deduplicated by the queue: the launchers are cached by settings.
+        autoware_launchers=[
+            launcher
+            for launcher in map(build_autoware_launcher, case_configs)
+            if launcher is not None
+        ],
         server_extra_args=[*server_extra_args(first_cfg), *(extra_server_args or [])],
         map_source=_map_source(first_cfg, map_paths),
         rerun=rerun,
@@ -3035,6 +3118,23 @@ def _check_host_setting(cfg: DictConfig) -> None:
         )
 
 
+def _check_driver_tick(cfg: DictConfig, tick: float) -> None:
+    """Check every case, including ones that share cached server settings."""
+    if tick != FIXED_DELTA_SECONDS:
+        driver = cfg.get("driver") or {}
+        if (
+            _ego_entity_setting(cfg) != "carla_driver"
+            or driver.get("output_mode") != "control"
+            or driver.get("cameras")
+            or driver.get("lidars")
+            or _switch(cfg, "t4", "enabled")
+        ):
+            raise ValueError(
+                "a custom server.fixed_delta_seconds requires a CARLA policy in control "
+                "mode without cameras, LiDAR or T4 dataset sensors"
+            )
+
+
 def _check_batch_queue_settings(cfg: DictConfig) -> None:
     """Refuse what :func:`_batch_queue` would refuse of *cfg*, building nothing
     that starts: no queue, no CARLA, no Autoware.
@@ -3049,20 +3149,6 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     _cooldown_seconds(cfg)
     cooldown_max_retries(cfg)
     _max_tick_rate_hz(cfg)
-    tick = _fixed_delta_seconds(cfg)
-    if tick != FIXED_DELTA_SECONDS:
-        driver = cfg.get("driver") or {}
-        if (
-            _ego_entity_setting(cfg) != "carla_driver"
-            or driver.get("output_mode") != "control"
-            or driver.get("cameras")
-            or driver.get("lidars")
-            or _switch(cfg, "t4", "enabled")
-        ):
-            raise ValueError(
-                "a custom server.fixed_delta_seconds requires a CARLA policy in control "
-                "mode without cameras, LiDAR or T4 dataset sensors"
-            )
     world_reset_settings(cfg)
     # server.fog_density_scale, checked whether or not a LiDAR reads it, and
     # server.quality_level.
@@ -3127,9 +3213,11 @@ class RunConfigError(ValueError):
 #: :func:`resolve_map_paths` reads (and :func:`_map_source`, the queue's
 #: record of where the map came from).  A batch shares one CARLA world, built
 #: from its first case's map, so its cases must agree on all of them.
-#: ``no_3d_model_lanelet_ids`` is not among them: only a sweep's constraints
-#: read it (``${map.no_3d_model_lanelet_ids}``), each case's own, when the
-#: sweep is expanded.
+#: ``no_3d_model_lanelet_ids`` is not among them: only what names it
+#: (``${map.no_3d_model_lanelet_ids}``) reads it, each case's own -- a sweep's
+#: constraints and ``sweep.exclude`` when the sweep is expanded, and a
+#: declarative scenario's ``scenario.route_exclude`` when a run that was not
+#: expanded searches its route (#3835).
 _BATCH_MAP_KEYS = (
     "name",
     "directory",
@@ -3246,6 +3334,300 @@ def check_batch_map(configs: list[DictConfig], labels: list[str] | None = None) 
             )
 
 
+def _batch_traffic_settings(cfg: DictConfig) -> dict[str, Any]:
+    """What a batch's one traffic backend is built with, of *cfg*, by key:
+    ``traffic.backend``, ``traffic_manager.port`` and each
+    ``traffic.options.<key>``.  A null option is an unset one, and the
+    backend's TrafficManager port the port it uses (null: the default)."""
+    config = _traffic_config(cfg)
+    legacy = _legacy_traffic_manager_options(cfg).get("port")
+    settings: dict[str, Any] = {
+        "traffic.backend": config.backend,
+        "traffic_manager.port": DEFAULT_TM_PORT if legacy is None else legacy,
+    }
+    port_option = tm_port_option(config.backend)
+    for key, value in config.options.items():
+        if key == port_option and value is None:
+            value = DEFAULT_TM_PORT
+        if cfg.get("traffic") is not None and value is not None:
+            settings[f"traffic.options.{key}"] = value
+    return settings
+
+
+def check_batch_traffic(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would need different traffic backends.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- builds its
+    traffic backend from its first case (:func:`_batch_queue`), and hands each
+    case only its own ``traffic.vehicles``, ``.pedestrians`` and ``.bicycles``
+    (:func:`traffic_parameters`, #3568).  What the backend is built with --
+    ``traffic.backend``, ``traffic_manager.port`` and ``traffic.options``,
+    the TrafficManager's port among them -- is its connection, or its
+    process's: a case setting another would silently run on the first
+    case's.  The settings are compared as configured: nothing is built.
+
+    Args:
+        configs: The cases' configs, each one's traffic settings already
+            checked (:func:`build_traffic_backend`).
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    names = labels if labels is not None else []
+    per_case = [_batch_traffic_settings(cfg) for cfg in configs]
+    keys: list[str] = []
+    for settings in per_case:
+        keys.extend(key for key in settings if key not in keys)
+    for key in keys:
+        cases: dict[str, tuple[Any, list[str]]] = {}
+        for i, settings in enumerate(per_case):
+            label = names[i] if i < len(names) else f"case {i + 1}"
+            value = settings.get(key)
+            text = json.dumps(value, sort_keys=True, default=str)
+            cases.setdefault(text, (value, []))[1].append(label)
+        if len(cases) > 1:
+            found = "; ".join(
+                f"{value!r} in {', '.join(labels_)}"
+                for value, labels_ in cases.values()
+            )
+            raise RunConfigError(
+                f"batch scenarios must share one traffic backend, but {key} "
+                f"differs: {found}.  Only traffic.vehicles, traffic.pedestrians "
+                "and traffic.bicycles can differ from case to case; set it on "
+                "the command line rather than in a scenario's config"
+            )
+
+
+def _flat_settings(prefix: str, value: Any) -> dict[str, Any]:
+    """*value* (a config block, as plain containers) by dotted key under
+    *prefix*: a mapping's entries each under its own key, anything else (a
+    list among them) as one value.  An empty mapping is one value, ``{}``."""
+    if isinstance(value, Mapping) and value:
+        flat: dict[str, Any] = {}
+        for key, item in value.items():
+            flat.update(_flat_settings(f"{prefix}.{key}", item))
+        return flat
+    return {prefix: value}
+
+
+def _setting_text(value: Any) -> str:
+    """*value* as compared between a batch's cases: ``2`` and ``2.0`` alike
+    (the same number, as a run reads it), ``true`` and ``1`` not."""
+
+    def plain(item: Any) -> Any:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            if isinstance(item, Mapping):
+                return {str(k): plain(v) for k, v in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [plain(v) for v in item]
+            return item
+        return float(item)
+
+    return json.dumps(plain(value), sort_keys=True, default=str)
+
+
+def _refuse_differing_settings(
+    per_case: list[dict[str, Any]],
+    labels: list[str] | None,
+    what: str,
+) -> None:
+    """Refuse the first key of *per_case* (each case's settings, by dotted
+    key; an absent one null) whose value differs between the cases.
+
+    Raises:
+        RunConfigError: ``batch scenarios must share <what>, but <key>
+            differs: <value> in <cases>; ...``.
+    """
+    names = labels if labels is not None else []
+    keys: list[str] = []
+    for settings in per_case:
+        keys.extend(key for key in settings if key not in keys)
+    for key in keys:
+        cases: dict[str, tuple[Any, list[str]]] = {}
+        for i, settings in enumerate(per_case):
+            label = names[i] if i < len(names) else f"case {i + 1}"
+            value = settings.get(key)
+            cases.setdefault(_setting_text(value), (value, []))[1].append(label)
+        if len(cases) > 1:
+            found = "; ".join(
+                f"{value!r} in {', '.join(labels_)}"
+                for value, labels_ in cases.values()
+            )
+            raise RunConfigError(
+                f"batch scenarios must share {what}, but {key} differs: "
+                f"{found}.  The batch runs every case with its first case's; "
+                "set it on the command line rather than in a scenario's config, "
+                "or run the cases as separate batches"
+            )
+
+
+def _batch_server_settings(cfg: DictConfig) -> dict[str, Any]:
+    """What a batch's one CARLA server is started and run with, of *cfg*, by
+    ``server.<key>``, ``server.host`` and ``server.port`` among them: the
+    queue dials the first case's server, and a SLURM or Flyte task points
+    every case of it at the task's own port alike
+    (:func:`~autoware_carla_scenario.slurm.worker.worker_overrides`).  An
+    absent or empty ``server`` sets nothing."""
+    server = cfg.get("server")
+    if not server:
+        return {}
+    return _flat_settings("server", _to_dict(server))
+
+
+def check_batch_server(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would need different CARLA servers.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- starts, paces,
+    resets and cools down its server as its first case's ``server`` says
+    (:func:`_batch_queue`): ``server.backend``, ``.cooldown_seconds``,
+    ``.cooldown_max_retries``, ``.world_reset``, ``.reload_every``,
+    ``.max_tick_rate_hz``, ``.fog_density_scale``, ``.quality_level``,
+    ``.ray_tracing``, ``.mini_carla_maps_dir``, ``.packs_dir``, ...  and it
+    dials its first case's ``server.host`` and ``server.port``.  A case
+    setting another would silently run with the first case's (#3572): a
+    case's driver LiDARs would model its own fog scale while the server
+    renders the first case's.  A SLURM or Flyte task moves every case of it
+    to its own port alike, so they are compared there too, after that
+    rewrite.  The settings are compared as
+    configured, ``2`` and ``2.0`` alike: nothing is started.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    _refuse_differing_settings(
+        [_batch_server_settings(cfg) for cfg in configs], labels, "one CARLA server"
+    )
+
+
+def check_batch_backends(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases would start their backends differently.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- starts every
+    backend its scenarios need (ARDY, ...) from its first case's
+    ``backends.<name>`` (:func:`build_backend_pool`, :func:`_batch_queue`),
+    so a case setting another image, timeout or any other ``backends`` key
+    would silently run on the first case's (#3575).  The settings are
+    compared as configured: nothing is started.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the first key that differs and the cases
+            setting each of its values.
+    """
+    per_case = []
+    for cfg in configs:
+        backends = cfg.get("backends")
+        per_case.append(
+            _flat_settings("backends", _to_dict(backends)) if backends else {}
+        )
+    _refuse_differing_settings(per_case, labels, "the same backends settings")
+
+
+def _resolved_odd(spec: str | None) -> Any:
+    """The ODD *spec* names, resolved as the queue resolves it
+    (:func:`~autoware_carla_scenario.odd.registry.resolve_odd`).
+
+    Raises:
+        ValueError: headed ``odd:`` (:func:`_check_odd_spec`).
+    """
+    from autoware_carla_scenario.odd.registry import resolve_odd  # noqa: PLC0415
+
+    try:
+        return resolve_odd(spec)
+    except (ImportError, ValueError) as exc:
+        raise ValueError(f"odd: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
+        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
+        # is refused as a YAML file is, its exception named (#2791).
+        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
+
+
+def check_batch_odd(configs: list[DictConfig], labels: list[str] | None = None) -> None:
+    """Refuse a batch whose cases are measured against different ODDs.
+
+    The batch's one queue -- and each SLURM or Flyte task's -- resolves one
+    ODD, its first case's ``odd`` (:func:`_batch_queue`), and judges every
+    case's ticks, in- and out-of-ODD verdicts and coverage against it: a case
+    naming another would silently be measured against the first case's, and
+    its drawn ``odd_case`` recorded into that ODD's coverage (#3573).  Cases
+    naming their ODD alike are accepted without resolving it; ones naming it
+    differently (``odd=default`` and ``odd=null``, a name and the YAML file
+    it is read from) are resolved, each distinct name once, and accepted when
+    they define the same ODD (as a coverage file records it).  Each case's
+    ``odd_case`` and ``sweep.odd_sample.odd``, the ODD its case is drawn
+    from, are its own.
+
+    Args:
+        configs: The cases' configs.
+        labels: The cases' names, for the message; ``case <n>`` without them.
+
+    Raises:
+        RunConfigError: naming the ODDs and the cases naming each, or an ODD
+            that cannot be resolved (headed by its first case's name).
+    """
+    names = labels if labels is not None else []
+    specs: dict[str | None, list[str]] = {}
+    for i, cfg in enumerate(configs):
+        label = names[i] if i < len(names) else f"case {i + 1}"
+        specs.setdefault(_odd_spec(cfg), []).append(label)
+    if len(specs) < 2:
+        return
+    # By definition: the specs naming one ODD alike go together.
+    odds: dict[str, list[tuple[str | None, list[str]]]] = {}
+    for spec, labels_ in specs.items():
+        try:
+            odd = _resolved_odd(spec)
+        except ValueError as exc:
+            raise RunConfigError(f"{labels_[0]}: {exc}") from exc
+        text = json.dumps(odd.describe(), sort_keys=True, default=str)
+        odds.setdefault(text, []).append((spec, labels_))
+    if len(odds) < 2:
+        return
+    found = "; ".join(
+        f"{'default' if spec is None else spec!r} in {', '.join(labels_)}"
+        for group in odds.values()
+        for spec, labels_ in group
+    )
+    raise RunConfigError(
+        f"batch scenarios must be measured against one ODD, but odd differs: "
+        f"{found}.  The batch measures every case against its first case's; "
+        "set it on the command line rather than in a scenario's config, or run "
+        "the cases as separate batches"
+    )
+
+
+def check_batch_shared(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> None:
+    """Refuse a batch whose cases differ in what its one queue is built with
+    from its first case, besides its map and traffic backend: its CARLA
+    server (:func:`check_batch_server`), its backends
+    (:func:`check_batch_backends`) and its ODD (:func:`check_batch_odd`).
+
+    Raises:
+        RunConfigError: naming the first setting that differs.
+    """
+    check_batch_server(configs, labels)
+    check_batch_backends(configs, labels)
+    check_batch_odd(configs, labels)
+
+
 def check_scenario_maps(
     configs: list[DictConfig],
     labels: list[str] | None = None,
@@ -3340,16 +3722,7 @@ def _check_odd_spec(spec: str | None) -> None:
     Raises:
         ValueError: headed ``odd:``.
     """
-    from autoware_carla_scenario.odd.registry import resolve_odd  # noqa: PLC0415
-
-    try:
-        resolve_odd(spec)
-    except (ImportError, ValueError) as exc:
-        raise ValueError(f"odd: {exc}") from None
-    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
-        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
-        # is refused as a YAML file is, its exception named (#2791).
-        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
+    _resolved_odd(spec)
 
 
 def check_batch_configs(
@@ -3369,6 +3742,15 @@ def check_batch_configs(
     its document names (:func:`check_scenario_maps`), and each case's
     ``map.projector_type`` (:func:`_check_projector_type`).
 
+    That they share one traffic backend (:func:`check_batch_traffic`): its
+    ``traffic.backend``, ``traffic.options`` and ``traffic_manager.port``,
+    once each case's own were accepted; each case's ``traffic.vehicles``,
+    ``.pedestrians`` and ``.bicycles`` are its own (#3568).
+    And that they share what else the queue builds from the first case
+    (:func:`check_batch_shared`): its ``server`` settings, ``server.host``
+    and ``server.port`` among them (#3572), its ``backends`` (#3575) and its
+    ``odd`` (#3573).
+
     The ``rerun``, ``t4``, ``driver`` and ``t4scene`` settings, as the batch
     reads them (:func:`_check_batch_writer_settings`); each case's timeout,
     ``typecheck`` mode (:func:`~autoware_carla_scenario.typecheck.mode.typecheck_mode`),
@@ -3377,11 +3759,15 @@ def check_batch_configs(
     ``background_traffic`` (:func:`background_traffic_settings`),
     ``environment`` (:func:`environment_settings`) and the form of its
     ``rules`` (:func:`_check_weather_rules`), ``driver`` settings of an
-    ``ego.entity=carla_driver`` case (:func:`_check_driver_settings`), ``ros2``
+    ``ego.entity=carla_driver`` case (:func:`_check_driver_settings`),
+    ``rerun.lidar`` and ``rerun.cameras`` its ego cannot record
+    (:func:`_check_rerun_sensors`), ``ros2``
     settings of an ``ego.entity=ros2`` case (:func:`_check_ros2_settings`), the
     ``backends`` settings of the backends this package ships
     (:func:`_check_backend_settings`), the ``scenario`` settings its config
-    class refuses (:func:`_check_scenario_config`), the ego's and entities'
+    class refuses (:func:`_check_scenario_config`), the fields of a
+    declarative scenario's ``scenario.spawn_overrides``
+    (:func:`_check_spawn_overrides`), the ego's and entities'
     numbers (``ego.initial_speed_kmh``, the spawn and goal poses,
     ``entity.spawn_retry_*_step`` and ``entity.spawn_retry_max_count``:
     :func:`_check_ego_numbers`), ``ego.vehicle_type``
@@ -3420,6 +3806,8 @@ def check_batch_configs(
         RunConfigError: naming the key of the first value refused.
     """
     check_batch_map(configs, labels)
+    # Shared with the checks of each case below (_check_spawn_overrides).
+    documents = {} if documents is None else documents
     check_scenario_maps(configs, labels, documents=documents)
     try:
         # The batch's: read off the first case enabling each writer.
@@ -3435,6 +3823,9 @@ def check_batch_configs(
     odd_specs: set[str | None] = set()
     for i, cfg in enumerate(configs):
         try:
+            # A misspelled key of a block read key by key, first: it would
+            # otherwise leave the default the other checks read (#3579).
+            check_config_keys(cfg)
             run_timeout_seconds(cfg)
             _check_projector_type(cfg)
             # When the scenario is statically checked, and which ego drives
@@ -3446,10 +3837,12 @@ def check_batch_configs(
             environment_settings(cfg)
             _check_weather_rules(cfg)
             _check_driver_settings(cfg)
+            _check_rerun_sensors(cfg)
             _check_ros2_settings(cfg)
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
             _check_scenario_config(cfg)
+            _check_spawn_overrides(cfg, documents)
             _odd_case(cfg)
             build_ground_projection(cfg)
             _check_ego_numbers(cfg)
@@ -3461,6 +3854,7 @@ def check_batch_configs(
             )
             _native_autoware_interface(cfg)
             tick = _fixed_delta_seconds(cfg)
+            _check_driver_tick(cfg, tick)
             if batch_tick is None:
                 batch_tick = tick
             elif tick != batch_tick:
@@ -3496,6 +3890,11 @@ def check_batch_configs(
             # batch is checked, and the one refused need not be the first.
             prefix = f"{names[i]}: " if i < len(names) else ""
             raise RunConfigError(f"{prefix}{exc}") from exc
+    # That they share one traffic backend, once each case's settings passed.
+    check_batch_traffic(configs, labels)
+    # And one server, its backends and one ODD, which the queue builds from
+    # the first case too (#3572, #3573, #3575).
+    check_batch_shared(configs, labels)
     try:
         # That the cases name one file: a process loads one (#2612).
         canvas_config(*configs)
@@ -3535,11 +3934,13 @@ def check_run_config(
             "launcher=local, to run it here"
         )
     check_batch_configs([cfg], build_scenario_fn=build_scenario_fn, sweeping=sweeping)
-    if not sweeping:
-        try:
+    try:
+        # Run here, sweep or not (the sweeper does not read it).
+        _check_mini_carla_maps_dir(cfg)
+        if not sweeping:
             _check_map_files(cfg)
-        except ValueError as exc:
-            raise RunConfigError(str(exc)) from exc
+    except ValueError as exc:
+        raise RunConfigError(str(exc)) from exc
 
 
 def check_run_extras(cfg: DictConfig) -> None:
@@ -3619,6 +4020,33 @@ def _may_select_slurm(scenario_names: list[str], overrides: list[str]) -> bool:
         except ValueError:
             return True
     return False
+
+
+def _build_batch_scenarios(
+    configs: list[DictConfig],
+    labels: list[str],
+    *,
+    build_scenario_fn: BuildScenarioFn | None = None,
+) -> list[BaseScenario]:
+    """Build (and statically check) every case of a batch, in order
+    (:func:`build_scenario`).
+
+    Raises:
+        RunConfigError: A case's build refuses its config, headed by the
+            case's label as :func:`check_batch_configs` heads its refusals
+            (#3580).
+    """
+    scenarios: list[BaseScenario] = []
+    for i, (name, cfg) in enumerate(zip(labels, configs), 1):
+        logger.info("Building scenario [%d/%d]: %s", i, len(labels), name)
+        try:
+            _ego, scenario = build_scenario(cfg, build_scenario_fn=build_scenario_fn)
+        except RunConfigError as exc:
+            if str(exc).startswith(f"{name}: "):
+                raise
+            raise RunConfigError(f"{name}: {exc}") from exc
+        scenarios.append(scenario)
+    return scenarios
 
 
 def run_batch(
@@ -3832,6 +4260,14 @@ def run_batch(
     # Its cases run elsewhere, as the tasks of a SLURM array or of a Flyte
     # workflow: this process only checks and records them.
     remote_tasks = launcher != "local"
+    if not remote_tasks:
+        # The mini-carla this batch launches reads its maps directory here;
+        # a remote launcher's tasks read it on their node (#3556).
+        for label, cfg in zip(labels, configs):
+            try:
+                _check_mini_carla_maps_dir(cfg)
+            except ValueError as exc:
+                raise RunConfigError(f"{label}: {exc}") from exc
     if resumed is not None and remote_tasks:
         name, tool = _REMOTE_LAUNCHERS[launcher]
         print(  # noqa: T201
@@ -3851,6 +4287,18 @@ def run_batch(
 
         try:
             flyte_settings = FlyteSettings.from_mapping(batch_launcher(configs))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
+    elif launcher == "slurm":
+        # Likewise SLURM's, which submit_batch reads again (docs/slurm.md):
+        # a bad one is a config error, not a crash, and refused before a
+        # scenario is built or the batch's directory made (#3893).
+        from ..slurm.settings import SlurmSettings  # noqa: PLC0415
+        from ..slurm.submit import batch_launcher  # noqa: PLC0415
+
+        try:
+            SlurmSettings.from_mapping(batch_launcher(configs))
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
             sys.exit(1)
@@ -3887,11 +4335,9 @@ def run_batch(
 
     # Build (and statically check) every scenario before anything reads the
     # config values or fetches the map, so a bad value is refused first.
-    scenarios: list[BaseScenario] = []
-    for i, (name, cfg) in enumerate(zip(labels, configs), 1):
-        logger.info("Building scenario [%d/%d]: %s", i, len(labels), name)
-        _ego, scenario = build_scenario(cfg, build_scenario_fn=build_scenario_fn)
-        scenarios.append(scenario)
+    scenarios = _build_batch_scenarios(
+        configs, labels, build_scenario_fn=build_scenario_fn
+    )
 
     first_cfg = configs[0]
     # Any case of the batch: a scenario's own YAML may be what sets it.
@@ -3964,11 +4410,11 @@ def run_batch(
         # The cases run as SLURM array tasks, each on a CARLA of its own, and
         # write their outputs here under the names this batch would give them
         # (docs/slurm.md).
-        from ..slurm.submit import submit_batch  # noqa: PLC0415
+        from ..slurm.submit import SubmitRefusedError, submit_batch  # noqa: PLC0415
 
         del scenarios
-        sys.exit(
-            submit_batch(
+        try:
+            status = submit_batch(
                 scenario_names=scenario_names,
                 cases=cases,
                 labels=labels,
@@ -3984,7 +4430,11 @@ def run_batch(
                     configs, heavy_metrics=heavy_metrics
                 ),
             )
-        )
+        except SubmitRefusedError as exc:
+            # Refused before anything is written or submitted (#3893).
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
+        sys.exit(status)
 
     # A case that raises becomes a failed result and the batch goes on: its
     # crash report goes to the batch's directory, and runs that case again
@@ -3995,7 +4445,9 @@ def run_batch(
         [[f"scenario={name}", *case] for name, case in cases],
         configs,
     )
-    queue = _batch_queue(first_cfg, map_paths, output_dir, rerun=rerun)
+    queue = _batch_queue(
+        first_cfg, map_paths, output_dir, rerun=rerun, case_configs=configs
+    )
 
     for cfg, scenario, stem in zip(configs, scenarios, run_stems):
         # The runner's own fail-safe, each scenario's own: without it the
@@ -4006,6 +4458,8 @@ def run_batch(
             timeout_seconds=run_timeout_seconds(cfg),
             case=_odd_case(cfg),
             file_stem=stem,
+            # Its own, on the backend the first case's config built (#3568).
+            traffic=traffic_parameters(cfg),
         )
     # From here the queue alone holds the scenarios, and lets each go once it
     # has run: a batch reports results, and a finished scenario kept to the
@@ -4248,6 +4702,162 @@ def _check_driver_settings(cfg: DictConfig) -> None:
         )
 
 
+def _rerun_sensor_keys(cfg: DictConfig) -> list[str]:
+    """The sensors *cfg* asks its own Rerun recording for: ``rerun.lidar``
+    and ``rerun.cameras``, those set, when it sets ``rerun.enabled`` (a case
+    that does not is recorded by no converter of its own:
+    :func:`build_rerun_converter` reads them only of the cases that do).
+
+    Raises:
+        ValueError: A switch is not true or false (:func:`_switch`).
+    """
+    if not _rerun_settings(cfg)[0]:
+        return []
+    return [
+        f"rerun.{key}" for key in ("lidar", "cameras") if _switch(cfg, "rerun", key)
+    ]
+
+
+def _rerun_sensors_unrecorded(keys: list[str], ego: str) -> str:
+    """Why *keys* (:func:`_rerun_sensor_keys`) record nothing of *ego*, an
+    ego that is no driver entity."""
+    asked = " and ".join(keys)
+    verb = "records" if len(keys) == 1 else "record"
+    off = " ".join(f"{key}=false" for key in keys)
+    return (
+        f"{asked} {verb} the sensors an ego.entity=carla_driver sends its "
+        f"policy (driver.lidars, driver.cameras): {ego} sends none, so the "
+        f"recording would hold none; set {off}"
+    )
+
+
+def _rerun_driver_problem(keys: list[str], driver: "DriverClientConfig") -> str | None:
+    """Why *keys* (:func:`_rerun_sensor_keys`) record nothing of a driver
+    entity built from *driver*, or ``None`` when they record something.
+
+    Only :class:`~autoware_carla_scenario.CarlaDriverEntity` writes the
+    run's sensors into its recording: the sweeps of the LiDARs it attaches
+    for the policy's ``renderer_data``, which it attaches only with
+    ``driver.send_renderer_data`` (as ``t4.enabled`` reads them, #2208), and
+    the frames of ``driver.cameras``.
+    """
+    if "rerun.lidar" in keys:
+        if not driver.lidars:
+            return (
+                "rerun.lidar records the sweeps of the driver's LiDARs, and "
+                "driver.lidars is empty: set driver.lidars, or rerun.lidar=false"
+            )
+        if not driver.send_renderer_data:
+            return (
+                "rerun.lidar records the LiDAR sweeps of an "
+                "ego.entity=carla_driver from its renderer_data: driver.lidars "
+                "needs driver.send_renderer_data"
+            )
+    if "rerun.cameras" in keys and not driver.cameras:
+        return (
+            "rerun.cameras records the frames of the driver's cameras, and "
+            "driver.cameras is empty: set driver.cameras, or rerun.cameras=false"
+        )
+    return None
+
+
+def _check_rerun_sensors(cfg: DictConfig) -> None:
+    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of a case asking for
+    recordings when its ego cannot record them (#3580): only an
+    ``ego.entity=carla_driver`` ego writes sensors into the recording
+    (:func:`_rerun_driver_problem`), so an ``autoware``, ``ros2`` or ``hils``
+    ego -- which replaces any ego the scenario builds -- records none, and a
+    driver ego no LiDAR sweep without ``driver.lidars`` and
+    ``driver.send_renderer_data``, and no camera frame without
+    ``driver.cameras``.
+
+    Each case is checked against its own switches, as
+    :func:`_check_driver_settings` checks each case's own ``t4.enabled``: in
+    a batch one converter records the sensors any case asks for
+    (:func:`build_rerun_converter`), and a case that asks for what it cannot
+    record is refused even when another case records them.
+
+    An ``ego.entity=autopilot`` case is checked once its scenario is built
+    (:func:`_check_rerun_ego`): its scenario may bring its own driver entity.
+
+    Raises:
+        ValueError: naming the keys refused.
+    """
+    keys = _rerun_sensor_keys(cfg)
+    entity = _ego_entity_setting(cfg)
+    if not keys or entity == "autopilot":
+        return
+    if entity != "carla_driver":
+        raise ValueError(_rerun_sensors_unrecorded(keys, f"ego.entity={entity}"))
+    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
+
+    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
+    problem = _rerun_driver_problem(
+        keys,
+        DriverClientConfig.from_mapping(
+            _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+        ),
+    )
+    if problem is not None:
+        raise ValueError(problem)
+
+
+def _check_rerun_ego(cfg: DictConfig, scenario: BaseScenario) -> None:
+    """Refuse ``rerun.lidar`` and ``rerun.cameras`` of *cfg* when the ego its
+    built *scenario* would spawn cannot record them (:func:`_check_rerun_sensors`,
+    which leaves an ``ego.entity=autopilot`` case to this), as
+    :meth:`~autoware_carla_scenario.BaseScenario.create_ego` would give it:
+    the scenario's ``ego_entity`` (its own, or that of ``ego.entity``), else
+    an instance of its ``ego_type``.
+
+    - Not a :class:`~autoware_carla_scenario.CarlaDriverEntity`: refused.
+    - One, set or of ``ego_type`` ``CarlaDriverEntity`` itself (built with the
+      default :class:`~autoware_carla_scenario.driver.DriverClientConfig`):
+      refused when its config records nothing of them
+      (:func:`_rerun_driver_problem`).
+    - An ``ego_type`` that subclasses it, or a scenario overriding
+      ``create_ego``: accepted, as which config its ego gets is not known
+      without building it.
+
+    Run when the scenario is built, before anything runs (#3580).
+
+    Raises:
+        RunConfigError: naming the keys refused.
+    """
+    keys = _rerun_sensor_keys(cfg)
+    if not keys or type(scenario).create_ego is not BaseScenario.create_ego:
+        return
+    from autoware_carla_scenario import CarlaDriverEntity  # noqa: PLC0415
+    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
+
+    entity = getattr(scenario, "ego_entity", None)
+    if entity is not None:
+        if not isinstance(entity, CarlaDriverEntity):
+            raise RunConfigError(
+                _rerun_sensors_unrecorded(
+                    keys,
+                    f"ego.entity={_ego_entity_setting(cfg)} "
+                    f"(the scenario's {type(entity).__name__})",
+                )
+            )
+        config = entity.config
+    else:
+        ego_type = getattr(scenario, "ego_type", None)
+        if not (isinstance(ego_type, type) and issubclass(ego_type, CarlaDriverEntity)):
+            ego = f"ego.entity={_ego_entity_setting(cfg)}"
+            # The default ego, EgoVehicle, goes unnamed.
+            if isinstance(ego_type, type) and ego_type is not EgoVehicle:
+                ego += f" (the scenario's {ego_type.__name__})"
+            raise RunConfigError(_rerun_sensors_unrecorded(keys, ego))
+        if ego_type is not CarlaDriverEntity:
+            return
+        # What CarlaDriverEntity() is built with, as create_ego() builds it.
+        config = DriverClientConfig()
+    problem = _rerun_driver_problem(keys, config)
+    if problem is not None:
+        raise RunConfigError(problem)
+
+
 def _entity_group(cfg: DictConfig, entity: str, group: str) -> Any:
     """The config group *group* the ego entity *entity* is built from
     (``driver`` for ``carla_driver``, ``ros2`` for ``ros2``), read as
@@ -4363,7 +4973,8 @@ def _check_backend_settings(cfg: DictConfig) -> None:
     """Refuse the ``backends`` settings of a backend this package ships
     (``backends.ardy``) as the queue's preparer would once a scenario needed
     it (``startup_timeout_s: -1``, ``pull: sometimes``, ``docker_args`` as a
-    string, ...): its ``from_settings`` only reads them -- it pulls no image
+    string, a key it does not take such as ``startup_timeout``, #3882, ...):
+    its ``from_settings`` only reads them -- it pulls no image
     and starts no container.  A backend of another package is built, and its
     settings checked, by the preparer; only a block of its that is neither
     null nor a mapping (``backends.<name>: false``) is refused here, as the
@@ -4391,6 +5002,106 @@ def _check_backend_settings(cfg: DictConfig) -> None:
         if not isinstance(settings, DictConfig):
             raise ValueError(f"backends.{name} must be a mapping, got {settings!r}")
         backend.from_settings(_to_dict(settings))
+
+
+def _field_names(config_cls: type) -> frozenset[str]:
+    """The names of *config_cls*'s fields, a dataclass's."""
+    # A dataclass, which a bare ``type`` does not say.
+    return frozenset(field.name for field in dataclasses.fields(cast(Any, config_cls)))
+
+
+#: The keys of each block a run reads key by key, by the block's name
+#: (``background_traffic.source`` for one nested in another): every key a
+#: run, a batch, a sweep or the tools read of it.  A block mirrored by a
+#: dataclass of :mod:`~autoware_carla_scenario.scenario_config` takes its
+#: fields; the others the keys the shipped ``config.yaml`` declares, which
+#: ``test_config_keys.py`` holds them to.
+CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
+    "server": _field_names(ServerConfig),
+    "map": _field_names(MapConfig),
+    "ego": _field_names(EgoVehicleConfig),
+    "entity": _field_names(EntityConfig),
+    "background_traffic": frozenset({"enabled", "seed", "source", "sink"}),
+    "background_traffic.source": frozenset(
+        {
+            "constraints",
+            "initial_vehicles",
+            "vehicles_per_minute",
+            "stop_after_seconds",
+            "max_vehicles",
+            "speed_kmh",
+            "min_gap_m",
+            "blueprint",
+        }
+    ),
+    "background_traffic.sink": frozenset({"constraints", "stop_after_seconds"}),
+    "rerun": frozenset(
+        {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
+    ),
+    "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
+    "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
+    "metrics": frozenset({"heavy"}),
+    "canvas": frozenset({"config"}),
+    # Only its port, read by _legacy_traffic_manager_options and
+    # _traffic_manager_port; the rest of the TrafficManager's settings are
+    # traffic.options' (#3882).
+    "traffic_manager": frozenset({"port"}),
+}
+
+
+def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
+    """*cfg*'s block *name* (``a.b`` for ``b`` in ``a``) as a plain mapping,
+    its values unresolved; ``None`` when it, or the block holding it, is
+    absent, null or no mapping (refused, where it is, by what reads it)."""
+    first, *rest = name.split(".")
+    node = cfg.get(first)
+    if OmegaConf.is_config(node):
+        # Unresolved: a key is told apart by its name alone, and a value may
+        # interpolate what only a Hydra job has.
+        node = OmegaConf.to_container(node, resolve=False)
+    for part in rest:
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(part)
+    return node if isinstance(node, Mapping) else None
+
+
+def check_config_keys(cfg: DictConfig) -> None:
+    """Refuse a key of a block in :data:`CONFIG_BLOCK_KEYS` that the block
+    does not take (``server.cooldown_second``, ``rerun.enable``,
+    ``background_traffic.source.vehicles_per_minut``,
+    ``traffic_manager.prot``), as ``environment``
+    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579,
+    #3882; ``backends.ardy``'s are refused by
+    :func:`_check_backend_settings`): each
+    is read key by key, so a misspelled key set nothing, and the run went on
+    with the default.  Hydra's struct mode refuses a plain override of such a
+    key, but neither a ``++`` one nor one a scenario's YAML merges in.
+
+    Whether or not the block is on (``rerun.enabled``,
+    ``background_traffic.enabled``), and resolving nothing: the key alone is
+    read.  A block that is absent, null or no mapping is left to what reads
+    it, which refuses the last.
+
+    Raises:
+        ValueError: naming the first unknown key, the closest known one where
+            there is one, and the block's keys.
+    """
+    import difflib  # noqa: PLC0415
+
+    for name, known in CONFIG_BLOCK_KEYS.items():
+        block = _unresolved_block(cfg, name)
+        if block is None:
+            continue
+        for key, value in block.items():
+            if key in known:
+                continue
+            close = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
+            hint = f" (did you mean {name}.{close[0]}?)" if close else ""
+            raise ValueError(
+                f"{name}.{key!s} is no {name} setting, got {shown(value)}{hint}: "
+                f"the settings are {', '.join(sorted(known))}"
+            )
 
 
 def _check_scenario_config(cfg: DictConfig) -> None:
@@ -4437,6 +5148,47 @@ def _check_scenario_config(cfg: DictConfig) -> None:
         ) from exc
 
 
+def _check_spawn_overrides(cfg: DictConfig, documents: dict[str, Any]) -> None:
+    """Refuse a field of a declarative scenario's
+    ``scenario.spawn_overrides.<entity>`` other than ``lanelet_id`` and ``s``
+    (:func:`~autoware_carla_scenario.declarative.check_spawn_override_fields`),
+    before anything starts: the scenario's config refuses it only once it is
+    built (#3879).
+
+    Only a scenario with a registered document, a declarative one, is
+    checked (an exported package registers its builder, so
+    :func:`_check_scenario_config` builds nothing of its config); another
+    scenario's ``spawn_overrides``, if it has one, is its own.  Its document
+    is loaded as :func:`check_scenario_maps` loads it, sharing *documents*;
+    one that cannot be loaded is left to the scenario's builder.  The field
+    names alone are read, the values unresolved.
+
+    Raises:
+        ValueError: naming the field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``.
+    """
+    from autoware_carla_scenario.declarative import (  # noqa: PLC0415
+        check_spawn_override_fields,
+    )
+    from autoware_carla_scenario.registry import (  # noqa: PLC0415
+        get_scenario_document,
+    )
+
+    scenario = _unresolved_block(cfg, "scenario")
+    if scenario is None or scenario.get("name") is None:
+        return
+    name = str(scenario["name"])
+    if name not in documents:
+        try:
+            documents[name] = get_scenario_document(name)
+        except Exception:  # noqa: BLE001 - the builder refuses it, by name
+            logger.debug("scenario %s: its document did not load", name, exc_info=True)
+            documents[name] = None
+    if documents[name] is None:
+        return
+    check_spawn_override_fields(scenario.get("spawn_overrides"))
+
+
 def build_scenario(
     cfg: DictConfig,
     *,
@@ -4463,6 +5215,7 @@ def build_scenario(
             scenario.random_seed = seed
         _set_scenario_hash(cfg, scenario)
         _apply_ego_config(cfg, scenario)
+        _check_rerun_ego(cfg, scenario)
         add_background_traffic(cfg, scenario)
         add_environment(cfg, scenario)
         add_effect_measures(cfg, scenario)
@@ -4494,6 +5247,8 @@ def build_scenario(
     ego_entity = build_ego_entity(cfg)
     if ego_entity is not None:
         scenario.ego_entity = ego_entity
+    # Its ego is known only now: the scenario may have built its own (#3580).
+    _check_rerun_ego(cfg, scenario)
     add_background_traffic(cfg, scenario)
     add_environment(cfg, scenario)
     add_effect_measures(cfg, scenario)
@@ -5250,7 +6005,7 @@ def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
     # discards what a job returns, so the verdict is recorded for main().
     if not _is_multirun():
         sys.exit(0 if result.passed else 1)
-    case = " ".join(HydraConfig.get().overrides.task)
+    case = " ".join(_task_overrides())
     _multirun_ran.append(case)
     if not result.passed:
         _multirun_failed.append(case)
@@ -5381,10 +6136,17 @@ def _case_errored_dir() -> Path | None:
 
 
 def _task_overrides() -> list[str]:
-    """The overrides of the ``--multirun`` case running, as Hydra holds
-    them; none when they cannot be read."""
+    """The overrides of the ``--multirun`` case running, as given: the text
+    Hydra records (``.hydra/overrides.yaml``), which reruns the case; none
+    when they cannot be read.
+
+    Read unresolved: each item is a string node of Hydra's config, which
+    OmegaConf would resolve as it is read, turning the ``\\${`` that
+    :func:`~autoware_carla_scenario.hydra_override.quote_value` writes back
+    into an interpolation's ``${`` (#3668)."""
     try:
-        return [str(o) for o in HydraConfig.get().overrides.task]
+        task = OmegaConf.to_container(HydraConfig.get().overrides.task, resolve=False)
+        return [str(o) for o in task] if isinstance(task, list) else []
     except Exception:  # noqa: BLE001 - the marker is written anyway
         return []
 
@@ -5492,17 +6254,6 @@ _process_argv: list[str] = []
 _BACKEND_CLIENT_ENV = "AUTOWARE_CARLA_SCENARIO_BACKEND_CLIENT"
 
 
-def _installed_library(path: str) -> bool:
-    """Whether *path* is one of the LibCarla libraries the installed
-    typesafe_carla ships (``typesafe_carla/_native``), rather than a build of
-    the user's own."""
-    spec = importlib.util.find_spec("typesafe_carla")
-    if spec is None or spec.origin is None:
-        return False
-    native = (Path(spec.origin).parent / "_native").resolve()
-    return Path(path).resolve().is_relative_to(native)
-
-
 def client_environment(ref: str) -> dict[str, str]:
     """This process's environment, with the client *ref* selected
     (``TYPESAFE_CARLA_CARLA_REF``) for a process started from it.
@@ -5513,10 +6264,7 @@ def client_environment(ref: str) -> dict[str, str]:
     builds is kept.
     """
     env = dict(os.environ)
-    env[CARLA_REF_ENV] = ref
-    library = env.get(CARLA_LIB_ENV)
-    if library is not None and _installed_library(library):
-        del env[CARLA_LIB_ENV]
+    select_client(ref, env)
     return env
 
 
@@ -5614,14 +6362,17 @@ def _select_backend_client(scenario: str | None, overrides: list[str]) -> None:
     started again that still has another client goes on, and the server
     manager says what to set.
     """
-    wanted = client_ref_for_backend(_configured_backend(scenario, overrides))
-    if wanted is None or os.environ.get(CARLA_REF_ENV, "").strip() == wanted:
-        return
+    # What rules a new start out first: composing the config to find the
+    # backend takes a second, more than a whole run of the editor's preview
+    # (which calls main() with an argv of its own).
     if os.environ.get(_BACKEND_CLIENT_ENV):
         return
     original = list(getattr(sys, "orig_argv", []))
     tail = _process_argv[1:]
     if not original or (tail and original[-len(tail) :] != tail):
+        return
+    wanted = client_ref_for_backend(_configured_backend(scenario, overrides))
+    if wanted is None or os.environ.get(CARLA_REF_ENV, "").strip() == wanted:
         return
     logger.info(
         "server.backend needs the %s client: starting again with %s=%s",

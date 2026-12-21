@@ -46,6 +46,7 @@ from .manifest import (
 # here as they were before.
 from .queue import ACTIVE_STATES as ACTIVE_STATES
 from .queue import CANCEL_WAIT_SECONDS as CANCEL_WAIT_SECONDS
+from .queue import SbatchOnOtherCluster as SbatchOnOtherCluster
 from .queue import SbatchTimedOut as SbatchTimedOut
 from .queue import _array_refused as _array_refused
 from .queue import _chunks as _chunks
@@ -77,6 +78,7 @@ if TYPE_CHECKING:
     from omegaconf import DictConfig
 
 __all__ = [
+    "SubmitRefusedError",
     "callable_path",
     "collect_script",
     "follow",
@@ -89,6 +91,12 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+class SubmitRefusedError(ValueError):
+    """A batch :func:`submit_batch` refuses before it writes or submits
+    anything: its settings or its output directory.  The user's to fix, so
+    ``scenario`` prints it as one ``Error:`` line, not a crash (#3893)."""
 
 
 def _now() -> str:
@@ -181,21 +189,27 @@ def submit_batch(
     which cases decide the batch-level settings
     (``examples.run.batch_settings_cases``): every task decides them from
     those, as a local batch does, whichever cases it runs.
-    """
-    _refuse_line_break(output_dir)
-    layout = BatchLayout(output_dir)
-    refuse_existing_batch(layout)
-    settings = SlurmSettings.from_mapping(batch_launcher(configs))
-    if wait is not None:
-        settings = settings.replace(wait=wait)
 
+    Raises:
+        SubmitRefusedError: The launcher settings or *output_dir* are
+            refused, before anything is written.
+    """
+    layout = BatchLayout(output_dir)
     cwd = os.getcwd()
     remote: dict[str, Any] = {}
-    if settings.remote_cwd is not None:
-        remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
-    else:
-        # Refused before anything is written, not at sbatch (#2601).
-        _sbatch_output_dir(layout.logs)
+    try:
+        _refuse_line_break(output_dir)
+        refuse_existing_batch(layout)
+        settings = SlurmSettings.from_mapping(batch_launcher(configs))
+        if wait is not None:
+            settings = settings.replace(wait=wait)
+        if settings.remote_cwd is not None:
+            remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
+        else:
+            # Refused before anything is written, not at sbatch (#2601).
+            _sbatch_output_dir(layout.logs)
+    except (ValueError, FileExistsError) as exc:
+        raise SubmitRefusedError(str(exc)) from exc
     manifest = batch_manifest(
         # Version 1 unless the jobs need what version 2 adds (remote_cwd).
         version=MANIFEST_VERSION if remote else 1,
@@ -478,6 +492,33 @@ def _keep_unanswered(
         )
 
 
+def _keep_other_cluster(
+    layout: BatchLayout,
+    index: int,
+    submission: dict[str, Any],
+    exc: SbatchOnOtherCluster,
+) -> None:
+    """Keep the record of submission *index*, whose sbatch queued its job on
+    another cluster (#3673): the job is queued, and its tasks read their
+    chunks from this record.  It names the job (``job_id``) and its
+    ``cluster``, which keeps the index reserved, refuses resubmits while it is
+    there (``status.busy_reason``) and has ``status`` and ``cancel`` say how
+    to see and cancel the job; nothing asks the default cluster's squeue or
+    scancel about it."""
+    submission["job_id"] = exc.job
+    submission["cluster"] = exc.cluster
+    try:
+        write_json(layout.submission(index), submission)
+    except OSError:
+        logger.warning(
+            "Could not record in %s that sbatch queued job %s on cluster %s",
+            layout.submission(index),
+            exc.job,
+            exc.cluster,
+            exc_info=True,
+        )
+
+
 def submit_cases(
     layout: BatchLayout,
     manifest: dict[str, Any] | Manifest,
@@ -496,7 +537,9 @@ def submit_cases(
     known removes the record, and with it the reservation -- except an
     sbatch that timed out, or was interrupted (a ``KeyboardInterrupt`` or
     ``SystemExit``, #3379) while it ran, which SLURM may have taken all the
-    same: that record is kept, marked ``sbatch_timed_out``.
+    same: that record is kept, marked ``sbatch_timed_out``; and an sbatch
+    that queued the job on another cluster (#3673), whose record is kept,
+    naming the job and its ``cluster``.
 
     The cases are split into tasks of ``launcher.cases_per_task`` (in order),
     which SLURM runs at most ``launcher.array_parallelism`` at a time.  Without
@@ -509,6 +552,8 @@ def submit_cases(
             the array (its submission record removed).
         SbatchTimedOut: sbatch did not return in time (a RuntimeError); the
             submission record is kept, as the job may have been taken.
+        SbatchOnOtherCluster: sbatch queued the job on another cluster (a
+            RuntimeError); the submission record is kept, naming the job.
         KeyboardInterrupt, SystemExit: raised while sbatch ran, they keep
             the submission record as a timeout does (#3379); raised before,
             they remove it.
@@ -545,6 +590,17 @@ def submit_cases(
     except SbatchTimedOut:
         _keep_unanswered(layout, index, submission, interrupted=False)
         raise
+    except SbatchOnOtherCluster as exc:
+        _keep_other_cluster(layout, index, submission, exc)
+        raise SbatchOnOtherCluster(
+            f"{exc}\n  Its submission record ({layout.submission(index)}) is "
+            "kept, naming the job and its cluster, so that its tasks run the "
+            "cases they were given. launcher=slurm cannot tell when that job "
+            "ends: every resubmit of this batch needs --force (once the job "
+            "has ended or been cancelled) while the record is there",
+            exc.job,
+            exc.cluster,
+        ) from exc
     except RuntimeError as exc:
         layout.submission(index).unlink(missing_ok=True)
         if not _array_refused(str(exc)):
@@ -589,12 +645,22 @@ def submit_cases(
             submission["collect_sbatch"] = collect
             submission["collect_job_id"] = _run_sbatch(collect)
         except (RuntimeError, OSError) as exc:
+            if isinstance(exc, SbatchOnOtherCluster):
+                # Queued all the same (#3673): named, for `cancel` to say so.
+                submission["collect_job_id"] = exc.job
+                submission["collect_cluster"] = exc.cluster
             # The array runs all the same: say how to collect it by hand.
             submission["collect_error"] = str(exc)
             target = shlex.quote(str(layout.batch_dir))
+            collector = (
+                f"went to cluster {exc.cluster} (job {exc.job}), where it does "
+                "not follow the array"
+                if isinstance(exc, SbatchOnOtherCluster)
+                else "was not"
+            )
             print(  # noqa: T201
                 f"Error: SLURM job {submission['job_id']} (the batch's array) was "
-                f"submitted, but the job collecting it was not: {exc}\n"
+                f"submitted, but the job collecting it {collector}: {exc}\n"
                 f"  follow and collect it: scenario-slurm wait {target}\n"
                 f"  or once it ends:       scenario-slurm collect {target}",
                 file=sys.stderr,

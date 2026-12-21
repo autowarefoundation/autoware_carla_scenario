@@ -11,22 +11,37 @@ neither CARLA nor lanelet2 -- the editor validates on every keystroke.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable, Mapping
 import keyword
 import math
 import re
-from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal, Optional, get_args, get_origin
+from dataclasses import dataclass, field, replace
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+    get_args,
+    get_origin,
+)
 
 from .models import (
     AUTO_MODEL,
+    BLUEPRINT_FAMILIES,
     PEDESTRIAN_AUTO_MODELS,
+    PROP_KINDS,
     COLOR_KINDS,
+    SIZED_KINDS,
+    SPEED_KINDS,
     SIGNAL_STATE_NAMES,
     ActionNode,
     BindingRef,
     ConditionNode,
     ConstraintNode,
+    KIND_MODEL_FIELDS,
     Entity,
+    KindChoice,
     LaneletSlot,
     RouteSearch,
     ScenarioDocument,
@@ -36,7 +51,13 @@ from .models import (
     color_attribute,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
+from ..route.model import (
+    anchor_problem,
+    parse_anchor,
+    parse_cross,
+    parse_route_search,
+    same_name,
+)
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -66,9 +87,11 @@ from .parameters import (
     EXPRESSION_FUNCTIONS,
     PARAMETER_NAME_PATTERN,
     ExpressionError,
+    choice_index,
     document_expression_sites,
     expression_texts,
     has_expression,
+    kind_choice_indices,
     parameter_values,
     parse_expression,
     resolve_document,
@@ -97,6 +120,9 @@ from .registry import (
     read_bool,
     searchable_lanelet_fields,
 )
+
+if TYPE_CHECKING:
+    from pydantic import ValidationError
 
 __all__ = [
     "Issue",
@@ -259,6 +285,10 @@ class _Refs:
     #: check asks only whether an id exists, and a dict would have made each
     #: of them read as though it cared which kind it was.
     entity_kinds: dict[str, str] = field(default_factory=dict)
+    #: The ids of the entities whose kind the document as written chooses for
+    #: each case (:class:`KindChoice`): an action of one that a case leaves
+    #: out is not held to its kind in that case.
+    chosen_kinds: frozenset[str] = frozenset()
 
 
 #: Spawn constraints and offset bindings describe lanelets, never entities or
@@ -1091,8 +1121,12 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         # or Despawn card may leave it out, but the one it names still has to
         # be a kind the card is for -- the ego is in the scene from the start
         # and cannot be despawned, which the actions refuse only at setup.
+        # Not, for an entity whose kind each case chooses (KindChoice), an
+        # action this case leaves out (``enabled`` false): it is never built,
+        # so a card only the cases of one kind have may be written for it.
         kind = refs.entity_kinds.get(str(node.actor), "")
-        if kind and actor_kind(kind) not in spec.actor_kinds:
+        left_out = node.enabled is False and str(node.actor) in refs.chosen_kinds
+        if kind and not left_out and actor_kind(kind) not in spec.actor_kinds:
             out.error(
                 f"{path}.actor",
                 f"{spec.title} cannot be performed by a {kind}; it is for "
@@ -1142,6 +1176,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_spawn_target(out, path, node)
     if node.type in ("construction_zone", "urban_construction_zone", "stalled_object"):
         _check_spans(out, path, node)
+    if node.type in _ZONE_TYPES:
+        _check_zone_place(out, path, node)
     if node.type in ("traffic_parameters", "vehicle_parameters"):
         _check_traffic_parameters(out, path, node)
     if node.type in ("traffic_source", "traffic_sink"):
@@ -1501,19 +1537,27 @@ def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
         )
     # The prop it names, as SpawnAction asks: one static.prop.* id, not a
     # glob or a vehicle (#3298).  A ``${...}`` reference is Hydra's to resolve.
-    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
-
     blueprint = _value(node, "blueprint")
     if isinstance(blueprint, str) and "${" not in blueprint:
-        try:
-            check_prop_blueprint("prop", blueprint)
-        except ValueError:
-            out.error(
-                f"{path}.blueprint",
-                "A prop is one CARLA prop blueprint (static.prop.*, no "
-                f"wildcards), not {blueprint!r}.",
-                node.id,
-            )
+        _check_prop_blueprint(out, f"{path}.blueprint", blueprint, node.id)
+
+
+def _check_prop_blueprint(
+    out: _Collector, path: str, blueprint: str, object_id: str
+) -> None:
+    """A prop's *blueprint* -- a Spawn card's, a prop entity's -- is one
+    ``static.prop.*`` id, as :class:`~..actions.spawn.SpawnAction` asks."""
+    from ..actions.spawn import check_prop_blueprint  # noqa: PLC0415
+
+    try:
+        check_prop_blueprint("prop", blueprint)
+    except ValueError:
+        out.error(
+            path,
+            "A prop is one CARLA prop blueprint (static.prop.*, no "
+            f"wildcards), not {blueprint!r}.",
+            object_id,
+        )
 
 
 def _has_place(node: ActionNode | ConditionNode) -> bool:
@@ -1532,6 +1576,49 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
     if _is_blank(lanelet) or not _coercible_float(lanelet):
         return False
     return int(float(str(lanelet))) > 0
+
+
+#: The cards that lay out a construction zone, on a lanelet or a route pose.
+_ZONE_TYPES = ("construction_zone", "urban_construction_zone")
+
+
+def _zone_on_route(holder: object) -> bool:
+    """Whether *holder* is a construction zone card placed by a route pose,
+    which takes the place of its lanelet (then 0)."""
+    if not isinstance(holder, ActionNode) or holder.type not in _ZONE_TYPES:
+        return False
+    route = holder.params.get("route_pose")
+    return bool(route) and not _is_blank(route)
+
+
+def _check_zone_place(out: _Collector, path: str, node: ActionNode) -> None:
+    """A construction zone's route pose is one ``lane`` vertex without an
+    offset or a yaw, as
+    :class:`~..actions.construction_zone.ConstructionZoneAction` takes it
+    (whether the route search has its anchor is checked with the route; a
+    zone with neither a route pose nor a lanelet, by its lanelet slot)."""
+    if not _zone_on_route(node):
+        return
+    try:
+        rows = parse_route_vertices(node.params.get("route_pose"))
+    except ValueError:
+        return  # already reported against the field
+    if len(rows) != 1 or rows[0].get("kind") != "lane":
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose is one lane route vertex "
+            "('lane ds=... d_lane=... anchor=...').",
+            node.id,
+        )
+        return
+    row = rows[0]
+    if row.get("offset") or row.get("yaw") is not None:
+        out.error(
+            f"{path}.route_pose",
+            "A construction zone's route pose takes ds, d_lane and anchor: its "
+            "side and work zone offset place it across the lane.",
+            node.id,
+        )
 
 
 def _number(params: dict[str, Any], key: str) -> Optional[float]:
@@ -2041,15 +2128,15 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     speed = _plain_number(entity.initial_speed_kmh)
     numbers: list[tuple[str, float]] = [
         ("initial_speed_kmh", speed),
-        ("spawn.s.value", entity.spawn.s.value),
+        ("spawn.s.value", _plain_number(entity.spawn.s.value)),
         ("spawn.t", entity.spawn.t),
         ("spawn.heading", entity.spawn.heading),
     ]
     if entity.goal is not None:
         numbers.append(("goal.s", entity.goal.s))
     if entity.size is not None:
-        numbers.append(("size.length", entity.size.length))
-        numbers.append(("size.width", entity.size.width))
+        numbers.append(("size.length", _plain_number(entity.size.length)))
+        numbers.append(("size.width", _plain_number(entity.size.width)))
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
@@ -2059,6 +2146,38 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
             "This must be 0 or more: a speed is never below zero.",
             entity.id,
         )
+
+
+def _check_timeout_cards(
+    out: _Collector, document: ScenarioDocument, timeout: float
+) -> None:
+    """Warn about a top-level ``timeout`` FAIL card shorter than the document's.
+
+    Every top-level FAIL condition fails the run on its own, and the
+    document's ``timeout_seconds`` is registered next to them, so a shorter
+    ``timeout`` card ends the run first: raising the document's timeout, in
+    the editor or with ``scenario.timeout_seconds=...``, would then change
+    nothing (#3834).  A parameterised document is checked case by case,
+    with its expressions resolved, so a ``${t/2}`` card against a ``${t}``
+    timeout warns too.  A card nested in a composite is left alone, as it
+    need not end the run by itself.
+    """
+    for index, condition in enumerate(document.assertions.fail_conditions):
+        if condition.type != "timeout":
+            continue
+        limit = condition.params.get("timeout_seconds")
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+            continue
+        if math.isfinite(limit) and 0 < limit < timeout:
+            out.warn(
+                f"assertions.fail[{index}].timeout_seconds",
+                f"This Timeout card ends the run after {limit:g} s, before "
+                f"the scenario's own timeout of {timeout:g} s: raising "
+                "timeout_seconds (or scenario.timeout_seconds=...) has no "
+                "effect while it is here. Remove the card to let the "
+                "scenario's timeout decide.",
+                condition.id,
+            )
 
 
 def _plain_number(value: "float | str") -> float:
@@ -2075,17 +2194,18 @@ def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
     field; a value set where nothing reads it would be dropped in silence, as
     a goal on a vehicle other than the ego would (:func:`_check_goal`).
 
-    * A pedestrian has no initial speed.  It stands until a walk tells it how
-      fast to go, and a walker told to move at spawn would walk on, in a
-      straight line, for the whole run -- a behaviour nothing asked for.
+    * Only a kind of :data:`SPEED_KINDS` has an initial speed.  A pedestrian
+      stands until a walk tells it how fast to go, and a walker told to move
+      at spawn would walk on, in a straight line, for the whole run -- a
+      behaviour nothing asked for; a prop is a static obstacle.
     * Only the ego is driven by what the document chooses; every other
       vehicle is the TrafficManager's.
     """
-    if entity.kind == "pedestrian" and entity.initial_speed_kmh != 0.0:
+    kind = entity.concrete_kind
+    if kind not in SPEED_KINDS and entity.initial_speed_kmh != 0.0:
         out.error(
             f"{path}.initial_speed_kmh",
-            "A pedestrian has no initial speed: it stands until a walk card "
-            "tells it how fast to go. Set it to 0 and give the walk a speed.",
+            _NO_SPEED[kind],
             entity.id,
         )
     if entity.kind != "ego" and entity.driven_by != "autopilot":
@@ -2097,6 +2217,19 @@ def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
         )
 
 
+#: Why an entity of a kind outside :data:`SPEED_KINDS` has no initial speed.
+_NO_SPEED: dict[str, str] = {
+    "pedestrian": (
+        "A pedestrian has no initial speed: it stands until a walk card "
+        "tells it how fast to go. Set it to 0 and give the walk a speed."
+    ),
+    "prop": (
+        "A prop has no initial speed: it is a static obstacle, which "
+        "nothing drives. Set it to 0."
+    ),
+}
+
+
 def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
     """Check a ``vehicle_type`` that chooses a pedestrian's walker by its
     age; return whether *entity* has one (and nothing more is to be checked).
@@ -2106,20 +2239,20 @@ def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
     that age, chosen when it is spawned: none takes a size.  No other kind
     takes ``auto:child`` or ``auto:adult``.
     """
-    if entity.kind == "pedestrian" and entity.vehicle_type in PEDESTRIAN_AUTO_MODELS:
+    if entity.kind == "pedestrian" and entity.blueprint in PEDESTRIAN_AUTO_MODELS:
         if entity.size is not None:
             out.error(
                 f"{path}.size",
-                f"A pedestrian of vehicle_type: {entity.vehicle_type} is a "
+                f"A pedestrian of vehicle_type: {entity.blueprint} is a "
                 "walker of the server chosen by its age, not by a size, so the "
                 "size would be ignored. Remove it.",
                 entity.id,
             )
         return True
-    if entity.vehicle_type in PEDESTRIAN_AUTO_MODELS[1:]:
+    if entity.blueprint in PEDESTRIAN_AUTO_MODELS[1:]:
         out.error(
             f"{path}.vehicle_type",
-            f"vehicle_type: {entity.vehicle_type} chooses a pedestrian's walker "
+            f"vehicle_type: {entity.blueprint} chooses a pedestrian's walker "
             f"by its age; a {entity.kind} takes a blueprint or {AUTO_MODEL}.",
             entity.id,
         )
@@ -2165,25 +2298,40 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     it needs no size and takes none.  Whether a named blueprint is a
     motorcycle's only the server can say; it is refused when it is spawned.
     A bicycle's alike.
+
+    A prop (:data:`PROP_KINDS`) is one ``static.prop.*`` blueprint, as a
+    Spawn card's prop is held to (``SpawnAction``, #3298); a kind outside
+    :data:`SIZED_KINDS` is the blueprint it names, and takes no size.
     """
+    kind = entity.concrete_kind
+    if entity.size is not None and kind not in SIZED_KINDS:
+        out.error(
+            f"{path}.size",
+            f"A {kind} is the blueprint it names, so the size would be "
+            "ignored. Remove it.",
+            entity.id,
+        )
+    if kind in PROP_KINDS:
+        _check_prop_blueprint(out, f"{path}.vehicle_type", entity.blueprint, entity.id)
+        return
     if _checked_walker_age(out, path, entity):
         return
-    wanted = "walker." if entity.kind == "pedestrian" else "vehicle."
-    if entity.vehicle_type == AUTO_MODEL:
-        if entity.kind in ("motorcycle", "bicycle"):
+    wanted = BLUEPRINT_FAMILIES[kind]
+    if entity.blueprint == AUTO_MODEL:
+        if kind in ("motorcycle", "bicycle"):
             if entity.size is not None:
                 out.error(
                     f"{path}.size",
-                    f"A {entity.kind} of vehicle_type: {AUTO_MODEL} is whichever "
-                    f"{entity.kind} the server has, so the size would be ignored. "
+                    f"A {kind} of vehicle_type: {AUTO_MODEL} is whichever "
+                    f"{kind} the server has, so the size would be ignored. "
                     "Remove it.",
                     entity.id,
                 )
-        elif entity.kind != "vehicle":
+        elif kind != "vehicle":
             out.error(
                 f"{path}.vehicle_type",
                 f"Only a vehicle other than the ego is chosen by its size "
-                f"(vehicle_type: {AUTO_MODEL}); a {entity.kind} names its blueprint.",
+                f"(vehicle_type: {AUTO_MODEL}); a {kind} names its blueprint.",
                 entity.id,
             )
         elif entity.size is None:
@@ -2199,15 +2347,15 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
         out.error(
             f"{path}.size",
             f"A size chooses the vehicle of vehicle_type: {AUTO_MODEL}; this "
-            f"{entity.kind} names its blueprint, so the size would be ignored. "
+            f"{kind} names its blueprint, so the size would be ignored. "
             f"Remove it, or set vehicle_type: {AUTO_MODEL}.",
             entity.id,
         )
-    if not entity.vehicle_type.startswith(wanted):
+    if not entity.blueprint.startswith(wanted):
         out.error(
             f"{path}.vehicle_type",
-            f"A {entity.kind} spawns from a {wanted}* blueprint, "
-            f"but this one names {entity.vehicle_type!r}.",
+            f"A {kind} spawns from a {wanted}* blueprint, "
+            f"but this one names {entity.blueprint!r}.",
             entity.id,
         )
 
@@ -2774,7 +2922,9 @@ def _check_id(out: _Collector, scenario_id: str) -> None:
         out.warn("id", f"{shared} {EXPORT_REFUSAL_NOTE}")
 
 
-def validate_document(document: ScenarioDocument) -> ValidationReport:
+def validate_document(
+    document: ScenarioDocument, *, chosen_kinds: frozenset[str] = frozenset()
+) -> ValidationReport:
     """Return every problem found in *document*.
 
     Errors block compilation and package export; warnings are advisory (an
@@ -2783,8 +2933,18 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     A document with parameters, a sweep or expressions (``${...}``,
     :mod:`.parameters`) is checked as written -- its parameters, its sweep,
     each expression -- and then as the concrete scenario it is at the
-    parameters' defaults and at each point of its grid
-    (:func:`_validate_parameterised`).
+    parameters' defaults, at each point of its grid and at the draw points
+    of each drawn parameter (:func:`_validate_parameterised`).
+
+    Args:
+        document: The scenario IR to check.
+        chosen_kinds: When *document* is one case of a written document
+            (:func:`~.parameters.resolve_document`), the ids of the entities
+            whose kind that document chooses for each case
+            (:class:`KindChoice`): a card the case leaves out on one is not
+            held to the kind it has in the case, as the written document's
+            cases are not (:attr:`_Refs.chosen_kinds`).  Read only for a
+            document with no parameter, sweep or expression.
     """
     if (
         document.parameters
@@ -2793,18 +2953,25 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     ):
         report = _validate_parameterised(document)
     else:
-        report = _validate_concrete(document)
-    # On the document as written: which ``enabled`` may be false is a
-    # statement about every case, which no one case's scenario holds.
-    switches = _Collector()
-    _check_enabled(switches, document)
-    if not switches.issues:
+        report = _validate_concrete(document, chosen_kinds)
+    # On the document as written: which ``enabled`` may be false, and which
+    # entity's model a parameter chooses, are statements about every case,
+    # which no one case's scenario holds.
+    written = _Collector()
+    _check_enabled(written, document)
+    _check_model_choices(written, document)
+    _check_kind_choices(written, document)
+    if not written.issues:
         return report
-    return ValidationReport(issues=report.issues + tuple(switches.issues))
+    return ValidationReport(issues=report.issues + tuple(written.issues))
 
 
-def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
-    """Every problem of a *document* that holds no expression."""
+def _validate_concrete(
+    document: ScenarioDocument, chosen_kinds: frozenset[str] = frozenset()
+) -> ValidationReport:
+    """Every problem of a *document* that holds no expression: one case of a
+    document whose *chosen_kinds* entities' kinds are chosen for each case
+    (:attr:`_Refs.chosen_kinds`)."""
     out = _Collector()
     _check_id(out, document.id)
 
@@ -2837,7 +3004,10 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
     refs = _Refs(
         entities=entity_ids,
         actions={a.id for a in document.actions},
-        entity_kinds={e.id: e.kind for e in document.entities},
+        entity_kinds={
+            e.id: e.kind for e in document.entities if isinstance(e.kind, str)
+        },
+        chosen_kinds=chosen_kinds,
     )
 
     _check_node_ids(out, document)
@@ -2870,11 +3040,10 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
             "assertions.pass",
             "The scenario needs at least one PASS condition, or it can never succeed.",
         )
-    if not document.assertions.fail_conditions:
-        out.warn(
-            "assertions.fail",
-            "No FAIL condition: without a timeout the scenario can run forever.",
-        )
+    # No warning for a document without FAIL conditions: the document's own
+    # ``timeout_seconds`` is always registered as a fail condition
+    # (``DeclarativeScenario``'s ``document_timeout``), so such a run still
+    # ends (#3834).
 
     timeout = _plain_number(document.timeout_seconds)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -2882,6 +3051,8 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
         out.error(
             "timeout_seconds", "The scenario timeout must be positive and finite."
         )
+    else:
+        _check_timeout_cards(out, document, timeout)
 
     _check_lanelet_slots(out, document)
     _check_required_lanelets(out, document)
@@ -2999,6 +3170,54 @@ class _GridPoint:
 
     label: str
     values: dict[str, float]
+    #: Whether this is a draw point of a ``uniform`` or ``normal``
+    #: (:func:`_draw_points`) rather than a combination of the grid.
+    drawn: bool = False
+
+
+def _draw_points(
+    distribution: Any, parameter: Any, keeps: Callable[[float], bool]
+) -> list[float]:
+    """The values the validator checks a drawn parameter at (#3549): the
+    ends of the range its ``uniform`` or ``normal`` draws from -- a normal's
+    bound, or on a side it leaves unbounded the parameter's ``min``/``max``,
+    or else three standard deviations past the mean or the other bound --
+    and a point between them that is no whole number (the midpoint where it
+    is not), so an expression that needs a whole number (a model choice's
+    ``by``) is caught unrounded.  Only values *keeps* keeps (the relations
+    hold at) are returned, an interior point tried in turn until one is
+    kept; values outside the parameter's range, already an error at the
+    constraint, are left out."""
+    low, high = distribution.low, distribution.high
+    mean = getattr(distribution, "mean", None)
+    if mean is not None:
+        spread = 3.0 * distribution.std
+        if not math.isfinite(low):
+            low = (
+                parameter.min if parameter.min is not None else min(high, mean) - spread
+            )
+        if not math.isfinite(high):
+            high = (
+                parameter.max if parameter.max is not None else max(low, mean) + spread
+            )
+
+    def kept(value: float) -> bool:
+        return math.isfinite(value) and _in_range(parameter, value) and keeps(value)
+
+    values = [v for v in dict.fromkeys((low, high)) if kept(v)]
+    if low < high and math.isfinite(high - low):
+        inside = [
+            low + (high - low) * f
+            for f in (0.5, 0.25, 0.75, 0.381966, 0.618034, 0.1, 0.9)
+        ]
+        inside = [v for v in inside if kept(v)]
+        whole = [v for v in inside if v == math.floor(v)]
+        interior = next((v for v in inside if v not in whole), None)
+        if interior is None and inside:
+            interior = inside[0]
+        if interior is not None:
+            values.insert(min(1, len(values)), interior)
+    return values
 
 
 def _check_document_sweep(
@@ -3006,7 +3225,8 @@ def _check_document_sweep(
 ) -> tuple[list[_GridPoint], set[str]]:
     """Check the document's sweep, and return the grid points it lays out
     (every enumerated combination the relations keep, its derived values
-    worked out, the defaults standing in for the rest) with the parameters
+    worked out, the defaults standing in for the rest) and the draw points
+    of each drawn parameter (:func:`_draw_points`), with the parameters
     the sweep reads: those a derived key reads, and the unswept ones a
     relation or a tag reads (#3157).  A relation or a tag reads an unswept
     parameter at its default, so that parameter decides which cases expand
@@ -3213,6 +3433,27 @@ def _check_document_sweep(
             "The relations hold for none of the grid's combinations: the sweep "
             "expands to no case.",
         )
+    # A drawn parameter takes no grid value: each case draws it.  It is
+    # checked at its draw points, the others at their defaults, where the
+    # relations hold there (the sweeper draws only values they keep).
+    for name, distribution in distributions.items():
+        if name not in drawn:
+            continue
+        parameter = document.parameter(name)
+        assert parameter is not None  # noqa: S101 -- declared, checked above
+
+        def keeps(value: float, name: str = name) -> bool:
+            point = {**defaults, name: value}
+            return all(relation.holds(point) for relation in relations)
+
+        for value in _draw_points(distribution, parameter, keeps):
+            points.append(
+                _GridPoint(
+                    f"At {name}={value:g} (drawn)",
+                    {**defaults, name: value},
+                    drawn=True,
+                )
+            )
     return points, sweep_reads
 
 
@@ -3223,7 +3464,7 @@ def _check_expressions(
     sweep_reads: set[str],
 ) -> set[str]:
     """Check every expression: its syntax, its names, and its value at the
-    defaults and at each grid point.  Returns the paths an expression error
+    defaults and at each grid and draw point.  Returns the paths an expression error
     was reported at, whose follow-on problems the concrete checks then leave
     unsaid."""
     declared = {p.name for p in document.parameters}
@@ -3262,10 +3503,22 @@ def _check_expressions(
                 f"Parameter {parameter.name!r} is not read by any expression.",
             )
     grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
+    # A model or a kind choice's ``by`` is evaluated as the choice it makes:
+    # its value must also be an index of the choices (their count, by path).
+    choices: dict[str, int] = {}
+    for index, entity in enumerate(document.entities):
+        if not isinstance(entity.vehicle_type, str):
+            path = f"entities[{index}].vehicle_type.by"
+            choices[path] = len(entity.vehicle_type.choices)
+        if isinstance(entity.kind, KindChoice):
+            choices[f"entities[{index}].kind.by"] = len(entity.kind.choices)
     for path, value in sound:
         for point in grids:
             try:
-                substitute(value, point.values)
+                if path in choices:
+                    choice_index(value, choices[path], point.values)
+                else:
+                    substitute(value, point.values)
             except ExpressionError as exc:
                 out.error(path, f"{point.label}: {exc}")
                 bad.add(path)
@@ -3275,22 +3528,75 @@ def _check_expressions(
 
 def _resolved(
     out: _Collector, document: ScenarioDocument, values: dict[str, float], label: str
-) -> Optional[ScenarioDocument]:
+) -> tuple[Optional[ScenarioDocument], dict[int, int]]:
     """*document* at *values* (:func:`~.parameters.resolve_document`, not
     strict), or ``None`` when a value an expression gives is one its field
     refuses -- a negative route length -- which is reported at the field,
-    with *label*."""
+    with *label*, at the path it has as written (:func:`_written_paths`);
+    and the choice each entity whose kind is chosen takes in the case
+    (:func:`~.parameters.kind_choice_indices`), for :func:`_case_report`."""
     from pydantic import ValidationError  # noqa: PLC0415
 
+    kind_choices = kind_choice_indices(document, values, strict=False)
     try:
-        return resolve_document(document, values=values, strict=False)
+        resolved = resolve_document(document, values=values, strict=False)
     except ValidationError as exc:
-        for error in exc.errors():
-            if error["type"] == "string_type":
-                # The expression branch of a number-or-expression field.
-                continue
-            out.error(_loc_path(error["loc"]), f"{label}: {error['msg']}.")
-        return None
+        out.issues.extend(resolution_issues(exc, kind_choices, label))
+        return None, kind_choices
+    return resolved, kind_choices
+
+
+def resolution_issues(
+    exc: ValidationError, kind_choices: Mapping[int, int], label: str = ""
+) -> tuple[Issue, ...]:
+    """The errors of *exc*, raised by :func:`~.parameters.resolve_document`
+    when a value an expression gives is one its field refuses (a negative
+    size), as issues at the paths their fields have as written
+    (:func:`_written_paths`, *kind_choices* the choice each entity whose kind
+    is chosen takes), each message after *label* when one is given."""
+    written = _written_paths(kind_choices)
+    prefix = f"{label}: " if label else ""
+    return tuple(
+        written(Issue("error", _loc_path(error["loc"]), f"{prefix}{error['msg']}."))
+        for error in exc.errors()
+        # The expression branch of a number-or-expression field.
+        if error["type"] != "string_type"
+    )
+
+
+def _case_report(
+    document: ScenarioDocument, concrete: ScenarioDocument, kind_choices: dict[int, int]
+) -> ValidationReport:
+    """Every problem of *concrete*, the case of *document* in which each
+    entity whose kind is chosen takes the choice *kind_choices* gives
+    (:func:`_resolved`), at the path it has in *document* as written."""
+    chosen_kinds = frozenset(document.entities[index].id for index in kind_choices)
+    written = _written_paths(kind_choices)
+    issues = _validate_concrete(concrete, chosen_kinds).issues
+    return ValidationReport(issues=tuple(map(written, issues)))
+
+
+def _written_paths(kind_choices: Mapping[int, int]) -> Callable[[Issue], Issue]:
+    """A function giving an issue of a case the path it has in the document
+    as written, *kind_choices* the choice each entity whose kind is chosen
+    (:class:`KindChoice`) takes in the case, by the entity's index
+    (:func:`~.parameters.resolve_document`): such an entity's model -- its
+    ``vehicle_type``, ``size`` and ``color`` -- is that choice's, so an issue
+    at it is put at ``entities[i].kind.choices[k]``.  Any other issue is left
+    as it is."""
+    moved = {
+        f"entities[{index}].{key}": f"entities[{index}].kind.choices[{taken}].{key}"
+        for index, taken in kind_choices.items()
+        for key in KIND_MODEL_FIELDS
+    }
+
+    def written(issue: Issue) -> Issue:
+        for path, to in moved.items():
+            if issue.path == path or issue.path.startswith(f"{path}."):
+                return replace(issue, path=to + issue.path[len(path) :])
+        return issue
+
+    return written
 
 
 @functools.cache
@@ -3376,8 +3682,9 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     Its parameters, its sweep and its expressions are checked as written;
     then the concrete scenario it is at the parameters' defaults is checked
     as any document is (:func:`_validate_concrete`), and so is the one each
-    point of its grid makes (the first :data:`_CONCRETE_POINTS`), an error
-    that one has and the defaults' has not said with the point's values.
+    point of its grid makes (the first :data:`_CONCRETE_POINTS`) and each
+    draw point (:func:`_draw_points`), an error that one has and the
+    defaults' has not said with the point's values.
     An issue at a path an expression error was reported at is left out: it
     is that error's consequence.
     """
@@ -3391,21 +3698,46 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
             issue.path == path or issue.path.startswith(f"{path}.") for path in bad
         )
 
-    resolved = _resolved(out, document, parameter_values(document), "At the defaults")
+    resolved, kind_choices = _resolved(
+        out, document, parameter_values(document), "At the defaults"
+    )
     if resolved is None:
         return ValidationReport(issues=tuple(out.issues))
-    base = _validate_concrete(resolved).issues
+    base = _case_report(document, resolved, kind_choices).issues
     out.issues.extend(issue for issue in base if not follows(issue))
     seen = {(issue.path, issue.message) for issue in base}
     if not bad:
-        for point in points[:_CONCRETE_POINTS]:
-            concrete = _resolved(out, document, point.values, point.label)
+        # Every draw point is checked, beside the first grid points; a draw
+        # point adds no error at a path one is already reported at, as its
+        # value differs at each (#3549).
+        checked = [p for p in points if not p.drawn][:_CONCRETE_POINTS]
+        checked += [p for p in points if p.drawn]
+        # Only errors: a warning at a path hides no error there.
+        errored = {i.path for i in out.issues if i.severity == "error"}
+        for point in checked:
+            if point.drawn:
+                sink = _Collector()
+                concrete, kind_choices = _resolved(
+                    sink, document, point.values, point.label
+                )
+                for issue in sink.issues:
+                    if issue.path not in errored:
+                        errored.add(issue.path)
+                        out.issues.append(issue)
+            else:
+                concrete, kind_choices = _resolved(
+                    out, document, point.values, point.label
+                )
+                errored.update(i.path for i in out.issues if i.severity == "error")
             if concrete is None:
                 continue
-            for issue in _validate_concrete(concrete).errors:
+            for issue in _case_report(document, concrete, kind_choices).errors:
                 if (issue.path, issue.message) in seen:
                     continue
+                if point.drawn and issue.path in errored:
+                    continue
                 seen.add((issue.path, issue.message))
+                errored.add(issue.path)
                 out.error(
                     issue.path, f"{point.label}: {issue.message}", issue.object_id
                 )
@@ -3484,6 +3816,43 @@ def _switches(
     if entity is not None and can_be_disabled(entity.enabled):
         values.add(entity.enabled)
     return frozenset(values)
+
+
+def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a ``vehicle_type`` a parameter chooses (:class:`ModelChoice`)
+    on the ego: its model is the run's ``ego.vehicle_type``, which the export
+    reads off the document as written, and which a sweep sets as any config
+    key.  The choices themselves are checked in each case, as the
+    ``vehicle_type`` the case resolves to."""
+    for index, entity in enumerate(document.entities):
+        if entity.kind == "ego" and not isinstance(entity.vehicle_type, str):
+            out.error(
+                f"entities[{index}].vehicle_type",
+                "The ego's model is not chosen by a parameter: name its "
+                "blueprint, and set ego.vehicle_type to vary it.",
+                entity.id,
+            )
+
+
+def _check_kind_choices(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a model written on an entity whose kind a parameter chooses
+    (:class:`KindChoice`): its ``vehicle_type``, ``size`` and ``color`` are
+    each choice's, which replace the entity's in every case, so one written
+    on the entity would be read in none.  The choices themselves are checked
+    in each case, as the kind and the model the case resolves to."""
+    for index, entity in enumerate(document.entities):
+        if not isinstance(entity.kind, KindChoice):
+            continue
+        for key in KIND_MODEL_FIELDS:
+            # A blueprint is never None: given is what says it was written.
+            if key in entity.model_fields_set and getattr(entity, key) is not None:
+                out.error(
+                    f"entities[{index}].{key}",
+                    f"{entity.display_name}'s kind is chosen for each case, "
+                    f"so its {key} goes in each of kind.choices: one on the "
+                    "entity is read in no case. Move it into the choices.",
+                    entity.id,
+                )
 
 
 def _check_enabled(out: _Collector, document: ScenarioDocument) -> None:
@@ -3677,13 +4046,19 @@ def _crossing_unasked(
     """Why a place where the path from *approach* (turning *turn*, the
     *path*-th) through junction *junction* crosses the ego's route may not
     exist on every match -- the route search does not ask for it with
-    ``crosses: yes`` -- or ``None`` when it does (or there is no such
-    junction, reported elsewhere)."""
+    ``crosses: yes`` -- or ``None`` when it does, or may on some maps (an
+    entry naming the approach or turn by the traffic, the anchor by
+    direction, or the other way round: :func:`~..route.model.same_name`), or
+    there is no such junction (reported elsewhere)."""
     segments = [s for s in route.segments if s.kind == "junction"]
     if junction < 0 or junction >= len(segments):
         return None
     for entry in segments[junction].paths:
-        if entry.approach != approach or (turn is not None and entry.turn != turn):
+        # A side named by the traffic (kerb) and one by direction (left) may
+        # be the same on the map: such an entry may ask for it.
+        if same_name(entry.approach, approach) is False or (
+            turn is not None and same_name(entry.turn, turn) is False
+        ):
             continue
         if entry.path != path:
             continue
@@ -3731,6 +4106,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     map, is known here.
     """
     route = document.route
+    segments = len(route.segments) if route is not None else 0
+    junctions = route.junction_count if route is not None else 0
     if route is not None:
         if not route.segments:
             out.error("route.segments", "A route search needs at least one segment.")
@@ -3763,8 +4140,17 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "route.ego_goal to false to keep it.",
                 ego.id,
             )
-    segments = len(route.segments) if route is not None else 0
-    junctions = route.junction_count if route is not None else 0
+        # An ego stop's anchor is measured on the route as a route_progress
+        # anchor is (#3543); a null one is the route's start.
+        for number, stop in enumerate(route.ego_stops):
+            where = f"route.ego_stops[{number}].anchor"
+            problem = anchor_problem(stop.anchor, segments, junctions)
+            if problem is not None:
+                out.error(where, f"Ego stop: {problem}.")
+                continue
+            unasked = _anchor_crossing_unasked(route, stop.anchor)
+            if unasked is not None:
+                out.warn(where, f"Ego stop: {unasked}.")
 
     def route_rows(where: str, owner: str, value: Any, what: str) -> None:
         """Check route vertices *value* against the route search: there is
@@ -3850,7 +4236,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         params.get(key),
                         "A route pose is",
                     )
-        if action.type == "spawn" and params.get("route_pose"):
+        if action.type in ("spawn", *_ZONE_TYPES) and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",
                 action.id,
@@ -4022,6 +4408,8 @@ def _check_required_lanelets(out: _Collector, document: ScenarioDocument) -> Non
         raw = _with_default(field_spec, holder.params.get(slot.field))
         if _is_blank(raw) or not _coercible_int(raw) or int(str(raw).strip()) > 0:
             continue
+        if _zone_on_route(holder):
+            continue  # its lane is where its route pose lands
         out.error(
             slot.key,
             f"{field_spec.label} is required: pick a lanelet ({spec.title}).",
@@ -4286,8 +4674,6 @@ def signal_controller_nodes(
 
     Conditions are reached wherever they are written -- a trigger, a nested
     composition, an assertion -- because a phase name is just as wrong in each.
-    The editor renames a controller or a phase through the same walk
-    (editor.service), so a rename reaches every card this check reads.
     """
     found: "list[tuple[str, Any]]" = []
 

@@ -38,6 +38,7 @@ from autoware_carla_scenario.coordinate.lane_distance import (
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, OpenDrivePose
 from autoware_carla_scenario.coordinate.transform import to_carla_world
+from autoware_carla_scenario.maps.road_network import OpenDriveNetwork
 
 #: The nishishinjuku fixture map, kept at the repository root.
 _CONVERTER_TEST_DATA = Path(__file__).resolve().parents[3] / "data"
@@ -758,15 +759,13 @@ class TestAcrossConnectedRoads:
         both sides.
         """
         road, connecting = ONE_SIDED
-        roads = loaded_map.road_network.road_ids_to_object
+        roads = loaded_map.road_network.roads
         # The pair still has to be the case this test is about.
-        road_link = roads[road].road_xml.find("link/successor")
-        connecting_link = roads[connecting].road_xml.find("link/predecessor")
+        road_link = roads[road].xml.find("link/successor")
+        connecting_link = roads[connecting].xml.find("link/predecessor")
         assert road_link is not None and connecting_link is not None
         assert road_link.attrib["elementType"] == "junction"
-        assert road_link.attrib["elementId"] == roads[connecting].road_xml.get(
-            "junction"
-        )
+        assert road_link.attrib["elementId"] == roads[connecting].xml.get("junction")
         assert connecting_link.attrib["elementType"] == "road"
         assert connecting_link.attrib["elementId"] == road
 
@@ -857,7 +856,7 @@ class TestThroughAJunction:
     """
 
     def _road_length(self, loaded_map: MapManager, road: str) -> float:
-        return float(loaded_map.road_network.road_ids_to_object[road]["length"])
+        return float(loaded_map.road_network.roads[road].xml.attrib["length"])
 
     def test_a_connecting_road_is_reached_and_not_refused(
         self, loaded_map: MapManager
@@ -939,7 +938,7 @@ class TestEveryWayOnIsWalked:
         """
 
         def reaches(target: str) -> bool:
-            length = float(loaded_map.road_network.road_ids_to_object[target]["length"])
+            length = float(loaded_map.road_network.roads[target].xml.attrib["length"])
             return (
                 lane_distance._reach(
                     OpenDrivePose(road_id=FORK, lane_id=-1, s=3.0, t=0.0),
@@ -1013,18 +1012,18 @@ class TestTheShortestChainAnswers:
         assert reach.through_junction is True
 
 
-class _XodrNetwork:
-    """Stands in for pyxodr's RoadNetwork: its roads, each with its XML."""
+def _xodr_network(xml: str) -> OpenDriveNetwork:
+    """The road network of *xml*, each road's reference line a stand-in."""
+    import numpy as np
+    from lxml import etree
 
-    def __init__(self, xml: str) -> None:
-        from types import SimpleNamespace
+    from autoware_carla_scenario.maps.road_network import OpenDriveRoad, ReferenceLine
 
-        from lxml import etree
-
-        self.road_ids_to_object = {
-            road.get("id"): SimpleNamespace(road_xml=road)
-            for road in etree.fromstring(xml).iter("road")
-        }
+    root = etree.fromstring(xml)
+    line = ReferenceLine(np.array([[0.0, 0.0], [1.0, 0.0]]), np.zeros(2))
+    return OpenDriveNetwork(
+        root, {road.get("id"): OpenDriveRoad(road, line) for road in root.iter("road")}
+    )
 
 
 _MAP_A = """<OpenDRIVE>
@@ -1055,23 +1054,23 @@ class TestCachesFollowTheLoadedNetwork:
     def test_the_link_graph_is_rebuilt_for_a_new_network(
         self, holder: MagicMock
     ) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._link_graph()[("1", "end")] == [("2", "start")]
 
-        holder.road_network = _XodrNetwork(_MAP_B)
+        holder.road_network = _xodr_network(_MAP_B)
         assert lane_distance._link_graph()[("1", "end")] == [("7", "start")]
 
     def test_the_junction_roads_are_reread_for_a_new_network(
         self, holder: MagicMock
     ) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._junction_roads() == set()
 
-        holder.road_network = _XodrNetwork(_MAP_B)
+        holder.road_network = _xodr_network(_MAP_B)
         assert lane_distance._junction_roads() == {"7"}
 
     def test_the_same_network_reuses_its_link_graph(self, holder: MagicMock) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._link_graph() is lane_distance._link_graph()
 
 
@@ -1080,16 +1079,15 @@ class TestRoadLengthIsTheSampledLines:
     that line's length, not the XML ``length`` (#2545)."""
 
     def test_it_is_the_reference_lines_arc_length(self, loaded_map: MapManager) -> None:
-        from autoware_carla_scenario.coordinate.transform import _road_arc_lengths
-
         for road in ("85", "144", "586"):
-            expected = float(_road_arc_lengths(loaded_map.road_network, road)[-1])
+            line = loaded_map.road_network.roads[road].reference_line
+            expected = float(line.s[-1])
             assert lane_distance._road_length(road) == pytest.approx(expected)
 
     def test_a_road_too_short_to_sample_keeps_its_xml_length(
         self, loaded_map: MapManager
     ) -> None:
-        xml = float(loaded_map.road_network.road_ids_to_object["337"]["length"])
+        xml = float(loaded_map.road_network.roads["337"].xml.attrib["length"])
         assert lane_distance._road_length("337") == pytest.approx(xml)
 
 
@@ -1167,9 +1165,13 @@ class TestTheClosingSpeedIsTheRateOfS:
         """
         speed = 10.0
         vx, vy = self._along_lane(_OFFSET_FROM_M, speed)
-        world = _world(
-            _actor("Ego", self._on_lane(_OFFSET_FROM_M), velocity=(vx, vy)),
-            _actor("npc1", self._on_lane(_OFFSET_TO_M)),
+        ego = _actor("Ego", self._on_lane(_OFFSET_FROM_M), velocity=(vx, vy))
+        npc = _actor("npc1", self._on_lane(_OFFSET_TO_M))
+        world = _world(ego, npc)
+        # Where the condition reads them: a carla.Location holds float32s.
+        source, target = (
+            CarlaWorldPose(x=float(at.x), y=float(at.y), z=float(at.z), yaw=0.0)
+            for at in (ego.get_location(), npc.get_location())
         )
 
         def headway(threshold: float) -> TimeHeadwayCondition:
@@ -1183,17 +1185,8 @@ class TestTheClosingSpeedIsTheRateOfS:
             )
 
         measured = headway(1.0)._measure(world, 1.0)
-        separation = lane_separation(
-            self._on_lane(_OFFSET_FROM_M), self._on_lane(_OFFSET_TO_M)
-        )
-        closing = lane_closing_speed(
-            self._on_lane(_OFFSET_FROM_M),
-            vx,
-            vy,
-            self._on_lane(_OFFSET_TO_M),
-            0.0,
-            0.0,
-        )
+        separation = lane_separation(source, target)
+        closing = lane_closing_speed(source, vx, vy, target, 0.0, 0.0)
         assert measured is not None and separation is not None
         assert closing is not None
         # Toward a standing target, headway and TTC are the same question.

@@ -1,9 +1,9 @@
 """What ``scenario-slurm status``, ``cancel`` and a resubmit's busy check
-print, and the viewer's batch status, of a SLURM batch's files.
+print of a SLURM batch's files.
 
 Pinned against the code that read a batch before its readers moved into
 their own module (the ``_old_*`` oracles below, copied from ``slurm/cli.py``
-and ``ui/slurm_launch.py`` as they were), over batches of every shape:
+as it was), over batches of every shape:
 normal ones, records of every JSON type, keys named twice, chunks, cases and
 statuses that cannot be iterated or measured, files missing, empty, not
 JSON, truncated, not UTF-8, not objects or directories, unreadable records
@@ -48,8 +48,6 @@ from autoware_carla_scenario.slurm.manifest import (
 )
 from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
 from autoware_carla_scenario.slurm.settings import SlurmSettings
-from autoware_carla_scenario.ui import slurm_launch
-from autoware_carla_scenario.ui.slurm_case_state import case_state, no_job_case_state
 
 #: The fixed clock both the oracles and the readers read.
 _NOW = 1_800_000_000.25
@@ -82,8 +80,7 @@ _cancel_batch = slurm_status.cancel_batch
 
 @contextmanager
 def old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """scenario-slurm's status, cancel and busy check, and the viewer's batch
-    status, read as they were (the oracles), with the fakes a test has set
+    """scenario-slurm's status, cancel and busy check, read as they were (the oracles), with the fakes a test has set
     on slurm.status for squeue, scancel and the clock: for the tests that
     hand the readers a batch's records as dicts."""
     with monkeypatch.context() as patch:
@@ -93,7 +90,6 @@ def old_reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         patch.setattr(sys.modules[__name__], "_cancel_batch", _old_cancel)
         patch.setattr(cli, "_busy", _old_busy)
         patch.setattr(cli, "_status", _old_status)
-        patch.setattr(slurm_launch, "batch_status", _old_batch_status)
         yield
 
 
@@ -162,7 +158,7 @@ def _old_busy(layout: BatchLayout, below: int | None = None) -> str | None:
         return (
             f"submission(s) {', '.join(str(i) for i in in_flight)} of this batch "
             "are being submitted (sbatch has not returned yet), by another "
-            "resubmit or the viewer; try again once it has, or pass --force. "
+            "resubmit; try again once it has, or pass --force. "
             "A record left by a submitter that died is ignored "
             f"{SBATCH_IN_FLIGHT_SECONDS:.0f} s after it was made"
         )
@@ -249,6 +245,12 @@ def _old_status(layout: BatchLayout) -> int:
 
 
 def _old_cancel(layout: BatchLayout) -> int:
+    # A directory with no manifest holds no batch, as status says (#3782);
+    # the manifest itself is not read.
+    if not layout.manifest.is_file() or not layout.own(layout.manifest):
+        raise FileNotFoundError(
+            f"{layout.batch_dir} holds no SLURM batch (no {layout.manifest})"
+        )
     jobs: list[str] = []
     for index in layout.submissions():
         submission = layout.submission_record(index)
@@ -301,204 +303,6 @@ def _old_main(call: Callable[[], int]) -> int:
 
 _ACTIVE = tuple(sorted(ACTIVE_STATES))
 
-
-def _task_chunks(sub: Any) -> list[Any]:
-    """The submission's chunks as the viewer reads them since #2767: none
-    when they are not a list, and a chunk that is not one runs no case."""
-    chunks = sub.get("chunks")
-    if not isinstance(chunks, list):
-        return []
-    return [chunk if isinstance(chunk, list) else [] for chunk in chunks]
-
-
-def _length(value: Any) -> int:
-    """The length of a list, 0 for any other value (#2767)."""
-    return len(value) if isinstance(value, list) else 0
-
-
-def _old_case_states(
-    layout: BatchLayout,
-    manifest: Any,
-    squeue: dict[int, dict[int, str] | None],
-) -> list[dict[str, Any]]:
-    given: dict[int, tuple[int, int, Any]] = {}
-    for index in layout.submissions():
-        sub = layout.submission_record(index)
-        if sub is None:
-            continue
-        for task, chunk in enumerate(_task_chunks(sub)):
-            for case in chunk:
-                try:
-                    given[int(case)] = (index, task, sub)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-    out = []
-    for case in manifest.get("cases") or []:
-        index = int(case["index"])
-        record = layout.read_result(index)
-        entry: dict[str, Any] = {
-            "index": index,
-            "label": case.get("label"),
-            "stem": case.get("stem"),
-            "overrides": case.get("case_overrides") or [],
-        }
-        result: dict[str, Any] = {}
-        errored = passed = False
-        if record is not None:
-            recorded = record.get("result")
-            result = recorded if isinstance(recorded, dict) else {}
-            errored = record.errored
-            passed = not errored and recorded_verdict(record) is True
-        queued: str | None = None
-        squeue_known = at_case = False
-        task, job_id, task_state, task_error = 0, "", "", None
-        no_job: tuple[str, str] | None = None
-        if record is None and index in given and not given[index][2].get("job_id"):
-            sub_index, _task, sub = given[index]
-            no_job = no_job_case_state(
-                sub_index,
-                sbatch_timed_out(sub),
-                sbatch_in_flight(sub),
-                f"{sub.get('sbatch_timed_out_at') or ''}",
-            )
-        elif record is None and index in given:
-            sub_index, task, sub = given[index]
-            states = squeue.get(sub_index)
-            squeue_known = states is not None
-            queued = None if states is None else states.get(task)
-            status = layout.read_task(sub_index, task) or TaskStatus({})
-            job_id = f"{sub.get('job_id')}"
-            if queued in ACTIVE_STATES:
-                at_case = queued == "RUNNING" and status.is_at(index)
-            elif squeue_known:
-                task_state = status.state_text("never started")
-                task_error = status.error
-        state, message = no_job or case_state(
-            record is not None,
-            errored,
-            passed,
-            index in given,
-            queued,
-            squeue_known,
-            at_case,
-            task,
-            job_id,
-            task_state,
-            task_error,
-            _ACTIVE,
-        )
-        if record is not None:
-            entry.update(
-                state=state,
-                message=result.get("message", ""),
-                elapsed_seconds=result.get("elapsed_seconds"),
-                host=record.get("host"),
-                job_id=record.get("job_id"),
-            )
-        else:
-            entry.update(state=state, message=message)
-        out.append(entry)
-    return out
-
-
-def _old_batch_status(batch_dir: Path) -> dict[str, Any] | None:
-    layout = BatchLayout(batch_dir)
-    try:
-        manifest = layout.read_manifest()
-    except (FileNotFoundError, ValueError, OSError):
-        return None
-    squeue: dict[int, dict[int, str] | None] = {}
-    submissions = []
-    for index in layout.submissions():
-        sub = layout.submission_record(index)
-        if sub is None:
-            path = layout.submission(index)
-            if path.exists():
-                submissions.append(
-                    {
-                        "index": index,
-                        "unreadable": True,
-                        "note": f"Its record {path} cannot be read (empty, not "
-                        "JSON, or not a JSON object): its job is not shown and "
-                        "its cases count as not submitted by it.",
-                        "job_id": None,
-                        "collect_job_id": None,
-                        "collect_error": None,
-                        "cases": 0,
-                        "active": False,
-                        "squeue_unavailable": False,
-                        "tasks": [],
-                        # Added with Flyte's batches (#3150): these are SLURM's.
-                        "scheduler": "slurm",
-                    }
-                )
-            continue
-        job = sub.get("job_id")
-        states = _squeue_states(str(job)) if job else {}
-        squeue[index] = states
-        timed_out = not job and sbatch_timed_out(sub)
-        in_flight = not job and not timed_out and sbatch_in_flight(sub)
-        tasks = []
-        for task, chunk in enumerate(_task_chunks(sub)):
-            status = layout.read_task(index, task) or TaskStatus({})
-            tasks.append(
-                {
-                    "task": task,
-                    "cases": chunk,
-                    "squeue": None if states is None else states.get(task),
-                    "state": status.get("state")
-                    if status.has("state")
-                    else "not started",
-                    "host": status.get("host"),
-                    "done": _length(status.get("done")),
-                    "current": status.get("current"),
-                    "error": status.get("error"),
-                    "peak_rss_mb": status.get("peak_rss_mb"),
-                }
-            )
-        submissions.append(
-            {
-                "index": index,
-                "job_id": job,
-                "collect_job_id": sub.get("collect_job_id"),
-                "collect_error": sub.get("collect_error"),
-                "cases": _length(sub.get("cases")),
-                "active": in_flight
-                or (
-                    states is not None
-                    and any(s in ACTIVE_STATES for s in states.values())
-                ),
-                "squeue_unavailable": states is None,
-                "tasks": tasks,
-                "unreadable": False,
-                "note": None if job else no_job_note(sub),
-                "sbatch_timed_out": bool(timed_out),
-                "in_flight": bool(in_flight),
-                "scheduler": "slurm",
-            }
-        )
-    cases = _old_case_states(layout, manifest, squeue)
-    counts: dict[str, int] = {}
-    for case in cases:
-        counts[case["state"]] = counts.get(case["state"], 0) + 1
-    collected = layout.root / "collected.json"
-    return {
-        "batch_dir": str(batch_dir),
-        "created": manifest.get("created"),
-        "scenario_names": manifest.get("scenario_names") or [],
-        "launcher": manifest.get("launcher") or {},
-        "scheduler": "slurm",
-        "cases": cases,
-        "counts": counts,
-        "total": len(cases),
-        "submissions": submissions,
-        "active": any(s["active"] for s in submissions),
-        "collected": collected.is_file(),
-        "summary": (batch_dir / "batch_results.json").is_file(),
-    }
-
-
-# -- The fakes: squeue, scancel and the clock ---------------------------------------
 
 _SQUEUE = """\
 import json, os, sys
@@ -928,10 +732,6 @@ def _readers(batch_dir: Path) -> dict[str, tuple[Callable[[], Any], Callable[[],
             lambda: _old_active_jobs(layout),
         ),
         "busy": (lambda: cli._busy(layout), lambda: _old_busy(layout)),
-        "batch-status": (
-            lambda: slurm_launch.batch_status(batch_dir),
-            lambda: _old_batch_status(batch_dir),
-        ),
     }
     for below in range(count + 1):
         readers[f"busy-below-{below}"] = (
@@ -976,7 +776,7 @@ def test_the_corpus_covers_what_the_readers_tell_apart(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The corpus reaches every branch worth pinning: each exit status, the
-    errors raised, every note and every case state."""
+    errors raised and every note."""
     outcomes: set[str] = set()
     texts: list[str] = []
     for seed in range(30):
@@ -1022,112 +822,10 @@ def test_the_corpus_covers_what_the_readers_tell_apart(
         " port 2000",
         "peak RSS",
         " -- boom",
-        '"running"',
-        '"pending"',
-        '"missing"',
-        '"unknown"',
-        '"passed"',
-        '"failed"',
-        '"errored"',
     ):
         assert phrase in joined, phrase
     raised = {o.split(":")[2] for o in outcomes if o.split(":")[1] == "raises"}
     assert {"TypeError", "AttributeError", "KeyError"} <= raised, raised
-
-
-# -- Flyte's batches (#3150) -------------------------------------------------------
-
-
-def _mark_flyte(batch_dir: Path, where: str) -> bool:
-    """Mark the corpus batch at *batch_dir* as a ``launcher=flyte`` one,
-    ``"scheduler": "flyte"`` in its manifest (*where* ``"manifest"``) or in
-    each submission record (``"records"``) that holds a JSON object; whether
-    one was marked. A record that is no object is left as it is."""
-    root = batch_dir / "slurm"
-    paths = (
-        [root / "manifest.json"]
-        if where == "manifest"
-        else sorted((root / "submissions").glob("*.json"))
-    )
-    marked = False
-    for path in paths:
-        try:
-            document = json.loads(path.read_bytes())
-        except (OSError, ValueError, RecursionError):
-            continue
-        if not isinstance(document, dict):
-            continue
-        document["scheduler"] = "flyte"
-        path.write_text(json.dumps(document), encoding="utf-8")
-        marked = True
-    return marked
-
-
-def _flyte_chunks(batch_dir: Path, rng: random.Random) -> None:
-    """Give a Flyte record no ``job_id`` and, now and then, ``chunks`` that
-    are no list of lists, as a hand or another version may leave them."""
-    for path in sorted((batch_dir / "slurm" / "submissions").glob("*.json")):
-        try:
-            document = json.loads(path.read_bytes())
-        except (OSError, ValueError, RecursionError):
-            continue
-        if not isinstance(document, dict):
-            continue
-        document.pop("job_id", None)
-        if rng.random() < 0.3:
-            document["chunks"] = rng.choice(
-                [5, True, None, "ab", {"a": [0]}, [3], [[0], "x"], [[0], None]]
-            )
-        path.write_text(json.dumps(document), encoding="utf-8")
-
-
-@pytest.mark.parametrize("where", ["manifest", "records"])
-@pytest.mark.parametrize("seed", range(10))
-def test_a_flyte_batch_s_status_raises_nothing_a_slurm_one_does_not(
-    tmp_path: Path,
-    fake_slurm: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    seed: int,
-    where: str,
-) -> None:
-    """The viewer's batch status of the corpus's batches marked as Flyte
-    ones, with malformed ``chunks`` among them: it never asks squeue, and it
-    raises only what the same batch's status raised as a SLURM one -- one
-    bad record does not break the panel (#2767)."""
-    rng = random.Random(1000 + seed)
-    marked = 0
-    for number in range(8):
-        batch_dir = tmp_path / f"batch-{number}"
-        write_batch(batch_dir, rng)
-        _flyte_chunks(batch_dir, rng)
-        Path(fake_slurm["FAKE_SLURM_SQUEUE"]).write_text("{}", encoding="utf-8")
-        as_slurm = _outcome(lambda: slurm_launch.batch_status(batch_dir))
-        if not _mark_flyte(batch_dir, where):
-            continue
-        marked += 1
-
-        def squeue_states(job: str) -> Any:
-            raise AssertionError(f"squeue asked about {job!r} of a Flyte batch")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(slurm_launch, "squeue_states", squeue_states)
-            as_flyte = _outcome(lambda: slurm_launch.batch_status(batch_dir))
-        assert as_flyte[0] == as_slurm[0], (as_slurm, as_flyte)
-        if as_flyte[0] == "raises":
-            assert as_flyte[1] == as_slurm[1], (as_slurm, as_flyte)
-            continue
-        status = json.loads(as_flyte[1])
-        if status is None:
-            continue
-        for sub in status["submissions"]:
-            if not sub["unreadable"] and sub["scheduler"] == "flyte":
-                assert not sub["in_flight"] and not sub["sbatch_timed_out"]
-                # Active only through a task it gives (task_chunks).
-                if sub["active"]:
-                    assert sub["tasks"]
-        for case in status["cases"]:
-            assert "sbatch" not in str(case["message"])
-    assert marked
 
 
 @pytest.mark.parametrize("where", ["label", "submission", "task", "result"])
@@ -1261,36 +959,6 @@ def test_status_of_a_batch_as_it_reads(
         "them (scenario-slurm wait), cancel them (scenario-slurm cancel), or "
         "pass --force\n"
     )
-    batch = slurm_launch.batch_status(batch_dir)
-    assert batch is not None
-    assert [(c["state"], c["message"]) for c in batch["cases"]] == [
-        ("passed", "ok"),
-        ("running", "task 0 of job 1000: running"),
-        ("missing", "no result: task 1 of job 1000 failed: boom"),
-        (
-            "pending",
-            "no job id yet: submission 1 is being submitted (sbatch in flight)",
-        ),
-    ]
-    assert list(batch["cases"][0]) == [
-        "index",
-        "label",
-        "stem",
-        "overrides",
-        "state",
-        "message",
-        "elapsed_seconds",
-        "host",
-        "job_id",
-    ]
-    assert list(batch["cases"][1]) == [
-        "index",
-        "label",
-        "stem",
-        "overrides",
-        "state",
-        "message",
-    ]
 
 
 def test_the_fake_squeue_answers_as_squeue(fake_slurm: dict[str, str]) -> None:

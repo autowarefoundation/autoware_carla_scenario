@@ -1,0 +1,96 @@
+name: Build the Scenario Editor's preview bundle
+description: >
+  Builds what the Scenario Editor's preview loads in Pyodide
+  (web_editor/pyodide/bundle.py): the framework's wheel, stl_driver's
+  Pyodide wheel, Pyodide's core and packages and the rest of the run's
+  wheels, into one directory the site serves at <site>/editor/wheels/.
+  Needs uv on the runner.
+
+inputs:
+  output:
+    description: The directory to write the bundle into.
+    required: false
+    default: web_editor/pyodide/out
+  wheels:
+    description: >
+      A directory of more Pyodide wheels, for a package whose Pyodide wheel
+      PyPI does not have in the version the framework asks for. Optional.
+    required: false
+    default: ""
+  remote:
+    description: >
+      "true" for a bundle that names the wheels PyPI and Pyodide's CDN
+      publish by URL instead of copying them (bundle.py --remote): what a
+      published site serves, so that its versions do not each hold a copy.
+      A bundle run.mjs runs under Node is self-contained (the default).
+    required: false
+    default: "false"
+  require:
+    description: >
+      Space-separated requirements the bundle's packages must meet (bundle.py
+      --require), e.g. "typesafe-carla==1.6.0" to match a native run's.
+    required: false
+    default: ""
+
+outputs:
+  bundle:
+    description: The bundle's directory.
+    value: ${{ inputs.output }}
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Pyodide (its release and the cross-build environment)
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/acs-pyodide-bundle/pyodide-*.tar.bz2
+          stl_driver/pyodide/.work/xbuildenv
+        key: pyodide-bundle-${{ hashFiles('web_editor/pyodide/bundle.py', 'stl_driver/pyodide/build.sh') }}
+
+    - name: Build stl_driver's Pyodide wheel and the framework's wheel
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Not the bundle's output (the inputs' own directory: bundle.py
+        # empties its output first, and refuses one that holds them).
+        local="${RUNNER_TEMP}/preview-bundle-inputs"
+        mkdir -p "${local}"
+        stl_driver/pyodide/build.sh "${local}"
+        uv build --wheel --package autoware-carla-scenario -o "${local}"
+        # PyPI does not host the SDK. Feed the preview resolver the same
+        # pure Python release wheel as the native run, checked against uv.lock.
+        python3 - "${local}" <<'PY'
+        import hashlib, pathlib, sys, tomllib, urllib.request
+        packages = tomllib.loads(pathlib.Path("uv.lock").read_text())["package"]
+        sdk = next(p for p in packages if p["name"] == "t4scene")
+        wheel, = sdk["wheels"]
+        url = wheel["url"]
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+        if "sha256:" + hashlib.sha256(data).hexdigest() != wheel["hash"]:
+            raise SystemExit("T4Scene wheel checksum mismatch")
+        (pathlib.Path(sys.argv[1]) / pathlib.Path(url).name).write_bytes(data)
+        PY
+        echo "PREVIEW_LOCAL_WHEELS=${local}" >> "$GITHUB_ENV"
+
+    - name: Assemble the bundle
+      shell: bash
+      env:
+        OUT: ${{ inputs.output }}
+        MORE: ${{ inputs.wheels }}
+        REQUIRE: ${{ inputs.require }}
+        REMOTE: ${{ inputs.remote }}
+      run: |
+        set -euo pipefail
+        args=(--wheels "${PREVIEW_LOCAL_WHEELS}")
+        if [ -n "${MORE}" ]; then
+          args+=(--wheels "${MORE}")
+        fi
+        if [ "${REMOTE}" = "true" ]; then
+          args+=(--remote)
+        fi
+        for spec in ${REQUIRE}; do
+          args+=(--require "${spec}")
+        done
+        uv run web_editor/pyodide/bundle.py "${args[@]}" -o "${OUT}"

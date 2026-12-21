@@ -1332,6 +1332,30 @@ class TestCli:
         assert any(str(missing) in e and "missing" in e for e in judged["errors"])
         assert not any("no coverage file" in w for w in judged["warnings"])
 
+    def test_a_coverage_file_two_records_name_counts_once(self, tmp_path: Path) -> None:
+        # Read once per record, its one hit reached the target of 2 and the
+        # grade was inflated (#3247, #3745).
+        verdict = tmp_path / "v.json"
+        gate = {"min_scenario_coverage": 0.3}
+        _write(tmp_path, "a", _record(gate=gate))
+        b = _write(tmp_path, "b", _record(gate=gate))
+        raw = json.loads(b.read_text())
+        raw["files"]["coverage"] = "a_coverage.json"
+        b.write_text(json.dumps(raw))
+        collector = CoverageCollector(
+            [CoverItem("x", lambda world: world.value, values=[1, 2, 3], target=2)]
+        )
+        collector.end(_World(1), 0.0)
+        collector.write(tmp_path / "a_coverage.json", "S")
+        assert main([str(tmp_path), "--json", str(verdict)]) == EXIT_FAILED
+        judged = json.loads(verdict.read_text())["verdicts"][0]
+        assert judged["runs"] == 2
+        (criterion,) = (
+            c for c in judged["criteria"] if c["name"] == "min_scenario_coverage"
+        )
+        assert criterion["value"] == 0.0
+        assert criterion["detail"] == "1 coverage file(s)"
+
     def test_a_record_naming_no_coverage_file_still_only_warns(
         self, tmp_path: Path
     ) -> None:
@@ -1382,6 +1406,35 @@ class TestCli:
         path = tmp_path / "document.yaml"
         save_document(document, path)
         assert main([str(tmp_path), "--document", str(path)]) == EXIT_PASSED
+
+    def test_tilde_paths_are_the_home_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Bash leaves ~ in --flag=~/x as it is (#3553).
+        monkeypatch.setenv("HOME", str(tmp_path))
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        _write(runs, "a", _record(passed=False))
+        document = new_document()
+        document.id = "left_turn"
+        document.route = _route()
+        document.gate = GateSpec(min_success_rate=0.0)
+        save_document(document, tmp_path / "document.yaml")
+        code = main(
+            [
+                "~/runs",
+                "--document=~/document.yaml",
+                "--json=~/v.json",
+                "--markdown=~/gate.md",
+            ]
+        )
+        assert code == EXIT_PASSED
+        assert json.loads((tmp_path / "v.json").read_text())["verdicts"]
+        assert "PASS" in (tmp_path / "gate.md").read_text()
+        assert not any(elsewhere.iterdir())  # no directory named ~
 
     def test_a_document_without_a_gate_exits_2(self, tmp_path: Path) -> None:
         _write(tmp_path, "a", _record())
@@ -1720,6 +1773,61 @@ class TestUnrecordedCases:
         (err,) = captured.err.strip().splitlines()
         assert "batch summary cannot be read" in err
         assert "warning" not in err
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+    def test_a_summary_that_is_a_fifo_is_unreadable_not_a_hang(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        # #3593: reading a FIFO with no writer blocked scenario-gate forever.
+        # It is not opened: it cannot be read, as a corrupt summary cannot.
+        # main() runs in a thread, so a regression fails here, not hangs.
+        import threading
+
+        self._three_passed(tmp_path)
+        summary = tmp_path / "batch_results.json"
+        os.mkfifo(summary)
+        codes: list[int] = []
+        thread = threading.Thread(
+            target=lambda: codes.append(main([str(tmp_path), "--allow-unrecorded"])),
+            daemon=True,
+        )
+        thread.start()
+        thread.join(timeout=30)
+        if thread.is_alive():
+            # Let the blocked reader through (a writer opens, then closes:
+            # the reader sees EOF), so the thread ends with the test.
+            os.close(os.open(summary, os.O_WRONLY | os.O_NONBLOCK))
+            thread.join(timeout=30)
+            pytest.fail(f"scenario-gate blocked reading the FIFO {summary}")
+        assert codes == [EXIT_ERROR]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        (err,) = captured.err.strip().splitlines()
+        assert f"{summary}: the batch summary cannot be read (not a regular file)" in (
+            err
+        )
+
+    def test_a_summary_linked_to_a_regular_file_is_read_as_before(
+        self, tmp_path: Path
+    ) -> None:
+        # #3593: a symbolic link to a regular summary is still followed, as
+        # the gate always followed it: only a file that is no regular one is
+        # refused.
+        from autoware_carla_scenario.batch_report import write_batch_result_json
+        from autoware_carla_scenario.conditions import ScenarioResult
+
+        batch = tmp_path / "batch"
+        self._three_passed(batch)
+        names = [f"left_turn-{i}" for i in range(10)]
+        done = [ScenarioResult(passed=True, message="", elapsed_seconds=1.0)] * 3
+        write_batch_result_json(names, done, tmp_path / "elsewhere", pending=True)
+        (batch / "batch_results.json").symlink_to(
+            tmp_path / "elsewhere" / "batch_results.json"
+        )
+        (line,) = unrecorded_cases(batch)
+        assert "7 of 10 case(s)" in line
+        assert main([str(batch)]) == EXIT_ERROR
+        assert main([str(batch), "--allow-unrecorded"]) == EXIT_PASSED
 
     def test_a_summary_with_pending_cases_is_refused(self, tmp_path: Path) -> None:
         # A batch that died on its 4th case: the 3 it passed, and the 7 it

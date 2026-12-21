@@ -11,8 +11,9 @@ Setting them leaves every other light as it is.
 from __future__ import annotations
 
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Union
 
+from ..enum_settings import enum_setting
 from .vehicles import as_vehicle
 
 if TYPE_CHECKING:
@@ -33,6 +34,92 @@ class TurnIndicatorState(Enum):
     LEFT = auto()
     RIGHT = auto()
     HAZARD = auto()
+
+
+class RequestedIndicator(Enum):
+    """Which turn indicators a scenario expects or lights: a
+    :class:`TurnIndicatorState`, or ``KERB`` / ``OFFSIDE`` named by the
+    traffic, which :func:`on_map` reads as one."""
+
+    OFF = auto()
+    LEFT = auto()
+    RIGHT = auto()
+    HAZARD = auto()
+    KERB = auto()
+    OFFSIDE = auto()
+
+
+def requested_indicator(
+    value: Union[RequestedIndicator, TurnIndicatorState, str],
+) -> RequestedIndicator:
+    """*value*, the ``state`` a turn indicator condition or action is given,
+    as a :class:`RequestedIndicator`: a :class:`TurnIndicatorState` as the
+    member of its name, a name in any case as that member (#3292).
+
+    Raises:
+        ValueError: *value* names no member.
+    """
+    if isinstance(value, TurnIndicatorState):
+        return _ASKED_AS_SHOWN[value]
+    return enum_setting("state", RequestedIndicator, value)
+
+
+#: The :class:`RequestedIndicator` members a vehicle shows as they are, each
+#: the :class:`TurnIndicatorState` it is.
+_SHOWN_AS_ASKED: dict[RequestedIndicator, TurnIndicatorState] = {
+    RequestedIndicator.OFF: TurnIndicatorState.OFF,
+    RequestedIndicator.LEFT: TurnIndicatorState.LEFT,
+    RequestedIndicator.RIGHT: TurnIndicatorState.RIGHT,
+    RequestedIndicator.HAZARD: TurnIndicatorState.HAZARD,
+}
+#: Each :class:`TurnIndicatorState` as the member that asks for it.
+_ASKED_AS_SHOWN: dict[TurnIndicatorState, RequestedIndicator] = {
+    shown: asked for asked, shown in _SHOWN_AS_ASKED.items()
+}
+#: The members named by the traffic, each the side of the road it is
+#: (``route.model.TRAFFIC_NAMES``).
+_BY_TRAFFIC: dict[RequestedIndicator, str] = {
+    RequestedIndicator.KERB: "kerb",
+    RequestedIndicator.OFFSIDE: "offside",
+}
+#: The indicator towards each side of the road.
+_TOWARDS: dict[str, TurnIndicatorState] = {
+    "left": TurnIndicatorState.LEFT,
+    "right": TurnIndicatorState.RIGHT,
+}
+
+
+def shown_as_asked(requested: RequestedIndicator) -> Optional[TurnIndicatorState]:
+    """The indicators *requested* shows wherever it is asked for, or
+    ``None`` for ``KERB`` and ``OFFSIDE``, which only the map reads
+    (:func:`on_map`)."""
+    return _SHOWN_AS_ASKED.get(requested)
+
+
+def on_map(
+    requested: RequestedIndicator,
+    traffic_side: Callable[[], Optional[str]],
+) -> TurnIndicatorState:
+    """The indicators *requested* shows where opposite traffic keeps to the
+    side *traffic_side* returns, asked only for ``KERB`` and ``OFFSIDE``
+    (``route.model.by_traffic``; docs/logical_scenarios.md, "Sides named by
+    the traffic").
+
+    Raises:
+        ValueError: *requested* is named by the traffic and *traffic_side*
+            returns ``None``.
+    """
+    shown = _SHOWN_AS_ASKED.get(requested)
+    if shown is not None:
+        return shown
+    from ..route.model import by_traffic  # noqa: PLC0415
+
+    side = by_traffic(
+        _BY_TRAFFIC[requested],
+        traffic_side,
+        f"turn indicator state {requested.name}",
+    )
+    return _TOWARDS[side]
 
 
 def _blinker_bits() -> tuple[int, int]:

@@ -167,8 +167,8 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
         elif sbatch_in_flight(submission):
             print(  # noqa: T201
                 f"Error: submission {index} of this batch is being submitted "
-                "(sbatch has not returned yet), by another resubmit or the "
-                "viewer; try again once it has: "
+                "(sbatch has not returned yet), by another resubmit; try "
+                "again once it has: "
                 f"scenario-slurm wait {target}",
                 file=sys.stderr,
             )
@@ -180,6 +180,19 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
                 f"See the batch with: scenario-slurm status {target}",
                 file=sys.stderr,
             )
+        return 1
+    cluster = submission.true_text("cluster")
+    if cluster is not None:
+        # squeue here would not list it, and the batch would be collected at
+        # once (#3673).
+        job = submission.job_text()
+        print(  # noqa: T201
+            f"Error: job {job} of submission {index} of this batch is on "
+            f"cluster {cluster}, which launcher=slurm does not follow: see it "
+            f"with squeue -M {cluster} -j {job}; once it ends, collect the "
+            f"batch: scenario-slurm collect {target}",
+            file=sys.stderr,
+        )
         return 1
     job = submission.text("job_id")
     cases = submission.chunk_cases()

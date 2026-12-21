@@ -1,6 +1,6 @@
 """Singleton MapManager for holding map data used by coordinate transforms.
 
-Only one LaneletMap and one RoadNetwork instance exist at any time.
+Only one LaneletMap and one OpenDRIVE road network exist at any time.
 Use MapManager.get_instance() to access the singleton.
 
 Coordinate note
@@ -41,12 +41,14 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 
 import lanelet2.core
 import lanelet2.io
-from pyxodr.road_objects.network import RoadNetwork
 
 if TYPE_CHECKING:
     import lanelet2.projection
     import lanelet2.routing
     import typesafe_carla.carla as carla
+
+    from ..maps.road_network import OpenDriveNetwork
+    from ..route.geometry import MapFeatures
 
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
 # the only thing that consults it now.  Re-exported because it is the
@@ -104,7 +106,7 @@ def _road_z(carla_map: carla.Map, location: carla.Location) -> float:
 
 
 class MapManager:
-    """Singleton that holds one LaneletMap and one RoadNetwork instance.
+    """Singleton that holds one LaneletMap and one OpenDRIVE road network.
 
     Usage::
 
@@ -122,7 +124,8 @@ class MapManager:
     _instance: ClassVar[Optional["MapManager"]] = None
     _lanelet_map: Optional[lanelet2.core.LaneletMap]
     _routing_graph: Optional[lanelet2.routing.RoutingGraph]
-    _road_network: Optional[RoadNetwork]
+    _features: Optional[MapFeatures]
+    _road_network: Optional[OpenDriveNetwork]
     _geo_origin: Optional[tuple[float, float, float]]
     _mgrs_offset: Optional[tuple[float, float]]
     _z_offset: Optional[float]
@@ -135,6 +138,7 @@ class MapManager:
             cls._instance = super().__new__(cls)
             cls._instance._lanelet_map = None
             cls._instance._routing_graph = None
+            cls._instance._features = None
             cls._instance._road_network = None
             cls._instance._geo_origin = None
             cls._instance._mgrs_offset = None
@@ -156,7 +160,10 @@ class MapManager:
 
     @classmethod
     def reset(cls) -> None:
-        """Reset the singleton (for testing only)."""
+        """Reset the singleton (for testing only), and with it the map's
+        :attr:`features`."""
+        if cls._instance is not None:
+            cls._instance._features = None
         cls._instance = None
 
     # ------------------------------------------------------------------
@@ -202,7 +209,8 @@ class MapManager:
         FileNotFoundError
             If either map file does not exist.
         ValueError
-            If the XODR file lacks a valid ``geoReference``, or its
+            If the XODR file lacks a valid ``geoReference`` (except for the
+            Lanelet2 map roadgen converted from it, #3533), or its
             map_projector_info.yaml names an invalid ``map_origin`` (#3311).
         """
         if self._lanelet_map is not None or self._road_network is not None:
@@ -242,6 +250,8 @@ class MapManager:
         self._lanelet_map, projector, projector_type = load_lanelet2(
             lanelet2_path, origin, projector_type
         )
+        # The features of a map read before (:attr:`features`) are not this one's.
+        self._features = None
         logger.info(
             "Loaded %s with the %s projection", lanelet2_path.name, projector_type
         )
@@ -260,9 +270,9 @@ class MapManager:
             lanelet2_path,
         )
 
-        # Parse the OpenDRIVE road network; its roads are built on first use,
-        # remembered per map content (maps.road_network_cache).
-        from ..maps.road_network_cache import open_road_network  # noqa: PLC0415
+        # Parse the OpenDRIVE road network; its roads are sampled on first use
+        # (maps.road_network).
+        from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         self._road_network = open_road_network(xodr_path)
         self._xodr_path = xodr_path
@@ -334,20 +344,35 @@ class MapManager:
         return self._routing_graph
 
     @property
-    def road_network(self) -> RoadNetwork:
-        """The loaded pyxodr.RoadNetwork instance, its roads built on first use.
+    def features(self) -> MapFeatures:
+        """The loaded map's :class:`~autoware_carla_scenario.route.geometry.MapFeatures`,
+        made on first use and shared by whatever reads the loaded map -- the
+        adversities' scene, the scenario's route frame, a construction zone,
+        a turn indicator named by the traffic -- so its per-lanelet caches and
+        its traffic side are read once a map (the map's shared features,
+        :func:`~autoware_carla_scenario.route.geometry.map_features`).  Made again should the map be
+        another (the routing graph is asked for only then); :meth:`reset`
+        lets it go with the map.
+        """
+        lanelet_map = self.lanelet_map
+        held = self._features
+        if held is None or held.map is not lanelet_map:
+            from ..route.geometry import map_features  # noqa: PLC0415
 
-        Building them takes some 15 s on a large map (3,890 roads): they are
-        remembered per map content (maps.road_network_cache).
+            held = map_features(lanelet_map, self.routing_graph)
+            self._features = held
+        return held
+
+    @property
+    def road_network(self) -> OpenDriveNetwork:
+        """The loaded OpenDRIVE road network
+        (:class:`~..maps.road_network.OpenDriveNetwork`), its roads' reference
+        lines sampled on first use of its ``roads``.
         """
         if self._road_network is None:
             raise RuntimeError(
                 "MapManager is not initialized. Call initialize() first."
             )
-        if len(self._road_network.road_ids_to_object) == 0:
-            from ..maps.road_network_cache import load_roads  # noqa: PLC0415
-
-            load_roads(self._road_network)
         return self._road_network
 
     @property
@@ -579,18 +604,16 @@ class MapManager:
         best_dist = float("inf")
         query = np.array([xodr_x, xodr_y])
 
-        for road in road_network.road_ids_to_object.values():
-            ref_line = road.reference_line  # shape (N, 2)
-            if len(ref_line) < 2:
-                continue
-            dists = np.linalg.norm(ref_line - query, axis=1)
+        for road in road_network.roads.values():
+            line = road.reference_line
+            dists = np.linalg.norm(line.xy - query, axis=1)
             min_idx = int(np.argmin(dists))
             dist = float(dists[min_idx])
             if dist < best_dist:
                 best_dist = dist
                 # The elevation at that vertex: interpolating it at the
                 # vertex's own arc length gave the same (#2296).
-                best_z = float(road.z_coordinates[min_idx])
+                best_z = float(line.z[min_idx])
 
         return ll2_z - best_z
 
@@ -724,6 +747,20 @@ def build_routing_graph(
         lanelet2.traffic_rules.Locations.Germany, participant
     )
     return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+
+
+def create_routing_graph(
+    lanelet_map: lanelet2.core.LaneletMap,
+) -> lanelet2.routing.RoutingGraph:
+    """Build a routing graph for *lanelet_map* using default traffic rules:
+    German, for a vehicle (:func:`build_routing_graph`).
+
+    Here, beside the map it is read off, so route search and the lanelet
+    sweeper both reach it without one importing the other (#3776);
+    :mod:`~..sweeper.constraints` re-exports it."""
+    import lanelet2.traffic_rules
+
+    return build_routing_graph(lanelet_map, lanelet2.traffic_rules.Participants.Vehicle)
 
 
 def run_carla_map(world: carla.World) -> carla.Map:

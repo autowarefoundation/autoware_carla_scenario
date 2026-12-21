@@ -4,7 +4,8 @@ alpasim's services read a scene's vector map from its artifact, never off the
 wire; this is the CARLA counterpart. :class:`CarlaDriverEntity` takes the
 world's OpenDRIVE (``carla.Map.to_opendrive()``), has roadgen convert it into
 whatever format the policy reads, and writes the result under
-``<map_dir>/<map_id>/`` (``driver.map_dir``). Each policy step then carries only
+``<map_dir>/<map_id>/`` (``driver.map_dir``; unset, the user cache's
+:func:`default_map_dir`). Each policy step then carries only
 what changes -- the traffic lights -- which ``carla_driver_interface.hdmap``
 resolves against these files.
 
@@ -22,8 +23,9 @@ element on or ahead of its stop point. A set whose every format
 is given that way is written without roadgen, its IR and read trace empty too:
 every set has the same shape, so any reader of these files opens it.
 
-Needs roadgen (the ``map`` extra, ``autoware-carla-scenario[map]``), imported
-only when a map is converted: a policy reading the files does not need it.
+Needs roadgen, a dependency of the package on Linux (x86_64 and aarch64, where
+the CARLA client is), imported only when a map is converted: a policy reading
+the files does not need it.
 """
 
 from __future__ import annotations
@@ -58,11 +60,22 @@ from .hdmap_files import (
     READ_FILE,
     READ_TRACE_FILE,
     SOURCE_FILE,
+    STOP_LINES_FILE,  # noqa: F401 -- every name of hdmap_files is here too
     converted_by_another_roadgen,
+    default_map_dir,
+    file_digest,
     map_id_for,
+    read_json,  # noqa: F401 -- every name of hdmap_files is here too
+    read_manifest,
 )
 
-__all__ = ["MANIFEST_FILE", "MAP_FORMATS", "export_map", "map_id_for"]
+__all__ = [
+    "MANIFEST_FILE",
+    "MAP_FORMATS",
+    "default_map_dir",
+    "export_map",
+    "map_id_for",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -343,14 +356,6 @@ def _write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
-def _file_digest(path: Path) -> bytes:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.digest()
-
-
 def _provided_digests(
     provided: Mapping[str, Path], given: Mapping[str, bytes]
 ) -> Dict[str, bytes]:
@@ -363,12 +368,12 @@ def _provided_digests(
     """
     digests: Dict[str, bytes] = {}
     for name, path in provided.items():
-        digests[name] = _file_digest(path)
+        digests[name] = file_digest(path)
         # Raises MapResolutionError for a git-lfs pointer, before any set is
         # built: left to propagate, it names the file and `git lfs pull`.
         projector = projector_info_path(path.parent)
         if projector is not None:
-            digests[f"{name}:projector"] = _file_digest(projector)
+            digests[f"{name}:projector"] = file_digest(projector)
     for name, data in given.items():
         digests[name] = hashlib.sha256(data).digest()
     return digests
@@ -409,8 +414,9 @@ def _import_roadgen(converted: Iterable[str]) -> Any:
         import roadgen  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover - depends on the install
         raise ImportError(
-            f"converting the map to {sorted(converted)} needs roadgen: install the "
-            "`map` extra (autoware-carla-scenario[map])"
+            f"converting the map to {sorted(converted)} needs roadgen, a "
+            "dependency of autoware-carla-scenario on Linux x86_64 and aarch64, "
+            "which is not installed here (pip install roadgen)"
         ) from exc
     return roadgen
 
@@ -427,17 +433,8 @@ def _export(world_map: Any, name: str, out: Path) -> Dict[str, Optional[str]]:
 
 def _formats_in(directory: Path) -> Dict[str, Any]:
     """The formats a complete set in ``directory`` holds; none if there is none."""
-    formats = _read_manifest(directory).get("formats")
+    formats = read_manifest(directory).get("formats")
     return dict(formats) if isinstance(formats, dict) else {}
-
-
-def _read_manifest(directory: Path) -> Dict[str, Any]:
-    """The manifest of the complete set in ``directory``; empty if there is none."""
-    try:
-        manifest = json.loads((directory / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return manifest if isinstance(manifest, dict) else {}
 
 
 def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
@@ -454,7 +451,7 @@ def _current_formats(directory: Path, opendrive: str) -> Dict[str, Any]:
     roadgen wrote the set, from whatever text. With no roadgen installed
     nothing can be converted again, and the set is taken as it is.
     """
-    manifest = _read_manifest(directory)
+    manifest = read_manifest(directory)
     held = manifest.get("formats")
     formats: Dict[str, Any] = dict(held) if isinstance(held, dict) else {}
     converted = [

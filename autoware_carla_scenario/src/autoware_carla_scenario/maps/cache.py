@@ -47,6 +47,7 @@ can take a directory away (``git sparse-checkout set``) is never run.
 from __future__ import annotations
 
 import hashlib
+import errno
 import json
 import logging
 import os
@@ -78,6 +79,7 @@ __all__ = [
     "CachedRepo",
     "GitMapCache",
     "MapCacheError",
+    "checkout_files",
     "is_lfs_pointer",
     "map_root",
     "LISTED_SUFFIX",
@@ -800,6 +802,38 @@ class GitMapCache:
                 cached = self._materialise(cached, include=include, refresh=refresh)
             return cached
 
+    def checkout_files(self, worktree: Path, paths: Sequence[str]) -> None:
+        """Check the files *paths* of the cached *worktree* out, with their
+        LFS content.
+
+        For what a map's directory does not hold but a use of it needs: the
+        pack around a content pack's Autoware map (its ``carla-pack.json``
+        and ``Content/Config/roadgen_asset.json``) and its point cloud map,
+        which only a sight distance or ``driver.actor_occlusion`` reads
+        (:func:`~autoware_carla_scenario.route.sight.pack_background`).  Like
+        :meth:`_materialise`, the sparse checkout only grows, and
+        ``meta.json`` records the files checked out.
+
+        Args:
+            worktree: A checkout of this cache (``<entry>/repo``).
+            paths: Files, relative to the repository root.
+
+        Raises:
+            MapCacheError: If git or git-lfs fails.
+        """
+        wanted = [path for path in paths if path]
+        if not wanted:
+            return
+        entry = worktree.parent
+        with _EntryLock(entry):
+            self._check_out(
+                entry,
+                worktree,
+                [path for path in wanted if not (worktree / path).exists()],
+                ["/" + _literal_pattern(path) for path in wanted],
+                f"{', '.join(wanted)} in {worktree} hold git-lfs pointers",
+            )
+
     # -- git ------------------------------------------------------------
 
     def _clone(self, source: MapSource) -> CachedRepo:
@@ -1008,28 +1042,61 @@ class GitMapCache:
             if not wanted or self._content_present(worktree, wanted):
                 return replace(cached, materialised=done)
 
-        pattern = _sparse_pattern(path)
-        if not self._is_sparse(worktree):
-            self._sparse_nothing(worktree)
-        # The map's path may begin with '-' (a directory may be named so);
-        # `--` keeps it a pattern (#1848).
-        self._git_waiting(worktree, "sparse-checkout", "add", "--", pattern)
-        self._git_waiting(worktree, "checkout")
+        materialised = self._check_out(
+            cached.root,
+            worktree,
+            [path],
+            wanted,
+            f"{source.redacted_uri} holds git-lfs pointers in place of its map files",
+        )
+        return replace(cached, materialised=materialised)
+
+    def _check_out(
+        self,
+        entry: Path,
+        worktree: Path,
+        paths: Sequence[str],
+        lfs: Sequence[str],
+        what: str,
+    ) -> tuple[str, ...]:
+        """Add *paths* (repository-relative) to the sparse checkout of the
+        entry's *worktree* and check them out, pull the LFS content of the
+        patterns *lfs* that is still pointers, and record *paths* in the
+        entry's ``meta.json``.  Under the entry's lock.
+
+        *what* says, for :meth:`_require_lfs`, which pointers git-lfs is
+        missing for.
+
+        Returns:
+            Every path now recorded as checked out.
+        """
+        if paths:
+            if not self._is_sparse(worktree):
+                self._sparse_nothing(worktree)
+            # A path may begin with '-' (a directory may be named so); `--`
+            # keeps it a pattern (#1848).
+            self._git_waiting(
+                worktree,
+                "sparse-checkout",
+                "add",
+                "--",
+                *[_sparse_pattern(path) for path in paths],
+            )
+            self._git_waiting(worktree, "checkout")
 
         # Only for content that is still a pointer, refreshed or not: a fetch
         # that changed a file leaves it a pointer again, and one it did not
         # change has nothing to pull -- nor does a repository with no LFS.
-        if wanted and not self._content_present(worktree, wanted):
-            self._require_lfs(worktree, source)
-            self._git(worktree, "lfs", "pull", f"--include={_lfs_include(wanted)}")
+        if lfs and not self._content_present(worktree, lfs):
+            self._require_lfs(worktree, what)
+            self._git(worktree, "lfs", "pull", f"--include={_lfs_include(lfs)}")
         # Re-read again: what was recorded is still checked out, whoever
         # recorded it, since nothing here takes a directory away.
-        recorded = self._read_meta(cached.root)
-        materialised = _sorted_paths(list(recorded.materialised) + [path])
-        self._write_entry_meta(
-            cached.root, replace(recorded, materialised=materialised)
-        )
-        return replace(cached, materialised=materialised)
+        recorded = self._read_meta(entry)
+        materialised = _sorted_paths(list(recorded.materialised) + list(paths))
+        if paths:
+            self._write_entry_meta(entry, replace(recorded, materialised=materialised))
+        return materialised
 
     def _is_sparse(self, worktree: Path) -> bool:
         """Whether the checkout at *worktree* has sparse checkout turned on."""
@@ -1064,8 +1131,9 @@ class GitMapCache:
             time.sleep(delay)
             delay *= 2
 
-    def _require_lfs(self, worktree: Path, source: MapSource) -> None:
-        """Say plainly that git-lfs is missing, if it is.
+    def _require_lfs(self, worktree: Path, what: str) -> None:
+        """Say plainly that git-lfs is missing, if it is, for the pointers
+        *what* names (``<what>, and git-lfs is not installed ...``).
 
         Without it ``git lfs pull`` fails with git's "not a git command" and a
         list of commands it might have meant.
@@ -1077,8 +1145,7 @@ class GitMapCache:
             self._git(worktree, "lfs", "version", capture=True)
         except MapCacheError as exc:
             raise MapCacheError(
-                f"{source.redacted_uri} holds git-lfs pointers in place of its "
-                "map files, and git-lfs is not installed (or not on PATH) to "
+                f"{what}, and git-lfs is not installed (or not on PATH) to "
                 "fetch them: install git-lfs (https://git-lfs.com)."
             ) from exc
 
@@ -1682,9 +1749,11 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
     returned: the copy is hard-linked into place, which fails, atomically,
     when *path* is there -- so of two processes saving the same file once
     (:func:`~autoware_carla_scenario.maps.opendrive.install_xodr` keeping the
-    CARLA installation's original), the first one's copy stays.  On a file
-    system without hard links it is renamed into place when *path* is not
-    there yet.
+    CARLA installation's original), the first one's copy stays.  Where there
+    are no hard links -- a file system without them, or a platform without
+    ``os.link`` (Pyodide's, whose ``link()`` fails with ``EMLINK``) -- *path*
+    is claimed with ``O_CREAT | O_EXCL``, which fails the same way when it is
+    there, and the copy then renamed over the empty claim.
     """
     fd, name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
@@ -1694,15 +1763,15 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
     try:
         shutil.copy2(str(source), name)
         if keep_existing:
+            link = getattr(os, "link", None)
             try:
-                os.link(name, str(path))
+                if link is None:
+                    raise OSError(errno.ENOSYS, "no os.link on this platform")
+                link(name, str(path))
             except FileExistsError:
                 written = False
-            except OSError:  # a file system without hard links
-                if path.exists():
-                    written = False
-                else:
-                    os.replace(name, str(path))
+            except OSError:  # no hard links: claim *path*, then rename over it
+                written = _claim_and_replace(name, path)
             Path(name).unlink(missing_ok=True)
         else:
             os.replace(name, str(path))
@@ -1710,6 +1779,21 @@ def _copy_atomically(source: Path, path: Path, keep_existing: bool = False) -> b
         Path(name).unlink(missing_ok=True)
         raise
     return written
+
+
+def _claim_and_replace(name: str, path: Path) -> bool:
+    """Rename the file *name* over *path* unless *path* exists; whether it was.
+
+    *path* is created with ``O_CREAT | O_EXCL`` first, so of two writers only
+    one gets it, as with a hard link; a reader can see it empty until the
+    rename.
+    """
+    try:
+        os.close(os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        return False
+    os.replace(name, str(path))
+    return True
 
 
 def _json_object(fields: list[tuple[str, str]]) -> str:
@@ -1727,6 +1811,48 @@ def _json_object(fields: list[tuple[str, str]]) -> str:
 #: The first bytes of a git-lfs pointer file, which is what a checkout made with
 #: ``GIT_LFS_SKIP_SMUDGE=1`` leaves in place of tracked content.
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def checkout_files(paths: Sequence[Path]) -> bool:
+    """Check *paths* out of the cached repository they lie in, with their LFS
+    content (:meth:`GitMapCache.checkout_files`).
+
+    The repository is the one whose checkout holds the first path -- one this
+    cache cloned, under any cache root: ``<root>/.repos/<entry>/repo``.  The
+    paths need not exist yet.
+
+    Returns:
+        Whether they lie in such a checkout; ``False`` (and nothing is done)
+        for a map directory that is not one, such as a local directory.
+
+    Raises:
+        MapCacheError: If git or git-lfs fails.
+    """
+    if not paths:
+        return False
+    worktree = _cached_worktree(Path(paths[0]).absolute())
+    if worktree is None:
+        return False
+    relative: list[str] = []
+    for path in paths:
+        try:
+            relative.append(Path(path).absolute().relative_to(worktree).as_posix())
+        except ValueError:
+            return False
+    GitMapCache(worktree.parent.parent.parent).checkout_files(worktree, relative)
+    return True
+
+
+def _cached_worktree(path: Path) -> Optional[Path]:
+    """The cache checkout (``<root>/.repos/<entry>/repo``) holding *path*."""
+    for parent in path.parents:
+        if (
+            parent.name == "repo"
+            and parent.parent.parent.name == REPOS_SUBDIR
+            and (parent / ".git").exists()
+        ):
+            return parent
+    return None
 
 
 def is_lfs_pointer(path: Path) -> bool:

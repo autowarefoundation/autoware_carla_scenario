@@ -13,7 +13,10 @@ a message.
 
 from __future__ import annotations
 
+import logging
 import math
+import os
+import stat
 from pathlib import Path
 from typing import Optional
 
@@ -33,6 +36,8 @@ __all__ = [
     "step_frames",
     "trajectory_logs",
 ]
+
+logger = logging.getLogger(__name__)
 
 
 def step_frames(step_s: float, tick_s: float = FIXED_DELTA_SECONDS) -> int:
@@ -129,23 +134,46 @@ def scene_stem(name: str) -> str:
 
 
 def files_under(paths: list[Path], suffix: str) -> list[Path]:
-    """The files *paths* name: a file itself, or every ``*{suffix}`` file
-    under a directory (sorted).
+    """The files *paths* name: a file itself, or every ``*{suffix}`` regular
+    file under a directory (sorted).
 
     Each file once, where it is first named: a file named twice -- itself
     and under a directory given too, or by two spellings of one path -- was
     converted twice, and with ``-o`` refused as two logs of one stem (#2283).
+
+    Under a directory, an entry of the name that is no regular file -- a
+    FIFO, a socket, a device, a directory, a dangling link -- is left out
+    with a warning naming it: a FIFO there blocked its reader forever
+    (#3604).  A link to a regular file is a file, followed as before.  A
+    path named itself is kept whatever it is, for its reader to refuse
+    naming it (:func:`~autoware_carla_scenario.regular_file.open_regular`).
     """
     found: list[Path] = []
     seen: set[Path] = set()
     for path in paths:
-        named = sorted(path.rglob(f"*{suffix}")) if path.is_dir() else [path]
+        named = (
+            [file for file in sorted(path.rglob(f"*{suffix}")) if _regular(file)]
+            if path.is_dir()
+            else [path]
+        )
         for file in named:
             resolved = file.resolve()
             if resolved not in seen:
                 seen.add(resolved)
                 found.append(file)
     return found
+
+
+def _regular(path: Path) -> bool:
+    """Whether *path* is a regular file (a link followed), warning naming it
+    when it is not: :func:`files_under` leaves it out."""
+    try:
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except (OSError, ValueError):
+        regular = False
+    if not regular:
+        logger.warning("%s: skipped, not a regular file", path)
+    return regular
 
 
 def trajectory_logs(paths: list[Path]) -> list[Path]:

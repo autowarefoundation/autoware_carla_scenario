@@ -35,7 +35,10 @@ for a taper, twice it for the buffer and the work zone, at least 30 m or three
 times it for warning and termination.  The offsets stay 0.3 m inside the lane.
 
 Where TeraSim picks the closed side from the SUMO lane's index (``> 1`` is
-the left), the side here is given: ``"right"`` (default) or ``"left"``.
+the left), the side here is given: ``"right"`` (default) or ``"left"``, or
+``"kerb"`` / ``"opposite"`` -- the side away from / towards the lane's
+opposite traffic, which the action reads off the map where it places the
+zone, so one zone closes the kerb side in left- and right-hand traffic.
 
 ``layout="urban"`` lays out TeraSim's ``UrbanConstructionAdversity``
 (``adversity/static/urban_construction.py``, #445) instead: one approach of
@@ -68,6 +71,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..route.model import (
+    PLACEMENT_SIDE_ALIASES,
+    PLACEMENT_SIDES,
+    parse_placement_side,
+    side_sign,
+)
 from ..seed import check_whole_number
 from .checks import (
     check_bool,
@@ -103,7 +112,6 @@ URBAN = "urban"
 
 #: What each text field of :class:`ConstructionSettings` takes (#2263).
 _CONSTRUCTION_TYPES = (CONE, BARRIER, "mixed")
-_SIDES = ("right", "left")
 _TAPER_TYPES = ("linear", "curved")
 _LAYOUTS = (HIGHWAY, URBAN)
 
@@ -200,8 +208,11 @@ class ConstructionSettings:
         termination_zone_length: After the end (m).
         warning_sign_offset: How far (m) out on the shoulder, past the lane's
             edge, the signs stand.
-        side: Which side of the lane the zone closes in from: ``"right"`` or
-            ``"left"``.
+        side: Which side of the lane the zone closes in from: ``"right"``,
+            ``"left"``, ``"kerb"`` (away from the lane's opposite traffic) or
+            ``"opposite"`` (towards it; ``"offside"`` is read as it,
+            ``route.model.parse_placement_side``); the last two are resolved
+            on the map before the zone is laid out.
         layout: :data:`HIGHWAY` (``ConstructionAdversity``) or :data:`URBAN`
             (``UrbanConstructionAdversity``).  An urban layout reads
             ``construction_type``, ``spacing``, ``taper_type``, the warning
@@ -234,7 +245,11 @@ class ConstructionSettings:
     def __post_init__(self) -> None:
         _check_choice("construction_type", self.construction_type, _CONSTRUCTION_TYPES)
         _check_choice("taper_type", self.taper_type, _TAPER_TYPES)
-        _check_choice("side", self.side, _SIDES)
+        # A placement's side, read as every placement's is (``offside`` is
+        # ``opposite``), spelled exactly as the other text fields are;
+        # ``kerb`` and ``opposite`` are the map's to resolve.
+        _check_choice("side", self.side, (*PLACEMENT_SIDES, *PLACEMENT_SIDE_ALIASES))
+        object.__setattr__(self, "side", parse_placement_side("side", self.side))
         _check_choice("layout", self.layout, _LAYOUTS)
         check_positive("spacing", self.spacing)
         _check_finite("work_zone_offset", self.work_zone_offset)
@@ -471,13 +486,19 @@ def construction_layout(
 
     Raises:
         ValueError: *start* or *end* not finite, *end* not after *start*, a
+            ``side`` not resolved to ``left`` or ``right``, a
             spacing that is not positive, a zone of more than
             :data:`MAX_ZONE_OBJECTS` objects, a spacing too fine to step
             along the zone, or a layout that is neither
             :data:`HIGHWAY` nor :data:`URBAN`.
     """
     _check_span(start, end)
-    sign = 1.0 if settings.side == "left" else -1.0
+    if settings.side not in ("left", "right"):
+        raise ValueError(
+            f"side {settings.side!r} names no side until it is resolved on the "
+            "map; lay the zone out with 'left' or 'right'"
+        )
+    sign = side_sign(settings.side)
     half = lane_width / 2.0 - _EDGE_MARGIN_M
     shoulder = (lane_width / 2.0 + abs(settings.warning_sign_offset)) * sign
     if settings.layout == URBAN:

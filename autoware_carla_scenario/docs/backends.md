@@ -173,6 +173,11 @@ backends:
 scenario scenario=... backends.ardy.image=ghcr.io/hakuturu583/carla_ardy_backend:0.2.0
 ```
 
+A batch starts its backends from its first case's `backends`, so its cases
+must share them. A batch whose cases differ in any `backends` key is refused
+before anything runs, naming the key and the cases (#3575); set it on the
+command line, or run the cases as separate batches.
+
 The settings are checked when the backend is built, before any image is
 pulled or container started. A key that is absent or null takes its default.
 The settings every container backend shares:
@@ -204,7 +209,11 @@ ARDY's own settings: `model` and `hf_home` are non-empty text, and
 refused rather than handed to the container as its text.
 
 A value refused is an error naming its key, such as
-`backends.ardy.startup_timeout_s must be finite and above 0, got -1`. A
+`backends.ardy.startup_timeout_s must be finite and above 0, got -1`, and so
+is a key the backend does not take, with the closest one it does
+(`backends.ardy.startup_timeout is no backends.ardy setting, got 60 (did you
+mean backends.ardy.startup_timeout_s?): the settings are ...`, #3882): a
+misspelled key used to be ignored and its default used. A
 run refuses the settings of a backend this package ships (`backends.ardy`)
 before anything starts, along with the rest of its config. A backend of
 another package has its settings checked when its scenario is prepared.
@@ -225,6 +234,8 @@ What it builds implements `prepare.Backend`: `name`, `resources()`,
 `prepare.docker.DockerBackend`, build its `DockerSettings` with
 `prepare.docker.read_docker_settings(name, settings, ...)`, which reads and
 checks the shared keys above (check your own keys with its helpers, such as
-`positive_seconds`), and implement
+`positive_seconds`; refuse a key you do not read with
+`refuse_unknown_settings(name, settings, DOCKER_SETTING_KEYS | your_keys)`,
+as ARDY does), and implement
 `ready(timeout_s)` to say when the service answers. Then put
 `@need_prepare(YourBackend)` on the action, scenario or renderer that needs it.

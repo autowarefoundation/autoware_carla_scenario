@@ -741,6 +741,43 @@ def _task_settings(launcher: Any) -> SlurmSettings:
     return SlurmSettings.from_mapping(launcher)
 
 
+def _select_task_client(cases: list[dict[str, Any]], launcher_env: Any) -> None:
+    """Select the CARLA client *cases*' ``server.backend`` needs
+    (``carla_release.batch_client_ref``: mini-carla's ue58-dev), before
+    anything imports typesafe_carla, which loads its LibCarla on that first
+    import (#3864).
+
+    ``scenario`` selects it for the process it runs in, and a SLURM job
+    without ``launcher.remote_cwd`` inherits it, but a ``remote_cwd`` job
+    starts with none of the submitting shell's environment, and a Flyte pod
+    with its image's: the task selects it itself, as ``scenario`` does,
+    over the one the environment selects.  A ``launcher.env`` setting
+    ``TYPESAFE_CARLA_CARLA_REF`` (*launcher_env*) wins.  Once typesafe_carla
+    is loaded the client is the one it loaded, and the server manager says
+    what to set.
+    """
+    from ..carla_release import (  # noqa: PLC0415
+        CARLA_REF_ENV,
+        batch_client_ref,
+        select_client,
+    )
+
+    ref = batch_client_ref(cases, launcher_env)
+    if ref is None or os.environ.get(CARLA_REF_ENV, "").strip() == ref:
+        return
+    if "typesafe_carla.carla" in sys.modules:
+        logger.warning(
+            "server.backend needs the %s client, but typesafe_carla is loaded "
+            "already with %s=%s",
+            ref,
+            CARLA_REF_ENV,
+            os.environ.get(CARLA_REF_ENV, ""),
+        )
+        return
+    logger.info("server.backend needs the %s client: %s=%s", ref, CARLA_REF_ENV, ref)
+    select_client(ref)
+
+
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
     layout = BatchLayout(manifest_path.resolve().parent.parent)
@@ -764,6 +801,9 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
     chunk = [int(i) for i in chunks[task_index]]
     cases = [manifest["cases"][i] for i in chunk]
     settings = _task_settings(manifest["launcher"])
+    # First, before anything that may import typesafe_carla: the crash
+    # reporter's set_output_dir below imports examples (#3864).
+    _select_task_client(cases, settings.env)
     batch_dir = layout.batch_dir
 
     task = _Task(layout, submission_index, task_index)
@@ -900,10 +940,14 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         # The queue is on the batch's first case's map: a case of this task on
         # another would run on it (#1241).  The submitting process refused
         # such a batch; refused again for a manifest it did not check.
-        run.check_batch_map(
-            [first_cfg, *configs],
-            ["the batch's first case", *(str(case["label"]) for case in cases)],
-        )
+        labels = ["the batch's first case", *(str(case["label"]) for case in cases)]
+        run.check_batch_map([first_cfg, *configs], labels)
+        # Likewise its traffic backend, built from the first case's config:
+        # each case brings only its own road users' parameters (#3568).
+        run.check_batch_traffic([first_cfg, *configs], labels)
+        # And its server, its backends and its ODD (#3572, #3573, #3575).
+        # Compared after worker_overrides: this task's port is every case's.
+        run.check_batch_shared([first_cfg, *configs], labels)
         map_paths = run.resolve_map_paths(first_cfg.map)
         # The commit a branch resolved to, for the task's crash reports (#2460).
         crash_report.note_run(map_paths=map_paths)
@@ -916,6 +960,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
                 f"-carla-secondary-port={slot.secondary}",
             ],
             rerun=rerun,
+            case_configs=configs,
         )
 
         task.update(state="running")
@@ -943,6 +988,8 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
                     timeout_seconds=timeout,
                     case=run._odd_case(cfg),
                     file_stem=stem,
+                    # Its own, on the first case's backend (#3568).
+                    traffic=run.traffic_parameters(cfg),
                 )
                 # The monotonic clock: a wall clock stepped mid-case (NTP)
                 # would skew, or make negative, how long it took (#2323).

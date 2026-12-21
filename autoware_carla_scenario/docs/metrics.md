@@ -149,6 +149,15 @@ are not road users. `collision_*` reads the boxes, not CARLA's collision
 sensor (`CollisionCondition`): it sees a collision as AlpaSim does, and tells
 the front from the rear.
 
+A road user whose `x` or `y` is NaN or infinite cannot be placed, so it is
+left out of the scene (with a warning the first time for each actor), as the
+CommonRoad metrics leave it out: it is in no collision and is no obstacle.
+One placed but whose box cannot be read (turned NaN degrees, say), or any
+road user seen from an ego whose own position or heading is not finite, reads
+as touching the ego: a collision, and `min_distance_to_obstacle_m` of `0`.
+A reading that is broken where the road user is known to be fails the run
+loudly rather than passing it as clear.
+
 The boxes are compared on the ground, as AlpaSim's are, on the ego's level of
 road. A road user whose box is more than 1 m above or below the ego's (each
 box from its centre's height, the actor's origin plus the box's offset, less
@@ -277,7 +286,17 @@ middle of the stretch of the face hit that lies inside the other road user's
 box, the boxes pushed 5 cm into each other along their relative motion past
 first touch (a bumper's crush, `CONTACT_DEPTH_M`), so that a car square
 ahead but turned a fraction of a degree reads the whole overlap, not the one
-corner that touches first. For a pedestrian it is where it stands across the
+corner that touches first. The push stops where the other box would have
+passed wholly through the face it came in by (or, first touched by a corner
+of the ego, where it would be on none of its faces): a box shallower than
+5 cm is read as it passes through, and one of no extent (a point or a
+segment) at first touch. Such a box is read at the middle of the stretch of
+the face it swept from first touch on, so that a thin box square on a face
+reads the middle of it while it is turned less than the crush across it.
+Where the impact can only be measured in the frame it is seen in (no frame
+before it, or one whose motion does not bring the boxes together), a road
+user wholly inside the ego's box hits the face nearest it, at the point of
+that face nearest it. For a pedestrian it is where it stands across the
 bumper when hit, not where the impact has thrown it by the next frame; for a
 car hit with half its width, the middle of the overlap (25 % or 75 %). It is
 the middle of the overlap, not Euro NCAP's reference point of a car target
@@ -497,7 +516,9 @@ whose route is not equal to the one registered before it
 A route can be given in Autoware's `map` frame instead, as a `MapRoute`, which
 the runner places on the run's map once the run is over, while the map is
 still loaded -- a route that cannot be placed (a lanelet the map does not
-have) fails the run with `MetricEvaluationError`:
+have) fails the run with `MetricEvaluationError` (a run that had passed so
+far; one that had already failed stays failed, its metric conditions not
+judged -- [How metrics are computed](#how-metrics-are-computed)):
 
 - `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
   in), at least two and not all one point. Not timed.
@@ -609,7 +630,17 @@ folds them. CommonRoad's scenario is planar, so the road users on another
 level of road than the ego's -- more than 1 m above or below its box, and
 higher or lower than a 10 % grade climbs over the distance between them, so a
 lead on the same road up a slope stays in -- are left out of it, as they are
-of the collisions.
+of the collisions. A road user whose `x` or `y` is NaN or
+infinite cannot be placed, so it is left out as well (with a warning the first
+time for each actor) and the frame is read against the others. Its height is
+not sent: one whose `z` is NaN reads as on the ego's level and is sent, one
+whose `z` is infinite is hidden or on another level. A road user placed within
+`radius_m` whose heading, velocity, acceleration, yaw rate or box is NaN or
+infinite, or an ego whose sent readings are not finite, fails the frame's
+measures instead: leaving it out would understate how critical the frame is.
+An acceleration or a yaw rate that cannot be read at all is zero, and a box of
+`-inf` is clamped to 0.1 m as any degenerate box is, so neither fails the
+frame; the box's height (`extent.z`) is not sent.
 
 | Key | Unit | Reads | Folds with |
 |---|---|---|---|
@@ -637,7 +668,8 @@ STN `0`. The same frame with no one ahead thus reads nothing alone on the
 road and `inf` or `0` with a car in the next lane. TTCE and DCE read the
 closest road user within `radius_m`, in the ego's lane or not. TTB, TTR, WTTR
 and the drivable area read the ego's own way on: TTB and TTR `inf` when its
-predicted path hits no road user within the horizon (CriMe's TTC\*, without
+predicted path hits no road user within the horizon, its last step
+included, as for WTTR (CriMe's TTC\*, without
 the road's boundary, which CriMe counts as an obstacle: the straight
 prediction leaves the lane on any bend), whoever is around. Every measure
 reads nothing while the ego is on no lanelet. A run failed on a CommonRoad metric is a `safety_margin`
@@ -874,13 +906,15 @@ number or null, included -- or does not answer in
 time) fails that run the same way, and takes the pool down with it: the next
 run starts fresh workers rather than reuse a dead one, as does a run that
 finds a pooled worker has exited. When one of the workers cannot be started,
-those that did are stopped.
+those that did are stopped. A run that had already failed -- a collision, a
+timeout -- stays failed rather than fail with `CommonRoadWorkerError`, its
+metric conditions not judged ([How metrics are computed](#how-metrics-are-computed)).
 
 The metrics are evaluated once the run is over, outside the run's
 simulated-time limits, so a worker is given wall-clock time instead: one that
 has not answered a frame (all the metrics due on it) within
 `request_timeout_s`, 120 s by default, is killed and the run fails with
-`CommonRoadWorkerError`, rather than hold up the batch after it forever. The
+`CommonRoadWorkerError` (as above, unless it had already failed), rather than hold up the batch after it forever. The
 timeout covers sending the frame too (a worker that stops reading blocks a
 frame larger than the pipe's buffer), and a worker that closes its output
 without answering is given what is left of it to exit (at least 0.1 s and at
@@ -889,6 +923,14 @@ is many times what the slowest metric takes on a frame (TTR, about 2 s). A
 worker has `start_timeout_s`, 1800 s by default, to start and read the map:
 the first `uv run` builds its environment meanwhile. Either can be `None` to
 wait as long as it takes.
+
+A worker does not outlive the process that started it. It runs in a session
+of its own, under a small guard leading its process group that kills the
+group -- the `uv run` and the worker under it -- once that process is gone,
+however it died: a sweep's case killed with `SIGKILL` past its hard timeout,
+or by the OOM killer, takes its workers with it, a worker stuck in an
+evaluation included (#3861). A run that exits, fails, or is interrupted
+(Ctrl-C, `SIGTERM`) closes its workers as ever.
 
 `configure_commonroad_metrics()` (in
 `autoware_carla_scenario.commonroad`) changes the period (`period_s`, and
@@ -1012,9 +1054,11 @@ closest to the threshold under `=`; `null`
 when it is not finite, a CriMe BTN of infinity say: the result files are
 strict JSON, which has no `NaN` or `Infinity`, and any value of a result that
 is not finite is written as `null`). A metric condition the run was not
-judged on -- its metric is heavy and the heavy metrics are off, or the run
-recorded no frame -- neither fails nor passes it, and its status says so: the
-message `not judged: heavy metrics off` (or `not judged: no frame recorded`),
+judged on -- its metric is heavy and the heavy metrics are off, the run
+recorded no frame, or judging the metrics of a run that had already failed
+raised (below) -- neither fails nor passes it, and its status says so: the
+message `not judged: heavy metrics off` (or `not judged: no frame recorded`,
+or `not judged: ` and the error, `not judged: CommonRoadWorkerError: ...`),
 and `"judged": false` and the `reason` in its details. In the
 [Scenario Editor](scenario_editor.md) it is the **Metric** card, under World,
 with its **Max NG seconds**.
@@ -1043,14 +1087,23 @@ CommonRoad metrics on the frames at least `period_s` apart (0.1 s by default; `c
 0.5 s -- see `metric_periods_s`), by the workers at once. A metric that raises
 in a frame reads nothing there, the first exception logged with a warning;
 one that raises in every frame evaluated (a map whose `get_waypoint` raises,
-say) fails the run with `MetricEvaluationError`
+say; a frame without an ego, in which it reads nothing without raising, is not
+one evaluated) fails the run with `MetricEvaluationError`
 (`autoware_carla_scenario.metric_batch`), as a CommonRoad metric failing in
 every frame does with `CommonRoadWorkerError` (below): a fail condition on it
-would otherwise pass without having judged anything. Then each metric
-condition judges its metric's series; a run that recorded no frame judges
-none of them (each is `not judged: no frame recorded`). The metrics, and each metric condition's NG frames,
-go into the run's trajectory log (`metric` and `condition` records) and so
-into its Rerun recording ([Metrics in the recording](usage.md#metrics-in-the-recording)).
+would otherwise pass without having judged anything. That is the run's error
+only when it had passed so far, as a pass nothing judged cannot be trusted
+(a queue retries it, `server.cooldown_max_retries`). A run that had already
+failed -- a fail condition such as a collision, a timeout, an ego that gave
+up -- stays failed, as a metric can only fail a run: the error is logged
+with its traceback, each metric condition is `not judged: ` and the error,
+and the failure is written, not retried, nor turned into an error a gate
+refuses its set for (#3585). Then each metric condition judges its metric's
+series; a run that recorded no frame judges none of them (each is
+`not judged: no frame recorded`). The metrics, and each metric condition's NG
+frames, go into the run's trajectory log (`metric` and `condition` records)
+and so into its Rerun recording
+([Metrics in the recording](usage.md#metrics-in-the-recording)).
 
 To read an AlpaSim metric off a live world yourself -- in a probe, a test --
 `read_metric(key, world)` returns its value in the frame, or `None`; a

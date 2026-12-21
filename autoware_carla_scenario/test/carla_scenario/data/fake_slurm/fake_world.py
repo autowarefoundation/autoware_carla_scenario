@@ -99,6 +99,7 @@ class FakeQueue:
         timeout_seconds: float | None = None,
         case: Any = None,
         file_stem: str | None = None,
+        traffic: Any = None,
     ) -> None:
         self._pending.append((scenario, case, file_stem))
 

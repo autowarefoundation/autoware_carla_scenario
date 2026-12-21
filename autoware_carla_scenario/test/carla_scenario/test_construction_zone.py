@@ -15,6 +15,7 @@ from typing import Any, Optional
 from collections.abc import Iterator
 
 import pytest
+import yaml
 
 from autoware_carla_scenario import (
     URBAN_CONSTRUCTION,
@@ -24,7 +25,21 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions import spawn as prop_module
+from autoware_carla_scenario.actions.base import check_required_blueprints
+from autoware_carla_scenario.actions.construction_zone import DEFAULT_PROP_BLUEPRINTS
 from autoware_carla_scenario.adversity import construction as construction_module
+from autoware_carla_scenario.authoring.builders import instantiate_action
+from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
+from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.route import (
+    clear_scenario_route,
+    parse_route_search,
+    set_scenario_route,
+)
+from autoware_carla_scenario.route.search import find_route_matches
+from autoware_carla_scenario.trajectory.model import RouteLanePose, RouteRoadsidePose
 from autoware_carla_scenario.adversity.construction import (
     BARRIER,
     CONE,
@@ -46,6 +61,9 @@ SHORT = ConstructionSettings(
     buffer_zone_length=10.0,
     termination_zone_length=10.0,
 )
+#: The kinds of object SHORT's layout of 20 to 70 m places: signs and cones,
+#: no barrier (test_short_places_signs_and_cones).
+SHORT_KINDS = {CONE, SIGN}
 
 
 # -- the layout -------------------------------------------------------------------
@@ -342,9 +360,18 @@ def test_no_highway_layout_stacks_objects_at_a_zone_boundary(
     assert stacked == []
 
 
+def test_offside_closes_the_opposite_side() -> None:
+    """``offside`` names the side towards opposite traffic, as it does for
+    every other placement (route.model.parse_placement_side)."""
+    assert ConstructionSettings(side="offside").side == "opposite"
+
+
 def test_what_the_layout_refuses() -> None:
     with pytest.raises(ValueError):
         construction_layout(50.0, 50.0, 3.5)
+    # A kerb side is the map's to resolve before the zone is laid out.
+    with pytest.raises(ValueError, match="resolved on the map"):
+        construction_layout(0.0, 100.0, 3.5, ConstructionSettings(side="kerb"))
     with pytest.raises(ValueError):
         construction_layout(0.0, 100.0, 3.5, ConstructionSettings(spacing=0.0))
 
@@ -462,6 +489,8 @@ def test_the_settings_refuse_a_text_field_out_of_its_choices(
         ("construction_type", "mixed"),
         ("side", "right"),
         ("side", "left"),
+        ("side", "kerb"),
+        ("side", "opposite"),
         ("taper_type", "linear"),
         ("taper_type", "curved"),
         ("layout", "highway"),
@@ -804,6 +833,45 @@ def test_the_zone_appears_at_its_start_and_is_cleared_away_at_its_end() -> None:
     assert action.state is ActionState.COMPLETE
 
 
+@pytest.mark.parametrize("traffic", ["right_hand", "left_hand"])
+@pytest.mark.parametrize("side", ["kerb", "opposite"])
+def test_a_zone_closes_from_the_side_the_traffic_names(traffic: str, side: str) -> None:
+    """``kerb`` closes the lane from the side away from its opposite traffic,
+    ``opposite`` from the side towards it: on the crossroads (right-hand
+    traffic) the right and the left, on its mirror image (left-hand traffic)
+    the left and the right -- the same document on either map."""
+    if traffic == "left_hand":
+        manager = MapManager.get_instance()
+        manager._lanelet_map = rm.mirrored(manager._lanelet_map)
+        manager._routing_graph = rm.routing_graph(manager._lanelet_map)
+    kerb = "right" if traffic == "right_hand" else "left"
+    named = kerb if side == "kerb" else {"left": "right", "right": "left"}[kerb]
+    placed = []
+    for each in (side, named):
+        settings = ConstructionSettings(**{**SHORT.__dict__, "side": each})
+        world = _World()
+        action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, settings)
+        action.set_traffic_backend(_Backend())  # type: ignore[arg-type]
+        _run(action, world, [0.0])
+        placed.append(
+            [(p.transform.location.x, p.transform.location.y) for p in world.spawned]
+        )
+        assert action.prop_count == 11
+        # Which side it closes from does not change the props it needs.
+        assert action.required_blueprints() == {
+            "construction_zone": frozenset(
+                DEFAULT_PROP_BLUEPRINTS[kind] for kind in SHORT_KINDS
+            )
+        }
+    assert placed[0] == pytest.approx(placed[1])
+    # The first cone of the entry taper stands at the closed side's edge.
+    # CARLA's y is the map's flipped; W_IN1 is at y -1.75 in right-hand
+    # traffic, +1.75 in left-hand.
+    lane_y = -1.75 if traffic == "right_hand" else 1.75
+    edge = 1.45 if named == "left" else -1.45
+    assert placed[0][2] == pytest.approx((-90.0, -(lane_y + edge)), abs=0.05)
+
+
 def test_the_zone_leaves_a_vehicle_an_adversity_drives_alone() -> None:
     """A background vehicle NADE drives is the adversity's: taking it off the
     road would leave it driving a destroyed actor (#3419)."""
@@ -892,11 +960,47 @@ def test_two_zones_of_one_label_each_own_their_props() -> None:
     assert all(name.startswith(second._prefix + "/") for name in standing)
 
 
-def test_a_missing_prop_is_skipped() -> None:
+def test_short_places_signs_and_cones() -> None:
+    placed = construction_layout(20.0, 70.0, 3.5, SHORT)
+    assert {item.kind for item in placed} == SHORT_KINDS
+
+
+def test_a_missing_prop_is_skipped(caplog: pytest.LogCaptureFixture) -> None:
     world = _World(props=("constructioncone",))
     action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
-    _run(action, world, [0.0])
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0])
     assert {p.blueprint for p in world.spawned} == {"static.prop.constructioncone"}
+    # Said once, naming only the props of the kinds the layout places.
+    (said,) = [r.getMessage() for r in caplog.records if "no prop" in r.getMessage()]
+    assert "'static.prop.warningconstruction'" in said
+    assert "streetbarrier" not in said
+
+
+def test_a_zone_needs_the_props_its_layout_places() -> None:
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
+    assert action.required_blueprints() == {
+        action.label: frozenset(DEFAULT_PROP_BLUEPRINTS[kind] for kind in SHORT_KINDS)
+    }
+    # On the route it may land where it has a warning zone: every kind counts.
+    on_route = ConstructionZoneAction(
+        0, 20.0, 70.0, SHORT, route_pose=RouteLanePose(ds=10.0, anchor="start")
+    )
+    assert on_route.required_blueprints() == {
+        on_route.label: frozenset(DEFAULT_PROP_BLUEPRINTS.values())
+    }
+
+
+def test_a_zone_with_none_of_its_props_is_refused_at_setup() -> None:
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT)
+    with pytest.raises(ValueError, match="cannot be run on this server") as raised:
+        check_required_blueprints([action], _World(props=()))  # type: ignore[arg-type]
+    message = str(raised.value)
+    assert action.label in message
+    for kind in SHORT_KINDS:
+        assert repr(DEFAULT_PROP_BLUEPRINTS[kind]) in message
+    # One of its kinds' props is enough: the rest are skipped when placed.
+    check_required_blueprints([action], _World(props=("constructioncone",)))  # type: ignore[arg-type]
 
 
 def test_an_urban_zone_is_placed_by_the_same_action() -> None:
@@ -1034,3 +1138,216 @@ def test_a_zone_refuses_a_blueprint_that_is_no_prop_when_built(blueprint: str) -
         ConstructionZoneAction(
             rm.W_IN1, 20.0, 70.0, SHORT, blueprints={"cone": blueprint}
         )
+
+
+# -- on the scenario's route -------------------------------------------------------
+
+#: The route straight through the crossroads, from the W road onto the E road.
+_STRAIGHT = {
+    "segments": [
+        {"kind": "lane", "length": {"max": 60}},
+        {"kind": "junction", "turn": "straight", "traffic_light": "yes"},
+        {"kind": "lane", "length": {"max": 50}},
+    ]
+}
+
+
+@pytest.fixture
+def on_route(crossroads: None) -> Iterator[None]:  # noqa: F811
+    """The crossroads loaded, its straight route the scenario's."""
+    manager = MapManager.get_instance()
+    road = (manager.lanelet_map, manager.routing_graph)
+    (match,) = find_route_matches(parse_route_search(_STRAIGHT), *road)
+    set_scenario_route(match, *road)
+    yield
+    clear_scenario_route()
+
+
+@pytest.mark.usefixtures("on_route")
+def test_a_zone_on_a_route_pose_counts_from_where_the_pose_lands() -> None:
+    """80 m before the junction's entry (W_IN2's end, x = -10) is 20 m along
+    W_IN1: the zone from there, 0 to 50 m, is the one from 20 to 70 m along
+    W_IN1, whatever its lanelet_id (0)."""
+    by_lanelet, by_route = _World(), _World()
+    _run(
+        ConstructionZoneAction(
+            rm.W_IN1, 20.0, 70.0, SHORT, close_lane=False, clear_traffic=False
+        ),
+        by_lanelet,
+        [0.0],
+    )
+    action = ConstructionZoneAction(
+        0,
+        0.0,
+        50.0,
+        SHORT,
+        close_lane=False,
+        clear_traffic=False,
+        route_pose=RouteLanePose(ds=-80.0, anchor="junction:0:entry"),
+    )
+    _run(action, by_route, [0.0])
+    assert action.prop_count == len(by_lanelet.spawned) == 11
+    for mine, theirs in zip(by_route.spawned, by_lanelet.spawned):
+        assert (mine.transform.location.x, mine.transform.location.y) == (
+            pytest.approx(
+                (theirs.transform.location.x, theirs.transform.location.y), abs=1e-6
+            )
+        )
+
+
+@pytest.mark.usefixtures("crossroads")
+def test_a_route_pose_with_no_route_is_not_placed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A route pose the run cannot place (no route here) is said once; the
+    zone is not placed, and the run goes on."""
+    clear_scenario_route()
+    world = _World()
+    action = ConstructionZoneAction(
+        0,
+        0.0,
+        50.0,
+        SHORT,
+        route_pose=RouteLanePose(ds=10.0, anchor="start"),
+    )
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0, 0.1, 0.2])
+    assert world.spawned == [] and action.prop_count == 0
+    assert action.cleared and action.state is ActionState.COMPLETE
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "route pose" in warnings[0]
+
+
+def test_a_zone_refuses_a_route_pose_that_is_not_on_a_lane() -> None:
+    with pytest.raises(ValueError, match="lane route pose"):
+        ConstructionZoneAction(
+            0,
+            0.0,
+            50.0,
+            route_pose=RouteRoadsidePose(ds=10.0),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="takes ds, d_lane and anchor"):
+        ConstructionZoneAction(
+            0, 0.0, 50.0, route_pose=RouteLanePose(ds=10.0, offset=1.0)
+        )
+    with pytest.raises(ValueError, match="takes ds, d_lane and anchor"):
+        ConstructionZoneAction(0, 0.0, 50.0, route_pose=RouteLanePose(yaw=0.5))
+
+
+# -- the card ----------------------------------------------------------------------
+
+_ZONE_DOCUMENT = """
+id: logical_work_zone
+title: A work zone on the route
+timeout_seconds: 60
+route:
+  segments:
+    - kind: lane
+      length: {min: 30, max: 60}
+    - kind: junction
+      turn: straight
+    - kind: lane
+      length: {max: 40}
+  ego_spawn_s: 5.0
+  ego_goal: true
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot}
+actions:
+  - id: zone
+    type: construction_zone
+    params:
+      lanelet_id: 0
+      route_pose: "lane anchor=start ds=20"
+      start_s: 0
+      end_s: 40
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+def _zone_card(**params: Any) -> tuple[Any, list[str]]:
+    """The document with the zone card's *params* changed (``None`` drops
+    one), and its validation errors."""
+    raw = yaml.safe_load(_ZONE_DOCUMENT)
+    card = raw["actions"][0]
+    for name, value in params.items():
+        if name == "type":
+            card["type"] = value
+        elif value is None:
+            card["params"].pop(name, None)
+        else:
+            card["params"][name] = value
+    document = ScenarioDocument.model_validate(raw)
+    errors = [
+        f"{i.path}: {i.message}"
+        for i in validate_document(document).issues
+        if i.severity == "error"
+    ]
+    return document, errors
+
+
+@pytest.mark.parametrize("card", ["construction_zone", "urban_construction_zone"])
+def test_a_zone_card_on_a_route_pose_needs_no_lanelet(card: str) -> None:
+    document, errors = _zone_card(type=card)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._route_pose == RouteLanePose(ds=20.0, anchor="start")
+
+
+@pytest.mark.parametrize("card", ["construction_zone", "urban_construction_zone"])
+@pytest.mark.parametrize("side", ["kerb", "opposite"])
+def test_a_zone_card_takes_a_side_the_traffic_names(card: str, side: str) -> None:
+    document, errors = _zone_card(type=card, side=side)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._settings.side == side
+
+
+def test_a_zone_card_refuses_a_side_it_does_not_know() -> None:
+    _document, errors = _zone_card(side="verge")
+    assert any("side" in e for e in errors), errors
+
+
+def test_a_zone_card_without_a_route_pose_keeps_its_lanelet() -> None:
+    document, errors = _zone_card(route_pose=None, lanelet_id=rm.W_IN1)
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._route_pose is None and action._lanelet_id == rm.W_IN1
+
+
+@pytest.mark.parametrize(
+    ("params", "says"),
+    [
+        ({"route_pose": None}, "Lanelet is required"),
+        ({"route_pose": "roadside ds=10 anchor=start"}, "one lane route vertex"),
+        ({"route_pose": "lane ds=1\nlane ds=2"}, "one lane route vertex"),
+        ({"route_pose": "lane ds=10 offset=1 anchor=start"}, "takes ds, d_lane"),
+        ({"route_pose": "lane ds=10 anchor=junction:3:entry"}, "Route vertex 1"),
+    ],
+)
+def test_what_a_zone_card_s_place_refuses(params: dict[str, Any], says: str) -> None:
+    _document, errors = _zone_card(**params)
+    assert any(says in e for e in errors), errors
+
+
+def test_a_zone_card_s_route_pose_needs_a_route_search() -> None:
+    raw = yaml.safe_load(_ZONE_DOCUMENT)
+    del raw["route"]
+    raw["assertions"]["pass"] = []
+    errors = [
+        i.message
+        for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+        if i.severity == "error"
+    ]
+    assert any("has no route search" in m for m in errors), errors

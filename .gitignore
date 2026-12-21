@@ -46,3 +46,7 @@ scenario_packages/
 # in CLAUDE.md and AGENTS.md are committed; the installs are per checkout.
 .claude/skills/
 .codex/
+
+# The Scenario Editor, built into the docs by web_editor/app (npm run
+# build:site) for mkdocs to publish at <site>/editor/.
+autoware_carla_scenario/docs/editor/

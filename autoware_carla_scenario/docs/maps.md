@@ -144,7 +144,7 @@ Autoware publishes, and the one the editor's Map library looks for:
 autoware_maps/Town10HD_Opt
 ├── lanelet2_map.osm          # the map
 ├── map_projector_info.yaml   # the projection it is read with
-└── pointcloud_map.pcd        # not read by this framework, and not downloaded
+└── pointcloud_map.pcd        # downloaded only for a sight distance or actor occlusion
 ```
 
 Only the files this framework reads are pulled out of git-lfs — the `.osm`, the
@@ -155,7 +155,10 @@ repository root, after the repository): that is the one
 `map.overwrite_xodr` installs into CARLA. Otherwise the map is ambiguous and
 refused, naming the files, rather than read from whichever sorts first. The point cloud stays a
 pointer file of a few hundred bytes, which is what keeps fetching a 2 MB map
-from costing 22 MB. `git lfs pull` runs only while one of those files is still
+from costing 22 MB. The exception is a content pack's Autoware map, whose
+point cloud a sight distance or `driver.actor_occlusion` reads
+([logical_scenarios.md](logical_scenarios.md#sight-distances)): then, and only
+then, the pack's own files and the point cloud are fetched too. `git lfs pull` runs only while one of those files is still
 a pointer -- not for a repository without LFS, and not on **Refresh** or **Pin
 to commit** when nothing changed -- so git-lfs is needed only for a map that
 keeps its files in LFS, and then a missing one is reported as such. A `.osm`,
@@ -352,18 +355,6 @@ per-ref note may name a commit that was never checked out, is read through
 that note only where its commit's entry has the map checked out; otherwise
 the map resolves again on the next online resolve, which writes the new note.
 
-The OpenDRIVE roads pyxodr builds from a map (some 15 seconds of every run on
-a large map) are kept in the same root too, under `.derived/road_network/`,
-keyed on the file's content. Reading one runs code, so an entry is read only
-if both it and that directory are yours and neither your group nor others can
-write to them; any other is rebuilt, with a warning, and is never loaded. A
-`road_network/` of yours that your group can write to (made under a umask of
-`002`) is closed to it the next time the roads are stored, so it costs one
-rebuild. Where a root is shared with a group on purpose and `road_network/`
-is another user's, your roads go to `.derived/road_network-<uid>/` beside it,
-so each user caches their own; the other directories of the root are shared
-as before.
-
 ## Pinning, and why it matters
 
 A source naming a branch means "whatever is on that branch today" -- and, since
@@ -410,6 +401,10 @@ in the order that costs least:
    `<MAP_NAME>_PATH` environment variable the rest of the framework uses
    (`TOWN10_HD_OPT_PATH`, and see `.env.example`) -- its original, see below;
 3. a running server, over the CARLA Python API.
+
+`ensure_xodr(..., refresh=True)` skips only the cached copy: it takes the
+OpenDRIVE from CARLA again, but a `.xodr` the repository ships is still
+returned, as it describes the map's own roads (#3839).
 
 A run with `map.overwrite_xodr=true` installs its map's OpenDRIVE over that
 asset, and the installed file **stays overwritten** after the run: a later run
@@ -475,17 +470,23 @@ ensure_xodr(resolve_map(uri), host="localhost", port=2000)
 A map is often an OpenDRIVE file and nothing else (`map.xodr_path` set,
 `map.lanelet2_path` null). A run then reads the Lanelet2 map roadgen converts
 that OpenDRIVE to -- the conversion a driver policy's map set uses
-(`driver.map_dir`, [Driver interface](driver_interface.md)) -- for everything
+(`driver.map_dir`, [Driver interface](driver_interface.md#the-map-as-files)) -- for everything
 the framework does on Lanelet2: the `MapManager`, spawn snapping, routes and
 the lanelet conditions. It is converted once, under the cache's
 `.derived/lanelet2_from_opendrive/<name>-<hash>/lanelet2_map.osm` (named by the
 OpenDRIVE's content, and converted again only by another roadgen), and read
 from its `local_x` / `local_y` tags (`local_xy`): roadgen writes it in the
 OpenDRIVE's own frame, so the two maps line up with no offset
-(`MapManager.mgrs_offset` is `(0, 0)`).
+(`MapManager.mgrs_offset` is `(0, 0)`). A sweep reads the same converted map,
+from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
+search and the `LaneletConstraintSweeper` pick their lanelets on the map the
+run then places vehicles on.
 
-The conversion needs roadgen, the `map` extra
-(`autoware-carla-scenario[map]`, roadgen 0.47.2 or later). Earlier versions
+The conversion needs roadgen 0.48.0 or later, a dependency of the package on
+Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
+and adds nothing). Earlier versions refuse an OpenDRIVE file whose lane links
+name lanes that are not there or do not meet, as CARLA's Town03, Town05 and
+Town07 do (before 0.48.0), and
 leave a stop sign the OpenDRIVE draws no stop line for -- as CARLA writes a
 converted map's -- without its `ref_line` (before 0.47.1), and write a straight
 lanelet's bounds as their two ends (before 0.47.2): Autoware's path generator
@@ -493,10 +494,24 @@ then finds no vertex of a long straight lanelet near the ego and starts the
 path at the next one, past a stop line at its start. Either way Autoware does
 not stop for the sign. Without roadgen the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
-that is not still runs.
+that is not still runs. A sweep that needs the map (a lanelet constraint or a
+route search) is refused as an invalid sweep, saying the scenario names no
+Lanelet2 map and that converting its OpenDRIVE needs roadgen.
 
 Its lanelet ids are roadgen's, not those of any Lanelet2 map published for the
 same roads: a scenario written for one does not run on the other by its ids.
+
+The OpenDRIVE needs no usable `<geoReference>`: hand-written maps and
+RoadRunner exports often have none, or an empty one. The converted map is then
+anchored at latitude 0, longitude 0 (`MapManager.geo_origin` is `(0, 0, 0)`).
+It is read from its local tags, so it lines up with the OpenDRIVE whatever the
+origin: the origin only feeds the check of its nodes' lat/lon against those
+tags. With no geoReference, or an empty one, roadgen writes the lat/lon about
+(0, 0) too, and the two agree. With one that is present but not readable (a
+PROJ string without `+lat_0`, say), roadgen writes them where that string puts
+them, and the run warns that they disagree -- the map is still read in the
+right place. A Lanelet2 map given with `map.lanelet2_path` still needs a
+readable geoReference: without one, the run is refused.
 
 ## In the library
 

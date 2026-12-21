@@ -2,8 +2,8 @@
 
 The point of the declarative path is that it adds no runtime of its own, so
 these tests assert the *types* that come out of the builders: an authored
-trigger must be the same ``AndCondition`` over the same leaf conditions a
-hand-written scenario would have registered.
+trigger must be the same condition a hand-written scenario would have
+registered.
 
 Spawning and ticking need a live CARLA server and are covered by the
 integration suite; everything here runs against constructors only.
@@ -18,7 +18,6 @@ import typesafe_carla.carla as carla
 import pytest
 
 from autoware_carla_scenario import (
-    AndCondition,
     CollisionCondition,
     EgoConfig,
     EntityDistanceCondition,
@@ -26,7 +25,6 @@ from autoware_carla_scenario import (
     SpawnTransform,
     StickyCondition,
     TimeoutCondition,
-    TimeToCollisionCondition,
 )
 from autoware_carla_scenario.actions import LaneChangeAction, TickTiming
 from autoware_carla_scenario.authoring.builders import (
@@ -148,7 +146,8 @@ class TestConstruction:
         """An invalid document should not cost a CARLA session to discover."""
         scenario = _scenario()
         assert scenario.compiled.roles == {"ego": "Ego", "npc1": "npc1"}
-        assert len(scenario.compiled.actions) == 1
+        # The cut-in and the two speed holds.
+        assert len(scenario.compiled.actions) == 3
 
     def test_an_invalid_document_raises_at_construction(self) -> None:
         from autoware_carla_scenario.authoring.compiler import CompilationError
@@ -255,6 +254,99 @@ class TestConstruction:
         with pytest.raises(ValueError) as error:
             _scenario(config=config)
         assert str(error.value) == message
+
+    @pytest.mark.parametrize(
+        ("override", "message"),
+        [
+            (
+                {"lanelet": 999},
+                "scenario.spawn_overrides.npc1.lanelet is no spawn override "
+                "field, got 999 (did you mean lanelet_id?): the fields are "
+                "lanelet_id, s",
+            ),
+            (
+                {"lanelet_id": 999, "S": 3.5},
+                "scenario.spawn_overrides.npc1.S is no spawn override field, "
+                "got 3.5 (did you mean s?): the fields are lanelet_id, s",
+            ),
+            (
+                {"s": 3.5, "t": 1.0},
+                "scenario.spawn_overrides.npc1.t is no spawn override field, "
+                "got 1.0: the fields are lanelet_id, s",
+            ),
+            (
+                {"lanelet": None},
+                "scenario.spawn_overrides.npc1.lanelet is no spawn override "
+                "field, got None (did you mean lanelet_id?): the fields are "
+                "lanelet_id, s",
+            ),
+        ],
+    )
+    def test_an_unknown_spawn_override_field_is_refused_naming_it(
+        self, override: dict[str, Any], message: str
+    ) -> None:
+        """#3879: only ``lanelet_id`` and ``s`` were read, so any other field
+        was dropped and the entity spawned where the document put it.  The
+        config refuses it as it is built, before the scenario is."""
+        with pytest.raises(ValueError) as error:
+            DeclarativeScenarioConfig(name="cut_in", spawn_overrides={"npc1": override})
+        assert str(error.value) == message
+
+    def test_an_unknown_field_is_refused_for_an_unknown_entity_too(self) -> None:
+        """The fields are every entity's: a stale entity is skipped, a
+        misspelled field is not."""
+        with pytest.raises(ValueError, match=r"spawn_overrides\.ghost\.lanelet "):
+            DeclarativeScenarioConfig(
+                name="cut_in", spawn_overrides={"ghost": {"lanelet": 1}}
+            )
+
+    def test_an_unknown_field_written_after_the_config_is_refused(self) -> None:
+        config = DeclarativeScenarioConfig(name="cut_in")
+        config.spawn_overrides = {"npc1": {"lanelet": 999}}
+        with pytest.raises(ValueError, match=r"spawn_overrides\.npc1\.lanelet "):
+            _scenario(config=config)
+
+    def test_the_pre_run_check_reads_a_declarative_scenario_s_alone(self) -> None:
+        """#3879: the run refuses the field before anything starts, for a
+        scenario with a registered document; another scenario's
+        ``spawn_overrides`` is its own."""
+        from omegaconf import OmegaConf
+
+        from autoware_carla_scenario.examples.run import _check_spawn_overrides
+
+        cfg = OmegaConf.create(
+            {
+                "scenario": {
+                    "name": "no_such_scenario_3879",
+                    "spawn_overrides": {"npc1": {"lanelet": "${oops}"}},
+                }
+            }
+        )
+        documents: dict[str, Any] = {}
+        _check_spawn_overrides(cfg, documents)
+        assert documents == {"no_such_scenario_3879": None}
+        documents["no_such_scenario_3879"] = new_document()
+        with pytest.raises(
+            ValueError,
+            match=r"^scenario\.spawn_overrides\.npc1\.lanelet is no spawn "
+            r"override field, got '\$\{oops\}'",
+        ):
+            _check_spawn_overrides(cfg, documents)
+
+    def test_the_declared_null_fields_are_accepted(self) -> None:
+        """What an export declares (``{lanelet_id: null, s: null}``) and a
+        null override are the document's values."""
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            spawn_overrides={"npc1": {"lanelet_id": None, "s": None}, "npc2": None},
+        )
+        declared = new_document().entity("npc1")
+        npc = _scenario(config=config).document.entity("npc1")
+        assert npc is not None and declared is not None
+        assert (npc.spawn.lanelet_id, npc.spawn.s.value) == (
+            declared.spawn.lanelet_id,
+            declared.spawn.s.value,
+        )
 
     def test_overrides_leave_the_caller_s_document_alone(self) -> None:
         """#2841: the overrides were written into the passed document, so
@@ -433,12 +525,12 @@ class TestBuildersProduceFrameworkObjects:
         assert trigger is not None
 
         condition = instantiate_condition(trigger, ctx)
-        assert isinstance(condition, AndCondition)
-        children = condition.get_details()["children"]
-        assert [c["condition_type"] for c in children] == [
-            EntityDistanceCondition.__name__,
-            TimeToCollisionCondition.__name__,
-        ]
+        assert isinstance(condition, EntityDistanceCondition)
+        details = condition.get_details()
+        assert (details["source"], details["target"]) == ("npc1", "Ego")
+        assert details["value"] == -8.0
+        assert details["coordinate_system"] == "LANE"
+        assert details["signed"] is True
 
     def test_an_action_becomes_the_framework_action(self) -> None:
         compiled = compile_document(new_document())
@@ -461,6 +553,9 @@ class TestBuildersProduceFrameworkObjects:
                 ],
             )
         ]
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="timeout", params={"timeout_seconds": 20.0})
+        )
         compiled = compile_document(document)
         ctx = BuildContext(scenario=None)
 
@@ -800,18 +895,21 @@ class TestTheDocumentTimeoutIsTheScenariosOwn:
     """
 
     @staticmethod
-    def _set_up(config: DeclarativeScenarioConfig | None = None) -> Any:
+    def _set_up(
+        config: DeclarativeScenarioConfig | None = None, *, with_node: bool = True
+    ) -> Any:
         from autoware_carla_scenario.authoring.starter import _condition
         from autoware_carla_scenario.coordinate import OpenDrivePose
 
         document = new_document()
         # The starter's lane check reads the map; the clock does not.
         document.assertions.pass_conditions = [_condition("elapsed_time")]
-        # The node allows longer than the document, so only the document's
-        # own timeout can explain a shorter limit.
-        for node in document.assertions.fail_conditions:
-            if node.type == "timeout":
-                node.params["timeout_seconds"] = 60.0
+        if with_node:
+            # The node allows longer than the document, so only the
+            # document's own timeout can explain a shorter limit.
+            document.assertions.fail_conditions.append(
+                _condition("timeout", timeout_seconds=60.0)
+            )
         scenario = _scenario(document, config=config)
         scenario._prepare_route = lambda: None  # type: ignore[method-assign]
         scenario._setup_ego_spawn = lambda: OpenDrivePose(  # type: ignore[method-assign]
@@ -833,6 +931,15 @@ class TestTheDocumentTimeoutIsTheScenariosOwn:
         timeouts = self._timeouts(self._set_up())
         assert ("document_timeout", 30.0) in timeouts
         assert 60.0 in [seconds for _, seconds in timeouts]
+
+    @pytest.mark.parametrize(("override", "expected"), [(None, 30.0), (45.0, 45.0)])
+    def test_the_starter_ends_at_its_timeout_or_the_override(
+        self, override: float | None, expected: float
+    ) -> None:
+        """No Timeout card of the starter's own cuts the run short (#3834)."""
+        config = DeclarativeScenarioConfig(name="cut_in", timeout_seconds=override)
+        timeouts = self._timeouts(self._set_up(config, with_node=False))
+        assert timeouts == [("document_timeout", expected)]
 
     def test_the_hydra_override_is_what_gets_registered(self) -> None:
         config = DeclarativeScenarioConfig(name="cut_in", timeout_seconds=7.5)

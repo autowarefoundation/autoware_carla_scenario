@@ -96,6 +96,29 @@ def test_the_intersection_is_the_odds_junction(features: MapFeatures) -> None:
     assert not probes.lanelet_in_junction(road)
 
 
+@pytest.mark.parametrize(
+    ("lanelet_id", "s", "expected"),
+    [
+        # #3890: with *behind*, a junction just behind counts too ...
+        (rm.E_OUT1, 0.0, INTERSECTION),
+        (rm.E_OUT1, 20.0, INTERSECTION),
+        # ... up to the same 25 m, and no further.
+        (rm.E_OUT1, 30.0, None),
+        (rm.E_OUT1, 40.0, None),
+        # What lies ahead counts as before.
+        (rm.W_IN2, 26.0, INTERSECTION),
+        (rm.W_IN2, 24.0, None),
+    ],
+)
+def test_behind_looks_back_along_the_lanes(
+    features: MapFeatures,
+    lanelet_id: int,
+    s: float,
+    expected: Optional[AdversityLocation],
+) -> None:
+    assert _at(features, lanelet_id, s, behind=25.0) is expected
+
+
 def test_the_lookahead_is_a_parameter(features: MapFeatures) -> None:
     assert _at(features, rm.W_IN1, 0.0, lookahead=100.0) is INTERSECTION
     assert _at(features, rm.W_IN2, 26.0, lookahead=10.0) is None
@@ -121,6 +144,16 @@ def test_a_roundabout_ahead() -> None:
     assert _at(features, rm.ONE_WAY1, 0.0) is None
     assert _at(features, rm.ONE_WAY1, 40.0) is ROUNDABOUT
     assert _at(features, rm.ONE_WAY2, 0.0) is ROUNDABOUT
+
+
+def test_a_roundabout_behind_counts_only_when_asked() -> None:
+    # #3890: ONE_WAY2 leaves the roundabout lanelet ONE_WAY1.
+    features = _features({rm.ONE_WAY1: {"roundabout": "yes"}})
+    assert _at(features, rm.ONE_WAY2, 5.0) is None
+    assert _at(features, rm.ONE_WAY2, 5.0, behind=25.0) is ROUNDABOUT
+    road = _lanelet(features, rm.ONE_WAY2)
+    assert not location_matches(ROUNDABOUT, features, road, 5.0)
+    assert location_matches(ROUNDABOUT, features, road, 5.0, behind=25.0)
 
 
 @pytest.mark.parametrize("tag", ["no", "False", "0"])

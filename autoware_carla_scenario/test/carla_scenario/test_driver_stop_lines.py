@@ -435,6 +435,23 @@ _CASES: Dict[str, _Case] = {
         ),
         steps=[(0.0, None), (30.0, None)],
     ),
+    "a light whose stop line is on a parallel road at our mouth (#3510)": _Case(
+        _world(
+            road=_straight(junctions=_JUNCTION),
+            lights=lambda log, road: [
+                _Light(
+                    log,
+                    8,
+                    [
+                        _Road(
+                            log, y=0.5, segments=((0.0, 9, 1),), junctions=_JUNCTION
+                        ).at(35.0)
+                    ],
+                )
+            ],
+        ),
+        steps=[(0.0, None), (30.0, None), (45.0, None)],
+    ),
     "lane changes ahead, lights on later lanes": _Case(
         _world(
             road=_straight(segments=_LANES, junctions=_JUNCTION),
@@ -612,6 +629,25 @@ _OWN_LANE_DISTANCE: Dict[str, Dict[int, float]] = {
     "a light with several stop lines, one on our lane": {0: 40.0},
 }
 
+#: Cases where the walk meets a junction and finds no light on its lanes, so
+#: the split renderer also looks for one by position at that mouth (#3510):
+#: by case, the light it finds there and at which steps, if any.  The
+#: lookup asks CARLA for more than the renderer before the split did, so for
+#: these the calls before the split need only all be made, in order.
+_AT_THE_MOUTH: Dict[str, Dict[int, Tuple[int, float]]] = {
+    "a light on another lane": {},
+    "a light whose stop line is on a parallel road at our mouth (#3510)": {
+        0: (8, 40.0),
+        1: (8, 10.0),
+    },
+}
+
+
+def _in_order(calls: List[str], within: List[str]) -> bool:
+    """Whether every one of *calls* is made in *within*, in the same order."""
+    rest = iter(within)
+    return all(call in rest for call in calls)
+
 
 @pytest.mark.parametrize("name", sorted(_CASES))
 def test_the_split_renderer_finds_the_same_light_as_before(name: str) -> None:
@@ -619,13 +655,21 @@ def test_the_split_renderer_finds_the_same_light_as_before(name: str) -> None:
     before = _run(case, split=False)
     after = _run(case, split=True)
     changed = _OWN_LANE_DISTANCE.get(name, {})
+    at_mouth = _AT_THE_MOUTH.get(name)
     for step, (old, new) in enumerate(zip(before, after)):
+        if at_mouth is not None and step in at_mouth:
+            assert old[0] is None, f"step {step}: found before the split too"
+            assert (new[0], new[1]) == at_mouth[step], f"step {step}: at the mouth"
+            continue
         assert new[0] == old[0], f"step {step}: governing light"
         # Bit for bit: the same arithmetic on the same points.
         if step in changed:
             assert old[1] != changed[step], f"step {step}: not a change"
         assert new[1] == changed.get(step, old[1]), f"step {step}: distance"
-        assert new[2] == old[2], f"step {step}: calls made on CARLA"
+        if at_mouth is not None:
+            assert _in_order(old[2], new[2]), f"step {step}: calls made on CARLA"
+        else:
+            assert new[2] == old[2], f"step {step}: calls made on CARLA"
     assert len(after) == len(before)
 
 

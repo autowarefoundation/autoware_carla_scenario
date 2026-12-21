@@ -1,5 +1,70 @@
 # Migrating
 
+## To 34.0.0: the driver policy gets the map by default
+
+`driver.map_dir` unset (`null`, the default) used to write no map, so a
+driver policy (`ego.entity=carla_driver`) got no `map_id` and no traffic
+lights in `CarlaRendererData` unless the run named a directory. It now writes
+the world's map to the user's cache,
+`$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps` (or
+`~/.cache/autoware_carla_scenario/driver_maps`), and sends the lights; a
+policy the run serves (`driver.policy`) is given that directory as its
+`map_dir` unless it names its own ([The map, as files](driver_interface.md#the-map-as-files)).
+A policy that reads the lights now sees them, so it may stop at red lights
+it used to drive through. roadgen, which writes the map, is now a dependency
+of the package (on Linux x86_64 and aarch64, as the CARLA client); the `map`
+extra still resolves and adds nothing.
+
+- **Keeping the old behaviour**: set `driver.map_dir: false` (or
+  `driver.map_dir=false` on the command line): no map, no lights.
+- **A directory of your own**: `driver.map_dir: /shared/maps` works as
+  before. `driver.lanelet2_path` and `driver.t4_scene` no longer need it set;
+  they refuse only `false`.
+- **A map that cannot be converted** now fails the run that uses the
+  default, with the error and `driver.map_dir=false` named. Where roadgen is
+  not installed (Pyodide, the editor's preview), the default writes no map,
+  as before, and says so once.
+
+## To 32.0.0: the viewer and the server-rendered editor are removed
+
+The result viewer (`viewer`, `autoware_carla_scenario.ui`) and the
+server-rendered Scenario Editor (`scenario-editor`,
+`autoware_carla_scenario.editor`) are gone, with the FastAPI, Starlette,
+Uvicorn and python-multipart dependencies they needed. Nothing in the
+framework started either, and the variables only they read (`VIEWER_*`,
+and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
+`_MAP_VIEWER`) do nothing now.
+
+- **Authoring scenarios**: the [Scenario Editor](scenario_editor.md) is now a
+  static web app, served with the documentation at `/editor/`; nothing has
+  to be installed or started to use it. It opens and saves the same Scenario
+  IR YAML as before, so drafts and the `document.yaml` of an exported package
+  open in it unchanged.
+- **Checking and exporting a document**: the framework stays the authority on
+  what a document means. `scenario-document validate DOC.yaml` runs the
+  validator (exit status 1 on an error), `scenario-document export DOC.yaml
+  -o DIR` writes the Scenario Package and its wheelhouse as the old editor's
+  *Export* did (`-o NAME.zip` writes the wheelhouse as the archive the old
+  editor handed back), and `scenario-document compile DOC.yaml` prints the
+  Hydra config the document runs as
+  ([Usage](usage.md#scenario-document-scenario-documents)).
+- **Looking at results**: read a run's `*_result.json` and watch its Rerun
+  recording ([Seeing a run](usage.md#seeing-a-run)); judge a set of runs with
+  `scenario-gate` and merge their coverage with `scenario-coverage`. A SLURM
+  batch is followed, collected, resubmitted and cancelled with
+  `scenario-slurm` ([SLURM](slurm.md)), a Flyte batch with `scenario-flyte`.
+  `scenario-expand` resolves a sweep without CARLA, as the viewer's run panel
+  did.
+- **Code importing the viewer's helpers**: what the difftest and the sweeper
+  still need moved to `autoware_carla_scenario.run_results` (`case_paths`,
+  `cases`, `comparison`: a session's case files, a batch's stamp, a case's
+  outcome and key) and `autoware_carla_scenario.hydra_override`
+  (`quote_value`, which was `ui.slurm_options._quote`). The rest -- the
+  scanner, the runner, the sweep resolver, the result models, the drive
+  metrics, the SLURM panel's helpers, `slurm.queue.availability` and
+  `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
+  `serve_cli.add_bind_arguments` -- is removed with them.
+
 ## Use the T4Scene SDK for Scenes and decisions
 
 ACS now depends on the [official SDK](https://github.com/tier4/T4Scene/pull/61).
@@ -478,9 +543,8 @@ Python, where `SpeedCondition` still defaults to
 ## The viewer and the editor bind 127.0.0.1 by default
 
 `viewer` and `scenario-editor` now take command-line options (`--help`,
-`--host`, `--port`, and the directories they serve; see
-[usage](usage.md#viewer-scenario-result-viewer) and
-[the editor's configuration](scenario_editor.md#configuration)). They used to
+`--host`, `--port`, and the directories they serve). Both were removed in
+32.0.0 ([above](#to-3200-the-viewer-and-the-server-rendered-editor-are-removed)). They used to
 ignore every argument and bind `0.0.0.0`; both now bind `127.0.0.1`, because
 neither has authentication and the viewer's API starts scenario runs and SLURM
 submissions.

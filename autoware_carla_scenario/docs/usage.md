@@ -20,15 +20,12 @@ The package provides these CLI commands:
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| [`viewer`](#viewer-scenario-result-viewer) | FastAPI + Uvicorn | Web UI for browsing and monitoring scenario test results |
-| [`scenario-editor`](scenario_editor.md) | FastAPI + Uvicorn | Web UI for authoring scenarios and exporting reproducible packages |
+| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), or write the editor's schema |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
+| [`scenario-editor-mcp`](coding_agents.md#with-the-web-scenario-editor) | argparse | The MCP server (stdio) that connects a coding agent to the web Scenario Editor; `scenario-agent --editor` starts it; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); needs the `hils` extra |
 | [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |
-
-`viewer` and `scenario-editor` are separate applications on separate ports, and
-neither starts the other.
 
 ---
 
@@ -134,8 +131,7 @@ refuse it; both exit 2 before anything runs. Only files are selected, and nothin
 path with a component below `scenario/` that starts with `.` (an editor's
 `.#default.yaml` lock link, a macOS `._default.yaml`, a `.git/` directory), is
 no scenario, even when the pattern names it (#2481). The pattern means the
-same on every supported Python version, and the viewer's Run form reads it the
-same way, as its scenario list does.
+same on every supported Python version.
 
 **Batch constraints:**
 
@@ -145,6 +141,33 @@ same way, as its scenario list does.
   configured. A batch whose cases differ in any of them is refused, naming the
   key and the cases (`map.no_3d_model_lanelet_ids` may differ: only a sweep's
   constraints read it)
+- All scenarios in a batch **share one traffic backend**, built from the
+  first case's config: the same `traffic.backend`, `traffic_manager.port` and
+  `traffic.options` (the backend's own, its TrafficManager port among them),
+  as configured. A batch whose cases differ in any of them is refused before
+  anything runs, naming the key and the cases
+  (`Error: batch scenarios must share one traffic backend, but
+  traffic_manager.port differs: 8000 in A; 8100 in B. ...`). How the road
+  users behave -- `traffic.vehicles`, `traffic.pedestrians` and
+  `traffic.bicycles` -- is each case's own: the backend is handed a case's
+  before it runs, and its coverage records what it drove with, so an ODD
+  sweep drawing `traffic.vehicles.speed_factor` runs every case with its own
+  draw (#3568). The same holds under `launcher=slurm` and `launcher=flyte`
+- All scenarios in a batch **share one CARLA server, its backends and one
+  ODD**, set up from the first case's config: the same `server` settings
+  (`server.backend`, `cooldown_seconds`, `cooldown_max_retries`,
+  `world_reset`, `reload_every`, `max_tick_rate_hz`, `fog_density_scale`,
+  `quality_level`, `ray_tracing`, `mini_carla_maps_dir`, `packs_dir`, ...,
+  and `server.host` and `server.port`, the server the batch dials; a SLURM or
+  Flyte task moves every case of it to its own port alike) (#3572), the same `backends` settings (#3575), and the same
+  `odd`, the ODD every case is measured against (#3573; names that define the
+  same ODD, such as `odd=default` and `odd=null`, are one). A batch whose
+  cases differ in any of them is refused before anything runs, naming the key
+  and the cases (`Error: batch scenarios must share one CARLA server, but
+  server.max_tick_rate_hz differs: None in A; 20 in B. ...`): set it on the
+  command line, or run the cases as separate batches. Each case's `odd_case`
+  and the ODD its sweep draws from (`sweep.odd_sample.odd`) are its own. The
+  same holds under `launcher=slurm` and `launcher=flyte`
 - A scenario the glob picked that does not fit the map -- its
   `scenario.required_map` names another `map.name` (the `adversity` cases,
   written for Town10HD_Opt), or a lanelet id it names (`ego.spawn_lanelet_id`,
@@ -165,8 +188,8 @@ same way, as its scenario list does.
   `Error: no scenario that scenario=<glob> matches fits map '<map.name>': ...`.
   A scenario named alone (no glob characters: `scenario=adversity/cut_in`) is
   refused for it rather than skipped, as is a case of a sweep (`--multirun`,
-  `hydra/sweeper=lanelet_constraint`, `map=a,b`); a SLURM batch, the
-  viewer's Run form and `scenario-expand` skip a glob's scenarios as a local
+  `hydra/sweeper=lanelet_constraint`, `map=a,b`); a SLURM batch and
+  `scenario-expand` skip a glob's scenarios as a local
   batch does
 - A config value a case would refuse -- an unknown `server.world_reset`, a
   `scenario.timeout_seconds` that is not positive, a `server.port` out of
@@ -210,8 +233,7 @@ same way, as its scenario list does.
   batch that dies at any point from there on -- in its first case too --
   still lists every case, and
   [`scenario-gate`](gate.md#cases-that-raised-no-record-so-the-set-is-refused)
-  refuses to judge it from the cases that finished alone; the viewer lists it
-  as a batch with its cases pending. A batch refused before any case runs
+  refuses to judge it from the cases that finished alone. A batch refused before any case runs
   (a backend or an Autoware workspace that cannot run, CARLA not coming up)
   writes no summary. The summary written when the batch ends lists no
   pending case. Each entry names the file stem of its case's outputs
@@ -476,6 +498,19 @@ configured) and the scenario has a `sweep:`, it warns, pointing to
 `hydra/sweeper=lanelet_constraint` or a glob; a command line that sweeps a
 value itself (`seed=1,2`, `'seed=range(0,32)'`, the rollouts of
 [WOSAC](wosac.md)) runs those jobs of the scenario as configured, unwarned.
+The lanelet sweeper does the reverse: it expands the scenario's `sweep:` and
+not the command line's own sweeps. A Hydra sweep override given with
+`hydra/sweeper=lanelet_constraint` (`seed=1,2`, `'seed=range(0,8)'`) would be
+given to every case as it is, and no case would compose with it, so it is
+refused before any map is loaded or case runs, with one line, `Error: the
+lanelet_constraint sweeper does not expand Hydra sweep overrides (seed=1,2):
+...`, and exit 2, as `scenario-expand` (below)
+refuses it. To run a sweep's cases for several values of a key, enumerate them
+in the scenario's sweep ([A grid of cases](#a-grid-of-cases): `sweep.constraints:
+{<key>: [{type: values, values: [...]}]}`), or run each value with its own
+command (`seed=1`, `seed=2`). `expand_sweep` and `expand_config`
+(`autoware_carla_scenario.sweeper`) refuse one among their overrides the same
+way, with a `ValueError` naming it.
 
 `sweep.constraints` sweeps **one** parameter: it holds a single target key
 (such as `ego.spawn_lanelet_id`) with its list of constraints, and every other
@@ -592,7 +627,9 @@ sweep:
 
 A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 `sweep.exclude` to drop a case by the values it ends up with once its bindings
-are applied. Each key lists the values a case may not hold there. For example,
+are applied. Each key lists the values a case may not hold there; numbers
+compare by value, so `10` names `10.0` and a quoted `"10"` (a bool is not `1`
+or `0`). For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
 draw:
 
@@ -607,7 +644,12 @@ turn lanes of a widening approach each lead out on a lane of their own, so
 each is a case of its own, started at the same place. `sweep.distinct` keeps
 one case for the values of its keys, the first pick's (in the order the
 constraints match), and drops the others; a key a case does not set reads
-the same for every case. With `sweep.relations`, it keeps the first case the
+the same for every case. A key no lanelet case sets (a misspelling, or a key
+only the config, an argument, the distributions or the ODD draws set, none
+of which it reads)
+would read the same for every case and keep only the first, so the expansion
+refuses it, naming `sweep.distinct`, the key and the keys the cases do set
+(#3871). With `sweep.relations`, it keeps the first case the
 relations hold for, so a start whose first pick a relation drops runs as its
 next pick that passes (with `sweep.odd_sample` too, it keeps the first pick
 before the ODD cases are drawn, and the relations then judge that one):
@@ -626,7 +668,10 @@ elements is listed, or when the whole list is (`[[6, 7]]` names the list
 ${map.no_3d_model_lanelet_ids}` drops a route through a lanelet CARLA does not
 draw. A route search (`sweep.route`, [Logical Scenarios from Routes](logical_scenarios.md))
 honours `sweep.exclude` too, on the spawn and goal it places and on
-`scenario.route.lanelet_ids`, before it counts its cases.
+`scenario.route.lanelet_ids`, before it counts its cases; a declarative run
+that was not expanded keeps its route off the lanelets
+`scenario.route_exclude` lists, on the same keys, which an export sets to the
+same `${map.no_3d_model_lanelet_ids}`.
 
 A `route_through` binding gives the pick and the `depth` lanelets after it.
 Where the graph forks, it follows the lowest id. With `through_junction: true`
@@ -674,7 +719,7 @@ SWEEP_RESUME_FROM ...`), exit 2, before the map is loaded -- even when
 every job", or raised as a traceback.
 
 Sweeps write results under `multirun/YYYY-MM-DD/HH-MM-SS/<job-index>/`,
-not `outputs/`. The result viewer scans both directories. A sweep started in
+not `outputs/`. A sweep started in
 the same second as another gets `HH-MM-SS-1`, then `HH-MM-SS-2`, ...: every
 sweep has a directory of its own, unless `hydra.sweep.dir=` names one.
 
@@ -698,7 +743,7 @@ at most `1 + server.cooldown_max_retries` times, as in a batch.
 A retry runs in the case's job directory, and before it starts the sweeper
 removes what the failed attempt wrote there (its result, coverage file,
 trajectory log, recordings ...), as a batch and a SLURM worker do: the retry
-takes the same file stem, so the viewer and the coverage merge read the
+takes the same file stem, so `scenario-gate` and the coverage merge read the
 retry's outputs alone. The logs of the services a run starts there
 (`backend_<name>.log`, `autoware-*.log`; a backend's and each Autoware
 stack's are appended to by each attempt) are kept, so a case given up still
@@ -712,7 +757,7 @@ run: before its first attempt the sweeper removes the run outputs the earlier
 sweep left there -- every file and directory named after a run's stem, its
 result, gate record, coverage file, trajectory log, recordings, T4 dataset
 ... -- so the case takes the same stem again and `scenario-gate`, the
-coverage merge, the viewer and the sweep's verdict read the new run alone,
+coverage merge and the sweep's verdict read the new run alone,
 not both. Hydra's job log and `.hydra/` directory, the case's
 `case_errored.json` (replaced as the case starts), the logs of the services
 a run starts there (`backend_<name>.log`, `autoware-*.log`) and any other
@@ -732,9 +777,9 @@ numbered job directory (`<sweep>/<n>`) that is no case of this sweep -- the
 cases a `--resume-from` skips are cases of it -- the earlier runs' outputs,
 the case's `case_errored.json`, the services' logs, Hydra's job log and
 `.hydra/` configs, and then the directory, so that `scenario-gate`, the
-coverage merge and the viewer read this sweep's cases alone (#3427). Any
-other file stays, and with it the directory, which the viewer then lists as
-a case without a result. Nothing is removed unless every case of the sweep,
+coverage merge read this sweep's cases alone (#3427). Any
+other file stays, and with it the directory, which then reads as a case
+without a result. Nothing is removed unless every case of the sweep,
 skipped or run, writes in the job directory named by its own number
 (`<sweep>/<n>`, the default `hydra.sweep.subdir`), nor when the directory of
 a case cannot be told. The earlier jobs are removed as soon as the plan is
@@ -767,13 +812,8 @@ it was planned, and a marker, record or result older than that is an earlier
 sweep's: a case the rerun never reached counts as never run (#2922). The
 time is the plan file's, on the file system's clock; a clock stepping back,
 or a file system whose clients set the times (NFS with skew, Lustre), can
-only make a case that ran count as never run, which refuses the set. The
-viewer reads the plan too: a planned case that left no job directory, or
-whose result is older than its entry, is listed without a result (pending)
-(#3147). An entry whose directory is not a numbered job directory of the
-sweep (`<sweep>/<n>`; a custom `hydra.sweep.subdir`) is not listed, as the
-viewer lists no such job, and a plan that cannot be read is ignored, the
-job directories alone counted. Hydra's basic
+only make a case that ran count as never run, which refuses the set.
+Hydra's basic
 sweeper creates each job directory only as it reaches the case and writes
 no plan: a basic sweep killed mid-run leaves no trace of the cases it never
 reached
@@ -808,7 +848,7 @@ exit 1.
 A sweep with no case to run exits 1 before anything runs, as a batch with no
 case left does: its constraints, route or ODD sample match nothing on the map
 (`the sweep expands to no case`), or `--resume-from` is past its last case.
-A `--multirun` batch, the viewer and `scenario-expand` refuse such a sweep
+A `--multirun` batch and `scenario-expand` refuse such a sweep
 with the same message, naming the scenario. They refuse an invalid sweep (a
 `sweep.case_index` that is not a whole number >= 0 or is past its cases, a constraint that does not parse, a
 Lanelet2 map that is missing, unreadable or cannot be resolved, ...) the same
@@ -931,12 +971,16 @@ sweep:
 |---|---|---|
 | `uniform` | `low`, `high` (`low < high`) | every value in `[low, high]` equally likely |
 | `normal` | `mean`, `std` (`> 0`), optional `low`, `high` | a normal, truncated to `[low, high]` when bounds are given: drawn from its shape inside them, never clipped. A document's parameter with a `min` or `max` needs the bound on that side, so its draws stay inside the range ([What the validator checks](logical_scenarios.md#what-the-validator-checks)) |
-| `values` | `values` (a list of distinct finite numbers, at least one, no two that round alike to 1e-9 as their overrides write them) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
+| `values` | `values` (a list of distinct finite numbers, at least one, each of 9 decimals or fewer, as its override writes it, and no two that round alike to 1e-9) | nothing: every value is a case of its own -- see [A grid of cases](#a-grid-of-cases) |
 
 Each case of the sweep -- a lanelet the constraints match, a route match, a
 case drawn from the ODD, or the one case of a sweep with only distributions,
 which needs no map -- runs `sweep.samples` times, each with a value of its own
-for every distribution, written as an override (`scenario.stop_line_distance_m=1.734`).
+for every distribution, written as an override (`scenario.stop_line_distance_m=1.734`),
+rounded to 9 decimals, which no scenario parameter resolves finer. A value
+rounding would move out of its distribution's `[low, high]` (a bound of more
+than 9 decimals, #3658), or out of a relation the drawn values meet (#3245),
+is written unrounded instead (`2.0000000004056457`), which reads back exactly.
 Each value is drawn from a seed of its own, made of `sweep.seed` (else the
 run's `seed`, else the default seed), the scenario's name (`scenario.name`), the
 case's overrides (but a route case's `scenario.route.index` and
@@ -1152,7 +1196,9 @@ sweep:
 
 Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
-which their overrides would write as one), a `derived` that does not parse, is a
+which their overrides would write as one), a value of more than 9 decimals
+(`2e-10`, which its override would write as `0`, a value the list does not
+hold, #3658), a `derived` that does not parse, is a
 condition, reads a drawn or later derived key, a tag named other than
 `[a-z0-9_]+` or with a name Hydra reads as something other than a string
 (`null`, `true`, `false`, `inf`, `nan`, a number such as `1`, `1e3` or
@@ -1160,6 +1206,8 @@ condition, reads a drawn or later derived key, a tag named other than
 tag `sweep.tags` does not define, and a `defaults` value that is no number,
 string or bool. A derived key or tag that reads a key nothing holds, or a
 derived division by zero, is refused when the case is expanded, and so is a
+derived term that reads a string or a bool (a bool is not read as
+1 or 0; refused as `sweep.relations` refuse it), a
 tag condition comparing values of different types (a string or a bool with a
 number, which would never hold, or always: refused as `sweep.relations`
 refuse it) and a filter
@@ -1246,7 +1294,7 @@ uv run scenario scenario='intersection_passing/*' \
   exit 2, and the directory is as it was.
 - Nothing tells a batch that is still running from one that was killed:
   resume only a batch whose process has ended (stopped with Ctrl-C, killed,
-  or stopped from the viewer), since a running one would go on writing the
+  or stopped with `kill`), since a running one would go on writing the
   same directory.
 - The batch's own logs in the directory are not replaced: each case's
   Autoware stack writes to `autoware-<stem>.log`, named by the case's stem
@@ -1287,6 +1335,27 @@ TCP ports, integers within 1-65535; any other value (`0`, `70000`, `true`)
 is refused before anything starts. `server.port` has no default to fall back
 on, so `server.port=null` is refused too; `traffic_manager.port=null` (and
 `traffic.options.port=null`) is the TrafficManager's default port, `8100`.
+
+A key that a block does not take is refused before anything starts, naming
+it, the closest key it takes and the keys it does take
+(`Error: server.cooldown_second is no server setting, got 0 (did you mean
+server.cooldown_seconds?): the settings are ...`). This applies to `server`,
+`map`, `ego`, `entity`, `background_traffic` (and its `source` and `sink`),
+`rerun`, `t4`, `t4scene`, `metrics`, `canvas`, `traffic_manager` and
+`backends.ardy` (`backends.ardy.imag is no backends.ardy setting, got 'x'
+(did you mean backends.ardy.image?): ...`, [Backends](backends.md)), as it
+already did to `environment`, `sweep`, `driver`, `ros2`, `hils`, `traffic`,
+`autoware` and `launcher` (#3579, #3882). Hydra already refuses a plain
+override of a key the config does not declare (`ego.spawn_lanelt_id=10`),
+but it accepts one added with `++`, and any key that a scenario's YAML or a
+scenario package merges in. Such a key used to be ignored and its default used: a misspelled
+`rerun.enable: true` wrote no recording, and
+`background_traffic.source.vehicles_per_minut: 0` kept the default rate. The
+key is refused whether or not its block is enabled, on every path (a single
+run; a batch, local, SLURM or Flyte, before it is submitted; a lanelet
+sweep) and before any scenario is built. `examples.run.CONFIG_BLOCK_KEYS`
+lists the keys each block takes, and `ArdyBackend.setting_keys` those of
+`backends.ardy`.
 
 ### One Seed for the Whole Run
 
@@ -1331,7 +1400,7 @@ It is the seed of:
 | The traffic backend: CARLA's TrafficManager (`set_random_device_seed`, each vehicle's parameter draws), SUMO (`--seed`, `netconvert --seed`, its own draws) | -- (the scenario's) |
 | CARLA's pedestrian navigation (`World.set_pedestrians_seed`) | -- (the scenario's) |
 | Background traffic | `background_traffic.seed` |
-| The adversarial actions, `AdversarialTrafficAction`, `AdversityFeasibleCondition`, `TrafficSourceAction` | their `seed` argument (`Seed` in the editor) |
+| `AdversarialTrafficAction`, `AdversityFeasibleCondition`, `TrafficSourceAction`, and the adversarial actions that draw (`JaywalkAction`, `StopCrossingAction`) | their `seed` argument (`Seed` in the editor) |
 | The smart pedestrian's motion generator (`SmartPedestrianControllerAction`) | its `seed` argument |
 | The driver policy's session (`DriveSessionRequest.random_seed`) | `driver.random_seed` |
 | A LiDAR's weather noise (the run's seed mixed with the LiDAR's `logical_id`, so that each LiDAR draws its own) | `driver.lidars[].noise_seed` |
@@ -1464,7 +1533,7 @@ Defines the default config group composition:
 | `server.host` | str | `localhost` | CARLA server hostname; a non-blank string. CARLA is launched only for a local host ([installation.md](installation.md#carla-simulator)); at any other the server must already be listening |
 | `server.port` | int | `2000` | CARLA server port |
 | `server.backend` | str | `carla` | The simulator a run starts when none answers at `server.host`:`server.port`: `carla` (CARLA UE5) or `mini_carla`, the rendering-free simulator installed with the framework, which runs the map's OpenDRIVE: a CARLA town's (downloaded), a content pack's (the pack is mounted on it), the map directory's or `map.xodr_path` (`server=mini_carla` selects it too; [mini_carla.md](mini_carla.md)) |
-| `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla`, a directory of more `<Name>.xodr` maps the simulator offers by name, besides the run's map, `GridTown`, CARLA's towns and mounted packs' maps |
+| `server.mini_carla_maps_dir` | str | `null` | With `backend: mini_carla` or `in_process`, a directory of more `<Name>.xodr` maps the simulator offers by name, besides the run's map, `GridTown`, CARLA's towns and mounted packs' maps (`in_process` is given only the one the run loads); refused when it is not an existing directory on the machine that runs mini-carla ([mini_carla.md](mini_carla.md#maps)) |
 | `server.cooldown_seconds` | float | `2.0` | Wait time (seconds) between consecutive scenario runs; a finite number, `0` or more and below about 9.2e17 (`0`: none; `null`: the default) |
 | `server.cooldown_max_retries` | int | `0` | Maximum retries of a run that raised (not of one that ran and failed); a whole number, `0` or more (`2.0` is 2; `1.9` or `true` is refused) |
 | `server.max_tick_rate_hz` | float | `null` | Upper bound (Hz) on how fast the run ticks the world, or `null` for as fast as the server allows; a finite number of at least `1e-9`, one tick every 1e9 s, as a slower rate's interval overflows `time.sleep()` (`20` is real time at the 0.05 s step, which `ego.entity=ros2` wants: [ROS 2](ros2.md#timing)) |
@@ -1479,7 +1548,7 @@ Defines the default config group composition:
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle |
+| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle: a `vehicle.*` one; `null` is the default, and anything else (blank, not text, a `walker.*` id) is refused before the run |
 | `ego.initial_speed_kmh` | float | `0.0` | Initial speed of ego vehicle (km/h); finite, `0` or more |
 | `ego.spawn_lanelet_id` | int | `242` | Lanelet ID for spawn position; a whole number (`242` or `242.0`, not `242.7`, which is refused rather than truncated) |
 | `ego.spawn_s` | float | `25.0` | Longitudinal offset along lanelet centerline (meters) |
@@ -1581,9 +1650,9 @@ rerun outputs/2026-10-18/08-48-12/CutInScenario-3.rrd     # the Rerun viewer
 | `rerun.enabled` | bool | `false` | Convert each run's trajectory log into `{ScenarioName}.rrd` as soon as the run ends |
 | `rerun.strict` | bool | `false` | Fail the conversion of a log with a record type or a field the converter does not know, rather than skip it with a warning ([Rerun strict](#rerun-strict)) |
 | `rerun.draw_radius_m` | float | `null` | Write only what comes this near the ego's trajectory, in metres: the map, the traffic lights and other actors (`autoware-carla-scenario-rerun` 0.3 or newer). `null` writes all of it |
-| `rerun.lidar` | bool | `false` | Put the LiDAR sweeps the ego's driver policy gets into the recording too ([Sensors](#sensors-in-the-recording)) |
+| `rerun.lidar` | bool | `false` | Put the LiDAR sweeps the ego's driver policy gets into the recording too; needs a driver ego (`ego.entity=carla_driver`, or a scenario's own `CarlaDriverEntity`) with LiDARs (`driver.lidars`) and `driver.send_renderer_data`, else refused ([Sensors](#sensors-in-the-recording)) |
 | `rerun.lidar_max_points` | int | `65536` | At most this many points of a sweep (an even subsample); `0` keeps them all, and a missing or null one is the default, `65536` |
-| `rerun.cameras` | bool | `false` | Put the camera frames the ego's driver policy gets into the recording too ([Sensors](#sensors-in-the-recording)) |
+| `rerun.cameras` | bool | `false` | Put the camera frames the ego's driver policy gets into the recording too; needs a driver ego (`ego.entity=carla_driver`, or a scenario's own `CarlaDriverEntity`) with cameras (`driver.cameras`), else refused ([Sensors](#sensors-in-the-recording)) |
 
 With `rerun.enabled=true`:
 
@@ -1599,7 +1668,7 @@ With `rerun.enabled=true`:
   the converter refuses: that conversion fails, as any other does (below).
 - A number that was NaN or infinity is written as `null`
   ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
-  null"). `autoware-carla-scenario-rerun` 0.3 reads a null only in an
+  null"). `autoware-carla-scenario-rerun` 0.5 reads a null only in an
   actor's state (`actors`) and a control input (`control`), drawn as NaN; a
   null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
   traffic light's `location`), a traffic light's `boxes` or `stops`, a
@@ -1621,9 +1690,7 @@ With `rerun.enabled=true`:
   does an errored case's entry (`Errored after N attempt(s)`), by the log of
   its last attempt, which the runner converted though the run raised; a
   SLURM task's case record and `scenario-slurm collect`'s summary count it
-  as a local batch's does. The
-  viewer's scenario page shows it in the embedded Rerun viewer, without
-  converting the log again ([Seeing a run in the viewer](#seeing-a-run-in-the-viewer)).
+  as a local batch's does.
 - A Hydra sweep (`--multirun` without a glob) runs each case in a process of
   its own, and each converts its own log. So does each task of a batch run on
   SLURM (`launcher=slurm`, [Running a Batch on SLURM](slurm.md)): it converts
@@ -1643,14 +1710,14 @@ run is refused before anything starts (exit code 2, as a missing converter
 is), naming `rerun.strict` and the types:
 
 ```text
-rerun.strict is set, but autoware-carla-scenario-rerun 0.3.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+rerun.strict is set, but autoware-carla-scenario-rerun 0.4.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 ```
 
 The check is of record types only: a converter lists the record types it
 knows, not the fields. So a converter that knows every record type but not a
 field added to one later (`collision.start_frame`) passes the check, and a strict conversion of a log holding that field still
 fails, as any other failed conversion does (above). `autoware-carla-scenario-rerun`
-0.3, the version the `rerun` extra installs, knows neither the `run` and
+0.4, the version the `rerun` extra installs, knows neither the `run` and
 `sensors` records nor `collision.start_frame`: with it, `rerun.strict=true` is refused, and
 `rerun.strict=false` (the default) converts every log, skipping what the
 converter does not know with a warning. `python -m autoware_carla_scenario.rerun
@@ -1713,7 +1780,7 @@ A run judged on a `MetricCondition` writes the metrics it computed once it was
 over into its trajectory log, as `metric` records
 ([Metrics](metrics.md#how-metrics-are-computed),
 [Trajectory Log](trajectory_log.md)), and the converter
-(`autoware-carla-scenario-rerun` 0.3, which the `rerun` extra pins) draws
+(`autoware-carla-scenario-rerun` 0.5, which the `rerun` extra pins) draws
 them itself when it converts the log, on the recording's `frame` and
 `sim_time` timelines:
 
@@ -1747,13 +1814,40 @@ The trajectory log holds no sensor data. With `rerun.enabled=true` and:
   `world/ego/pose/cameras` carries its pitch and roll, on every tick: the
   frustums tilt with the ego's box on a grade or under braking.
 
+Only a `CarlaDriverEntity` ego (`ego.entity=carla_driver`, or a scenario's
+own) sends its policy sensors, so only it records any: a case asking for what
+its ego cannot record is refused before anything runs, naming the keys
+(#3580):
+
+- `rerun.lidar` or `rerun.cameras` with `ego.entity=autoware`, `ros2` or
+  `hils`, whose ego sends no sensors;
+- `rerun.lidar` with `ego.entity=carla_driver` and no `driver.lidars`, or
+  with `driver.send_renderer_data=false`: the driver's LiDARs are attached only
+  to fill the policy's `renderer_data` (`driver.lidars needs
+  driver.send_renderer_data`);
+- `rerun.cameras` with `ego.entity=carla_driver` and `driver.cameras: []`.
+
+An `ego.entity=autopilot` case (the default) is checked once its scenario is
+built, still before anything runs, against the ego the scenario would spawn
+(`BaseScenario.create_ego()`): its own `ego_entity`, checked against that
+entity's config, else its `ego_type` -- `CarlaDriverEntity` itself checked
+against the default driver config, a subclass of it accepted, any other
+refused. A scenario overriding `create_ego()` is accepted. Only a case
+setting `rerun.enabled` is checked, as only its switches are read. In a batch
+each case is checked against its own switches (as each case's own
+`t4.enabled` is checked against its `driver` settings): one converter
+records, for every case, the sensors any case asks for, but a case that asks
+for sensors it cannot record is refused, named, even when another case
+records them -- set the switches on the cases that record them.
+
 They are written during the run into `{ScenarioName}.sensors.rrd`; once the log
 is converted they are merged into `{ScenarioName}.rrd` (`rerun rrd merge`) and
 that file is removed. It needs the Rerun SDK of the converter's version:
 
 ```bash
 pip install 'autoware-carla-scenario[rerun-lidar]'
-uv run scenario scenario=cut_in/left driver=... rerun.enabled=true \
+uv run scenario scenario=cut_in/left ego.entity=carla_driver \
+    'driver.lidars=[{logical_id:top}]' rerun.enabled=true \
     rerun.lidar=true rerun.cameras=true
 ```
 
@@ -1762,7 +1856,7 @@ a camera frame is its JPEG (`driver.image_quality`). A merge that fails, or
 takes longer than 10 minutes, keeps `{ScenarioName}.sensors.rrd` beside the
 recording (logged with the `rerun` command and what it wrote on stderr; not a
 failed conversion); converting the run again (below) merges it. The two cannot be
-opened together instead: the viewer registers a file by its recording id, and
+opened together instead: the Rerun viewer registers a file by its recording id, and
 the second replaces the first.
 
 A run made without it (or by a version before it) can be converted afterwards,
@@ -1796,10 +1890,17 @@ The command takes several paths and converts each on its own: a path that does
 not exist, or cannot be converted (a directory it cannot read or write to), is
 reported as `[FAILED] <path>: ...` and the others are still converted. It exits
 0 when every recording was written, 1 when any conversion failed or was
-skipped, and 2 when the converter is not installed. `--jobs N` converts N logs
-at a time (all cores by default); an N below 1 is refused, with exit status 2,
+skipped, and 2 when the converter is not installed or when no path holds a
+trajectory log (`no trajectory log found`, as for `scenario-t4scene` and
+`scenario-wosac`; earlier versions printed `Rerun recordings: 0/0 written` and
+exited 0). A path holding no log is fine as long as another one holds one. `--jobs N` converts N logs
+at a time (all cores by default), with no more threads than a path has logs;
+an N below 1 or above 1024 (`rerun.MAX_JOBS`) is refused, with exit status 2,
 before any path is converted -- `--jobs 0` included, which earlier versions
-passed on to the converter.
+passed on to the converter, and `--jobs 100000`, which started that many
+threads even for a directory without logs. `convert_outputs(..., jobs=N)`
+starts no more threads than there are logs either, and refuses an N below 1
+with a `ValueError`.
 
 `video.*` settings (`video.enabled`, `video.width`, `video.height`) are
 accepted for old command lines and configs, and do nothing: a run that sets
@@ -1845,10 +1946,12 @@ compares against -- `min_speed_kmh`, `speed_check_delay_seconds`,
 `standstill_seconds`, `s_margin`, `stop_duration`, `restart_speed_kmh`,
 `trigger_distance_m`, `walk_speed_ms`, `cut_in_after_seconds` and
 `hold_seconds` -- must be finite and positive: at 0 or below the check would
-never fire, or always hold, and the run pass or fail on nothing. Speeds and
+never fire, or always hold, and the run pass or fail on nothing. So must
+`stop_line_distance_m`: the `stop_line_distance_m` measure stops reading at
+the line, so an ego placed on it may start with no stop line ahead. Speeds and
 margins that may be 0 -- `npc_initial_speed_kmh`, `npc_speed_kmh`,
 `ego_speed_kmh`, `speed_threshold`, `standstill_speed_mps`,
-`stop_line_tolerance_m`, `stop_line_distance_m`,
+`stop_line_tolerance_m`,
 `turn_back_within_m`, `turn_back_ttc_s` and `turn_back_distance_m` -- must be
 finite and not negative, `pass_beyond_m` must be at least 3 (the pass radius:
 nearer the crossing the run would pass before the ego reaches the
@@ -1887,7 +1990,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 
 | Parameter | Type | Default | Shipped | Description |
 |-----------|------|---------|---------|-------------|
-| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone |
+| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone. An empty list or `null` names no lanelet and is refused, as is a value that is no list (a mapping, a string or a number), naming the key |
 | `scenario.pass_on_last_lanelet` | bool | `false` | `false` | Pass only once the ego is on the route's last lanelet itself (its lane, and so its direction), not anywhere on that lanelet's road; `false` lets a turn onto the oncoming lane of the right road pass |
 | `scenario.timeout_seconds` | float | `5.0` | per config (above) | Maximum scenario duration |
 | `scenario.min_speed_kmh` | float \| null | null | per config (above) | Minimum ego speed (fail if below; positive). `null` disables check |
@@ -1898,7 +2001,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.max_steering_reversals` | int \| null | null | null | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
 | `scenario.max_turn_indicator_changes` | int \| null | null | null | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
 | `scenario.opposite_turn_indicator_fails` | bool | `false` | `false` | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
-| `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below) |
+| `scenario.npc_vehicles` | list \| null | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below); `null` is the default, no NPCs. A value that is no list (a mapping, a string or a number) is refused, naming the key |
 
 **NPC vehicle configuration:**
 
@@ -1912,7 +2015,8 @@ npc_vehicles:
 
 Each entry is a mapping. Its `spawn_lanelet_id` is required and a whole
 number (`100` or `100.0`; not `abc`, `1.5` or `true`), its `spawn_s` must be
-finite and its `initial_speed_kmh` finite and not negative; a run or batch
+finite, its `initial_speed_kmh` finite and not negative, and its
+`vehicle_type` a `vehicle.*` blueprint id (`null`: the default); a run or batch
 refuses another value, or an entry that is no mapping (`[7]`), before
 anything starts (`Error: scenario.npc_vehicles[0].initial_speed_kmh must be
 finite and at least 0, got nan`).
@@ -1971,7 +2075,7 @@ Tests that the ego vehicle correctly stops at a red light and proceeds after gre
 | `scenario.light_switch_delay_seconds` | float | `3.0` | `5.0` | Delay before switching red to green |
 | `scenario.timeout_seconds` | float | `5.0` | `8.0` | Maximum scenario duration; ignored when `timeout_after_green_seconds` is set. Must be above `light_switch_delay_seconds` plus 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`), when the run can first pass |
 | `scenario.timeout_after_green_seconds` | float \| null | null | null | The timeout counted from the green instead: `light_switch_delay_seconds` plus this, in place of `timeout_seconds`, overrides included. Must be above 0.5 s (`GREEN_DEPARTURE_CHECK_SECONDS`). `null` uses `timeout_seconds` |
-| `scenario.stop_line_distance_m` | float \| null | null | null | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead. `null` leaves the spawn pose as it is |
+| `scenario.stop_line_distance_m` | float \| null | null | null | Moves the ego along its lane so that its front bumper starts this many metres before the stop line ahead, keeping `ego.spawn_t` and `ego.spawn_heading`; above 0, as the measure stops reading at the line, but small distances up to it are found. `null` leaves the spawn pose as it is |
 | `scenario.stop_zone_min_m` | float | `0.0` | `0.0` | Near end of the stop zone: metres before the stop line, as the `stop_line_distance_m` measure reads it |
 | `scenario.stop_zone_max_m` | float | `5.0` | `5.0` | Far end of the stop zone; standing still farther back until the green fails the run |
 | `scenario.stop_line_tolerance_m` | float | `0.0` | `0.0` | How far the front bumper may pass the stop line on red before the run fails for running the red; that far past counts as at the line for the stop zone |
@@ -2035,7 +2139,7 @@ ahead and placing NPC1 by the measured gap).
 | `scenario.npc_lanelet_id` | int | `0` | per config (above) | The lanelet beside the ego's spawn lanelet NPC1 starts on; a sweep binds it to the lane beside the pick |
 | `scenario.npc_ahead_m` | float | `10.0` | `10.0` | How far ahead of the ego NPC1 starts, along its lanelet (m) |
 | `scenario.npc_gap_m` | float \| null | null | null | The starting gap as `vehicle_ahead_gap_m` measures it (bumper to bumper, m); replaces `npc_ahead_m` when set |
-| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint |
+| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint: a `vehicle.*` one; `null` is the default, and anything else is refused before the run |
 | `scenario.npc_initial_speed_kmh` | float | `30.0` | `30.0` | NPC1's starting speed (km/h) |
 | `scenario.cut_in_after_seconds` | float | `2.0` | `2.0` | NPC1 changes into the ego's lane this long after the start |
 | `scenario.hold_seconds` | float | `3.0` | `3.0` | The run passes once NPC1 has been on the ego's lane this long without a collision |
@@ -2075,7 +2179,7 @@ which also covers the pedestrian who turns back).
 | `scenario.turn_back_ttc_s` | float \| null | null | null | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
 | `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
-| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult` (anything else is refused) |
+| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult`; `null` is the default, and anything else is refused before the run |
 | `scenario.pass_beyond_m` | float | `10.0` | `10.0` | How far past the pedestrian's crossing line, on the ego's own lanelet, the pass point lies (m): at least 3 |
 | `scenario.timeout_seconds` | float | `25.0` | `25.0` | Maximum scenario duration |
 
@@ -2376,7 +2480,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 |------|---------|
 | 0 | All scenarios passed |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
-| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
+| 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a Hydra sweep override on its command line (`seed=1,2`) or a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |
 
 The same codes hold however the cases run: a single run, a glob batch, a
@@ -2396,7 +2500,10 @@ whose result JSON is unreadable or has no boolean `passed` (a missing key,
   either: its traceback is logged, it counts as errored, and the sweep goes
   on. Once every case has run, `Sweep failed: N of M case(s) failed:` names
   each failed case, an errored one with `(errored: <exception>)`, and the
-  process exits 1. A single run that raises exits 1 with the traceback, as
+  process exits 1. A case is named by its overrides as given, the text its
+  `.hydra/overrides.yaml` records (a `\${` escape kept, so it reruns the
+  case as it ran), as are its `case_errored.json` and a crash report's
+  `repro.sh`. A single run that raises exits 1 with the traceback, as
   before.
 - `launcher=slurm` with `--no-wait` exits 0 once the batch and its collect
   job are submitted (non-zero when the collect job could not be submitted;
@@ -2513,7 +2620,7 @@ Detects lanelets that do not have a matching 3D ground model in CARLA. Useful fo
 ### How It Works
 
 1. Reads the map configuration YAML and resolves its map files the way `uv run scenario` does (see [Input YAML Requirements](#input-yaml-requirements))
-2. Connects to the CARLA server and loads the map -- installing the OpenDRIVE first when `map.overwrite_xodr` is set, by name otherwise -- and, for a map that carries no OpenDRIVE, reads it back out of the loaded world into the map cache, as a run does
+2. Connects to the CARLA server and loads the map -- mounting its content pack on the server first when `map.pack` is set, as a run does, then installing the OpenDRIVE first when `map.overwrite_xodr` is set, by name otherwise -- and, for a map that carries no OpenDRIVE, reads it back out of the loaded world into the map cache, as a run does
 3. For each lanelet's center point, casts one downward ray from `--ray-upper` above its estimated z, `--ray-upper` + `--ray-lower` long, to detect ground geometry
 4. Reports lanelets where the ray does not hit any 3D surface
 5. Writes the detected IDs to the YAML configuration's `no_3d_model_lanelet_ids` field
@@ -2577,7 +2684,7 @@ values, a `--timeout` that is not positive and finite, and a `--port` outside
 
 ### Input YAML Requirements
 
-The map settings are resolved exactly as the scenario runner resolves the `map` config group: `lanelet2_path` and `xodr_path` (`~` and `${oc.env:...}` work; a relative path is taken from the working directory), `directory`, `source`, `projector_type` and `overwrite_xodr` (see [Map Configuration](#map-configuration)). A map given by files needs at minimum:
+The map settings are resolved exactly as the scenario runner resolves the `map` config group: `lanelet2_path` and `xodr_path` (`~` and `${oc.env:...}` work; a relative path is taken from the working directory), `directory`, `source`, `pack`, `pack_sha256`, `projector_type` and `overwrite_xodr` (see [Map Configuration](#map-configuration)). A map given by files needs at minimum:
 
 ```yaml
 name: NishishinjukuMap          # CARLA map name
@@ -2587,9 +2694,11 @@ lanelet2_path: path/to/map.osm  # Path to Lanelet2 file
 
 A map given by `source` or `directory` needs only that key (`name` defaults to the map directory's name); when it ships no OpenDRIVE, the tool reads the road network back out of the loaded CARLA world and caches it, as a run does. With `overwrite_xodr: true` the OpenDRIVE is installed into the CARLA asset named by the `<MAP_NAME>_PATH` environment variable before the map is loaded; otherwise the installed file is loaded as it is. The installed file **stays overwritten** after an `overwrite_xodr` run (the tool's or a scenario run's), so a later run of the same CARLA map without `overwrite_xodr` loads that road network, not CARLA's own; the installation's original is kept beside it as `<file>.orig` before the first overwrite, and an OpenDRIVE derived from the installation is copied from that original (see [OpenDRIVE comes from CARLA](maps.md#opendrive-comes-from-carla)).
 
+A map from a content pack (`pack`) is fetched when the config is read, and the pack is installed and mounted on the server before the map is loaded, exactly as `uv run scenario` deploys it: into `$AUTOWARE_CARLA_SCENARIO_PACKS_DIR`, else `~/.autoware_carla_scenario/packs` (the tool reads no `server.packs_dir`), a directory a server on another machine must see at the same path. A server that already has the map from that pack is used as it is, and nothing is unmounted afterwards ([content_packs.md](content_packs.md)). A pack that cannot be mounted is reported as a single `detect-no-3d-model: error: cannot load CARLA map ...` line with exit status 1.
+
 These keys may also sit under a `map:` section (as in the example `nishishinjuku.yaml`, a `# @package _global_` config); `no_3d_model_lanelet_ids` is then written there too.
 
-A config that cannot be read, is not valid YAML, or does not name a usable map is reported as a single `detect-no-3d-model: error: ...` line with exit status 1, before CARLA is contacted.
+A config that cannot be read, is not valid YAML, or does not name a usable map -- a `pack` that cannot be fetched or does not carry the map (no GitHub token, say) included -- is reported as a single `detect-no-3d-model: error: ...` line with exit status 1, before CARLA is contacted.
 
 ### Integration with Scenario Runner
 
@@ -2597,418 +2706,72 @@ The detected lanelet IDs are stored in the map config's `no_3d_model_lanelet_ids
 
 ---
 
-## `viewer` - Scenario Result Viewer
+## `scenario-document` - Scenario Documents
 
-Web UI for browsing and monitoring scenario test results. Starts a FastAPI server with Uvicorn.
-
-### How It Works
-
-1. Scans the base path directory for scenario output files (`outputs/YYYY-MM-DD/HH-MM-SS/`)
-2. Serves a web interface for browsing sessions and viewing individual scenario results, each with its run in an embedded Rerun viewer ([Seeing a run in the viewer](#seeing-a-run-in-the-viewer))
-3. Provides an API for triggering scenario runs and monitoring progress in real time
-
-### Usage
+The [Scenario Editor](scenario_editor.md) is a static web app: it saves a
+scenario as the Scenario IR's YAML and checks it only as far as its schema
+says. `scenario-document` is what the framework does with such a document:
 
 ```bash
-# Start with default settings (127.0.0.1:9000, current directory)
-uv run viewer
+# Run the framework's validator: exit status 1 when the document cannot be
+# read or has an error, 0 otherwise (warnings are printed, not failed on)
+uv run scenario-document validate my_scenario.yaml
 
-# Custom host and port
-uv run viewer --host 127.0.0.1 --port 8080
+# Print the Hydra scenario config the document runs as (and its own map
+# group, when it names a map of its own)
+uv run scenario-document compile my_scenario.yaml
 
-# Scan another project: the directory containing outputs/ and multirun/
-uv run viewer --base-path /path/to/project
+# Rewrite a document an older release wrote in the current format: to
+# standard output, -o a file, or -i the document itself
+uv run scenario-document migrate -i my_scenario.yaml
 
-# All options
-uv run viewer --help
+# Export it as a reproducible Scenario Package and the wheelhouse built from
+# its lockfile: both side by side in a directory. The package carries a
+# GitHub workflow that opens upgrade pull requests (--no-upgrade-workflow:
+# without it) ...
+uv run scenario-document export my_scenario.yaml -o exports/
+# ... or the wheelhouse alone, zipped under its own directory
+uv run scenario-document export my_scenario.yaml -o my_scenario.zip
+
+# Upgrade an exported package to this release: migrate its document, export
+# it again, and replace only the files the export generates (-n: list what
+# would change). To upgrade to a given release, run that one:
+#   uvx --from autoware-carla-scenario==X.Y.Z scenario-document upgrade PKG
+uv run scenario-document upgrade exports/my_scenario_scenario -n
+
+# Write the release's lock template, which the Scenario Editor upgrades a
+# package's lock with (scenario_editor.md, "Upgrading an exported package")
+uv run scenario-document lock-template -o lock-template.json
+
+# Compare two runs of a scenario (its preview before and after an upgrade):
+# exit status 1 when they differ as scenarios, 2 when one cannot be read
+# or a tolerance (--position-tolerance, --time-tolerance) is not a number >= 0
+uv run scenario-document compare-runs before/run after/run
+
+# Write the schema the web editor generates its forms from
+uv run scenario-document schema -o editor_schema.json
 ```
 
-Then open `http://localhost:9000` (or the configured host/port) in a browser.
+`export` locks the package, checks the lock with `uv sync --locked` and runs
+the package's own tests before it builds the wheelhouse
+([Exporting](scenario_editor.md)); `--no-verify` and `--no-tests` skip those
+checks, `--dev-mode` allows a local-path dependency on the framework (not
+portable; the manifest says so), `--force` replaces what an earlier export
+left at the output, and `-v` prints the tools' log. A symlink at the package,
+the wheelhouse or the archive, dangling or not, counts as taken: without
+`--force` the export refuses it before locking anything, and with it the link
+itself is replaced, never what it points at. It needs `uv` and the
+network, as locking does.
 
-| Option | Environment variable | Default |
-|--------|----------------------|---------|
-| `--host` | `VIEWER_HOST` | `127.0.0.1` |
-| `--port` | `VIEWER_PORT` | `9000` |
-| `--base-path` | `VIEWER_BASE_PATH` | the working directory |
-| `--fetch-rerun-web-viewer [--from TGZ] [--version V]` | — | fetch the Rerun web viewer and exit ([below](#seeing-a-run-in-the-viewer)) |
-
-Each option defaults to its environment variable, so a flag on the command line
-wins over the environment. An unknown option is an error (exit 2) and serves
-nothing, as is a port (`--port` or `VIEWER_PORT`) that is not an integer within
-1-65535: 0, which would have the system pick a port the viewer does not report,
-is refused too.
-
-Ctrl-C or `SIGTERM` stops the viewer and the run it started from the Run form.
-An open browser tab keeps the server waiting for it for at most 5 s. The
-running `uv run scenario` job, which runs in a process group of its own, then
-gets `SIGTERM`, and `SIGKILL` if any of that group is left 10 s later. That job
-is recorded as failed, and the jobs after it do not start.
-
-!!! warning "The viewer listens on this machine only by default"
-    The viewer has no authentication, and its API starts scenario runs
-    (`POST /api/run`) and SLURM submissions (`/api/slurm/...`). `POST
-    /api/run` passes its `extra_overrides` to Hydra unvalidated (only a line
-    starting with `-`, a flag, is refused): `hydra.run.dir=...` makes the job
-    write wherever it names, and a Hydra callback (`+hydra.callbacks...`)
-    makes it run any code, so anyone who can reach the viewer's port can run
-    commands as the user the viewer runs as, on this machine or, through a
-    SLURM submission, on the cluster. It therefore binds `127.0.0.1` unless
-    told otherwise. It used to bind `0.0.0.0`, every
-    interface; to serve other machines as before, pass `--host 0.0.0.0` (or set
-    `VIEWER_HOST=0.0.0.0`) on a network you trust. The viewer prints a warning
-    when it listens on anything but a loopback address.
-
-    Binding loopback keeps other machines out, not a web page open in your own
-    browser, which can send requests to `127.0.0.1` too. So the viewer also
-    refuses them:
-
-    * A `POST`, `PUT`, `PATCH` or `DELETE` from another site is refused with
-      403: one whose `Sec-Fetch-Site` header is `cross-site` or `same-site`,
-      or whose `Origin` header is not the viewer's own scheme, host and port
-      (`Origin: null` included). A request with neither header, as curl or a
-      script sends it, is served.
-    * One `GET` can make something: a case's recording
-      (`/recording/<session>/<index>.rrd`) is converted from its trajectory
-      log, and written, when there is none yet. A request from another site
-      (the same `Sec-Fetch-Site` and `Origin` rules) is then refused with 403
-      and converts nothing. A recording already made is served to any page
-      (a Rerun viewer hosted elsewhere may load its URL); the
-      viewer's pages make it first (`POST /api/recording/...`), and the
-      *Download .rrd* link, a typed URL (`Sec-Fetch-Site: none`) and curl
-      are served as before. Every other `GET` only reads files on disk or
-      queries SLURM. Like the editor's (see the scenario editor's guide),
-      this rests on the browser sending `Sec-Fetch-Site`, which current
-      browsers do for loopback addresses but not for plain HTTP on another
-      address, and older browsers never send.
-    * A JSON route (`/api/run`, `/api/run/preview`,
-      `/api/slurm/.../resubmit`) refuses a body that is not sent as
-      `Content-Type: application/json` with 415, so a `text/plain` body, which
-      a page may send without asking the server first, is never read as JSON.
-    * Against DNS rebinding, a request whose `Host` header is not
-      `localhost`, a loopback address (`127.0.0.1`, `::1`) or the `--host` the
-      viewer is bound to, on any port, is refused with 400. Bound to every
-      interface (`0.0.0.0` or `::`), the viewer was asked to answer whatever
-      name it is reached under, and checks no `Host`; the `Origin` check still
-      applies.
-      A page served from a rebound name then passes both checks, so a
-      wildcard bind gives up the rebinding protection, even inside a container
-      published only on `127.0.0.1`. Behind a reverse proxy or a remote port
-      forwarder that serves it under another name or over HTTPS, the viewer
-      refuses requests unless it is bound to every interface; an SSH `-L`
-      tunnel to a loopback port keeps working.
-    * Against clickjacking, every response carries `X-Frame-Options: DENY`
-      and `Content-Security-Policy: frame-ancestors 'none'`, errors and
-      static files included, so no page can load the viewer in a hidden frame
-      and trick you into clicking Run, Rerun or a SLURM resubmit or cancel. The viewer never frames its own
-      pages either.
-
-### How a session's cases are counted
-
-The session list and a session's page count a session's cases the same way
-(#2285):
-
-- **passed**: its result's `passed` is `true`;
-- **without a result** (*pending* on the session list): it has no result to
-  read -- a multirun job's or a single run's result file is missing or
-  unreadable (a job still running, or one that crashed), a lanelet sweep's
-  plan (`sweep_plan.json`) lists the job but it never started, or its result
-  is an earlier sweep's (older than its plan entry), as `scenario-gate`
-  counts it (#3147), a batch lists it as
-  pending, or it is a SLURM case without an outcome yet or with a stale one,
-  as `scenario-slurm status` and the SLURM panel count it;
-- **failed**: every other case, a result whose `passed` is `false` or no
-  boolean at all (no verdict) among them.
-
-A session is *All passed* (green) only when every case passed; it is red
-when a case failed, and grey when the cases that did not pass are all
-without a result.
-
-### Seeing a run in the viewer
-
-A scenario's page shows its run in Rerun's web viewer, embedded in the page:
-the case's trajectory log made into a Rerun recording ([Seeing a run](#seeing-a-run)).
-A recording already beside the log (`X.rrd` beside `X.trajectory.jsonl`) is
-shown as it is; otherwise the viewer makes it the first time the page is
-opened (in a worker thread, some tens of milliseconds for a case) and keeps it
-beside the log, or, where the session's directory cannot be written, in its
-cache directory. A recording beside the log that is older than the log (after a
-copy that does not keep file times, `cp -r`, `scp`, `rsync -r`) is made again
-into the cache directory, never over the one beside the log, which may hold the
-run's sensors. Making one needs the converter in the viewer's environment:
+`schema` writes `web_editor/app/src/generated/editor_schema.json` in this
+repository: the document's JSON Schema, every registered action, condition,
+constraint and binding with its fields, the entity kinds and the starter
+templates. Re-run it after changing the registry; a test fails while the
+committed file is stale:
 
 ```bash
-pip install 'autoware-carla-scenario[rerun]'    # or: pip install autoware-carla-scenario-rerun
+uv run scenario-document schema -o web_editor/app/src/generated/editor_schema.json
 ```
-
-Without it the page says so, and still shows a recording already made.
-The page's *Download .rrd* link is the recording itself, for the native
-viewer (`rerun X.rrd`).
-
-The web viewer is the `@rerun-io/web-viewer` package of the version the
-converter writes recordings with (`RERUN_VERSION`, 0.38.1 for converter 0.3;
-a recording opens only in a viewer of its minor version). By default the page
-loads it from the unpkg CDN, pinned to that version. For a machine without
-the network, keep a copy that the viewer serves itself:
-
-```bash
-uv run viewer --fetch-rerun-web-viewer                 # from the npm registry, checked against its integrity hash
-uv run viewer --fetch-rerun-web-viewer --from web-viewer-0.38.1.tgz   # from the package's tarball, copied in
-```
-
-The copy goes to `~/.cache/autoware_carla_scenario/viewer/rerun-web-viewer/<version>/`
-(`VIEWER_CACHE_DIR` moves the cache) and is used from then on.
-`VIEWER_RERUN_WEB_VIEWER` overrides where the viewer comes from: an unpacked
-copy of the package (a directory), a mirror of it (a URL), or `none` for no
-embedded viewer (the page then names the recording only). A directory that
-lacks a file of the package (`index.js`, `re_viewer.js`, `re_viewer_bg.wasm`,
-`package.json`), or a relative or `~` path naming none, falls back to the
-cached copy, else the CDN, with a warning (once) naming what is missing; an
-absolute path naming no directory is taken as a URL on the viewer's own host
-(a mirror).
-
-### Results on the ODD
-
-A session's page links its results on the ODD
-(`/session/{type}/{date}/{time}/odd`): openodd's coverage matrix
-(`openodd.CoverageView`) of the cases' coverage files (`{stem}_coverage.json`),
-along two ODD attributes picked above it (by default the two the cases were
-drawn over that tell them apart most). Each cell holds the runs that spent
-time in it, coloured by what they did -- green passed, red failed, yellow
-flaky (both), white not sampled -- and a click on one drills into it: the
-matrix of the next two attributes inside it, and below, the cases in it, each
-linking to its page (and its run in the Rerun viewer) with its verdict, the
-buckets it was drawn in and a few metrics of how the ego drove, read off its
-trajectory log: the least gap from its box to another road user's
-(`min gap`), its hardest braking (over half a second), when it first stopped,
-how far it drove, its top and final speed, and the elapsed time. openodd's
-plot of the drawn cases (`openodd.CasePlot`) is shown too. A SLURM batch is
-shown before it is collected, from what its tasks have recorded: a case
-without an outcome yet is listed as PENDING, and a task that crashed recorded
-none, so its case stays PENDING until the batch is collected. A case whose
-recorded outcome holds no verdict, or a result that cannot be reported (no
-string `message`, no number `elapsed_seconds`, `condition_statuses` or a
-`failure` that cannot be read), shows as an error, as `scenario-slurm
-collect` reports it.
-A coverage file openodd cannot read -- one holding a number too long for a
-float (an integer of hundreds of digits, which Python's `json` reads) or
-`NaN` -- is left out of the matrix, the plot and the cases in a cell alike,
-and the page names it; `/compare` names the files each session's matrix left
-out the same way.
-
-### Comparing runs
-
-`/compare` (the navigation bar's *Compare*, or *Compare with past runs* on a
-session's page) compares two or more sessions of the same scenarios
-(`?s=batch/2026-10-18/16-09-52&s=...`), the oldest the baseline:
-
-- **Cases** are matched by what they ran -- their sweep overrides (less
-  `++odd_case`, `scenario.route.index` and `scenario.route.case_count`,
-  which name a case's position among its sweep's cases and their number,
-  and less the overrides of the session's command line: those Hydra recorded in a CLI multirun's
-  `multirun.yaml`, else those every job of a multirun session shares, such
-  as the Run panel's extra overrides, and all of a single run's), else the
-  ODD values they were drawn at -- not by their index, so two sessions that
-  differ only in an override given to all of their cases
-  (`autoware.planner=new`) are compared case by case, and a case keeps its
-  match when a sweep's order or size changes. Cases of one session that share a key (a
-  sweep that draws the same ODD values twice, as one over categorical
-  buckets can) are all kept: each run is listed, and a session with more
-  than one run of a case shows how many of them passed (`1/2 passed`).
-  Each case is marked by how its verdict changed, a session's verdict being
-  `pass` when every one of its runs passed, `fail` when none did (a fail and
-  an error are both not passing), and mixed otherwise:
-  - flaky (amber) when a session's verdict is mixed, whichever session it
-    is, even when that session alone ran the case; or when the first and
-    last sessions that ran it agree but a session between them does not;
-  - else `pass → fail` (a regression, listed first and in red) when every
-    run of the first session that ran it passed and no run of the last did,
-    and `fail → pass` (fixed) the other way;
-  - else the same, or run by one session only (new, or gone).
-
-  Beside it, the change of each metric (the mean of the last session's runs
-  less the first's; bold when it is more than 5% of the first's and more
-  than 0.05), each run's verdict linking to
-  its page, and *side by side*: the first run of the first session and the
-  last run of the last in two Rerun viewers on one page
-  (`/compare/runs?run=type/date/time/index&run=...`).
-- **ODD cells**: each session's passes and runs in each cell of the two
-  attributes picked (the buckets the cases were drawn in), red where the last
-  session passes fewer of them, green where more; and openodd's matrix of
-  each session beside the others. Every run is counted, a repeated case's
-  each run, so a session's cells add up to its pass rate's runs (but for the
-  cases drawn in no bucket of the attributes picked). A case's runs are all
-  in one cell: along each attribute, the bucket of the first run drawn in
-  one, so a case whose baseline run errored before it was drawn is in the
-  cell a later session drew it in.
-- **Pass rates** of each session.
-
-A session can be compared before all of its cases have a result, as the
-session pages count them ([How a session's cases are
-counted](#how-a-sessions-cases-are-counted)): a case without a result yet --
-a multirun job or a single run whose result file is missing or unreadable (a
-job still running, or one that crashed), or a SLURM batch's case without an
-outcome yet, compared from what its tasks have recorded before the batch is
-collected -- is PENDING and is left out of the comparison, as if that session
-had not run it (no regression, and not in its pass rate), and each session's
-summary says how many of its cases are pending (`1/1 passed · 1 pending (not
-collected)` for a batch, `(no result yet)` for the others). A SLURM task that
-crashed recorded no outcome, so its case stays pending until the batch is
-collected. A case whose recorded outcome holds no verdict, or a result that
-cannot be reported, is compared as an error.
-
-### Running through SLURM
-
-The *Run Scenarios* panel's **Launcher** runs the batch here, case after case
-(`local`, the default), or submits it as a SLURM array job (`SLURM`,
-[Running a Batch on SLURM](slurm.md)) with the `launcher.*` keys the panel
-sets: the partition (from `sinfo`), `array_parallelism`, `cases_per_task`,
-`time`, `mem`, `gres`, `start_stagger_seconds`, extra environment
-variables (`launcher.env`), and for a viewer whose host sees the nodes' file
-system at another path (an sshfs or NFS mount) `remote_cwd`, `python` and the
-`setup` lines a job runs first ([A submit host with other
-paths](slurm.md#a-submit-host-with-other-paths)); the extra overrides can set
-any other. The
-viewer runs `scenario [--multirun] scenario=... launcher=slurm ... --no-wait`
-(with a sweeper, every case of the sweep) in its base path, and opens the
-batch's page once it is submitted. The command is run with no input and in
-a process group of its own, its output written to a temporary file rather
-than a pipe, so a viewer stopped while it submits does not break the
-submission: the command finishes it (its collect job included), and its
-output stays in that file (`scenario-slurm-submit-*.log`); one that has not
-ended after 30 minutes (it runs
-the batch's checks before `sbatch`) is killed with its whole group, and the
-submission is marked failed (exit status 124) with why, so the next submit is
-taken. Stopped during `sbatch`, it leaves the batch's submission record in
-place, as a timed-out `sbatch` does ([Running a Batch on
-SLURM](slurm.md#how-it-works)): if `squeue --me` lists the job, it runs and the
-batch's page collects it. Where `sbatch` is not on the viewer's `PATH` the option is disabled,
-and says so.
-
-A SLURM batch's page (`outputs/<date>/<time>/` with a `slurm/` directory,
-whoever submitted it) follows it through `squeue` and the records its tasks
-write: each case passed, failed, errored, running, pending or missing (with
-why: its task's state and error), each submission's job and tasks (state,
-host, cases done, peak memory), and the cases as they land, before the batch
-has a summary. A submission with no job id names no job: while its `sbatch`
-is in flight it reads *being submitted* and its cases pending; once that
-`sbatch` timed out (or was interrupted) it reads *sbatch timed out*, with
-when, and its cases unknown, since the job may exist all the same (check
-`squeue --me`); a record its submitter left behind more than 600 s ago reads
-*no job*, and its cases missing. Its buttons run `scenario-slurm` on the
-batch: *Resubmit missing* (the cases with no outcome, including a result with
-no boolean `passed` or one that cannot be reported -- no string `message`, no
-number `elapsed_seconds`, unreadable `condition_statuses` or `failure` --
-which shows as failed, or that errored), *Resubmit failed too*
-(`--failed`), with the array parallelism and cases per task to use, *Collect*
-(the summary and `batch_results.json`) and *Cancel jobs*. Each shows the
-command's output, marked failed when the command failed: *Collect* is marked
-done when it collected the batch, even with cases that failed (exit 1 with a
-new `slurm/collected.json`), and failed when it could not collect it (an
-`Error:` such as an unreadable manifest or an unwritable batch directory, a
-traceback, or a `scenario-slurm` that could not be started or did not end in
-five minutes).
-A `launcher=flyte` batch gets the same panel, titled *Flyte*, followed from
-its tasks' records alone and without *Resubmit* and *Cancel* (see
-[Flyte](flyte.md#scenario-flyte)).
-
-`VIEWER_SCENARIO_COMMAND` replaces `uv run scenario` as the command a SLURM
-batch is submitted with (`.venv/bin/scenario`, say, where `uv run` must not
-sync the environment).
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VIEWER_BASE_PATH` | Current working directory | Base path for scanning scenario result files (`--base-path` wins) |
-| `VIEWER_HOST` | `127.0.0.1` | Server bind address (`--host` wins) |
-| `VIEWER_PORT` | `9000` | Server listen port (`--port` wins) |
-| `VIEWER_CACHE_DIR` | `~/.cache/autoware_carla_scenario/viewer` | The web viewer's copy, and recordings of sessions that cannot be written |
-| `VIEWER_RERUN_WEB_VIEWER` | the copy in the cache, else the CDN | Where the Rerun web viewer is loaded from: a directory, a URL, or `none` |
-| `VIEWER_RERUN_MAP_DIR` | `~/autoware_data/maps`, if it exists | Where the converter looks a map up by name when the log's own map file is not on this machine |
-| `VIEWER_SCENARIO_COMMAND` | `uv run scenario` | The command a SLURM batch is submitted with |
-
-### Web UI Pages
-
-| Route | Description |
-|-------|-------------|
-| `/` | Session list — displays all test sessions grouped by date/time |
-| `/session/{type}/{date}/{time}` | Session detail — shows all scenarios in a session with pass/fail status |
-| `/session/{type}/{date}/{time}/{index}` | Scenario detail — the run in the Rerun viewer, condition tree, per-condition status |
-| `/recording/{type}/{date}/{time}/{index}.rrd` | The case's Rerun recording (made first if need be) |
-| `/session/{type}/{date}/{time}/odd` | The session's results on the ODD (`?x=`, `?y=` the attributes, `?at=attribute=bucket` the cell drilled into) |
-| `/compare` | Sessions compared (`?s=type/date/time`, two or more; `?x=`, `?y=` the cells' attributes) |
-| `/compare/runs` | Runs side by side in Rerun viewers (`?run=type/date/time/index`, up to four) |
-
-### REST API Endpoints
-
-The viewer also provides API endpoints for programmatic use and the web UI's interactive features:
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/refresh` | Clear result cache and return updated session table HTML |
-| `GET` | `/api/scenarios` | List all available scenario config names |
-| `POST` | `/api/run/preview` | Preview the CLI command that would be executed (400 for an invalid SLURM option value) |
-| `POST` | `/api/run` | Start a scenario execution in the background (400 `{"status": "error"}` for a body that is not a JSON object or names no `scenario`, an extra override starting with `-` (a flag of `scenario`, not an override), a refused or unmatched pattern, a sweep that cannot be resolved or an invalid SLURM option value; 409 while a local run or a SLURM submission is still in progress; 503 when SLURM is not available) |
-| `GET` | `/api/run/status` | Get current run status (non-streaming) |
-| `GET` | `/api/run/progress` | SSE (Server-Sent Events) stream for real-time progress |
-| `GET` | `/api/launchers` | The launchers a run can use here (`slurm` only where `sbatch` and `squeue` are, with the partitions) |
-| `GET` | `/api/slurm/submission` | The batch the viewer last submitted through SLURM, and its page once submitted |
-| `GET` | `/api/slurm/{date}/{time}/status` | A SLURM batch's cases, jobs and tasks |
-| `POST` | `/api/slurm/{date}/{time}/{resubmit,collect,cancel}` | `scenario-slurm` on the batch (`resubmit` takes `failed`, `array_parallelism`, `cases_per_task`) |
-| `POST` | `/api/recording/{type}/{date}/{time}/{index}` | Make the case's Rerun recording if there is none; its URL and path (503 with the install hint without the converter) |
-
-**Run request body format** (`scenario` is required by `/api/run`: `*/*`
-runs every scenario only when asked for):
-
-```json
-{
-  "scenario": "*/*",
-  "extra_overrides": ["server.host=192.168.1.100"],
-  "sweeper": "",
-  "launcher": "local"
-}
-```
-
-With `"launcher": "slurm"`, `"slurm"` holds the `launcher.*` keys:
-`{"partition": "main", "array_parallelism": 2, "cases_per_task": null,
-"time": "02:00:00", "mem": "12G", "gres": null, "start_stagger_seconds": 30,
-"remote_cwd": "workspace/OnePlanner", "python": ".venv/bin/python",
-"setup": "source ~/env.sh", "env": {"NAME": "value"}}` (a number: a JSON
-number or its text, unset when missing, null or blank, so `0` is a count of
-0 and refused, and `0` seconds no stagger; `setup`: a shell line
-per line, without `${...}` or a backslash continuing it; `env`: `NAME=value`
-lines, or a mapping, each value exported as written, so without `${...}` either
--- an OmegaConf interpolation in the override the viewer passes on).
-
-**Progress SSE event format:**
-
-```json
-{
-  "current": 2,
-  "total": 5,
-  "scenario_name": "intersection_passing/straight",
-  "status": "running",
-  "message": "",
-  "failed": 0
-}
-```
-
-Each event is a `data:` line holding one such object. `status` is one of:
-
-- `"running"` -- job `current` of `total` (`scenario_name`) has started;
-- `"passed"` or `"failed"` -- that job has ended, by its exit code (a job
-  that could not be launched, or was stopped, is `"failed"`);
-- `"done"` -- the run is over (also when it was stopped); the stream ends
-  here;
-- `"idle"` -- no run has been started since the viewer started; the stream
-  ends here.
-
-`message` is empty but on a `"done"` of a run that failed as a whole before
-any job ran (its multirun directory could not be created), where it says why,
-and on a `"done"` of a run some of whose jobs failed, where it says how many
-(`"2 of 5 failed"`). `failed` is that count on a `"done"` (0 otherwise; a job
-a stop ended is not counted); the Run panel shows a `"done"` with a `message`
-in red, else "Completed!" in green.
 
 ---
 
@@ -3020,19 +2783,6 @@ in red, else "Completed!" in green.
 | `AUTOWARE_CARLA_SCENARIO_HOME` | `scenario-setup`, scenario runner | Moves `~/.autoware_carla_scenario` (CARLA lives in `bin/carla`) |
 | `NISHISHINJUKU_XODR_PATH` | map config | Override default OpenDRIVE file path for nishishinjuku |
 | `NISHISHINJUKU_LANELET2_PATH` | map config | Override default Lanelet2 file path for nishishinjuku |
-| `VIEWER_BASE_PATH` | viewer | Base path for scenario results |
-| `VIEWER_HOST` | viewer | Viewer server bind address (default `127.0.0.1`; `--host` wins) |
-| `VIEWER_PORT` | viewer | Viewer server listen port (`--port` wins) |
-| `VIEWER_CACHE_DIR` | viewer | The viewer's cache (the Rerun web viewer's copy, recordings it could not keep beside their logs) |
-| `VIEWER_RERUN_WEB_VIEWER` | viewer | Where the Rerun web viewer is loaded from (a directory, a URL, or `none`) |
-| `VIEWER_RERUN_MAP_DIR` | viewer | Where the Rerun converter looks maps up by name |
-| `VIEWER_SCENARIO_COMMAND` | viewer | The command a SLURM batch is submitted with (default `uv run scenario`) |
-| `SCENARIO_EDITOR_DRAFTS` | scenario editor | Directory holding scenario drafts |
-| `SCENARIO_EDITOR_EXPORT_DIR` | scenario editor | Staging area for exported package archives |
-| `SCENARIO_EDITOR_MAP_ROOTS` | scenario editor | Directories a map may be served and previewed from |
-| `SCENARIO_EDITOR_HOST` | scenario editor | Editor server bind address (default `127.0.0.1`; `--host` wins) |
-| `SCENARIO_EDITOR_PORT` | scenario editor | Editor server listen port (`--port` wins) |
-| `SCENARIO_EDITOR_MAP_VIEWER` | scenario editor | URL of a self-hosted `simple_lanelet2` map viewer |
 | `SCENARIO_EXPORT_FRAMEWORK_VERSION` | package export | Pin exported packages to a published framework release |
 | `SCENARIO_EXPORT_FRAMEWORK_REPOSITORY` | package export | Repository URL recorded for a commit pin |
 
@@ -3122,20 +2872,7 @@ uv run detect-no-3d-model autoware_carla_scenario/src/autoware_carla_scenario/ex
 uv run scenario scenario='intersection_passing/*' map=nishishinjuku
 ```
 
-### Use Case 6: Browse Results in the Web UI
-
-```bash
-# 1. Run scenarios
-uv run scenario scenario='*/*'
-
-# 2. Launch the viewer from the project directory: it scans outputs/ and
-#    multirun/ there (from elsewhere: --base-path <dir containing outputs/>)
-uv run viewer
-
-# 3. Open http://localhost:9000 in a browser
-```
-
-### Use Case 7: Resume a Failed Batch
+### Use Case 6: Resume a Failed Batch
 
 ```bash
 # Original batch run (5 scenarios, stopped at the 4th, e.g. by Ctrl+C), in
@@ -3186,6 +2923,21 @@ setting each value.
 - Use `map=<name>` override to force all scenarios to use the same map, or set
   the differing key on the command line (e.g. `map.lanelet2_path=...`)
 - Or narrow the glob pattern to match scenarios for one map only
+
+### "batch scenarios must share one CARLA server" (or "the same backends settings", or "be measured against one ODD")
+
+**Cause**: The batch's cases set a `server` key (`server.host` and
+`server.port` included), a `backends` key or `odd` differently -- a scenario's config,
+or a `ros2=` or `server=` group one case composes, sets it. The batch starts
+one server and its backends, and measures every case against one ODD, from
+its first case's config, so a later case's would be ignored (#3572, #3573,
+#3575). The message names the key that differs and the cases setting each
+value.
+
+**Solution**:
+- Set the key on the command line, for every case (e.g.
+  `server.max_tick_rate_hz=20`, `odd=my_package.odds:urban_odd`)
+- Or run the cases that need other settings as a batch of their own
 
 ### Ego vehicle falls through the ground
 

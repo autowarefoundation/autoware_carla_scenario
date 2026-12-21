@@ -19,11 +19,13 @@ policy that brakes too late and stops too early.
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
 
+from ..kinematics.angle import normalize_angle_rad
 from .base import DriverClientConfig
 from .geometry import Pose
 from .observation import to_local_pose
@@ -45,6 +47,22 @@ _STOP_LINE_STEP_M: float = 0.5
 #: Most steps one lane walk takes, so that a road which never reaches a
 #: junction still ends it (with steps of at least a metre, 10 km or more).
 _MAX_LANE_WALK_STEPS: int = 10_000
+
+#: How far along the ego's heading a light's stop line may lie from the mouth
+#: the ego's lane walk reached, in metres, for the light to govern the ego
+#: when none of its stop waypoints lies on a walked lane
+#: (:meth:`StopLines.lights_at_mouth`).
+_MOUTH_MATCH_M: float = 4.0
+
+#: How far across the ego's heading it may lie, in metres: two lanes, since a
+#: light can carry a stop waypoint on one lane of its approach only, and the
+#: ego may be in the next one but one (a turning lane).
+_MOUTH_LATERAL_M: float = 7.0
+
+#: How far a light's stop waypoint may point away from the ego's lane at that
+#: mouth, in degrees, for the light to govern it: an approach's own lanes
+#: point the same way, the junction's other approaches do not.
+_MOUTH_MATCH_DEG: float = 45.0
 
 #: Distance reported when no stop line applies to the ego.  The proto documents
 #: the field as negative in that case.
@@ -99,7 +117,9 @@ class StopLines:
     _stop_lines: Optional[Dict[Tuple[int, int], List["carla.TrafficLight"]]]
     _stop_line_points: Dict[int, List[npt.NDArray[np.float64]]]
     _stop_line_lanes: Dict[int, List[Tuple[int, int]]]
+    _stop_line_yaws: Dict[int, List[float]]
     _lanes: List[Tuple[int, int]]
+    _mouth: Optional["carla.Waypoint"]
 
     def __init__(
         self,
@@ -115,7 +135,9 @@ class StopLines:
         self._stop_lines = None
         self._stop_line_points = {}
         self._stop_line_lanes = {}
+        self._stop_line_yaws = {}
         self._lanes = []
+        self._mouth = None
 
     def governing_light(
         self, ego_pose: Pose
@@ -132,6 +154,12 @@ class StopLines:
         So the lane graph is walked forward instead, and any light whose stop
         line lies on one of those lanes governs us.  That is the question a
         driver answers by looking.
+
+        A light's stop waypoint need not lie on a lane the walk visits: a
+        converted map can put it on a parallel road that meets the junction at
+        the same mouth (#3510).  When no light is found by lane, a light whose
+        stop line meets the junction where the walk did, pointing the way the
+        ego's lane does, governs us (:meth:`lights_at_mouth`).
 
         Inside a junction nothing governs us: having crossed the line, the
         thing to do is clear the box.  Reading a light there is an active
@@ -158,6 +186,8 @@ class StopLines:
             lanes = self.lanes_ahead(self._config.traffic_light_sight_distance_m)
             self._lanes = lanes
             light = self.nearest_light_ahead(lanes, ego_pose)
+            if light is None and self._mouth is not None:
+                light = self.nearest_of(self.lights_at_mouth(self._mouth), ego_pose)
             if light is not None:
                 return True, light
         return False, None
@@ -181,6 +211,7 @@ class StopLines:
         same step of ``s``), and after :data:`_MAX_LANE_WALK_STEPS` steps
         whatever the road.
         """
+        self._mouth = None
         waypoint = self.ego_waypoint()
         if waypoint is None or waypoint.is_junction:
             return []
@@ -219,6 +250,8 @@ class StopLines:
             if lane != lanes[-1]:
                 lanes.append(lane)
             if waypoint.is_junction:
+                # Where the walk met the junction, for `lights_at_mouth`.
+                self._mouth = waypoint
                 break
         return lanes
 
@@ -235,10 +268,20 @@ class StopLines:
         dropping any already passed or out of sight is what turns "a light on
         our lane" back into "the light we are about to reach".
         """
+        return self.nearest_of(self.lights_on_lanes(lanes), ego_pose, lanes)
+
+    def nearest_of(
+        self,
+        lights: List["carla.TrafficLight"],
+        ego_pose: Pose,
+        lanes: Optional[List[Tuple[int, int]]] = None,
+    ) -> Optional["carla.TrafficLight"]:
+        """The nearest of *lights* whose stop line is ahead and within sight;
+        see :meth:`nearest_light_ahead`."""
         sight = self._config.traffic_light_sight_distance_m
         nearest: Optional["carla.TrafficLight"] = None
         nearest_distance = float("inf")
-        for light in self.lights_on_lanes(lanes):
+        for light in lights:
             distance = self.light_distance(light, ego_pose, lanes)
             if distance < 0.0 or distance > sight:
                 continue
@@ -262,6 +305,44 @@ class StopLines:
         found: List["carla.TrafficLight"] = []
         for lane in lanes:
             found.extend(index.get(lane, []))
+        return found
+
+    def lights_at_mouth(self, mouth: "carla.Waypoint") -> List["carla.TrafficLight"]:
+        """Lights whose stop line meets the junction at *mouth*, for the lane
+        the ego arrives on.
+
+        A stop line is matched by where it is, not by the lane it is on: one
+        of the light's stop lines (walked to its junction's mouth, as
+        :meth:`stop_line_points` gives them) lies within
+        :data:`_MOUTH_MATCH_M` of *mouth* along the ego's heading and
+        :data:`_MOUTH_LATERAL_M` across it -- the same approach, on this lane
+        or one beside it -- and its stop waypoint points within
+        :data:`_MOUTH_MATCH_DEG` of the way *mouth* does.  The heading is what
+        keeps out the junction's other approaches, whose mouths can be as
+        close at a small junction.
+        """
+        at_mouth = to_local_pose(mouth.transform).inverse()
+        yaw = math.radians(mouth.transform.rotation.yaw)
+        lights = {
+            int(light.id): light
+            for bucket in self.stop_lines_by_lane().values()
+            for light in bucket
+        }
+        found: List["carla.TrafficLight"] = []
+        for key, light in lights.items():
+            points = self.stop_line_points(light)
+            if not points:
+                continue
+            # Along and across the mouth's heading, in its own frame.
+            offsets = at_mouth.transform_points(np.stack(points))[:, :2]
+            for (along, across), stop_yaw in zip(
+                offsets.tolist(), self._stop_line_yaws.get(key, [])
+            ):
+                turn = math.degrees(abs(normalize_angle_rad(stop_yaw - yaw)))
+                near = abs(along) <= _MOUTH_MATCH_M and abs(across) <= _MOUTH_LATERAL_M
+                if near and turn <= _MOUTH_MATCH_DEG:
+                    found.append(light)
+                    break
         return found
 
     def stop_lines_by_lane(
@@ -349,10 +430,14 @@ class StopLines:
                 for waypoint in waypoints
             ]
             lanes = [(waypoint.road_id, waypoint.lane_id) for waypoint in waypoints]
+            yaws = [
+                math.radians(waypoint.transform.rotation.yaw) for waypoint in waypoints
+            ]
             if not cached:
                 # No stop waypoints: the light's own position is the best
                 # available answer, on no lane in particular.
                 cached = [to_local_pose(light.get_transform()).position]
             self._stop_line_points[key] = cached
             self._stop_line_lanes[key] = lanes
+            self._stop_line_yaws[key] = yaws
         return cached

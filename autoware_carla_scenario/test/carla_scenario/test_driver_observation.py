@@ -270,7 +270,7 @@ def test_carla_1_0_wheel_locations_in_metres_give_the_offset() -> None:
 @pytest.mark.parametrize("y", [0.0, 300.0])
 @pytest.mark.parametrize("x", [1.47, 1.53])
 def test_centimetres_in_the_band_are_not_read_as_metres(x: float, y: float) -> None:
-    """A centimetre server (mini_carla, CARLA 0.9.x) with the car about 1.5 m
+    """A centimetre server (CARLA 0.9.x) with the car about 1.5 m
     from the world origin along its heading: read as metres, the rear wheels'
     mean forward offset (x - 1.5 m, in centimetres, less x) still lands within
     5 m of the car (-4.47 m and +1.47 m), but each wheel lands tens of metres
@@ -1348,3 +1348,32 @@ def test_ego_observation_stays_yaw_only_on_a_grade() -> None:
         [10.0 * math.cos(math.radians(10)), 0.0, 10.0 * math.sin(math.radians(10))],
         atol=1e-9,
     )
+
+
+def test_a_route_line_cut_at_a_stop_ends_there() -> None:
+    """`RouteLine.cut_at`: the line ends at the station, a point put there."""
+    line = RouteLine([(float(x), 0.0, 0.0) for x in range(0, 101, 5)])
+    line.cut_at(42.0)
+    assert line.length_m == pytest.approx(42.0)
+    assert line.points[-1][0] == pytest.approx(42.0)
+    assert line.at(60.0)[0] == pytest.approx(42.0)
+
+
+@pytest.mark.parametrize("ego_x", [10.0, 30.0, 39.0, 41.0])
+def test_a_route_line_with_nowhere_to_walk_on_ends_where_it_ends(ego_x: float) -> None:
+    """A route line ending at a place to stop (``route.ego_stops``) has no lane
+    point to walk on from: the road ahead ends at its end, and once the ego is
+    there it is still two points or more, the first behind the rig."""
+    line = RouteLine([(float(x), 0.0, 0.0) for x in range(0, 101, 5)])
+    line.cut_at(40.0)
+    route = route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(ego_x, 0.0, 0.0, 0.0),
+        horizon_m=80.0,
+        resolution_m=2.0,
+        route_line=line,
+    )
+    assert len(route) >= 2
+    assert route[-1, 0] == pytest.approx(40.0 - ego_x, abs=2.1)
+    assert np.all(np.diff(route[:, 0]) > 0.0)

@@ -27,11 +27,10 @@ defined here, and
 ``environment`` and ``t4_scene.convert`` re-export them under the names they
 had (#1713); so is the metrics' scratch recording older versions wrote, and
 the ODD archive, openodd's ``ODD_ARCHIVE_SUFFIX``, which
-``ui.case_paths`` reads from here (#1748).  The path rule of
+``run_results.case_paths`` reads from here (#1748).  The path rule of
 a trajectory log and its recordings lives here too (:func:`trajectory_stem`,
-:func:`recording_path`, :func:`sensors_recording_path`), so that the checked
-``ui.web_viewer_paths`` shares it with ``rerun`` and ``rerun_lidar``, which
-re-export it under the names they had.  So do the names of the scratch files
+:func:`recording_path`, :func:`sensors_recording_path`), shared with
+``rerun`` and ``rerun_lidar``, which re-export it under the names they had.  So do the names of the scratch files
 ``rerun_lidar`` merges a run's sensors into its recording and takes them out
 of one through (:func:`run_scratch_paths`, #2582): hidden and no run's output,
 but a run killed during that merge leaves one, which

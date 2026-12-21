@@ -197,13 +197,106 @@ def test_the_manager_refuses_an_unknown_backend() -> None:
         CarlaServerManager(backend="unreal")
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [(None, None), ("  ", None), ("/maps", "/maps")],
-)
+@pytest.mark.parametrize(("value", "expected"), [(None, None), ("  ", None)])
 def test_the_maps_dir_setting(value: object, expected: str | None) -> None:
     cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": value}})
     assert run._mini_carla_maps_dir(cfg) == expected
+
+
+def test_the_maps_dir_setting_names_a_directory(tmp_path: Path) -> None:
+    cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": f" {tmp_path} "}})
+    assert run._mini_carla_maps_dir(cfg) == str(tmp_path)
+    # Its type alone: the directory is read where mini-carla runs, which for
+    # a remote launcher is not where the batch is checked (#3556).
+    cfg = OmegaConf.create({"server": {"mini_carla_maps_dir": "/no/such/maps"}})
+    assert run._mini_carla_maps_dir(cfg) == "/no/such/maps"
+
+
+def _maps_dir_cfg(maps_dir: object, **server: object) -> Any:
+    return OmegaConf.create(
+        {
+            "server": {
+                "backend": BACKEND_MINI_CARLA,
+                "mini_carla_maps_dir": maps_dir,
+                **server,
+            }
+        }
+    )
+
+
+def test_a_missing_maps_dir_setting_is_refused(tmp_path: Path) -> None:
+    # It was accepted, and mini-carla started without its maps (#3556).
+    missing = tmp_path / "no" / "maps"
+    with pytest.raises(
+        ValueError, match="server.mini_carla_maps_dir must be a directory"
+    ) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg(str(missing)))
+    assert f"{missing.resolve()} does not exist" in str(raised.value)
+    # A file is no directory either.
+    xodr = tmp_path / "Map.xodr"
+    xodr.write_text("<OpenDRIVE/>")
+    with pytest.raises(ValueError, match="server.mini_carla_maps_dir") as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg(str(xodr)))
+    assert f"{xodr.resolve()} is not a directory" in str(raised.value)
+    # An existing one, and none, pass.
+    run._check_mini_carla_maps_dir(_maps_dir_cfg(str(tmp_path)))
+    run._check_mini_carla_maps_dir(_maps_dir_cfg(None))
+
+
+def test_a_maps_dir_no_local_mini_carla_reads_is_not_checked() -> None:
+    # CARLA reads no maps directory, and a mini-carla at another host is used
+    # as it is: neither is refused for a directory missing here.
+    run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", backend="carla"))
+    run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", host="192.0.2.1"))
+    CarlaServerManager(backend=BACKEND_CARLA, mini_carla_maps_dir="/no/such/maps")
+    CarlaServerManager(
+        host="192.0.2.1",
+        backend=BACKEND_MINI_CARLA,
+        mini_carla_maps_dir="/no/such/maps",
+    )
+    with pytest.raises(ValueError, match="mini_carla_maps_dir"):
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("/no/such/maps", host="[::1]"))
+
+
+def test_an_unreadable_maps_dir_is_refused_naming_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(_path: Path) -> bool:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(Path, "is_dir", refused)
+    with pytest.raises(
+        ValueError, match=r"server\.mini_carla_maps_dir must be a directory: "
+    ) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("/maps"))
+    assert "/maps cannot be read (Permission denied)" in str(raised.value)
+
+
+def test_a_home_relative_maps_dir_setting_is_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "maps").mkdir()
+    cfg = _maps_dir_cfg("~/maps")
+    assert run._mini_carla_maps_dir(cfg) == "~/maps"
+    run._check_mini_carla_maps_dir(cfg)
+    with pytest.raises(ValueError) as raised:
+        run._check_mini_carla_maps_dir(_maps_dir_cfg("~/missing"))
+    assert str((tmp_path / "missing").resolve()) in str(raised.value)
+
+
+def test_the_manager_refuses_a_missing_maps_dir(tmp_path: Path) -> None:
+    # For API users: the maps directory was globbed and found empty (#3556).
+    missing = tmp_path / "missing"
+    with pytest.raises(
+        ValueError, match="mini_carla_maps_dir must be a directory"
+    ) as raised:
+        CarlaServerManager(backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(missing))
+    assert f"{missing.resolve()} does not exist" in str(raised.value)
+    xodr = tmp_path / "Map.xodr"
+    xodr.write_text("<OpenDRIVE/>")
+    with pytest.raises(ValueError, match="is not a directory"):
+        CarlaServerManager(backend=BACKEND_MINI_CARLA, mini_carla_maps_dir=str(xodr))
 
 
 def test_server_group_selects_mini_carla() -> None:
@@ -506,6 +599,184 @@ def test_the_queue_serves_the_map_instead_of_installing_it() -> None:
     assert queue._overwrite_xodr is False
 
 
+def test_a_borrowed_mini_carla_serves_the_map() -> None:
+    # The borrowed server's backend decides, not server_backend's default
+    # (#3555): the map is served and overwrite_xodr turned off.
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    queue = ScenarioQueue(
+        server=manager,
+        xodr_path=_XODR,
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+    )
+    assert queue._server is manager
+    assert manager._maps == {"NishishinjukuMap": str(_XODR)}
+    assert queue._overwrite_xodr is False
+    # Naming the server's own backend is no conflict.
+    again = ScenarioQueue(
+        server=CarlaServerManager(backend=BACKEND_MINI_CARLA),
+        xodr_path=_XODR,
+        map_name="NishishinjukuMap",
+        server_backend=BACKEND_MINI_CARLA,
+    )
+    assert again._server._maps == {"NishishinjukuMap": str(_XODR)}
+
+
+def test_a_borrowed_carla_installs_the_map() -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_CARLA)
+    queue = ScenarioQueue(
+        server=manager,
+        xodr_path=_XODR,
+        overwrite_xodr=True,
+        map_name="NishishinjukuMap",
+    )
+    assert manager._maps == {}
+    assert queue._overwrite_xodr is True
+
+
+@pytest.mark.parametrize(
+    ("server_backend", "given"),
+    [(BACKEND_CARLA, BACKEND_MINI_CARLA), (BACKEND_MINI_CARLA, BACKEND_CARLA)],
+)
+def test_the_queue_refuses_a_backend_other_than_the_borrowed_servers(
+    server_backend: str, given: str
+) -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=given)
+    with pytest.raises(ValueError, match="server_backend") as raised:
+        ScenarioQueue(
+            server=manager,
+            xodr_path=_XODR,
+            map_name="NishishinjukuMap",
+            server_backend=server_backend,
+        )
+    assert repr(given) in str(raised.value)
+    assert manager._maps == {}
+
+
+def test_the_queue_refuses_an_unknown_server_backend_with_a_server() -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    with pytest.raises(ValueError, match="server.backend must be one of"):
+        ScenarioQueue(
+            server=CarlaServerManager(backend=BACKEND_MINI_CARLA),
+            server_backend="unreal",
+        )
+
+
+class _Running:
+    """A launched process that has not exited."""
+
+    pid = 0
+
+    def poll(self) -> None:
+        return None
+
+
+def test_a_running_mini_carla_given_the_map_at_launch_is_started_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Served before the launch, as a queue serves an unstarted manager's map,
+    # then borrowed again by another queue while it runs: nothing to launch.
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    try:
+        manager._mini_carla_maps()  # As the launch writes them.
+        manager._process = cast(Any, _Running())
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+
+        def no_ping() -> bool:
+            raise AssertionError("a running server of its own is not pinged")
+
+        monkeypatch.setattr(manager, "_ping", no_ping)
+        manager.start()
+        assert not manager.reused
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_a_running_mini_carla_is_given_a_map_served_since() -> None:
+    # The documented pattern, `with CarlaServerManager(...) as server:
+    # ScenarioQueue(server=server, ...)`, serves the map once the server has
+    # started: it is linked into the running server's maps directory, which
+    # mini-carla reads at each load_world (#3555).
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    try:
+        maps = Path(manager._mini_carla_maps())
+        assert list(maps.iterdir()) == []
+        manager._process = cast(Any, _Running())
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+        assert [p.name for p in maps.iterdir()] == ["NishishinjukuMap.xodr"]
+        assert (maps / "NishishinjukuMap.xodr").resolve() == _XODR.resolve()
+        manager.start()  # Its own server, running with the map: nothing to do.
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_a_map_served_again_on_a_running_mini_carla_is_relinked(
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / "other.xodr"
+    other.write_text("<OpenDRIVE/>")
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("NishishinjukuMap", str(_XODR))
+    try:
+        maps = Path(manager._mini_carla_maps())
+        manager._process = cast(Any, _Running())
+        manager.serve_map("NishishinjukuMap", str(other))
+        assert [p.name for p in maps.iterdir()] == ["NishishinjukuMap.xodr"]
+        assert (maps / "NishishinjukuMap.xodr").resolve() == other.resolve()
+        manager.start()
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_a_map_the_running_mini_carla_cannot_be_given_is_refused(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+    def unwritable(src: str, dst: str) -> None:
+        raise PermissionError(13, "Permission denied", dst)
+
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    try:
+        maps = Path(manager._mini_carla_maps())
+        manager._process = cast(Any, _Running())
+        monkeypatch.setattr(server.os, "replace", unwritable)
+        ScenarioQueue(server=manager, xodr_path=_XODR, map_name="NishishinjukuMap")
+        assert "Could not offer" in caplog.text
+        assert not (maps / "NishishinjukuMap.xodr").exists()
+        with pytest.raises(RuntimeError, match="NishishinjukuMap") as raised:
+            manager.start()
+        assert "ScenarioQueue(server=...)" in str(raised.value)
+    finally:
+        manager._process = None
+        manager.stop()
+
+
+def test_serve_map_records_the_resolved_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "m.xodr").write_text("<OpenDRIVE/>")
+    monkeypatch.chdir(tmp_path)
+    manager = CarlaServerManager(backend=BACKEND_MINI_CARLA)
+    manager.serve_map("/Game/Carla/Maps/Map", "m.xodr")
+    assert manager._maps == {"Map": str((tmp_path / "m.xodr").resolve())}
+
+
 def test_the_served_maps_directory(tmp_path: Path) -> None:
     extra = tmp_path / "extra"
     extra.mkdir()
@@ -552,6 +823,7 @@ _ON_MINI_CARLA = textwrap.dedent(
     import typesafe_carla.carla as carla
     from mini_carla import free_port
 
+    from autoware_carla_scenario.actions.construction_zone import DEFAULT_PROP_BLUEPRINTS
     from autoware_carla_scenario.scenario_queue import ScenarioQueue
     from autoware_carla_scenario.server import CarlaServerManager
 
@@ -591,7 +863,28 @@ _ON_MINI_CARLA = textwrap.dedent(
         world = client.load_world("NishishinjukuMap")
         assert world.get_map().name.endswith("NishishinjukuMap"), world.get_map().name
         assert len(world.get_map().get_spawn_points()) > 0
+        # A construction zone's props are there (docs/mini_carla.md).
+        library = world.get_blueprint_library()
+        for prop in DEFAULT_PROP_BLUEPRINTS.values():
+            assert library.filter(prop), prop
     assert not manager.is_alive()
+
+    # A started manager handed to a queue (#3555): the map it serves is given
+    # to the running mini-carla.
+    with CarlaServerManager(port=free_port(), backend="mini_carla", timeout=30) as server:
+        queue = ScenarioQueue(
+            server=server,
+            tm_port=free_port(),
+            xodr_path=Path(xodr),
+            map_name="NishishinjukuMap",
+            output_dir=Path(out) / "borrowed",
+        )
+        with queue:
+            world = queue._runner._world
+            assert world.get_map().name.endswith("NishishinjukuMap"), (
+                world.get_map().name
+            )
+        assert server.is_alive()
 
     # A map given as an .xodr: served as map_name.
     queue = ScenarioQueue(

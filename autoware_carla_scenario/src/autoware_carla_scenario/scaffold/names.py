@@ -182,7 +182,6 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "carla_driver_interface",
         "cv2",  # opencv-python-headless
         "dotenv",  # python-dotenv
-        "fastapi",
         "google",  # protobuf
         "grpc",  # grpcio
         "hydra",  # hydra-core
@@ -190,7 +189,6 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "lanelet2",  # simple-lanelet2
         "lxml",
         "mini_carla",  # mini-carla
-        "multipart",  # python-multipart
         "mypy",
         "numpy",
         "omegaconf",
@@ -199,13 +197,11 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "packaging",
         "pydantic",
         "pytest",
-        "pyxodr",
-        "starlette",
+        "roadgen",
         "t4scene",
         "tomli",
         "tqdm",
         "typesafe_carla",
-        "uvicorn",
         "yaml",  # pyyaml
     }
 )
@@ -216,8 +212,7 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
 #: ``test_scaffold.py`` checks the two agree), of the framework's own
 #: companion distributions its extras pull in (``autoware-carla-scenario-rerun``
 #: of ``rerun``/``rerun-lidar``/``viewer``, ``autoware-carla-scenario-t4`` of
-#: ``t4``) and of ``typesafe-carla-toolchain`` (the Codon compiler
-#: ``typesafe-carla`` pulls in), kept as a floor under what
+#: ``t4``), kept as a floor under what
 #: ``scaffold.generator._dependency_distribution_names()`` reads off the
 #: installed metadata.  A scaffolded package whose distribution name is one of
 #: these replaces that distribution on ``uv pip install -e`` (or cannot be
@@ -228,7 +223,6 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "autoware-carla-scenario-rerun",
         "autoware-carla-scenario-t4",
         "carla-driver-interface",
-        "fastapi",
         "grpcio",
         "hydra-core",
         "jinja2",
@@ -245,20 +239,16 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "pydantic",
         "pytest",
         "python-dotenv",
-        "python-multipart",
-        "pyxodr",
         "pyyaml",
+        "roadgen",
         "scipy",
         "sentry-sdk",
         "simple-lanelet2",
-        "starlette",
         "t4scene",
         "tomli",
         "tqdm",
         "ty",
         "typesafe-carla",
-        "typesafe-carla-toolchain",
-        "uvicorn",
         "z3-solver",
     }
 )

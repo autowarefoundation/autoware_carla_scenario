@@ -74,12 +74,18 @@ along the tangent at its front bumper.
 The stop line ahead
 ------------------
 :data:`STOP_LINE_DISTANCE_M` is read along the same lane: ``s`` of the
-nearest stop line ahead -- a traffic light's, a traffic sign's, a detection
-area's or a road marking's, as a ``stop_line_offset`` binding finds them
-(:func:`~autoware_carla_scenario.utils.stop_line.regulatory_element_stop_lines`),
-on any lanelet of the lane -- less ``s`` of the ego's front bumper, up to
-:data:`AHEAD_RANGE_M`.  A stop line is placed on the lane at its middle.
-Nothing is read without a lane to read along.
+nearest stop line ahead a vehicle stops at -- a traffic light's, a stop
+sign's or a road marking's, as the map's stop-line index has them and a
+``stop_line_offset`` binding finds them
+(:class:`~autoware_carla_scenario.route.stop_index.StopLineIndex`), lying
+across any lanelet of the lane, a junction's own lines past its entry left
+out -- less ``s`` of the ego's front bumper, up to :data:`AHEAD_RANGE_M`.  A
+stop line is placed on the lanelet it lies across, where its middle
+projects (the index's station).  Nothing is read without a
+lane to read along.  This is version 2 of the measure
+(:data:`STOP_LINE_DISTANCE_VERSION`); version 1 also read a detection
+area's line, any traffic sign's, and a line inside a junction, on the
+lanelet whose element named it.
 
 These are version 2 of the vehicle-ahead measures (:attr:`Measure.version`);
 version 1 was centre to centre along the ego's heading, a vehicle counted
@@ -117,7 +123,6 @@ from .kinematics.walker_motion import WalkerVelocities, simulated_seconds
 from .metrics import _in_frame, is_metric
 from .trajectory.relative_lane import _lane_behind
 from .utils.clearance import actor_vertical_span, on_another_level
-from .utils.stop_line import regulatory_element_stop_lines
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -140,6 +145,7 @@ __all__ = [
     "PEDESTRIAN_MOVING_MS",
     "PROBE_ROLE",
     "STOP_LINE_DISTANCE_M",
+    "STOP_LINE_DISTANCE_VERSION",
     "VEHICLE_AHEAD_GAP_M",
     "VEHICLE_AHEAD_RELATIVE_SPEED_KPH",
     "VEHICLE_AHEAD_VERSION",
@@ -180,6 +186,9 @@ STOP_LINE_DISTANCE_M = "stop_line_distance_m"
 #: The version of the vehicle-ahead measures' definition (the module
 #: docstring): 2, bumper to bumper along the ego's lane on the map.
 VEHICLE_AHEAD_VERSION = 2
+#: The version of :data:`STOP_LINE_DISTANCE_M`'s definition: 2, the stop
+#: lines a vehicle stops at, as the map's stop-line index reads them.
+STOP_LINE_DISTANCE_VERSION = 2
 #: The vehicle ahead was read along the ego's lane on the Lanelet2 map.
 ALONG_LANE = "along_lane"
 #: The vehicle ahead was read along the ego's heading: no lane to read along.
@@ -1484,36 +1493,30 @@ class _StopLines:
     """``(s, lanelet)`` of every stop line on the last lane frame asked
     about, sorted by ``s``."""
 
-    frame: Optional[_LaneFrame] = None
-    at: list[tuple[float, int]] = []
+    frame: Optional[_LaneFrame]
+    at: list[tuple[float, int]]
+
+    def __init__(self) -> None:
+        self.frame = None
+        self.at = []
 
 
 _STOP_LINES = _StopLines()
 
 
 def _stop_lines_on(frame: _LaneFrame) -> list[tuple[float, int]]:
-    """``(s, lanelet)`` of the stop lines on *frame*'s lanelets, each at its
-    middle; worked out once per frame."""
+    """``(s, lanelet)`` of the stop lines a vehicle stops at lying across
+    *frame*'s lanelets, as the map's stop-line index has them
+    (:attr:`~.route.geometry.MapFeatures.stop_lines`), each at the index's
+    station for it; worked out once per frame."""
     if _STOP_LINES.frame is frame:
         return _STOP_LINES.at
-    mm = MapManager.get_instance()
-    layer = mm.lanelet_map.laneletLayer
-    offset = mm.mgrs_offset
-    seen: set[int] = set()
-    found: list[tuple[float, int]] = []
-    for lanelet_id in frame.start:
-        for element in layer[lanelet_id].regulatoryElements:
-            for line in regulatory_element_stop_lines(element, seen):
-                points = list(line)
-                if not points:
-                    continue
-                x, y = map_xy_to_carla(
-                    sum(float(p.x) for p in points) / len(points),
-                    sum(float(p.y) for p in points) / len(points),
-                    offset,
-                )
-                s, _yaw = frame.project(lanelet_id, x, y)
-                found.append((s, lanelet_id))
+    index = MapManager.get_instance().features.stop_lines
+    found = [
+        (frame.start[lanelet_id] + record.s, lanelet_id)
+        for lanelet_id in frame.start
+        for record in index.on(lanelet_id)
+    ]
     found.sort()
     _STOP_LINES.frame, _STOP_LINES.at = frame, found
     return found
@@ -1661,8 +1664,9 @@ BUILT_IN_MEASURES: dict[str, Measure] = {
             _stop_line_distance_m,
             "m",
             "Along the ego's lane on the Lanelet2 map, from its front bumper "
-            "to the nearest stop line ahead (a traffic light's, a traffic "
-            "sign's, a detection area's or a road marking's)",
+            "to the nearest stop line ahead a vehicle stops at (a traffic "
+            "light's, a stop sign's or a road marking's)",
+            STOP_LINE_DISTANCE_VERSION,
         ),
     )
 }

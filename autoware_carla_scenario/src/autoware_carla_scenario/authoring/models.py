@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
@@ -41,15 +42,20 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+from .document_migrations import document_format, migrate_document
 from .parameters import is_expression
 
 # An entity's default blueprints, the kind it acts as and its colours are
 # authoring.entity_kinds', re-exported here.
 from .entity_kinds import AUTO_MODEL as AUTO_MODEL
+from .entity_kinds import BLUEPRINT_FAMILIES as BLUEPRINT_FAMILIES
 from .entity_kinds import COLOR_KINDS as COLOR_KINDS
 from .entity_kinds import DEFAULT_MODELS as DEFAULT_MODELS
 from .entity_kinds import NAMED_COLORS as NAMED_COLORS
 from .entity_kinds import PEDESTRIAN_AUTO_MODELS as PEDESTRIAN_AUTO_MODELS
+from .entity_kinds import PROP_KINDS as PROP_KINDS
+from .entity_kinds import SIZED_KINDS as SIZED_KINDS
+from .entity_kinds import SPEED_KINDS as SPEED_KINDS
 from .entity_kinds import actor_kind as actor_kind
 from .entity_kinds import color_attribute as color_attribute
 from .registry import FieldSpec, LaneletPlace, get_action_spec, read_bool
@@ -63,9 +69,14 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "KIND_MODEL_FIELDS",
     "PEDESTRIAN_AUTO_MODELS",
+    "ChoosableKind",
     "Entity",
     "EntitySize",
+    "KindChoice",
+    "KindOption",
+    "ModelChoice",
     "DEFAULT_MODELS",
     "GATE_CRITERIA",
     "GateCoverageItem",
@@ -107,15 +118,23 @@ __all__ = [
     "FlagOrExpression",
     "NAMED_COLORS",
     "COLOR_KINDS",
+    "BLUEPRINT_FAMILIES",
+    "PROP_KINDS",
+    "SIZED_KINDS",
+    "SPEED_KINDS",
     "can_be_disabled",
     "color_attribute",
     "new_object_id",
 ]
 
-#: Bumped whenever the on-disk shape of a document changes incompatibly.
+#: Bumped whenever the on-disk shape of a document changes incompatibly, with
+#: a migration from the previous format (:mod:`.document_migrations`).
 DOCUMENT_FORMAT_VERSION = 1
 
-EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"]
+EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
+#: The kinds a :class:`KindChoice` chooses among: every kind but the ego's,
+#: which every run has as itself.
+ChoosableKind = Literal["vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]
 #: Which stack drives the ego, rendered as the framework's ``ego.entity`` key.
 #:
 #: ``autopilot`` is CARLA's TrafficManager, which is driven for the ego and
@@ -435,7 +454,9 @@ class BindingRef(_Node):
 class SValue(_Node):
     """Longitudinal spawn offset, either given outright or derived from the map.
 
-    ``mode="fixed"`` uses :attr:`value` verbatim.  ``mode="derived"`` hands the
+    ``mode="fixed"`` uses :attr:`value` verbatim -- a number, or an expression
+    over the document's parameters, so a sweep can move a spawn along its
+    lanelet.  ``mode="derived"`` hands the
     value to a :class:`BindingRef` (``sweep.bindings``), which resolves it
     per matched lanelet -- "15 m before the stop line" rather than "s = 12.5".
     :attr:`value` is still carried in derived mode: it is the concrete number
@@ -443,7 +464,9 @@ class SValue(_Node):
     """
 
     mode: Literal["fixed", "derived"] = "fixed"
-    value: float = 0.0
+    #: May be an expression over the document's parameters (``${spawn_s}``),
+    #: replaced by its number per case as the initial speed's is.
+    value: NumberOrExpression = 0.0
     binding: Optional[BindingRef] = None
 
     _not_a_bool = field_validator("value", mode="before")(_refuse_bool)
@@ -482,14 +505,6 @@ class LaneletChoice(_Node):
     def deriving(self) -> bool:
         """Whether the lanelet is worked out from the sweep's pick."""
         return self.mode == "derived"
-
-    @property
-    def binding_title(self) -> Optional[str]:
-        """The title of the binding a derived lanelet follows, if it has one."""
-        from .registry import get_binding_spec  # noqa: PLC0415
-
-        spec = get_binding_spec(self.binding.type) if self.binding else None
-        return spec.title if spec else None
 
     def sweep_constraint_dicts(self) -> list[dict[str, Any]]:
         """Return the constraint tree in ``sweep.constraints`` YAML form.
@@ -582,13 +597,123 @@ class GoalSpec(LaneletChoice):
     _not_bools = field_validator("lanelet_id", "s", mode="before")(_refuse_bool)
 
 
-class EntitySize(_Node):
-    """The size of the box an entity is to fill, in metres."""
+def _require_expression(value: str) -> str:
+    """Keep a text that is a ``${expr}``; refuse any other."""
+    if not is_expression(value):
+        raise ValueError("must be a number, or an expression written ${...}")
+    return value.strip()
 
-    length: float = Field(gt=0.0)
-    width: float = Field(gt=0.0)
+
+#: A text that is an expression over the document's parameters, ``${...}``.
+ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
+
+#: A distance or a length that may be an expression: the number keeps its
+#: bounds (checked as a float field checks them), an expression is checked
+#: once it is evaluated, at each point of the document's grid (the validator).
+NonNegativeNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+PositiveNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+
+
+class EntitySize(_Node):
+    """The size of the box an entity is to fill, in metres.
+
+    Either may be an expression over the document's parameters
+    (``docs/logical_scenarios.md``, "A road user's model in each case"), so
+    the cases of a sweep can give a ``vehicle_type: auto`` vehicle the size
+    of a car in one case and of a bus in another.
+    """
+
+    length: PositiveNumberOrExpression
+    width: PositiveNumberOrExpression
 
     _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
+
+    @property
+    def metres(self) -> tuple[float, float]:
+        """``(length, width)`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has given its numbers).
+
+        Raises:
+            ValueError: When either is still an expression.
+        """
+        if isinstance(self.length, str) or isinstance(self.width, str):
+            raise ValueError(
+                f"size {self.length} x {self.width} holds an expression: "
+                "resolve the document for a case first"
+            )
+        return self.length, self.width
+
+
+class ModelChoice(_Node):
+    """A ``vehicle_type`` chosen for each case: ``choices[by]``.
+
+    :attr:`by` is an expression over the document's parameters whose value,
+    in every case, is a whole number from 0 to ``len(choices) - 1``; the
+    blueprint (or ``auto``, ``auto:child``, ``auto:adult``) at that index is
+    the entity's ``vehicle_type`` in that case.  It is resolved with the
+    other expressions when the document is compiled
+    (:func:`~.parameters.resolve_document`), so a run sees a plain
+    ``vehicle_type``.  An ego takes none: its model is the run's
+    ``ego.vehicle_type``, which a sweep sets as any config key.
+    """
+
+    by: ExpressionText
+    choices: list[str] = Field(min_length=1)
+
+    @field_validator("choices")
+    @classmethod
+    def _check_choices(cls, value: list[str]) -> list[str]:
+        stripped = [choice.strip() for choice in value]
+        if any(not choice for choice in stripped):
+            raise ValueError("A choice must name a blueprint, not be blank")
+        return stripped
+
+
+class KindOption(_Node):
+    """One choice of a :class:`KindChoice`: a kind and the model it is
+    spawned as in the cases that choose it.
+
+    :attr:`vehicle_type`, :attr:`size` and :attr:`color` are the entity's
+    in those cases, as they would be written on an entity of that kind:
+    ``None`` leaves the kind's default blueprint (:data:`DEFAULT_MODELS`),
+    no size and the blueprint's own colour.  Each is checked, in each case
+    that chooses it, as that kind's (``docs/logical_scenarios.md``, "A road
+    user's kind in each case").
+    """
+
+    kind: ChoosableKind
+    #: The blueprint (or ``auto``, ``auto:child``, ``auto:adult``); for a
+    #: ``prop``, one ``static.prop.*`` id.
+    vehicle_type: Optional[str] = None
+    size: Optional[EntitySize] = None
+    color: Optional[str] = None
+
+
+#: The fields of an entity a :class:`KindOption` sets: its model.
+KIND_MODEL_FIELDS: tuple[str, ...] = ("vehicle_type", "size", "color")
+
+
+class KindChoice(_Node):
+    """An entity's ``kind`` chosen for each case: ``choices[by]``.
+
+    As a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an
+    expression over the document's parameters whose value, in every case, is
+    a whole number from 0 to ``len(choices) - 1``, and the
+    :class:`KindOption` at that index -- its kind and its model -- is the
+    entity's in that case.  It is resolved with the other expressions when
+    the document is compiled (:func:`~.parameters.resolve_document`), so a
+    run sees a plain ``kind`` and ``vehicle_type``.  The ego's kind is never
+    chosen: no choice may be ``ego``.
+    """
+
+    by: ExpressionText
+    choices: list[KindOption] = Field(min_length=1)
 
 
 class Entity(_Node):
@@ -623,12 +748,28 @@ class Entity(_Node):
     :attr:`size`: it is then the vehicle of the running CARLA whose bounding
     box is nearest that size, chosen when it is spawned -- whatever the
     server's version and assets -- and the kind's default where there is none.
+
+    A ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its
+    :attr:`vehicle_type` -- that a condition names by its id as it names a
+    road user (a collision's ``target``, an ``entity_distance``).  It is put
+    in the scene as a Spawn card's prop is
+    (:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the
+    entity's role: at its spawn when the run starts, or, spawned hidden, by
+    its Spawn card; a Despawn card takes it away.  Nothing drives it.
+
+    :attr:`kind` may be chosen for each case by a parameter
+    (:class:`KindChoice`); the model then goes in each choice, not on the
+    entity.
     """
 
     id: str
-    kind: EntityKind = "vehicle"
+    #: The kind, or one chosen for each case by a parameter
+    #: (:class:`KindChoice`).
+    kind: Union[EntityKind, KindChoice] = "vehicle"
     title: str = ""
-    vehicle_type: str = "vehicle.mini.cooper"
+    #: The blueprint, or one chosen for each case by a parameter
+    #: (:class:`ModelChoice`).
+    vehicle_type: Union[str, ModelChoice] = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
     #: km/h; may be an expression over the document's parameters.
@@ -676,7 +817,8 @@ class Entity(_Node):
         the mistake and change an authored value on a load-and-save round trip.
         ``model_fields_set`` is what distinguishes the two.
         """
-        if "vehicle_type" in self.model_fields_set:
+        if "vehicle_type" in self.model_fields_set or isinstance(self.kind, KindChoice):
+            # A chosen kind's model is each choice's (resolve_document).
             return self
         wanted = DEFAULT_MODELS[self.kind]
         if self.vehicle_type != wanted:
@@ -684,6 +826,39 @@ class Entity(_Node):
             # and would also mark the field as set.
             object.__setattr__(self, "vehicle_type", wanted)
         return self
+
+    @property
+    def blueprint(self) -> str:
+        """The ``vehicle_type`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for).
+
+        Raises:
+            ValueError: When a parameter still chooses it
+                (:class:`ModelChoice`).
+        """
+        if not isinstance(self.vehicle_type, str):
+            raise ValueError(
+                f"Entity {self.id!r}'s vehicle_type is chosen by "
+                f"{self.vehicle_type.by}: resolve the document for a case first"
+            )
+        return self.vehicle_type
+
+    @property
+    def concrete_kind(self) -> EntityKind:
+        """The ``kind`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for): what
+        the compiler and the run read an entity's kind as, other than whether
+        it is the ego, which no case chooses.
+
+        Raises:
+            ValueError: When a parameter still chooses it (:class:`KindChoice`).
+        """
+        if isinstance(self.kind, KindChoice):
+            raise ValueError(
+                f"Entity {self.id!r}'s kind is chosen by {self.kind.by}: "
+                "resolve the document for a case first"
+            )
+        return self.kind
 
     @property
     def display_name(self) -> str:
@@ -884,10 +1059,6 @@ class ActionNode(_Node):
     def search(self, field: str) -> Optional[LaneletChoice]:
         """Return the stored choice for the lanelet parameter *field*."""
         return self.searches.get(field)
-
-    def vertex_condition(self, vertex: int) -> Optional[VertexCondition]:
-        """Return the waypoint condition on *vertex* (counted from 1), if any."""
-        return next((g for g in self.advance_conditions if g.vertex == vertex), None)
 
     @property
     def takes_trigger(self) -> bool:
@@ -1312,29 +1483,6 @@ def _tristate_from_yaml(value: Any) -> Any:
     return value
 
 
-def _require_expression(value: str) -> str:
-    """Keep a text that is a ``${expr}``; refuse any other."""
-    if not is_expression(value):
-        raise ValueError("must be a number, or an expression written ${...}")
-    return value.strip()
-
-
-#: A text that is an expression over the document's parameters, ``${...}``.
-ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
-
-#: A route distance that may be an expression: the number keeps its bounds
-#: (checked as a float field checks them), an expression is checked once it
-#: is evaluated, at each point of the document's grid (the validator).
-NonNegativeRouteNumber = Annotated[
-    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-PositiveRouteNumber = Annotated[
-    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
-    Field(union_mode="left_to_right"),
-]
-
-
 class LengthRange(_Node):
     """An inclusive range of metres; an unset bound is open.
 
@@ -1344,10 +1492,15 @@ class LengthRange(_Node):
     searches its map.
     """
 
-    min: Optional[NonNegativeRouteNumber] = None
-    max: Optional[PositiveRouteNumber] = None
+    min: Optional[NonNegativeNumberOrExpression] = None
+    max: Optional[PositiveNumberOrExpression] = None
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
+
+    @property
+    def is_set(self) -> bool:
+        """Whether either bound is set: the range selects anything."""
+        return self.min is not None or self.max is not None
 
 
 class CountRange(_Node):
@@ -1370,13 +1523,21 @@ class LaneSegment(_Node):
     length: LengthRange = Field(default_factory=LengthRange)
     lanes_left: CountRange = Field(default_factory=CountRange)
     lanes_right: CountRange = Field(default_factory=CountRange)
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    lanes_kerb: CountRange = Field(default_factory=CountRange)
+    lanes_offside: CountRange = Field(default_factory=CountRange)
     opposite_lane: Tristate = "any"
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
+    private: Tristate = "any"
 
     _yes_no = field_validator(
-        "opposite_lane", "stop_line", "traffic_light_stop_line", mode="before"
+        "opposite_lane",
+        "stop_line",
+        "traffic_light_stop_line",
+        "private",
+        mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
     def summary(self) -> str:
@@ -1385,6 +1546,8 @@ class LaneSegment(_Node):
         for name, label in (
             ("lanes_left", "lanes left"),
             ("lanes_right", "lanes right"),
+            ("lanes_kerb", "lanes kerb side"),
+            ("lanes_offside", "lanes offside"),
         ):
             text = _range_text(getattr(self, name), "")
             if text != "any":
@@ -1395,6 +1558,7 @@ class LaneSegment(_Node):
             ("opposite_lane", "opposite lane"),
             ("stop_line", "stop line"),
             ("traffic_light_stop_line", "signal stop line"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1408,14 +1572,15 @@ class JunctionPath(_Node):
     See :class:`autoware_carla_scenario.route.model.JunctionPathSpec`.
     """
 
-    approach: Literal["same", "left", "right", "opposite"]
-    turn: Literal["left", "right", "straight"]
+    approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
+    turn: Literal["left", "right", "straight", "kerb", "offside"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
     crosses: Tristate = "any"
+    private: Tristate = "any"
 
-    _yes_no = field_validator("crosses", mode="before")(
+    _yes_no = field_validator("crosses", "private", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
     _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
@@ -1428,38 +1593,85 @@ class JunctionSegment(_Node):
     """
 
     kind: Literal["junction"] = "junction"
-    turn: Literal["any", "left", "right", "straight"] = "any"
+    turn: Literal["any", "left", "right", "straight", "kerb", "offside"] = "any"
     traffic_light: Tristate = "any"
+    traffic_light_arrow: Tristate = "any"
     crossing_from_left: Tristate = "any"
     crossing_from_right: Tristate = "any"
     crossing_from_opposite: Tristate = "any"
+    approach_from_left: Tristate = "any"
+    approach_from_right: Tristate = "any"
+    approach_from_opposite: Tristate = "any"
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    crossing_from_kerb: Tristate = "any"
+    crossing_from_offside: Tristate = "any"
+    approach_from_kerb: Tristate = "any"
+    approach_from_offside: Tristate = "any"
+    form: Literal["any", "crossroad", "t_junction", "y_junction"] = "any"
     crosswalk_entry: Tristate = "any"
     crosswalk_exit: Tristate = "any"
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
+    private: Tristate = "any"
+    # One per route.model.SIGHT_KEYS (test_route_sight checks they agree).
+    sight_left: LengthRange = Field(default_factory=LengthRange)
+    sight_right: LengthRange = Field(default_factory=LengthRange)
+    sight_opposite: LengthRange = Field(default_factory=LengthRange)
+    sight_kerb: LengthRange = Field(default_factory=LengthRange)
+    sight_offside: LengthRange = Field(default_factory=LengthRange)
 
     _yes_no = field_validator(
         "traffic_light",
+        "traffic_light_arrow",
         "crossing_from_left",
         "crossing_from_right",
         "crossing_from_opposite",
+        "approach_from_left",
+        "approach_from_right",
+        "approach_from_opposite",
+        "crossing_from_kerb",
+        "crossing_from_offside",
+        "approach_from_kerb",
+        "approach_from_offside",
         "crosswalk_entry",
         "crosswalk_exit",
+        "private",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
         parts = [f"junction, turn {self.turn}"]
-        if self.length.min is not None or self.length.max is not None:
+        if self.form != "any":
+            parts.append(f"form {self.form}")
+        from ..route.model import SIGHT_KEYS, sight_bounds  # noqa: PLC0415
+
+        if self.length.is_set:
             parts.append(f"length {_range_text(self.length, 'm')}")
+        for key in SIGHT_KEYS:
+            # As the search reads it: a range holding every sight distance
+            # asks for nothing.
+            wanted: LengthRange = getattr(self, key)
+            low, high = sight_bounds(wanted.min, wanted.max)
+            if low is not None or high is not None:
+                shown = _range_text(LengthRange(min=low, max=high), "m")
+                parts.append(f"sight {key.removeprefix('sight_')} {shown}")
         for name, label in (
             ("traffic_light", "traffic light"),
+            ("traffic_light_arrow", "arrow for the turn"),
             ("crossing_from_left", "crossing from left"),
             ("crossing_from_right", "crossing from right"),
             ("crossing_from_opposite", "crossing from opposite"),
+            ("approach_from_left", "way in from left"),
+            ("approach_from_right", "way in from right"),
+            ("approach_from_opposite", "way in from opposite"),
+            ("crossing_from_kerb", "crossing from kerb side"),
+            ("crossing_from_offside", "crossing from offside"),
+            ("approach_from_kerb", "way in from kerb side"),
+            ("approach_from_offside", "way in from offside"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
+            ("private", "private area"),
         ):
             value = getattr(self, name)
             if value != "any":
@@ -1470,6 +1682,8 @@ class JunctionSegment(_Node):
                 text += f" (path {path.path} from the left)"
             if path.crosses != "any":
                 text += f" (crosses the ego's way: {path.crosses})"
+            if path.private != "any":
+                text += f" (private area: {path.private})"
             for name in ("before", "after"):
                 reach = _range_text(getattr(path, name), "m")
                 if reach != "any":
@@ -1506,6 +1720,56 @@ RouteSegment = Annotated[
 ]
 
 
+#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
+#: ``Literal`` is read by the static check (test_route_traffic_names holds
+#: the two together).
+PlacementSide = Literal["left", "right", "kerb", "opposite"]
+
+
+def _validate_placement_side(value: Any) -> str:
+    """A placement's side as the route search reads it
+    (``route.model.parse_placement_side``: ``offside`` is ``opposite``)."""
+    from ..route.model import parse_placement_side  # noqa: PLC0415
+
+    return parse_placement_side("side", value)
+
+
+class EgoStop(_Node):
+    """A place along the route where the ego stops on its way, and for how
+    long: a route bus at a bus stop (``route.model.EgoStopSpec``).
+
+    Attributes:
+        anchor: The named point ``ds`` counts from; ``None`` the route's start.
+        ds: Metres along the route from the anchor.
+        offset: Metres off the lane's centreline, positive towards *side*.
+        side: The side a positive offset is towards: ``left``, ``right``,
+            ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``;
+            ``offside`` is read as ``opposite``).
+        dwell_s: Seconds the ego stands there before it drives on.
+    """
+
+    anchor: Optional[str] = None
+    ds: float = Field(default=0.0, allow_inf_nan=False)
+    offset: float = Field(default=0.0, allow_inf_nan=False)
+    side: PlacementSide = "left"
+    dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+
+    _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
+        _refuse_bool
+    )
+    _read_side = field_validator("side", mode="before")(_validate_placement_side)
+
+    @field_validator("anchor")
+    @classmethod
+    def _check_anchor(cls, value: Optional[str]) -> Optional[str]:
+        from ..route.model import parse_anchor  # noqa: PLC0415
+
+        if value is None or not value.strip():
+            return None
+        parse_anchor(value)
+        return value.strip()
+
+
 class RouteSearch(_Node):
     """A logical scenario's route: the ego's drive as a pattern of road.
 
@@ -1522,24 +1786,36 @@ class RouteSearch(_Node):
         segments: The pattern, in driving order.
         ego_spawn_s: Where the ego spawns, metres along the route from its
             start.
+        ego_spawn_d_lane: How many same-direction lanes across from the route
+            the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one
+            away): an ego that must change lanes to follow the route.
+        ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,
+            as an ego stop's ``side``.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
         max_matches: How many matches the search returns at most.
         seed: Shuffle the matches with this seed before ``max_matches`` cuts
             the list; ``None`` keeps them sorted by lanelet ids.
+        ego_stops: Where along the route the ego stops on its way to its
+            goal, in order, ahead of its spawn.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
     #: May be an expression over the document's parameters, as a length is.
-    ego_spawn_s: NonNegativeRouteNumber = 0.0
+    ego_spawn_s: NonNegativeNumberOrExpression = 0.0
+    ego_spawn_d_lane: int = 0
+    ego_spawn_side: PlacementSide = "left"
     ego_goal: bool = True
-    ego_goal_margin: NonNegativeRouteNumber = 0.0
+    ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
+    ego_stops: list[EgoStop] = Field(default_factory=list)
 
-    @field_validator("match_index", "max_matches", "seed", mode="before")
+    @field_validator(
+        "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
+    )
     @classmethod
     def _not_a_bool(cls, value: Any) -> Any:
         """Refuse ``true`` / ``false`` for a count, which pydantic reads as 1 / 0.
@@ -1553,6 +1829,9 @@ class RouteSearch(_Node):
     _distance_not_a_bool = field_validator(
         "ego_spawn_s", "ego_goal_margin", mode="before"
     )(_refuse_bool)
+    _read_side = field_validator("ego_spawn_side", mode="before")(
+        _validate_placement_side
+    )
 
     @property
     def junction_count(self) -> int:
@@ -1565,19 +1844,59 @@ class RouteSearch(_Node):
         A junction segment that asks for no other path says nothing about
         ``paths``, as it did before they existed.
         """
-        out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
-        for segment in out.get("segments", []):
+        out = _without_defaults(
+            self,
+            cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True)),
+        )
+        if "ego_stops" in out:
+            out["ego_stops"] = [
+                _without_defaults(stop, dumped)
+                for stop, dumped in zip(self.ego_stops, out["ego_stops"])
+            ]
+        for model, segment in zip(self.segments, out.get("segments", [])):
             if segment.get("paths") == []:
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
-            for path in segment.get("paths", []):
-                for name in ("before", "after"):
-                    if path.get(name) == {}:
-                        del path[name]
-                if path.get("crosses") == "any":
-                    del path["crosses"]
+            if isinstance(model, JunctionSegment) and "paths" in segment:
+                segment["paths"] = [
+                    _without_defaults(path, dumped)
+                    for path, dumped in zip(model.paths, segment["paths"])
+                ]
         return out
+
+
+#: What :meth:`RouteSearch.to_sweep_dict` writes of a route search, an ego
+#: stop and a junction path even when it holds its default: the keys it
+#: always wrote, which a Hydra override (``sweep.route.max_matches=...``)
+#: may set without a ``+``.  Any other key is left out at its default.
+_SWEEP_ALWAYS_WRITTEN: dict[type[_Node], frozenset[str]] = {
+    RouteSearch: frozenset(
+        {
+            "segments",
+            "ego_spawn_s",
+            "ego_goal",
+            "ego_goal_margin",
+            "match_index",
+            "max_matches",
+        }
+    ),
+    EgoStop: frozenset({"ds", "offset", "dwell_s"}),
+    JunctionPath: frozenset({"approach", "turn", "path"}),
+}
+
+
+def _without_defaults(model: _Node, dumped: dict[str, Any]) -> dict[str, Any]:
+    """*dumped* (*model* as JSON) without the keys that hold their default,
+    but those :data:`_SWEEP_ALWAYS_WRITTEN` keeps."""
+    keep = _SWEEP_ALWAYS_WRITTEN[type(model)]
+    fields = type(model).model_fields
+    return {
+        key: value
+        for key, value in dumped.items()
+        if key in keep
+        or getattr(model, key) != fields[key].get_default(call_default_factory=True)
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1837,6 +2156,17 @@ class ScenarioDocument(_Node):
     ui: UiLayout = Field(default_factory=UiLayout)
 
     _version_not_a_bool = field_validator("version", mode="before")(_refuse_bool)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, data: Any) -> Any:
+        """A document in an older format, brought to the current one
+        (:mod:`.document_migrations`); one in a newer format is refused."""
+        if not isinstance(data, Mapping):
+            return data
+        if document_format(data) == DOCUMENT_FORMAT_VERSION:
+            return data
+        return migrate_document(data, DOCUMENT_FORMAT_VERSION)
 
     @field_validator("id")
     @classmethod
@@ -2270,11 +2600,22 @@ class ScenarioDocument(_Node):
         out = self.model_dump(mode="json", by_alias=True)
         # Written only where it says something: a document from before the
         # switch existed dumps (and digests) as it did.
-        for entity in out["entities"]:
+        for entity, model in zip(out["entities"], self.entities):
             if entity.get("enabled") is True:
                 entity.pop("enabled")
             if entity.get("color") is None:
                 entity.pop("color", None)
+            if isinstance(model.kind, KindChoice):
+                # The model is each choice's: what the entity holds is no
+                # one's, and a choice says only what it sets.
+                if "vehicle_type" not in model.model_fields_set:
+                    entity.pop("vehicle_type", None)
+                if entity.get("size") is None:
+                    entity.pop("size", None)
+                for option in entity["kind"]["choices"]:
+                    for key in KIND_MODEL_FIELDS:
+                        if option.get(key) is None:
+                            option.pop(key, None)
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")

@@ -27,7 +27,7 @@ from carla_driver_interface.protocol import (
     pack_renderer_data,
 )
 
-from autoware_carla_scenario.driver import egodriver_client
+from autoware_carla_scenario.driver import egodriver_client, hdmap_files
 from autoware_carla_scenario.driver.base import (
     DRIVER_TRANSPORTS,
     DriverClientConfig,
@@ -100,8 +100,9 @@ def policies(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, BaseDriver]]
     """``driver.policy`` names resolved to test policies, loaded afresh per test."""
     loaded: Dict[str, BaseDriver] = {}
 
-    def load(spec: str) -> BaseDriver:
+    def load(spec: str, **settings: Any) -> BaseDriver:
         loaded[spec] = _Refuses() if spec.startswith("refuses") else _Records()
+        loaded[spec].settings = settings  # type: ignore[attr-defined]
         return loaded[spec]
 
     monkeypatch.setattr(egodriver_client, "load_policy", load)
@@ -143,6 +144,8 @@ def _session(transport: str, spec: str) -> List[Any]:
         transport=transport,
         cameras=(),
         timeout_s=10.0,
+        # The renderer data names a map no set is written for.
+        map_dir=False,
     )
     client = EgoDriverGrpcClient(config)
     answers: List[Any] = []
@@ -204,6 +207,53 @@ def test_unix_without_a_policy_dials_a_unix_address() -> None:
         DriverClientConfig(transport="unix", address="localhost:50051")
     DriverClientConfig(transport="unix", address="unix:///run/policy.sock")
     DriverClientConfig(transport="unix", policy="route_follower")  # serves its own
+
+
+def test_policy_settings_are_for_a_policy_the_run_serves() -> None:
+    with pytest.raises(ValueError, match="driver.policy_settings builds the policy"):
+        DriverClientConfig(policy_settings="settings.yaml")
+    with pytest.raises(ValueError, match="driver.policy_settings must be a non-empty"):
+        DriverClientConfig(policy="records", policy_settings="")
+
+
+@pytest.mark.parametrize("transport", DRIVER_TRANSPORTS)
+def test_a_policy_the_run_serves_is_built_with_its_settings(
+    policies: Dict[str, BaseDriver], transport: str, tmp_path: Path
+) -> None:
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(
+        "config:\n  cruise_speed_mps: 11.1\n  limits: {max_accel_mps2: 1.0}\n"
+    )
+    config = DriverClientConfig(
+        policy="records",
+        policy_settings=str(settings),
+        transport=transport,
+        cameras=(),
+    )
+    egodriver_client._open_channel(config)[0].close()
+    assert policies["records"].settings == {  # type: ignore[attr-defined]
+        "config": {"cruise_speed_mps": 11.1, "limits": {"max_accel_mps2": 1.0}}
+    }
+
+
+def test_no_policy_settings_builds_the_policy_with_none(
+    policies: Dict[str, BaseDriver],
+) -> None:
+    egodriver_client._open_channel(
+        DriverClientConfig(policy="records", transport="direct", cameras=())
+    )[0].close()
+    assert policies["records"].settings == {}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("text", ["", "- a list\n", "1: not a name\n"])
+def test_policy_settings_hold_keyword_arguments(tmp_path: Path, text: str) -> None:
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(text)
+    if not text:
+        assert egodriver_client.policy_settings(str(settings)) == {}
+        return
+    with pytest.raises(ValueError, match="must hold a mapping"):
+        egodriver_client.policy_settings(str(settings))
 
 
 # -- the same policy, however reached -------------------------------------------------
@@ -268,7 +318,8 @@ def test_a_policy_the_run_serves_reads_the_runs_map_dir(
 def test_a_policy_keeps_the_map_dir_it_names(
     policies: Dict[str, BaseDriver], tmp_path: Path
 ) -> None:
-    egodriver_client._policy("records").map_dir = "/its/own"
+    # As the run asks for it: lru_cache keys _policy("records") apart from this.
+    egodriver_client._policy("records", None).map_dir = "/its/own"
     egodriver_client._open_channel(
         DriverClientConfig(
             policy="records", transport="direct", map_dir=str(tmp_path), cameras=()
@@ -277,13 +328,31 @@ def test_a_policy_keeps_the_map_dir_it_names(
     assert policies["records"].map_dir == "/its/own"
 
 
-def test_no_map_dir_leaves_the_policy_without_one(
+def test_a_false_map_dir_leaves_the_policy_without_one(
     policies: Dict[str, BaseDriver],
 ) -> None:
     egodriver_client._open_channel(
-        DriverClientConfig(policy="records", transport="direct", cameras=())
+        DriverClientConfig(
+            policy="records", transport="direct", cameras=(), map_dir=False
+        )
     )[0].close()
     assert policies["records"].map_dir is None
+
+
+@pytest.mark.parametrize("transport", ["tcp", "direct"])
+def test_an_unset_map_dir_lends_the_policy_the_default_one(
+    policies: Dict[str, BaseDriver],
+    transport: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The map is passed by default (#3621): the policy reads the user cache's
+    map sets, where the run writes them."""
+    monkeypatch.setattr(hdmap_files, "default_map_dir", lambda: tmp_path / "maps")
+    egodriver_client._open_channel(
+        DriverClientConfig(policy="records", transport=transport, cameras=())
+    )[0].close()
+    assert policies["records"].map_dir == str(tmp_path / "maps")
 
 
 def test_direct_keeps_one_policy_for_every_scenario(

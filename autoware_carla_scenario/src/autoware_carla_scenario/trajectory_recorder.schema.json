@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:autoware-carla-scenario:schema:trajectory",
   "title": "TrajectoryRecord",
-  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-six records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
+  "description": "One line of a run's `{stem}.trajectory.jsonl`, written by `autoware_carla_scenario.trajectory_recorder.TrajectoryRecorder`, format version 2: one of twenty-eight records, told apart by `type`. Units, frames and the order of a file: docs/trajectory_log.md.",
   "x-schema-version": 2,
   "oneOf": [
     {
@@ -31,6 +31,12 @@
     },
     {
       "$ref": "#/definitions/ActorGoneRecord"
+    },
+    {
+      "$ref": "#/definitions/PropRecord"
+    },
+    {
+      "$ref": "#/definitions/PropGoneRecord"
     },
     {
       "$ref": "#/definitions/TickRecord"
@@ -96,6 +102,8 @@
       "actor": "#/definitions/ActorRecord",
       "rear_axle": "#/definitions/RearAxleRecord",
       "actor_gone": "#/definitions/ActorGoneRecord",
+      "prop": "#/definitions/PropRecord",
+      "prop_gone": "#/definitions/PropGoneRecord",
       "tick": "#/definitions/TickRecord",
       "turn_indicators": "#/definitions/TurnIndicatorsRecord",
       "markers": "#/definitions/MarkersRecord",
@@ -522,6 +530,90 @@
       ],
       "additionalProperties": false
     },
+    "PropRecord": {
+      "title": "PropRecord",
+      "description": "A prop (`static.prop.*`: a cone, a barrier, a sign -- one a `SpawnAction` or a `ConstructionZoneAction` put down), written right before the first tick it is in, and again before each tick on which it has moved more than 0.05 m or turned more than 1 deg from the pose its last `prop` record holds (knocked aside). A prop is static: it is in no tick, and each `prop` record holds until the next of its `id`; `prop_gone` says when it went. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "prop"
+        },
+        "frame": {
+          "description": "The CARLA frame of the tick it belongs to: the `frame` of a tick record (or of a tick left out for having no vehicle or walker in it).",
+          "$ref": "#/definitions/SafeUInt"
+        },
+        "t": {
+          "description": "That tick's simulated time, seconds since the scenario clock started.",
+          "type": "number"
+        },
+        "id": {
+          "$ref": "#/definitions/ActorId"
+        },
+        "type_id": {
+          "description": "The CARLA blueprint id; starts with \"static.prop.\".",
+          "type": "string",
+          "pattern": "^static\\.prop\\."
+        },
+        "name": {
+          "description": "The name the action that put it down gave it (a `ConstructionZoneAction`'s are its label and a number); null for a prop no action added.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extent": {
+          "description": "The bounding box's half size (x forward, y right, z up), metres.",
+          "$ref": "#/definitions/Vector3"
+        },
+        "center": {
+          "description": "The bounding box centre's offset from the actor origin, in the actor's own frame, metres.",
+          "$ref": "#/definitions/Vector3"
+        },
+        "pose": {
+          "$ref": "#/definitions/PropPose"
+        }
+      },
+      "required": [
+        "type",
+        "frame",
+        "t",
+        "id",
+        "type_id",
+        "name",
+        "extent",
+        "center",
+        "pose"
+      ],
+      "additionalProperties": false
+    },
+    "PropGoneRecord": {
+      "title": "PropGoneRecord",
+      "description": "A prop that is no longer in the world (removed by a `DespawnAction`, its zone's end, or the run's), written right before the first tick it is missing from. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "prop_gone"
+        },
+        "id": {
+          "$ref": "#/definitions/ActorId"
+        },
+        "frame": {
+          "description": "The CARLA frame of the tick it belongs to: the `frame` of a tick record (or of a tick left out for having no vehicle or walker in it).",
+          "$ref": "#/definitions/SafeUInt"
+        },
+        "t": {
+          "description": "That tick's simulated time, seconds since the scenario clock started.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "frame",
+        "t"
+      ],
+      "additionalProperties": false
+    },
     "TickRecord": {
       "title": "TickRecord",
       "description": "The world right after one `world.tick()` (20 Hz). A tick without any vehicle or walker is not written, so `frame` and `t` can skip.",
@@ -758,6 +850,10 @@
           "type": "string",
           "contentEncoding": "base64"
         },
+        "local_map": {
+          "type": "string",
+          "description": "Path to the driver map set's Lanelet2 file in local coordinates, when used."
+        },
         "map_sha256": {
           "type": "string"
         },
@@ -793,7 +889,7 @@
     },
     "ControlRecord": {
       "title": "ControlRecord",
-      "description": "One newly received T4Scene control target when planning and control use independent rates.",
+      "description": "One newly received T4Scene control target.",
       "type": "object",
       "properties": {
         "type": {
@@ -1369,7 +1465,7 @@
     },
     "SpawnRecord": {
       "title": "SpawnRecord",
-      "description": "A `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule): put on its place, physics on, moving at its speed. Written on the tick it fired; the entity's `actor` record came earlier, when it was first seen hidden. A prop the action adds is not an entity and has no record. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "description": "A `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule): put on its place, physics on, moving at its speed. Written on the tick it fired; the entity's `actor` record came earlier, when it was first seen hidden. A prop the action adds is not an entity: a `prop` record says where it stands. Added in version 2, which a reader of version 2 that does not know it skips.",
       "type": "object",
       "properties": {
         "type": {
@@ -1762,6 +1858,57 @@
       ],
       "additionalItems": false,
       "minItems": 10
+    },
+    "PropPose": {
+      "title": "PropPose",
+      "description": "[x, y, z, roll, pitch, yaw]: the prop origin's location in the world frame (m) and its rotation (deg). A value that is not finite (NaN or infinity, as CARLA may report one) is written as null, as JSON has no such number: a reader takes null for an unknown value.",
+      "type": "array",
+      "items": [
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "x (m)"
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "y (m)"
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "z (m)"
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "roll (deg)"
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "pitch (deg)"
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "yaw (deg)"
+        }
+      ],
+      "additionalItems": false,
+      "minItems": 6
     },
     "VehicleControl": {
       "title": "VehicleControl",

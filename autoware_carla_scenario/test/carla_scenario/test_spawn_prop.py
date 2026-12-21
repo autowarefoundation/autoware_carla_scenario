@@ -18,6 +18,7 @@ import pytest
 
 from autoware_carla_scenario import DespawnAction, SpawnAction
 from autoware_carla_scenario.actions import spawn as prop_module
+from autoware_carla_scenario.actions.base import check_required_blueprints
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from autoware_carla_scenario.trajectory.model import RelativeLanePose
 
@@ -174,6 +175,51 @@ def test_what_cannot_be_added() -> None:
     # Relative to an entity that is not in the world: nowhere to stand.
     assert not _add("y", RelativeLanePose(ds=5.0, entity_ref="npc1")).apply(world)  # type: ignore[arg-type]
     assert world.spawned == [] and prop_module.standing_props() == []
+
+
+@pytest.mark.parametrize("entity", ["", "   ", "\t\n"])
+def test_a_blank_entity_name_is_none(entity: str) -> None:
+    # It would bring in nothing, said only when it fires (#3797).
+    where = CarlaWorldPose(0.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match="one of the two"):
+        SpawnAction(entity)
+    with pytest.raises(ValueError, match="one of the two"):
+        SpawnAction(entity, name="  ", position=where)
+    with pytest.raises(ValueError, match="a prop entity is put in by its role"):
+        SpawnAction(entity, actor_prop="static.prop.trafficcone01", name="cone")
+    # With a prop name, as a blank prop name beside an entity is none: the prop.
+    with pytest.raises(ValueError, match="adding prop 'cone' needs a position"):
+        SpawnAction(entity, name="cone")
+    added = SpawnAction(entity, name="cone", position=where)
+    assert added.entity_name == ""
+
+
+def test_a_prop_the_server_does_not_have_is_refused_at_setup() -> None:
+    world = _World()
+    missing = _add(
+        "x",
+        CarlaWorldPose(0.0, 0.0, 0.0, 0.0),
+        blueprint="static.prop.no_such",
+        label="the_cone",
+    )
+    assert missing.required_blueprints() == {
+        "the_cone": frozenset({"static.prop.no_such"})
+    }
+    with pytest.raises(ValueError, match="cannot be run on this server") as raised:
+        check_required_blueprints([missing], world)  # type: ignore[arg-type]
+    assert "the_cone" in str(raised.value)
+    assert "'static.prop.no_such'" in str(raised.value)
+    # A prop the server has, and an entity's spawn, pass.
+    check_required_blueprints(
+        [_add("y", CarlaWorldPose(0.0, 0.0, 0.0, 0.0)), SpawnAction("npc1")],
+        world,  # type: ignore[arg-type]
+    )
+    assert SpawnAction("npc1").required_blueprints() == {}
+
+
+def test_no_action_needing_a_blueprint_reads_no_library() -> None:
+    world = SimpleNamespace()  # no get_blueprint_library
+    check_required_blueprints([SpawnAction("npc1")], world)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

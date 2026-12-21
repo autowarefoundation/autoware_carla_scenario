@@ -33,10 +33,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..templating import code_environment
 from ..text_escape import toml_string
@@ -72,6 +74,9 @@ from .wheelhouse import (
     pythons_admitted_by,
 )
 
+if TYPE_CHECKING:
+    from .package_lock import LockTemplate
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -86,8 +91,15 @@ __all__ = [
 #: and the Hydra config inside the package module, so that they reach the wheel,
 #: and added the ``wheelhouse`` section.  Version 3 turned that section's
 #: ``python`` into a list: a wheelhouse is built for every interpreter the
-#: package supports, not just the exporting one.
-MANIFEST_FORMAT_VERSION = 3
+#: package supports, not just the exporting one.  Version 4 added
+#: ``generated``: every file the export wrote, so that an upgrade
+#: (:mod:`.package_upgrade`) knows which files are the generator's to replace
+#: or remove and which are the package author's own.
+MANIFEST_FORMAT_VERSION = 4
+
+#: Where an exported package's upgrade workflow goes: the
+#: upgrade-scenario-package action, on a schedule (templates/upgrade_workflow.yml.jinja).
+UPGRADE_WORKFLOW_PATH = ".github/workflows/upgrade-scenario-package.yml"
 
 #: Directory holding the ``*.jinja`` templates for a generated package.
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -194,11 +206,19 @@ def _requires_python() -> str:
     return f">={major}.{minor},<{major}.{minor + 1}"
 
 
+#: The interpreter an export records, when it is not this one: an export
+#: from a lock template records the one that locked the template.
+_RECORDED_PYTHON: ContextVar[Optional[str]] = ContextVar(
+    "_RECORDED_PYTHON", default=None
+)
+
+
 def _python_version() -> str:
-    """Return the exporting interpreter's exact version, e.g. ``3.10.20``."""
+    """Return the exporting interpreter's exact version, e.g. ``3.10.20``
+    (the template's, for an export from a lock template)."""
     import platform  # noqa: PLC0415
 
-    return platform.python_version()
+    return _RECORDED_PYTHON.get() or platform.python_version()
 
 
 def _required_environments() -> list[str]:
@@ -231,11 +251,8 @@ def _required_environments() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _render_source_entry(pin: Pin) -> str:
-    """Return the inline ``[tool.uv.sources]`` body for *pin*, or an empty string."""
-    source = pin.uv_source()
-    if source is None:
-        return ""
+def _render_source_entry(source: dict[str, Any]) -> str:
+    """Return an inline table body for a uv source."""
     parts = []
     for key, value in source.items():
         if isinstance(value, bool):
@@ -245,8 +262,8 @@ def _render_source_entry(pin: Pin) -> str:
     return ", ".join(parts)
 
 
-def _checkout_pins() -> list[Pin]:
-    """Carry unreleased SDK and driver sources into a standalone scenario lock.
+def _checkout_sources() -> dict[str, dict[str, Any]]:
+    """Carry the SDK and driver sources into a standalone scenario lock.
 
     uv reads sources from the project being locked. A wheel intentionally
     contains only named requirements so pip can install it from a wheelhouse.
@@ -259,16 +276,11 @@ def _checkout_pins() -> list[Pin]:
     project = framework_source_root() / "pyproject.toml"
     manifest = tomllib.loads(project.read_text(encoding="utf-8"))
     sources = manifest.get("tool", {}).get("uv", {}).get("sources", {})
-    return [
-        Pin(
-            distribution=name,
-            kind="git",
-            repository=source["git"],
-            commit=source["rev"],
-        )
+    return {
+        name: source
         for name, source in sources.items()
-        if name in ("t4scene", "carla-driver-interface") and "rev" in source
-    ]
+        if name in ("t4scene", "carla-driver-interface")
+    }
 
 
 def _template_context(
@@ -277,13 +289,18 @@ def _template_context(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: Optional[str] = None,
+    upgrade_workflow: bool = False,
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
-    generated_at = utc_timestamp()
-    pins = [pin]
-    if pin.kind != "version":
-        pins.extend(_checkout_pins())
-    sources = [(p.distribution, _render_source_entry(p)) for p in pins]
+    if generated_at is None:
+        generated_at = utc_timestamp()
+    # uv ignores a dependency's own sources when locking a standalone project.
+    sources = {}
+    if (source := pin.uv_source()) is not None:
+        sources[pin.distribution] = source
+    checkout = _checkout_sources() if pin.kind != "version" else {}
+    sources.update(checkout)
 
     context: dict[str, Any] = {
         **names,
@@ -291,9 +308,11 @@ def _template_context(
         or f"{document.title} scenario, authored with the Scenario Editor.",
         "package_version": PACKAGE_VERSION,
         "requires_python": _requires_python(),
-        "requirements": [p.requirement() for p in pins],
-        "sources": [(name, body) for name, body in sources if body],
-        "pin_summaries": [(p.distribution, _pin_summary(p)) for p in pins],
+        "requirements": [pin.requirement(), *checkout],
+        "sources": [
+            (name, _render_source_entry(source)) for name, source in sources.items()
+        ],
+        "pin_summaries": [(pin.distribution, _pin_summary(pin))],
         "pin_note": _pin_note(pin),
         "uv_required_version": uv_version,
         "required_environments": _required_environments(),
@@ -312,6 +331,7 @@ def _template_context(
         "pass_count": len(document.assertions.pass_conditions),
         "fail_count": len(document.assertions.fail_conditions),
         "warnings": warnings,
+        "upgrade_workflow": UPGRADE_WORKFLOW_PATH if upgrade_workflow else None,
     }
     return context
 
@@ -323,18 +343,33 @@ def _write_readme(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    generated_at: str,
+    upgrade_workflow: bool = False,
 ) -> None:
     """Render the package's ``README.md`` with the caveats in *warnings*.
 
     :func:`export_package` renders it again once the self check and the
     wheelhouse step have added theirs, so that its caveats are the manifest's
-    ``notes`` (#2733).
+    ``notes`` (#2733), and its time is the manifest's ``generated_at``.
     """
     env = code_environment(TEMPLATES_DIR)
-    context = _template_context(document, names, pin, uv_version, warnings)
+    context = _template_context(
+        document, names, pin, uv_version, warnings, generated_at, upgrade_workflow
+    )
     (root / "README.md").write_text(
         env.get_template("README.md.jinja").render(**context), encoding="utf-8"
     )
+
+
+def _upgrade_cron(scenario_id: str) -> str:
+    """A weekly schedule for the upgrade workflow, at a time of its own per
+    scenario (so the packages of one organisation do not all run at once,
+    and none on the hour, when GitHub's scheduler is busiest)."""
+    spread = zlib.crc32(scenario_id.encode("utf-8"))
+    minute = 1 + spread % 58
+    hour = (spread // 58) % 24
+    weekday = 1 + (spread // (58 * 24)) % 5
+    return f"{minute} {hour} * * {weekday}"
 
 
 def _write_package_tree(
@@ -344,12 +379,21 @@ def _write_package_tree(
     pin: Pin,
     uv_version: Optional[str],
     warnings: list[str],
+    upgrade_workflow: bool = True,
 ) -> dict[str, str]:
-    """Render every file of the package under *root*.  Returns the file map."""
+    """Render every file of the package under *root*.  Returns the file map.
+
+    *upgrade_workflow* adds the workflow that upgrades the package on a
+    schedule (:data:`UPGRADE_WORKFLOW_PATH`), for a package pinned to a
+    release: the action it runs is that release's.
+    """
     env = code_environment(TEMPLATES_DIR)
     package_name = names["package_name"]
     scenario_id = names["scenario_id"]
-    context = _template_context(document, names, pin, uv_version, warnings)
+    with_workflow = upgrade_workflow and pin.kind == "version" and bool(pin.version)
+    context = _template_context(
+        document, names, pin, uv_version, warnings, upgrade_workflow=with_workflow
+    )
 
     files = {
         "pyproject.toml.jinja": "pyproject.toml",
@@ -397,6 +441,18 @@ def _write_package_tree(
         map_path.write_text(map_config, encoding="utf-8")
         map_files["map_config"] = map_rel
 
+    if with_workflow:
+        workflow_path = root / UPGRADE_WORKFLOW_PATH
+        workflow_path.parent.mkdir(parents=True, exist_ok=True)
+        workflow_path.write_text(
+            env.get_template("upgrade_workflow.yml.jinja").render(
+                framework_version=pin.version,
+                upgrade_cron=_upgrade_cron(scenario_id),
+            ),
+            encoding="utf-8",
+        )
+        map_files["upgrade_workflow"] = UPGRADE_WORKFLOW_PATH
+
     (root / ".gitignore").write_text(
         "# uv.lock is intentionally tracked: it is what makes this package\n"
         "# reproducible. Everything below is build output.\n"
@@ -427,6 +483,8 @@ def _build_manifest(
     files: dict[str, str],
     wheelhouse: Optional[Wheelhouse],
     warnings: list[str],
+    generated: list[str],
+    upgrade_workflow: bool = True,
 ) -> dict[str, Any]:
     """Return the machine-readable manifest for the exported package.
 
@@ -474,6 +532,10 @@ def _build_manifest(
             "generated_at": utc_timestamp(),
         },
         "files": files,
+        "generated": generated,
+        # Whether the export was asked for the upgrade workflow: an upgrade
+        # keeps the choice (package_upgrade).
+        "upgrade_workflow": upgrade_workflow,
         "notes": notes,
     }
 
@@ -600,6 +662,17 @@ def _strip_build_output(root: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _generated_files(root: Path, files: dict[str, str]) -> list[str]:
+    """Every file of the package under *root* the export writes, as sorted
+    POSIX paths relative to it: what is there once the build output is
+    stripped, plus the README and the manifest, written last."""
+    found = {
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    }
+    found.update(("README.md", files["manifest"]))
+    return sorted(found)
+
+
 def _self_check(
     staging: Path,
     *,
@@ -656,7 +729,8 @@ def _wheelhouse_manifest(
     package is a build input the editor deletes.  Whoever reads the copy that
     travels is standing in the wheelhouse, where none of those paths resolve --
     the manifest is at the root, and the document and Hydra config are inside
-    the scenario's own wheel rather than files of their own.
+    the scenario's own wheel rather than files of their own.  Its list of
+    generated files is the package's, so it is left out.
     """
     prefix = wheelhouse.distribution.replace("-", "_")
     wheel = next(
@@ -671,6 +745,8 @@ def _wheelhouse_manifest(
         # installed scenario self-contained.
         "scenario_wheel": wheel,
     }
+    # The package's files, which the wheelhouse does not hold.
+    travelling.pop("generated", None)
     return travelling
 
 
@@ -718,6 +794,15 @@ def _staging_dir(parent: Path, prefix: str) -> Path:
         return path
 
 
+def _occupied(path: Path) -> bool:
+    """Whether anything, a dangling symlink included, is at *path* (#3664).
+
+    ``exists()`` follows a symlink, so a dangling one reads as free; as
+    ``scaffold.placement._occupied``.
+    """
+    return path.exists() or path.is_symlink()
+
+
 def _put_in_place(
     parent: Path,
     target: Path,
@@ -751,7 +836,9 @@ def _put_in_place(
     log = ""
     try:
         for existing in (target, wheelhouse_target):
-            if existing.exists():
+            # A symlink is moved aside as itself, dangling or not (#3664):
+            # rename never follows it, and shutil.move cannot replace it.
+            if _occupied(existing):
                 if backup is None:
                     backup = Path(
                         tempfile.mkdtemp(
@@ -791,6 +878,111 @@ def _put_in_place(
     return log
 
 
+def _pin_from_manifest(entry: dict[str, Any]) -> Pin:
+    kind = entry.get("source")
+    if kind not in ("version", "git"):
+        raise PackageExportError(
+            f"the lock template pins the framework by {kind!r}, which does not "
+            "travel to another machine"
+        )
+    return Pin(
+        kind=kind,
+        version=entry.get("version"),
+        repository=entry.get("repository"),
+        commit=entry.get("commit"),
+        subdirectory=entry.get("subdirectory"),
+    )
+
+
+def _export_from_template(
+    document: ScenarioDocument,
+    names: dict[str, str],
+    report: Any,
+    template: LockTemplate,
+    parent: Path,
+    target: Path,
+    wheelhouse_target: Path,
+    upgrade_workflow: bool = True,
+) -> ExportResult:
+    """:func:`export_package` with a *template* (its *lock_template*).
+
+    The staged package replaces what an earlier export left at *target* as
+    the uv path's does (:func:`_put_in_place`, #3847): all or nothing, a
+    symlink there moved aside as itself, and a wheelhouse an earlier export
+    left at *wheelhouse_target* removed, since this one builds none.
+    :func:`export_package` has already refused an occupied target without
+    *force*.
+    """
+    from .package_lock import LockTemplateError, relock  # noqa: PLC0415
+
+    installed = _installed_version()
+    if template.framework_version != installed:
+        raise PackageExportError(
+            f"the lock template is {template.framework_version}'s, and this "
+            f"framework is {installed}: a package is locked with its own "
+            "release's template"
+        )
+    pin = _pin_from_manifest(template.pin)
+    try:
+        lock_text = relock(template, names["distribution_name"])
+    except LockTemplateError as exc:
+        raise PackageExportError(str(exc)) from exc
+    warnings = [f"{i.path}: {i.message}" for i in report.warnings]
+    warnings.append(
+        "Locked from the release's lock template, without uv (the Scenario "
+        "Editor): run `uv sync --locked` and the package's tests to check it, "
+        "and `scenario-document export` for a wheelhouse."
+    )
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = _staging_dir(parent, f".{names['package_name']}.export-")
+    try:
+        files = _write_package_tree(
+            staging, document, names, pin, template.uv, warnings, upgrade_workflow
+        )
+        (staging / "uv.lock").write_text(lock_text, encoding="utf-8")
+        manifest = _build_manifest(
+            document,
+            names,
+            pin,
+            template.uv,
+            files,
+            None,
+            warnings,
+            _generated_files(staging, files),
+            upgrade_workflow,
+        )
+        _write_readme(
+            staging,
+            document,
+            names,
+            pin,
+            template.uv,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
+            "upgrade_workflow" in files,
+        )
+        manifest_path = staging / files["manifest"]
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(dump_yaml(manifest), encoding="utf-8")
+        _put_in_place(
+            parent, target, wheelhouse_target, staging, None, check_lock=False
+        )
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return ExportResult(
+        root=target,
+        manifest=manifest,
+        pin=pin,
+        locked=True,
+        verified=False,
+        tests_run=False,
+        tested=False,
+        wheelhouse=None,
+        warnings=warnings,
+        log="",
+    )
+
+
 def export_package(
     document: ScenarioDocument,
     destination: str | Path,
@@ -801,6 +993,8 @@ def export_package(
     run_tests: bool = True,
     pin_uv_version: bool = True,
     force: bool = False,
+    lock_template: Optional[LockTemplate] = None,
+    upgrade_workflow: bool = True,
 ) -> ExportResult:
     """Export *document* as a reproducible Scenario Package under *destination*.
 
@@ -822,6 +1016,19 @@ def export_package(
         pin_uv_version: Write ``[tool.uv] required-version`` when the uv version
             could be determined.
         force: Replace existing directories of the same names.
+        lock_template: Lock without uv, from this release's lock template
+            (:mod:`.package_lock`), as the Scenario Editor does in the
+            browser: the framework is pinned, and the interpreter and uv
+            versions recorded, as the template's, and the lock is the
+            template's renamed.  Nothing is verified or tested and no
+            wheelhouse is built (*verify* and *run_tests* are ignored): there
+            is no uv to do it with.
+        upgrade_workflow: Add the GitHub workflow that upgrades the package
+            to each new release in a pull request
+            (``.github/workflows/upgrade-scenario-package.yml``, running the
+            framework's ``upgrade-scenario-package`` action), for a package
+            pinned to a release.  The manifest records the choice, which an
+            upgrade keeps.
 
     Returns:
         An :class:`ExportResult` describing what was produced.
@@ -848,15 +1055,33 @@ def export_package(
     target = parent / names["package_name"]
     wheelhouse_target = parent / f"{names['package_name']}_wheelhouse"
     for occupied in (target, wheelhouse_target):
-        if not occupied.exists():
+        if not _occupied(occupied):
             continue
         if not force:
             raise PackageExportError(
                 f"{occupied} already exists. Choose another destination or "
                 "export with force to replace it."
             )
-        if not occupied.is_dir():
+        # A dangling symlink is replaced as a directory is; one that resolves
+        # must resolve to a directory.
+        if occupied.exists() and not occupied.is_dir():
             raise PackageExportError(f"{occupied} exists and is not a directory.")
+
+    if lock_template is not None:
+        token = _RECORDED_PYTHON.set(lock_template.python)
+        try:
+            return _export_from_template(
+                document,
+                names,
+                report,
+                lock_template,
+                parent,
+                target,
+                wheelhouse_target,
+                upgrade_workflow,
+            )
+        finally:
+            _RECORDED_PYTHON.reset(token)
 
     try:
         pin = resolve_framework_pin(dev_mode=dev_mode)
@@ -887,7 +1112,9 @@ def export_package(
     log = ""
     built: Optional[Wheelhouse] = None
     try:
-        files = _write_package_tree(staging, document, names, pin, uv_version, warnings)
+        files = _write_package_tree(
+            staging, document, names, pin, uv_version, warnings, upgrade_workflow
+        )
 
         checks, check_log = _self_check(
             staging, lock=lock, verify=verify, run_tests=run_tests, warnings=warnings
@@ -915,13 +1142,29 @@ def export_package(
                 "wheels, and this package was exported without a lock."
             )
 
+        _strip_build_output(staging)
         manifest = _build_manifest(
-            document, names, pin, uv_version, files, built, warnings
+            document,
+            names,
+            pin,
+            uv_version,
+            files,
+            built,
+            warnings,
+            _generated_files(staging, files),
+            upgrade_workflow,
         )
         # Rendered first with only the caveats known before the self check;
         # again now that every step has added its own.
         _write_readme(
-            staging, document, names, pin, uv_version, list(manifest["notes"])
+            staging,
+            document,
+            names,
+            pin,
+            uv_version,
+            list(manifest["notes"]),
+            manifest["generated_by"]["generated_at"],
+            "upgrade_workflow" in files,
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -938,8 +1181,6 @@ def export_package(
             (wheelhouse_staging / "manifest.yaml").write_text(
                 dump_yaml(_wheelhouse_manifest(manifest, built)), encoding="utf-8"
             )
-
-        _strip_build_output(staging)
 
         log += _put_in_place(
             parent,

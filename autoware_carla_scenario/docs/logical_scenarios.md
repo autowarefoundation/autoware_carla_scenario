@@ -43,7 +43,7 @@ route:
       lanes_right: {}             # {} = any
       opposite_lane: "yes"        # any | yes | no (bare YAML yes/no accepted)
       shape: straight             # any | straight | curved_left | curved_right
-      stop_line: any              # at the segment's end (its last lanelet, up to where it ends)
+      stop_line: any              # within 5 m of the segment's end (a stop sign's or a road marking's)
       traffic_light_stop_line: any
     - kind: junction
       turn: left                  # any | left | right | straight
@@ -51,6 +51,8 @@ route:
       crossing_from_left: any
       crossing_from_right: any
       crossing_from_opposite: "yes"
+      approach_from_opposite: any # any | yes | no: a way in from there at all
+      form: any                   # any | crossroad | t_junction | y_junction
       crosswalk_entry: any
       crosswalk_exit: "yes"
     - kind: lane
@@ -156,10 +158,13 @@ assertions:
 |-----|------|---------|---------|
 | `segments` | list | -- (required, >= 1) | The pattern, in driving order. Each item is a lane or a junction segment, told apart by `kind`. |
 | `ego_spawn_s` | float >= 0 | `0.0` | The ego spawns this far along the route (route s). Must lie on the route. |
+| `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
+| `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
-| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is. The goal must be ahead of the spawn. |
-| `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes. Must be below `max_matches` (validation error). |
+| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where a traffic light's stop line would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). The goal must be ahead of the spawn. |
+| `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
+| `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before `max_matches` cuts it -- a deterministic sample spread over the map. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
@@ -176,22 +181,31 @@ lanelet with a `turn_direction` tag):
 |-----|--------|---------|
 | `length` | `{min, max}` metres | Its length along the route. No `max`: grown to at most **300 m**, so a `min` above 300 m needs a `max` (refused otherwise). |
 | `lanes_left`, `lanes_right` | `{min, max}` counts | How many same-direction lanes lie on that side, on **every** lanelet of the segment, counted outwards abreast of its middle: routing-graph neighbours (lane-changeable or not), and lanes the graph does not relate that lie just beyond the outer bound ([Lanes beside](#lanes-beside)). `{min: 1}` reads "at least one". |
+| `lanes_kerb`, `lanes_offside` | `{min, max}` counts | The same, the side named by the traffic: towards the kerb, and towards opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `lanes_left` / `lanes_right` or these, not both. |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
-| `stop_line` | `any` / `yes` / `no` | Whether its **last** lanelet owns a stop line (any of the three patterns `has_stop_line` uses) that the segment reaches. A last segment cut short by its `length.max` part-way into its last lanelet reaches only a stop line no further along the lanelet than where it ends (within 0.1 m): `yes` never matches a route that ends before the stop line, and `no` matches one that does. |
-| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether its last lanelet's stop line is a traffic light's -- one the segment reaches, as for `stop_line`. |
+| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
+| `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
+| `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
 one to four consecutive lanelets carrying `turn_direction`:
 
 | Key | Values | Meaning |
 |-----|--------|---------|
-| `turn` | `any` / `left` / `right` / `straight` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). |
-| `traffic_light` | `any` / `yes` / `no` | A traffic-light regulatory element on one of its lanelets or on the lanelet entering it. |
+| `turn` | `any` / `left` / `right` / `straight` / `kerb` / `offside` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). `kerb` is the turn towards the kerb, `offside` the one across opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). |
+| `traffic_light` | `any` / `yes` / `no` | Whether a traffic light governs the way in: the light whose stop line the lane entering it ends at (as `traffic_light_stop_line` reads it), or a traffic light with no stop line at all regulating one of its lanelets. A lane segment's `traffic_light_stop_line` and the junction's `traffic_light` after it therefore never disagree. |
+| `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. `yes` and `no` both require a signalised junction; only `any` matches an unsignalised one; with `traffic_light: "no"` they match nothing. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
+| `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
+| `crossing_from_kerb` / `_offside`, `approach_from_kerb` / `_offside` | `any` / `yes` / `no` | The same, the approach named by the traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `crossing_from_left` / `_right` or `crossing_from_kerb` / `_offside`, not both (and so for `approach_from_*`). |
+| `form` | `any` / `crossroad` / `t_junction` / `y_junction` | The junction's shape by its **arms**, the ego's own and those only leaving it included (see *Junction forms* below). |
 | `crosswalk_entry` / `crosswalk_exit` | `any` / `yes` / `no` | Whether a crosswalk crosses the ego's path on the way in / out (see *Crosswalks* below). |
+| `private` | `any` / `yes` / `no` | Whether the ego's way through the junction is tagged `location=private`, on every one of its lanelets (`yes`) or none (`no`), as for a lane segment. |
 | `length` | `{min, max}` (m) | The length of the ego's way through the junction (its junction lanelets' centrelines); open by default. |
-| `paths` | list of `{approach, turn, before, after, path, crosses}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`) whose path turns `turn` (`left`, `right`, `straight`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). |
+| `sight_left` / `_right` / `_opposite` | `{min, max}` (m) | The **sight distance** on that side: how far down the roads entering the junction from it a driver waiting at the junction sees an approaching car, past the buildings, walls, hedges and trees of the map's **point cloud map** (see *Sight distances* below). A blind corner is a short one: `sight_left: {max: 20}`. Asked for -- a `min` above 0 or a `max` below 100 --, the side must have a way in, and the map must be a content pack's Autoware map with a point cloud map (refused otherwise); open by default. A range holding every sight distance (`{min: 0}`, `{max: 100}`) asks for nothing, so an expression can turn it off; one no sight distance can be in -- a `min` above 100 or a negative `max` (a bare number is both) -- is refused (see *Sight distances* below). |
+| `sight_kerb` / `sight_offside` | `{min, max}` (m) | The same, named by the traffic rather than the direction ([Sides named by the traffic](#sides-named-by-the-traffic)), so one document asks for the same corner on either. A segment gives `sight_left` / `sight_right` or these, not both. |
+| `paths` | list of `{approach, turn, before, after, path, crosses, private}` (default none) | Other paths through the junction it must have: a member entering from `approach` (`same`, `left`, `right`, `opposite`, or `kerb` / `offside`) whose path turns `turn` (`left`, `right`, `straight`, or `kerb` / `offside`). It need not conflict with the ego's way. `before` / `after` (ranges, m, open by default) bound the road the path runs on before the junction and after it (see *Junctions* below). What a `crossing` pose with that approach and turn needs. With `path` (from 1) the junction has at least that many such paths, and `before` / `after` bound the `path`-th from the left: what a crossing pose naming that `path` needs. `crosses` (`any` / `yes` / `no`) asks whether that path's centreline crosses the ego's way: what a crossing pose with `origin=cross` or a `cross:` anchor on it needs (see *Junctions* below). `private` (`any` / `yes` / `no`) asks whether that path's first junction lanelet is tagged `location=private`: a car leaving a car park across the ego's way is `private: yes` there; what a crossing pose with `private=yes` needs. |
 
 Unknown keys are refused (`extra="forbid"`), so a typo is an error, not a
 silently ignored constraint. A junction segment does not take lane keys and
@@ -204,6 +218,108 @@ match every segment (`segments[0].shape must be one of [...], got False`). A
 path's `approach` and `turn` and a segment's `kind` have no default: null is
 refused the same way.
 
+### An ego that changes lanes
+
+A match is a chain of lanelets with no lane change, and the ego's goal is on
+it. To ask for a drive in which the ego must change lanes -- into the right
+lane before a right turn, say -- spawn it beside the route:
+
+```yaml
+route:
+  segments:
+    - {kind: lane, length: {min: 60}, lanes_left: {min: 1}}   # a lane to the left
+    - {kind: junction, turn: right}
+    - {kind: lane, length: {max: 40}}
+  ego_spawn_s: 5.0
+  ego_spawn_d_lane: 1        # one lane to the left of the route
+```
+
+With `ego_spawn_side: kerb` (and `lanes_kerb` for `lanes_left`,
+`turn: offside` for `turn: right`), the same document spawns the ego one lane
+towards the kerb before a turn across opposite traffic, on a left- and on a
+right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic)).
+
+* The spawn is `ego_spawn_s` along the route, then `ego_spawn_d_lane` lanes
+  across, by the rule a `lane` route vertex's `d_lane` follows (routing-graph
+  neighbours or the lane found beside by position, at the point abreast).
+* The goal stays on the route, so the ego changes lanes to reach it. A match
+  on which the spawn has no such lane, or from which the routing graph has no
+  route to the goal (lane changes included -- a solid line refuses one), is a
+  match the ego cannot be placed on: an expansion skips it, an unexpanded run
+  fails naming it.
+* Route s, anchors and `route_progress` are measured on the route as ever:
+  the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
+  To require that the ego has changed lanes, also ask that it came close to
+  a place on the route's own lane, held once it has (`sticky`): a `distance`
+  to `lane anchor=end ds=-6` at most `1.5` m.
+* A `carla_driver` ego is shown the road ahead along its lane route to the
+  goal. It starts on the route's own lane, so the ego sees itself a lane off
+  it and changes lanes as a driver does: the STL driver lights the indicator
+  and moves across once it has been lit for 3 s
+  (`Signalling.lane_change_lead_s`). Where the route changes lanes further
+  on, the road ahead moves across onto the next lane over the middle of the
+  lanelets side by side.
+* Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
+  search finds only roads that have it.
+
+### An ego that stops on the way: bus stops
+
+A route bus stops at a bus stop, stands while its passengers board, and pulls
+out again. `ego_stops` lists such places along the route, in the order the
+ego comes to them (#3528):
+
+```yaml
+route:
+  segments:
+    - {kind: lane, length: {min: 80, max: 150}}
+    - {kind: junction}
+    - {kind: lane, length: {max: 40}}
+  ego_stops:
+    - {anchor: "junction:0:entry", ds: -40, offset: 1.0, dwell_s: 15}
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `anchor` | anchor or null | `null` (the route's start) | The named point `ds` counts from ([Anchors](#anchors)). |
+| `ds` | float | `0.0` | Metres along the route from the anchor. It must put the stop ahead of the ego's spawn: with the default `ego_spawn_s` of 0, a stop left at the defaults (`anchor: null`, `ds: 0`) is at the spawn and is refused. |
+| `offset` | float | `0.0` | Metres off the lane's centreline, positive towards `side`. |
+| `side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `offset` is towards, as a `lane` route vertex's `side`: `side: kerb` with `offset: 1.0` is 1 m towards the kerb on a left- and a right-hand-traffic map alike. |
+| `dwell_s` | float > 0 | `10.0` | Seconds the ego stands there before it is sent on. |
+
+The validator checks each stop's anchor as it does a route vertex's: the
+segment or junction index it names must exist in the pattern, and a `cross:`
+anchor on a path the search does not ask to cross (`crosses: "yes"`) is
+warned about.
+
+* The ego is first routed to the first stop, as it is to its goal: the
+  route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or
+  its own) becomes the last leg's.
+* Once it has stood still for `dwell_s` within 5 m of a stop along the route,
+  it is re-routed to the next stop, or its goal -- a Routing card on the ego
+  named `ego_stop_<i>_depart`, which an `action_state` condition can wait on
+  (a road user overtaking the bus as it pulls out, say).
+* The stops must lie in order along the route, ahead of the ego's spawn
+  (`ego_spawn_s`, or the spawn an expansion wrote) and before its goal; a
+  stop at the spawn or behind it, like one out of order, is refused, naming
+  each stop's anchor and `ds` with its route s, and the spawn's and the
+  goal's route s (#3544). With the default `ego_spawn_s` of 0, the ego
+  spawns at the route's start, so a stop left at `anchor: null`, `ds: 0` is
+  at the spawn and refused: give it a `ds` that puts it ahead. With no goal
+  (`ego_goal: false` and none of its own) there is nothing to route on to:
+  the ego is not stopped, with a warning.
+* The ego stops because it is routed there, so its driver must stop at its
+  goal: an Autoware ego does (pulling over towards the kerb when the stop is
+  off the centreline, as its goal planner does); a driver policy that drives
+  through its goal does not stop there.
+* A driver shown the road ahead rather than a goal (`carla_driver`) is
+  shown it ending at the stop while it is routed there, and the road on past
+  it once it is sent on: the STL driver stops at a route's end
+  (`stop_at_route_end`, `stl_driver/docs/RULES.md`).
+* Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
+  like every other route pose, and the scenario runs on any map. Ask for a
+  lane segment long enough to hold it, with the kerb on the side `offset`
+  points to (`lanes_kerb: {max: 0}` with `side: kerb`).
+
 ### Route vertices (`path_source: route`)
 
 A *Set Goal* card with `path_source: route` lists its vertices in
@@ -214,9 +330,9 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `yaw` (null), `anchor` (null) | `RouteLanePose` |
-| `opposite` | `ds` (0), `lane` (1), `offset` (0), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `path` (null), `origin` (`entry`) | `RouteCrossingPose` |
+| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteLanePose` |
+| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
 | `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
 
@@ -225,7 +341,11 @@ it), against the scenario's route match; an unanchored `ds` counts from the
 ego's position projected onto the route at that moment. `yaw` (radians,
 anticlockwise positive) is relative to the direction named in each row; `null`
 faces along the trajectory. `junction` counts the route's **junction segments**
-from 0.
+from 0. A `lane`, `opposite` or `crossing` vertex's `side` (`left`, `right`,
+`kerb` or `opposite`) is the side a positive `offset` and `d_lane` go
+towards, read on the lane the vertex is placed from
+([Sides named by the traffic](#sides-named-by-the-traffic)); the default
+`left` keeps the meanings below.
 
 * **`lane`** -- route s `base + ds`, then `d_lane` same-direction lanes across
   (`+1` left, `-1` right, through routing-graph neighbours, lane-changeable or
@@ -241,7 +361,8 @@ from 0.
   lanelets at different places. Faces that lane's own direction.
 * **`crossing`** -- a lanelet of junction `junction` entering from `approach`
   (`same`, `left`, `right` or `opposite`, seen from the ego; `same` is the
-  ego's own approach: its lane turning another way, or a lane beside it),
+  ego's own approach: its lane turning another way, or a lane beside it;
+  `kerb` / `offside` the left or the right by the traffic, as `turn` may be),
   whose path through the junction turns `turn` if given, `d_lane` lanes
   across from that path's own lane (positive to its left: another lane of
   the road it is on); of several, one whose path conflicts with
@@ -251,7 +372,9 @@ from 0.
   lanes turning the same way, say. `distance` is metres along that path
   from where it enters the junction (its first junction lanelet's start):
   negative is back on its approach road (the predecessors that lead in),
-  positive through the junction and beyond. `origin` moves where it counts from,
+  positive through the junction and beyond. `private` (`yes` / `no`) keeps only
+  members whose first junction lanelet is (not) tagged `location=private`: a car
+  coming out of a car park. `origin` moves where it counts from,
   along the same path: `entry` (default) that junction entry; **`cross`**
   where the path's centreline crosses the route's reference line (the ego's
   way through the junction -- the conflict point of the two centrelines);
@@ -261,10 +384,13 @@ from 0.
   map's junction.
 * **`crosswalk`** -- the crosswalk across the `leg` (`entry`/`exit`) of
   junction `junction` (of several, the one nearest the junction). `side` picks
-  its end on the ego's left or right; `along` is metres from that end towards
+  its end on the ego's left or right, or by the traffic: `kerb` or `opposite`
+  ([Sides named by the traffic](#sides-named-by-the-traffic), read on the
+  leg's road lanelet at the junction's end of it); `along` is metres from that end towards
   the other (negative: behind the end, on the pavement). Faces across.
 * **`roadside`** -- abreast of route s `base + ds`, beyond the road's edge on
-  `side` -- past every same-direction lane and, when the opposite road is on
+  `side` (`left`, `right`, or `kerb` / `opposite`: [Sides named by the
+  traffic](#sides-named-by-the-traffic)) -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
   point ([Lanes beside](#lanes-beside)) -- `kerb_distance` metres out
   (negative: onto the road). The kerb is the outer lane's outer bound --
@@ -308,7 +434,7 @@ thing on every map:
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
-| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach`, `turn` (`left`, `right`, `straight`, or `any`/left out) and `path` (counted within a turn, so only after `left`, `right` or `straight`: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
+| `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach` (`same`, `left`, `right`, `opposite`, `kerb`, `offside`), `turn` (`left`, `right`, `straight`, `kerb`, `offside`, or `any`/left out) and `path` (counted within a turn, so only after a turn: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
 The last two are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
@@ -333,6 +459,100 @@ Which to use:
   `origin=centre` (from its point nearest the junction centre).
 * Where the lanes meet the box -- the stop line, the box's mouth --
   `junction:K:entry` / `exit` as before.
+
+### Blind corners: an obstruction the scenario places
+
+A Lanelet2 map has no buildings, walls or hedges. A content pack built for
+Autoware carries its map's point cloud map, and a route search on it can pick
+a junction by what its own buildings hide: a junction segment's
+`sight_left` / `sight_right` / `sight_opposite`, or `sight_kerb` /
+`sight_offside` by the traffic (see *Sight distances* below), and one
+document can ask for that where a case runs on such a map and place an
+obstruction in the other cases. On any other map, a CARLA map's own buildings differ from map to
+map. A scenario that needs the ego's view blocked -- a car or a
+pedestrian coming out from behind a corner -- places the obstruction itself,
+against the route, so it stands at the corner on any map: an entity spawned
+hidden and brought in, standing still, by a Spawn card whose `route_pose` is a
+`roadside` vertex counted back from the junction entry, on the side the other
+road user comes from.
+
+```yaml
+version: 1
+id: blind_corner_crossing
+title: A car crossing from behind a blind corner on the left
+timeout_seconds: 60
+
+route:
+  segments:
+    - {kind: lane, length: {min: 40, max: 80}}
+    - {kind: junction, turn: straight, crossing_from_left: "yes"}
+    - {kind: lane, length: {max: 30}}
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware}
+  - id: corner
+    kind: vehicle
+    vehicle_type: auto            # the vehicle of the running CARLA nearest ...
+    size: {length: 10.0, width: 2.5}   # ... a box that hides the corner
+    spawn: {hidden: true}
+  - id: crossing_car
+    kind: vehicle
+    spawn: {hidden: true}
+
+actions:
+  # The obstruction: at the start, on the left kerb just before the junction
+  # entry, along the road (yaw 0), standing still.
+  - id: corner_placed
+    type: spawn
+    actor: corner
+    trigger:
+      type: route_progress
+      params: {value: 0.0, anchor: start}
+    params:
+      speed_ms: 0.0
+      route_pose: "roadside anchor=junction:0:entry ds=-6 side=left kerb_distance=1.5 yaw=0"
+  # The car it hides: brought in 25 m up the road from the left as the ego
+  # comes within 30 m of the junction, and driven across.
+  - id: crossing_car_enters
+    type: spawn
+    actor: crossing_car
+    trigger:
+      type: route_progress
+      params: {value: -30.0, anchor: "junction:0:entry"}
+    params:
+      speed_ms: 6.0
+      route_pose: "crossing junction=0 approach=left turn=straight distance=-25"
+  - id: crossing_car_drive
+    type: routing
+    actor: crossing_car
+    trigger:
+      type: action_state
+      params: {action: crossing_car_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 6.0
+      route_vertices:
+        - {kind: crossing, junction: 0, approach: left, turn: straight, distance: -25.0}
+        - {kind: crossing, junction: 0, approach: left, turn: straight, distance: 30.0}
+
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -2.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+```
+
+How much it hides is a matter of where it stands and how long it is: from
+10 m short of the junction entry a 10 m box standing 6 m back on the left
+kerb is across the ego's line of sight to a road user 15 m up the road from
+the left; from much further back the line misses it, as it
+would past a corner building. Several boxes (`roadside` vertices at other
+`ds`) make a longer wall; a prop (a Spawn card with no `actor`, its
+`blueprint` a `static.prop.*`) stands where a road user would not.
 
 ### `route_progress` condition
 
@@ -381,7 +601,9 @@ A **Set Traffic Signal** card with `target: route` sets the lights of a path
 through a junction of the route, not lights named by their Lanelet2 ids: the
 paths through junction `route_junction` (from 0) that enter it from
 `route_approach` (`same` -- the ego's own approach --, `left`, `right`,
-`opposite`) and turn `route_turn` (`any`, `left`, `right`, `straight`). Their
+`opposite`, `kerb`, `offside`) and turn `route_turn` (`any`, `left`, `right`,
+`straight`, `kerb`, `offside`; [Sides named by the
+traffic](#sides-named-by-the-traffic)). Their
 lights are the traffic light regulatory elements on each such path's first
 junction lanelet and on the lanelet entering it (for `same`, on the ego's own
 way through the junction and the lanelet it enters on too, when it turns
@@ -462,6 +684,39 @@ trigger the Spawn card on a `distance` condition (*Distance to a place*)
 from the ego to the same `route_pose`, e.g. `distance < 60`; a `despawn`
 card on `entity_distance` from the ego takes it out again once the ego is
 far enough away.
+
+### A work zone on the route: the `construction_zone` card
+
+A **Construction Zone** card (`construction_zone`, or
+`urban_construction_zone`) takes a `route_pose` in place of its lanelet: one
+`lane` route vertex, as a Spawn card's `route_pose` takes it (`ds`, `d_lane`,
+`anchor`; no `offset` or `yaw`: the zone's `side` and `work_zone_offset` say
+where across the lane it stands). When the zone appears, the pose is placed on
+the scenario's route, and `start_s` and `end_s` count from where it lands,
+along that lane: `start_s: 0, end_s: 40` is a 40 m zone starting at the pose
+(the warning signs stand before it). `lanelet_id` is then ignored, and may be
+0, so a work zone placed relative to the route -- one a logical scenario
+generated from a requirement asks for -- needs no lanelet of one map:
+
+```yaml
+- id: work_zone
+  type: construction_zone
+  params:
+    lanelet_id: 0
+    route_pose: "lane anchor=junction:0:entry ds=-80"
+    start_s: 0
+    end_s: 40
+    side: kerb
+```
+
+`side: kerb` closes the lane from its kerb side on either traffic direction
+([Sides named by the traffic](#sides-named-by-the-traffic)). A pose with no `anchor` counts from the ego as the zone appears. A pose
+the run cannot place (no route, a lane that is not there) is said with a
+warning and the zone is not placed; the run goes on. The validator refuses a
+`route_pose` that is not one `lane` vertex, or has an `offset` or a `yaw`,
+checks its anchor against the route search as `route_vertices` are, and
+refuses a card with neither a lanelet nor a route pose (lanelet 0). Without `route_pose`
+the card is placed on its lanelet as before.
 
 ### Braking and accelerating targets
 
@@ -626,7 +881,10 @@ still arrives within half a tick of the ego, so the noise in the ego's
 measured speed does not brake a launched target back; the speed held through
 the steady state is then trimmed (by at most 1 %, gently) to take up what
 is left of that half tick, so the target arrives with the ego to well under
-a millisecond.
+a millisecond. `lead_time_s` (seconds, default 0; negative: after) has the
+target arrive that long before the ego, in time rather than distance (see
+[trajectory.md](trajectory.md)) -- a cyclist at the conflict point 1 s before
+the turning ego, however fast the ego approaches.
 
 The points are route poses (`lane anchor=junction:0:entry ds=...`, `crossing
 ...`) as a Spawn card's `route_pose` takes them -- or a lanelet and s, which
@@ -984,6 +1242,24 @@ straight ahead of it).
   ```yaml
   - {id: cyclist, kind: bicycle, spawn: {hidden: true}}
   ```
+* A `prop` (`kind: prop`) is a static obstacle -- a box, a barrier, a cone
+  -- that a condition names by its id as it names a road user: a
+  `collision`'s `target`, an `entity_distance`'s `source` or `target`, and
+  any other condition that takes an entity. Its `vehicle_type` is one
+  `static.prop.*` blueprint (`static.prop.constructioncone` by default; no
+  wildcards). It is put in the scene as a Spawn card's prop is
+  (`SpawnAction`): under the entity's role (`npc<N>`, set as the actor's
+  `role_name`), on the road surface, the server checked at setup for its
+  blueprint, and recorded in the trajectory log as a `prop` record named by
+  the role. Not hidden, it stands at its spawn from the start; hidden, its
+  Spawn card puts it at the card's place (none: where it was declared to
+  spawn), and a Despawn card on it takes it away. Nothing drives it, so
+  those are the only cards it takes (any other is a validation error), and
+  it has no size, no colour and no initial speed (each a validation error).
+
+  ```yaml
+  - {id: box, kind: prop, vehicle_type: static.prop.creasedbox01, spawn: {hidden: true}}
+  ```
 
 ## Parameters and the grid
 
@@ -1088,9 +1364,12 @@ They may be written in
   conditions (`advance_conditions`), assertions, nested `all` / `any` / `not`
   trees -- including a route vertex list (rows or the text form) and a spawn
   card's `route_pose`;
-* an entity's `initial_speed_kmh`, and the document's `timeout_seconds`;
+* an entity's `initial_speed_kmh`, a fixed spawn's `s` (`spawn.s.value`:
+  where along its lanelet it starts), and the document's `timeout_seconds`;
 * an entity's or an action's `enabled`, which is true where the expression
   is not 0 ([Actions and entities only some cases have](#actions-and-entities-only-some-cases-have));
+* an entity's `size.length` and `size.width`, and the `by` of a
+  `vehicle_type` a parameter chooses ([A road user's model in each case](#a-road-users-model-in-each-case));
 * the route search's `ego_spawn_s`, `ego_goal_margin` and every length
   bound: a segment's `length.min` / `length.max` and a junction path's
   `before` / `after` bounds ([Route search expressions](#route-search-expressions)).
@@ -1111,6 +1390,10 @@ trigonometry `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`,
 comparisons `< <= > >= == !=` (chained too), `and` / `or` / `not` and
 `a if c else b`. It is parsed with Python's `ast` and walked, never run:
 attribute access (`a.b`), subscripts, strings and any other call are refused.
+An expression of more than 200 operators and brackets is refused as nested
+too deep, told before it is parsed: parsing and walking it recurse, which
+overflows the stack under Pyodide instead of raising (#3570). The sweep's
+relations and derived terms have the same limit.
 A `${...}` that is a dotted key or a resolver (`${map.no_3d_model_lanelet_ids}`,
 `${oc.env:HOME}`) is a Hydra interpolation and left alone. A text that is a
 valid expression is never a key, so a decimal subtracted without spaces is
@@ -1140,10 +1423,12 @@ key, `scenario.params.<name>`, with the parameters' defaults as
 changing it. Each expanded case runs with its values as
 `scenario.params.<name>=<value>` overrides; the run
 (`DeclarativeScenario`, `scenario.params`) compiles the document at them, a
-parameter no override sets taking its default. The ego's initial speed, which
-the runner reads from `ego.initial_speed_kmh` before the scenario is built,
-reads the run's parameters too: an export writes it
-`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}`.
+parameter no override sets taking its default. The ego's initial speed and
+spawn `s`, which the runner reads from `ego.initial_speed_kmh` and
+`ego.spawn_s` before the scenario is built, read the run's parameters too: an
+export writes them
+`${scenario_document:'<id>',ego.initial_speed_kmh,${scenario.params}}` (and
+`...,ego.spawn.s.value,...`).
 
 `sweep.case_tags_filter` (a run's option, not the document's) keeps the cases
 carrying at least one of the tags it lists, before `sweep.case_index` counts
@@ -1162,7 +1447,8 @@ many `samples` run, and the gate keys a run by its combination alone
 A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
 and over 200 m at the high one: a fixed `length.min` either drops every fast
 case or lets slow cases start where no test track would. So a route search's
-distances and lengths may be expressions too:
+distances, lengths and sight distances (the bounds of `length`, `sight_*` and
+a path's `before` / `after`) may be expressions too:
 
 ```text
 route:
@@ -1249,15 +1535,151 @@ actions:
   construction zone, ...) is no entity's own: an `actor` written on one is
   ignored -- the validator warns of it, the editor clears it -- and does not
   take the action out with that entity.
+* A disabled action of an entity whose kind each case chooses is not held
+  to that entity's kind in the case -- it is never built -- so a card only
+  the cases of one kind have may be written for it
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)). An
+  entity of one kind is held to it whether or not its card is enabled.
 * The validator warns of each condition (or card field) that names an action
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
   actions, or in an action switched by the same `enabled`, is not warned of.
-  A disabled entity's or action's card is still validated as any card is.
+  A disabled entity's or action's card is still validated as any card is,
+  but for the kind of its actor.
 * The editor offers *Enabled* on every action card and on every entity card
   but the ego's, with *Enabled when* for an expression once the document has
   parameters; a card the parameters' defaults leave out is drawn greyed, its
   expression beside its title.
+
+### A road user's model in each case
+
+One logical scenario often runs with road users of several categories -- an
+adult and a child crossing, a car and a bus oncoming -- that are the same
+scenario in every other respect. Rather than one document per category, a
+swept parameter chooses the model in each case:
+
+```yaml
+parameters:
+  - {name: walker_category, default: 0, min: 0, max: 1, description: "0 adult, 1 child"}
+  - {name: vehicle_category, default: 0, min: 0, max: 1, description: "0 car, 1 bus"}
+sweep:
+  constraints:
+    walker_category: [{type: values, values: [0, 1]}]
+    vehicle_category: [{type: values, values: [0, 1]}]
+
+entities:
+  - id: walker
+    kind: pedestrian
+    vehicle_type:
+      by: "${walker_category}"          # the index of the choice, in every case
+      choices: ["auto:adult", "auto:child"]
+  - id: oncoming
+    kind: vehicle
+    vehicle_type: auto                   # the vehicle nearest the size
+    size:
+      length: "${10.5 if vehicle_category == 1 else 4.5}"
+      width: "${2.5 if vehicle_category == 1 else 1.8}"
+```
+
+* `vehicle_type` is a blueprint (or `auto`, `auto:child`, `auto:adult`), or
+  `{by, choices}`: `by` is an expression whose value is a whole number from 0
+  to the number of choices less one, and the choice at that index is the
+  entity's `vehicle_type` in the case. It is resolved when the document is
+  compiled, as every expression is, so a run sees a plain `vehicle_type`.
+* `size.length` and `size.width` may be expressions, as a number field may:
+  an expression never chooses a text, so a `vehicle_type: auto` vehicle's
+  category is its size.
+* Each case is validated as the concrete scenario it is
+  ([What the validator checks](#what-the-validator-checks)): the choice it
+  makes must suit the entity's kind (a pedestrian's a `walker.*` blueprint
+  or an age), and its size must be above 0. A `by` whose value is no index
+  of the choices at the defaults, at a point of the grid or at a draw point
+  of a drawn parameter is an error at `vehicle_type.by`, naming the point.
+* The ego's model is not chosen this way (a validation error): it is the
+  run's `ego.vehicle_type`, which the export reads off the document, and a
+  sweep sets it as any config key.
+* The editor shows a choice on the entity's card as written, and leaves it
+  as it is; it is edited in the document's YAML.
+* A model choice stays within the entity's kind; to vary the kind too -- a
+  pedestrian in one case, a box in another -- choose the kind
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
+
+### A road user's kind in each case
+
+A model choice stays within one kind. A test such as "the ego stops before
+whatever stands in its lane" asks the same question of a pedestrian, a car,
+a bicycle and a box -- four kinds, one of them a static obstacle. Rather
+than one document per kind, or one entity per kind each `enabled` in its
+cases with every card and condition repeated, a swept parameter chooses the
+entity's kind, and its model with it:
+
+```yaml
+parameters:
+  - {name: obstacle_kind, default: 0, min: 0, max: 3, description: "0 adult, 1 car, 2 bicycle, 3 box"}
+sweep:
+  constraints:
+    obstacle_kind: [{type: values, values: [0, 1, 2, 3]}]
+
+entities:
+  - {id: ego, kind: ego, driven_by: autoware, initial_speed_kmh: 30}
+  - id: obstacle
+    kind:
+      by: "${obstacle_kind}"            # the index of the choice, in every case
+      choices:
+        - {kind: pedestrian, vehicle_type: "auto:adult"}
+        - {kind: vehicle, vehicle_type: auto, size: {length: 4.5, width: 1.8}, color: dark_grey}
+        - {kind: bicycle}                # the kind's default model
+        - {kind: prop, vehicle_type: static.prop.creasedbox01}
+    spawn: {hidden: true}
+
+actions:
+  - id: obstacle_enters
+    type: spawn                          # a card every choice's kind takes
+    actor: obstacle
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {route_pose: "lane ds=40"}
+  - id: obstacle_walks
+    type: walk_straight                  # only the pedestrian's cases have it
+    actor: obstacle
+    enabled: "${obstacle_kind == 0}"
+    trigger: {type: action_state, params: {action: obstacle_enters, state: completeState}}
+    params: {speed_ms: 1.0}
+
+assertions:
+  fail:
+    - {type: collision, params: {target: obstacle}}   # whichever it is
+```
+
+* `kind` is a kind, or `{by, choices}`, as a model choice is: `by` is an
+  expression whose value is a whole number from 0 to the number of choices
+  less one, and the choice at that index is the entity's in the case. A
+  choice is `{kind, vehicle_type, size, color}`: `kind` is any kind but
+  `ego` (whose kind is never chosen), and the others are the entity's model
+  in the cases that choose it, as an entity of that kind writes them --
+  left out, the kind's default blueprint, no size, the blueprint's own
+  colour. A choice's `size` may be an expression. The choice is resolved
+  when the document is compiled, as every expression is, so a run sees a
+  plain `kind` and `vehicle_type`.
+* The entity's model is its choices': a `vehicle_type`, `size` or `color`
+  written on the entity itself is a validation error. Everything else on
+  the entity -- its spawn, its initial speed, `enabled` -- is the same in
+  every case, and is checked in each as that case's kind's.
+* The entity keeps one id and one role (`npc<N>`) in every case, so a
+  condition naming it -- a collision's `target`, an `entity_distance` --
+  is written once and watches whatever the case spawned.
+* Each case is validated as the concrete scenario it is
+  ([What the validator checks](#what-the-validator-checks)): its choice must
+  suit its kind (a prop's one `static.prop.*` blueprint, a pedestrian's a
+  `walker.*` one or an age, ...), and every card the case builds on the
+  entity must be one its kind takes. An error a choice makes is reported at
+  the choice (`entities[1].kind.choices[3].vehicle_type: At
+  obstacle_kind=3: A prop is one CARLA prop blueprint ...`), one a card
+  makes at the card, naming the case. A card only some kinds take is
+  switched by `enabled` to those cases: a card a case disables is not held
+  to the kind the actor has in that case. A `by` whose value is no index of the choices is an error at
+  `kind.by`, naming the point.
+* The editor shows a chosen kind on the entity's card as written, and its
+  model in the choices; it is edited in the document's YAML.
 
 ### What the validator checks
 
@@ -1291,6 +1713,19 @@ combination the relations keep, as the case writes it (rounded to 1e-9), must
 be inside its parameter's range: one outside is an error at
 `sweep.derived.<key>`, naming the first such combination. A relation that
 drops every combination is an error.
+
+A parameter a `uniform` or `normal` draws takes no grid value, so it is
+evaluated, and its concrete scenario validated, at **draw points**, the other
+parameters at their defaults (where the relations hold): the ends of the
+range it is drawn from (`low` and `high`; on a side a `normal` leaves
+unbounded, the parameter's `min` or `max`, or else three standard deviations
+past the `mean`, or past the other bound where it lies beyond the mean) and a
+point between them that is no whole number (the midpoint, unless that is one
+or the relations drop it: then the next such point the relations keep). An
+error there names the draw (`entities[1].vehicle_type.by: At
+walker_category=0.2 (drawn): ... no index of the choices`), once per field: a
+model choice's `by` reading a drawn parameter rounds it
+(`${round(walker_category)}`).
 
 ## Matching semantics
 
@@ -1330,6 +1765,40 @@ the same; `RouteMatch.index` is the position in the returned list.
 start (`start_s` metres into its first lanelet) to its length (`end_s` metres
 into its last).
 
+### Stop lines
+
+Route search, the ego's goal, the `has_stop_line` and
+`has_traffic_light_stop_line` constraints, the `stop_line_offset` binding,
+the `stop_line_distance_m` measure, the `temporary_stop_at_stop_lines`
+condition (`get_stop_line_poses`) and the stop lines the driver policy is given
+([driver_interface.md](driver_interface.md))
+read the map's stop lines from one model of them
+(`MapFeatures.stop_lines`, `route/stop_index.py`, #3776):
+
+* **Which lines.** The lines of a regulatory element a lanelet refers to,
+  every line of it: a traffic light's; a stop sign's (a `traffic_sign` whose
+  sign type -- its `sign_type`, else the `subtype` of the sign it refers to
+  -- is `stop_sign`, `stop` or `de206`; any other sign is none); a road
+  marking's (`refers` a `stop_line`); a detection area's, which a vehicle
+  stops at only for an obstacle in the area, so none of these reads it, and
+  neither does the driver policy's file. A `stop_line` line string nothing
+  refers to is none.
+* **Where.** On the lanelet the line lies across, where its middle projects:
+  a line lying before the start of the lanelet whose element names it is on
+  the lane leading in, one past its end on the lane after.
+* **At a junction's entry.** A line on a junction lanelet is the stop line
+  of the lane leading into the junction when it lies before the way through
+  the junction first meets another approach's way (where their centrelines
+  cross; anywhere along a way that meets none; always within 2 m of the
+  junction's start). The way is read over its junction lanelets, so a line
+  at the entry of a second, short one counts too. A line further in is the
+  junction's own, and none of these reads it.
+* **The window.** A lane segment ends at a stop line, a junction's entry line
+  read at the junction's entry, when one lies within 5 m either side of its
+  end: a vehicle stops 4 m short of a line (its rear axle behind its front
+  bumper), so a route ending that near a line ends at it. The same 5 m keeps
+  the ego's goal short of a traffic light's line.
+
 ### Junctions
 
 The ego's **entry heading** is its way's heading where it enters (the start of
@@ -1356,7 +1825,8 @@ lanelet's heading where it enters:
 
 `crossing_from_X: yes` needs a member from approach X with a lanelet that
 **directly conflicts** with one of the ego's junction lanelets (`X` is never
-`same`). A `paths` entry `{approach: A, turn: T}` needs a member from approach
+`same`); `approach_from_X: yes` any member from approach X, conflicting or
+not, and `approach_from_X: no` none (#3508). A `paths` entry `{approach: A, turn: T}` needs a member from approach
 A whose path turns T, conflicting or not; with `path: K`, at least K of them,
 and its `before` / `after` then bound the K-th from the left. Its `before` and `after` bound the
 **reach** of the one a crossing pose takes (conflicting first, then the
@@ -1385,6 +1855,121 @@ uses them without it). A `crossing` *pose* takes any member
 from that approach, of that turn if it names one (conflicting ones first,
 then the lowest id), or the `path`-th of them from the left; a match with
 fewer such members leaves a pose naming a later one unresolved.
+
+### Sight distances
+
+`sight_left`, `sight_right` and `sight_opposite` are measured against the
+map's **static background**: the point cloud map of a content pack built for
+Autoware. Such a pack carries its map's Autoware map directory -- the Lanelet2
+map, `map_projector_info.yaml`, `pointcloud_map.pcd` -- and lists it in its
+`Content/Config/roadgen_asset.json` (the map's `autoware` format, as roadgen's
+`carla_pack_assets` writes it); a `map.pack` run reads its Lanelet2 map from
+there ([content_packs.md](content_packs.md)). A `map.directory` or a
+`map.source` naming that directory inside a pack reads it too: a
+`map.source` checkout fetches the pack's `carla-pack.json`,
+`roadgen_asset.json` and point cloud only when a search asks for a sight
+distance ([maps.md](maps.md)), as a run with `driver.actor_occlusion` does.
+Any other map -- a directory not in a pack, a pack without that file -- has
+none, and a search asking for a sight distance on it is refused. The model of
+what hides a car is mini-carla's
+([mini_carla.md](mini_carla.md#static-background)), read once per process when
+a search first asks for a sight distance (`route/sight.py`):
+
+* The driver's eye is **1.2 m** above the ground, on the lane the ego enters
+  on, **2 m** before the junction entry (the start of its first junction
+  lanelet).
+* Each member of that approach (see *Junctions* above) is walked back from
+  where it enters the junction, along the lane leading in (the straightest
+  predecessors), **1 m** at a time, up to **100 m**. An approaching car there
+  is seen when the straight line from the eye to one of three points of it --
+  **1.3 m** above the ground at its middle and **1.5 m** ahead and behind --
+  crosses no occupied voxel (the metre next to either end is not tested).
+* A lane's sight distance is how far back along it a car is seen without a
+  break: the last step it is seen at before the first it is not (0 m when it
+  is not seen even where the lane enters the junction; 100 m when seen all
+  the way, or the lane's length when it is shorter, so a lane hidden only at
+  100 m measures 99 m);
+  the side's is the shortest of its lanes'. A side with no member has none:
+  a sight range on it matches nothing.
+
+The measure is the map's own: it differs from map to map. Run the search with
+`max_matches` high to see where a map's blind corners are.
+
+`sight_kerb` and `sight_offside` name a side by the traffic and are measured
+as `sight_left` and `sight_right`; which is which is the map's **traffic
+side** ([Sides named by the traffic](#sides-named-by-the-traffic)). A
+segment gives `sight_left` / `sight_right` or `sight_kerb` /
+`sight_offside`, not both.
+
+A sight range is **asked for** only when it rules a sight distance out: a
+`min` above 0, or a `max` below 100 m, the most a sight distance can be. A
+bound holding every sight distance -- `min: 0`, `max: 100` or more -- is
+read as left open, so a range of only such bounds is not read (nor shown by
+the editor's summary): the side need not have a way in (ask for that with
+`approach_from_<side>`) and the map need not have a point cloud map. One no
+sight distance can be in -- a `min` above 100 m, or a `max` below 0, a bare
+number being both -- is refused, in every case of the grid: the search would
+measure every junction and match none. A `min` of exactly 100 m is taken: a
+lane seen all the way measures 100 m. A sight range's bounds may be
+expressions over the document's parameters, as a length's may (see
+*Parameters and the grid*), so one document can pick the junction by its
+sight distance in some cases and leave it to the map in others -- the
+map's own buildings hiding the corner where a case asks for it, an
+obstruction the scenario places (*Blind corners* above, its Spawn cards
+`enabled` by the same parameter) in the rest:
+
+```yaml
+parameters:
+  # 0: the view is clear; 1: the map's buildings hide the corner;
+  # 2: a placed wall does (any map).
+  - {name: view_blocked, default: 1}
+  # The sight distance a driver needs: 40 km/h for 2.0 s.
+  - {name: sight_m, default: 22.2}
+route:
+  segments:
+    - {kind: lane, length: {min: 40}}
+    - kind: junction
+      turn: straight
+      crossing_from_left: "yes"
+      sight_kerb:
+        min: "${sight_m if view_blocked == 0 else 0}"
+        max: "${sight_m if view_blocked == 1 else 100}"
+    - {kind: lane, length: {max: 30}}
+```
+
+Only the cases with `view_blocked` 0 or 1 read the point cloud map; a sweep's
+case 2 runs on any map.
+
+The sight distances measured are kept on disk, so a junction is measured once,
+not again by the next search, a sweep's other workers or the next run: one
+file per Lanelet2 map, point cloud map and measure (both files' contents, the
+constants above and mini-carla's version name it, so a changed one starts
+another), under `.derived/sight` in the map cache root
+([maps.md](maps.md)). `AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE` names another
+directory, or `0` keeps none.
+
+### Junction forms
+
+A junction's **arms** are the roads meeting it. Each path through it -- the
+ego's, and each member's -- enters from one, pointing opposite its heading
+where it starts, and leaves onto another, pointing along its heading where it
+ends. These directions, in order of angle, are grouped: one within **30 deg**
+of an arm's (the mean of the directions in it so far) is in that arm, else it
+starts a new one. So a one-way road that only leaves the junction is an arm,
+though no approach has a way in from it. `form` is then:
+
+| Arms | Form |
+|------|------|
+| four | `crossroad` |
+| three, exactly one pair of them **in line** (less than 30 deg from straight through each other) | `t_junction`: the bar, and the stem off it |
+| three, no pair in line, or two pairs (a fork whose two branches both run on within 30 deg of straight from the stem) | `y_junction` |
+| any other count | none: only `form: any` matches |
+
+`form` does not say which arm the ego comes from: add the approaches. For
+example a right turn from the stem of a T (right-hand traffic) is
+`turn: right`, `form: t_junction`, `approach_from_opposite: "no"`, and going
+straight along its bar with the stem on the ego's left `turn: straight`,
+`form: t_junction`, `approach_from_left: "yes"`.
 
 ### Crosswalks
 
@@ -1432,6 +2017,98 @@ lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
 (opposite road on the right) answers the same way as a right-hand one. For
 the search's `opposite_lane`, a lanelet "has" an opposite lane when one is
 abreast of its middle.
+
+### Sides named by the traffic
+
+A placement's `side` names a side of the lane: `left` or `right` of its
+direction of travel, which ties the document to one traffic direction -- a
+car parked at the kerb is `side: left` in left-hand traffic and must be
+edited to `side: right` to run on a right-hand-traffic map (the CARLA towns).
+Two more values name the side by the traffic instead, and the map resolves
+them to `left` or `right` where the thing is placed:
+
+* **`kerb`** -- the side of the lane away from its opposite traffic: the
+  left in left-hand traffic, the right in right-hand traffic;
+* **`opposite`** -- the side towards it: the right in left-hand traffic, the
+  left in right-hand traffic.
+
+The side is read lane by lane: `opposite` is the side the opposite road is
+on abreast of the point ([Opposite lanes](#opposite-lanes)), `kerb` the
+other. On a lane with no opposite road beside it (a one-way road) or on a
+junction lanelet, the map's traffic side says: the side most of the map's
+two-way road lanelets (outside junctions) have their opposite lane on --
+asked in id order, until one side leads by **20** or every lanelet has
+answered. A map with no two-way road cannot tell, and refuses the
+placement. `left` and `right` keep their meaning.
+
+They are taken by a `roadside` route vertex's `side` (`kerb` is beyond the
+kerb past the lanes beside the route; `opposite` past the opposite road), a
+`crosswalk` vertex's `side` (read on the leg's road lanelet), a
+`construction_zone` / `urban_construction_zone` card's `side` (read where
+the zone starts, as it is placed), and the sweep's `adjacent` binding's
+`side` (read at the pick's middle):
+
+```yaml
+route_vertices: |
+  roadside anchor=start ds=40 side=kerb kerb_distance=1.0
+```
+
+places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
+alike.
+
+`side` also signs a lateral offset: a `lane`, `opposite` or `crossing`
+route vertex's and an ego stop's positive `offset` (and a vertex's `d_lane`,
+and the route's `ego_spawn_d_lane` with its `ego_spawn_side`) go towards it,
+read on the lane the pose is placed from, so
+
+```yaml
+route_vertices: |
+  lane anchor=junction:0:entry ds=-20 offset=1.2 side=kerb
+```
+
+is 1.2 m towards the kerb on either map. The default `left` keeps `offset`
+and `d_lane` counting to the left.
+
+A **route search** names the same two sides with `offside` for `opposite`
+(which is a junction approach there). Its keys and values read by the
+map's traffic side, for the whole map once per search -- not at the
+junction, whose mouth a turn pocket or a median often leaves without an
+opposite lane abreast:
+
+| Name | Right-hand traffic | Left-hand traffic | Taken by |
+|------|--------------------|-------------------|----------|
+| `kerb` | `right` | `left` | `lanes_kerb`, `crossing_from_kerb`, `approach_from_kerb`, `sight_kerb`; a junction segment's `turn: kerb` (the turn towards the kerb); a path's, a `crossing` vertex's, a `cross:` anchor's and a `traffic_signal` card's approach and turn; `KERB`, a `turn_indicator` card's and condition's `state` (the indicator towards the kerb) |
+| `offside` | `left` | `right` | `lanes_offside`, `crossing_from_offside`, `approach_from_offside`, `sight_offside`; `turn: offside` (the turn across opposite traffic); the same approaches and turns; `OFFSIDE`, a `turn_indicator` `state` (the indicator towards opposite traffic); and a placement's `side` above, as another name for `opposite` (read as it) |
+
+```yaml
+segments:
+  - {kind: lane, length: {min: 40}, lanes_kerb: {max: 0}}
+  - {kind: junction, turn: offside, crossing_from_kerb: "yes",
+     paths: [{approach: kerb, turn: straight, crosses: "yes"}]}
+```
+
+is a turn across opposite traffic from the kerb lane, with traffic from the
+kerb side crossing it: a right turn on a left-hand map, a left turn on a
+right-hand one. A segment names each left / right pair (`lanes_*`,
+`crossing_from_*`, `approach_from_*`, `sight_*`) by direction or by the
+traffic, not both: which of `lanes_left` and `lanes_kerb` is which side
+depends on the map, so the two together are refused. A map that does not
+tell its traffic side refuses a search, a vertex or a card naming either.
+
+A turn indicator is named the same way: a `turn_indicator` condition or card
+with `state: KERB` (or `OFFSIDE`) expects or lights the indicator towards the
+kerb (towards opposite traffic), read by the loaded map's traffic side each
+time the condition is checked or the card runs, so a document that turns
+towards the kerb checks the ego's indicator on either map:
+
+```yaml
+success:
+  - type: turn_indicator
+    params: {entity: ego, state: KERB}   # LEFT on a left-hand map, RIGHT on a right-hand one
+```
+
+On a map that does not tell its traffic side the condition or the card
+raises, naming the state.
 
 ## Caps and performance
 
@@ -1489,6 +2166,19 @@ sweep:
     scenario.route.lanelet_ids: ${map.no_3d_model_lanelet_ids}
 ```
 
+The export also writes the same list as `scenario.route_exclude`, for a run
+that is not expanded (below), which cannot read `sweep.exclude`:
+
+```yaml
+scenario:
+  route_exclude: ${map.no_3d_model_lanelet_ids}
+```
+
+A document's own exclusion list on a built-in map group is written in place
+of the reference here too. A package exported before this key existed has no
+`scenario.route_exclude`: its unexpanded runs exclude nothing until it is
+re-exported.
+
 A route search places the ego itself and derives nothing from a pick, so
 `sweep.bindings` beside `sweep.route` is refused, as `sweep.constraints` is.
 The exported Hydra config declares every `scenario.route.*` key, empty, so
@@ -1498,8 +2188,19 @@ re-export the package: until then an expansion still enumerates the old
 pattern's matches, while an unexpanded run (below) searches with the new one.
 
 **A run.** `DeclarativeScenario` takes the match it was given; with none (an
-unexpanded run) it searches the loaded map and takes `match_index`, spawning
-the ego `ego_spawn_s` along it and sending it to the end (the config's
+unexpanded run: a plain `scenario scenario=<id>`, the editor's preview) it
+searches the loaded map, drops the matches an expansion skips -- those the
+ego cannot be placed on, and those whose spawn lanelet, goal lanelet or any
+route lanelet `scenario.route_exclude` names (#3835) -- and takes
+`match_index` of the matches left, so that it runs the route of the
+expansion's route case `match_index` (with a grid, the case of the first
+combination). The run knows only the map's list (`scenario.route_exclude`):
+`sweep.exclude` entries written by hand, `sweep.relations`, a case-tag filter
+and `sweep.distinct` can drop cases after the route is expanded, and then
+`match_index` N need not be the expansion's case N. It refuses to run when
+every match is dropped, or fewer are left than `match_index` asks for, saying
+how many the search found. It spawns
+the ego `ego_spawn_s` along the match and sends it to the end (the config's
 `ego.spawn_lanelet_id`, the document's `0` for an ego the route places, is
 then not checked against the map's lanelets before the run, as an expanded
 case's spawn on its match is). Either way the match

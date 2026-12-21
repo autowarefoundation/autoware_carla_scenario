@@ -85,6 +85,7 @@ its safety monitor (``safety_monitor_triggered``) or a camera image
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -180,6 +181,31 @@ __all__ = [
     "track_ego_motion",
     "track_ego_progress",
 ]
+
+logger = logging.getLogger(__name__)
+
+#: The ids of the road users already warned about as unplaceable, so that each
+#: is warned about once (later at debug level); cleared when it reaches
+#: :data:`_WARNED_UNPLACEABLE_MAX`, to stay bounded.
+_warned_unplaceable: set[int] = set()
+_WARNED_UNPLACEABLE_MAX = 1024
+
+
+def _log_unplaceable(actor_id: int) -> None:
+    """Log that the road user *actor_id* is left out of the metrics' scene as
+    unplaceable: a warning the first time, debug after."""
+    if actor_id in _warned_unplaceable:
+        logger.debug("road user %s left out: its x or y is not finite", actor_id)
+        return
+    if len(_warned_unplaceable) >= _WARNED_UNPLACEABLE_MAX:
+        _warned_unplaceable.clear()
+    _warned_unplaceable.add(actor_id)
+    logger.warning(
+        "road user %s left out of the metrics' scene: its x or y is not "
+        "finite (warned once per actor)",
+        actor_id,
+    )
+
 
 #: The ego's box overlaps another road user's, whichever side it is on.
 COLLISION_ANY = "collision_any"
@@ -559,21 +585,28 @@ class _Frame:
     def clearance(self, i: int) -> float:
         """How far apart the ego's circle and the *i*-th road user's are, with
         the height between them (:attr:`others_gap`); at most the distance
-        between their boxes, and ``0.0`` when they overlap."""
+        between their boxes, and ``0.0`` when they overlap.  ``0.0`` too when
+        it cannot be read (a box turned NaN degrees, an ego whose position or
+        heading is not finite): read as touching, so such a frame fails
+        loudly rather than passing as clear, whatever order the road users
+        come in."""
         centre = self.others_centre[i]
         apart = math.hypot(
             centre[0] - self.ego_centre[0], centre[1] - self.ego_centre[1]
         )
         planar = max(apart - self.ego_radius - self.others_radius[i], 0.0)
-        return math.hypot(planar, self.others_gap[i])
+        found = math.hypot(planar, self.others_gap[i])
+        return 0.0 if math.isnan(found) else found
 
     def distance(self, i: int) -> float:
         """Metres between the ego's box and the *i*-th road user's: on the
         ground, and across the height between them when it is on another
-        level of road; ``0.0`` when they meet."""
-        return math.hypot(
+        level of road; ``0.0`` when they meet, or when it cannot be read
+        (as :meth:`clearance`)."""
+        found = math.hypot(
             box_distance(self.ego_box, self.others[i]), self.others_gap[i]
         )
+        return 0.0 if math.isnan(found) else found
 
 
 _NO_EGO = _Frame(0.0, 0.0, [], [], [], None, [])
@@ -665,6 +698,12 @@ def _read_frame(world: "carla.World") -> _Frame:
         placed = actor.get_transform()
         # A road user parked under the map (hidden) is out of the scene.
         if placed.location.z < HIDDEN_BELOW_M:
+            continue
+        # One whose x or y is NaN or infinite is nowhere (#3653): kept, its
+        # box would meet the ego's and scramble the nearest.
+        location = placed.location
+        if not (math.isfinite(float(location.x)) and math.isfinite(float(location.y))):
+            _log_unplaceable(int(actor.id))
             continue
         others.append(ground_box(actor, placed))
         others_actor.append(actor)

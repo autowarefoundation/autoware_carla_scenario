@@ -32,7 +32,9 @@ earlier run's in the same directory (#2416).  The random sweeps are
 planned before their jobs write their outputs, as the sweeper plans them: a
 planned job's record or result older than its entry is an earlier sweep's
 (#2922), which the oracle, written before entries recorded when they were
-planned, counted.
+planned, counted.  And a job holding anything at the marker's name, a
+regular file or not (a directory, a FIFO, a symbolic link), ran: the marker
+counts, though it cannot be read (#3591).
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from typing import Any, Callable, Optional
 
 import pytest
 
+from autoware_carla_scenario.nesting import loads_json
 from autoware_carla_scenario.gate import evaluate, unrecorded
 from autoware_carla_scenario.gate.errored import (
     CASE_ERRORED,
@@ -100,7 +103,8 @@ def _old_recorded_at_stem(directory: Path, entry: dict[str, Any]) -> bool:
 def _old_summary_unrecorded(directory: Path) -> tuple[list[str], int] | str:
     path = directory / BATCH_RESULTS
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        # Read with the explicit nesting limit (#3570), as the gate reads it.
+        entries = loads_json(path.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
         return f"{path}: the batch summary cannot be read ({exc})"
     # #2231: a summary with an entry that is no object cannot be read, as
@@ -226,7 +230,7 @@ def _old_unstarted_jobs(path: Path) -> tuple[list[str], list[str]]:
         names: list[str] = []
         for job, _overrides in jobs:
             if job.is_dir() and (
-                (job / CASE_ERRORED).is_file()
+                os.path.lexists(job / CASE_ERRORED)
                 or _old_has_gate_record(job)
                 or _old_has_result(job)
             ):
@@ -796,6 +800,74 @@ def test_a_marker_that_cannot_be_read_is_read_as_before(tmp_path: Path) -> None:
     (job / CASE_ERRORED).write_text("{}", encoding="utf-8")
     _same(_old_has_result_since, evaluate._has_result_since, job / CASE_ERRORED)
     _same(_old_has_result_since, evaluate._has_result_since, job / CASE_ERRORED / "x")
+
+
+def test_a_marker_that_is_no_regular_file_counts_promptly(
+    tmp_path: Path, promptly: Callable[..., Any]
+) -> None:
+    """A FIFO at a job's marker name is never opened, and counts as a marker
+    that cannot be read (#3591), as does a symbolic link, even to a marker
+    saying its job did not finish beside a newer result, which counts not
+    when read itself; a job holding only such a marker did run."""
+    sweep = tmp_path / "sweep"
+    jobs = [sweep / str(j) for j in range(4)]
+    write_sweep_plan(sweep, [(job, []) for job in jobs])
+    for job in jobs:
+        job.mkdir()
+    os.mkfifo(jobs[0] / CASE_ERRORED)
+    unfinished = write_case_unfinished(tmp_path / "other", overrides=[], attempt=1)
+    (jobs[1] / CASE_ERRORED).symlink_to(unfinished)
+    write_case_unfinished(jobs[2], overrides=[], attempt=1)
+    for job in jobs[1:3]:
+        result = job / f"x{_RESULT_SUFFIX}"
+        result.write_text("{}", encoding="utf-8")
+        at = os.lstat(job / CASE_ERRORED).st_mtime + 1.0
+        os.utime(result, (at, at))
+    (jobs[3] / f"x{GATE_RECORD_SUFFIX}").write_text("{}", encoding="utf-8")
+    assert promptly(find_case_errored, sweep) == [
+        jobs[0] / CASE_ERRORED,
+        jobs[1] / CASE_ERRORED,
+        jobs[2] / CASE_ERRORED,
+    ]
+    assert promptly(evaluate._errored_jobs, sweep) == [
+        f"{sweep}: 2 job(s) of the sweep raised, timed out, crashed or did not "
+        "finish, and left no gate record (0, 1); the gate would be judged over "
+        "the runs that survived"
+    ]
+    assert promptly(evaluate._unstarted_jobs, sweep) == ([], [])
+    lines = promptly(evaluate.unrecorded_cases, sweep)
+    assert len(lines) == 1 and "(0, 1)" in lines[0]
+
+
+def test_a_symlinked_marker_is_replaced_by_the_attempts_own(
+    tmp_path: Path,
+) -> None:
+    """A symbolic link at a job's marker name, older than a gate record an
+    earlier run left, is replaced by the marker the sweep writes, not written
+    through: the attempt is dated by the new marker, so the earlier record
+    does not let the job given up pass the gate (#3591)."""
+    job = tmp_path / "sweep" / "0"
+    job.mkdir(parents=True)
+    marker = job / CASE_ERRORED
+    target = tmp_path / "t.json"
+    target.write_text("{}", encoding="utf-8")
+    marker.symlink_to(Path("..") / ".." / "t.json")
+    os.utime(marker, (1000.0, 1000.0), follow_symlinks=False)
+    record = job / f"x{GATE_RECORD_SUFFIX}"
+    record.write_text("{}", encoding="utf-8")
+    os.utime(record, (1500.0, 1500.0))
+    write_case_unfinished(job, overrides=[], attempt=1)
+    assert not marker.is_symlink()
+    write_case_errored(job, overrides=[], exit_code=1, attempts=1, reason="timed out")
+    assert not marker.is_symlink()
+    assert target.read_text(encoding="utf-8") == "{}"
+    data = read_case_errored(marker)
+    assert data is not None and data["since"] > 1500.0
+    assert evaluate._errored_jobs(tmp_path) == [
+        f"{job.parent}: 1 job(s) of the sweep raised, timed out, crashed or did "
+        "not finish, and left no gate record (0 (timed out)); the gate would be "
+        "judged over the runs that survived"
+    ]
 
 
 def test_a_plan_with_many_jobs_is_read_as_before(tmp_path: Path) -> None:

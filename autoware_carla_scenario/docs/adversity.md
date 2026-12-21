@@ -18,7 +18,7 @@ behaviour generation (#385). There are three ways to use it:
 | Layer | Module | What it does |
 |---|---|---|
 | Observation | `adversity.observation` | Builds a `Scene` of the agents in the Lanelet2 map frame. It answers TeraSim's traci questions: the leader and follower within 40 m, the lanes beside, the next signal, a pedestrian's crosswalk and nearest road. |
-| Triggers | `adversity.triggers` | One pure function per kind. Each takes what the agent sees and returns an `AdversarialCommand`, or `None`. `adversity_command` applies the location gate first, then the kind's trigger. A vehicle's gate reads the lanes ahead from where it is on its lane; a pedestrian's, from its projection on the road nearest it, so one beside the junction end of a long approach is at `INTERSECTION` (#2024). |
+| Triggers | `adversity.triggers` | One pure function per kind. Each takes what the agent sees and returns an `AdversarialCommand`, or `None`. `adversity_command` applies the location gate first, then the kind's trigger. A vehicle's gate reads the lanes ahead from where it is on its lane: it is at `INTERSECTION` in a junction or within 25 m before one, and no longer once it has left it. A pedestrian's reads the road nearest it from its projection on that road, ahead and behind the same 25 m, so one beside the junction end of a long approach is at `INTERSECTION` (#2024), and so is one beside the lane leaving the junction, on the other side of the street (#3890); `ROUNDABOUT` likewise. |
 | Location | `adversity.location` | `AdversityLocation`: `ANY`, `INTERSECTION`, `HIGHWAY`, `ROUNDABOUT`. These are read from the map by the ODD's own probes, so an adversity fires where coverage records that location. |
 | Commands | `adversity.command` | An acceleration, a lane change or a path, planned along the lanes into a timed path (`plan_command`, `predict_command`). |
 | Execution | `actions._adversarial_execution` | Drives the path: it takes the vehicle from its traffic backend, follows the path, then hands the vehicle back. |
@@ -204,7 +204,7 @@ self.register_pre_tick(
 )
 ```
 
-`seed` (as the adversarial actions' and `AdversityFeasibleCondition`'s) is a
+`seed` (as `JaywalkAction`'s, `StopCrossingAction`'s and `AdversityFeasibleCondition`'s) is a
 whole number from 0 to 2147483647 (`2**31 - 1`); `None`, the default, follows the run's seed. A
 seed of `2.5`, `True` or `-1` is refused when the action is built, naming
 `seed`, rather than read as 2 or 1.
@@ -410,7 +410,14 @@ and 0.8 in the buffer. With `use_dynamic_spacing` and `speed_limit_mph`,
 MUTCD's spacings apply instead. Each zone's objects step from its start and
 stop short of its end, where the next zone's first object stands. A taper can be `linear` or `curved` (an
 s-curve). The zone closes in from `side`, `"right"` by default; TeraSim instead
-picked the side from the SUMO lane's index.
+picked the side from the SUMO lane's index. `side` may also be `"kerb"` -- the
+side of the lane away from its opposite traffic -- or `"opposite"`, the side
+towards it: the action reads which of left and right that is off the map
+where the zone starts, as it is placed, so one document closes the kerb side
+of the lane in left- and in right-hand traffic (see
+[Sides named by the traffic](logical_scenarios.md#sides-named-by-the-traffic)).
+A map that cannot tell (no two-way road on it) leaves the zone unplaced, with
+a warning. `construction_layout` itself takes only `right` or `left`.
 
 A zone shorter than `taper_length_in + buffer_zone_length + taper_length_out`
 (100 m by default) has no work zone. The two tapers and the buffer are then
@@ -429,7 +436,7 @@ length, `speed_limit_mph` or `merge_signs`, and a `merge_signs` that is not
 a whole number (`2.5`, `True`); a length of 0 means no such zone. Its text
 fields must be spelled exactly as listed, in lower case:
 `construction_type` one of `cone`, `barrier` or `mixed`; `side` one of
-`right` or `left`; `taper_type` one of `linear` or `curved`; and `layout`
+`right`, `left`, `kerb` or `opposite`; `taper_type` one of `linear` or `curved`; and `layout`
 one of `highway` or `urban`. Any other value is refused when the settings
 are built, naming the field and the value (#2263). A zone whose spacing
 would lay out more than `MAX_ZONE_OBJECTS` (100,000) objects is refused
@@ -455,6 +462,19 @@ placed: a closure Autoware cannot see is one it drives into. At `end_time` the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.
 
+A kind of object whose prop the server does not have is skipped: one
+warning names the action and the missing blueprints, and the zone's other
+objects are placed. A zone none of whose props the server has, such as on
+a server without `static.prop.*`, would leave the road empty, and the run would
+pass or fail on a scene without what it was written to test. So the scenario
+is refused at setup, before the warm-up and whether or not the zone's trigger
+ever holds: a `ValueError` names the action and the blueprints, and the run
+errors with no verdict, as a run does whose route search matches nothing on
+the map. Only the props of the kinds the layout places count; with a
+`route_pose`, every kind's. A prop `SpawnAction` is checked the same way: an
+action declares the blueprints it needs with `required_blueprints()`, and
+the runner checks them all once after `setup()`.
+
 `start_time` and `end_time` are scenario times, not times since the action's
 trigger. A zone whose `end_time` has passed when it would be placed -- its
 condition held only at or after `end_time` -- is never placed: no prop is
@@ -462,14 +482,36 @@ spawned, no lane closed and no background vehicle removed. A warning names the
 action and the times, and the action completes, so an `action_state`
 condition waiting for it sees it end (#2719).
 
+With `route_pose` (a `RouteLanePose`: `ds`, `d_lane`, `anchor`, no `offset`
+or `yaw`), the lane is found on the scenario's route instead of from
+`lanelet_id`, which is then ignored: when the zone is placed, the pose is
+resolved on the route (an `anchor` of the route search, or, without one, the
+ego's place on the route then), and `start_s` and `end_s` count from where it
+lands, along that lane. A logical scenario places its zone this way on any
+map its route search matches. A pose the route cannot place is said once with
+a warning, and the zone is not placed. Any other pose kind, or a lane pose
+with an `offset` or a `yaw`, is refused when the action is built.
+See [Logical Scenarios](logical_scenarios.md#a-work-zone-on-the-route-the-construction_zone-card).
+
 ```python
-from autoware_carla_scenario import ConstructionSettings, ConstructionZoneAction
+from autoware_carla_scenario import (
+    ConstructionSettings,
+    ConstructionZoneAction,
+    RouteLanePose,
+)
 
 self.register_pre_tick(
     ConstructionZoneAction(
         1043, start_s=120.0, end_s=260.0,
         settings=ConstructionSettings(construction_type="mixed", side="right"),
         start_time=0.0,
+    )
+)
+# 80 m before the route's first junction, 40 m long, on any map.
+self.register_pre_tick(
+    ConstructionZoneAction(
+        0, start_s=0.0, end_s=40.0,
+        route_pose=RouteLanePose(ds=-80.0, anchor="junction:0:entry"),
     )
 )
 ```

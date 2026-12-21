@@ -196,12 +196,12 @@ straight line along its velocity, so round any bend that path leaves the lane
 and both read `0` with nobody ahead (#3131). While the worker evaluates them,
 TTC\* -- the step they search up to -- and the paths of the ego braking at
 full and kicking down count the other road users alone, as WTTR's does:
-`Infinity` when the ego hits no one within the horizon. The ego leaving the
-road is thus no collision for them at all: heading 5 to 30 degrees toward the
-edge of a straight road with nobody ahead, TTB read `0` (or near it) and now
-reads `Infinity`. Steering left or
-right, the rest of TTR, still counts the boundary: steering off the road is no
-evasion. Round a bend a straight steering path meets it sooner than a driver
+`Infinity` when the ego hits no one within the horizon, its last step
+included, as for WTTR (CriMe's TTC\* alone stops a step short, #3634). The
+ego leaving the road is thus no collision for them at all: heading 5 to 30
+degrees toward the edge of a straight road with nobody ahead, TTB read `0` (or
+near it) and now reads `Infinity`. Steering left or right, the rest of TTR,
+still counts the boundary: steering off the road is no evasion. Round a bend a straight steering path meets it sooner than a driver
 steering round the bend would, which can only lower TTR, never below TTB. As
 for WTTR, a lead round a bend that the straight predictions part from before
 they touch reads `Infinity` while TTC, measured along the lane, is finite:
@@ -273,8 +273,14 @@ all of it: the worker started by `uv run` too, not only `uv`. The terminal's
 Ctrl-C does not reach the worker then; the framework closes it instead, when a
 run's evaluation is interrupted or fails, and when the framework exits. An
 interrupted evaluation stops at once rather than finishing its remaining
-frames. A framework killed outright (`SIGKILL`) closes the worker's input, and a
-worker exits at its end, so a worker must not ignore the end of its input.
+frames. A framework killed outright (`SIGKILL`, the OOM killer) closes the
+worker's input, and a worker exits at its end, so a worker must not ignore the
+end of its input. A worker busy with (or stuck in) an evaluation would not read
+it, so the framework runs the worker's command under a small guard that leads
+its process group: the guard holds the read end of a pipe whose write end only
+the framework holds, and once that pipe ends -- the framework gone, however it
+died -- it kills the whole group with `SIGKILL`. The worker needs no part in
+this, and its protocol is unchanged.
 
 A road user is `id` (a positive integer, unique among the frame's road users;
 one of the `others` with the ego's id is the ego, and left out), `kind` (`car`, `truck`, `bus`, `motorcycle`,

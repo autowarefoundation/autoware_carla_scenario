@@ -22,8 +22,9 @@ This module defines only the *example-specific* scenario configs and the root
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from ..number_settings import finite_number_setting, number_setting
 
@@ -36,6 +37,8 @@ from ..scenario_config import (
     NpcVehicleConfig,
     ServerConfig,
     SweepConfig,
+    vehicle_type_setting,
+    walker_type_setting,
 )
 from ..seed import check_seed, check_whole_number
 
@@ -149,6 +152,23 @@ def _require_not_zero(key: str, value: float) -> None:
         raise ValueError(f"scenario.{key} must be finite and not 0, not {value}")
 
 
+def _require_vehicle_type(key: str, value: str, default: str) -> str:
+    """*value* of ``scenario.<key>``, a vehicle's blueprint: *default* when
+    null, else a ``vehicle.*`` blueprint id
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`),
+    which the spawn would otherwise refuse once CARLA is up (#3880)."""
+    return vehicle_type_setting(f"scenario.{key}", value, default)
+
+
+def _require_walker_type(key: str, value: str, default: str) -> str:
+    """*value* of ``scenario.<key>``, a pedestrian's blueprint: *default*
+    when null, else a ``walker.*`` blueprint id or ``auto``, ``auto:child``
+    or ``auto:adult``
+    (:func:`~autoware_carla_scenario.scenario_config.walker_type_setting`),
+    which the pedestrian would otherwise refuse once CARLA is up (#3880)."""
+    return walker_type_setting(f"scenario.{key}", value, default)
+
+
 def _require_bool(key: str, value: bool) -> None:
     """Refuse *value* of ``scenario.<key>`` unless it is a boolean.
 
@@ -165,6 +185,21 @@ def _require_lanelet_id(key: str, value: int) -> int:
     (:func:`~autoware_carla_scenario.seed.check_whole_number`), not a bool,
     which would name lanelet 1 or 0, a string or a fraction (#2672)."""
     return check_whole_number(f"scenario.{key}", value)
+
+
+def _require_list(key: str, value: Any) -> list[Any]:
+    """*value* of ``scenario.<key>``, a list key, as a list of its items.
+
+    A Python list or tuple, or OmegaConf's ``ListConfig``, is taken; a
+    mapping, which would be iterated over its keys, a string, iterated over
+    its characters, or a scalar is refused, naming the key (#3881).  A
+    ``None`` is the caller's to read: what null means differs by key.
+    """
+    if isinstance(value, (str, bytes, bytearray, Mapping)) or not isinstance(
+        value, Sequence
+    ):
+        raise ValueError(f"scenario.{key} must be a list, got {value!r}")
+    return list(value)
 
 
 def _require_count(key: str, value: int) -> None:
@@ -257,15 +292,23 @@ class IntersectionPassingConfig:
         and refuse a value the scenario would refuse or never act on, naming
         its key (#1815, #1816)."""
         npc_vehicles: list[NpcVehicleConfig] = []
-        for i, v in enumerate(self.npc_vehicles):
-            if not isinstance(v, dict) and not isinstance(v, NpcVehicleConfig):
+        raw_npc_vehicles: Any = self.npc_vehicles
+        # Null is the default, no NPCs (#2143, #3881).
+        for i, v in enumerate(
+            []
+            if raw_npc_vehicles is None
+            else _require_list("npc_vehicles", raw_npc_vehicles)
+        ):
+            if not isinstance(v, Mapping) and not isinstance(v, NpcVehicleConfig):
                 # A bare number or string would reach setup() as it is (#1984).
                 raise ValueError(
                     f"scenario.npc_vehicles[{i}] must be a mapping of an NPC "
                     f"vehicle's settings, got {v!r}"
                 )
             try:
-                npc_vehicles.append(NpcVehicleConfig(**v) if isinstance(v, dict) else v)
+                npc_vehicles.append(
+                    NpcVehicleConfig(**v) if isinstance(v, Mapping) else v
+                )
             except ValueError as exc:
                 # Named by its key, as a run's other refusals are (#1809).
                 raise ValueError(f"scenario.npc_vehicles[{i}].{exc}") from None
@@ -274,17 +317,25 @@ class IntersectionPassingConfig:
                 # is checked as a ValueError naming its key (#2193).
                 raise ValueError(f"scenario.npc_vehicles[{i}]: {exc}") from None
         self.npc_vehicles = npc_vehicles
-        if len(self.expected_route_lanelet_ids) == 0:
+        raw_route: Any = self.expected_route_lanelet_ids
+        # Null names no lanelet, as an empty list does: the default route is
+        # the fixture map's, no other map's (#3881).
+        route = (
+            []
+            if raw_route is None
+            else _require_list("expected_route_lanelet_ids", raw_route)
+        )
+        if len(route) == 0:
             # setup() reads the route's first and last lanelet, and builds the
             # pass condition from one per lanelet: an empty route fails only
             # once CARLA is up, naming no key.
             raise ValueError(
                 "scenario.expected_route_lanelet_ids must name at least one "
-                f"lanelet, not {self.expected_route_lanelet_ids!r}"
+                f"lanelet, not {raw_route!r}"
             )
         self.expected_route_lanelet_ids = [
             _require_lanelet_id(f"expected_route_lanelet_ids[{i}]", lanelet_id)
-            for i, lanelet_id in enumerate(self.expected_route_lanelet_ids)
+            for i, lanelet_id in enumerate(route)
         ]
         _require_bool("pass_on_last_lanelet", self.pass_on_last_lanelet)
         _require_positive("timeout_seconds", self.timeout_seconds)
@@ -416,8 +467,10 @@ class TrafficLightComplianceConfig:
     #: Where the ego starts, as
     #: :data:`~autoware_carla_scenario.measures.STOP_LINE_DISTANCE_M` reads it:
     #: metres from its front bumper to the stop line ahead, along its lane.
-    #: The ego is moved along the lane its spawn pose is on to read it
-    #: (:func:`~autoware_carla_scenario.place_at_stop_line_distance`).
+    #: The ego is moved along the lane its spawn pose is on to read it,
+    #: keeping its lateral offset and heading
+    #: (:func:`~autoware_carla_scenario.place_at_stop_line_distance`).  It
+    #: must be above 0: the measure stops reading at the line.
     #: ``None`` leaves the spawn pose as it is.
     stop_line_distance_m: float | None = None
 
@@ -493,9 +546,11 @@ class TrafficLightComplianceConfig:
         _require_not_negative("standstill_speed_mps", self.standstill_speed_mps)
         stop_line_distance_m = self.stop_line_distance_m
         if stop_line_distance_m is not None:
-            # place_at_stop_line_distance's, which refuses a negative one only
-            # once CARLA is up, and takes NaN or a bool, naming no key.
-            _require_not_negative("stop_line_distance_m", stop_line_distance_m)
+            # place_at_stop_line_distance's, which refuses one not above 0
+            # only once CARLA is up, and takes a bool, naming no key.  At 0
+            # the ego is placed on the line, where the measure stops reading
+            # (#3857).
+            _require_positive("stop_line_distance_m", stop_line_distance_m)
 
 
 @dataclass
@@ -578,6 +633,8 @@ class PedestrianDartOutConfig:
     turn_back_within_m: float = 1.0
 
     #: CARLA blueprint of the pedestrian: one CARLA 0.9 and 0.10 both ship.
+    #: A ``walker.*`` id, or ``auto``, ``auto:child`` or ``auto:adult``; null
+    #: is this default.
     walker_type: str = "walker.pedestrian.0015"
 
     #: How far past the pedestrian's crossing line, on the ego's own lanelet,
@@ -624,6 +681,9 @@ class PedestrianDartOutConfig:
             _require_not_negative("turn_back_distance_m", turn_back_distance_m)
         _require_not_negative("turn_back_within_m", self.turn_back_within_m)
         _require_positive("timeout_seconds", self.timeout_seconds)
+        self.walker_type = _require_walker_type(
+            "walker_type", self.walker_type, "walker.pedestrian.0015"
+        )
 
 
 @dataclass
@@ -652,7 +712,8 @@ class CutInConfig:
     #: reads exactly this at the start (``place_at_vehicle_ahead_gap``).
     npc_gap_m: float | None = None
 
-    #: NPC blueprint and starting speed.
+    #: NPC blueprint (a ``vehicle.*`` id; null is this default) and starting
+    #: speed.
     npc_vehicle_type: str = "vehicle.mini.cooper"
     npc_initial_speed_kmh: float = 30.0
 
@@ -716,6 +777,9 @@ class CutInConfig:
         # Read by their truth, so the text "false" would keep the check on.
         _require_bool("fail_on_leaving_lane", self.fail_on_leaving_lane)
         _require_bool("fail_on_any_collision", self.fail_on_any_collision)
+        self.npc_vehicle_type = _require_vehicle_type(
+            "npc_vehicle_type", self.npc_vehicle_type, "vehicle.mini.cooper"
+        )
 
 
 @dataclass
@@ -798,10 +862,11 @@ class AdversityConfig:
     #: The NPC's speed, held until the adversity takes it over (km/h).
     npc_speed_kmh: float = 30.0
 
-    #: The NPC's blueprint.
+    #: The NPC's blueprint: a ``vehicle.*`` id; null is this default.
     npc_vehicle_type: str = "vehicle.mini.cooper"
 
-    #: The pedestrian's blueprint.
+    #: The pedestrian's blueprint: a ``walker.*`` id, or ``auto``,
+    #: ``auto:child`` or ``auto:adult``; null is this default.
     walker_type: str = "walker.pedestrian.0015"
 
     #: The ego's speed, held for the run (km/h); ``None``: the traffic
@@ -888,6 +953,14 @@ class AdversityConfig:
         # Read by their truth: the text "false" would turn every light red.
         _require_bool("red_light", self.red_light)
         _require_bool("nade_challenge_npcs", self.nade_challenge_npcs)
+        # Both, whatever the kind: the case's kind is a setting a sweep may
+        # change (#3880).
+        self.npc_vehicle_type = _require_vehicle_type(
+            "npc_vehicle_type", self.npc_vehicle_type, "vehicle.mini.cooper"
+        )
+        self.walker_type = _require_walker_type(
+            "walker_type", self.walker_type, "walker.pedestrian.0015"
+        )
 
     def effective_timeout_seconds(self) -> float:
         """The fail-safe timeout the scenario registers (s).

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
 from ..enum_settings import bool_setting
@@ -79,6 +80,7 @@ __all__ = [
     "SpawnAction",
     "check_prop_blueprint",
     "clear_props",
+    "prop_name",
     "remove_prop",
     "standing_props",
 ]
@@ -152,6 +154,15 @@ _PENDING_LIFT_M: float = 0.5
 def standing_props() -> list[str]:
     """The names of the props standing now."""
     return list(_STANDING.keys())
+
+
+def prop_name(actor_id: int) -> Optional[str]:
+    """The name of the standing prop whose actor is *actor_id*; ``None`` for
+    one no :class:`SpawnAction` added (or one taken away since)."""
+    for name, actor in _STANDING.items():
+        if actor.id == actor_id:
+            return name
+    return None
 
 
 def remove_prop(name: str) -> bool:
@@ -298,21 +309,36 @@ class SpawnAction(BaseAction):
         blueprint: The CARLA prop it is: one ``static.prop.*`` id.
         on_ground: Stand a prop on the road surface under it, rather than at
             the position's own height.
+        actor_prop: The ``static.prop.*`` blueprint the entity is, when it
+            is a prop (a document's ``kind: prop`` entity): it is put in as a
+            prop of that blueprint, named and spawned under *entity_name*
+            (its ``role_name``), which a condition names it by -- at this
+            action's place, or, with none of its own (or one that cannot be
+            resolved), where it was declared to spawn
+            (:meth:`declare_spawn`).  A :class:`~.despawn.DespawnAction`
+            given it too takes it away.  ``None`` (the default): a road
+            user, or a prop by *name*.
 
     Raises:
         ValueError: For the ego (``"Ego"``, or ``"ego"`` or ``"hero"`` in any
             case), which is in the scene from the start; for neither or both
-            of *entity_name* and *name* (a blank *name* is none); a prop with
+            of *entity_name* and *name* (a blank one is none); a prop with
             no *position*, or one on lanelet 0 or less; a negative,
             non-finite or boolean *shift_max*, *speed*, *length* or *width*;
-            a prop *blueprint* that is not one ``static.prop.*`` id (a glob,
-            a vehicle, a walker); *lanes* that are not lanelet ids above 0
-            (a string, a boolean, a fraction) (#3298).
+            a prop *blueprint* or *actor_prop* that is not one
+            ``static.prop.*`` id (a glob, a vehicle, a walker); an
+            *actor_prop* with no *entity_name*; *lanes* that are not lanelet ids above 0
+            (a string, a boolean, a fraction) (#3298).  A scenario with a
+            prop whose *blueprint* the server does not have is refused at
+            setup (:meth:`required_blueprints`; docs/adversity.md).
     """
 
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
+    # A Spawn card's prop's own name; "" for an entity (a prop entity too).
     _name: str
+    # The static.prop.* blueprint of a prop entity (actor_prop); None else.
+    _actor_prop: Optional[str]
     # The position, held as a vertex.
     _at: Optional[TrajectoryVertex]
     _shift_max: float
@@ -363,6 +389,7 @@ class SpawnAction(BaseAction):
         lanes: Optional[Sequence[int]] = (),
         length: float = 0.0,
         width: float = 0.0,
+        actor_prop: Optional[str] = None,
     ) -> None:
         # A blank name (what a card's empty text field may hold) is none.
         prop_name = ""
@@ -370,17 +397,25 @@ class SpawnAction(BaseAction):
             given_name: str = name
             if given_name.strip() != "":
                 prop_name = given_name
-        if (entity_name is None) == (prop_name == ""):
+        # So is a blank entity name: no entity has it, so it would bring in
+        # nothing and say so only when it fires (#3797).
+        role = "" if entity_name is None else str(entity_name)
+        if role.strip() == "":
+            role = ""
+        if (role == "") == (prop_name == ""):
             raise ValueError(
                 f"{label}: spawn an entity or a prop (a name), one of the two"
             )
+        if actor_prop is not None:
+            if role == "":
+                raise ValueError(f"{label}: a prop entity is put in by its role")
+            check_prop_blueprint(label, actor_prop)
+            blueprint = actor_prop
         # As the lookups read it: "ego" and "hero", in any case, are the ego
         # too (#2273).
-        if entity_name is not None and canonical_role_name(str(entity_name)) == str(
-            EGO_ROLE_NAME
-        ):
+        if role != "" and canonical_role_name(role) == str(EGO_ROLE_NAME):
             raise ValueError(f"{label}: the ego is in the scene from the start")
-        if entity_name is None and position is None:
+        if role == "" and position is None:
             raise ValueError(f"{label}: adding prop '{prop_name}' needs a position")
         # NaN passes `< 0.0` and would reach the placement and the speed.  A
         # boolean is refused too: True would be read as 1 m or 1 m/s (#2532).
@@ -408,7 +443,7 @@ class SpawnAction(BaseAction):
         # A prop's blueprint is the one prop it names: as a glob, "*" took
         # whichever blueprint the library listed first, and a vehicle or a
         # walker stood as a prop no condition could name (#3298).
-        if entity_name is None:
+        if role == "":
             check_prop_blueprint(label, blueprint)
         # A string was iterated one character a lanelet, True read as lanelet
         # 1 and 2.7 as 2 (#3298).
@@ -427,12 +462,13 @@ class SpawnAction(BaseAction):
                     )
                 given_lanes.append(lane_id)
         super().__init__(label=label, condition=condition, timing=timing, once=once)
-        self._entity_name = "" if entity_name is None else str(entity_name)
+        self._entity_name = role
         self._name = prop_name
+        self._actor_prop = actor_prop
         at: Optional[TrajectoryVertex] = None
         if position is not None:
             at = TrajectoryVertex(position)
-            if entity_name is None:
+            if role == "":
                 placed: TrajectoryVertex = at
                 where = placed.position
                 if isinstance(where, Lanelet2Pose):
@@ -466,8 +502,17 @@ class SpawnAction(BaseAction):
 
     @property
     def entity_name(self) -> str:
-        """``role_name`` of the entity brought in; ``""`` for a prop."""
+        """``role_name`` of the entity brought in (a prop entity's too);
+        ``""`` for a prop by name."""
         return self._entity_name
+
+    @property
+    def _prop_name(self) -> str:
+        """The name the prop it puts in stands under: a Spawn card's prop's
+        own, or a prop entity's role (*actor_prop*); ``""`` for a road user."""
+        if self._actor_prop is not None:
+            return self._entity_name
+        return self._name
 
     def declare_spawn(
         self, pose: Optional[CarlaWorldPose], lane: Optional[Lanelet2Pose] = None
@@ -506,6 +551,13 @@ class SpawnAction(BaseAction):
         self._spawned = []
         return out
 
+    def required_blueprints(self) -> Mapping[str, frozenset[str]]:
+        """A prop's blueprint, which the server must have; an entity's is
+        its own entity's to check."""
+        if not self._prop_name:
+            return {}
+        return {self.label: frozenset({self._blueprint})}
+
     def execute(self, world: "carla.World") -> None:
         """Bring the entity in, or add the prop."""
         self.apply(world)
@@ -515,6 +567,7 @@ class SpawnAction(BaseAction):
         world: "carla.World",
         library: Optional["carla.BlueprintLibrary"] = None,
         ground: Optional[Callable[[float, float, float], Optional[float]]] = None,
+        prop: Optional["carla.ActorBlueprint"] = None,
     ) -> bool:
         """Spawn now; whether it was done.
 
@@ -522,11 +575,11 @@ class SpawnAction(BaseAction):
         registering it, and may place many props in one tick: *library* is
         the world's blueprint library and *ground* the road height under a
         point, read near a hint height
-        (:func:`~..trajectory.resolve.road_height`), fetched once for them
-        all.
+        (:func:`~..trajectory.resolve.road_height`), and *prop* the prop's
+        blueprint found in it, fetched once for them all.
         """
-        if self._name:
-            return self._add_prop(world, library, ground)
+        if self._prop_name:
+            return self._add_prop(world, library, ground, prop)
         return self._bring_in(world)
 
     # -- a declared road user ------------------------------------------------
@@ -774,11 +827,32 @@ class SpawnAction(BaseAction):
         world: "carla.World",
         library: Optional["carla.BlueprintLibrary"],
         ground: Optional[Callable[[float, float, float], Optional[float]]],
+        prop: Optional["carla.ActorBlueprint"],
     ) -> bool:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        if prop is None:
+            blueprints = world.get_blueprint_library() if library is None else library
+            found = blueprints.filter(self._blueprint)
+            if len(found) == 0:
+                # Refused at setup (required_blueprints); an action applied
+                # by hand is not checked there.
+                logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
+                return False
+            prop = found[0]
+        name = self._prop_name
         place = self._place(world, -1, _PROP_HALF_M, _PROP_HALF_M)
+        declared = self._declared
+        if place is None and self._actor_prop is not None and declared is not None:
+            # A prop entity: where it was declared to spawn, as an entity is.
+            place = self._place_vertex(
+                world, declared, self._declared_lane, -1, _PROP_HALF_M, _PROP_HALF_M
+            )
         if place is None:
+            if self._actor_prop is not None:
+                logger.warning(
+                    "%s: prop '%s' has no place to be put at", self.label, name
+                )
             return False
         x, y, z, yaw = place
         height = z
@@ -792,33 +866,32 @@ class SpawnAction(BaseAction):
                 surface = given(x, y, z)
             if surface is not None:
                 height = float(surface) + _LIFT_M
-        blueprints = world.get_blueprint_library() if library is None else library
-        found = blueprints.filter(self._blueprint)
-        if len(found) == 0:
-            logger.warning("%s: CARLA has no prop %r", self.label, self._blueprint)
-            return False
         transform = carla.Transform(
             carla.Location(x=x, y=y, z=height), carla.Rotation(yaw=yaw)
         )
+        if self._actor_prop is not None and prop.has_attribute("role_name"):
+            # The role conditions find it by (a collision's target, a
+            # distance), as they find a road user.
+            prop.set_attribute("role_name", self._entity_name)
         # A name already standing is replaced; taken away first, as it may
         # stand on the very spot.
-        remove_prop(self._name)
-        actor = world.try_spawn_actor(found[0], transform)
+        remove_prop(name)
+        actor = world.try_spawn_actor(prop, transform)
         if actor is None:
             logger.warning(
                 "%s: CARLA refused prop '%s' at (%.1f, %.1f)",
                 self.label,
-                self._name,
+                name,
                 x,
                 y,
             )
             return False
         spawned: "carla.Actor" = actor
-        _STANDING[self._name] = spawned
+        _STANDING[name] = spawned
         logger.info(
             "%s: prop '%s' (%s) added at (%.1f, %.1f)",
             self.label,
-            self._name,
+            name,
             self._blueprint,
             x,
             y,
@@ -896,8 +969,15 @@ class SpawnAction(BaseAction):
                 _lx, _ly, _lz, lane_yaw = resolve_position(along, reference.pose)
                 if lane_yaw is not None:
                     due_yaw = float(lane_yaw)
+            else:
+                # On no lane (a roadside place): along the route, as a
+                # place against an entity does, rather than facing East --
+                # across the road wherever the route does not run East.
+                _rx, _ry, _rz, route_yaw = resolve_along_lane(position, reference.pose)
+                if route_yaw is not None:
+                    due_yaw = float(route_yaw)
         due = (x0, y0, due_z, due_yaw)
-        if self._shift_max <= 0.0 and not self._entity_name:
+        if self._shift_max <= 0.0 and self._prop_name:
             return due  # a prop not asked to look for a clear place
         x, y, z, yaw = due
         blocker = _taken(

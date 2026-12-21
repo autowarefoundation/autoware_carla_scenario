@@ -7,7 +7,6 @@ of the matched lanelet (e.g. "15 m before the stop line").
 
 from __future__ import annotations
 
-import heapq
 import logging
 import math
 from dataclasses import dataclass
@@ -18,13 +17,15 @@ import lanelet2.geometry
 
 from ..lanelet_junction import is_junction_lanelet
 from ..trajectory.relative_lane import _lane_behind
-from ..utils.stop_line import _collect_stop_lines_from_reg_elems
 from ..value_text import shown
 from .constraints import _real_number
 
 if TYPE_CHECKING:
-    from lanelet2.core import ConstLanelet, ConstLineString3d, LaneletMap
+    from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import RoutingGraph
+
+    from ..route.geometry import MapFeatures
+    from ..route.stop_index import StopLineAhead
 
 logger = logging.getLogger(__name__)
 
@@ -84,18 +85,17 @@ class Binding(Protocol):
 
 @dataclass
 class StopLineOffsetBinding:
-    """Compute ``spawn_s = stop_line_arc_length - offset``.
+    """Compute ``spawn_s = stop_line_distance - offset``.
 
-    The stop line arc-length is determined by projecting the stop line
-    centroid onto the lanelet centerline, following the same pattern as
-    :func:`~autoware_carla_scenario.coordinate.stop_line._linestring_to_pose`.
+    The stop line is the nearest ahead of the pick's start that a vehicle
+    stops at, as the map's stop-line index places it (:meth:`resolve`).
 
     An offset longer than the road before the stop line walks back onto its
     predecessors, through a junction too, along the lane that leads in at
     each lanelet: a predecessor that is not a left or right turn, then the
     straightest (#3398); a stop line more than *offset*
     metres past the pick's end walks forward onto the lanelet the spawn is
-    on, along the lanelets the stop-line search followed (#2730).  ``through_junction: false`` keeps
+    on, along the way to the stop line (#2730).  ``through_junction: false`` keeps
     the walk off junction lanelets, along the straightest predecessor that
     is not one: a pick whose road
     before the stop line is clear of junctions for less than *offset* metres
@@ -123,19 +123,6 @@ class StopLineOffsetBinding:
                 "stop_line_offset through_junction must be true or false, "
                 f"got {self.through_junction!r}"
             )
-
-    @staticmethod
-    def _project_stop_line(ls: ConstLineString3d, lanelet: ConstLanelet) -> float:
-        """Project stop line centroid onto lanelet centerline, return arc-length."""
-        points = list(ls)
-        if not points:
-            raise ValueError("Stop line linestring has no points.")
-        cx = sum(p.x for p in points) / len(points)
-        cy = sum(p.y for p in points) / len(points)
-        pt = lanelet2.core.BasicPoint2d(cx, cy)
-        centerline_2d = lanelet2.geometry.to2D(lanelet.centerline)
-        arc = lanelet2.geometry.toArcCoordinates(centerline_2d, pt)
-        return arc.length
 
     def _walk_back_to_predecessor(
         self,
@@ -237,19 +224,17 @@ class StopLineOffsetBinding:
     def _walk_forward(
         self,
         spawn_s: float,
-        index: int,
-        reached: list[tuple[ConstLanelet, float, int]],
+        found: StopLineAhead,
+        features: MapFeatures,
         original_lanelet_id: int,
     ) -> BindingResult:
         """Walk forward to the lanelet holding a spawn past the pick's end.
 
         Args:
             spawn_s: The spawn's distance from the pick's start along the
-                lanelets the search followed: more than the pick's length.
-            index: The entry of *reached* whose stop line it is measured to.
-            reached: The search's entries: (lanelet, distance from the
-                pick's start to the lanelet's start, the entry it was
-                reached from, -1 for the pick).
+                way to the stop line: more than the pick's length.
+            found: The stop line ahead, and the way to it from the pick.
+            features: The map's features, for the lanelets' lengths.
             original_lanelet_id: The ID of the pick.
 
         Returns:
@@ -261,12 +246,17 @@ class StopLineOffsetBinding:
                 junction lanelet: the case would start inside another
                 junction than its stop line's.
         """
-        # Back from the stop line's lanelet along the chain the search
-        # followed, to the last lanelet that starts at or before the spawn.
-        # The pick's own entry starts at 0, so the walk always ends.
-        holder, start, parent = reached[index]
-        while start > spawn_s and parent >= 0:
-            holder, start, parent = reached[parent]
+        # Along the way to the stop line, to the last lanelet that starts at
+        # or before the spawn.  The pick starts at 0, so the walk ends.
+        # Lanelets, held as the routing graph's ConstLanelets are.
+        layer = features.map.laneletLayer
+        way: list[ConstLanelet] = [layer[i] for i in found.way]
+        holder, start = way[0], 0.0
+        for nxt in way[1:]:
+            nxt_start = start + features.length(holder)
+            if nxt_start > spawn_s:
+                break
+            holder, start = nxt, nxt_start
         if not self.through_junction and is_junction_lanelet(holder):
             raise ValueError(
                 f"[{self.target_key}] the spawn {self.offset:g} m before the "
@@ -296,11 +286,15 @@ class StopLineOffsetBinding:
     ) -> BindingResult:
         """Return the arc-length position *offset* metres before the stop line.
 
-        Walks the spawn lanelet and its following lanelets (via the routing
-        graph, by distance from the spawn lanelet's start) searching for the
-        nearest stop line: at a fork, the one fewest metres ahead, however
-        many lanelets lie before it.  The result is
-        ``accumulated + stop_s - offset``.
+        The stop line is the nearest one a vehicle stops at -- a traffic
+        light's, a stop sign's or a road marking's -- from the spawn
+        lanelet's start, along it and any way on, as the map's stop-line
+        index answers it (:meth:`~..route.stop_index.StopLineIndex.next_stop_line`,
+        #3776): at a fork, the one fewest metres ahead.  A line lies on the
+        lanelet it crosses, and a line at a junction's entry is the stop line
+        of the lane leading in, however far into the junction it is; a
+        junction's own lines, past its entry, are none.  The result is
+        ``distance - offset``.
 
         If the offset cannot be satisfied within the spawn lanelet (i.e. the
         result would be negative), the method walks backwards through
@@ -312,125 +306,74 @@ class StopLineOffsetBinding:
 
         If the result lies past the spawn lanelet's end (the stop line is on
         a following lanelet, more than *offset* metres in), the method walks
-        forward along the lanelets the search followed to that stop line, to
-        the one the spawn is on, and returns the ``s`` on it with that
-        lanelet's ID as ``lanelet_id_override`` (#2730): the case starts
-        *offset* metres before the line, not at the pick's end.  Without
+        forward along the way to that stop line, to the lanelet the spawn is
+        on, and returns the ``s`` on it with that lanelet's ID as
+        ``lanelet_id_override`` (#2730): the case starts *offset* metres
+        before the line, not at the pick's end.  Without
         ``through_junction`` it raises :class:`ValueError` where that lanelet
         is a junction lanelet.
 
-        The search terminates when the accumulated distance from the spawn
-        lanelet end exceeds the offset (a stop line further on would put the
-        spawn on a lanelet past the pick and the one after it).
+        A stop line on a lanelet starting more than *offset* metres past the
+        spawn lanelet's end is not looked for: the spawn would be past the
+        pick and the one after it.
         """
+        from ..route.stop_index import STOP_KINDS  # noqa: PLC0415
+
+        features = _sweep_features(lanelet_map, routing_graph)
         # A Lanelet, then the routing graph's ConstLanelets.
         lanelet: ConstLanelet = lanelet_map.laneletLayer[lanelet_id]
-        spawn_lanelet_length = lanelet2.geometry.length2d(lanelet)
-
-        if routing_graph is None:
-            from .constraints import create_routing_graph
-
-            routing_graph = create_routing_graph(lanelet_map)
-
-        # A search by distance (Dijkstra) over the lanelet chain: spawn ->
-        # following -> following -> ..., so the nearest stop line wins, not
-        # the first one in fewest lanelets (#2539).  The frontier holds
-        # (distance from the spawn lanelet's start, index into `reached`):
-        # a lanelet's start, or, once the lanelet has been read, its stop
-        # line.  A lanelet is read once, the first time it comes off the
-        # frontier, which is at its shortest distance.  Each entry keeps the
-        # index of the entry it was reached from (-1 for the pick), so a spawn
-        # past the pick's end can be walked forward to (#2730).
-        reached: list[tuple[ConstLanelet, float, int]] = [(lanelet, 0.0, -1)]
-        frontier: list[tuple[float, int]] = [(0.0, 0)]
-        stop_line_at: dict[int, float] = {}
-        visited: set[int] = set()
-        seen_ids: set[int] = set()
-
-        while frontier:
-            _, index = heapq.heappop(frontier)
-            current, accumulated, _parent = reached[index]
-            if index in stop_line_at:
-                # Nothing left on the frontier is nearer than this stop line.
-                stop_s = stop_line_at[index]
-                raw_result = accumulated + stop_s - self.offset
-                if -_AT_START_M <= raw_result < 0.0:
-                    # Rounding, not road: a spawn at the lanelet's very start
-                    # -- one a forward walk put there, re-resolved from it --
-                    # must not walk back onto a predecessor (#2730).
-                    raw_result = 0.0
-
-                if raw_result < 0:
-                    logger.info(
-                        "[%s] Stop line at %.2f m on lanelet %d "
-                        "(accumulated=%.2f m from spawn lanelet %d). "
-                        "%.2f m before stop line requires %.2f m "
-                        "beyond spawn lanelet start; "
-                        "walking back to predecessors.",
-                        self.target_key,
-                        stop_s,
-                        current.id,
-                        accumulated,
-                        lanelet_id,
-                        self.offset,
-                        -raw_result,
-                    )
-                    return self._walk_back_to_predecessor(
-                        shortfall=-raw_result,
-                        lanelet=lanelet,
-                        lanelet_map=lanelet_map,
-                        routing_graph=routing_graph,
-                        original_lanelet_id=lanelet_id,
-                    )
-
-                if raw_result > spawn_lanelet_length:
-                    return self._walk_forward(raw_result, index, reached, lanelet_id)
-
-                result = raw_result
-                logger.info(
-                    "[%s] Stop line at %.2f m on lanelet %d "
-                    "(accumulated=%.2f m from spawn lanelet %d). "
-                    "%.2f m before stop line -> spawn_s=%.2f m "
-                    "on spawn lanelet.",
-                    self.target_key,
-                    stop_s,
-                    current.id,
-                    accumulated,
-                    lanelet_id,
-                    self.offset,
-                    result,
-                )
-                return BindingResult(value=result)
-
-            if current.id in visited:
-                continue
-            visited.add(current.id)
-
-            stop_lines = _collect_stop_lines_from_reg_elems(
-                current.regulatoryElements, seen_ids
-            )
-            if stop_lines:
-                # Not past it: any stop line beyond is further away.
-                stop_s = self._project_stop_line(stop_lines[0], current)
-                stop_line_at[index] = stop_s
-                heapq.heappush(frontier, (accumulated + stop_s, index))
-                continue
-
-            new_accumulated = accumulated + lanelet2.geometry.length2d(current)
-
-            # Stop expanding beyond offset from spawn lanelet end.
-            if new_accumulated - spawn_lanelet_length > self.offset:
-                continue
-
-            for fll in routing_graph.following(current):
-                if fll.id not in visited:
-                    reached.append((fll, new_accumulated, index))
-                    heapq.heappush(frontier, (new_accumulated, len(reached) - 1))
-
-        raise ValueError(
-            f"Lanelet {lanelet_id} and its following lanelets have no stop line; "
-            "cannot resolve stop_line_offset binding."
+        spawn_lanelet_length = features.length(lanelet)
+        found = features.stop_lines.next_stop_line(
+            [lanelet],
+            0.0,
+            kinds=STOP_KINDS,
+            then_any=True,
+            reach=spawn_lanelet_length + self.offset,
         )
+        if found is None:
+            raise ValueError(
+                f"Lanelet {lanelet_id} and its following lanelets have no stop "
+                "line; cannot resolve stop_line_offset binding."
+            )
+        raw_result = found.distance - self.offset
+        if -_AT_START_M <= raw_result < 0.0:
+            # Rounding, not road: a spawn at the lanelet's very start -- one a
+            # forward walk put there, re-resolved from it -- must not walk
+            # back onto a predecessor (#2730).
+            raw_result = 0.0
+        if raw_result < 0:
+            logger.info(
+                "[%s] Stop line %.2f m from the start of spawn lanelet %d "
+                "(on lanelet %d). %.2f m before it requires %.2f m beyond the "
+                "spawn lanelet's start; walking back to predecessors.",
+                self.target_key,
+                found.distance,
+                lanelet_id,
+                found.record.lanelet_id,
+                self.offset,
+                -raw_result,
+            )
+            return self._walk_back_to_predecessor(
+                shortfall=-raw_result,
+                lanelet=lanelet,
+                lanelet_map=lanelet_map,
+                routing_graph=features.graph,
+                original_lanelet_id=lanelet_id,
+            )
+        if raw_result > spawn_lanelet_length:
+            return self._walk_forward(raw_result, found, features, lanelet_id)
+        logger.info(
+            "[%s] Stop line %.2f m from the start of spawn lanelet %d (on "
+            "lanelet %d). %.2f m before stop line -> spawn_s=%.2f m on spawn "
+            "lanelet.",
+            self.target_key,
+            found.distance,
+            lanelet_id,
+            found.record.lanelet_id,
+            self.offset,
+            raw_result,
+        )
+        return BindingResult(value=raw_result)
 
 
 def _check_offset(kind: str, value: Any) -> None:
@@ -523,7 +466,7 @@ class RouteThroughBinding:
     ) -> BindingResult:
         """Return the picked lanelet and the ``depth`` lanelets after it, and
         with ``through_junction`` the rest of the junction the last is in."""
-        from .constraints import create_routing_graph
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
         if routing_graph is None:
             routing_graph = create_routing_graph(lanelet_map)
@@ -566,7 +509,11 @@ class AdjacentBinding:
             side: left
 
     The lane ``has_adjacent`` asks about, from the routing graph's ``left`` /
-    ``right``. A pick with no such lane on that side raises, and the case is
+    ``right``. ``side: kerb`` is the side away from the pick's opposite
+    traffic and ``side: opposite`` (or ``offside``) the side towards it,
+    read off the map at the pick's middle
+    (:meth:`~..route.geometry.MapFeatures.placement_side`), so one sweep
+    binds the lane on the kerb side in left- and right-hand traffic.  A pick with no such lane on that side raises, and the case is
     dropped.
     """
 
@@ -574,10 +521,9 @@ class AdjacentBinding:
     side: str = "left"
 
     def __post_init__(self) -> None:
-        if self.side not in ("left", "right"):
-            raise ValueError(
-                f"adjacent side must be 'left' or 'right', got {self.side!r}"
-            )
+        from ..route.model import parse_placement_side  # noqa: PLC0415
+
+        self.side = parse_placement_side("adjacent side", self.side)
 
     def resolve(
         self,
@@ -586,23 +532,36 @@ class AdjacentBinding:
         routing_graph: Optional[RoutingGraph] = None,
     ) -> BindingResult:
         """Return the ID of the lanelet beside the pick."""
-        from .constraints import create_routing_graph
-
-        if routing_graph is None:
-            routing_graph = create_routing_graph(lanelet_map)
+        features = _sweep_features(lanelet_map, routing_graph)
+        graph = features.graph if routing_graph is None else routing_graph
         lanelet = lanelet_map.laneletLayer[lanelet_id]
+        # At the pick's middle.
+        side = features.placement_side(self.side, lanelet)
         beside: Optional[ConstLanelet] = None
-        if self.side == "left":
-            beside = routing_graph.left(lanelet)
+        if side == "left":
+            beside = graph.left(lanelet)
         else:
-            beside = routing_graph.right(lanelet)
+            beside = graph.right(lanelet)
         if beside is None:
             raise ValueError(
                 f"[{self.target_key}] lanelet {lanelet_id} has no lane to change "
-                f"into on its {self.side}."
+                f"into on its {features.placement_side_name(self.side, side)}."
             )
         found: ConstLanelet = beside
         return BindingResult(value=found.id)
+
+
+def _sweep_features(
+    lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
+) -> MapFeatures:
+    """*lanelet_map*'s :class:`~..route.geometry.MapFeatures`, shared with
+    the sweep's constraints and route search
+    (:func:`~..route.geometry.map_features`), so a sweep's cases read its
+    stop lines and traffic side once; its routing graph is *routing_graph*,
+    or made only when they are."""
+    from ..route.geometry import map_features  # noqa: PLC0415
+
+    return map_features(lanelet_map, routing_graph)
 
 
 @dataclass

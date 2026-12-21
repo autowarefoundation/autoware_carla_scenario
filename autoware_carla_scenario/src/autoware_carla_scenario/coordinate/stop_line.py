@@ -5,17 +5,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-import lanelet2
-
-from ..utils.stop_line import (
-    _StopLineSearch,
-    get_stop_line_linestrings as _linestrings_of,
-)
+from ..utils.stop_line import get_stop_line_linestrings as _linestrings_of
 from .map_manager import MapManager
 from .poses import Lanelet2Pose
 
 if TYPE_CHECKING:
-    from lanelet2.core import ConstLineString3d
+    from lanelet2.core import ConstLanelet, ConstLineString3d
+
+    from ..route.stop_index import StopLineRecord
 
 logger = logging.getLogger(__name__)
 
@@ -42,17 +39,33 @@ def get_stop_line_linestrings(lanelet_id: int) -> list[ConstLineString3d]:
     return _linestrings_of(MapManager.get_instance().lanelet_map, lanelet_id)
 
 
+def _records_from(lanelet_id: int, depth: int) -> list[StopLineRecord]:
+    """The loaded map's stop-line index's lines on *lanelet_id*, else on the
+    first step of its successors that has any, up to *depth* steps on
+    (:meth:`~..route.stop_index.StopLineIndex.steps_from`).
+
+    Raises:
+        ValueError: If *depth* is negative, or the lanelet ID is not found in
+            the map.
+    """
+    if depth < 0:
+        raise ValueError(f"Stop line search depth must not be negative, got {depth}")
+    mm = MapManager.get_instance()
+    if not mm.lanelet_map.laneletLayer.exists(int(lanelet_id)):
+        raise ValueError(f"Lanelet ID {lanelet_id} not found in map")
+    # A Lanelet, held as the routing graph's ConstLanelets are.
+    lanelet: ConstLanelet = mm.lanelet_map.laneletLayer[int(lanelet_id)]
+    return mm.features.stop_lines.steps_from(lanelet, depth)
+
+
 def get_stop_line_linestrings_with_following(
     lanelet_id: int, depth: int = 1
 ) -> list[tuple[int, ConstLineString3d]]:
     """Return stop lines for *lanelet_id* and its successors in the loaded map,
-    up to *depth* steps of successors.
+    up to *depth* steps of successors, as ``(lanelet_id, linestring)`` pairs.
 
-    Successors are found in the :attr:`MapManager.routing_graph` (by German
-    traffic rules, for a vehicle, as one built for the call would be), which
-    is built once for the run rather than on every call -- and only when
-    they are searched: a lanelet with a stop line of its own, one not in the
-    map, or a *depth* of ``0`` never asks for it.
+    The lines :func:`get_stop_line_poses_with_following` places, each with
+    the lanelet it lies across: the loaded map's stop-line index's (#3776).
 
     Requires :class:`MapManager` to be initialised.
 
@@ -60,41 +73,19 @@ def get_stop_line_linestrings_with_following(
         ValueError: If *depth* is negative, or the lanelet ID is not found in
             the map.
     """
-    mm = MapManager.get_instance()
-    # The search's first half reads the lanelet's own stop lines; only the
-    # second, for its successors, needs the graph (some 40 s on a city map),
-    # so it is fetched only then (#2509).
-    search = _StopLineSearch(mm.lanelet_map, lanelet_id, depth)
-    if not search.needs_routing_graph():
-        return search.own
-    return search.following(mm.routing_graph)
-
-
-def _linestring_to_pose(ls: ConstLineString3d, lanelet_id: int) -> Lanelet2Pose | None:
-    """Project a linestring centroid onto a lanelet centerline."""
-    mm = MapManager.get_instance()
-    lanelet = mm.lanelet_map.laneletLayer[lanelet_id]
-
-    points = list(ls)
-    if not points:
-        return None
-
-    cx = sum(p.x for p in points) / len(points)
-    cy = sum(p.y for p in points) / len(points)
-
-    pt = lanelet2.core.BasicPoint2d(cx, cy)
-    centerline_2d = lanelet2.geometry.to2D(lanelet.centerline)
-    arc = lanelet2.geometry.toArcCoordinates(centerline_2d, pt)
-
-    return Lanelet2Pose(lanelet_id=lanelet_id, s=arc.length, t=0.0)
+    layer = MapManager.get_instance().lanelet_map.lineStringLayer
+    return [
+        (record.lanelet_id, layer[record.line_id])
+        for record in _records_from(lanelet_id, depth)
+    ]
 
 
 def get_stop_line_poses(lanelet_id: int) -> list[Lanelet2Pose]:
-    """Return Lanelet2Pose list for stop lines associated with the given lanelet.
+    """Return Lanelet2Pose list for stop lines lying across the given lanelet.
 
-    Uses :func:`~autoware_carla_scenario.utils.stop_line.get_stop_line_linestrings`
-    to find stop line linestrings, then converts each centroid to a
-    :class:`Lanelet2Pose` via arc-length projection.
+    :func:`get_stop_line_poses_with_following` of the lanelet alone
+    (``depth=0``): the stop lines a vehicle stops at lying across it, as the
+    loaded map's stop-line index has them.
 
     Requires :class:`MapManager` to be initialised.
 
@@ -102,23 +93,13 @@ def get_stop_line_poses(lanelet_id: int) -> list[Lanelet2Pose]:
         lanelet_id: The Lanelet2 lanelet ID to search for stop lines.
 
     Returns:
-        List of :class:`Lanelet2Pose` for each unique stop line found.
-        Empty list if no stop lines are associated with the lanelet.
+        List of :class:`Lanelet2Pose` for each stop line found.
+        Empty list if no stop line lies across the lanelet.
 
     Raises:
         ValueError: If the lanelet ID is not found in the map.
     """
-    linestrings = get_stop_line_linestrings(lanelet_id)
-    if not linestrings:
-        return []
-
-    poses: list[Lanelet2Pose] = []
-    for ls in linestrings:
-        pose = _linestring_to_pose(ls, lanelet_id)
-        if pose is not None:
-            poses.append(pose)
-
-    return poses
+    return get_stop_line_poses_with_following(lanelet_id, 0)
 
 
 def get_stop_line_poses_with_following(
@@ -126,9 +107,13 @@ def get_stop_line_poses_with_following(
 ) -> list[Lanelet2Pose]:
     """Return stop line poses searching the lanelet and its successors.
 
-    Searches the given lanelet first, then its following lanelets via the
-    routing graph, up to *depth* steps. Each stop line centroid is projected
-    onto the lanelet that owns the regulatory element.
+    The stop lines a vehicle stops at (a traffic light's, a stop sign's, a
+    road marking's) lying across the lanelet, else across the first step of
+    its following lanelets that has any, up to *depth* steps, as the loaded
+    map's stop-line index has them
+    (:meth:`~..route.stop_index.StopLineIndex.steps_from`, #3776): each on the
+    lanelet it lies across, where its middle projects.  A junction's own
+    lines, past its entry, are none.
 
     Args:
         lanelet_id: The starting Lanelet2 lanelet ID.
@@ -142,14 +127,7 @@ def get_stop_line_poses_with_following(
         ValueError: If *depth* is negative, or the lanelet ID is not found in
             the map.
     """
-    results = get_stop_line_linestrings_with_following(lanelet_id, depth)
-    if not results:
-        return []
-
-    poses: list[Lanelet2Pose] = []
-    for owner_id, ls in results:
-        pose = _linestring_to_pose(ls, owner_id)
-        if pose is not None:
-            poses.append(pose)
-
-    return poses
+    return [
+        Lanelet2Pose(lanelet_id=record.lanelet_id, s=record.s, t=0.0)
+        for record in _records_from(lanelet_id, depth)
+    ]

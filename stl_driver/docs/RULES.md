@@ -5,10 +5,12 @@ This is what the policy aims at.  It is the same set of rules that
 document explains *why* each one is phrased the way it is.
 
 `src/stl_driver/rules.py` is nothing but the specification, so it can be
-edited or replaced outright; `ruleset.py` holds what a rule *is* and how a set
-of them is scored, and knows nothing about driving.  `EgoPolicy(rules=...)`
-takes a rule set directly, so a different specification needs no edits here at
-all.
+edited or replaced outright; `stl.py` holds what a formula and a rule *are*
+(a small DSL whose formulas the Rust core in `core/` evaluates), and knows
+nothing about driving.  `EgoPolicy(rules=...)` takes a rule set directly, so a
+different specification needs no edits here at all.  The core carries the same
+rules as built-ins (`core/src/rules.rs`), and `tests/test_binding.py` checks the
+two agree.
 
 ## It aims; it does not guarantee
 
@@ -39,10 +41,15 @@ replaces the optimizer's.  That fired on 0.6% of steps, measured before the
 ranking below was added.  Where no plan satisfies every rule, one that keeps
 the `hard` rules over those 1.2 s is now ranked above the rest before the
 objective decides, so the emergency plan is summoned only when no plan the
-search found avoids the breach.  Everywhere else the best plan found is
+search found avoids the breach.  A rule with a `priority` is ranked next,
+after the `hard` rules and before the objective: a plan keeping it comes
+before one that does not, and between two that do not, the one breaking it
+least -- so no rule without one can buy its breach, and it cannot buy a
+breach of a `hard` rule.  `speed_zone`
+(below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
-Every rule is an STL formula over a signal of twelve columns, sampled at
+Every rule is an STL formula over a signal of seventeen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -63,6 +70,8 @@ Rule("collision_free", Always(clearance > 0.0), weight=10.0, margin=0.5, hard=Tr
 | `weight` | its pull in the objective the optimizer ascends |
 | `margin` | how much slack is *enough*; the objective saturates around it |
 | `hard` | whether a violation abandons the plan for an emergency stop |
+| `unbounded_penalty` | a soft rule whose violation is scored as a hard rule's is (below) |
+| `priority` | above 0, ranks keeping the rule ahead of the objective (see above) |
 
 `margin` is what lets the search trade off.  A safety rule satisfied with room
 to spare stops competing with the liveness rules, so the vehicle does not buy
@@ -85,17 +94,32 @@ penalty for violating one grows without limit.  That asymmetry is the safety
 argument, and it is load-bearing: with an unbounded progress reward, a plan
 that clips an obstacle at good speed outscores one that stops safely.
 
+The price of a bounded penalty is a bounded gradient: a soft rule violated by
+more than a couple of margins reads as flat, and stops pulling the plan back.
+A soft rule with `unbounded_penalty` is scored like a hard one -- linear below
+zero, saturated above -- without summoning the emergency plan.  Only
+`speed_limit` has it: all it ever asks for is less speed.  That is not free
+of safety trades -- braking can shrink the clearance to an actor behind or
+crossing -- but to a lower target it never asks for more braking than a
+comfortable slow-down: `limits.pace_accel_mps2` (1.5 m/s^2 by default), eased
+in and out at the plan's jerk limit (the speed reference, below).  A plan
+that slows down at least that fast meets it, and braking harder earns it
+nothing, so the rule never pays for braking beyond that rate at the cost of a
+safety rule.  Two cases ask for more: a stop request, and a speed zone ahead
+that the comfortable rate no longer reaches in time (below).
+
 ## Legality
 
-### `speed_limit` — soft, weight 2, margin 1.0
+### `speed_limit` — soft (unbounded penalty), weight 2, margin 1.0
 ```
 □ (speed_headroom > -0.5)
 ```
 Never exceed the *target speed* by more than 0.5 m/s.  `speed_headroom` is
-`target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive),
-and the target is not the posted limit but the lower of the cruise speed and
-the posted limit: `min(cruise, posted)`, where the posted limit comes from
-CARLA when available and falls back to 13.9 m/s (50 km/h) when it does not
+`target - speed` (saturated, `0.75 * tanh(... / 0.75)`, where it is positive;
+the target no lower than the speed reference, below), and the target is not
+the posted limit but the lower of the cruise speed and the posted limit:
+`min(cruise, posted)`, where the posted limit comes from CARLA when available
+and falls back to 13.9 m/s (50 km/h) when it does not
 (`STLDriverConfig.target_speed_mps`).  Despite its name the rule caps the
 speed at the target, so a speed more than 0.5 m/s above the cruise speed is
 reported as a `speed_limit` violation even while it is under the posted limit.
@@ -104,6 +128,86 @@ When the runtime sets the ego a velocity limit (`velocity_limit_mps`: a
 scenario's `set_speed` on it), the target is that limit, in place of both the
 cruise speed and the posted one -- the run chose the speed, and on a test track
 what is "posted" is the simulator's default.
+
+The limit a row is judged against is never lower than the *speed
+reference* there (`rollout::speed_reference`, computed once a step): a
+comfortable slow-down from the measured speed and acceleration to the
+target, braking at no more than `limits.pace_accel_mps2`, its acceleration
+changing no faster than the plan's jerk limit, and easing off to arrive at
+the target rather than at full braking.  From under
+the limit with no positive measured acceleration the reference is never
+above the speed now, so it changes nothing and every row counts, the first
+ones too.  A positive measured acceleration has to ramp off first, and the
+reference rises by up to `accel0^2 / (2 * jerk limit)` meanwhile (about
+0.5 m/s from 2 m/s^2): what no plan can avoid either is excused.
+
+Over a limit that just dropped below the current speed -- a lower posted
+limit, a lower velocity limit, a stop request (`velocity_limit_mps = 0`) --
+a plan slowing down as the reference does is not blamed for the speed it has
+not shed yet; one slowing down less is, and more so every row.  Its violation
+is scored without limit (`unbounded_penalty`).  Both matter there.  Judged
+against the limit itself, the worst row was the first one whatever the plan
+did, so braking scored no better than holding the speed; and saturated, the
+rule's pull died a couple of m/s over the target while `makes_progress` still
+paid for distance.  The vehicle sped up instead of slowing down (#3625).  The
+rule is not simply judged from a second in instead: the plan's first second
+would then go unjudged, and a speed zone ending within it would let the plan
+speed up early.  Nor is the reference the hardest braking the plan could
+make: asked to brake that hard right down to the limit, the vehicle stopped
+abruptly.
+
+A stop request is held to more.  The reference brakes at three fifths of the
+plan's envelope (about 2.4 m/s^2; stopped from 12 m/s within five seconds)
+and eases off at half the jerk limit, so it comes to rest gently.  The
+tolerance shrinks with the reference, to nothing at rest, and
+`makes_progress` asks for the distance the reference covers and pays for
+nothing beyond it.  A stopped vehicle is held stopped: with the full
+tolerance, and distance on offer, the plan crept on at about 0.3 m/s.
+
+**Speed zones; turning at a junction.** A speed zone lowers the target over
+a stretch of the route, row by row where the plan reaches it: to the zone's
+speed from its start to its end, and before its start to the speed from
+which braking at the zone's rate reaches that at the start -- a braking
+curve, so the plan starts slowing early enough. A hard zone is held
+`speed_tolerance_mps` under its speed (no lower than half of it), so the
+overshoot this rule allows still keeps to it. `makes_progress` then asks for
+no more than the zones leave (`progress_margin_m` less than speeding up at
+`limits.pace_accel_mps2` and never over them covers), so the plan is not
+drawn up against one.
+
+For `speed_limit`, a zone, a hard one especially, may need more braking
+than the comfortable reference.  The reference does not slow down to a zone
+comfortably; the zone's braking curve is the target.  Where the vehicle is above the curve
+already -- a zone seen late, or a vehicle that lagged -- the reference is
+held to braking as hard as meeting the zone's speed at its start needs,
+`(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking (as hard
+as the envelope allows once inside the zone).  Slowing down at the
+comfortable rate there, the plan reached a turn's 2.5 m/s cap at over 5 m/s.
+
+A hard zone is also a rule of its own, `speed_zone`, with a `priority`: as a
+term of the objective alone other rules could outbid it -- a road user closing
+from behind, or plain progress, used to buy a pass through a turn well over
+its cap.  It reads `zone_headroom`, the hard zones' limit as this rule holds
+it (the tolerance under their speed, which is the tracking's and not the
+plan's) less the planned speed; where the ego is over that already, the speed
+of the plan braking at `limits.pace_accel_mps2` as soon as its jerk allows
+stands in for the limit, so slowing at least that fast keeps to it.  A plan
+that settles at the zone's limit is added to the sampled ones while a hard
+zone binds, since few random plans hold a speed exactly.  The rule is there
+only with `turning.speed_mps` set.
+
+Traffic law in several countries has a vehicle turn at an intersection slowly
+enough to stop at once (often read as about 10 km/h). With
+`turning.speed_mps` set (off by default), a turn through a junction on the
+route is a hard zone at that speed, braked into at `limits.pace_accel_mps2`,
+from where the ego's front enters the junction until its rear axle leaves it.
+Where the junction starts and ends comes from the Lanelet2 map (its lanelets
+with a `turn_direction`): without a map there is no zone. The junction is a
+turn when the route's heading swings by at least `signalling.on_deg` (the
+swing that lights an indicator) between its entry and its exit, and stays
+one while the ego is in it, though what is left of the swing shrinks; one
+the route goes straight through is not capped. The debug scalar
+`zone_speed_limit_mps` is the limit at the ego while a zone is ahead.
 
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
@@ -177,6 +281,79 @@ forward as the vehicle crept: a red light 30 m ahead stopped the rear axle at
 `liveness_stop_gap_m`, the room `makes_progress` lets a stopped vehicle leave
 (#1147).
 
+### `stop_at_stop_line` — hard, weight 6, margin 0.5
+```
+□ ((sign_gate > 0) ⇒ (sign_slack > 0))
+```
+At a stop line no traffic light governs -- a stop sign's, or one painted on
+the road -- come to a full stop before it, stand there, then go on.  It is `stop_on_red` for a line that turns "green" by itself
+once the vehicle has stood at it for `stop_sign.dwell_s` (1 s).
+
+`sign_slack` and `sign_gate` are `stop_slack` and `light_gate` for that
+line: the room left before its stop station, less what stopping from the
+plan's speed takes, and the same ±20 m gate.  The stop station is the line
+less `stop_line_margin_m`, and the margin gives way as it does for a light,
+so the front bumper stops short of the line.  `makes_progress` asks for
+ground only up to the nearer of the two stop stations.
+
+Where the line is comes from the map, not from the wire, which carries
+traffic lights only (`carla_driver.v0` has no field for a stop sign): the
+runtime writes the lines of its Lanelet2 map into the map set and lists the
+file, with its version, in the set's manifest (`"stop_lines"`; version 3).
+Each line comes with its kind and the lanelets it lies across -- their
+outlines in the `local` frame and the way each runs there.  The policy reads
+only a file of the version it knows, and passes the core every crossing of
+its route with a line that lies on a lanelet the route runs along (within
+45° of the lanelet's own way: junction lanelets overlap), in order along the
+route, at every step.  The core stops at the first ahead of the ego.
+
+Which lines are listed is the runtime's stop-line index's answer, the one
+its route search reads: the line of a regulatory element a lanelet refers to
+-- `traffic_sign` (its `ref_line`, for a stop sign), `road_marking` (a
+`stop_line` it refers to) -- and, on a junction lanelet, only one at its
+entry.  A detection area's line is not listed: Autoware stops there only for
+an obstacle in the area, which `collision_free` and `safe_headway` keep clear
+of already.  The core refuses a kind it does not know.  A `stop_line` line string nothing refers to is not listed:
+Autoware does not stop there either.  No file, or no line ahead, and the rule
+is silent.
+
+The gate closes once the vehicle has stood still (at or below
+`stop_sign.standstill_mps`, 0.1 m/s) within `stop_sign.at_line_m` (2 m) of
+the stop station for the dwell: the line is then remembered (the last one
+stood at; any before it is behind) and not stopped at again, however long the vehicle then waits for traffic
+crossing it -- giving way there is `collision_free`'s and `safe_headway`'s,
+as at a green light.  The dwell and the standstill speed are those of the
+`temporary_stop_at_stop_lines` condition (its `stop_duration`, 1 s, and
+`speed_threshold`, 0.1 m/s), so a stop that satisfies the rule satisfies
+that check.
+
+### `stop_at_route_end` — hard, weight 6, margin 0.5
+```
+□ (route_end_slack > 0)
+```
+Where the route ends, always have room to stop before its end.  The runtime
+publishes a fixed length of road ahead (80 m) wherever the road goes on, so
+a route published shorter than `route_ends_within_m` (60 m) is one that
+stops: a place the vehicle was sent to stop on its way (a bus stop,
+`route.ego_stops`, where the runtime shows the road ending at the stop), or
+the end of the road.  `route_end_slack` is the distance to that end less what
+stopping from the plan's speed takes, as `stop_slack` is for a stop line, so
+the end is arrived at rather than crept up on; while the route goes on it
+sits at its cap and the rule is silent, which is why it needs no gate.  The
+rig, the rear axle, is stopped at the end itself: the end is where the
+vehicle is to be.
+
+`makes_progress` asks for ground up to the route's end as it does up to a
+red light's line, and `stay_on_route` stands aside where the route ends.
+Its margin is sized for a road ahead that rolls on; on a route that ends it
+paid a vehicle at rest 10 m short of its stop more for staying there than
+`makes_progress` paid for moving up, and keeping room to stop before the end
+already keeps the plan from passing it.
+
+`route_ends_within_m: 0` turns the rule off: no route is then read as
+ending, and the vehicle drives on past the end of the road it is shown, as it
+did before.
+
 ## Safety
 
 ### `collision_free` — hard, weight 10, margin 0.5
@@ -205,6 +382,24 @@ follower is on.  The two models are therefore chosen per vehicle.  A
 *prediction* that leaves the table is extrapolated along its first or last
 segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
+
+**Road users coming up from behind keep their own gap.** A road user moving
+on along the route that is not yet clear ahead of the ego -- behind it,
+beside it, or still within reach of its front (a `Follower`,
+`perception::coming_from_behind`) -- answers for its own gap to the ego, as
+the follower does in traffic law: the ego only ever moves forward, and
+speeding up to stay ahead of it is never the answer. Its discs count for this
+rule (and for what obstructs the ego) only once, along the plan, it is clear
+ahead of the ego's front, so that the ego must not then run into it; or where
+the ego moves across into its path -- sideways towards it by more than half a
+lane's half-width, or while turning through a junction (as the turn speed cap
+finds the turn, `turning::turn_span`, capped or not) with it beside the ego's
+path, its centre out past the ego's side when first seen.  There the ego
+turns across the path of whatever rides straight on beside it -- a cyclist on
+the inside of a turn, the classic left hook (right hook where traffic drives
+on the right) -- so it yields: it stays out of the junction until that road
+user has gone by.  One following right behind it follows it through the turn
+and is not waited for.
 
 The margin is half a metre, which saturates by about a metre and a half of
 clearance -- as much air as any plan needs to be judged safe.  At 2.0 the
@@ -252,6 +447,16 @@ The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
 one of an actor's disc centres has to be within `lead_capture_half_width_m`
 of the route.
+An actor whose heading could not be read lays its discs along a stand-in
+heading, so which of them come within that half width would depend on how the
+map lies (#3651).  It is in the lane instead when the circle that covers it at
+any heading -- half its square's side `s` in radius -- reaches within
+`lead_capture_half_width_m` of the route: when its centre is within about
+`lead_capture_half_width_m + s/2` of it, wherever its discs could be.
+For a typical car (3.9 × 1.8 m, `s` ≈ 4.3 m) that is out to about 3.85 m, so
+one centred in the adjacent lane is followed too.  Since #3652 such an actor
+is never passed either, so one stopped there holds the ego until its heading
+can be read again.
 It is chosen once, at t = 0, and followed over the horizon, so a car
 overtaking from behind is never adopted half way through it.  "Ahead" starts
 at the middle of the ego's body rather than at its bumper, and it is the
@@ -298,7 +503,11 @@ saturate as soon as the plan was inside the corridor.
 ```
 □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lateral_accel| < 2.5)
 ```
-All in SI units.  Only the emergency fallback exceeds these.
+All in SI units.  A plan keeps inside them unless no plan that does keeps
+the hard rules over the horizon: the search then tries plans braking down to
+`emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
+the hard rules for longer -- the rule is soft, so it is broken, and reported,
+rather than a hard one.  The emergency fallback exceeds them too.
 
 Lateral acceleration is the curvature the plan follows times the speed
 squared, read in the road's own frame rather than by differencing the planned
@@ -325,7 +534,7 @@ failing.
 
 ### `makes_progress` — soft, weight 2, margin 5.0
 ```
-□ ((headway_slack > standstill_gap_m) ∧ (clearance > liveness_clearance_m))
+□ ((headway_slack > standstill_gap_m) ∧ (obstruction > liveness_clearance_m))
     ⇒ ◇[0, 4.0s] (progress_slack > 0)
 ```
 Cover a reasonable distance over the horizon: half of what travelling at the
@@ -334,11 +543,14 @@ average of the current and target speeds would cover.
 Under a velocity limit the runtime set, it asks instead for `pace_fraction`
 (0.98) of what reaching that speed at `pace_accel_mps2` (1.5 m/s²) and holding
 it would cover (`STLDriverConfig.paced_progress_target_m`): a run that sets a
-test speed means it to be driven, not half of it.  Half was a floor on effort,
-and with `speed_limit` saturated and nothing else paying for speed, the
-vehicle settled wherever that floor was met -- 13.5 m/s under a 19.4 m/s
-limit.  Paced, it holds 98-100 % of the limit; the gate below still lets it
-give way.
+test speed means it to be driven, not half of it.  Above the limit it asks for
+that fraction of holding the limit, no more than `speed_limit` allows; the
+distance of slowing down at the pace lies over the limit, and asking for it
+paid the vehicle to keep its speed under a limit set below it.  Half was a
+floor on effort, and with `speed_limit` saturated and nothing else paying for
+speed, the vehicle settled wherever that floor was met -- 13.5 m/s under a
+19.4 m/s limit.  Paced, it holds 98-100 % of the limit; the gate below still
+lets it give way.
 
 Scaling by the *current* speed matters.  A target of "half the cruise speed
 for four seconds" is simply unreachable from a standstill -- the acceleration
@@ -356,8 +568,8 @@ junctions, which is most of what actually stops a car in a city: of 165
 reported violations over 500 steps, 90 had no lead vehicle at all but
 something within two metres, and only 15 were genuine.
 
-A red light is deliberately *not* in the gate.  What the rule demands is
-capped by the room the stop line leaves -- the distance to the stop station
+A red light is deliberately *not* in the gate, nor is a stop line.  What the
+rule demands is capped by the room the nearer stop line leaves -- the distance to the stop station
 less the stopping distance from the current speed and `liveness_stop_gap_m`
 (1 m), floored at `-liveness_stop_gap_m` -- so approaching a red light
 satisfies the rule rather than being excused from it, a rule that is
@@ -384,6 +596,214 @@ wait there -- a rule made vacuous contributes a constant, and a constant has
 no gradient towards the line.  `makes_progress` needs no such excuse, because
 what it demands is already capped by the room the stop line leaves.
 
+`obstruction` is `clearance` without two kinds of thing that are close but no
+reason to wait: a vehicle that stands still off our path, beside the lane or
+behind the ego's rear (one that stopped at the end of its route alongside us
+held the ego there for good), and the vehicle the ego is passing (see
+below), whose side it is meant to pass within a metre of.  `collision_free`
+still reads the full `clearance`, so neither is excused from being avoided.
+
+## Decisions taken by STL
+
+Two things the policy decides are not plans but choices among a few
+candidates: which turn indicator to show, and whether to go round a stopped
+vehicle.  They are written as rule sets of their own, over a signal of their
+own, and the candidate the rules are more robustly satisfied by is taken; a
+tie keeps what the policy was doing, so a choice does not flicker.  Each can
+be replaced the way `build_rules` can (`EgoPolicy(signalling_rules=...,
+passing_rules=...)`), and `stl-driver explain` prints them.
+
+### Turn indicator — `build_signalling_rules`
+
+The indicators are shown at the usual traffic-law timings: from 30 m before
+a turn, and for 3 s before a lane change.
+
+The signal is the route ahead, one row per metre over `lookahead_m` (45 m):
+how far it swings left and right from the ego's heading, the candidate
+indicator, the indicator lit now, and, read at the ego, how far ahead the
+next turn to each side starts (`<side>_turn_lead`) and whether the ego has to
+move across to one side (`<side>_lane_change`, `<side>_across`).  A turn is a
+swing of more than `on_deg` (40°); a gentle bend is not one.
+```
+signal_left_turn         ◇[0, last](left_swing > on_deg) ∨ left_turn_lead > 0 ⇒ indicate_left > 0
+keep_left_lit            lit_left ∧ ◇(left_swing > off_deg) ⇒ indicate_left > 0
+no_needless_left         indicate_left > 0 ⇒ ◇(left_swing > off_deg) ∨ left_turn_lead > 0
+                                              ∨ left_lane_change > 0 ∨ (lit_left ∧ left_across > 0)
+signal_left_lane_change  left_lane_change > 0 ⇒ indicate_left > 0
+keep_left_lit_across     lit_left ∧ left_across > 0 ⇒ indicate_left > 0
+```
+and the same for the right.
+
+**Turns.**  The swing alone lights an indicator late at a large junction:
+the route reaches 40° well inside it.  `left_turn_lead` is `turn_lead_m`
+(30 m) less how far ahead the next left turn starts, so the indicator is on
+from 30 m before the start; it is `-gate_deg` when no turn starts that close.
+A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
+starts at the entry of the junction it is made in: the first lanelet with a
+`turn_direction` tag the route enters, when the policy has a Lanelet2 map
+(`ctx.map`: the runtime lends it by default, `driver.map_dir`), or the stop line of a traffic
+light that governs the ego.  Without either, the route says nothing about
+junctions, and the turn starts where the route has swung `turn_start_deg`
+(3°) towards it -- where the turning lane begins to bend, which across a wide
+junction is well past its entry.  A curve that does not swing `on_deg` within
+`lookahead_m` of its start is still no turn.  The two swing thresholds are
+hysteresis: an indicator goes on for a turn and stays on until the turn is
+all but done (`off_deg`, 12°), rather than going out half-way round the
+corner.
+
+**Lane changes.**  The policy measures how far the ego has to move across:
+from its place on the route to where it is asked to drive -- the route
+itself, or the route shifted by the runtime's `lateral_offset_m` -- or,
+round a parked vehicle, where the pass takes it beside the vehicle (below),
+from the moment the vehicle counts as parked (from the ego's own lane while
+the pass is waited out): moving out into the next lane
+is signalled like any other move across, and the indicator is on while the
+pass is waited out, so the move is not held back again once it may go.
+`left_lane_change` is
+`+gate_deg` while that is `lane_change_min_m` (1.5 m) or more to the left;
+`left_across` while it is still more than `lane_change_settled_m` (0.5 m).
+So the indicator goes on for a lane's worth of move, not for a wobble about
+the route, and stays on until the ego has settled on the target lane.  The
+rules decide when the indicator is lit; the policy holds the move back --
+it plans on the route shifted to where the ego already is, reporting
+`lane_change_held` -- until that side's indicator has been lit for
+`lane_change_lead_s` (3 s).  An ego the runtime starts beside its route
+(`route.ego_spawn_d_lane`) is shown the route's own lane, so it signals and
+then moves across the same way.
+
+The command changes only when the choice does; the runtime holds the last
+one.
+
+### Passing a stopped vehicle — `build_passing_rules`
+
+The rules above keep the ego in a corridor round its route, so a vehicle
+stopped in that corridor is something it would queue behind for ever, and
+`makes_progress` would excuse it.  The passing rules decide when to go round
+instead; the route is then shifted sideways round the vehicle and the
+driving rules plan on the shifted route, so `collision_free` still keeps
+clear of traffic in the lane the shift moves into.
+
+Until the ego has left its lane (moved `lane_change_settled_m` off where it
+last kept to it), the route is shifted only while the way round is clear:
+no road user moving faster than `stopped_speed_mps` is forecast, at
+constant velocity until the ego is back in its lane, on the far side of the
+ego's own footprint and within `collision_margin_m` of the band the ego
+sweeps moving out, anywhere from beside the ego to as far as it can have
+got by then -- a car coming up behind in that lane, or one coming the other
+way (`pass_way_blocked`).
+
+How long the ego is out of its lane follows from the pass itself
+(`PassSweep`), not from a fixed time.  The pass lets go of the vehicle once
+the ego's rear is past its front, and the plans then bring the ego back onto
+the route over `max(8 m, cruise_speed_mps x horizon)` (32 m by default, how
+far a plan's lateral offset takes to settle).  The time to cover that from
+where the ego is, at the pace `makes_progress` expects (speeding up at
+`pace_accel_mps2` to the target speed, never reckoned below
+`creep_speed_mps`), is the time looked over, plus one plan horizon: until
+then the plans see whatever comes within that horizon, and an ego still
+out of its lane stops for it there rather than get back.  How far the ego
+can have got by a time is reckoned as fast as a plan may go (the envelope's
+highest acceleration, to `speed_tolerance_mps` over the target).  With the
+default settings, from rest just behind a parked car, the time is about
+12.5 s and the band reaches about 52 m ahead, so an oncoming car holds the
+pass while its centre is within about `55 m + 12.5 s x its speed`: 155 m at
+8 m/s, 230 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+asserts these).  A blocked pass reports the time as `pass_horizon_s` and
+how far ahead the ego is back in its lane as `pass_back_m`.
+
+The check sees only the road users the runtime reports, and the driver is
+not told how far that is: road it cannot see counts as empty.  The
+runtime's `actor_horizon_m` (150 m by default, less with `actor_sensors`)
+covers the distance above only for oncoming traffic slower than about
+7.5 m/s; a faster car beyond it is not held for, and can still meet the ego
+in the oncoming lane (#3721).
+Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
+far back as it follows a lead; and the shift ramps out from where the ego
+is, not from where the pass was first called for.  The plans alone did not
+keep the ego back: a plan's lateral offset is bounded and settles slowly,
+so on a route already shifted it could only stand still or move out, a
+little at a time.  A car coming up behind is left out of `collision_free`
+until a plan moves half `lane_half_width_m` towards it, and a slow plan
+never did; the ego crept out in front of it.  Held up by oncoming traffic, the
+ego crept on along its lane instead, leaving the move out behind it, until
+it stood so close behind the vehicle that no plan could get round.
+
+The signal is the ego's recent past, one row per 0.1 s back to `wait_s`
+(3 s): whether a stopped vehicle blocks the corridor, whether it is parked,
+whether a red light governs us, the candidate, and whether a pass is under
+way.
+```
+pass_a_parked_vehicle   □[0, last](blocked ∧ parked ∧ ¬red) ⇒ pass
+finish_the_pass         passing ∧ blocked ⇒ pass
+pass_only_what_blocks   pass ⇒ blocked
+```
+"Parked" is three things.  The vehicle sits off the centre of the lane: one
+stopped in the middle is traffic, and the queue it heads is not the ego's to
+jump.  It lies along the lane, within `aligned_deg` (30°): one stopped across
+the path in a junction is waiting to go, not parked -- going round one
+oncoming vehicle that had stopped mid-turn put the ego into it.  A vehicle
+whose heading the runtime could not report (a non-finite quaternion, read as
+the identity with a square footprint) never counts as along the lane, so
+never as parked: the stand-in heading would otherwise decide by how the map
+happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
+
+"Blocks" is anything that would hold the ego up on its route: its box
+reaches across the ego's side, or -- though the boxes clear -- beside it
+`collision_free` could not hold, or perception takes it for a vehicle to
+follow (the same per-disc test as lead capture: a disc's centre within
+`lead_capture_half_width_m`).  Either way
+the ego would otherwise queue behind it for ever.
+
+Parked vehicles one after another on the same side are one obstacle when
+each is less than `2 x taper_m` plus the ego's reach ahead of and behind
+its rig (about 30 m by default) on from the last: from the first one's rear
+to the last one's front, shifted as far as whichever needs the widest
+shift, and held until the ego's rear is past the last one's front.  That is
+too little room for a pass round one to give its shift back and a pass
+round the next to take it on again.  Gone round one at a time, a pass
+round the first gave its shift back into the second, and the ego stood
+beside the first for ever.  A vehicle stopped in the middle of the lane, or
+on the other side, is not joined to the one before it.  Every vehicle of
+the group is what the pass goes round, and none of them is something the
+ego waits for: excusing only the first, the ego counted as held up beside
+the next whenever the shift, kept on the road, passed it close, and a pass
+that stalled there never widened.  A vehicle the ego is already past
+starts a group only while a pass round it is under way: a route that
+starts beside one would otherwise size the pass round the next by both.
+
+While a pass is waited out, the move across that the indicator signals is
+measured from the ego's lane (where it last kept to one), not from where
+it is: an ego still on its way back in from going round one vehicle
+signalled for going round the next only once it was nearly back, was held
+for the indicator's lead once it might go, and by then stood too close
+behind the vehicle to get round it.
+
+The shift is sized by the clearance `collision_free` judges a plan by, not
+by the boxes alone: the ego's centreline keeps the larger of
+`ego_disc_radius + obstacle_disc_reach + collision_margin_m + 0.05 m`
+(the obstacle's discs as perception lays them out -- at the disc count it
+shares across every actor in view -- and at its angle to the route) and `ego_half_width + obstacle_half_width +
+side_margin_m` from the obstacle's centre.  So `side_margin_m` (0.6 m) is
+the least edge-to-edge gap of a pass -- set it to 1.0 for a metre -- and the
+shifted route never leaves the ego beside the obstacle with every plan
+forward breaking `collision_free` (sized by the boxes alone, a pedestrian
+at the lane's edge was passed 0.2 m short of the rule, and the ego stopped
+behind it for good).
+
+A plan's lateral offset settles over `max(8 m, cruise × horizon)`, so an
+ego already close behind its obstacle may still find no plan that gets by.
+When a pass stalls -- the ego and its plan standing still for longer than
+1 s, with no light holding it and no traffic (`ActorRole::Obstacle`) in
+view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
+`max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
+an opposite lane included) allow, until a plan gets by; it keeps that width
+until the pass ends, and starts again from none when the obstacle changes.
+Vehicles gone round as one stay the same obstacle while any of them is
+still in the group: the first dropping out -- pulling away, or unseen for a
+step -- does not start the widening again beside the next.
+This is a last resort: the pass commits only a few metres before the
+obstacle, so no plan ramp could be short enough on its own.
+
 ## Two evaluations, deliberately different
 
 `RuleSet.spec_robustness` is the plain conjunction of every rule under exact
@@ -392,7 +812,7 @@ decides whether a plan is acceptable.  It equals the minimum over the
 individual rules, which is what makes the per-rule breakdown in
 `debug_scalars` a genuine decomposition rather than a parallel calculation.
 
-`RuleSet.objective` is the weighted, saturated sum described above, evaluated
+The objective (`core/src/ruleset.rs`) is the weighted, saturated sum described above, evaluated
 with a smooth approximation so it has useful gradients.  That is what the
 optimizer ascends.
 
@@ -404,13 +824,14 @@ weakening what "satisfied" means.
 
 ## Intervals are indices
 
-STLCG++ measures temporal intervals in timesteps, not seconds.  Every rule
+The STL semantics (STLCG++'s, which the Rust core reimplements) measure
+temporal intervals in timesteps, not seconds.  Every rule
 that wants a wall-clock window goes through `Horizon.index_at`, so changing
 the step size cannot silently reinterpret a rule.  Row `k` of the signal is the
 state at `(k + 1) × step_s` -- now is not a row -- so `index_at(0.5)` is row 4
 at the default 0.1 s step, and `lane_keeping`'s window really does open at
 0.5 s.  A count of rows, such as the emergency plan's 1.2 s window, goes
 through `Horizon.rows_within` instead.  A bounded interval must
-also fit inside the horizon: upstream pads a robustness trace beyond its
+also fit inside the horizon: STLCG++ pads a robustness trace beyond its
 bounds with `-1e9`, which would read as a catastrophic violation.
-`build_rules` asserts this at construction.
+The core refuses such a rule when the policy is built.

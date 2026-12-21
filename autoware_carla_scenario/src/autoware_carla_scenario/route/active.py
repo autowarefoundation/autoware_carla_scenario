@@ -13,7 +13,7 @@ read as this one's.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 from .model import RouteMatch
 
@@ -34,18 +34,28 @@ if TYPE_CHECKING:
     from lanelet2.routing import RoutingGraph
 
     from .frame import RouteFrame
+    from .geometry import MapFeatures
 
 __all__ = [
     "clear_scenario_route",
+    "is_ego_stop",
     "lane_place",
     "scenario_anchor_s",
     "scenario_route",
     "scenario_route_frame",
+    "set_ego_stops",
     "set_scenario_route",
+    "map_features",
+    "map_traffic_side",
 ]
 
 _ROUTE: Optional[RouteMatch] = None
 _FRAME: Optional["RouteFrame"] = None
+#: Where the ego stops on its way (``route.ego_stops``), as lane poses.
+_EGO_STOPS: tuple["Lanelet2Pose", ...] = ()
+
+#: How near (m, along the lanelet) a goal is to an ego stop to be it.
+_SAME_STOP_M = 0.5
 
 
 def set_scenario_route(
@@ -77,7 +87,7 @@ def set_scenario_route(
         from .frame import RouteFrame  # noqa: PLC0415
 
         if routing_graph is None:
-            from ..sweeper.constraints import create_routing_graph  # noqa: PLC0415
+            from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
             routing_graph = create_routing_graph(lanelet_map)
         _FRAME = RouteFrame(match, lanelet_map, routing_graph)
@@ -85,9 +95,28 @@ def set_scenario_route(
 
 def clear_scenario_route() -> None:
     """Forget the scenario's route."""
-    global _ROUTE, _FRAME
+    global _ROUTE, _FRAME, _EGO_STOPS
     _ROUTE = None
     _FRAME = None
+    _EGO_STOPS = ()
+
+
+def set_ego_stops(stops: "Sequence[Lanelet2Pose]") -> None:
+    """Name the places the ego stops on its way (``route.ego_stops``): a goal
+    it is routed to there is a place to stop, not one to drive on from
+    (:func:`is_ego_stop`).  Cleared with the route."""
+    global _EGO_STOPS
+    _EGO_STOPS = tuple(stops)
+
+
+def is_ego_stop(goal: "Lanelet2Pose") -> bool:
+    """Whether *goal* is one of the places the ego stops on its way: a driver
+    shown the road ahead (``carla_driver``) is shown it ending there."""
+    return any(
+        int(stop.lanelet_id) == int(goal.lanelet_id)
+        and abs(float(stop.s) - float(goal.s)) <= _SAME_STOP_M
+        for stop in _EGO_STOPS
+    )
 
 
 def scenario_route() -> Optional[RouteMatch]:
@@ -113,7 +142,8 @@ def scenario_route_frame() -> "RouteFrame":
         from .frame import RouteFrame  # noqa: PLC0415
 
         manager = MapManager.get_instance()
-        _FRAME = RouteFrame(_ROUTE, manager.lanelet_map, manager.routing_graph)
+        features = manager.features
+        _FRAME = RouteFrame(_ROUTE, features.map, features.graph, features=features)
     return _FRAME
 
 
@@ -205,3 +235,19 @@ def _lane_place_on_route(
         on: Lanelet2Pose = placed
         return on
     return None
+
+
+def map_features() -> "MapFeatures":
+    """The loaded map's :class:`~.geometry.MapFeatures`, made once per map
+    (:attr:`MapManager.features <autoware_carla_scenario.coordinate.MapManager.features>`)."""
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    return MapManager.get_instance().features
+
+
+def map_traffic_side() -> Optional[str]:
+    """The side opposite traffic keeps to on the loaded map
+    (:meth:`~.geometry.MapFeatures.traffic_side` of :func:`map_features`);
+    ``None`` where the map does not tell it.  What a name by the traffic
+    that is not read at a place (a turn indicator's ``KERB``) is read by."""
+    return map_features().traffic_side()

@@ -29,11 +29,12 @@ import enum
 import importlib
 import inspect
 import sys
+import types
 import typing
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from ..conditions.base import BaseCondition
 from ..templating import code_environment
@@ -92,12 +93,16 @@ COMPILED_SOURCES: dict[str, tuple[str, str]] = {
     ),
 }
 
-#: Action constructor parameters the dispatcher passes positionally.
+#: Action constructor parameters the dispatcher passes positionally, or that
+#: are filled from the compiled action rather than from a field.
 ACTION_PARAMS: dict[str, str] = {
     "condition": "condition",
     "timing": "timing",
     "once": "compiled.node.once",
     "overrides": "compiled.node.overrides",
+    # The actor's resolved kind decides, when the action is built, whether
+    # it puts in or takes away a prop entity (``CompiledAction.actor_prop``).
+    "actor_prop": "compiled.actor_prop",
 }
 
 
@@ -194,10 +199,30 @@ def _import_line(obj: Any, name: str, preferred: str) -> str:
     package = importlib.import_module(absolute)
     if getattr(package, name, None) is obj:
         return f"from {preferred} import {name}"
+    return _home_import_line(obj, name)
+
+
+def _home_import_line(obj: Any, name: str) -> str:
+    """The import of *name* from the module that defines *obj*."""
     defining = getattr(obj, "__module__", "")
     if not defining.startswith("autoware_carla_scenario."):
         raise GenerationError(f"cannot place an import for {name!r} ({defining})")
     return "from .." + defining[len("autoware_carla_scenario.") :] + f" import {name}"
+
+
+def _enum_import_line(enum_type: Any, name: str) -> str:
+    """The import of enum *name*, the same in every builder whatever it
+    builds: from the top-level package it lives in when that re-exports it
+    (``from ..conditions import ComparisonRule``), else from its own module
+    (``RequestedIndicator``, which ``conditions`` re-exports and ``actions``
+    does not, from ``..utils.turn_indicator``)."""
+    defining = getattr(enum_type, "__module__", "")
+    parts = defining.split(".")
+    if len(parts) > 2 and parts[0] == "autoware_carla_scenario":
+        package = importlib.import_module(".".join(parts[:2]))
+        if getattr(package, name, None) is enum_type:
+            return f"from ..{parts[1]} import {name}"
+    return _home_import_line(enum_type, name)
 
 
 def _enum_expression(
@@ -261,7 +286,7 @@ def _enum_expression(
         expression = f"{name}[str({source}).upper()]"
     else:
         expression = f"{name}(str({source}))"
-    return expression, _import_line(enum_type, name, package)
+    return expression, _enum_import_line(enum_type, name)
 
 
 def _check_unambiguous(
@@ -404,6 +429,60 @@ def _is_carla_type(annotation: type) -> bool:
     return getattr(module, annotation.__name__, None) is annotation
 
 
+def _is_enum(annotation: Any) -> bool:
+    """Whether *annotation* is an enum a select is lifted into."""
+    return isinstance(annotation, type) and (
+        issubclass(annotation, enum.Enum) or _is_carla_type(annotation)
+    )
+
+
+def _names_every_option(enum_type: Any, options: "tuple[str, ...]") -> bool:
+    """Whether every one of *options* reads as a member of *enum_type*, the
+    ways :func:`_enum_expression` reads them (one way for all)."""
+    if _is_carla_type(enum_type):
+        return all(hasattr(enum_type, option) for option in options)
+    names = {member.name for member in enum_type}
+    values = {str(member.value) for member in enum_type}
+    return (
+        all(option in names for option in options)
+        or all(option.upper() in names for option in options)
+        or all(option in values for option in options)
+    )
+
+
+def _enum_type(
+    annotation: Any, options: "tuple[str, ...]", where: str
+) -> Optional[type]:
+    """The enum a select with *options* is lifted into for a parameter
+    annotated *annotation*: the annotation itself, or -- of a union of enums
+    only (a ``TurnIndicatorAction``'s ``state`` takes a
+    ``RequestedIndicator`` or a ``TurnIndicatorState``) -- the one member
+    that names every option; ``None`` for any other annotation.
+
+    Raises:
+        GenerationError: No member of the union, or more than one, names
+            every option: which to lift into is not the order it is written in.
+    """
+    if _is_enum(annotation):
+        return cast(type, annotation)
+    members = typing.get_args(annotation)
+    if not (
+        typing.get_origin(annotation) in (typing.Union, types.UnionType)
+        and members
+        and all(_is_enum(each) for each in members)
+    ):
+        return None
+    covering = [each for each in members if _names_every_option(each, options)]
+    if len(covering) != 1:
+        named = [each.__name__ for each in members]
+        raise GenerationError(
+            f"{where}: {len(covering)} of the enums {named} name every option "
+            f"{list(options)}; exactly one must, to say which the select is "
+            "lifted into"
+        )
+    return cast(type, covering[0])
+
+
 def _field_expression(
     field: FieldSpec,
     parameter: _Parameter,
@@ -424,11 +503,10 @@ def _field_expression(
     if source is None:
         source = f'params["{field.name}"]'
     annotation = parameter.annotation
-    if isinstance(annotation, type) and (
-        issubclass(annotation, enum.Enum) or _is_carla_type(annotation)
-    ):
-        options = tuple(option.value for option in field.options)
-        return _enum_expression(annotation, source, options, where, package)
+    options = tuple(option.value for option in field.options)
+    lifted = _enum_type(annotation, options, where)
+    if lifted is not None:
+        return _enum_expression(lifted, source, options, where, package)
     if annotation is str or (
         field.kind in TEXT_KINDS and str in typing.get_args(annotation)
     ):

@@ -2,9 +2,9 @@ name: Pack scenario package
 description: >
   Build (and optionally push) a container image for a scenario package
   generated with 'scenario-new'. The CARLA client, typesafe_carla, comes from
-  the framework's lock, and the CPython package its wheel carries prebuilt is
-  baked into the image: nothing is compiled at build time, and a container
-  never resolves or compiles a client.
+  the framework's lock, and its wheel (a Python package over a native
+  library) is baked into the image: nothing is compiled at build time, and a
+  container never resolves a client.
   See autoware_carla_scenario/docs/docker.md.
 
 inputs:
@@ -41,7 +41,8 @@ inputs:
     description: >
       Strip the virtualenv: drop byte-code caches, vendored test suites, C
       headers and Cython sources (but not type stubs, which the image's
-      scenario check reads), and strip symbols from bundled shared objects.
+      scenario check reads, nor YAML and JSON files, such as a scenario's
+      config groups), and strip symbols from bundled shared objects.
       Worth roughly 100 MB. Turn it off to debug a native crash with gdb.
     required: false
     default: "true"
@@ -66,8 +67,8 @@ inputs:
     default: "true"
   smoke-test:
     description: >
-      After building, run the image to check that the prebuilt CARLA client
-      loads without compiling and that the scenario package registered itself.
+      After building, run the image to check that the CARLA client loads and
+      that the scenario package registered itself.
     required: false
     default: "true"
   cache:
@@ -78,8 +79,8 @@ inputs:
     description: >
       Comma-separated target platforms (e.g. linux/arm64). Empty builds for the
       runner's own platform: linux/amd64 on an x86_64 runner, linux/arm64 on an
-      arm64 one (e.g. ubuntu-24.04-arm). typesafe-carla and its Codon
-      toolchain ship wheels for both. Naming a platform other than the runner's
+      arm64 one (e.g. ubuntu-24.04-arm). typesafe-carla (its native
+      library) ships wheels for both. Naming a platform other than the runner's
       cross-builds under QEMU, which has to be set up first
       (docker/setup-qemu-action). A multi-platform build cannot be loaded, so
       with load or smoke-test on, the action loads and smoke-tests a separate
@@ -254,8 +255,8 @@ runs:
         context: ${{ runner.temp }}/scenario-image-context
         file: ${{ github.action_path }}/Dockerfile
         tags: ${{ steps.plan.outputs.tags }}
-        # Empty is the runner's own platform. typesafe-carla and its Codon
-        # toolchain ship x86_64 and aarch64 wheels, so either works. Only one
+        # Empty is the runner's own platform. typesafe-carla ships x86_64 and
+        # aarch64 wheels, so either works. Only one
         # platform of a multi-platform list when this build is loaded.
         platforms: ${{ steps.plan.outputs.local-platforms }}
         # Never pushed here: the push waits for the smoke test.

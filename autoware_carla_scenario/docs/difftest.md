@@ -57,13 +57,16 @@ given after the sides -- the same for both -- and `server.backend=mini_carla`
 `scenario=` (a glob runs as a batch) and whatever sweeps or fixes them
 (`'seed=range(0,8)'`, `++sweep....`, `map=...`). A side's runs are written to
 `{workdir}/{side}/runs`, its install and run logged to `{workdir}/{side}.log`;
-`--workdir` defaults to a new temporary directory, kept for a look at the runs
-([the viewer](usage.md#viewer-scenario-result-viewer) reads them). The runs
+`--workdir` defaults to a new temporary directory, kept for a look at the runs.
+The runs
 start in `--cwd` (the current directory by default), where relative paths in
 the configs resolve; a `--cwd` that is not a directory is refused, with exit
 2, before anything is installed. So is a side under `{workdir}/{side}` of a
 package side (an earlier difftest's runs, kept with the same `--workdir`),
-which that side's run would replace before the runs are read.
+which that side's run would replace before the runs are read, and a
+`--workdir` (or, without one, a temporary directory) whose path holds a `${`:
+Hydra reads it as an interpolation in the runs' output directory, whatever
+the quoting.
 
 The sides run one after the other, each on its own mini-carla. What mini-carla
 does not do ([What it does not do](mini_carla.md#what-it-does-not-do)) a
@@ -71,8 +74,7 @@ difftest cannot either: a scenario that needs sensors runs in CARLA.
 
 ## Pairing the cases
 
-The cases of the two sides pair up by what they ran, as the
-[viewer's comparison](usage.md#comparing-runs) pairs them: the scenario and
+The cases of the two sides pair up by what they ran: the scenario and
 the case's own overrides -- a batch case's (its route match, its parameters),
 a multirun job's beyond those every job shares -- not by position: a route
 case's place among the matches (`scenario.route.index`) and their number
@@ -83,12 +85,27 @@ ran and the other did not is a difference of its own (`missing`). Cases of one
 side that ran the same (a sweep that names no case by its overrides) are
 paired in order (`#1`, `#2`, ...).
 
+What every job of a multirun shares is left out of its keys, scenario by
+scenario, only while no case of the same scenario on the other side names
+that override's key among its own overrides -- a multirun job's beyond those
+every job shares, or a batch entry's, an override every entry shares
+included. A side that narrowed a sweep to one value (`seed=0` where the other
+ran `seed=0,1`) keeps that value in the keys of that scenario's cases, so they
+pair with the other side's cases of that value, and the other values' cases
+are `missing`; a value the other side never ran (`seed=5`) pairs with none of
+its cases. Another scenario's overrides put nothing back: a scenario the
+other side ran without the override keeps its pair. `seed=0`, `+seed=0` and
+`++seed=0` are the same override. An override no case of the scenario names
+on either side stays out of both sides' keys, whatever its values: two sides
+that ran `seed=0` and `seed=1` pair case by case, and are compared on what
+their runs did (#3749).
+
 ## What is compared
 
 | Kind | Difference |
 |---|---|
 | `missing` | the case ran on one side only |
-| `outcome` | its verdict: `pass`, `fail`, `error` (raised; in a multirun, a job given up, its `case_errored.json` newer than any result) or `none` (no result) |
+| `outcome` | its verdict: `pass`, `fail`, `error` (raised; in a multirun, a job given up: its `case_errored.json`, unless it says the job did not finish and the job's result is no older) or `none` (no result) |
 | `condition` | a condition's verdict (`_result.json`'s `condition_statuses`) |
 | `timing` | when a condition first held (the [trajectory log](trajectory_log.md)'s `condition` lines), by more than `--time-tolerance-s`, or on one side only |
 | `elapsed` | the scenario time the run took, by more than `--time-tolerance-s` |
@@ -117,7 +134,7 @@ The JSON report writes an `inf` tolerance as `null`.
 |---|---|
 | 0 | every case ran alike |
 | 1 | a case differs; with `--fail-on outcome`, only a `missing`, `outcome` or `condition` difference counts (trajectories, timing and metrics are reported, and do not fail) |
-| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
+| 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made or whose path holds a `${`, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
 | 130 | Ctrl-C |
 
 The cases that differ are printed (`--show-same` lists the others too).

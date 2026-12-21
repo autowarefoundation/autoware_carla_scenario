@@ -17,6 +17,7 @@ frames aligned except for CARLA's flipped y.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
 
@@ -171,6 +172,72 @@ class TestTheFrame:
             ego_placement(frame, 200.0, False, 0.0)
         with pytest.raises(ValueError, match="not ahead of the spawn"):
             ego_placement(frame, 125.0, True, 10.0)
+
+    def test_ego_placement_lanes_across(self, frame: RouteFrame) -> None:
+        """#3515: the ego spawns beside the route and changes lanes to its goal."""
+        spawn, goal = ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        # Abreast of route s 5 (W_IN1 at 45 m), on the lane to its right.
+        assert spawn == (rm.W_OUT_LANE1, pytest.approx(45.0))
+        assert goal == (rm.E_OUT1, pytest.approx(40.0))
+        # Without a goal, only the spawn moves.
+        assert ego_placement(frame, 5.0, False, 0.0, d_lane=-1)[0] == spawn
+        with pytest.raises(ValueError, match="no lane to its left"):
+            ego_placement(frame, 5.0, True, 10.0, d_lane=1)
+
+    def test_an_ego_spawned_beside_the_route_has_no_waypoint_behind_it(
+        self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#3520: the route lanelet abreast of the spawn starts behind it."""
+        from types import SimpleNamespace
+
+        from autoware_carla_scenario.coordinate import Lanelet2Pose
+        from autoware_carla_scenario.declarative import DeclarativeScenario
+        from autoware_carla_scenario.route import active
+
+        monkeypatch.setattr(active, "scenario_route_frame", lambda: frame)
+        (spawn_id, spawn_s), goal = ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        assert goal is not None
+        stub: Any = SimpleNamespace(
+            ego_requires_goal=True,
+            goal_pose=Lanelet2Pose(lanelet_id=goal[0], s=goal[1]),
+            waypoint_poses=[],
+            _spawn_pose=Lanelet2Pose(lanelet_id=spawn_id, s=spawn_s),
+        )
+        stub._spawn_route_s = lambda: DeclarativeScenario._spawn_route_s(stub)
+        stub._abreast_of_spawn = lambda ids: DeclarativeScenario._abreast_of_spawn(
+            stub, ids
+        )
+        DeclarativeScenario._send_ego_along(stub, frame.match)
+        ids = list(frame.match.lanelet_ids)
+        abreast = frame.locate(5.0)[0]
+        assert abreast == ids[0]
+        assert [p.lanelet_id for p in stub.waypoint_poses] == ids[
+            1 : ids.index(goal[0])
+        ]
+
+    def test_ego_placement_needs_a_route_to_the_goal(
+        self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A lane the ego cannot change out of (a solid line) is no spawn."""
+
+        class NoRoute:
+            def __init__(self, graph: Any) -> None:
+                self._graph = graph
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._graph, name)
+
+            def getRoute(self, *args: Any) -> None:  # noqa: N802 -- lanelet2's name
+                return None
+
+        monkeypatch.setattr(frame, "graph", NoRoute(frame.graph))
+        with pytest.raises(ValueError, match="has no route to the goal"):
+            ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        # On the route the graph is not asked.
+        assert ego_placement(frame, 5.0, True, 10.0)[0] == (
+            rm.W_IN1,
+            pytest.approx(45.0),
+        )
 
     @pytest.mark.parametrize("bad", [math.nan, math.inf, -1.0])
     def test_ego_placement_refuses_a_spawn_off_the_route(
@@ -361,6 +428,80 @@ class TestRouteRoadsidePose:
         )
         assert (pose.x, pose.y) == pytest.approx((-70.0, -6.5))  # type: ignore[union-attr]
         assert pose.yaw == pytest.approx(0.0)  # type: ignore[union-attr]
+
+
+def _box_hides(
+    centre: tuple[float, float],
+    length: float,
+    width: float,
+    a: tuple[float, float],
+    b: tuple[float, float],
+) -> bool:
+    """Whether the sight line *a* -- *b* runs through an axis-aligned box
+    *length* along x and *width* along y about *centre*."""
+    steps = 1000
+    return any(
+        abs(a[0] + (b[0] - a[0]) * k / steps - centre[0]) <= length / 2
+        and abs(a[1] + (b[1] - a[1]) * k / steps - centre[1]) <= width / 2
+        for k in range(steps + 1)
+    )
+
+
+class TestABlindCorner:
+    """#3518: an obstruction placed at the corner by a roadside vertex counted
+    back from the junction entry hides a road user on the road from that side
+    (docs/logical_scenarios.md, "Blind corners")."""
+
+    def test_it_hides_the_road_from_the_left_close_to_the_junction(
+        self, frame: RouteFrame
+    ) -> None:
+        from autoware_carla_scenario.route.positions import (
+            crossing_path,
+            route_anchor_s,
+        )
+
+        corner = resolve_route_pose(
+            RouteRoadsidePose(
+                ds=-6.0,
+                side="left",
+                kerb_distance=1.5,
+                anchor="junction:0:entry",
+                yaw=0.0,
+            ),
+            frame,
+        )
+        assert isinstance(corner, MapPose)
+        # Off the road: beyond the opposite lane's outer edge (y = 3.5).
+        centre = (corner.x, corner.y)
+        assert centre == pytest.approx((-16.0, 5.0))
+        # A road user 15 m up the road from the left, on its centreline.
+        _, line, entry = crossing_path(frame, 0, "left", "straight", None)
+        (x0, y0), (x1, y1) = line[0], line[-1]
+        run = math.hypot(x1 - x0, y1 - y0)
+        f = (entry - 15.0) / run
+        other = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+        entry_s = route_anchor_s(frame, "junction:0:entry")
+        near = frame.point(entry_s - 10.0)[:2]
+        far = frame.point(entry_s - 40.0)[:2]
+        assert _box_hides(centre, 10.0, 2.5, near, other)
+        assert not _box_hides(centre, 10.0, 2.5, far, other)
+
+
+def test_the_documented_blind_corner_is_a_valid_document() -> None:
+    import yaml
+
+    from autoware_carla_scenario.authoring.compiler import compile_document
+    from autoware_carla_scenario.authoring.models import ScenarioDocument
+    from autoware_carla_scenario.authoring.validator import validate_document
+
+    docs = Path(__file__).resolve().parents[2] / "docs" / "logical_scenarios.md"
+    section = docs.read_text(encoding="utf-8").split("### Blind corners", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+    document = ScenarioDocument.model_validate(yaml.safe_load(block))
+    report = validate_document(document)
+    assert report.ok, report.errors
+    assert not report.warnings, report.warnings
+    compile_document(document)
 
 
 # ---------------------------------------------------------------------------
@@ -1008,6 +1149,11 @@ class TestMapAnchors:
         assert "origin" not in format_route_vertices([plain])
         with pytest.raises(ValueError, match="origin"):
             parse_route_vertices("crossing junction=0 approach=left origin=middle")
+        (out,) = parse_route_vertices("crossing junction=0 approach=left private=yes")
+        assert out["private"] == "yes"
+        assert format_route_vertices([out]).endswith("private=yes")
+        with pytest.raises(ValueError, match="private"):
+            parse_route_vertices("crossing junction=0 approach=left private=maybe")
 
     def test_a_route_back_through_the_same_junction(self) -> None:
         # A loop road from the end of S_OUT (southbound) back to the start of
@@ -1061,3 +1207,23 @@ class TestMapAnchors:
         ]
         x, y, _heading = frame.reference(crossing)
         assert _point_at(points, pose.s) == pytest.approx((x, y), abs=1e-6)
+
+
+def test_the_ego_s_stops_are_known_until_the_route_is_cleared() -> None:
+    """``route.ego_stops`` (#3528): a goal at one of them is a place to stop,
+    which a driver shown the road ahead is shown it ending at."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.route.active import (
+        clear_scenario_route,
+        is_ego_stop,
+        set_ego_stops,
+    )
+
+    set_ego_stops([Lanelet2Pose(lanelet_id=7, s=12.0)])
+    try:
+        assert is_ego_stop(Lanelet2Pose(lanelet_id=7, s=12.2))
+        assert not is_ego_stop(Lanelet2Pose(lanelet_id=7, s=20.0))
+        assert not is_ego_stop(Lanelet2Pose(lanelet_id=8, s=12.0))
+    finally:
+        clear_scenario_route()
+    assert not is_ego_stop(Lanelet2Pose(lanelet_id=7, s=12.0))

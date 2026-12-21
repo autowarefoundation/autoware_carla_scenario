@@ -3,9 +3,9 @@
 A scenario package created with `scenario-new` is a normal Python
 distribution, so it can be shipped as a container image that carries the
 framework, the scenario, its configs, and its CARLA client --
-[typesafe_carla](https://github.com/hakuturu583/typesafe_carla), whose released
-wheel carries its CPython package **prebuilt**, so nothing is compiled at build
-time or in a container.
+[typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a Python
+package over a native library its released wheel carries, so nothing is
+compiled at build time or in a container.
 
 The image is built by the `pack-scenario-image` composite action. Everything it
 needs lives in the action's own directory, so it is meant to be referenced from
@@ -40,7 +40,7 @@ Only installed code:
 
 | Present | Absent |
 | --- | --- |
-| `/opt/venv` — the framework, the scenario package, their dependencies (typesafe-carla, with its prebuilt CPython package, and its Codon toolchain among them) | Source trees, `pyproject.toml`, tests, docs, git history |
+| `/opt/venv` — the framework, the scenario package, their dependencies (typesafe-carla, with its native library, among them) | Source trees, `pyproject.toml`, tests, docs, git history |
 | | `uv`, wheels, build caches, a C compiler, any apt package at all |
 
 The entry point is the `scenario` CLI and the working directory is `/work`,
@@ -74,24 +74,18 @@ Both builds run on the stage's own interpreter (`uv build --python`), the
 others, and a package exported from the Scenario Editor pins the exact patch
 release it was exported with.
 
-The runtime is **not** Alpine, and cannot be. `typesafe-carla` and its Codon
-toolchain, `opencv-python-headless` and `simple-lanelet2` publish manylinux
+The runtime is **not** Alpine, and cannot be. `typesafe-carla` (its native
+library), `opencv-python-headless` and `simple-lanelet2` publish manylinux
 wheels only. There is no musllinux wheel to fall back to, so a musl runtime
 cannot install them at all. Debian slim is the smallest base that runs the
 code.
 
 Neither the `venv` stage nor the runtime compiles anything, and neither
-installs a C compiler: the typesafe-carla wheel on PyPI carries typesafe_carla's
-CPython package prebuilt (`typesafe_carla/carla/_prebuilt`, one build for every
-Python 3.10+), so installing the wheel is all the client needs. typesafe_carla
-falls back to compiling that package on its first import (15-50 minutes, ~14 GB
-of memory, `cc`) only where no matching prebuilt one exists -- a typesafe-carla
-installed from source, or a typesafe-carla-toolchain other than the one the
-wheel was built with -- and the image rules that out: the build imports the
-client from the finished virtualenv with `TYPESAFE_CARLA_PYCARLA_BUILD=0`, and
-the runtime sets the same variable, so a prebuilt package that does not apply
-is an `ImportError`, at build time or on the first run, rather than a
-half-hour compile inside a container.
+installs a C compiler: typesafe_carla is a Python package over a native
+library (a C ABI over LibCarla) that its wheel on PyPI carries, one wheel for
+every Python 3.10+, so installing the wheel is all the client needs. The build
+imports the client from the finished virtualenv, so a native library that
+does not load fails the build rather than the first run.
 
 ## Layer layout
 
@@ -104,26 +98,26 @@ the one that changes on every commit:
 
 | # | Layer | Holds | Rebuilt when |
 | --- | --- | --- | --- |
-| 1 | `client` | The virtualenv, typesafe-carla with its prebuilt CPython package (`import typesafe_carla.carla as carla`) and its Codon toolchain (typesafe-carla-toolchain), at the versions `uv.lock` pins | `uv.lock` moves typesafe-carla or its toolchain, or `python-version` or the base image changes |
+| 1 | `client` | The virtualenv, typesafe-carla with its native library (`import typesafe_carla.carla as carla`) and its one dependency, typing-extensions, at the versions `uv.lock` pins | `uv.lock` moves typesafe-carla or typing-extensions, or `python-version` or the base image changes |
 | 2 | `deps` | The rest of the framework's third-party dependency closure — OpenCV, scipy, numpy, the matplotlib stack, … | `uv.lock`, `python-version` or the base image changes |
 | 3 | `framework` | `autoware-carla-scenario` | Framework code changes |
 | 4 | `scenario` | The scenario wheel, plus any dependency it adds of its own | The scenario package changes |
 
 (Before the move to typesafe_carla the dependency layer was ~400 MB and the
-two framework and scenario layers ~2 MB and ~80 kB; the client layer, with
-the Codon toolchain in it, has not been measured in an image yet.)
+two framework and scenario layers ~2 MB and ~80 kB; the client layer has not
+been measured in an image yet.)
 
 The client comes first because it depends on nothing else: layer 1 installs
 typesafe-carla alone, constrained to the lock's versions, so its content is a
-function of the typesafe-carla and typesafe-carla-toolchain versions and the
+function of the typesafe-carla and typing-extensions versions and the
 base image and nothing more. Two images built for the same client share that
 layer whatever else they contain, and a lock change that leaves the client
 alone moves only the dependency layer behind it.
 
 So editing a scenario and rebuilding transfers the fourth layer. Bumping the
 framework transfers the third and fourth. A lock change moves the dependency
-layer, and the client layer only when it moves typesafe-carla or its
-toolchain. The push is incremental for the same reason: a registry that
+layer, and the client layer only when it moves typesafe-carla or
+typing-extensions. The push is incremental for the same reason: a registry that
 already holds a blob is sent the new layer and nothing else.
 
 ### What makes it hold
@@ -185,8 +179,7 @@ it used, so a second build in the same workflow can just name the first's:
 ## Keeping the image small
 
 Two things do the work, measured on a scaffolded package with the official
-CARLA 0.10.0 client (before the move to typesafe_carla, whose Codon toolchain
-adds to these totals):
+CARLA 0.10.0 client (before the move to typesafe_carla):
 
 | | virtualenv |
 | --- | --- |
@@ -204,8 +197,12 @@ adds to these totals):
   15.0.0).
 - **The `slim` pass** (on by default, `slim: "false"` to disable) drops
   byte-code caches, vendored test suites, C headers and Cython sources (about
-  23 MB: the earlier 26 MB less the stubs now kept). It keeps every type
-  stub (`.pyi`, a few MB): the scenario check's ty resolves imports from them, and some packages ship their API only as stubs
+  23 MB: the earlier 26 MB less the stubs now kept). It keeps every YAML
+  and JSON file, even inside a directory it prunes: a scenario package's
+  Hydra config groups may be named `tests` or `include` too (`scenario-new`
+  with the scenario name `tests` makes `conf/scenario/tests/`, #3846). It
+  keeps every type stub (`.pyi`, a few MB): the scenario check's ty resolves
+  imports from them, and some packages ship their API only as stubs
   -- simple-lanelet2's `lanelet2.core`, `lanelet2.geometry` and the rest sit
   beside its extension module as `.pyi` alone, and OpenCV's API is only in
   `cv2/__init__.pyi`. Without them the check refuses the built-in `cut_in`
@@ -239,13 +236,13 @@ same bytes are simply split across four layers instead of one, so that a
 rebuild transfers only the layers that changed.
 
 What is left is dominated by dependencies with no smaller variant: OpenCV,
-scipy, numpy, and the matplotlib stack that `pyxodr` requires.
+scipy and numpy.
 
 ## Pinning the CARLA client — and everything else
 
 The client is the `typesafe-carla` that `uv.lock` pins (CARLA UE5: the wheel's
-LibCarla is built from a CARLA ref, which the build prints), with the CPython
-package that wheel carries prebuilt, loaded before the image is finished. Nothing in the image
+LibCarla is built from a CARLA ref, which the build prints), loaded before
+the image is finished. Nothing in the image
 can change it afterwards. The default tags are `:latest` and the commit's short
 SHA (`:<short sha>`, its first 7 characters); to see which client an image
 carries:
@@ -308,7 +305,7 @@ explaining further:
 | Input | Meaning |
 | --- | --- |
 | `scenario-package-path` | The generated package — the directory with its `pyproject.toml`. Required, and may sit outside this repository. |
-| `framework-path` | uv workspace root supplying the framework. Defaults to the action's own checkout, which is what makes the pinned ref the framework version. Its members are read from `[tool.uv.workspace] members`, globs included. |
+| `framework-path` | uv workspace root supplying the framework. Defaults to the action's own checkout, which is what makes the pinned ref the framework version. Its members are read from `[tool.uv.workspace] members`, globs included, less those built from Rust by maturin (`stl_driver`: the wheelhouse stage has no native toolchain, and the framework does not depend on it). |
 | `slim` | Strips the virtualenv (see above). On by default. |
 | `platforms` | Target platforms. Empty (the default) builds for the runner's own: `linux/amd64` on an x86_64 runner, `linux/arm64` on an arm64 one such as `ubuntu-24.04-arm` — see [Architectures](#architectures). |
 | `cache-scope` | Cache key namespace. Defaults to one scope per image and platform, so images built in the same workflow do not evict each other (a multi-platform `platforms` list shares one scope) — give two images the same scope to [share it](#sharing-the-build-cache) instead. A given scope is used as is, so give each platform its own. |
@@ -317,7 +314,7 @@ Outputs: `image-ref`, `tags`, `digest` (pushed images only), `cache-scope`.
 
 ### Architectures
 
-typesafe-carla and its Codon toolchain ship wheels for Linux x86_64 and
+typesafe-carla ships wheels for Linux x86_64 and
 aarch64, and so does every other native dependency of the image, so the action
 packs for either. Run it on an arm64 runner to get an arm64 image:
 
@@ -358,8 +355,7 @@ and builds (and pushes) every listed platform only once that passed; see
 With `smoke-test: "true"` the action runs its `smoke-test.py` inside the
 freshly built image and checks that
 
-1. typesafe_carla's prebuilt CPython package loads without compiling
-   anything (`TYPESAFE_CARLA_PYCARLA_BUILD=0`), and the official `carla`
+1. typesafe_carla and its native library load, and the official `carla`
    package is not installed,
 2. the scenario package's `autoware_carla_scenario.scenarios` entry point loads
    and registers at least one scenario,
@@ -413,8 +409,8 @@ ACTION=.github/actions/pack-scenario-image
   --scenario ../my_scenario_package \
   --out /tmp/scenario-ctx
 
-# 2. Build. Nothing is compiled: the CARLA client's CPython package comes
-#    prebuilt in the typesafe-carla wheel.
+# 2. Build. Nothing is compiled: the CARLA client's native library comes
+#    in the typesafe-carla wheel.
 docker build \
   --file "$ACTION/Dockerfile" \
   --tag my-scenario:latest \

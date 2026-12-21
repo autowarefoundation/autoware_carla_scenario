@@ -13,7 +13,7 @@ and refuses a scenario with a type error::
 The runner does this for every scenario registered with
 :func:`~autoware_carla_scenario.register_scenario` (the ``typecheck`` config
 key), and ``scenario-check`` does it without running anything.  The CARLA
-API is checked against typed stubs of `typesafe_carla
+API is checked against the annotations of `typesafe_carla
 <https://github.com/hakuturu583/typesafe_carla>`_, the statically typed CARLA
 client the framework runs on (``import typesafe_carla.carla as carla``).
 

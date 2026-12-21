@@ -8,9 +8,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from .convert import LOG_SUFFIX, checked_rear_axle_offset, write_t4_scene
-from .grid import checked_max_distance, stem_collision, trajectory_logs
+from .grid import checked_max_distance, checked_step, stem_collision, trajectory_logs
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -40,7 +39,7 @@ def _main(argv: Optional[list[str]]) -> int:
         "--step",
         type=float,
         default=0.1,
-        help=f"the scene's time step in seconds, a multiple of the {FIXED_DELTA_SECONDS} s tick "
+        help="the scene's time step in seconds, a multiple of each log's physics tick "
         "(default 0.1)",
     )
     parser.add_argument(
@@ -89,10 +88,15 @@ def _main(argv: Optional[list[str]]) -> int:
         "--xodr", type=Path, help="the OpenDRIVE file, when it has moved since the run"
     )
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    args.paths = [path.expanduser() for path in args.paths]
+    for name in ("output_dir", "lanelet2", "xodr"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
-        tick_multiple(args.step, "--step")
+        checked_step(args.step, "--step", tick_s=None)
         if not args.all_objects:
             # --all-objects takes every road user, so --max-distance is unread
             # and not checked (#2165).

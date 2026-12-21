@@ -38,8 +38,7 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
-# The quoting the viewer's run requests use for their overrides.
-from ..ui.slurm_options import _quote
+from ..hydra_override import OutputDirRefused, quote_output_dir, refuse_interpolation
 
 __all__ = [
     "MINI_CARLA_OVERRIDE",
@@ -198,7 +197,12 @@ def module_command(module: str, args: list[str]) -> list[str]:
 
 
 def run_command(overrides: list[str], runs: Path) -> list[str]:
-    """The ``scenario`` command line of a side writing its runs to *runs*."""
+    """The ``scenario`` command line of a side writing its runs to *runs*.
+
+    Raises:
+        OutputDirRefused: *runs* holds a ``${``
+            (:func:`~..hydra_override.refuse_interpolation`).
+    """
     return module_command(
         RUN_MODULE,
         [
@@ -206,9 +210,10 @@ def run_command(overrides: list[str], runs: Path) -> list[str]:
             *overrides,
             MINI_CARLA_OVERRIDE,
             # Quoted when it is not a plain path: a `--workdir` holding
-            # `(`, `,`, `'` or `=` would otherwise be misread by Hydra (#3237).
-            f"hydra.sweep.dir={_quote(str(runs))}",
-            f"hydra.run.dir={_quote(str(runs))}",
+            # `(`, `,`, `'` or `=` would otherwise be misread by Hydra (#3237);
+            # one holding `${` is refused (#3665).
+            f"hydra.sweep.dir={quote_output_dir(runs, 'the runs directory')}",
+            f"hydra.run.dir={quote_output_dir(runs, 'the runs directory')}",
         ],
     )
 
@@ -223,9 +228,20 @@ def run_side(
     """Prepare and run *side* under *workdir*; return its runs' directory.
 
     A side of runs already made is returned as it is.  A package side's
-    install and run are logged to ``{workdir}/{side}.log``."""
+    install and run are logged to ``{workdir}/{side}.log``.
+
+    Raises:
+        SideError: *workdir* holds a ``${`` (refused before anything is
+            written, #3665), or the side could not be prepared or run.
+    """
     if not side.is_package:
         return side.path
+    try:
+        refuse_interpolation(
+            (workdir / side.name / "runs").resolve(), "the runs directory"
+        )
+    except OutputDirRefused as exc:
+        raise SideError(f"{side.name}: {exc}") from exc
     root = workdir / side.name
     if root.exists():
         shutil.rmtree(root)

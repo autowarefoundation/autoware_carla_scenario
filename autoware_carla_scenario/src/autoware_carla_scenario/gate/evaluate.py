@@ -51,7 +51,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, TextIO
+from typing import Any, Optional
 
 from ..authoring.models import GateSpec
 from .criteria import (
@@ -86,6 +86,7 @@ from .unrecorded import _scan_batches as _scan_batches
 from .unrecorded import _slurm_cases as _slurm_cases
 from .unrecorded import _summary_cases as _summary_cases
 from .unrecorded import _unstarted_jobs as _unstarted_jobs
+from ..value_text import printable_text as _printable
 from .report import (
     case_changes,
     comparison_markdown,
@@ -360,15 +361,11 @@ def _coverage_criteria(
             errors.append(f"{path}: the coverage file {record.path} names is missing")
     report = None
     if paths:
-        # One file at a time: the loader lets a RecursionError (JSON nested
-        # too deep for the decoder) through, which would end the whole read;
-        # such a file is as unreadable as a corrupt one (#2955).
-        documents: list[tuple[Path, dict[str, Any]]] = []
-        for coverage_path in paths:
-            try:
-                documents.extend(load_coverage_files([coverage_path]))
-            except RecursionError:
-                continue
+        # A file nested too deep for the decoder is skipped as unreadable,
+        # as a corrupt one is (#2955): the loader reads one at a time and
+        # logs the skip on openodd's logger, as openodd does for a corrupt
+        # one (#3745).  A file two records name is read once (#3247).
+        documents = load_coverage_files(paths)
         read = {p.resolve() for p, _ in documents}
         errors.extend(
             f"{p}: the coverage file cannot be read"
@@ -381,7 +378,7 @@ def _coverage_criteria(
             names = ", ".join(str(p) for p, _ in documents)
             errors.append(f"{names}: the coverage files cannot be merged ({exc})")
     merged_groups = report.groups() if report is not None else []
-    detail = f"{len(paths)} coverage file(s)"
+    detail = f"{len({p.resolve() for p in paths})} coverage file(s)"
     out: list[CriterionResult] = []
     for name, group, threshold in groups:
         if report is None or group not in merged_groups:
@@ -779,21 +776,6 @@ def _write_output(path: Path, text: str, failed: list[tuple[Path, str]]) -> None
         failed.append((path, str(exc.strerror or exc)))
 
 
-def _printable(text: str, stream: TextIO) -> str:
-    """*text* as *stream* can write it: what its encoding has no bytes for (a
-    lone surrogate of a file name that is not UTF-8, #2956) as a backslash
-    escape, as stderr writes it, rather than a UnicodeEncodeError.  A stream
-    that writes a surrogate back as the byte it came from (surrogateescape:
-    the C locale, UTF-8 mode) is left to, so a file name prints as it is."""
-    if getattr(stream, "errors", None) == "surrogateescape":
-        return text
-    encoding = getattr(stream, "encoding", None) or "utf-8"
-    try:
-        return text.encode(encoding, "backslashreplace").decode(encoding)
-    except LookupError:
-        return text
-
-
 def main(
     argv: Optional[Sequence[str]] = None, prog: Optional[str] = "scenario-gate"
 ) -> int:
@@ -822,6 +804,11 @@ def main(
 def _main(argv: Optional[Sequence[str]], prog: Optional[str]) -> int:
     parser = _parser(prog)
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    args.runs = [path.expanduser() for path in args.runs]
+    for name in ("document", "json", "markdown"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     if len(args.runs) > 2:
         parser.error(
             "takes one set of runs, or two to compare (BASELINE CANDIDATE); "

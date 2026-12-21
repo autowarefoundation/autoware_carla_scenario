@@ -84,6 +84,7 @@ the agent.
 | `scenario-agent codex --skill review-scenario lane_change` | Install, then start Codex on `$review-scenario lane_change` |
 | `scenario-agent claude` | Install, then start Claude Code with no prompt; pick a skill in the session |
 | `scenario-agent codex --install-only` | Install only; start the agent yourself later |
+| `scenario-agent claude --editor 'ws://127.0.0.1:<port>/#<token>' "<request>"` | Start Claude Code connected to the web Scenario Editor ([below](#with-the-web-scenario-editor)) |
 
 The options may come before or after the request. `--help` lists them.
 Ctrl-C before the agent starts prints `scenario-agent: interrupted` and exits
@@ -107,6 +108,47 @@ writes them the same way for the same framework version. The copied skills
 are those of the installed framework: after upgrading it, run
 `scenario-agent <agent> --install-only` again to update them.
 
+### With the web Scenario Editor
+
+The [Scenario Editor](scenario_editor.md) can hand the scenario open in it to
+the agent. **Edit with… → Claude Code / Codex** shows a command; paste it into
+a terminal:
+
+```bash
+uvx --from 'autoware-carla-scenario[agent]==<version>' \
+    scenario-agent claude --editor 'ws://127.0.0.1:<port>/#<token>'
+```
+
+The agent starts with one MCP server more, `scenario_editor`
+(`autoware_carla_scenario.agent.editor_bridge`; `scenario-editor-mcp` runs it
+alone). The page connects to it, and its tools act on the page:
+
+| Tool | What it does |
+|---|---|
+| `get_scenario` | The document (YAML), its issues, the map, the user's selection |
+| `set_scenario` | Replace the document: one undo step in the editor; returns the issues |
+| `validate` | The document's issues |
+| `run_preview` | Run the preview (the framework in the browser) and return the verdict and the conditions |
+| `describe_lanelets` | Length, speed limit, successors, predecessors, neighbours, ends |
+| `find_lanelets` | The lanelets at a point, or near it |
+
+- **Where things run.** The tools run in the page, on the document, the map
+  and the Pyodide preview. The bridge relays them: it listens on 127.0.0.1
+  only, and it accepts only the page that presents the command's token, from
+  the published site or from this machine. A URL with another scheme or
+  host, a port outside 1-65535 (0 would have the system pick one the page
+  does not know) or no token is a usage error (exit 2) before anything
+  starts.
+- **The agent's request.** A request after `--editor` goes to the agent as it
+  is, not to `write-scenario`: that skill writes a scenario package's files.
+- **Outside a Git repository.** The agent starts without the skills.
+- **Keep the page open.** A reload reconnects; a second tab needs its own
+  pairing.
+- **Browser permission.** The browser may ask to let the site reach this
+  computer: allow it.
+- **Platforms.** `uvx` installs the framework, so this works where the
+  framework installs: Linux on x86_64 or aarch64.
+
 ## 3. Work Through the Scenario
 
 In the session, a skill is invoked by name followed by what you want —
@@ -122,7 +164,7 @@ through these stages, asking you to confirm at each one:
 | 4. Debug | Runs the concrete scenario in CARLA (the `debug-concrete-scenario` skill), reads the result and fixes it, up to 3 tries on one issue before asking you | Keep a CARLA server reachable; confirm the behaviour is what you meant |
 | 5. Review | Reviews the parameters (the `scenario-review` skill): the one swept lanelet, what is derived from it with bindings, what stays constant | Confirm the parameter design |
 | 6. Sweep | Adds `sweep.constraints` / `bindings` to the YAML and previews the cases with `scenario-expand` | Commit, as it suggests |
-| 7. Multirun | Gives the multirun command (`--multirun` with `hydra/sweeper=lanelet_constraint`) | Run it; browse the results with `uv run viewer` |
+| 7. Multirun | Gives the multirun command (`--multirun` with `hydra/sweeper=lanelet_constraint`) | Run it; judge the results with `scenario-gate` and `scenario-coverage` |
 
 You can also call the other skills directly at any time, e.g.
 `/debug-concrete-scenario <name>/<variant>` for a scenario that fails, or

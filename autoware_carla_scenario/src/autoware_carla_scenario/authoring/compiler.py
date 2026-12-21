@@ -26,12 +26,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from pydantic import ValidationError
+
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import EntityRole
 from .models import (
+    PROP_KINDS,
     ActionNode,
     ConditionNode,
     Entity,
+    KindChoice,
     ScenarioDocument,
     action_entity,
 )
@@ -51,8 +55,14 @@ from ..trajectory.authoring import (
     parse_route_vertices,
     parse_vertices,
 )
-from .parameters import document_expression_sites, has_expression, resolve_document
-from .validator import Issue, validate_document
+from .parameters import (
+    document_expression_sites,
+    has_expression,
+    kind_choice_indices,
+    parameter_values,
+    resolve_document,
+)
+from .validator import Issue, resolution_issues, validate_document
 
 __all__ = [
     "BuildContext",
@@ -178,6 +188,10 @@ class CompiledAction:
     params: dict[str, Any]
     actor_role: Optional[str]
     trigger: Optional[CompiledCondition] = None
+    #: The ``static.prop.*`` blueprint of the actor when it is a prop entity
+    #: (:data:`~.models.PROP_KINDS`), which a Spawn or a Despawn card puts in
+    #: or takes away as a prop; ``None`` for a road user or no actor.
+    actor_prop: Optional[str] = None
     #: Waypoint conditions as ``(vertex index from 0, condition)``, in vertex
     #: order.  The document counts vertices from 1; this is where that ends.
     advance_conditions: "tuple[tuple[int, CompiledCondition], ...]" = ()
@@ -290,8 +304,11 @@ def _compile_condition(node: ConditionNode, roles: dict[str, str]) -> CompiledCo
     return CompiledCondition(spec=spec, node=node, params=params, children=children)
 
 
-def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
-    """Compile one action (already validated)."""
+def _compile_action(
+    node: ActionNode, roles: dict[str, str], props: Mapping[str, str]
+) -> CompiledAction:
+    """Compile one action (already validated); *props* is each prop entity's
+    blueprint, by its id."""
     spec = get_action_spec(node.type)
     assert spec is not None  # noqa: S101 -- validate_document enforces this
     params = _resolve_entity_refs(
@@ -313,6 +330,7 @@ def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
         actor_role=actor_role,
         trigger=trigger,
         advance_conditions=advance,
+        actor_prop=props.get(owner) if owner is not None else None,
     )
 
 
@@ -346,7 +364,8 @@ def compile_document(
         A :class:`CompiledScenario` whose nodes are guaranteed well-formed.
 
     Raises:
-        CompilationError: If validation reported any error.
+        CompilationError: If validation reported any error, or a value of
+            *params* is one a field refuses (a negative size).
         ValueError: If *params* names no parameter or holds no finite number
             (:func:`~.parameters.parameter_values`).
     """
@@ -354,16 +373,35 @@ def compile_document(
     if not report.ok:
         raise CompilationError(report.errors)
     if document.parameters or document.sweep is not None or params:
-        document = resolve_document(document, params)
-        # Validated at the defaults and at each grid point; an override's
-        # value may still make another scenario, which is checked as one.
-        concrete = validate_document(document)
+        try:
+            resolved = resolve_document(document, params)
+        except ValidationError as exc:
+            # An override's value its field refuses (a negative size).
+            taken = kind_choice_indices(
+                document, parameter_values(document, params), strict=False
+            )
+            raise CompilationError(resolution_issues(exc, taken)) from exc
+        # Validated at the defaults, at each grid point and at each drawn
+        # parameter's draw points; an override's value may still make
+        # another scenario, which is checked as one -- as the validator
+        # checks each case, a card the case leaves out on an entity whose
+        # kind it chooses not held to that kind (#3854).
+        chosen_kinds = frozenset(
+            entity.id
+            for entity in document.entities
+            if isinstance(entity.kind, KindChoice)
+        )
+        document = resolved
+        concrete = validate_document(document, chosen_kinds=chosen_kinds)
         if not concrete.ok:
             raise CompilationError(concrete.errors)
     elif any(has_expression(value) for _, value in document_expression_sites(document)):
         document = resolve_document(document)
 
     roles = _assign_roles(document)
+    props = {
+        e.id: e.blueprint for e in document.entities if e.concrete_kind in PROP_KINDS
+    }
     disabled_entities = tuple(
         e.id for e in document.entities if e.kind != "ego" and e.enabled is False
     )
@@ -376,7 +414,7 @@ def compile_document(
         document=document,
         roles=roles,
         actions=tuple(
-            _compile_action(a, roles)
+            _compile_action(a, roles, props)
             for a in document.actions
             if a.id not in disabled_actions
         ),

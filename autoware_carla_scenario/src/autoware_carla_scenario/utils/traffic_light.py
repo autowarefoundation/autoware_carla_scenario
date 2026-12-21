@@ -1,6 +1,6 @@
 """Traffic light lookups in an OpenDRIVE road network.
 
-Pure XML reading: the caller supplies the ``RoadNetwork``.  Reaching
+Pure XML reading: the caller supplies the ``OpenDriveNetwork``.  Reaching
 :class:`~..coordinate.map_manager.MapManager` for it instead would put this
 module on top of ``coordinate``, which is the package that owns the singleton
 and the CARLA conversions -- and ``coordinate`` imports this one.
@@ -11,11 +11,15 @@ network is the singleton's.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Union
+import operator
+from typing import TYPE_CHECKING, Any, Optional, Union
+
+from ..enum_settings import enum_setting
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
-    from pyxodr.road_objects.network import RoadNetwork
+    from ..maps.road_network import OpenDriveNetwork
 
 
 def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
@@ -42,8 +46,46 @@ def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
     return "Unknown"
 
 
+def traffic_light_state_setting(key: str, value: Any) -> carla.TrafficLightState:
+    """*value* of the parameter *key* as a :class:`carla.TrafficLightState`:
+    a member, a member's name in any case (``"Green"``, ``"GREEN"``), or a
+    member's value as the plain int typesafe_carla's ``get_state()`` gives.
+
+    A name compared unequal to every state, so a condition on it never fired,
+    and an action passed it to ``set_state`` mid-run, which raised (#3791).
+
+    Raises:
+        ValueError: naming *key*, for anything else (a boolean, an int that
+            is no state's value, an unknown name).
+    """
+    import typesafe_carla.carla as carla  # noqa: PLC0415 -- this helper is CARLA-side by definition
+
+    kind = carla.TrafficLightState
+    if isinstance(value, kind):
+        return value
+    if not isinstance(value, (bool, str)):
+        try:
+            # get_state()'s plain int, or a numpy integer.
+            index = operator.index(value)
+        except TypeError:
+            pass
+        else:
+            for member in kind.names.values():
+                if int(member) == index:
+                    return member
+    try:
+        # A name in any case is that member.
+        return enum_setting(key, kind, value)
+    except ValueError:
+        names = ", ".join(kind.names)
+        raise ValueError(
+            f"{key} must be one of TrafficLightState's members ({names}), a "
+            f"member's name or its int value, not {shown(value)}"
+        ) from None
+
+
 def lanelet2_traffic_light_id_to_opendrive_controller_id(
-    road_network: "RoadNetwork",
+    road_network: "OpenDriveNetwork",
     lanelet2_tl_id: int,
 ) -> Optional[int]:
     """Return the OpenDRIVE controller ID for a Lanelet2 traffic light ID.
@@ -68,7 +110,7 @@ def lanelet2_traffic_light_id_to_opendrive_controller_id(
 
 
 def get_signal_ids_for_controller(
-    road_network: "RoadNetwork", controller_id: int
+    road_network: "OpenDriveNetwork", controller_id: int
 ) -> list[str]:
     """Return the signal IDs controlled by an OpenDRIVE controller.
 

@@ -20,13 +20,13 @@ from autoware_carla_scenario import (
     LaneChangeAction,
     LaneChangeDirection,
     RelativeSpeedCondition,
+    RequestedIndicator,
     SpeedCondition,
     SpeedCoordinateSystem,
     SpeedDirection,
     TurnAction,
     TurnDirection,
     TurnIndicatorAction,
-    TurnIndicatorState,
 )
 from autoware_carla_scenario.conditions.comparison import ScalarComparisonRule
 from autoware_carla_scenario.enum_settings import bool_setting, enum_setting
@@ -60,7 +60,7 @@ _BUILT: list[tuple[str, Callable[[Any], Any], str, Any, Any]] = [
         lambda v: TurnIndicatorAction("npc", v, label="t"),
         "_state",
         "left",
-        TurnIndicatorState.LEFT,
+        RequestedIndicator.LEFT,
     ),
     (
         "turn",
@@ -170,7 +170,7 @@ def test_the_sibling_conditions_read_a_name_too() -> None:
     )
 
     indicator = TurnIndicatorCondition("npc", "left", label="i")  # type: ignore[arg-type]
-    assert indicator._state is TurnIndicatorState.LEFT
+    assert indicator._state is RequestedIndicator.LEFT
     count = EntityCountCondition(EntityFilter(), "equal_to", 1, label="c")  # type: ignore[arg-type]
     assert count._rule is ComparisonRule.EQUAL_TO
     progress = RouteProgressCondition(value=0.5, rule="GREATER_THAN", label="p")  # type: ignore[arg-type]

@@ -34,6 +34,8 @@ import lanelet2.routing
 import lanelet2.traffic_rules
 from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
 
+from autoware_carla_scenario.kinematics.angle import normalize_angle_rad
+
 W_IN1, W_IN2 = 101, 102
 W_OUT_LANE1, W_OUT_LANE2 = 111, 112
 W_BACK2, W_BACK1 = 121, 122  # westbound: W_BACK2 first (x -10..-60)
@@ -44,6 +46,7 @@ S_IN, S_OUT = 401, 411
 ONE_WAY1, ONE_WAY2 = 501, 502
 CROSSWALK_W, CROSSWALK_E = 901, 902
 TRAFFIC_LIGHT = 951
+STOP_SIGN = 952
 
 #: Junction lanelets, by (from road, to road).
 J = {
@@ -199,9 +202,22 @@ SPLIT_FIRST, SPLIT_SECOND = 590, 591
 SIDE_RIGHT = 604
 
 
-def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
+def crossroads(
+    split_path: bool = False,
+    side_turn: bool = False,
+    arrow: str | None = None,
+    junction_stop_x: float | None = None,
+) -> Any:
     """The map described in the module docstring (see also ``SPLIT_FIRST`` and
-    ``SIDE_RIGHT``)."""
+    ``SIDE_RIGHT``).  With *arrow*, the W approach's traffic light is an
+    Autoware one whose light bulbs have a green arrow bulb, its ``arrow``
+    attribute that value.
+
+    With *junction_stop_x*, the stop lines are put as Autoware maps put
+    them, on the junction lanelets: the W approach's light, its stop line at
+    x = *junction_stop_x*, regulates the junction lanelets leaving W_IN2 but
+    not W_IN2; and the S approach has a stop sign (``STOP_SIGN``), its stop
+    line 0.5 m into the junction, on the junction lanelets leaving S_IN."""
     b = _Builder()
     # Road reference lines are the centre lines (y = 0 / x = 0).
     # --- W road ---------------------------------------------------------------
@@ -274,6 +290,7 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
             ends=(ha, hz),
         )
     # --- traffic light on the W approach --------------------------------------
+    stop_x = -12.0 if junction_stop_x is None else junction_stop_x
     light = LineString3d(
         next(b._next),
         [
@@ -285,19 +302,80 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
     stop_line = LineString3d(
         next(b._next),
         [
-            Point3d(next(b._next), -12.0, -3.5, 0.0),
-            Point3d(next(b._next), -12.0, 0.0, 0.0),
+            Point3d(next(b._next), stop_x, -3.5, 0.0),
+            Point3d(next(b._next), stop_x, 0.0, 0.0),
         ],
         AttributeMap({"type": "stop_line"}),
     )
-    signal = lanelet2.core.TrafficLight(
-        TRAFFIC_LIGHT,
-        AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
-        [light],
-        stop_line,
-    )
-    for lid in (W_IN2, J[("W", "E")], J[("W", "N")], J[("W", "S")]):
+    if arrow is None:
+        signal = lanelet2.core.TrafficLight(
+            TRAFFIC_LIGHT,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
+            [light],
+            stop_line,
+        )
+    else:
+        from autoware_lanelet2_extension_python.regulatory_elements import (  # noqa: PLC0415
+            AutowareTrafficLight,
+        )
+
+        bulbs = LineString3d(
+            next(b._next),
+            [
+                Point3d(next(b._next), -8.0, -6.0, 5.0, AttributeMap({"color": "red"})),
+                Point3d(
+                    next(b._next),
+                    -8.0,
+                    -5.5,
+                    5.0,
+                    AttributeMap({"color": "green", "arrow": arrow}),
+                ),
+            ],
+            AttributeMap({"type": "light_bulbs"}),
+        )
+        signal = AutowareTrafficLight(
+            TRAFFIC_LIGHT,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
+            [light],
+            stop_line,
+            [bulbs],
+        )
+    regulated = [J[("W", "E")], J[("W", "N")], J[("W", "S")]]
+    if junction_stop_x is None:
+        regulated.append(W_IN2)
+    for lid in regulated:
         b.map.laneletLayer[lid].addRegulatoryElement(signal)
+    if junction_stop_x is not None:
+        sign = lanelet2.core.TrafficSign(
+            STOP_SIGN,
+            AttributeMap({"type": "regulatory_element", "subtype": "traffic_sign"}),
+            lanelet2.core.TrafficSignsWithType(
+                [
+                    LineString3d(
+                        next(b._next),
+                        [
+                            Point3d(next(b._next), 4.0, -12.0, 2.0),
+                            Point3d(next(b._next), 4.5, -12.0, 2.0),
+                        ],
+                        AttributeMap({"type": "traffic_sign", "subtype": "stop"}),
+                    )
+                ]
+            ),
+            lanelet2.core.TrafficSignsWithType([]),
+            [
+                LineString3d(
+                    next(b._next),
+                    [
+                        Point3d(next(b._next), 0.0, -9.5, 0.0),
+                        Point3d(next(b._next), 3.5, -9.5, 0.0),
+                    ],
+                    AttributeMap({"type": "stop_line"}),
+                )
+            ],
+            [],
+        )
+        for lid in (J[("S", "N")], J[("S", "W")], J[("S", "E")]):
+            b.map.laneletLayer[lid].addRegulatoryElement(sign)
     # --- crosswalks -----------------------------------------------------------
     for lid, x in ((CROSSWALK_W, -15.0), (CROSSWALK_E, 15.0)):
         b.map.add(
@@ -311,6 +389,66 @@ def crossroads(split_path: bool = False, side_turn: bool = False) -> Any:
     # --- a one-way road elsewhere ---------------------------------------------
     b.lanelet(ONE_WAY1, _line((1000.0, 500.0), (1060.0, 500.0)))
     b.lanelet(ONE_WAY2, _line((1060.0, 500.0), (1120.0, 500.0)))
+    return b.map
+
+
+def arm_in(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* into the junction."""
+    return 800 + 10 * index
+
+
+def arm_out(index: int) -> int:
+    """The lane of :func:`junction`'s arm *index* out of the junction."""
+    return 801 + 10 * index
+
+
+def arm_path(src: int, dst: int) -> int:
+    """:func:`junction`'s junction lanelet from arm *src* into arm *dst*."""
+    return 1000 + 10 * src + dst
+
+
+def junction(arms_deg: list[float], one_way_out: tuple[int, ...] = ()) -> Any:
+    """A junction at the origin of the roads pointing *arms_deg* (deg,
+    anticlockwise from east, out of it), right-hand traffic.
+
+    Each arm is a 60 m road starting 12 m from the origin, one lane each way:
+    ``arm_in(i)`` into the junction and ``arm_out(i)`` out of it -- only the
+    latter for an arm in *one_way_out*.  A junction lanelet ``arm_path(i, j)``
+    joins each lane in to every other arm's lane out, tagged ``straight``
+    within 20 deg of no turn, else ``left`` or ``right``.
+    """
+    b = _Builder()
+    near, far = 12.0, 72.0
+    ends: dict[int, tuple[tuple[float, float], float]] = {}
+    starts: dict[int, tuple[tuple[float, float], float]] = {}
+    for i, deg in enumerate(arms_deg):
+        out = math.radians(deg)
+        axis = _line(
+            (near * math.cos(out), near * math.sin(out)),
+            (far * math.cos(out), far * math.sin(out)),
+        )
+        # Right-hand traffic: each lane on its own right of the arm's axis.
+        lane_out = _offset(axis, -_HALF)
+        b.lanelet(arm_out(i), lane_out)
+        starts[i] = (lane_out[0], out)
+        if i not in one_way_out:
+            lane_in = _offset(axis[::-1], -_HALF)
+            b.lanelet(arm_in(i), lane_in)
+            ends[i] = (lane_in[-1], out + math.pi)
+    for src, (a, ha) in ends.items():
+        for dst, (z, hz) in starts.items():
+            if dst == src:
+                continue
+            turn = math.degrees(normalize_angle_rad(hz - ha))
+            direction = (
+                "straight" if abs(turn) < 20.0 else ("left" if turn > 0 else "right")
+            )
+            b.lanelet(
+                arm_path(src, dst),
+                _bezier(a, ha, z, hz),
+                {"turn_direction": direction},
+                ends=(ha, hz),
+            )
     return b.map
 
 
@@ -377,3 +515,51 @@ def routing_graph(lanelet_map: Any) -> Any:
         lanelet2.traffic_rules.Participants.Vehicle,
     )
     return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+
+
+def mirrored(lanelet_map: Any) -> Any:
+    """*lanelet_map* reflected across the x axis (``y`` negated): a map of
+    right-hand traffic becomes one of left-hand traffic, and the other way.
+
+    Every lanelet keeps its id, and the bounds that two lanelets share stay
+    shared; each lanelet's left and right bounds swap, as its left is now its
+    right, and so do its ``turn_direction``'s ``left`` and ``right``.
+    Regulatory elements are left out.
+    """
+    out = LaneletMap()
+    points: dict[int, Any] = {}
+    lines: dict[tuple[int, ...], Any] = {}
+
+    def point(p: Any) -> Any:
+        found = points.get(int(p.id))
+        if found is None:
+            found = Point3d(int(p.id), p.x, -p.y, p.z)
+            points[int(p.id)] = found
+        return found
+
+    def line(bound: Any) -> Any:
+        ids = tuple(int(p.id) for p in bound)
+        if ids in lines:
+            return lines[ids]
+        if ids[::-1] in lines:
+            return lines[ids[::-1]].invert()
+        made = LineString3d(
+            int(bound.id), [point(p) for p in bound], AttributeMap(bound.attributes)
+        )
+        lines[ids] = made
+        return made
+
+    swap = {"left": "right", "right": "left"}
+    for each in sorted(lanelet_map.laneletLayer, key=lambda ll: int(ll.id)):
+        attributes = {key: str(value) for key, value in each.attributes.items()}
+        if attributes.get("turn_direction") in swap:
+            attributes["turn_direction"] = swap[attributes["turn_direction"]]
+        out.add(
+            Lanelet(
+                int(each.id),
+                line(each.rightBound),
+                line(each.leftBound),
+                AttributeMap(attributes),
+            )
+        )
+    return out

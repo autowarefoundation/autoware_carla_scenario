@@ -1,8 +1,8 @@
-"""The viewer's launcher and the ``scenario`` CLI resolve a pattern alike (#895).
+"""How the ``scenario`` CLI and the other commands resolve a pattern (#895).
 
-Both go through :func:`autoware_carla_scenario.scenario_glob.resolve_scenario_glob`:
+They go through :func:`autoware_carla_scenario.scenario_glob.resolve_scenario_glob`:
 ``*`` stays within one path component, the names are sorted as strings, and a
-pattern the CLI rejects matches nothing in the viewer either.
+malformed pattern is refused.
 """
 
 from __future__ import annotations
@@ -14,8 +14,6 @@ from typing import Any
 
 import pytest
 
-from fastapi.testclient import TestClient
-
 import autoware_carla_scenario
 import autoware_carla_scenario.registry as registry
 from autoware_carla_scenario import scenario_glob
@@ -26,8 +24,6 @@ from autoware_carla_scenario.scenario_glob import (
     resolve_scenario_glob,
     scenario_names,
 )
-from autoware_carla_scenario.ui import app as app_module
-from autoware_carla_scenario.ui import runner, scanner
 
 _BUILTIN_LEFT = (
     Path(autoware_carla_scenario.__file__).resolve().parent
@@ -94,7 +90,11 @@ def glob_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return []
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
-    monkeypatch.setattr(registry, "_CONF_DIRS", list(registry.get_conf_dirs()))
+    # Only what the walk registers: the framework's conf dir, then this
+    # package's. Not a copy of the registered dirs, which would carry over a
+    # conf dir an earlier test of the worker left registered (a preview's
+    # ``my_cut_in``) and let it match '*'.
+    monkeypatch.setattr(registry, "_CONF_DIRS", [])
     monkeypatch.setattr(registry, "_plugins_loaded", False)
     # As the CLI's main() does before it resolves a pattern.
     registry.load_scenario_plugins()
@@ -110,26 +110,21 @@ def _cli(pattern: str) -> list[str]:
         return []
 
 
-@pytest.mark.parametrize("pattern", _PATTERNS)
-def test_viewer_and_cli_resolve_alike(glob_package: Path, pattern: str) -> None:
-    assert app_module._resolve_scenario_names(pattern) == _cli(pattern)
-
-
 def test_star_stays_within_one_component(glob_package: Path) -> None:
     # No top-level config: '*' and '*left*' match nothing, as in the CLI.
-    assert app_module._resolve_scenario_names("*") == []
-    assert app_module._resolve_scenario_names("*left*") == []
-    assert app_module._resolve_scenario_names("cut_in*") == []
-    assert app_module._resolve_scenario_names("glob_pkg/*") == [
+    assert _cli("*") == []
+    assert _cli("*left*") == []
+    assert _cli("cut_in*") == []
+    assert _cli("glob_pkg/*") == [
         "glob_pkg/a-b",
         "glob_pkg/left",
     ]
-    assert "glob_pkg-x/left" in app_module._resolve_scenario_names("*/left")
-    assert "lane_change/left" in app_module._resolve_scenario_names("*/left")
+    assert "glob_pkg-x/left" in _cli("*/left")
+    assert "lane_change/left" in _cli("*/left")
 
 
 def test_names_sort_as_strings(glob_package: Path) -> None:
-    names = app_module._resolve_scenario_names("glob_pkg/**/*")
+    names = _cli("glob_pkg/**/*")
     assert names == [
         "glob_pkg/a-b",
         "glob_pkg/a/b",
@@ -139,9 +134,6 @@ def test_names_sort_as_strings(glob_package: Path) -> None:
 
 
 def test_a_name_without_glob_characters_is_kept(glob_package: Path) -> None:
-    assert app_module._resolve_scenario_names("lane_change/left") == [
-        "lane_change/left"
-    ]
     assert _cli("lane_change/left") == ["lane_change/left"]
 
 
@@ -171,7 +163,7 @@ def test_each_name_once_across_directories(tmp_path: Path) -> None:
 def test_scenario_names_lists_each_name_once_by_path_component(
     tmp_path: Path,
 ) -> None:
-    """The viewer's scenario list (#898): every YAML file under ``scenario/``,
+    """The scenario list (#898): every YAML file under ``scenario/``,
     each name once across the directories, ordered by path component (``a/z``
     before ``a-b/x``, which plain string order puts first)."""
     first = tmp_path / "first"
@@ -189,18 +181,6 @@ def test_scenario_names_lists_each_name_once_by_path_component(
     assert scenario_names([]) == []
 
 
-def test_the_viewer_lists_scenario_names_of_its_config_dirs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``ui.scanner.list_scenario_configs`` is :func:`scenario_names` of the
-    viewer's config directories (#898)."""
-    (tmp_path / "scenario" / "s").mkdir(parents=True)
-    (tmp_path / "scenario" / "s" / "x.yaml").write_text("{}\n")
-    monkeypatch.setattr(scanner, "scenario_conf_dirs", lambda: [tmp_path])
-    assert scanner.list_scenario_configs() == ["s/x"]
-    assert scanner.scenario_names is scenario_names
-
-
 @pytest.mark.parametrize(
     ("value", "is_glob"),
     [
@@ -211,23 +191,11 @@ def test_the_viewer_lists_scenario_names_of_its_config_dirs(
         ("a-b", False),
     ],
 )
-def test_viewer_and_cli_tell_a_pattern_alike(
-    monkeypatch: pytest.MonkeyPatch,
-    value: str,
-    is_glob: bool,
+def test_the_cli_tells_a_pattern_as_scenario_glob_does(
+    value: str, is_glob: bool
 ) -> None:
-    """The viewer resolves *value* as a pattern exactly when the CLI does."""
     assert is_scenario_glob(value) is is_glob
     assert run._is_glob_pattern(value) is is_glob
-    resolved: list[str] = []
-
-    def spy(pattern: str, conf_dirs: list[Path]) -> list[str]:
-        resolved.append(pattern)
-        return []
-
-    monkeypatch.setattr(app_module, "resolve_scenario_glob", spy)
-    app_module._resolve_scenario_names(value)
-    assert resolved == ([value] if is_glob else [])
 
 
 # A tree under ``scenario/`` for the ``**`` tests (#1001): configs one, two
@@ -338,55 +306,8 @@ def test_compose_errors_reports_a_malformed_pattern(
     assert captured.err.startswith("Error: invalid scenario pattern 'x/**a'")
 
 
-def test_the_viewer_resolver_raises_value_error(star_star_conf: Path) -> None:
-    with pytest.raises(ValueError, match="invalid scenario pattern"):
-        app_module._resolve_scenario_names("x/**a")
-
-
-@pytest.mark.parametrize("sweeper", ["", "lanelet"])
-def test_the_viewer_answers_a_malformed_pattern_with_an_error(
-    star_star_conf: Path, monkeypatch: pytest.MonkeyPatch, sweeper: str
-) -> None:
-    """``/api/run`` answers an invalid pattern with an error (400), not a
-    500, and starts nothing."""
-
-    def no_run(*args: Any, **kwargs: Any) -> bool:
-        raise AssertionError("nothing should run")
-
-    monkeypatch.setattr(runner, "start_run", no_run)
-    monkeypatch.setattr(scanner, "scenario_conf_dirs", lambda: [star_star_conf])
-    client = TestClient(app_module.app, base_url="http://127.0.0.1")
-    response = client.post(
-        "/api/run",
-        json={"scenario": "x/**a", "extra_overrides": [], "sweeper": sweeper},
-    )
-    # Refused with 400 before anything runs (#1964).
-    assert response.status_code == 400
-    body = response.json()
-    assert body["status"] == "error"
-    assert "invalid scenario pattern 'x/**a'" in body["message"]
-
-
-def test_the_viewer_runs_every_config_below_a_double_star(
-    star_star_conf: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[list[list[str]]] = []
-
-    def fake_start_run(overrides_list: list[list[str]], **kwargs: Any) -> bool:
-        seen.append(overrides_list)
-        return True
-
-    monkeypatch.setattr(runner, "start_run", fake_start_run)
-    monkeypatch.setattr(scanner, "scenario_conf_dirs", lambda: [star_star_conf])
-    client = TestClient(app_module.app, base_url="http://127.0.0.1")
-    response = client.post("/api/run", json={"scenario": "x/**"})
-    assert response.json() == {"status": "started"}
-    assert seen == [[[f"scenario={name}"] for name in _EVERY_X]]
-
-
 # Patterns that would reach outside ``scenario/`` (#1040): an absolute one made
-# ``Path.glob`` raise NotImplementedError (a 500 in the viewer, a traceback in
-# the CLIs), and a ``..`` component matched configs beside ``scenario/``.
+# ``Path.glob`` raise NotImplementedError (a traceback in the CLIs), and a ``..`` component matched configs beside ``scenario/``.
 _OUTSIDE = ("/x/*", "/*", "/**", "../*", "x/../*", "x/..", "../scenario/x/*")
 
 
@@ -444,23 +365,6 @@ def test_the_odd_cli_reports_a_pattern_outside_scenario() -> None:
         odd_cli._scenario_configs(["scenario=/x/*"])
 
 
-@pytest.mark.parametrize("pattern", ["/x/*", "../*"])
-def test_the_viewer_answers_a_pattern_outside_scenario_with_an_error(
-    star_star_conf: Path, monkeypatch: pytest.MonkeyPatch, pattern: str
-) -> None:
-    def no_run(*args: Any, **kwargs: Any) -> bool:
-        raise AssertionError("nothing should run")
-
-    monkeypatch.setattr(runner, "start_run", no_run)
-    monkeypatch.setattr(scanner, "scenario_conf_dirs", lambda: [star_star_conf])
-    client = TestClient(app_module.app, base_url="http://127.0.0.1")
-    response = client.post("/api/run", json={"scenario": pattern})
-    assert response.status_code == 400
-    body = response.json()
-    assert body["status"] == "error"
-    assert f"invalid scenario pattern {pattern!r}" in body["message"]
-
-
 @pytest.fixture
 def litter_conf(tmp_path: Path) -> Path:
     """A config directory whose scenario/ holds, beside two real configs,
@@ -503,12 +407,10 @@ def test_a_glob_takes_no_hidden_file_and_no_dangling_link(
 
 
 def test_the_scenario_list_takes_no_hidden_file_and_no_dangling_link(
-    litter_conf: Path, monkeypatch: pytest.MonkeyPatch
+    litter_conf: Path,
 ) -> None:
-    """The viewer's Run list is the same scan (#2481)."""
+    """The scenario list is the same scan (#2481)."""
     assert scenario_names([litter_conf]) == ["a/one", "two"]
-    monkeypatch.setattr(scanner, "scenario_conf_dirs", lambda: [litter_conf])
-    assert scanner.list_scenario_configs() == scenario_names([litter_conf])
     # The config registry finds every name the scan lists.
     for name in scenario_names([litter_conf]):
         assert f"scenario/{name}.yaml" in registry._config_paths(litter_conf)
@@ -553,7 +455,7 @@ def test_a_glob_walks_a_symlinked_directory(
 
 
 def test_the_scenario_list_walks_a_symlinked_directory(linked_conf: Path) -> None:
-    """The viewer's Run list and the config registry find the linked set as
+    """The scenario list and the config registry find the linked set as
     Hydra composes it (#2952)."""
     assert scenario_names([linked_conf]) == _LINKED
     paths = registry._config_paths(linked_conf)

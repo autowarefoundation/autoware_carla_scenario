@@ -1,15 +1,15 @@
 """A batch writes ``batch_results.json`` as each case ends, atomically (#1566).
 
-The viewer takes a directory for a batch only when it holds that file; a batch
-that wrote it only at its end was listed, while it ran or once cut short
-(Ctrl-C, a SIGTERM), as a single run of its first case.
+A directory is read as a batch only when it holds that file; a batch that
+wrote it only at its end was read, while it ran or once cut short (Ctrl-C, a
+SIGTERM), as a single run of its first case.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,19 +19,11 @@ import pytest
 from autoware_carla_scenario import atomic_file
 from autoware_carla_scenario.atomic_file import write_text_atomically
 from autoware_carla_scenario.conditions import ScenarioResult
-from autoware_carla_scenario.ui import scanner
 
 #: A scenario without a sweep of its own: drawing from the ODD needs no map.
 _CONCRETE = "intersection_passing/straight_3npc"
 DATE = "2026-01-01"
 TIME = "12-00-00"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache() -> Iterator[None]:
-    scanner.clear_cache()
-    yield
-    scanner.clear_cache()
 
 
 def _run_batch_cut_short(
@@ -126,15 +118,6 @@ def test_an_interrupted_batch_leaves_the_cases_it_ran(
     # No scratch file is left beside it.
     assert [p.name for p in output_dir.iterdir()] == ["batch_results.json"]
 
-    # The viewer lists it as the batch it is, not a single run, and the case
-    # it did not run as pending, not failed.
-    (session,) = scanner.scan_sessions(tmp_path)
-    assert session.session_type == "batch"
-    assert (session.passed_count, session.total_count) == (1, 3)
-    assert session.pending_count == 1
-    items = scanner.load_session(tmp_path, "batch", DATE, TIME)
-    assert [i.passed for i in items] == [True, False, None]
-
 
 def test_a_batch_interrupted_before_any_case_ended_lists_every_case_pending(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -165,15 +148,6 @@ def test_a_batch_interrupted_before_any_case_ended_lists_every_case_pending(
     (line,) = unrecorded_cases(output_dir)
     assert "3 of 3 case(s)" in line
     assert main([str(tmp_path)]) == 2
-
-    # The viewer lists it as the batch it is, every case pending, not as a
-    # single run (nor not at all).
-    (session,) = scanner.scan_sessions(tmp_path)
-    assert session.session_type == "batch"
-    assert (session.passed_count, session.total_count) == (0, 3)
-    assert session.pending_count == 3
-    items = scanner.load_session(tmp_path, "batch", DATE, TIME)
-    assert [i.passed for i in items] == [None, None, None]
 
 
 def test_a_batch_refused_before_it_runs_writes_nothing(
@@ -220,7 +194,6 @@ def test_a_batch_that_dies_lists_the_cases_it_did_not_finish(
     """As the file stands after each case ended: a process killed on its
     second case (SIGKILL, the OOM killer) rewrites it no more (#1831)."""
     from autoware_carla_scenario.gate.evaluate import unrecorded_cases
-    from autoware_carla_scenario.ui import results
 
     output_dir = _run_batch_cut_short(monkeypatch, tmp_path, [True])
     # What the first case's end wrote is what a killed batch leaves.
@@ -230,19 +203,11 @@ def test_a_batch_that_dies_lists_the_cases_it_did_not_finish(
     (line,) = unrecorded_cases(output_dir)
     assert "2 of 3 case(s)" in line
 
-    loaded = results.load_results(tmp_path, "batch", DATE, TIME, metrics=False)
-    assert [(r.passed, r.pending, r.errored) for r in loaded] == [
-        (True, False, False),
-        (None, True, False),
-        (None, True, False),
-    ]
-    assert results.pending_count(loaded) == 2
-
 
 def test_a_pending_entry_takes_no_stem(tmp_path: Path) -> None:
     """A case still running may have written a result already: it is no
     pending entry's (#1831)."""
-    from autoware_carla_scenario.ui.cases import match_batch_stems
+    from autoware_carla_scenario.run_results.cases import match_batch_stems
 
     (tmp_path / "A_result.json").write_text(
         json.dumps({"passed": True, "elapsed_seconds": 1.0, "message": ""})

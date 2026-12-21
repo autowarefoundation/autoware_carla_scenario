@@ -27,10 +27,21 @@ History only: the current row is the last, and it is the tick the scene is
 asked for on -- a drive's -- whichever it is: the rows are ``step_s`` apart
 counted back from it, so a policy stepping at any multiple of the tick (0.05,
 0.15 s, ...) is shown its own tick, and the current sweep is placed on it at
-its true time.  On a tick on the offline converter's grid (a whole ``step_s``
-since the first) the rows are the converter's.  Before the run has
-``history_rows`` rows, the scene has fewer -- the driver decides what a short
-history means, nothing is made up here.
+its true time.  Before the run has ``history_rows`` rows, the scene has fewer
+-- the driver decides what a short history means, nothing is made up here.
+
+Once the run's clock has started, every row's time is that clock's on its
+frame -- the ``t`` of the run's trajectory log, and the time the exported
+scene gives it -- not the time since this log's first row: the runner records
+the clock's first frame before it ticks, and the ego is first told of a tick
+one after it (and, with a run-up, of ticks before it).  The first tick told
+an ``elapsed`` of at least half a tick -- the clock has started -- says on
+which frame the clock read 0 (#3537).  Before that -- a run-up's ticks, all
+told 0 -- the times count from the first tick
+taken, so the scenes' clock moves once, when the run's starts, and the
+run-up's rows are before 0 from then on.  On a tick on the offline
+converter's grid (a whole ``step_s`` since the clock's first frame) the rows
+are the converter's.
 """
 
 from __future__ import annotations
@@ -40,7 +51,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence, cast
+from typing import IO, Any, Collection, Optional, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -49,7 +60,6 @@ from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.protobuf.arrays import array_from_proto
 
 from ..constants import FIXED_DELTA_SECONDS
-from ..coordinate.projection import LOCAL_XY
 from ..perception_fault import perception_faults
 from ..trajectory_recorder import TrajectoryRecorder
 
@@ -64,7 +74,7 @@ from .convert import (
     _Log,
     _Map,
     _MapFrame,
-    _read_map,
+    _local_map,
     _route_data,
     _route_on_every_row,
     checked_rear_axle_offset,
@@ -217,6 +227,12 @@ class LiveT4Scene:
         #: Whether the recorder stopped (an error closed it): the history is
         #: frozen at its last row, and no scene is made from it any more.
         self._stopped = False
+        #: The first tick taken: no row is older.  The log's ``first_frame``
+        #: is instead what the rows' times count from (:meth:`record`).
+        self._first_tick = -1
+        #: The frame the run's clock read 0 on, once a tick has said
+        #: (``None`` before: a run-up's ticks are told 0).
+        self._clock_start: Optional[int] = None
 
     # -- recording ------------------------------------------------------------
 
@@ -225,10 +241,27 @@ class LiveT4Scene:
         self._recorder.start(world)
 
     def record(
-        self, world: Any, elapsed: float, extras: Optional[EgoExtras] = None
+        self,
+        world: Any,
+        elapsed: float,
+        extras: Optional[EgoExtras] = None,
+        *,
+        unseen: Collection[int] = (),
     ) -> None:
         """Take the tick the world was just stepped to, and what the policy is
         told of the ego then; keep only the rows a scene can still read.
+
+        *elapsed* is the run's clock on the tick, as the runner tells the ego
+        (``0`` before it starts): once a tick is told more, the rows' times
+        count from the frame the clock read 0 on, as the run's trajectory
+        log's do; until then, from the first tick taken.
+
+        *unseen* are the ids of the road users ``driver.actor_sensors`` have
+        the policy not see on this tick
+        (:meth:`~autoware_carla_scenario.driver.renderer.RendererDataBuilder.unseen_actor_ids`):
+        the tick's row leaves them out, as ``renderer_data.actors`` does, and
+        keeps doing so in later scenes -- the row holds what was reported on
+        it.  The ego is never left out: it is not among the road users.
 
         Once the recorder has stopped -- an error it logged closed it -- the
         tick is not taken: the log's last row is an older tick's, whose
@@ -244,12 +277,32 @@ class LiveT4Scene:
         log = self._log
         if log.last_frame < 0:
             return
+        if self._first_tick < 0:
+            self._first_tick = log.last_frame
+        # The rows' times are the run's clock's, as in its trajectory log and
+        # the scene exported from it: counted from the frame the clock read 0
+        # on -- the first tick told it has started, *elapsed* earlier.  Not
+        # from the first tick taken, which is one after the clock's first
+        # frame, the one the runner records before it ticks (#3537).  Before
+        # then (a run-up's ticks, all told 0) they count from the first tick
+        # taken, so the scenes' clock moves once, not on every tick.
+        # At least half a tick: a reading of float noise above 0 is still a
+        # run-up's, and must not fix the clock's start a tick late.
+        ticks = elapsed * 1e9 / log.tick_ns if math.isfinite(elapsed) else 0.0
+        if self._clock_start is None and ticks >= 0.5:
+            self._clock_start = log.last_frame - round(ticks)
+        log.first_frame = (
+            self._first_tick if self._clock_start is None else self._clock_start
+        )
         # How the policy is told of the road users on this row, where a
         # PerceptionFaultInjectionAction has it differ: a row keeps what was
         # reported on it, as a perception stack's history would.
         faults = perception_faults()
         if faults and log.last_frame in log.rows:
             log.faults[log.last_frame] = faults
+        # And the road users the sensors did not see on it.
+        if unseen and log.last_frame in log.rows:
+            log.unseen[log.last_frame] = frozenset(int(i) for i in unseen)
         # Any tick may be a scene's row: the rows are counted back from the
         # tick a scene is asked for on.
         if extras is not None:
@@ -279,9 +332,14 @@ class LiveT4Scene:
     def use_map(self, lanelet2_path: Path) -> None:
         """Put the scenes on the Lanelet2 map *lanelet2_path*, in the run's
         local frame (as a map set's is), instead of the run's own map."""
-        self._map_path = Path(lanelet2_path)
+        self._map_path = Path(lanelet2_path).resolve()
         self._map = None
         self._map_read = False
+
+    @property
+    def local_map(self) -> Optional[Path]:
+        """The map set's Lanelet2 file when it supplied the live scene."""
+        return self._map_path
 
     @property
     def map_resource(self) -> Optional[pb.MapResource]:
@@ -297,6 +355,8 @@ class LiveT4Scene:
             try:
                 if self._map_path is not None:
                     self._map = _local_map(self._log, self._map_path)
+                    if self._map is None:
+                        self._map_path = None
                 else:
                     self._map = _load_map(self._log, None, None, None)
                 if self._map is None:
@@ -309,13 +369,14 @@ class LiveT4Scene:
 
     def frames(self) -> list[int]:
         """The CARLA frames of the rows a scene now holds, oldest first: the
-        last tick taken, and the ones a step, two, ... before it."""
+        last tick taken, and the ones a step, two, ... before it, back to the
+        first tick taken."""
         log = self._log
         if log.last_frame < 0:
             return []
         current = log.last_frame
         step = self._step_frames
-        back = min(self.history_rows - 1, (current - log.first_frame) // step)
+        back = min(self.history_rows - 1, (current - self._first_tick) // step)
         return list(range(current - back * step, current + 1, step))
 
     def scene(
@@ -514,27 +575,6 @@ def _ego_z(ego: pb.EgoSequence) -> float:
     )
     present = np.flatnonzero(on)
     return float(z[present[-1]]) if len(present) else 0.0
-
-
-def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
-    """A Lanelet2 map in the run's local frame (``local_x``/``local_y``), on
-    the scenes' ``map`` frame; ``None`` -- the run's own map then -- when that
-    frame is offset from the local one."""
-    record = log.map or {}
-    if any(float(v) for v in (record.get("mgrs_offset") or ())) or float(
-        record.get("z_offset") or 0.0
-    ):
-        logger.warning(
-            "%s is in the run's local frame, which its map frame is offset from; "
-            "the scenes keep the run's own map",
-            lanelet2_path,
-        )
-        return None
-    path = lanelet2_path.resolve()
-    # Every point at its local tags as it is read, so the resource, the lanes
-    # and the route graph (which places the points there again, a no-op) are
-    # all in that frame: not a projection of the auxiliary lat/lon.
-    return _read_map(path, None, LOCAL_XY, (path.stat().st_mtime_ns, None))
 
 
 def _manager_map() -> Optional[_Map]:

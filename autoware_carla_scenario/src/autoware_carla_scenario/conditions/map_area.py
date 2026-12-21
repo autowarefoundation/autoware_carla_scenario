@@ -38,10 +38,12 @@ import enum
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
+from ..enum_settings import enum_setting
 from ..lanelet_junction import is_junction_lanelet
 from ..maps.opencrg import DEFAULT_RELIEF_M, ReliefRegion, relief_regions
+from ..seed import check_whole_numbers
 
 if TYPE_CHECKING:
     from lanelet2.core import AttributeMap, ConstLanelet, Lanelet, LaneletMap, Polygon3d
@@ -156,9 +158,12 @@ class MapArea:
     *relief_m*.
 
     Attributes:
-        ground: What the ground is, and so which layer holds it.
+        ground: What the ground is, and so which layer holds it: an
+            :class:`AreaGround`, or a member's name in any case.
         lanelet_ids: Lanelets it is narrowed to; empty: every lanelet of the
-            ground.  Only for a ground of lanelets.
+            ground.  Only for a ground of lanelets.  A bare id is the one
+            lanelet; each is a whole number, as
+            :class:`~.entity_filter.EntityFilter`'s.
         attributes: ``(key, value)`` pairs every element must have, as the
             map tags them (``("turn_direction", "left")``); an empty value
             asks only that the key is there.
@@ -171,6 +176,20 @@ class MapArea:
     lanelet_ids: tuple[int, ...] = ()
     attributes: tuple[tuple[str, str], ...] = ()
     relief_m: float = DEFAULT_RELIEF_M
+
+    def __post_init__(self) -> None:
+        # A name as text ("CROSSWALK", or the typo "bogus") was kept as is and
+        # failed only later with a bare AttributeError or KeyError (#3796).
+        object.__setattr__(
+            self, "ground", enum_setting("MapArea: ground", AreaGround, self.ground)
+        )
+        # As EntityFilter's lanelet_ids: a bare id is the one lanelet, and
+        # 587.5 or True is refused rather than read as 587 or 1 (#3765).
+        object.__setattr__(
+            self,
+            "lanelet_ids",
+            check_whole_numbers("MapArea: lanelet_ids", self.lanelet_ids),
+        )
 
     def validate(self) -> None:
         """Refuse an area no map could hold.
@@ -250,17 +269,19 @@ def parse_attributes(text: str) -> tuple[tuple[str, str], ...]:
 
 def map_area_from_fields(
     ground: str = "CROSSWALK",
-    lanelet_ids: Optional[Sequence[int]] = None,
+    lanelet_ids: Union[int, Sequence[int], None] = None,
     attributes: str = "",
     relief_m: Optional[float] = None,
 ) -> MapArea:
     """A :class:`MapArea` from a scenario document's fields: *ground* a
     :class:`AreaGround` by name, *attributes* one text of ``key=value`` pairs
-    (:func:`parse_attributes`), no *relief_m* 1 cm.
+    (:func:`parse_attributes`), no *relief_m* 1 cm; *lanelet_ids* as
+    :class:`MapArea` takes them (a bare id is the one lanelet, each a whole
+    number).
 
     Raises:
-        ValueError: An unknown *ground*, or an area no map could hold
-            (:meth:`MapArea.validate`).
+        ValueError: An unknown *ground*, a lanelet id that is no whole number,
+            or an area no map could hold (:meth:`MapArea.validate`).
     """
     found: Optional[AreaGround] = None
     for member in AreaGround:
@@ -269,16 +290,15 @@ def map_area_from_fields(
     if found is None:
         known = ", ".join(member.name for member in AreaGround)
         raise ValueError(f"unknown ground {ground!r}; known: {known}")
-    lanelets: list[int] = []
-    if lanelet_ids is not None:
-        for lanelet in lanelet_ids:
-            lanelets.append(int(lanelet))
+    # MapArea's own rules, not a copy of them: a bare id is the one lanelet,
+    # and each is a whole number (#3765).
+    lanelets: Any = () if lanelet_ids is None else lanelet_ids
     threshold = DEFAULT_RELIEF_M
     if relief_m is not None:
         threshold = float(relief_m)
     area = MapArea(
         ground=found,
-        lanelet_ids=tuple(lanelets),
+        lanelet_ids=lanelets,
         attributes=parse_attributes(attributes),
         relief_m=threshold,
     )

@@ -586,6 +586,7 @@ def build_temporary_stop_condition(
         s_margin=params["s_margin"],
         speed_threshold=params["speed_threshold"],
         stop_duration=params["stop_duration"],
+        reference_point=str(params["reference_point"]),
         label=compiled.label,
     )
 
@@ -610,6 +611,7 @@ def build_temporary_stop_at_stop_lines_condition(
         s_margin=params["s_margin"],
         speed_threshold=params["speed_threshold"],
         stop_duration=params["stop_duration"],
+        reference_point=str(params["reference_point"]),
         label=compiled.label,
     )
 
@@ -621,12 +623,12 @@ def build_turn_indicator_condition(
 ) -> "BaseCondition":
     """Build a :class:`TurnIndicatorCondition`."""
     from ..conditions import TurnIndicatorCondition  # noqa: PLC0415
-    from ..conditions import TurnIndicatorState  # noqa: PLC0415
+    from ..utils.turn_indicator import RequestedIndicator  # noqa: PLC0415
 
     params = compiled.params
     return TurnIndicatorCondition(
         entity_name=str(params["entity"]),
-        state=TurnIndicatorState[str(params["state"])],
+        state=RequestedIndicator[str(params["state"])],
         label=compiled.label,
     )
 
@@ -1065,8 +1067,8 @@ def build_adversarial_brake_action(
 ) -> "BaseAction":
     """Build an :class:`AdversarialBrakeAction`."""
     from ..actions.adversarial import AdversarialBrakeAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1090,8 +1092,8 @@ def build_adversarial_cut_in_action(
 ) -> "BaseAction":
     """Build an :class:`AdversarialCutInAction`."""
     from ..actions.adversarial import AdversarialCutInAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1115,8 +1117,8 @@ def build_adversarial_merge_action(
 ) -> "BaseAction":
     """Build an :class:`AdversarialMergeAction`."""
     from ..actions.adversarial import AdversarialMergeAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1141,10 +1143,10 @@ def build_adversarial_traffic_action(
     """Build an :class:`AdversarialTrafficAction`."""
     from ..actions.adversarial_traffic import AdversarialTrafficAction  # noqa: PLC0415
     from ..adversity.nade import NadeSettings  # noqa: PLC0415
-    from ..actions.adversarial_traffic import AdversityKind  # noqa: PLC0415
-    from ..adversity.location import AdversityLocation  # noqa: PLC0415
+    from ..adversity import AdversityKind  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
     from ..actions.adversarial_traffic import NadeAdversity  # noqa: PLC0415
-    from ..actions.adversarial_traffic import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     params = compiled.params
     settings = NadeSettings(
@@ -1185,6 +1187,7 @@ def build_construction_zone_action(
     """Build a :class:`ConstructionZoneAction`."""
     from ..actions.construction_zone import ConstructionZoneAction  # noqa: PLC0415
     from ..adversity.construction import ConstructionSettings  # noqa: PLC0415
+    from ..trajectory.authoring import authored_route_pose  # noqa: PLC0415
 
     params = compiled.params
     settings = ConstructionSettings(
@@ -1199,6 +1202,9 @@ def build_construction_zone_action(
         termination_zone_length=params["termination_zone_length"],
         side=str(params["side"]),
     )
+    route_pose = authored_route_pose(
+        route_vertex=params["route_pose"],
+    )
     return ConstructionZoneAction(
         lanelet_id=params["lanelet_id"],
         start_s=params["start_s"],
@@ -1211,6 +1217,7 @@ def build_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+        route_pose=route_pose,
     )
 
 
@@ -1222,8 +1229,8 @@ def build_head_on_action(
 ) -> "BaseAction":
     """Build a :class:`HeadOnAction`."""
     from ..actions.adversarial import HeadOnAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1247,8 +1254,8 @@ def build_ignore_leader_action(
 ) -> "BaseAction":
     """Build an :class:`IgnoreLeaderAction`."""
     from ..actions.adversarial import IgnoreLeaderAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1272,8 +1279,8 @@ def build_jaywalk_action(
 ) -> "BaseAction":
     """Build a :class:`JaywalkAction`."""
     from ..actions.adversarial import JaywalkAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1298,8 +1305,8 @@ def build_lane_change_abort_action(
 ) -> "BaseAction":
     """Build a :class:`LaneChangeAbortAction`."""
     from ..actions.adversarial import LaneChangeAbortAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1323,8 +1330,8 @@ def build_pedestrian_run_red_light_action(
 ) -> "BaseAction":
     """Build a :class:`PedestrianRunRedLightAction`."""
     from ..actions.adversarial import PedestrianRunRedLightAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1348,8 +1355,8 @@ def build_run_traffic_rule_action(
 ) -> "BaseAction":
     """Build a :class:`RunTrafficRuleAction`."""
     from ..actions.adversarial import RunTrafficRuleAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1403,8 +1410,8 @@ def build_stop_crossing_action(
 ) -> "BaseAction":
     """Build a :class:`StopCrossingAction`."""
     from ..actions.adversarial import StopCrossingAction  # noqa: PLC0415
-    from ..actions.adversarial import AdversityLocation  # noqa: PLC0415
-    from ..actions.adversarial import TrajectoryFollowingMode  # noqa: PLC0415
+    from ..adversity import AdversityLocation  # noqa: PLC0415
+    from ..trajectory import TrajectoryFollowingMode  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -1430,6 +1437,7 @@ def build_urban_construction_zone_action(
     """Build a :class:`ConstructionZoneAction`."""
     from ..actions.construction_zone import ConstructionZoneAction  # noqa: PLC0415
     from ..adversity.construction import ConstructionSettings  # noqa: PLC0415
+    from ..trajectory.authoring import authored_route_pose  # noqa: PLC0415
 
     params = compiled.params
     settings = ConstructionSettings(
@@ -1441,6 +1449,9 @@ def build_urban_construction_zone_action(
         merge_distance=params["merge_distance"],
         merge_signs=params["merge_signs"],
         side=str(params["side"]),
+    )
+    route_pose = authored_route_pose(
+        route_vertex=params["route_pose"],
     )
     return ConstructionZoneAction(
         lanelet_id=params["lanelet_id"],
@@ -1454,6 +1465,7 @@ def build_urban_construction_zone_action(
         condition=condition,
         timing=timing,
         label=compiled.label,
+        route_pose=route_pose,
     )
 
 
@@ -1872,13 +1884,13 @@ def build_turn_indicator_action(
 ) -> "BaseAction":
     """Build a :class:`TurnIndicatorAction`."""
     from ..actions import TurnIndicatorAction  # noqa: PLC0415
-    from ..utils.turn_indicator import TurnIndicatorState  # noqa: PLC0415
+    from ..utils.turn_indicator import RequestedIndicator  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
     return TurnIndicatorAction(
         entity_name=compiled.actor_role,
-        state=TurnIndicatorState[str(params["state"])],
+        state=RequestedIndicator[str(params["state"])],
         condition=condition,
         timing=timing,
         label=compiled.label,
@@ -1954,6 +1966,7 @@ def build_arrive_together_action(
         final_speed_factor=params["final_speed_factor"],
         steady_state_time_s=params["steady_state_time_s"],
         steady_state_distance_m=params["steady_state_distance_m"],
+        lead_time_s=params["lead_time_s"],
         tolerance_m=params["tolerance_m"],
         partner_tolerance_m=params["partner_tolerance_m"],
         max_acceleration_mps2=params["max_acceleration_mps2"],
@@ -2011,6 +2024,7 @@ def build_despawn_action(
         label=compiled.label,
         once=compiled.node.once,
         name=(str(params["name"]) if params["name"] is not None else None),
+        actor_prop=compiled.actor_prop,
     )
 
 
@@ -2022,7 +2036,7 @@ def build_lane_change_action(
 ) -> "BaseAction":
     """Build a :class:`LaneChangeAction`."""
     from ..actions import LaneChangeAction  # noqa: PLC0415
-    from ..actions import LaneChangeDirection  # noqa: PLC0415
+    from ..traffic import LaneChangeDirection  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
@@ -2189,6 +2203,7 @@ def build_spawn_action(
         lanes=params["lanes"],
         length=params["length"],
         width=params["width"],
+        actor_prop=compiled.actor_prop,
     )
 
 
@@ -2200,7 +2215,7 @@ def build_turn_action(
 ) -> "BaseAction":
     """Build a :class:`TurnAction`."""
     from ..actions import TurnAction  # noqa: PLC0415
-    from ..actions import TurnDirection  # noqa: PLC0415
+    from ..traffic import TurnDirection  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params

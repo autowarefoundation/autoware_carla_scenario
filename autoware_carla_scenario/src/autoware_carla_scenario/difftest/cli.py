@@ -9,8 +9,8 @@ report as JSON (``--json``) and Markdown (``--markdown``) when asked.
 Exit codes: 0 when the sides ran every case alike, 1 when a case differs
 (with ``--fail-on outcome``, only when a verdict differs or a case ran on one
 side only), 2 when an option is invalid (a tolerance that is NaN or negative, a
-``--timeout`` not > 0, a ``--workdir`` that cannot be made, a ``--cwd`` that
-is not a directory), a side cannot be prepared or run, holds no runs, or an
+``--timeout`` not > 0, a ``--workdir`` that cannot be made or whose path holds
+a ``${``, a ``--cwd`` that is not a directory), a side cannot be prepared or run, holds no runs, or an
 output cannot be written.  Ctrl-C prints one line and exits 130.
 """
 
@@ -26,6 +26,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
+from ..hydra_override import OutputDirRefused, refuse_interpolation
+from ..value_text import printable_text
 from .compare import OUTCOME_KINDS, DiffReport, Tolerances, compare_runs
 from .runs import RunsError, load_runs
 from .sides import Side, SideError, parse_side, run_side
@@ -226,9 +228,12 @@ def _json_report(
 
 
 def _write(path: Path, text: str, err: TextIO) -> bool:
+    """Write a report.  A file name that is not UTF-8 (a case's file) holds a
+    lone surrogate no UTF-8 file can: it is written as a backslash escape, as
+    ``scenario-gate`` writes it (#2956, #3789)."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="backslashreplace")
     except OSError as exc:
         print(f"{PROG}: cannot write {path}: {exc}", file=err)  # noqa: T201
         return False
@@ -281,6 +286,10 @@ def _replaced_side(workdir: Path, sides: tuple[Side, ...]) -> str | None:
 def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     parser = _parser(PROG)
     args = parser.parse_args(argv)
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    for name in ("workdir", "cwd", "json", "markdown"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     _check_numbers(parser, args)
     if (
         args.json is not None
@@ -308,6 +317,19 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
         return 2
     workdir: Path | None = None
     if packages:
+        # Hydra would read a `${` as an interpolation in the runs' output
+        # directory, whatever the quoting (#3665): refused before the
+        # directory is made. mkdtemp's name adds none to the temporary one.
+        try:
+            if args.workdir is not None:
+                refuse_interpolation(args.workdir.resolve(), "--workdir")
+            else:
+                refuse_interpolation(
+                    Path(tempfile.gettempdir()).resolve(), "the temporary directory"
+                )
+        except OutputDirRefused as exc:
+            print(f"{PROG}: {exc}", file=err)  # noqa: T201
+            return 2
         workdir = (
             args.workdir.resolve()
             if args.workdir is not None
@@ -362,7 +384,7 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
     report = compare_runs(sets[0], sets[1], tolerances)
     kinds = None if args.fail_on == "any" else OUTCOME_KINDS
     code = 1 if report.failing(kinds) else 0
-    out.write(text_report(report, show_same=args.show_same))
+    out.write(printable_text(text_report(report, show_same=args.show_same), out))
     if workdir is not None:
         print(f"{PROG}: runs and logs in {workdir}", file=err)  # noqa: T201
     written = True

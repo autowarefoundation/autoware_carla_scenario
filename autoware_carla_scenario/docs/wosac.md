@@ -67,6 +67,11 @@ directory with no log under it is (exit 2). So is an `--object-ids` file with an
 with two keys of one role (`ego` and `hero`). Ctrl-C prints
 `scenario-wosac: interrupted` and exits 130.
 
+As for a [T4 Scene](t4_scene.md), only regular files under a directory are
+logs (and, for `pack`, rollouts): a FIFO or anything else of the name that
+is no regular file is left out with a warning, and one named on the command
+line fails, naming it, without being opened (#3604).
+
 ### `pack`
 
 | Option | Default | Description |
@@ -166,7 +171,13 @@ the files held is in each run's trajectory log, whose
 Nor is `map.no_3d_model_lanelet_ids` (`MAP_SWEEP_SETTINGS`): only a sweep's
 constraints read it, and a concrete case's picks are already resolved into
 its config, so `detect-no-3d-model` adding or reordering an id in a map's
-config leaves every case's hash as it was (#2676).
+config leaves every case's hash as it was (#2676). Nor is the declarative
+scenario's copy of it, `scenario.route_exclude` (`SCENARIO_SWEEP_SETTINGS`),
+which only a run that was not expanded reads (#3835). An expanded case
+carries its route in its config, so its hash pins the route it drives. An
+unexpanded run does not resolve its route into its config, so its hash does
+not pin which route it drives: when the map's list changes, the run can take
+another route under the same hash.
 Nor are `scenario.case_tags`, `scenario.route.case_count` and
 `scenario.route.drawn_params` (`SCENARIO_RECORD_SETTINGS`): a declarative
 run only logs them and records them beside its gate case. An expansion

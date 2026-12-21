@@ -7,8 +7,9 @@ program that builds the scenario from its config the way the runner does
 (:mod:`.driver`), so a YAML value of the wrong type is reported at the
 ``scenario.<key>`` it came from.  ty checks every function and method of
 those modules, whether anything calls it or not, against the framework's own
-annotations and against typed stubs of the CARLA API (typesafe_carla,
-:mod:`.carla_stubs`).  Nothing is run: a scenario with an error is refused
+annotations and against the CARLA API's (typesafe_carla, a typed package:
+a compatibility shortcut it marks ``@deprecated`` is an error too).  Nothing
+is run: a scenario with an error is refused
 before the runner touches CARLA.
 
 Three passes add what ty does not see: the class rules (:mod:`.class_rules`:
@@ -37,7 +38,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .carla_stubs import carla_stub_root, mypy_stub_root
 from .class_rules import skipped_base_inits, unassigned_attributes
 from .driver import DRIVER_MODULE, Driver, render_driver, render_odd_driver
 from .mypy_pass import MypyFailed, MypyFinding, mypy_findings
@@ -186,7 +186,6 @@ def _run_ty(
     targets: list[Path],
     *,
     config: Path,
-    stub_root: Path | None,
     cwd: Path,
     timeout: float,
 ) -> list[dict[str, Any]]:
@@ -210,7 +209,6 @@ def _run_ty(
         "gitlab",
         "--exit-zero",
         "--no-progress",
-        *(["--extra-search-path", str(stub_root)] if stub_root is not None else []),
         *(arg for p in search_paths() for arg in ("--extra-search-path", str(p))),
         *(str(t) for t in targets),
     ]
@@ -481,7 +479,6 @@ def _check(
         return TypeCheckResult(name, ok=True, skipped="ty is not installed")
     with tempfile.TemporaryDirectory(prefix="acs-typecheck-") as tmp:
         scratch = Path(tmp)
-        stub_root = carla_stub_root(scratch / "stubs")
         files = list(targets)
         driver_path: Path | None = None
         if driver is not None:
@@ -489,9 +486,7 @@ def _check(
             driver_path.write_text(driver.source, encoding="utf-8")
             files.append(driver_path)
         try:
-            entries = _run_ty(
-                files, config=config, stub_root=stub_root, cwd=scratch, timeout=timeout
-            )
+            entries = _run_ty(files, config=config, cwd=scratch, timeout=timeout)
         except subprocess.TimeoutExpired:
             return TypeCheckResult(
                 name,
@@ -507,7 +502,6 @@ def _check(
         try:
             for f in mypy_findings(
                 files,
-                stub_root=None if stub_root is None else mypy_stub_root(stub_root),
                 cwd=scratch,
                 timeout=timeout,
                 modules=modules,

@@ -31,7 +31,9 @@ height (and at least 0.2 m) below the lowest it stood over the last
 ticks, about the last second -- while barely moving sideways (a ragdoll goes down; a walker going downhill or
 teleported does not look like that, nor one pushed off its feet a moment that
 lands where it stood).  It is
-recorded once per walker.
+recorded once per walker.  A look whose pose is not finite (a NaN location
+or angle) is no reading, as one where the walker is missing from the
+snapshot: it is skipped, with a warning the first time for that walker.
 """
 
 from __future__ import annotations
@@ -39,7 +41,6 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from functools import partial
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, cast
 
@@ -225,6 +226,7 @@ class NpcCollisionMonitor:
     _settled: dict[int, int]
     _gone: set[int]
     _fallen: set[int]
+    _unreadable: set[int]
     _broken: bool
     _finished: bool
     _backend: Optional["TrafficBackend"]
@@ -259,6 +261,8 @@ class NpcCollisionMonitor:
         #: Actors released before they are destroyed: not heard again.
         self._gone: set[int] = set()
         self._fallen: set[int] = set()
+        #: The walkers an unreadable (non-finite) pose was warned of, once.
+        self._unreadable: set[int] = set()
         self._broken = False
         #: Whether :meth:`finish` has closed the contacts.
         self._finished = False
@@ -477,7 +481,14 @@ class NpcCollisionMonitor:
                 present.discard(actor.id)
                 continue
             parent = actor.id
-            sensor.listen(partial(self._on_sensor_data, parent))
+            # typesafe_carla passes the measurement's own class (a
+            # CollisionEvent), but types a listener Callable[[SensorData],
+            # object] for every sensor.
+            sensor.listen(
+                lambda data, parent=parent: self._on_sensor_data(
+                    parent, cast("carla.CollisionEvent", data)
+                )
+            )
             self._sensed[parent] = _Sensed(sensor, name)
         for gone in [i for i in self._sensed if i not in present]:
             _release(self._sensed.pop(gone).sensor)
@@ -576,6 +587,19 @@ class NpcCollisionMonitor:
                 continue
             transform = seen.get_transform()
             x, y, z = transform.location.x, transform.location.y, transform.location.z
+            pitch, roll = transform.rotation.pitch, transform.rotation.roll
+            if not all(math.isfinite(v) for v in (x, y, z, pitch, roll)):
+                # An unreadable pose is no reading, as a walker missing from
+                # the snapshot: a NaN would count as a fall (#3656).
+                if walker_id not in self._unreadable:
+                    self._unreadable.add(walker_id)
+                    logger.warning(
+                        "Walker '%s' has a non-finite pose at %.2fs; "
+                        "not checked for a fall until it is finite again",
+                        self._names.get(walker_id, str(walker_id)),
+                        elapsed,
+                    )
+                continue
             self._walkers[walker_id] = (x, y, z, half)
             if z < HIDDEN_BELOW_M:
                 self._settled[walker_id] = 0
@@ -590,7 +614,7 @@ class NpcCollisionMonitor:
             if walker_id in self._fallen or looks <= _SETTLE_LOOKS:
                 # Just brought in: it may still be settling onto the ground.
                 continue
-            tilt = max(abs(transform.rotation.pitch), abs(transform.rotation.roll))
+            tilt = max(abs(pitch), abs(roll))
             drop = 0.0
             if not math.isnan(z0) and z0 >= HIDDEN_BELOW_M:
                 if math.hypot(x - x0, y - y0) < _TELEPORT_M:

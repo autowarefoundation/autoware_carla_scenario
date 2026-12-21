@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# The preview's bundle, for `npm run dev` (web_editor/pyodide/bundle.py -o public/wheels)
+public/wheels/
+# Copied from /data by scripts/copy-maps.mjs
+public/maps/
+test-results/

@@ -1,8 +1,8 @@
-"""SLURM's command-line tools, as the submitting side and the viewer run them:
-``sbatch``, ``squeue``, ``scancel``, ``scontrol`` and ``sinfo`` (docs/slurm.md).
+"""SLURM's command-line tools, as the submitting side runs them: ``sbatch``,
+``squeue``, ``scancel`` and ``scontrol`` (docs/slurm.md).
 
-What :mod:`.submit` and ``ui.slurm_launch`` ask SLURM, split out of them
-(#1634); both re-export these names.  The
+What :mod:`.submit` asks SLURM, split out of it (#1634), which re-exports
+these names.  The
 command lines and what is read of the tools' output are :mod:`.scripts`' and
 :mod:`.settings`'.
 
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -28,11 +27,10 @@ __all__ = [
     "CANCEL_WAIT_SECONDS",
     "SBATCH_TIMEOUT_SECONDS",
     "SCANCEL_TIMEOUT_SECONDS",
+    "SbatchOnOtherCluster",
     "SbatchTimedOut",
-    "availability",
     "cancel_jobs",
     "max_array_size",
-    "partitions",
     "squeue_states",
 ]
 
@@ -89,6 +87,19 @@ class SbatchTimedOut(RuntimeError):
         super().__init__(message)
 
 
+class SbatchOnOtherCluster(RuntimeError):
+    """``sbatch`` queued job *job* on cluster *cluster* (``<job id>;<cluster>``,
+    ``SBATCH_CLUSTERS``), which launcher=slurm does not follow (#2247).
+    Unlike a refusal, the job is queued: its submission record is kept,
+    naming it, so its tasks read their chunks and its index is not reused
+    (#3673)."""
+
+    def __init__(self, message: str, job: str, cluster: str) -> None:
+        super().__init__(message)
+        self.job = job
+        self.cluster = cluster
+
+
 def _chunks(indices: list[int], size: int) -> list[list[int]]:
     return [indices[i : i + size] for i in range(0, len(indices), size)]
 
@@ -99,6 +110,8 @@ def _run_sbatch(command: list[str]) -> str:
     Raises:
         SbatchTimedOut: sbatch did not end within
             :data:`SBATCH_TIMEOUT_SECONDS` (#1786); a :class:`RuntimeError`.
+        SbatchOnOtherCluster: sbatch queued the job on another cluster
+            (#3673); a :class:`RuntimeError`.
         RuntimeError: sbatch failed or printed no job id.
     """
     command = [require_sbatch(), *command[1:]]
@@ -136,8 +149,9 @@ def _parsable_job_id(output: str) -> str:
     """The job id ``sbatch --parsable`` printed in *output*.
 
     Raises:
-        RuntimeError: It printed no job id, or one on another cluster
-            (``<job id>;<cluster>``).
+        SbatchOnOtherCluster: It printed a job id on another cluster
+            (``<job id>;<cluster>``); a :class:`RuntimeError`.
+        RuntimeError: It printed no job id.
     """
     # --parsable: "<job id>" or "<job id>;<cluster>".  Nothing printed is no
     # job id, not an IndexError past callers catching RuntimeError (#1630).
@@ -154,12 +168,16 @@ def _parsable_job_id(output: str) -> str:
         # another cluster, which squeue, scancel and the collect job's
         # dependency do not ask: following it would collect at once and
         # resubmitting it would run its cases twice (#2247).
-        raise RuntimeError(
+        # The job is queued all the same: the caller keeps its record and
+        # says so (#3673).
+        raise SbatchOnOtherCluster(
             f"sbatch submitted job {job} to cluster {cluster!r} (--clusters, "
             "SBATCH_CLUSTERS), which launcher=slurm does not support: it asks "
             "the default cluster about its jobs. Cancel it "
             f"(scancel -M {cluster} {job}) and submit from a host of the "
-            "cluster the batch is to run on, without SBATCH_CLUSTERS"
+            "cluster the batch is to run on, without SBATCH_CLUSTERS",
+            job,
+            cluster,
         )
     return job
 
@@ -281,36 +299,3 @@ def cancel_jobs(jobs: Sequence[str]) -> bool:
         )
         return False
     return True
-
-
-def availability() -> tuple[bool, str]:
-    """Whether batches can be submitted from here, and if not, why."""
-    missing = [tool for tool in ("sbatch", "squeue") if shutil.which(tool) is None]
-    if missing:
-        return False, (
-            f"SLURM's {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
-            "not on this viewer's PATH: run the viewer on a SLURM submit (login) "
-            "host to launch batches through SLURM (docs/slurm.md)."
-        )
-    return True, ""
-
-
-def partitions() -> list[str]:
-    """The partitions ``sinfo`` lists (the default one first), if it can."""
-    try:
-        done = subprocess.run(
-            ["sinfo", "-h", "-o", "%P"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    names = [line.strip() for line in done.stdout.splitlines() if line.strip()]
-    default = [n.rstrip("*") for n in names if n.endswith("*")]
-    every: set[str] = {n.rstrip("*") for n in names}
-    defaults: set[str] = set(default)
-    others: set[str] = every - defaults
-    return default + sorted(others)

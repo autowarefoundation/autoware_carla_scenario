@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Generator, List, Mapping, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Union,
+)
 
 from .scenario_runner import ScenarioRunner, _run_file_stem, check_max_tick_rate
 from .conditions import ScenarioResult
@@ -26,13 +36,15 @@ from .t4_scene import T4SceneExporter
 from .scenario_base import BaseScenario
 from .server import (
     BACKEND_CARLA,
-    BACKEND_MINI_CARLA,
+    BACKEND_IN_PROCESS,
+    SERVED_MAP_BACKENDS,
     CarlaServerManager,
     _host_port,
     _unbracketed_host,
     check_backend,
 )
 from .traffic.base import TrafficBackend
+from .traffic.config import TrafficParameters
 from .world_reset import RESET_RELOAD, check_world_reset
 
 from tqdm import tqdm
@@ -47,15 +59,17 @@ logger = logging.getLogger(__name__)
 #: How many steps a second of cooldown is waited in (:func:`_wait_with_progress`).
 _COOLDOWN_STEPS_PER_SECOND = 10
 #: The most steps a cooldown can be waited in: tqdm takes the ``len()`` of
-#: their range, a C ``ssize_t`` (``sys.maxsize`` on a 64-bit host).
-_MAX_COOLDOWN_STEPS = 9223372036854775807
+#: their range, a C ``ssize_t``: ``sys.maxsize``, ``2**63 - 1`` on a 64-bit
+#: host and ``2**31 - 1`` on a 32-bit one (Pyodide's wasm32, #3570).
+_MAX_COOLDOWN_STEPS = sys.maxsize
 
 
 def check_cooldown_seconds(key: str, seconds: float) -> None:
     """Refuse a cooldown of *seconds*, finite and not negative, that is too
     long to wait out in :func:`_wait_with_progress`'s 0.1 s steps.
 
-    Above about 9.2e17 s, the steps do not fit in a ``ssize_t``, and from
+    Above about 9.2e17 s (2.1e8 s, about 6.8 years, on a 32-bit host), the
+    steps do not fit in a ``ssize_t``, and from
     about 1.8e307 s their count is not even finite: the wait raised a bare
     ``OverflowError`` before every case but the first, after CARLA started,
     rather than this ``ValueError`` before it.
@@ -91,7 +105,7 @@ def _mini_carla_xodr(
             mini-carla would otherwise list a dangling link as the map and
             then fail to load it with a "not found" that names neither.
     """
-    if backend != BACKEND_MINI_CARLA or map_pack is not None:
+    if backend not in SERVED_MAP_BACKENDS or map_pack is not None:
         return None
     if map_name is None or xodr_path is None:
         return None
@@ -140,6 +154,13 @@ class ScenarioQueue:
             queue = ScenarioQueue(server=server, map_name="Town10HD_Opt")
             queue.add(MyScenario(ego_config))
             results = queue.run_all()
+
+    A borrowed mini-carla serves a map given as an ``.xodr``, started or not::
+
+        with CarlaServerManager(backend="mini_carla") as server:
+            queue = ScenarioQueue(
+                server=server, xodr_path=Path("my_map.xodr"), map_name="MyMap"
+            )
     """
 
     _server: CarlaServerManager
@@ -162,6 +183,9 @@ class ScenarioQueue:
     _traffic_backend: Optional[TrafficBackend]
     _odd: OddDefinition
     _autoware_launcher: Optional["AutowareLauncher"]
+    #: Every launcher the queue prepares, log-stems and closes: *autoware_launcher*
+    #: and *autoware_launchers*, each once (by identity), in that order.
+    _autoware_launchers: List["AutowareLauncher"]
     #: Whether each Autoware stack's log is named after its case's file stem.
     _stack_logs_by_stem: bool
     _backends: Optional["BackendPreparer"]
@@ -177,6 +201,13 @@ class ScenarioQueue:
     _timeouts: dict[int, float]
     #: id(scenario) -> the ODD case it runs, to record.
     _cases: dict[int, OddCase]
+    #: id(scenario) -> the parameters its road users are driven with, in
+    #: place of the traffic backend's own (#3568).
+    _traffic: dict[int, TrafficParameters]
+    #: The traffic backend's own parameters, kept before a scenario's
+    #: replaced them: what a scenario queued without its own runs with.
+    #: ``None`` until one did.
+    _backend_traffic: Optional[TrafficParameters]
     #: id(scenario) -> the stem its files are named by, in place of the next
     #: free one.
     _stems: dict[int, str]
@@ -218,6 +249,7 @@ class ScenarioQueue:
         traffic_backend: Optional[TrafficBackend] = None,
         odd: Union[str, OddDefinition, None] = None,
         autoware_launcher: Optional["AutowareLauncher"] = None,
+        autoware_launchers: Sequence["AutowareLauncher"] = (),
         map_source: Optional[str] = None,
         rerun: Optional[RerunConverter] = None,
         t4: Optional[T4Recorder] = None,
@@ -227,7 +259,7 @@ class ScenarioQueue:
         backends: Optional["BackendPreparer"] = None,
         map_pack: Optional[MapPack] = None,
         stack_logs_by_stem: bool = False,
-        server_backend: str = BACKEND_CARLA,
+        server_backend: Optional[str] = None,
         mini_carla_maps_dir: Optional[str] = None,
         server_engine_settings: Optional[Mapping[str, str]] = None,
     ) -> None:
@@ -290,7 +322,8 @@ class ScenarioQueue:
             max_tick_rate_hz: Upper bound on how fast the runner steps the
                 world, or *None* to step as fast as the server allows.  Cap it
                 to the rate of the slowest client reading the simulation.  A
-                positive rate is at least 1e-9 Hz (``check_max_tick_rate()``).
+                rate is a finite number, and a positive one is at least
+                1e-9 Hz (``check_max_tick_rate()``).
             cooldown_max_retries: Maximum number of retries when a scenario run
                 fails (e.g. due to CARLA communication errors).  After each
                 failed attempt a cooldown wait is inserted before the next
@@ -301,7 +334,9 @@ class ScenarioQueue:
             traffic_backend: What drives the vehicles the scenarios did not
                 author.  *None* selects CARLA's TrafficManager on *tm_port*.
                 One backend serves every scenario in the queue, the same way
-                one CARLA server does.  Its
+                one CARLA server does: its name and options are the queue's,
+                while the parameters its road users are driven with can be
+                each scenario's own (:meth:`add`'s *traffic*).  Its
                 :meth:`~.traffic.TrafficBackend.check_output_dir` refuses
                 *output_dir* here, before CARLA starts.
             odd: The ODD every run is measured against: an
@@ -315,6 +350,13 @@ class ScenarioQueue:
                 CARLA server is started, and its stacks' logs go to
                 *output_dir*.  The egos are handed the same launcher; *None*
                 when Autoware is not the framework's to start.
+            autoware_launchers: The other launchers the queue's Autoware egos
+                start their stacks with, when they do not all share
+                *autoware_launcher* -- a batch whose first case is not an
+                Autoware one, or whose cases' ``autoware.launcher`` settings
+                differ (#3574).  Each is prepared, told each case's stem and
+                closed as *autoware_launcher* is, once however often it is
+                listed.
             map_source: Where the map came from (the run's ``map.source`` or
                 ``map.directory``), which each run's trajectory log names
                 beside the files it read.
@@ -354,14 +396,21 @@ class ScenarioQueue:
                 scenario's name.  A batch's queue and a SLURM task's, whose
                 processes write into one output directory, set it (#2247).
             server_backend: The simulator the queue's own server launches
-                (``server.backend``): ``"carla"`` or ``"mini_carla"``
-                (docs/mini_carla.md).  mini-carla loads a CARLA town, its
-                ``GridTown`` or a *map_pack*'s map (deployed as on CARLA) by
-                name; a map given as *xodr_path* alone is served as
-                *map_name* rather than installed into CARLA, so
-                *overwrite_xodr* changes nothing.
-            mini_carla_maps_dir: With mini-carla, a directory of more
-                ``<Name>.xodr`` maps it offers.
+                (``server.backend``): ``"carla"`` (the default),
+                ``"mini_carla"`` or ``"in_process"`` (docs/mini_carla.md;
+                served maps as mini-carla's).  With *server*, the
+                server's own :attr:`~CarlaServerManager.backend` is the one
+                used, so this may be left out (#3555).  mini-carla loads a
+                CARLA town, its ``GridTown`` or a *map_pack*'s map (deployed
+                as on CARLA) by name; a map given as *xodr_path* alone is
+                served as *map_name* rather than installed into CARLA, so
+                *overwrite_xodr* changes nothing.  A *server* already started
+                is given it at once (:meth:`CarlaServerManager.serve_map`).
+            mini_carla_maps_dir: With mini-carla (``"mini_carla"`` or
+                ``"in_process"``), a directory of more ``<Name>.xodr`` maps it
+                offers; the in-process simulator is given only *map_name*'s,
+                when it is one of them
+                (:meth:`CarlaServerManager.serve_from_maps_dir`).
             server_engine_settings: ``[SystemSettings]`` console variables
                 the queue's own CARLA starts with (:class:`CarlaServerManager`'s
                 *engine_settings*).
@@ -374,8 +423,10 @@ class ScenarioQueue:
                 or *world_reset* is neither ``"reload"`` nor ``"soft"``, or
                 *timeout_seconds* is not positive and finite, or
                 *overwrite_xodr* is set without both *xodr_path* and
-                *map_name*, or *server_backend* is unknown, or
-                *max_tick_rate_hz* is positive but below 1e-9 Hz,
+                *map_name*, or *server_backend* is unknown, or is given with a
+                *server* whose backend is another one, or
+                *max_tick_rate_hz* is not a finite number, or is positive but
+                below 1e-9 Hz,
                 or *server* is given with a *host* or *port* that is neither
                 the default nor the server's, or *traffic_backend* cannot
                 write under *output_dir*
@@ -387,7 +438,7 @@ class ScenarioQueue:
         check_run_timeout(timeout_seconds, key="timeout_seconds")
         # And a tick rate whose interval time.sleep() cannot wait out, which
         # raised an OverflowError at each case's second tick.
-        check_max_tick_rate(max_tick_rate_hz)
+        max_tick_rate_hz = check_max_tick_rate(max_tick_rate_hz)
         # And the cooldown: an infinite one made every retry an OverflowError,
         # and 1.5 retries a TypeError, inside run_all() (#2936).
         cooldown_seconds = finite_number_setting("cooldown_seconds", cooldown_seconds)
@@ -420,10 +471,22 @@ class ScenarioQueue:
                 "map_name. Leave overwrite_xodr off to load the map by name "
                 "and keep the OpenDRIVE CARLA ships."
             )
-        check_backend(server_backend)
-        mini_carla_xodr = _mini_carla_xodr(
-            server_backend, map_name, xodr_path, map_pack
-        )
+        if server_backend is not None:
+            check_backend(server_backend)
+        if server is not None:
+            # A borrowed server's map is served as its own backend has it,
+            # not as the queue's default backend would (#3555).
+            if server_backend is not None and server_backend != server.backend:
+                raise ValueError(
+                    f"ScenarioQueue: server_backend={server_backend!r}, but the "
+                    f"server given runs {server.backend!r}. The queue uses the "
+                    "backend of the server it is given: leave server_backend "
+                    "out, or set backend on the CarlaServerManager."
+                )
+            backend = server.backend
+        else:
+            backend = BACKEND_CARLA if server_backend is None else server_backend
+        mini_carla_xodr = _mini_carla_xodr(backend, map_name, xodr_path, map_pack)
         if server is not None:
             # The server's address is the one to connect to (#56): the queue's
             # own host and port, defaults unless given, name no server.  Only
@@ -446,14 +509,20 @@ class ScenarioQueue:
                 host=host,
                 port=port,
                 extra_args=server_extra_args,
-                backend=server_backend,
+                backend=backend,
                 mini_carla_maps_dir=mini_carla_maps_dir,
                 engine_settings=server_engine_settings,
             )
             self._owns_server = True
         if mini_carla_xodr is not None and map_name is not None:
             self._server.serve_map(map_name, str(mini_carla_xodr))
-        if server_backend == BACKEND_MINI_CARLA:
+        elif (
+            backend == BACKEND_IN_PROCESS and map_name is not None and map_pack is None
+        ):
+            # The in-process simulator is given a map of its maps directory
+            # only when it is to load it (#3598).
+            self._server.serve_from_maps_dir(map_name)
+        if backend in SERVED_MAP_BACKENDS:
             # Served as the map rather than installed into a CARLA (above).
             overwrite_xodr = False
 
@@ -481,6 +550,14 @@ class ScenarioQueue:
         # Resolved now, so a misspelt ODD fails before CARLA starts.
         self._odd = resolve_odd(odd)
         self._autoware_launcher = autoware_launcher
+        self._autoware_launchers = []
+        for each in (autoware_launcher, *autoware_launchers):
+            # By identity: a launcher is not hashable, nor equal to another
+            # built from the same settings in any useful way.
+            if each is not None and not any(
+                each is known for known in self._autoware_launchers
+            ):
+                self._autoware_launchers.append(each)
         self._stack_logs_by_stem = stack_logs_by_stem
         self._map_source = map_source
         self._map_pack = map_pack
@@ -492,6 +569,8 @@ class ScenarioQueue:
         self._scenarios = []
         self._timeouts = {}
         self._cases = {}
+        self._traffic = {}
+        self._backend_traffic = None
         self._stems = {}
         self._results = []
         self._scenario_results = {}
@@ -511,6 +590,7 @@ class ScenarioQueue:
         timeout_seconds: Optional[float] = None,
         case: Optional[OddCase] = None,
         file_stem: Optional[str] = None,
+        traffic: Optional[TrafficParameters] = None,
     ) -> None:
         """Append a scenario to the queue.
 
@@ -526,6 +606,13 @@ class ScenarioQueue:
             file_stem: The stem its output files are named by; ``None``
                 names them by its class, numbered past the runs already in the
                 output directory (:meth:`ScenarioRunner.run_scenario`).
+            traffic: The parameters its vehicles, pedestrians and bicycles
+                are driven with (a batch case's ``traffic.vehicles``,
+                ``.pedestrians`` and ``.bicycles``), handed to the queue's
+                traffic backend before it runs, and recorded as the run's
+                (``odd.traffic_probes``); ``None``: the backend's own, as it
+                was built.  The backend itself, and its options, are the
+                queue's: a scenario cannot change them (#3568).
 
         Raises:
             ValueError: *timeout_seconds* is not positive and finite, or
@@ -558,6 +645,8 @@ class ScenarioQueue:
             self._timeouts[id(scenario)] = timeout_seconds
         if case is not None:
             self._cases[id(scenario)] = case
+        if traffic is not None:
+            self._traffic[id(scenario)] = traffic
         if file_stem is not None:
             self._stems[id(scenario)] = file_stem
 
@@ -567,11 +656,13 @@ class ScenarioQueue:
 
     def _forget(self, key: int) -> None:
         """Forget what :meth:`add` kept for the scenario of ``id()`` *key*:
-        its timeout, its case and its file stem."""
+        its timeout, its case, its traffic parameters and its file stem."""
         if key in self._timeouts:
             del self._timeouts[key]
         if key in self._cases:
             del self._cases[key]
+        if key in self._traffic:
+            del self._traffic[key]
         if key in self._stems:
             del self._stems[key]
 
@@ -660,6 +751,7 @@ class ScenarioQueue:
                 key = id(scenario)
                 timeout_seconds = self._timeouts.get(key)
                 case = self._cases.get(key)
+                traffic = self._traffic.get(key)
                 file_stem = self._stems.get(key)
                 if release:
                     # Keyed by id(): a released scenario's id may be the next
@@ -678,8 +770,11 @@ class ScenarioQueue:
                 run_stem = ""
                 if file_stem is not None:
                     run_stem = file_stem
-                if self._stack_logs_by_stem and self._autoware_launcher is not None:
-                    _use_log_stem(self._autoware_launcher, file_stem)
+                if self._stack_logs_by_stem:
+                    # Each launcher: whichever the case's ego starts its stack
+                    # with names the log after the case (#3574).
+                    for launcher in self._autoware_launchers:
+                        _use_log_stem(launcher, file_stem)
                 last_error: Optional[Exception] = None
                 last_message = ""
                 # The Rerun recording of the last attempt that raised, which
@@ -773,6 +868,9 @@ class ScenarioQueue:
                             _wait_with_progress(
                                 self._cooldown_seconds, desc="CARLA cooldown"
                             )
+                        # The scenario's own traffic parameters, which the
+                        # backend reads when the run prepares it (#3568).
+                        self._apply_traffic(traffic)
                         # Set before the run, not after it: a run that raises
                         # (here, or out of run_all() on Ctrl-C) leaves what it
                         # spawned and set in the world too.
@@ -869,6 +967,29 @@ class ScenarioQueue:
         self._results = results
         return results
 
+    def _apply_traffic(self, traffic: Optional[TrafficParameters]) -> None:
+        """Hand the runner's traffic backend the parameters the next run's road
+        users are driven with: *traffic*, a scenario's own, or, for one queued
+        without (``None``), the backend's own as it was before a scenario's
+        replaced them.  A queue none of whose scenarios brings its own leaves
+        the backend as it was built.
+
+        Raises:
+            TrafficParameterError: If *traffic* sets a field the backend does
+                not support.
+        """
+        if traffic is None:
+            if self._backend_traffic is None:
+                return
+            traffic = self._backend_traffic
+        runner = self._runner
+        if runner is None:
+            return
+        backend = runner.traffic_backend
+        if self._backend_traffic is None:
+            self._backend_traffic = TrafficParameters.of(backend)
+        traffic.apply_to(backend)
+
     def errored_indices(self) -> List[int]:
         """Return where, in the last :meth:`run_all`'s results, the scenarios
         are that raised on every attempt (``continue_on_error``), rather than
@@ -933,11 +1054,12 @@ class ScenarioQueue:
             # model takes longer than CARLA to come up.
             preparer: BackendPreparer = self._backends
             preparer.prepare_scenarios(self._scenarios, log_dir=self._output_dir)
-        if self._autoware_launcher is not None:
-            # First: a workspace that has to be built takes far longer than
-            # CARLA to start, and one that cannot run a scenario at all is
-            # better refused before anything else starts.
-            self._autoware_launcher.prepare(log_dir=self._output_dir)
+        # First: a workspace that has to be built takes far longer than CARLA
+        # to start, and one that cannot run a scenario at all is better
+        # refused before anything else starts -- every case's launcher, not
+        # only the first case's (#3574).
+        for launcher in self._autoware_launchers:
+            launcher.prepare(log_dir=self._output_dir)
         self._start_world()
         # Here, not in _start_world(): a restart mid-run_all() clears it in
         # the attempt it comes before.
@@ -1008,21 +1130,19 @@ class ScenarioQueue:
         self._runner.t4scene = self._t4scene
         self._runner.preparer = self._backends
         lanelet2_path, projector_type = self._lanelet2_path, self._projector_type
-        if lanelet2_path is None and xodr_path is not None and xodr_path.is_file():
-            # A map with only an OpenDRIVE file: its Lanelet2 side is the one
-            # roadgen converts it to, in the OpenDRIVE's own frame.
-            from .maps.derived_lanelet2 import (  # noqa: PLC0415
-                DERIVED_LANELET2_PROJECTION,
-                lanelet2_from_opendrive,
-            )
+        # A map with only an OpenDRIVE file: its Lanelet2 side is the one
+        # roadgen converts it to, in the OpenDRIVE's own frame -- the map a
+        # sweep picks its lanelets on (sweeper.map_loader.load_map).
+        from .maps.derived_lanelet2 import lanelet2_side  # noqa: PLC0415
 
-            try:
-                lanelet2_path = lanelet2_from_opendrive(xodr_path)
-                projector_type = DERIVED_LANELET2_PROJECTION
-            except ImportError as error:
-                # As before roadgen could: no MapManager, so a scenario placed
-                # on lanelets fails, and one that is not still runs.
-                logger.warning("%s; running without a Lanelet2 map", error)
+        try:
+            lanelet2_path, projector_type = lanelet2_side(
+                lanelet2_path, xodr_path, projector_type
+            )
+        except ImportError as error:
+            # As before roadgen could: no MapManager, so a scenario placed
+            # on lanelets fails, and one that is not still runs.
+            logger.warning("%s; running without a Lanelet2 map", error)
         self._runner.lanelet2_path = lanelet2_path
         self._runner.projector_type = projector_type
         # Always: the runs read the map the MapManager holds (run_carla_map),
@@ -1165,8 +1285,7 @@ class ScenarioQueue:
         # that loads no lanelet map would read this one's (run_carla_map).
         MapManager.reset()
         try:
-            if self._autoware_launcher is not None:
-                self._autoware_launcher.close()
+            self._close_launchers()
         finally:
             # Even when the launcher's close() raises, against its contract.
             try:
@@ -1175,6 +1294,22 @@ class ScenarioQueue:
             finally:
                 if self._owns_server:
                     self._server.stop()
+
+    def _close_launchers(self) -> None:
+        """Close every Autoware launcher, the others too when one's
+        ``close()`` raises against its contract; the first error is raised
+        once they all are."""
+        error: Optional[Exception] = None
+        for launcher in self._autoware_launchers:
+            try:
+                launcher.close()
+            except Exception as exc:
+                if error is None:
+                    error = exc
+                else:
+                    logger.exception("Closing an Autoware launcher failed")
+        if error is not None:
+            raise error
 
     # ------------------------------------------------------------------
     # pytest fixture factory

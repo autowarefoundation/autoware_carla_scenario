@@ -453,22 +453,6 @@ class TestSelectFieldDefaults:
             + ", ".join(offenders)
         )
 
-    def test_only_lanelet_owned_layers_count_as_a_lanelet_pick(self) -> None:
-        """A Lanelet2 map draws more than lanelets, and the layers overlap.
-
-        A click a hair off the lane lands on a ``bound``, which reports the id
-        of a linestring.  Saving that as a lanelet id would compile and then
-        fail at scenario setup, so the accepted layers are pinned here --
-        ``bound`` deliberately absent.
-        """
-        from autoware_carla_scenario.editor.app import LANELET_PICK_LAYERS
-
-        assert set(LANELET_PICK_LAYERS) == {
-            "lanelet_fill",
-            "centerline",
-            "direction",
-        }
-
     def test_default_params_covers_every_field(self) -> None:
         for spec in registry.condition_specs():
             params = registry.default_params(spec.fields)
@@ -542,6 +526,51 @@ class TestGeneratedBuilders:
         )
 
         codegen._check_arguments_fit([("label", "compiled.label")], "somewhere")
+
+    def test_a_union_of_enums_is_lifted_into_the_one_naming_every_option(
+        self,
+    ) -> None:
+        """Not the first written: the one whose members the select names,
+        and refused when that is not exactly one."""
+        from typing import Union
+
+        from autoware_carla_scenario.utils.turn_indicator import (
+            RequestedIndicator,
+            TurnIndicatorState,
+        )
+
+        codegen = pytest.importorskip(
+            "autoware_carla_scenario.authoring.codegen",
+            reason="the generator introspects the runtime, which needs CARLA",
+        )
+        either_way = (
+            Union[RequestedIndicator, TurnIndicatorState],
+            Union[TurnIndicatorState, RequestedIndicator],
+        )
+        for annotation in either_way:
+            lifted = codegen._enum_type(annotation, ("LEFT", "KERB"), "here")
+            assert lifted is RequestedIndicator
+        with pytest.raises(codegen.GenerationError, match="2 of the enums"):
+            codegen._enum_type(either_way[0], ("LEFT", "OFF"), "here")
+        with pytest.raises(codegen.GenerationError, match="0 of the enums"):
+            codegen._enum_type(either_way[0], ("UP",), "here")
+
+    def test_an_enum_is_imported_one_way_in_every_builder(self) -> None:
+        """Whichever package the built class is in (#3773's RequestedIndicator
+        came from ``conditions`` in one builder, its own module in another)."""
+        import re
+
+        codegen = pytest.importorskip(
+            "autoware_carla_scenario.authoring.codegen",
+            reason="the generator introspects the runtime, which needs CARLA",
+        )
+        imported: dict[str, set[str]] = {}
+        for module, name in re.findall(
+            r"from (\S+) import (\w+)  # noqa", codegen.generate()
+        ):
+            imported.setdefault(name, set()).add(module)
+        assert imported["RequestedIndicator"] == {"..utils.turn_indicator"}
+        assert len(imported["TrajectoryFollowingMode"]) == 1
 
     def test_the_speed_card_measures_in_its_subjects_frame(self) -> None:
         """Its subject feeds the reference frame too, fixed to ENTITY (#1089)."""
@@ -729,8 +758,6 @@ class TestNothingIsHandWrittenAnyMore:
 def test_a_reference_with_a_trailing_newline_is_no_reference() -> None:
     """Matched with ``fullmatch``: ``$`` also matches before a final newline,
     so ``match`` took one (#2414)."""
-    from autoware_carla_scenario.editor.forms import parse_int_list
 
     assert registry.REFERENCE_PATTERN.fullmatch("${map.ids}")
     assert registry.REFERENCE_PATTERN.fullmatch("${map.ids}\n") is None
-    assert parse_int_list("${map.ids}", reference="${map.ids}") == "${map.ids}"

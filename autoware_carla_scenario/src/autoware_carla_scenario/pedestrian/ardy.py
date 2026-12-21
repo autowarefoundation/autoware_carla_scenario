@@ -30,7 +30,8 @@ Settings (``backends.ardy`` of the run's config), each optional:
 ``docker_args``      More ``docker run`` arguments: a list.
 ==================== ========================================================
 
-Every key absent or null is its default.  ``model`` and ``hf_home`` must be
+Every key absent or null is its default; any other key is refused
+(``backends.ardy.imag``, #3882).  ``model`` and ``hf_home`` must be
 non-empty text, ``acceleration`` one of :data:`ACCELERATIONS`, the timeouts
 finite and above 0, the memories whole numbers, not negative; a value refused
 is a ``ValueError`` naming its key (``backends.ardy.<key>``), raised by :meth:`ArdyBackend.from_settings`
@@ -42,16 +43,16 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Mapping
 
-import grpc
-
+from ..platform_dependency import import_dependency
 from ..prepare.docker import (
+    DOCKER_SETTING_KEYS,
     DockerBackend,
     DockerSettings,
     positive_seconds,
     read_docker_settings,
+    refuse_unknown_settings,
     setting_key,
 )
-from .motion_client import PedestrianMotionClient
 
 __all__ = ["ACCELERATIONS", "DEFAULT_IMAGE", "ArdyBackend"]
 
@@ -95,6 +96,12 @@ class ArdyBackend(DockerBackend):
     """ARDY in its container (:mod:`~autoware_carla_scenario.pedestrian.ardy`)."""
 
     backend_name: ClassVar[str] = "ardy"
+    #: The keys of ``backends.ardy`` :meth:`from_settings` reads: the
+    #: container's (:data:`~autoware_carla_scenario.prepare.docker.DOCKER_SETTING_KEYS`)
+    #: and ARDY's own.  Any other is refused (#3882).
+    setting_keys: ClassVar[frozenset[str]] = DOCKER_SETTING_KEYS | frozenset(
+        {"model", "acceleration", "hf_home", "timeout_s"}
+    )
 
     _timeout_s: float
 
@@ -113,10 +120,12 @@ class ArdyBackend(DockerBackend):
 
         Raises:
             ValueError: naming the key (``backends.ardy.<key>``) of the first
-                value refused, before any image is pulled or container
-                started.
+                value refused, or of a key it does not take
+                (:attr:`setting_keys`), before any image is pulled or
+                container started.
         """
         name = cls.backend_name
+        refuse_unknown_settings(name, settings, cls.setting_keys)
         hf_home = _text(name, "hf_home", settings, DEFAULT_HF_HOME)
         model = _text(name, "model", settings, DEFAULT_MODEL)
         acceleration = settings.get("acceleration")
@@ -151,6 +160,12 @@ class ArdyBackend(DockerBackend):
         return cls(docker, timeout_s=timeout_s)
 
     def ready(self, timeout_s: float) -> bool:
+        # The client speaks gRPC, which Pyodide lacks (grpcio is marked out
+        # there): imported here, so the smart pedestrian action imports
+        # without it.
+        grpc = import_dependency("grpc", "grpcio", "the ardy pedestrian backend")
+        from .motion_client import PedestrianMotionClient
+
         client = PedestrianMotionClient(self.address(), timeout_s=timeout_s)
         try:
             client.negotiate()

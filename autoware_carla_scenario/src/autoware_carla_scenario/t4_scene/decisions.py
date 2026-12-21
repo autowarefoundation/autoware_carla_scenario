@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from base64 import b64decode, b64encode
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -14,12 +15,18 @@ from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.protobuf.arrays import array_from_proto, array_to_proto
 
 
+def scene_anchor_ns(scene: pb.T4Scene) -> int:
+    """Timestamp of the live row sent to the policy."""
+    return int(array_from_proto(scene.timestamps_ns)[scene.current_index])
+
+
 @dataclass(frozen=True)
 class DriverSample:
     """Last live input and the original plan before ACS selects a candidate."""
 
     scene: pb.T4Scene
     plan: bytes
+    local_map: Path | None = None
 
     def record(self) -> dict[str, Any]:
         scene = self.scene
@@ -33,7 +40,7 @@ class DriverSample:
         data: dict[str, Any] = {
             "type": "driver_scene",
             "frame": int(array_from_proto(scene.frame_indices)[row]),
-            "timestamp_ns": int(array_from_proto(scene.timestamps_ns)[row]),
+            "timestamp_ns": scene_anchor_ns(scene),
             "scene_id": scene.scene_metadata.scene_id,
             "lanelet_ids": ids,
         }
@@ -41,6 +48,8 @@ class DriverSample:
             data["planning_output"] = b64encode(self.plan).decode("ascii")
         if scene.HasField("map"):
             data["map_sha256"] = scene.map.sha256
+            if self.local_map is not None:
+                data["local_map"] = str(self.local_map)
         if scene.HasField("goal_poses_3d"):
             data["goal"] = array_from_proto(scene.goal_poses_3d)[row].tolist()
         if scene.ego.shape.HasField("wheel_base"):

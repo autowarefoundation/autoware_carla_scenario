@@ -8,16 +8,16 @@ A validator that refuses such a value with its keyed ``ValueError`` shows it
 through :func:`shown`, which never raises (#1652); one that knows it holds
 such an integer shows it through :func:`huge_integer` (``hils.config`` does).
 
-And a text as a page shows it (:func:`display_text`): a file name that is not
-UTF-8, with its lone surrogates replaced, which both web applications, the
-viewer and the editor, show through it (#2767), neither importing the other.
+And a text as it is shown (:func:`display_text`): a file name that is not
+UTF-8, with its lone surrogates replaced (#2767); and a text as a stream can
+write it (:func:`printable_text`), such a name as a backslash escape (#2956).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TextIO
 
-__all__ = ["display_text", "huge_integer", "shown"]
+__all__ = ["display_text", "huge_integer", "printable_text", "shown"]
 
 
 def shown(value: Any) -> str:
@@ -58,3 +58,18 @@ def display_text(text: str) -> str:
     if text.isascii():
         return text
     return "".join(["\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text])
+
+
+def printable_text(text: str, stream: TextIO) -> str:
+    """*text* as *stream* can write it: what its encoding has no bytes for (a
+    lone surrogate of a file name that is not UTF-8, #2956) as a backslash
+    escape, as stderr writes it, rather than a UnicodeEncodeError.  A stream
+    that writes a surrogate back as the byte it came from (surrogateescape:
+    the C locale, UTF-8 mode) is left to, so a file name prints as it is."""
+    if getattr(stream, "errors", None) == "surrogateescape":
+        return text
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        return text.encode(encoding, "backslashreplace").decode(encoding)
+    except LookupError:
+        return text

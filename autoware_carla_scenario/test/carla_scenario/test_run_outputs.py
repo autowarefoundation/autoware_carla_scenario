@@ -29,7 +29,7 @@ from autoware_carla_scenario.scenario_runner import _run_file_stem
 from autoware_carla_scenario.slurm import manifest
 from autoware_carla_scenario.slurm.worker import _remove_outputs
 from autoware_carla_scenario.t4_scene import convert
-from autoware_carla_scenario.ui import case_paths, recordings, web_viewer_paths
+from autoware_carla_scenario.run_results import case_paths
 from autoware_carla_scenario.traffic.base import TrafficContext
 from autoware_carla_scenario.traffic.sumo import backend as sumo_backend
 
@@ -81,7 +81,7 @@ def test_the_metrics_and_odd_archive_suffixes_are_run_outputs_s() -> None:
     # Defined in the checked run_outputs (#1748): the metrics' scratch
     # recording older versions wrote is a run's output still; openodd's ODD
     # archive suffix, which run_outputs cannot import, is the one named here,
-    # which the checked ui.case_paths reads.
+    # which the checked run_results.case_paths reads.
     assert run_outputs.METRICS_SUFFIX in RUN_FILE_SUFFIXES
     assert run_outputs.ODD_ARCHIVE_SUFFIX == collector.ODD_ARCHIVE_SUFFIX
     assert case_paths.ODD_ARCHIVE_SUFFIX is run_outputs.ODD_ARCHIVE_SUFFIX
@@ -155,9 +155,6 @@ def test_the_log_and_recording_path_rule_is_run_outputs_s() -> None:
     assert rerun._label is run_outputs.trajectory_stem
     assert rerun_lidar.SENSORS_SUFFIX is run_outputs.SENSORS_SUFFIX
     assert rerun_lidar.lidar_recording_path is run_outputs.sensors_recording_path
-    assert web_viewer_paths.recording_path is run_outputs.recording_path
-    assert web_viewer_paths._TRAJECTORY is run_outputs.TRAJECTORY_SUFFIX
-    assert recordings.recording_path is run_outputs.recording_path
     for name in ("Case-3.trajectory.jsonl", "odd.jsonl", "a.b.trajectory.jsonl"):
         log = Path("/x") / name
         assert rerun.recording_path(log) == run_outputs.recording_path(log)

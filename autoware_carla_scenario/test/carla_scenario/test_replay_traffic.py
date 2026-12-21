@@ -169,6 +169,21 @@ def test_a_box_heading_is_its_rotation_about_z(tmp_path: Path) -> None:
     assert track.yaws[0] == pytest.approx(2.5)
 
 
+def test_a_recording_path_under_the_home_directory_is_expanded(
+    dataset: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "~/Run.t4" is the dataset in $HOME, not a directory named "~" (#3756).
+    monkeypatch.setenv("HOME", str(dataset.parent))
+    recording = load_recording("~/Run.t4")
+    assert [t.track_id for t in recording.tracks] == ["car", "walker"]
+    assert [t.track_id for t in load_recording(Path("~/Run.t4")).tracks] == [
+        "car",
+        "walker",
+    ]
+    action = ReplayTrafficAction("~/Run.t4", include_pedestrians=True)
+    assert [t.track_id for t in action._tracks] == ["car", "walker"]
+
+
 def test_a_path_with_no_recording_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no recording"):
         load_recording(tmp_path / "missing.t4scene.pb")
@@ -718,6 +733,115 @@ def test_a_reset_replays_from_the_start(
 def test_bad_times_are_refused(dataset: Path, kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="must be finite and not negative"):
         ReplayTrafficAction(dataset, **kwargs)
+
+
+def test_a_start_past_the_recording_s_end_is_refused(dataset: Path) -> None:
+    # The dataset is 0.4 s long: from 60 s in, nothing would be replayed and
+    # the action would just log that the recording ended (#3764).
+    with pytest.raises(ValueError, match=r"start_time_s 60\.0 is past the end"):
+        ReplayTrafficAction(dataset, start_time_s=60.0)
+    # Its last frame is held for half a frame (0.05 s), and no longer.
+    with pytest.raises(ValueError, match="past the end"):
+        ReplayTrafficAction(dataset, start_time_s=0.46)
+
+
+def test_a_start_at_the_recording_s_last_frame_is_kept(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    # 0.4 s is the duration as written, though the timestamps' seconds round
+    # it to just below; within the hold of the last frame, it still shows.
+    for start_time_s in (0.4, 0.44):
+        world = _World()
+        action = ReplayTrafficAction(dataset, start_time_s=start_time_s)
+        _run(action, world, 1)
+        assert len(world.alive) == 1
+
+
+@pytest.mark.parametrize("max_gap_s", [0, 0.0])
+def test_a_max_gap_of_zero_is_refused(dataset: Path, max_gap_s: float) -> None:
+    # Every interval would be a gap: road users would stand still and jump
+    # at each sample (#3764).
+    with pytest.raises(ValueError, match="max_gap_s must be positive"):
+        ReplayTrafficAction(dataset, max_gap_s=max_gap_s)
+
+
+def test_a_max_gap_below_the_frame_interval_is_refused(dataset: Path) -> None:
+    # The dataset's frames are 0.1 s apart.
+    with pytest.raises(ValueError, match="below the frame interval .*0.1 s"):
+        ReplayTrafficAction(dataset, max_gap_s=0.05)
+
+
+def test_a_max_gap_of_the_nominal_step_takes_a_long_recording_s_rounding(
+    tmp_path: Path,
+) -> None:
+    """60 s at 10 Hz on exact 100000 us stamps: read as seconds, the median
+    interval is a hair above 0.1 s, and max_gap_s=0.1 is still taken -- at
+    construction and between every two samples (#3764)."""
+    root = write_t4_dataset(
+        tmp_path / "Run.t4",
+        {"car": ("car", _straight(range(600), 0.0, 10.0))},
+        frames=600,
+    )
+    recording = load_recording(root)
+    assert recording.step_s != 0.1  # the rounding this is about
+    ReplayTrafficAction(root, max_gap_s=0.1)
+    (track,) = recording.tracks
+    middles = (track.times_s[:-1] + track.times_s[1:]) / 2.0
+    for t in middles:
+        pose = track.pose_at(float(t), max_gap_s=0.1, hold_s=recording.hold_s)
+        assert pose is not None and pose.vx == pytest.approx(10.0)
+
+
+def test_a_max_gap_of_the_nominal_step_takes_a_t4_scene_s_ns_grid(
+    tmp_path: Path,
+) -> None:
+    log = _write_log(
+        tmp_path / "log.jsonl",
+        EGO,
+        CAR,
+        *[_tick(100 + i, _state(2, 5.0 + i, 1.0)) for i in range(400)],
+    )
+    scene, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    recording = load_recording(scene)
+    # Its 10 Hz grid, read from nanosecond stamps.
+    assert recording.step_s == pytest.approx(0.1)
+    ReplayTrafficAction(scene, max_gap_s=0.1)
+    with pytest.raises(ValueError, match="below the frame interval"):
+        ReplayTrafficAction(scene, max_gap_s=0.09)
+
+
+def test_the_default_max_gap_takes_a_1_hz_recording_that_jitters(
+    tmp_path: Path,
+) -> None:
+    root = write_t4_dataset(
+        tmp_path / "Run.t4",
+        {"car": ("car", [(k, (float(k), 0.0, 0.75), 0.0) for k in range(20)])},
+        frames=20,
+        step_us=1_000_000,
+    )
+    # A few microseconds either way on every frame.
+    table = root / "0" / "annotation" / "sample.json"
+    rows = json.loads(table.read_text())
+    for k, row in enumerate(rows):
+        row["timestamp"] += (7, -5, 3, -2, 6)[k % 5]
+    table.write_text(json.dumps(rows))
+    recording = load_recording(root)
+    assert recording.step_s > 1.0
+    ReplayTrafficAction(root)  # max_gap_s=1.0
+    with pytest.raises(ValueError, match=r"give at least 1, or about 1\.5 "):
+        ReplayTrafficAction(root, max_gap_s=0.5)
+
+
+def test_a_max_gap_of_the_frame_interval_interpolates(
+    dataset: Path, map_offsets: tuple[float, float, float]
+) -> None:
+    step_s = load_recording(dataset).step_s
+    world = _World()
+    action = ReplayTrafficAction(dataset, max_gap_s=step_s)
+    _run(action, world, 2)  # 0.05 s: half way between its first two samples
+    (car,) = world.alive.values()
+    assert car.transform.location.x == pytest.approx(10.5 - 1000.0 - 0.1)
+    assert car.velocity.x == pytest.approx(10.0)
 
 
 # -- role names across runs (#3331) ------------------------------------------

@@ -162,6 +162,16 @@ them is **monitored but not covered**: conditions may test it, and the report
 lists it so the blind spot is visible. Its cover item is named
 `"odd." + name`.
 
+An attribute whose probe is a built-in one (`speed_limit_kph`,
+`wind_speed_kmh`, ...) reads it in the probe's own unit, and has its knob,
+which writes a setting in that unit. Its `unit` may be left out or be that
+unit; any other (`OddAttribute(name, wind_speed_kmh, unit="m/s")`) is refused
+when the ODD is resolved -- by anything that resolves it, a run, a queue,
+a sweep or `scenario-odd check`/`show`/`route`, as `resolve_odd()` does --
+and when it is sampled (`ValueError: ODD ...: ...:
+the built-in probe wind_speed_kmh returns km/h, not the attribute's unit m/s
+...`), as a binding file's is ([What is read](#what-is-read)).
+
 
 ### Conditions
 
@@ -283,7 +293,7 @@ generically around the ego:
 | `vehicle_ahead_relative_speed_kph` | km/h | 2 | That vehicle's speed along the ego's lane less the ego's |
 | `crossing_pedestrian_gap_m` | m | 1 | How far ahead the nearest pedestrian ahead that is moving was when it set off, held while it crosses |
 | `crossing_pedestrian_speed_ms` | m/s | 1 | That pedestrian's speed |
-| `stop_line_distance_m` | m | 1 | Along the ego's lane, from its front bumper to the nearest stop line ahead -- a traffic light's, a traffic sign's, a detection area's or a road marking's, as a `stop_line_offset` binding finds them -- up to `AHEAD_RANGE_M`, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along |
+| `stop_line_distance_m` | m | 2 | Along the ego's lane, from its front bumper to the nearest stop line ahead a vehicle stops at -- a traffic light's, a stop sign's or a road marking's, as the map's stop-line index places them and a `stop_line_offset` binding finds them ([Stop lines](logical_scenarios.md#stop-lines)) -- up to `AHEAD_RANGE_M`, on any branch of the lane where it forks (the measure does not know the route); nothing without a lane to read along |
 
 The pedestrian measures read in the ego's frame: ahead along its heading,
 within `PEDESTRIAN_LATERAL_M` of its centre line.
@@ -361,7 +371,11 @@ meaning. The vehicle-ahead measures are version 2. Version 1 (before
 autoware-carla-scenario 12.0) read the gap centre to centre along the ego's
 heading -- 4.75 m more than version 2 for a Lincoln MKZ behind a Mini on
 CARLA 0.10 -- and counted a vehicle within three half-lanes of the ego's
-centre line, whatever the map.
+centre line, whatever the map. `stop_line_distance_m` is version 2 too
+(#3776): it reads the stop lines a vehicle stops at -- a traffic light's, a
+stop sign's, a road marking's -- where the map's stop-line index puts them;
+version 1 also read a detection area's line, any traffic sign's and a line
+inside a junction, on the lanelet whose element named it.
 
 Coverage keeps the versions apart. openodd's merge treats two coverage items
 as the same when their name, buckets, event and criteria agree; it does not
@@ -403,8 +417,7 @@ search.
 
 Files written before #2800 named only the item for its version and left the
 attribute bare in `odd.cells`, `odd.samples` and the `case`. The framework's
-readers -- `scenario-coverage`, `scenario-gate`, a sweep's `coverage_from`
-and the results viewer -- read such a file as one written since
+readers -- `scenario-coverage`, `scenario-gate`, and a sweep's `coverage_from` -- read such a file as one written since
 (`with_measure_versions`): it is recognised by its item named for the
 version (`odd.dynamic.vehicle_ahead_gap@v2`), so a batch resumed across the
 upgrade still pools its version 2 runs. A file of version 1 has no such item
@@ -749,6 +762,13 @@ uv run scenario scenario=intersection_passing/left_turn odd=path/to/urban.yaml
 uv run scenario scenario=intersection_passing/left_turn odd=my_package.odds:urban_odd
 ```
 
+A batch measures every case against one ODD, its first case's, so its cases
+must name the same one (names that define the same ODD, such as `odd=default`
+and `odd=null`, are one): a batch whose cases name different ODDs is refused
+before anything runs, naming them and the cases (#3573). Each case's own
+`odd_case`, and the ODD its sweep draws from (`sweep.odd_sample.odd`), may
+differ.
+
 A package that ships its ODD registers it through the
 `autoware_carla_scenario.odds` entry point group, or openodd's `openodd.odds`
 when the ODD is not CARLA's alone (both are read; `openodd.resolve_odd()`
@@ -1066,7 +1086,11 @@ crossing of *v* down by bisection (`solve_along`, a 1-D root find that takes
 any `s -> measure` function, for a measure of a scenario's own; its
 `max_step` takes the near side of a step over *v* no larger than that, which
 the placements set to 0.1 m for the few centimetres a measure steps at a
-vertex of the lane, #2931). It solves
+vertex of the lane, #2931; where the measure starts or stops reading between
+two reads, or jumps away from *v* after nearing it -- past the line
+`stop_line_distance_m` reads nothing, or the next stop line -- it narrows
+that edge down too, so a *v* reached only between the last read and the
+edge is found, #3857). It solves
 on the NPC's own lanelet and projects the NPC onto the ego's lane, so it does
 not matter where the lanelets beside each other start or how long they are.
 A gap the lanelet cannot reach -- too short, turning away, or out of the
@@ -1471,8 +1495,9 @@ The range is not narrowed for it: CARLA 1.0 walks all of it.
 
 `traffic_light_compliance` declares none, but has what a control needs:
 `stop_line_distance_m` (`target: measure`: the ego is moved along the lane its
-spawn pose is on until `stop_line_distance_m` reads it,
-`place_at_stop_line_distance`), and its own measure `red_light_duration_s`,
+spawn pose is on until `stop_line_distance_m` reads it, keeping the spawn's
+lateral offset and heading, `place_at_stop_line_distance`; small distances up
+to the line are found, 0 is refused), and its own measure `red_light_duration_s`,
 the seconds every light is held red (`light_switch_delay_seconds`, a raw
 setting). With the delay drawn, `timeout_after_green_seconds` counts the
 fail-safe timeout from the green light instead of from the start. A drawn
@@ -2022,6 +2047,9 @@ that route is reported as not planned. So is an exported scenario on a map of
 its own composed on another map (`map=<id>_map` left out), before any map is
 read: its lanelet ids are its own map's
 ([Running an authored scenario](scenario_editor.md#running-an-authored-scenario)).
+So is a config whose `scenario` settings its scenario's config class refuses,
+as a run does before it starts (an empty
+`scenario.expected_route_lanelet_ids`, say), with the run's message.
 
 The ODD's attributes are then read lanelet by lanelet along the route, and
 each lanelet gets one of three verdicts:

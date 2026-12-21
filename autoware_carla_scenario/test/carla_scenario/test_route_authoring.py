@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 import typesafe_carla.carla as carla
 import yaml
-from fastapi.testclient import TestClient
 
 from autoware_carla_scenario import (
     EgoConfig,
@@ -48,15 +47,14 @@ from autoware_carla_scenario.authoring.models import (
     LaneSegment,
     ScenarioDocument,
 )
-from autoware_carla_scenario.authoring.persistence import DraftStore, dump_yaml
+from autoware_carla_scenario.authoring.persistence import dump_yaml
+from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.declarative import (
     DeclarativeScenario,
     DeclarativeScenarioConfig,
 )
-from autoware_carla_scenario.editor.app import create_app
-from autoware_carla_scenario.editor.service import EditorError, parse_route_yaml
 from autoware_carla_scenario.route import (
     RouteMatch,
     clear_scenario_route,
@@ -69,9 +67,10 @@ from autoware_carla_scenario.route.model import (
     RouteSegmentMatch,
 )
 from autoware_carla_scenario.route.search import find_route_matches
+from autoware_carla_scenario.sweeper.expand import expand_route
 
 from . import _route_maps as rm
-from ._exported_config import resolved_config
+from ._exported_config import registered_document, resolved_config
 
 #: The document a transpiler writes for "the ego turns left at a signalised
 #: junction; an oncoming car comes through it; a pedestrian waits at the
@@ -226,6 +225,26 @@ class TestTheDocument:
         assert isinstance(lane, LaneSegment) and lane.opposite_lane == "yes"
         assert isinstance(junction, JunctionSegment)
 
+    def test_a_junctions_form_and_ways_in_reach_the_search(self) -> None:
+        raw = _raw()
+        raw["route"]["segments"][1].update(
+            form="t_junction", approach_from_opposite=False
+        )
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        junction = parse_route_search(document.route.to_sweep_dict()).segments[1]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert (junction.form, junction.approach_from_opposite) == (
+            "t_junction",
+            "no",
+        )
+        summary = document.route.segments[1].summary()
+        assert "form t_junction" in summary
+        assert "way in from opposite: no" in summary
+        raw["route"]["segments"][1]["form"] = "roundabout"
+        with pytest.raises(ValueError, match="roundabout"):
+            ScenarioDocument.model_validate(raw)
+
     def test_a_junctions_paths_reach_the_search(self) -> None:
         raw = _raw()
         raw["route"]["segments"][1]["paths"] = [
@@ -249,6 +268,13 @@ class TestTheDocument:
         summary = document.route.segments[1].summary()
         assert "path from same turning right" in summary
         assert "path from left turning straight (before >= 30 m)" in summary
+        # A path's private area is shown as its other keys are (#3542).
+        raw["route"]["segments"][1]["paths"][0]["private"] = "yes"
+        private = ScenarioDocument.model_validate(raw).route
+        assert private is not None
+        assert "path from same turning right (private area: yes)" in (
+            private.segments[1].summary()
+        )
         # A junction's length reaches the search, and says nothing unset.
         raw["route"]["segments"][1]["length"] = {"min": 15.0, "max": 25.0}
         bounded = ScenarioDocument.model_validate(raw)
@@ -323,6 +349,30 @@ class TestValidation:
         warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
         assert not [m for m in warnings if "does not ask for one" in m]
 
+    def test_a_crossing_named_the_other_way_round_is_not_warned_of(self) -> None:
+        # The anchor names the approach by direction, the paths entry by the
+        # traffic (or the other way round): the same path on some maps, so
+        # whether the search asks for it is not known here.
+        raw = _raw()
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:left:straight"
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "kerb", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert not [m for m in warnings if "does not ask for one" in m], warnings
+        raw["actions"][0]["trigger"]["params"]["anchor"] = "cross:0:offside:straight"
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "right", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert not [m for m in warnings if "does not ask for one" in m], warnings
+        # Never the same path: still warned of.
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        warnings = _messages(ScenarioDocument.model_validate(raw), "warning")
+        assert [m for m in warnings if "does not ask for one" in m], warnings
+
     def test_a_crossing_of_any_turn_is_hinted_a_paths_entry_with_a_turn(
         self,
     ) -> None:
@@ -344,6 +394,56 @@ class TestValidation:
             m.startswith("Route progress:") and "counted within a turn" in m
             for m in errors
         ), errors
+
+    def test_an_ego_stop_anchor_the_pattern_lacks(self) -> None:
+        # #3543: checked against the pattern as a route_progress anchor is,
+        # not left to fail when the case runs.
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"ds": 5},
+            {"anchor": "junction:0:entry", "ds": -10},
+            {"anchor": "junction:5:entry", "ds": -10},
+            {"anchor": "segment:9:end"},
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        issues = {
+            i.path: i
+            for i in validate_document(document).issues
+            if i.message.startswith("Ego stop")
+        }
+        assert set(issues) == {
+            "route.ego_stops[2].anchor",
+            "route.ego_stops[3].anchor",
+        }, issues
+        junction = issues["route.ego_stops[2].anchor"]
+        assert junction.severity == "error"
+        assert junction.message == (
+            "Ego stop: anchor 'junction:5:entry': the route has 1 junction(s)."
+        )
+        segment = issues["route.ego_stops[3].anchor"]
+        assert segment.severity == "error"
+        assert "the route has 3 segment(s)" in segment.message
+
+    def test_an_ego_stop_at_a_crossing_wants_crosses_yes(self) -> None:
+        raw = _raw()
+        raw["route"]["ego_stops"] = [{"anchor": "cross:0:opposite:straight"}]
+        warnings = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+            if i.severity == "warning" and "does not ask for one" in i.message
+        ]
+        assert any(
+            i.path == "route.ego_stops[0].anchor" and i.message.startswith("Ego stop:")
+            for i in warnings
+        ), warnings
+        raw["route"]["segments"][1]["paths"] = [
+            {"approach": "opposite", "turn": "straight", "crosses": "yes"}
+        ]
+        assert not [
+            m
+            for m in _messages(ScenarioDocument.model_validate(raw), "warning")
+            if m.startswith("Ego stop")
+        ]
 
     def test_a_distance_condition_measures_to_a_route_pose(self) -> None:
         from autoware_carla_scenario.authoring.builders import instantiate_condition
@@ -712,6 +812,275 @@ def _scenario(
     )
 
 
+#: A route of one lane, 30 m or more: on the crossroads, ten matches, the
+#: lanelets of none of them shared with another's.
+LANE_ONLY = """
+id: lane_only
+title: Any lane
+timeout_seconds: 60
+route:
+  segments:
+    - kind: lane
+      length: {min: 30}
+  ego_spawn_s: 5.0
+  ego_goal: true
+  ego_goal_margin: 2.0
+  match_index: 0
+  max_matches: 50
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot}
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+def _lane_only(**route: Any) -> ScenarioDocument:
+    raw = _raw(LANE_ONLY)
+    raw["route"].update(route)
+    return ScenarioDocument.model_validate(raw)
+
+
+def _unexpanded(
+    document: ScenarioDocument, route_exclude: Any = None
+) -> DeclarativeScenario:
+    """*document*'s scenario, run without a match, off *route_exclude*."""
+    return DeclarativeScenario(
+        EgoConfig(
+            spawn_location=SpawnTransform(
+                carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+            )
+        ),
+        spawn_pose=Lanelet2Pose(lanelet_id=0, s=0.0),
+        config=DeclarativeScenarioConfig(route_exclude=route_exclude),
+        document=document,
+    )
+
+
+def _expanded_routes(
+    document: ScenarioDocument, road: tuple[Any, Any], excluded: list[int]
+) -> list[dict[str, str]]:
+    """The cases ``scenario-expand`` makes of *document*'s route search on
+    *road*, under the ``sweep.exclude`` its export writes, each
+    ``{key: value}``."""
+    assert document.route is not None
+    cases = expand_route(
+        document.route.to_sweep_dict(),
+        road[0],
+        exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
+    )
+    return [dict(override.split("=", 1) for override in case) for case in cases]
+
+
+class TestTheUnexpandedRunExcludesWhatTheExpansionDoes:
+    """#3835: a run that was not expanded searches its route off the lanelets
+    ``scenario.route_exclude`` names, and counts ``match_index`` over the
+    matches the expansion makes its cases of."""
+
+    def test_it_skips_a_match_through_an_excluded_lanelet(self, loaded: None) -> None:
+        # Unexcluded, match 0 is the first lanelet pair.
+        scenario = _unexpanded(_lane_only())
+        scenario._prepare_route()
+        match = scenario_route()
+        assert match is not None and match.lanelet_ids == (101, 102)
+        # 102 is the route's second lanelet and its goal's: excluded, the
+        # run takes the next match, and counts the matches left.
+        scenario = _unexpanded(_lane_only(), [102, 301])
+        scenario._prepare_route()
+        match = scenario_route()
+        assert match is not None and match.lanelet_ids == (111, 112)
+        assert scenario._spawn_pose == _approx_pose(111, 5.0)
+        assert scenario._case_count == 8
+
+    @pytest.mark.parametrize("spawn_s", [5.0, 85.0])
+    @pytest.mark.parametrize("excluded", [[], [102, 301], [212, 401, 502]])
+    def test_match_index_takes_the_expansions_case(
+        self,
+        loaded: None,
+        road: tuple[Any, Any],
+        spawn_s: float,
+        excluded: list[int],
+    ) -> None:
+        """Case N of the expansion is match_index N of a run, the matches
+        the ego cannot be placed on (85 m along a route of 80 m) skipped by
+        both."""
+        cases = _expanded_routes(_lane_only(ego_spawn_s=spawn_s), road, excluded)
+        assert cases
+        for index, case in enumerate(cases):
+            scenario = _unexpanded(
+                _lane_only(ego_spawn_s=spawn_s, match_index=index), excluded
+            )
+            scenario._prepare_route()
+            match = scenario_route()
+            assert match is not None
+            lanelets = str(list(match.lanelet_ids)).replace(" ", "")
+            assert lanelets == case["scenario.route.lanelet_ids"]
+            spawn = scenario._spawn_pose
+            assert spawn is not None
+            assert str(spawn.lanelet_id) == case["ego.spawn_lanelet_id"]
+            assert scenario.goal_pose is not None
+            assert str(scenario.goal_pose.lanelet_id) == case["ego.goal_lanelet_id"]
+            assert str(scenario._case_count) == case["scenario.route.case_count"]
+            assert not set(match.lanelet_ids) & set(excluded)
+        # One past the last case is past the run's matches too.
+        with pytest.raises(ValueError, match=f"has {len(cases)} matching route"):
+            _unexpanded(
+                _lane_only(ego_spawn_s=spawn_s, match_index=len(cases)), excluded
+            )._prepare_route()
+
+    def test_it_logs_its_skips_quietly_naming_its_list(
+        self, loaded: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Each skip at debug level, naming scenario.route_exclude, and a
+        summary once: no warning with a traceback per match on every run."""
+        import logging
+
+        caplog.set_level(logging.DEBUG)
+        _unexpanded(_lane_only(ego_spawn_s=85.0), [102])._prepare_route()
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        skips = [
+            r.getMessage() for r in caplog.records if "skipping it" in r.getMessage()
+        ]
+        assert any("which scenario.route_exclude names" in m for m in skips)
+        assert any("cannot place the ego" in m for m in skips)
+        assert all(
+            r.levelno == logging.DEBUG and r.exc_info is None
+            for r in caplog.records
+            if "skipping it" in r.getMessage()
+        )
+        assert any("route match(es) skipped" in r.getMessage() for r in caplog.records)
+
+    def test_the_expansion_names_sweep_exclude(
+        self, road: tuple[Any, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        caplog.set_level(logging.INFO)
+        _expanded_routes(_lane_only(), road, [102])
+        assert any(
+            "which sweep.exclude names" in r.getMessage() for r in caplog.records
+        )
+
+    def test_every_match_excluded_is_refused(
+        self, loaded: None, road: tuple[Any, Any]
+    ) -> None:
+        document = _lane_only()
+        assert document.route is not None
+        matches = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        everything = sorted({lid for m in matches for lid in m.lanelet_ids})
+        with pytest.raises(ValueError, match="every one of the 10 route"):
+            _unexpanded(document, everything)._prepare_route()
+
+    @pytest.mark.parametrize("value", ["3", 3, [True], [2.5], ["x"], [None], {"a": 1}])
+    def test_a_route_exclude_that_is_no_list_of_ids_is_refused(
+        self, loaded: None, value: Any
+    ) -> None:
+        with pytest.raises(ValueError, match=r"scenario\.route_exclude"):
+            _unexpanded(_lane_only(), value)._prepare_route()
+
+    def test_null_excludes_nothing(self, loaded: None) -> None:
+        scenario = _unexpanded(_lane_only(), None)
+        scenario._prepare_route()
+        assert scenario._case_count == 10
+
+    def test_an_expanded_case_does_not_read_it(
+        self, loaded: None, road: tuple[Any, Any]
+    ) -> None:
+        """Its match is the expansion's, already off the excluded lanelets."""
+        document = _lane_only()
+        assert document.route is not None
+        match = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )[0]
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=Lanelet2Pose(lanelet_id=101, s=5.0),
+            config=DeclarativeScenarioConfig(
+                route=match.to_config(), route_exclude=[101]
+            ),
+            document=document,
+        )
+        scenario._prepare_route()
+        taken = scenario_route()
+        assert taken is not None and taken.lanelet_ids == (101, 102)
+
+    def test_the_export_writes_the_maps_list_for_it(self) -> None:
+        config = build_scenario_config(_lane_only())
+        assert config["scenario"]["route_exclude"] == MAP_EXCLUSION_REF
+        # The same list the expansion excludes from the route's keys.
+        assert set(config["sweep"]["exclude"].values()) == {MAP_EXCLUSION_REF}
+        # A document's own list on a built-in group is written in its place,
+        # as it is in sweep.exclude.
+        document = _lane_only()
+        document.map.no_3d_model_lanelet_ids = [7, 11]
+        pinned = build_scenario_config(document)
+        assert pinned["scenario"]["route_exclude"] == [7, 11]
+        assert pinned["sweep"]["exclude"] == {
+            key: [7, 11] for key in ROUTE_EXCLUDED_KEYS
+        }
+        # Not for a scenario without a route, which has no search to keep off.
+        assert "route_exclude" not in build_scenario_config(new_document())["scenario"]
+
+    def test_a_composed_run_reads_the_map_groups_list(self, tmp_path: Path) -> None:
+        """Composed on a built-in map group, the run's list is the group's."""
+        from hydra import compose, initialize_config_dir
+        from hydra.core.global_hydra import GlobalHydra
+
+        from autoware_carla_scenario.authoring.hydra_config import (
+            dump_scenario_config,
+            map_group_no_3d_model_lanelet_ids,
+        )
+        from autoware_carla_scenario.registry import (
+            register_conf_dir,
+            unregister_conf_dir,
+        )
+
+        document = _lane_only()
+        conf_dir = tmp_path / "conf"
+        (conf_dir / "scenario").mkdir(parents=True)
+        (conf_dir / "scenario" / f"{document.id}.yaml").write_text(
+            dump_scenario_config(document), encoding="utf-8"
+        )
+        framework_conf = (
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "autoware_carla_scenario"
+            / "examples"
+            / "conf"
+        )
+        register_conf_dir(conf_dir)
+        try:
+            GlobalHydra.instance().clear()
+            with (
+                registered_document(document),
+                initialize_config_dir(
+                    config_dir=str(framework_conf), version_base=None
+                ),
+            ):
+                cfg = compose(
+                    config_name="config",
+                    overrides=[f"scenario={document.id}", "map=nishishinjuku"],
+                )
+                route_exclude = list(cfg.scenario.route_exclude)
+        finally:
+            GlobalHydra.instance().clear()
+            unregister_conf_dir(conf_dir)
+        expected = map_group_no_3d_model_lanelet_ids("nishishinjuku")
+        assert expected and {3, 4, 41} <= set(expected)
+        assert route_exclude == expected
+        DeclarativeScenarioConfig(route_exclude=route_exclude)
+
+
 class TestTheRunPicksItsRoute:
     def test_unexpanded_it_searches_the_map(self, loaded: None) -> None:
         scenario = _scenario(_document())
@@ -825,6 +1194,189 @@ class TestTheRunPicksItsRoute:
         scenario._prepare_route()
         found = [a for a in scenario._pre_tick_actions if isinstance(a, TurnAction)]
         assert [t.label for t in found] == turns
+
+    def test_an_ego_that_stops_on_the_way(self, loaded: None) -> None:
+        """#3528: routed to its stop first, and on to its goal once it has
+        stood there its dwell."""
+        from autoware_carla_scenario.actions import RoutingAction
+        from autoware_carla_scenario.conditions import AndCondition
+
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -10, "offset": -1.0, "dwell_s": 8}
+        ]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        # The stop is the goal it is first handed, 1 m towards the kerb, and
+        # the route's lanelets up to it its waypoints.
+        stop = scenario.goal_pose
+        assert stop is not None and stop.lanelet_id == rm.W_IN2
+        assert stop.t == pytest.approx(-1.0)
+        assert [p.lanelet_id for p in scenario.waypoint_poses] == []
+        (depart,) = [
+            a for a in scenario._pre_tick_actions if isinstance(a, RoutingAction)
+        ]
+        assert depart.label == "ego_stop_0_depart"
+        assert depart._goal == _approx_pose(rm.N_OUT, 38.0)
+        assert [p.lanelet_id for p in depart._waypoints] == [rm.J[("W", "N")]]
+        assert isinstance(depart._condition, AndCondition)
+        assert [c.label for c in depart._condition._conditions] == [
+            "ego_stop_0_reached",
+            "ego_stop_0_not_passed",
+            "ego_stop_0_dwell",
+        ]
+
+    def test_stops_out_of_order_are_refused(self, loaded: None) -> None:
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -5},
+            {"anchor": "junction:0:entry", "ds": -15},
+        ]
+        with pytest.raises(ValueError, match="in order along the route"):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    @pytest.mark.parametrize(
+        "stop",
+        [
+            # Behind the spawn (route s 45): the ego's first goal would be
+            # behind it, and it would never depart (#3544).
+            {"anchor": "start", "ds": 2, "dwell_s": 5},
+            # At the spawn: not ahead of it, as a stop at another stop is not.
+            {"anchor": "start", "ds": 45, "dwell_s": 5},
+        ],
+    )
+    def test_a_stop_not_ahead_of_the_spawn_is_refused(
+        self, loaded: None, stop: dict[str, Any]
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 45.0
+        raw["route"]["ego_stops"] = [stop]
+        with pytest.raises(
+            ValueError,
+            match=r"ahead of the ego's spawn .*: start \+\d+ m "
+            r"\(route s \d+\.\d m\); spawn route s 45\.0 m",
+        ):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_stop_left_at_the_defaults_is_at_the_default_spawn(
+        self, loaded: None
+    ) -> None:
+        """``ego_spawn_s`` 0 and a stop at ``anchor: null``, ``ds: 0``: the
+        stop is at the spawn, and refused (docs/logical_scenarios.md)."""
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 0.0
+        raw["route"]["ego_stops"] = [{}]
+        with pytest.raises(
+            ValueError, match=r"start \+0 m \(route s 0\.0 m\); spawn route s 0\.0 m"
+        ):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_ds_clamped_to_the_routes_start_is_reported_as_authored(
+        self, loaded: None
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 10.0
+        raw["route"]["ego_stops"] = [{"ds": -20}]
+        with pytest.raises(ValueError, match=r"start -20 m \(route s 0\.0 m\)"):
+            _scenario(ScenarioDocument.model_validate(raw))._prepare_route()
+
+    def test_a_stop_just_ahead_of_the_spawn_is_taken(self, loaded: None) -> None:
+        raw = _raw()
+        raw["route"]["ego_spawn_s"] = 45.0
+        raw["route"]["ego_stops"] = [{"anchor": "start", "ds": 46, "dwell_s": 5}]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        # Route s 46, a metre ahead of the spawn: the ego's first goal.
+        assert scenario.goal_pose == _approx_pose(rm.W_IN2, 36.0)
+
+    @pytest.mark.parametrize(
+        ("spawn", "refused"),
+        [
+            # Route s 45 (the route starts 40 m into W_IN1).
+            (Lanelet2Pose(rm.W_IN2, 35.0), True),
+            # Route s 1, a metre behind the stop.
+            (Lanelet2Pose(rm.W_IN1, 41.0), False),
+            # Not on the map: only the stops' order is checked.
+            (Lanelet2Pose(0, 0.0), False),
+        ],
+    )
+    def test_expanded_a_stop_behind_the_spawn_pose_is_refused(
+        self,
+        loaded: None,
+        road: tuple[Any, Any],
+        spawn: Lanelet2Pose,
+        refused: bool,
+    ) -> None:
+        """The spawn an expansion wrote is measured on the route (#3544)."""
+        raw = _raw()
+        raw["route"]["ego_stops"] = [{"anchor": "start", "ds": 2, "dwell_s": 5}]
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        (match,) = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=spawn,
+            config=DeclarativeScenarioConfig(route=match.to_config()),
+            document=document,
+        )
+        scenario.goal_pose = Lanelet2Pose(rm.N_OUT, 38.0)
+        if refused:
+            with pytest.raises(ValueError, match="ahead of the ego's spawn"):
+                scenario._prepare_route()
+        else:
+            scenario._prepare_route()
+            # Route s 2: the ego's first goal.
+            assert scenario.goal_pose == _approx_pose(rm.W_IN1, 42.0)
+
+    def test_a_spawn_off_the_map_is_not_named_in_the_refusal(
+        self, loaded: None, road: tuple[Any, Any]
+    ) -> None:
+        """A spawn the route cannot measure is not checked against, nor said
+        to be: only the stops' order is refused."""
+        raw = _raw()
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -5},
+            {"anchor": "junction:0:entry", "ds": -15},
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        (match,) = find_route_matches(
+            parse_route_search(document.route.to_sweep_dict()), *road
+        )
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=Lanelet2Pose(0, 0.0),
+            config=DeclarativeScenarioConfig(route=match.to_config()),
+            document=document,
+        )
+        scenario.goal_pose = Lanelet2Pose(rm.N_OUT, 38.0)
+        with pytest.raises(ValueError) as refused:
+            scenario._prepare_route()
+        message = str(refused.value)
+        assert "in order along the route, before the ego's goal" in message
+        assert "spawn" not in message
+        assert "junction:0:entry -5 m" in message
+
+    def test_without_a_goal_the_ego_does_not_stop(
+        self, loaded: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        raw = _raw()
+        raw["route"]["ego_goal"] = False
+        raw["route"]["ego_stops"] = [{"anchor": "junction:0:entry", "ds": -10}]
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._prepare_route()
+        assert scenario.goal_pose is None
+        assert "ego_stops needs a goal" in caplog.text
 
     def test_expanded_it_takes_the_match_it_was_given(
         self, loaded: None, road: tuple[Any, Any]
@@ -1077,61 +1629,6 @@ class TestRouteTurnsAheadOfTheSpawn:
 # ---------------------------------------------------------------------------
 # The editor
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(draft_dir=tmp_path / "drafts", export_dir=tmp_path / "packages"),
-        base_url="http://127.0.0.1",
-    )
-
-
-@pytest.fixture
-def draft_id(client: TestClient) -> str:
-    response = client.post(
-        "/new", data={"kind": "cut_in", "title": "Cut in"}, follow_redirects=False
-    )
-    return response.headers["location"].rsplit("/", 1)[-1]
-
-
-class TestTheEditor:
-    def test_the_route_search_is_edited_as_yaml_and_shown_as_a_list(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        route = dump_yaml(_document().route.to_sweep_dict())  # type: ignore[union-attr]
-        client.post(f"/draft/{draft_id}/scenario", data={"route_yaml": route})
-        stored = DraftStore(tmp_path / "drafts").get(draft_id)
-        assert stored is not None and stored.document.route is not None
-        junction = stored.document.route.segments[1]
-        assert isinstance(junction, JunctionSegment) and junction.turn == "left"
-        body = client.get(f"/draft/{draft_id}/inspector/scenario").text
-        assert "lane 30-60 m, lanes left &lt;= 0, straight, opposite lane: yes" in body
-        assert "junction, turn left, traffic light: yes" in body
-        assert 'name="route_yaml"' in body
-
-    def test_an_empty_box_removes_it(
-        self, client: TestClient, draft_id: str, tmp_path: Path
-    ) -> None:
-        client.post(
-            f"/draft/{draft_id}/scenario",
-            data={"route_yaml": "segments: [{kind: junction}]"},
-        )
-        client.post(f"/draft/{draft_id}/scenario", data={"route_yaml": "  "})
-        stored = DraftStore(tmp_path / "drafts").get(draft_id)
-        assert stored is not None and stored.document.route is None
-
-    def test_a_bad_search_is_refused_with_the_reason(self) -> None:
-        with pytest.raises(EditorError, match="Route search"):
-            parse_route_yaml("segments: [{kind: roundabout}]")
-        with pytest.raises(EditorError, match="not YAML"):
-            parse_route_yaml("segments: [")
-
-    def test_route_vertices_and_route_progress_are_offered(
-        self, client: TestClient, draft_id: str
-    ) -> None:
-        body = client.get(f"/draft/{draft_id}").text
-        assert "Route progress" in body or "route_progress" in body
 
 
 def test_the_documented_example_is_a_valid_document() -> None:

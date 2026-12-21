@@ -1106,6 +1106,34 @@ def test_the_command_exports_and_packs(
     assert (out / TARBALL_NAME).is_file()
 
 
+def test_tilde_paths_are_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bash leaves ~ in --flag=~/x as it is (#3553).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    (tmp_path / "runs").mkdir()
+    _write_log(tmp_path / "runs" / "Run.trajectory.jsonl")
+    (tmp_path / "ids.json").write_text(json.dumps({"Ego": 0, "npc1": 1}))
+    code = main(
+        ["export", "~/runs", "--output-dir=~/rollouts", "--object-ids=~/ids.json"]
+    )
+    assert code == 0
+    assert sorted(
+        _trajectories(read_rollouts(tmp_path / "rollouts" / "Run.wosac.pb"))
+    ) == [0, 1]
+    (tmp_path / "metadata.yaml").write_text("unique_method_name: carla\n")
+    code = main(
+        ["pack", "~/rollouts", "--output-dir=~/s", "--metadata=~/metadata.yaml"]
+    )
+    assert code == 0
+    submission = read_submission([tmp_path / "s" / shard_name(0, 1)])
+    assert submission.unique_method_name == "carla"
+    assert not any(elsewhere.iterdir())  # no directory named ~
+
+
 def test_the_command_reports_a_bad_pack(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

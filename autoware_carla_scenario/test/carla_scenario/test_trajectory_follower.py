@@ -3,6 +3,7 @@ controllers (Autoware's pid, and time_indexed)."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from types import SimpleNamespace
 
@@ -17,12 +18,13 @@ from autoware_carla_scenario.driver.control import (
     ControlConfig,
     TrajectoryFollower,
     VehicleCommand,
+    VehicleSteering,
     plan_velocities,
     steer_angle,
     steer_command,
 )
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
-from autoware_carla_scenario.utils.powertrain import CREEP_THROTTLE
+from autoware_carla_scenario.utils.powertrain import CREEP_THROTTLE, GRAVITY_MPS2
 
 from ._vehicle_physics import mkz_powertrain
 
@@ -164,6 +166,111 @@ def test_steer_map_inverts_carla_10_linear_response() -> None:
         math.radians(5.3),
         ControlConfig(max_steer_angle_rad=math.radians(56.0), steer_exponent=2.0),
     ) == pytest.approx(0.31, abs=0.01)
+
+
+class _SteeredActor:
+    """A vehicle whose physics control reports mini-carla 0.15.1's MKZ steering:
+    70 degrees, the curve (0, 1), (20, 0.9), (60, 0.8), (120, 0.7) in km/h."""
+
+    def __init__(self, max_steer_deg: float = 70.0) -> None:
+        self.reads = 0
+        self._physics = SimpleNamespace(
+            wheels=[SimpleNamespace(max_steer_angle=max_steer_deg)],
+            steering_curve=[
+                SimpleNamespace(x=0.0, y=1.0),
+                SimpleNamespace(x=20.0, y=0.9),
+                SimpleNamespace(x=60.0, y=0.8),
+                SimpleNamespace(x=120.0, y=0.7),
+            ],
+        )
+
+    def get_physics_control(self) -> SimpleNamespace:
+        self.reads += 1
+        return self._physics
+
+
+def _on_mini_carla(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    monkeypatch.setattr(carla_release, "_server_version", version)
+
+
+def test_the_vehicle_steering_scales_the_full_lock_by_the_curve() -> None:
+    """mini-carla turns the wheels by max_steer_angle * steering_curve(km/h),
+    linear in the steer (#3522; 64.6 deg per steer at 4.33 m/s, 60.3 at 9.8)."""
+    steering = VehicleSteering.from_actor(_SteeredActor())  # type: ignore[arg-type]
+    assert steering is not None
+    assert math.degrees(steering.full_lock_rad(0.0)) == pytest.approx(70.0)
+    assert math.degrees(steering.full_lock_rad(4.33)) == pytest.approx(64.5, abs=0.1)
+    assert math.degrees(steering.full_lock_rad(9.8)) == pytest.approx(60.3, abs=0.1)
+    # Held beyond the curve's ends, and the speed's sign does not matter.
+    assert math.degrees(steering.full_lock_rad(50.0)) == pytest.approx(49.0)
+    assert steering.full_lock_rad(-4.33) == steering.full_lock_rad(4.33)
+    lock = steering.full_lock_rad(4.33)
+    assert steering.command(0.1 * lock, 4.33) == pytest.approx(0.1)
+    assert steering.command(-2.0 * lock, 4.33) == -1.0
+    for angle in (-0.3, -0.05, 0.0, 0.1):
+        assert steering.angle(steering.command(angle, 9.8), 9.8) == pytest.approx(
+            angle, abs=1e-12
+        )
+
+
+def test_no_vehicle_steering_without_a_physics_control() -> None:
+    assert VehicleSteering.from_actor(object()) is None  # type: ignore[arg-type]
+    actor = _SteeredActor(max_steer_deg=0.0)
+    assert VehicleSteering.from_actor(actor) is None  # type: ignore[arg-type]
+
+
+def test_on_mini_carla_the_follower_steers_by_the_vehicles_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default map (CARLA 1.0's MKZ, 53 deg) over-applies mini-carla's
+    steering by 14-22%; there the vehicle's own response is steered by,
+    read once (#3522)."""
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    follower = TrajectoryFollower(ControlConfig())
+    actor = _SteeredActor()
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    assert actor.reads == 1
+    assert follower.steering is not None
+    lock = math.radians(70.0 * 0.9225)
+    assert follower.steer_command(0.1 * lock, 4.3) == pytest.approx(0.1, abs=1e-3)
+    assert follower.steer_angle(0.1, 4.3) == pytest.approx(0.1 * lock, rel=1e-3)
+    # Kept across a reset: the vehicle is the same.
+    follower.reset()
+    assert follower.steering is not None
+
+
+@pytest.mark.parametrize("version", [None, "1.0-82c52a7c2", "0.10.0"])
+def test_on_carla_the_follower_keeps_the_configs_map(
+    monkeypatch: pytest.MonkeyPatch, version: str | None
+) -> None:
+    """CARLA's vehicles answer as the measured map says, whatever their
+    physics control reports: the actor is not even read."""
+    _on_mini_carla(monkeypatch, version)
+    config = ControlConfig()
+    follower = TrajectoryFollower(config)
+    actor = _SteeredActor()
+    follower.follow_steering(actor)  # type: ignore[arg-type]
+    assert actor.reads == 0
+    assert follower.steering is None
+    for angle in (-0.2, 0.0, 0.05):
+        assert follower.steer_command(angle, 9.8) == steer_command(angle, config)
+        assert follower.steer_angle(angle, 9.8) == steer_angle(angle, config)
+
+
+def test_a_map_set_in_the_config_wins_on_mini_carla(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    config = ControlConfig(max_steer_angle_rad=math.radians(35.0))
+    follower = TrajectoryFollower(config)
+    follower.follow_steering(_SteeredActor())  # type: ignore[arg-type]
+    assert follower.steering is None
+    assert follower.steer_command(math.radians(3.5), 4.3) == pytest.approx(
+        steer_command(math.radians(3.5), config)
+    )
 
 
 def test_the_steer_map_defaults_to_the_servers() -> None:
@@ -1250,3 +1357,130 @@ def test_smooth_stop_brakes_weakly_just_past_the_stop_point() -> None:
     follower = _follower(config)
     acc = follower._smooth_stop(-0.4, 0.0, 0.0)  # noqa: SLF001
     assert acc == config.smooth_stop_weak_stop_acc == -0.8
+
+
+# ---------------------------------------------------------------------------
+# Slope compensation (both controllers)
+# ---------------------------------------------------------------------------
+
+#: A 1.7 degree downhill grade, as a junction's exit may run down from it.
+_DOWNHILL_RAD = math.radians(-1.7)
+
+
+def _anchored_plan(x_m: float, speed_mps: float, now_us: int) -> Trajectory:
+    """A policy's plan made at *now_us* from where the vehicle is and how fast it
+    goes, speeding up at 0.8 m/s² (a driver's comfort limit): led by the vehicle's
+    pose at the planning time, a point every 0.1 s after it."""
+    plan = Trajectory.empty()
+    for index in range(61):
+        t_s = index * 0.1
+        x = x_m + speed_mps * t_s + 0.5 * 0.8 * t_s * t_s
+        plan.append(now_us + index * _STEP_US, Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0))
+    return plan
+
+
+def _grade(pitch_rad: float) -> float:
+    """What gravity pulls along a road pitched *pitch_rad*, m/s²."""
+    return GRAVITY_MPS2 * math.sin(pitch_rad)
+
+
+def _settled_acceleration(config: ControlConfig, pitch_rad: float) -> float:
+    """Drive 4 s from 2 m/s on a road pitched *pitch_rad* (positive uphill), on
+    plans re-made every 0.1 s from the measured state, and return the vehicle's
+    acceleration over the last second.
+
+    Each new plan starts from the speed the vehicle has, so what the grade adds or
+    takes is never a tracking error the controller could take back.  The vehicle
+    answers through the MKZ's powertrain model, its pedals settling at once, less
+    what gravity takes off it."""
+    powertrain = mkz_powertrain()
+    follower = TrajectoryFollower(config, powertrain)
+    x_m, speed = 0.0, 2.0
+    plan = Trajectory.empty()
+    speeds = []
+    for tick in range(80):
+        now_us = tick * 50_000
+        if tick % 2 == 0:
+            plan = _anchored_plan(x_m, speed, now_us)
+        follower.observe_pitch(pitch_rad)
+        command = follower.step(
+            plan,
+            Pose.from_xyz_yaw(x_m, 0.0, 0.0, 0.0),
+            speed,
+            _DT_S,
+            now_us=now_us,
+            gear=1,
+        )
+        acceleration = powertrain.acceleration(
+            speed, command.throttle, command.brake, 1
+        ) - _grade(pitch_rad)
+        speed = max(0.0, speed + acceleration * _DT_S)
+        x_m += speed * _DT_S
+        speeds.append(speed)
+    return (speeds[-1] - speeds[-21]) / (20 * _DT_S)
+
+
+@pytest.mark.parametrize("controller", ["time_indexed", "pid"])
+def test_a_grade_is_not_added_to_the_plans_acceleration(controller: str) -> None:
+    """Re-planned from the measured state every 0.1 s, a plan speeding up at its
+    0.8 m/s² comfort limit, down a 1.7 degree grade: compensated, the vehicle speeds
+    up as on the flat; uncompensated, faster by the grade's 0.29 m/s² -- the
+    tracking error the grade makes is wiped by every new plan.  time_indexed, the
+    flat's is the plan's own, and the grade's took it past 1 m/s²."""
+    config = dataclasses.replace(_TIMED, longitudinal_controller=controller)
+    flat = _settled_acceleration(config, 0.0)
+    compensated = _settled_acceleration(config, _DOWNHILL_RAD)
+    uncompensated = _settled_acceleration(
+        dataclasses.replace(config, enable_slope_compensation=False), _DOWNHILL_RAD
+    )
+    grade = -_grade(_DOWNHILL_RAD)
+    assert compensated == pytest.approx(flat, abs=0.03)
+    assert uncompensated == pytest.approx(flat + grade, abs=0.05)
+    # Uphill too: the compensation does not cost the plan its acceleration.
+    assert _settled_acceleration(config, -_DOWNHILL_RAD) == pytest.approx(
+        flat, abs=0.03
+    )
+    if controller == "time_indexed":
+        assert flat == pytest.approx(0.8, abs=0.03)
+        assert uncompensated > 1.0
+
+
+def _pitched(follower: TrajectoryFollower, pitch_rad: float) -> TrajectoryFollower:
+    follower.observe_pitch(pitch_rad)
+    return follower
+
+
+def test_the_slope_compensation_adds_what_gravity_takes_off() -> None:
+    """Uphill, the vehicle interface is asked for ``g sin(pitch)`` more; downhill,
+    less; nothing without a pitch, or with the compensation off."""
+    plan = _accelerating(8.0, 0.5)
+    flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
+    uphill = _pitched(_timed(), 0.05).step(plan, Pose.identity(), 8.0, _DT_S)
+    downhill = _pitched(_timed(), -0.05).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert uphill.acceleration_mps2 == pytest.approx(flat + _grade(0.05))
+    assert downhill.acceleration_mps2 == pytest.approx(flat - _grade(0.05))
+    assert uphill.throttle > downhill.throttle
+    off = _timed(dataclasses.replace(_TIMED, enable_slope_compensation=False))
+    assert _pitched(off, 0.05).step(
+        plan, Pose.identity(), 8.0, _DT_S
+    ).acceleration_mps2 == pytest.approx(flat)
+
+
+def test_the_compensated_pitch_is_low_passed_and_clamped() -> None:
+    """The pitch is filtered from the first one read, and clamped to
+    [min_pitch_rad, max_pitch_rad]: a kerb's spike is not felt in full."""
+    plan = _accelerating(8.0, 0.0)
+    follower = _timed()
+    flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
+    first = _pitched(follower, 0.0).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert first.acceleration_mps2 == pytest.approx(flat)
+    spike = _pitched(follower, 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
+    gain = ControlConfig().lpf_pitch_gain
+    assert spike.acceleration_mps2 == pytest.approx(
+        flat + _grade((1.0 - gain) * 0.4), abs=0.02
+    )
+    steep = _pitched(_timed(), 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert steep.acceleration_mps2 == pytest.approx(flat + _grade(0.1), abs=0.02)
+    # A non-finite pitch is not read: the last one stands.
+    held = _pitched(follower, math.nan).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert held.acceleration_mps2 == pytest.approx(spike.acceleration_mps2, abs=0.02)

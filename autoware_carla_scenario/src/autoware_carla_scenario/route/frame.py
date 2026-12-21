@@ -65,12 +65,21 @@ class RouteFrame:
     anchors: dict[str, float]
 
     def __init__(
-        self, match: RouteMatch, lanelet_map: LaneletMap, routing_graph: RoutingGraph
+        self,
+        match: RouteMatch,
+        lanelet_map: LaneletMap,
+        routing_graph: RoutingGraph,
+        *,
+        features: Optional[MapFeatures] = None,
     ) -> None:
         self.match = match
         self.map = lanelet_map
         self.graph = routing_graph
-        self.features = MapFeatures(lanelet_map, routing_graph)
+        # The map's own, where it has them (MapManager.features), so the
+        # route reads a lanelet's answers once with the rest of the run.
+        if features is None or features.map is not lanelet_map:
+            features = MapFeatures(lanelet_map, routing_graph)
+        self.features = features
         self.lanelets = []
         for lanelet_id in match.lanelet_ids:
             try:
@@ -388,15 +397,29 @@ class RouteFrame:
 
 
 def ego_placement(
-    frame: RouteFrame, spawn_s: float, goal: bool, goal_margin: float
+    frame: RouteFrame,
+    spawn_s: float,
+    goal: bool,
+    goal_margin: float,
+    *,
+    d_lane: int = 0,
+    side: str = "left",
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
-    The spawn is *spawn_s* metres along the route, the goal *goal_margin*
-    before its end.
+    The spawn is *spawn_s* metres along the route, then *d_lane* same-direction
+    lanes across (``+1`` one towards *side*, ``-1`` one away; *side* one of
+    :data:`~.model.PLACEMENT_SIDES`, read at the spawn), as a ``lane`` route
+    vertex's ``d_lane`` and ``side`` are; the goal *goal_margin* before the
+    route's end, or further back, clear of a traffic light's stop line ahead
+    (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
+    routing graph must have a route (lane changes included) from the one to
+    the other.
 
     Raises:
-        ValueError: If the spawn is not on the route, or not before the goal.
+        ValueError: If the spawn is not on the route, not before the goal, has
+            no lane *d_lane* across, or cannot reach the goal from there; or
+            *side* is named by the traffic where nothing tells it.
     """
     # Every comparison with a NaN is false: without this, a NaN spawn_s
     # passes both checks below and locate() puts it on the last lanelet.
@@ -412,14 +435,52 @@ def ego_placement(
             f"({frame.length:.1f} m)"
         )
     spawn = frame.locate(spawn_s)
+    if d_lane:
+        # Imported here: positions imports this module.
+        from .positions import _shift, _towards  # noqa: PLC0415
+
+        sign = _towards(frame, side, *spawn)
+        spawn = _shift(frame, spawn[0], spawn[1], sign * d_lane)
     if not goal:
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
-    goal_s = max(0.0, frame.length - goal_margin)
+    goal_s = goal_clear_of_stop_lines(frame, max(0.0, frame.length - goal_margin))
     if goal_s <= spawn_s:
         raise ValueError(
             f"the goal ({goal_s:.1f} m along the route) is not ahead of the "
             f"spawn ({spawn_s:g} m)"
         )
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
+    if d_lane and goal_at is not None:
+        layer = frame.map.laneletLayer
+        if frame.graph.getRoute(layer[spawn[0]], layer[goal_at[0]]) is None:
+            raise ValueError(
+                f"the ego's spawn {d_lane:+d} lane(s) towards the {side} "
+                f"(lanelet {spawn[0]}) "
+                f"has no route to the goal (lanelet {goal_at[0]})"
+            )
     return spawn, goal_at
+
+
+def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
+    """*goal_s* (route s), or as far back from it as keeps a traffic
+    light's stop line at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
+    ahead of the goal: a vehicle stops short of a red light by its stop
+    margin, so with the line nearer it would never reach its goal (#3776).
+
+    The line is looked for along the route and, past its end, along any way
+    on (:meth:`~.stop_index.StopLineIndex.next_stop_line`).  A stop sign's
+    line is not: the vehicle stands there for a moment and goes on.
+    """
+    from .stop_index import STOP_LINE_WINDOW_M, TRAFFIC_LIGHT  # noqa: PLC0415
+
+    found = frame.features.stop_lines.next_stop_line(
+        frame.lanelets,
+        frame.match.start_s + goal_s,
+        kinds=(TRAFFIC_LIGHT,),
+        horizon=STOP_LINE_WINDOW_M,
+        then_any=True,
+    )
+    if found is None:
+        return goal_s
+    return goal_s - (STOP_LINE_WINDOW_M - found.distance)

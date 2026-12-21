@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import sys
 import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -310,6 +311,8 @@ class TestScenarioQueueUnit:
         from autoware_carla_scenario.scenario_queue import check_cooldown_seconds
 
         longest = 9.223372036854775e17  # the largest float * 10 below 2**63 - 1
+        if sys.maxsize < 2**63 - 1:  # a 32-bit host (Pyodide's wasm32)
+            longest = 214748364.69999996
         check_cooldown_seconds("cooldown_seconds", longest)
         steps = max(1, int(longest * 10))
         assert len(range(steps)) == steps
@@ -317,6 +320,19 @@ class TestScenarioQueueUnit:
             check_cooldown_seconds(
                 "cooldown_seconds", math.nextafter(longest, math.inf)
             )
+
+    def test_the_cooldown_bound_is_the_hosts_ssize_t(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # #3570: on wasm32 sys.maxsize is 2**31 - 1, and len(range()) of more
+        # steps than that overflows.
+        from autoware_carla_scenario import scenario_queue
+
+        assert scenario_queue._MAX_COOLDOWN_STEPS == sys.maxsize
+        monkeypatch.setattr(scenario_queue, "_MAX_COOLDOWN_STEPS", 2**31 - 1)
+        scenario_queue.check_cooldown_seconds("cooldown_seconds", 214748364.6)
+        with pytest.raises(ValueError, match="fewer than 2147483647"):
+            scenario_queue.check_cooldown_seconds("cooldown_seconds", 214748364.8)
 
     def test_empty_queue_len_is_zero(self) -> None:
         queue = ScenarioQueue()
@@ -1889,6 +1905,93 @@ def test_a_launcher_without_use_log_stem_runs_in_a_batch_queue(
     assert result.passed
 
 
+class _BatchLauncher(_StemLauncher):
+    """An Autoware launcher recording what the queue asks of it."""
+
+    def __init__(self, name: str, events: list[str], close_error: bool = False):
+        super().__init__()
+        self.name = name
+        self.events = events
+        self.close_error = close_error
+
+    def prepare(self, log_dir: object = None) -> None:
+        self.events.append(f"prepare {self.name} {log_dir}")
+
+    def close(self) -> None:
+        self.events.append(f"close {self.name}")
+        if self.close_error:
+            raise OSError(f"close {self.name} failed")
+
+
+def test_a_queue_prepares_stems_and_closes_every_launcher_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#3574: the launchers of a batch's other cases are prepared (logs in the
+    output directory), told each case's stem and closed as the first case's
+    is, each once however often it is given, in the order given."""
+    events: list[str] = []
+    first = _BatchLauncher("a", events)
+    other = _BatchLauncher("b", events)
+    queue = ScenarioQueue(
+        server=MagicMock(),
+        output_dir=tmp_path,
+        autoware_launcher=first,  # type: ignore[arg-type]
+        autoware_launchers=[other, first, other],  # type: ignore[list-item]
+        stack_logs_by_stem=True,
+    )
+    monkeypatch.setattr(queue, "_start_world", lambda: None)
+    queue.start()
+    assert events == [f"prepare a {tmp_path}", f"prepare b {tmp_path}"]
+
+    queue._runner = _FirstAttemptFailsMidRun(tmp_path)  # type: ignore[assignment]
+    queue.add(_NullScenario(_make_ego_config()), file_stem="case-0")
+    queue.add(_NullScenario(_make_ego_config()), file_stem="case-1")
+    queue.run_all(release=True, continue_on_error=True)
+    assert first.stems == other.stems == ["case-0", "case-1"]
+
+    events.clear()
+    queue.stop()
+    assert events == ["close a", "close b"]
+
+
+def test_a_queue_of_other_launchers_alone_prepares_them(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A batch whose first case is not an Autoware one has no
+    *autoware_launcher*: a later case's is prepared all the same."""
+    events: list[str] = []
+    queue = ScenarioQueue(
+        server=MagicMock(),
+        output_dir=tmp_path,
+        autoware_launchers=[_BatchLauncher("b", events)],  # type: ignore[list-item]
+    )
+    monkeypatch.setattr(queue, "_start_world", lambda: None)
+    with queue:
+        assert events == [f"prepare b {tmp_path}"]
+    assert events[-1] == "close b"
+
+
+def test_every_launcher_is_closed_when_one_close_raises(tmp_path: Path) -> None:
+    """Against its contract: the next launchers, the backends and the server
+    are stopped all the same, and the first error is raised."""
+    events: list[str] = []
+    backends = MagicMock()
+    queue = ScenarioQueue(
+        server=MagicMock(),
+        output_dir=tmp_path,
+        autoware_launcher=_BatchLauncher("a", events, close_error=True),  # type: ignore[arg-type]
+        autoware_launchers=[
+            _BatchLauncher("b", events, close_error=True),  # type: ignore[list-item]
+            _BatchLauncher("c", events),  # type: ignore[list-item]
+        ],
+        backends=backends,
+    )
+    with pytest.raises(OSError, match="close a failed"):
+        queue.stop()
+    assert events == ["close a", "close b", "close c"]
+    backends.close.assert_called_once_with()
+
+
 def test_a_retry_waits_for_the_failed_attempts_recording_first(
     tmp_path: Path,
 ) -> None:
@@ -1935,6 +2038,8 @@ class _DyingServer:
         self.start_failures = start_failures
         self.host = "localhost"
         self.port = 2000
+        # The queue serves the map as the server's backend has it (#3555).
+        self.backend = "carla"
         self.started = 0
 
     def start(self) -> None:

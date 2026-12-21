@@ -508,7 +508,7 @@ def _road_has_lane(road_id: str, lane_id: int) -> bool:
         KeyError: If the loaded road network has no road *road_id*.
         RuntimeError: If :class:`MapManager` is not initialized.
     """
-    road = MapManager.get_instance().road_network.road_ids_to_object[road_id]
+    road = MapManager.get_instance().road_network.roads[road_id]
     for section in road.lane_sections:
         for lane in section.left_lanes:
             if lane.id == lane_id:

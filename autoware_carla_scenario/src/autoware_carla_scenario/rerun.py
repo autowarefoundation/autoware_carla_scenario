@@ -31,8 +31,9 @@ import logging
 import math
 import os
 import shutil
+import sys
 import tempfile
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -186,7 +187,7 @@ class RerunConverter:
 
     _module: Any
     _strict: bool
-    _executor: Optional[ThreadPoolExecutor]
+    _executor: Optional[Executor]
     _pending: list[_Pending]
     _done: list[RerunConversion]
     _lidar_max_points: Optional[int]
@@ -246,9 +247,12 @@ class RerunConverter:
             self._lidar_sdk = lidar_sdk if lidar_sdk is not None else require_sdk()
         self._lidar = None
         # One worker: a log converts in milliseconds, and a single thread
-        # keeps the conversions in the order the runs ended.
-        self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="rerun-convert"
+        # keeps the conversions in the order the runs ended. Where no thread
+        # can start (Pyodide, #3570), each log converts as it is submitted.
+        self._executor = (
+            _InlineExecutor()
+            if sys.platform == "emscripten"
+            else ThreadPoolExecutor(max_workers=1, thread_name_prefix="rerun-convert")
         )
         self._pending = []
         self._done = []
@@ -397,6 +401,19 @@ class RerunConverter:
         self.close()
 
 
+class _InlineExecutor(Executor):
+    """An executor running each call as it is submitted, in the caller's
+    thread: :class:`RerunConverter`'s where threads cannot start."""
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> "Future[Any]":
+        future: Future[Any] = Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except Exception as exc:  # noqa: BLE001 - delivered through the future
+            future.set_exception(exc)
+        return future
+
+
 def _install(
     label: str,
     trajectory: Path,
@@ -487,6 +504,28 @@ def _failed(label: str, trajectory: Path, error: str) -> RerunConversion:
     return RerunConversion(label, trajectory, recording_path(trajectory), error=error)
 
 
+#: The most logs ``--jobs`` converts at a time.  The converter starts exactly
+#: as many threads as it is asked for, even for a directory without logs, so
+#: a larger count (``--jobs 100000``) only burned memory, and one past the
+#: converter's integer type ended the run with an OverflowError (#3735).
+MAX_JOBS = 1024
+
+
+def _workers(path: Path, jobs: int) -> int:
+    """The threads to convert the logs under *path* with, *jobs* at a time:
+    no more than there are logs (one at least, for a directory without any),
+    so that a large *jobs* starts no thread with nothing to convert.  The
+    logs are counted as the converter finds them (``*.trajectory.jsonl``,
+    recursively); a directory that cannot be read is the converter's to
+    report."""
+    logs = 0
+    for _root, _dirs, files in os.walk(path):
+        logs += sum(1 for name in files if name.endswith(TRAJECTORY_SUFFIX))
+        if logs >= jobs:
+            return jobs
+    return max(1, logs)
+
+
 def convert_outputs(
     output_dir: Union[str, Path],
     *,
@@ -496,8 +535,9 @@ def convert_outputs(
     draw_radius_m: Optional[float] = None,
 ) -> list[RerunConversion]:
     """Convert every trajectory log under *output_dir* (recursively) into a
-    recording beside it, *jobs* at a time (all cores when ``None``); or, when
-    *output_dir* is a log itself, that log.
+    recording beside it, *jobs* at a time (all cores when ``None``; never
+    more threads than there are logs); or, when *output_dir* is a log itself,
+    that log.
 
     For a run made with ``rerun.enabled=false``, or by a version without it,
     or to convert again (``strict``, a newer converter).  A log that fails
@@ -513,12 +553,15 @@ def convert_outputs(
 
     Raises:
         RerunUnavailableError: The converter is not installed.
+        ValueError: *jobs* is below 1.
         FileNotFoundError: *output_dir* does not exist.
         OSError: The scratch directory the recordings are made in cannot be
             created beside the logs (*output_dir* cannot be written, ...).
         autoware_carla_scenario_rerun.ConversionError: *output_dir*, or a
             directory under it, cannot be read (nothing is converted).
     """
+    if jobs is not None and jobs < 1:
+        raise ValueError(f"jobs must be at least 1, got {jobs}")
     module = require_converter()
     path = Path(output_dir)
     if not path.exists():
@@ -555,7 +598,7 @@ def convert_outputs(
             return conversions
         entries = module.convert_dir(
             str(path),
-            jobs=jobs,
+            jobs=None if jobs is None else _workers(path, jobs),
             strict=strict,
             out_dir=str(scratch),
             **_draw_radius_argument(draw_radius_m),
@@ -590,13 +633,17 @@ def convert_outputs(
 def main(argv: Optional[list[str]] = None) -> int:
     """``python -m autoware_carla_scenario.rerun PATH...``: convert the
     trajectory logs of finished runs (each PATH an output directory or a
-    log); exit 1 if any failed or was skipped, 2 without the converter.
+    log); exit 1 if any failed or was skipped, 2 without the converter or
+    when the PATHs hold no trajectory log at all.
 
     Each PATH is converted on its own: one that does not exist or cannot be
     converted (an :class:`OSError`, such as a directory that cannot be
     written, or the converter's ``ConversionError``, such as a directory that
     cannot be read) is reported as a failed conversion labelled with the
-    PATH, and the others are still converted and reported."""
+    PATH, and the others are still converted and reported.  A PATH holding
+    no log adds nothing; when none of them holds one, that is a usage error
+    (``no trajectory log found``, exit 2), as for ``scenario-t4scene`` and
+    ``scenario-wosac``: a mistyped output directory does not pass (#3767)."""
     import argparse  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
@@ -613,7 +660,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="fail a log with a record type or field the converter does not know",
     )
     parser.add_argument(
-        "--jobs", type=int, default=None, help="logs at a time (all cores by default)"
+        "--jobs",
+        type=int,
+        default=None,
+        help=f"logs at a time, 1 to {MAX_JOBS} (all cores by default)",
     )
     parser.add_argument(
         "--draw-radius-m",
@@ -632,6 +682,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         # The converter's pool refuses it with an OverflowError (-1) for the
         # first PATH, which is not a PATH that cannot be converted.
         parser.error(f"argument --jobs: must be at least 1, got {args.jobs}")
+    if args.jobs is not None and args.jobs > MAX_JOBS:
+        # The converter starts that many threads (#3735).
+        parser.error(f"argument --jobs: must be at most {MAX_JOBS}, got {args.jobs}")
     if args.draw_radius_m is not None and not (
         math.isfinite(args.draw_radius_m) and args.draw_radius_m >= 0.0
     ):
@@ -670,6 +723,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except RerunUnavailableError as exc:
         print(exc, file=sys.stderr)  # noqa: T201
         return 2
+    if not conversions:
+        # all([]) is True: "0/0 written" exited 0 (#3767).  Nothing was
+        # converted, failed or skipped, so there is no report to print.
+        parser.error("no trajectory log found")
     print(report(conversions))  # noqa: T201
     return 0 if all(c.ok for c in conversions) else 1
 

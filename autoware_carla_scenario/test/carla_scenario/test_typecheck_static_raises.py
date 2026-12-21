@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -182,13 +181,14 @@ def test_a_rebound_name_is_not_taken_for_the_builtin() -> None:
         (
             'RouteCrossingPose(approach="Left")',
             "RouteCrossingPose.approach must be one of ['same', 'left', "
-            "'right', 'opposite'], got 'Left'",
+            "'right', 'opposite', 'kerb', 'offside'], got 'Left'",
         ),
         (
-            'RouteRoadsidePose(side="kerb")',
-            "RouteRoadsidePose.side must be one of ['left', 'right'], got 'kerb'",
+            'RouteRoadsidePose(side="verge")',
+            "RouteRoadsidePose.side must be one of ['left', 'right', 'kerb', "
+            "'opposite'], got 'verge'",
         ),
-        ('acs.RouteRoadsidePose(side="kerb")', "got 'kerb'"),
+        ('acs.RouteRoadsidePose(side="verge")', "got 'verge'"),
         ('acs.RouteLanePose(anchor="")', "RouteLanePose.anchor"),
         ("acs.RouteOppositePose(lane=0)", "RouteOppositePose.lane counts from 1"),
         # An int for a float parameter fits, as Python takes it.
@@ -243,7 +243,7 @@ def test_a_class_not_listed_or_not_the_frameworks_is_not_built() -> None:
         "class RouteRoadsidePose:\n"
         "    def __init__(self, side: str) -> None:\n"
         "        pass\n"
-        "RouteRoadsidePose(side='kerb')\n"
+        "RouteRoadsidePose(side='verge')\n"
         "SpeedCondition(label='')\n"
     )
     assert literal_argument_refusals(tree) == []
@@ -260,7 +260,7 @@ def test_a_name_two_imports_bind_is_not_resolved() -> None:
             f"    from {first} import RouteRoadsidePose\n"
             "except ImportError:\n"
             f"    from {second} import RouteRoadsidePose\n"
-            "RouteRoadsidePose(side='kerb')\n"
+            "RouteRoadsidePose(side='verge')\n"
         )
         assert literal_argument_refusals(tree) == []
     # Nor is a builtin name an import binds twice taken for the builtin.
@@ -279,7 +279,6 @@ def test_a_framework_call_not_listed_imports_nothing(
         raise AssertionError("imported a framework module")
 
     monkeypatch.setattr(static_raises, "_resolve", refuse)
-    monkeypatch.setattr(static_raises, "_resolve_unbuilt", refuse)
     monkeypatch.setattr(static_raises, "_checked_classes", refuse)
     tree = ast.parse(
         "import autoware_carla_scenario as acs\n"
@@ -291,57 +290,15 @@ def test_a_framework_call_not_listed_imports_nothing(
     assert literal_argument_refusals(tree) == []
 
 
-def test_typesafe_carla_is_not_built_for_the_check(tmp_path: Path) -> None:
-    """Where importing typesafe_carla.carla would build it (no prebuilt
-    package applies), the conditions are left to the run: the check builds
-    nothing.  The poses, which do not import CARLA, are still built."""
-    script = textwrap.dedent(
-        """
-        import ast, os, sys
-        from typesafe_carla import carla_build
-        carla_build.prebuilt_is_current = lambda *a: False
-        builds = []
-        def no_build(*_a, **_k):  # stands in for the 15-50 min build
-            builds.append(_a)
-            raise ImportError("no build in this test")
-        carla_build._build = no_build
-        from autoware_carla_scenario.typecheck.static_raises import (
-            literal_argument_refusals,
-        )
-        tree = ast.parse(
-            "from autoware_carla_scenario import MetricCondition, RouteRoadsidePose\\n"
-            "MetricCondition('nope', label='m')\\n"
-            "RouteRoadsidePose(side='kerb')\\n"
-        )
-        found = literal_argument_refusals(tree)
-        assert [f.line for f in found] == [3], found
-        assert builds == [], "the check started a pycarla build"
-        assert "typesafe_carla.carla" not in sys.modules
-        assert "TYPESAFE_CARLA_PYCARLA_BUILD" not in os.environ
-        print("ok")
-        """
+def test_a_class_that_imports_carla_is_checked_too() -> None:
+    """typesafe_carla 1.0 builds nothing on import, so a condition (which
+    imports typesafe_carla.carla) is built with its literals like a pose."""
+    tree = ast.parse(
+        "from autoware_carla_scenario import MetricCondition, RouteRoadsidePose\n"
+        "MetricCondition('nope', label='m')\n"
+        "RouteRoadsidePose(side='verge')\n"
     )
-    import os
-    import subprocess
-    import sys
-
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("TYPESAFE_CARLA_PYCARLA")
-    }
-    env["TYPESAFE_CARLA_PYCARLA_DIR"] = str(tmp_path / "pycarla")
-    done = subprocess.run(
-        [sys.executable, "-c", script],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "ok"
-    assert not (tmp_path / "pycarla").exists()
+    assert [f.line for f in literal_argument_refusals(tree)] == [2, 3]
 
 
 def test_every_listed_class_is_importable() -> None:

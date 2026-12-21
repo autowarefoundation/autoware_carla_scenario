@@ -1,0 +1,125 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseLaneletMap } from "../src/map/osm";
+import { newAction, newEntity, removeEntity, renameEntity, template } from "../src/model/doc";
+import { actorKind, ENTITY_KINDS } from "../src/model/schema";
+import { validateDocument } from "../src/model/validate";
+import { loadDocumentYaml } from "../src/model/yaml";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const vectors = JSON.parse(readFileSync(join(here, "coord_vectors.json"), "utf8"));
+const map = parseLaneletMap(
+  readFileSync(join(here, "..", "..", "..", "data", "nishishinjuku.osm"), "utf8"),
+  {
+    x: vectors.mgrs_offset[0],
+    y: vectors.mgrs_offset[1],
+  },
+);
+const starter = loadDocumentYaml(readFileSync(join(here, "fixtures", "starter.yaml"), "utf8"));
+/** The starter's cut-in: NPC1's lane change, with its trigger. */
+const cutInOf = (doc: typeof starter) => doc.actions.find((a) => a.type === "lane_change")!;
+
+describe("browser validation", () => {
+  it("finds no error in the framework's starter and blank documents", () => {
+    for (const doc of [starter, template("starter"), template("blank")]) {
+      const errors = validateDocument(doc, map).filter((i) => i.level === "error");
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it("names unknown keys, missing references, bad choices and bounds", () => {
+    const doc = structuredClone(starter);
+    (doc as any).typo_key = 1;
+    const cutIn = cutInOf(doc);
+    cutIn.actor = "nobody";
+    cutIn.params.direction = "sideways";
+    cutIn.trigger!.params.target = "ghost";
+    const messages = validateDocument(doc, map).map((i) => i.message);
+    expect(messages.some((m) => m.includes("typo_key"))).toBe(true);
+    expect(messages.some((m) => m.includes("no entity 'nobody'"))).toBe(true);
+    expect(messages.some((m) => m.includes("sideways"))).toBe(true);
+    expect(messages.some((m) => m.includes("no entity 'ghost'"))).toBe(true);
+  });
+
+  it("refuses an action its actor's kind cannot perform", () => {
+    const doc = structuredClone(starter);
+    doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
+    doc.actions.push(newAction("lane_change", "ped1"));
+    expect(
+      validateDocument(doc, map).some((i) =>
+        i.message.includes("cannot be performed by a pedestrian"),
+      ),
+    ).toBe(true);
+  });
+
+  it("holds a kind chosen for each case to the kinds its choices offer", () => {
+    const doc = structuredClone(starter);
+    const obstacle = {
+      ...structuredClone(doc.entities[1]),
+      id: "obstacle",
+      kind: {
+        by: "${obstacle_kind}",
+        choices: [
+          { kind: "pedestrian" },
+          { kind: "prop", vehicle_type: "static.prop.creasedbox01" },
+        ],
+      },
+    };
+    delete obstacle.vehicle_type;
+    doc.entities.push(obstacle);
+    doc.actions.push(newAction("spawn", "obstacle"));
+    const walk = newAction("walk_straight", "obstacle");
+    doc.actions.push(walk);
+    const refused = (d: typeof doc) =>
+      validateDocument(d, map).filter((i) => i.message.includes("cannot be performed"));
+    expect(refused(doc)).toEqual([]);
+    doc.actions.push(newAction("lane_change", "obstacle"));
+    expect(refused(doc).map((i) => i.message)).toEqual([
+      expect.stringContaining("by a pedestrian | prop"),
+    ]);
+  });
+
+  it("holds a disabled action to the kind of an actor whose kind is not chosen", () => {
+    const doc = structuredClone(starter);
+    doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });
+    const laneChange = newAction("lane_change", "ped1");
+    laneChange.enabled = false;
+    doc.actions.push(laneChange);
+    expect(validateDocument(doc, map).some((i) => i.message.includes("cannot be performed"))).toBe(
+      true,
+    );
+  });
+
+  it("reads the entity kinds from the schema", () => {
+    expect(ENTITY_KINDS).toEqual(["ego", "vehicle", "motorcycle", "bicycle", "pedestrian", "prop"]);
+    expect(actorKind("bicycle")).toBe("vehicle");
+    expect(actorKind("prop")).toBe("prop");
+    const doc = structuredClone(starter);
+    expect(newEntity(doc, "prop").vehicle_type).toBe("static.prop.constructioncone");
+    expect(newEntity(doc, "pedestrian").vehicle_type).toBe("walker.pedestrian.0015");
+  });
+
+  it("warns about lanelets the map does not have", () => {
+    const doc = structuredClone(starter);
+    doc.entities[0].spawn.lanelet_id = 99999999;
+    expect(
+      validateDocument(doc, map).some(
+        (i) => i.level === "warning" && i.message.includes("99999999"),
+      ),
+    ).toBe(true);
+  });
+
+  it("renames an entity everywhere and removes it with its actions", () => {
+    const doc = structuredClone(starter);
+    renameEntity(doc, "npc1", "cutter");
+    expect(cutInOf(doc).actor).toBe("cutter");
+    expect(cutInOf(doc).trigger!.params.source).toBe("cutter");
+    expect(doc.assertions.pass[0].children[0].params.entity).toBe("cutter");
+    expect(validateDocument(doc, map).filter((i) => i.level === "error")).toEqual([]);
+    removeEntity(doc, "cutter");
+    // The ego's own speed hold is all that is left.
+    expect(doc.actions.map((a) => a.actor)).toEqual(["ego"]);
+  });
+});

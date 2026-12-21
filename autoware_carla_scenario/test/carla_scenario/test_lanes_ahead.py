@@ -626,7 +626,7 @@ def nishishinjuku() -> Iterator[None]:
     manager = MapManager.get_instance()
     manager.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
     yield
-    # Release lanelet2/pyxodr objects while the C++ runtime is still valid.
+    # Release lanelet2 objects while the C++ runtime is still valid.
     manager._routing_graph = None
     manager._lanelet_map = None
     manager._road_network = None

@@ -1,0 +1,44 @@
+# An exported package's scenario/manifest.yaml (manifest format 4), as
+# `scenario-document export` writes it, from a release on PyPI.
+format_version: 4
+scenario:
+  id: my_cut_in
+  title: Cut in
+  document_version: 1
+  package: my-cut-in-scenario
+runtime:
+  python: 3.12.3
+  uv: 0.14.0
+  requires_python: '>=3.10, <3.15'
+wheelhouse:
+  directory: my_cut_in_scenario_wheelhouse
+  install: pip install --no-index --find-links my_cut_in_scenario_wheelhouse my-cut-in-scenario
+  wheels: 125
+  python:
+  - '3.10'
+  - '3.14'
+autoware_carla_scenario:
+  source: version
+  version: 34.12.0
+dependencies:
+  autoware-carla-scenario:
+    source: version
+    version: 34.12.0
+generated_by:
+  editor_version: 34.12.0
+  generated_at: '2026-12-19T03:50:07+00:00'
+files:
+  document: src/my_cut_in_scenario/document.yaml
+  hydra_config: src/my_cut_in_scenario/conf/scenario/my_cut_in.yaml
+  manifest: scenario/manifest.yaml
+  lockfile: uv.lock
+  python_version: .python-version
+generated:
+- .gitignore
+- README.md
+- pyproject.toml
+- scenario/manifest.yaml
+- src/my_cut_in_scenario/document.yaml
+- uv.lock
+upgrade_workflow: true
+notes: []

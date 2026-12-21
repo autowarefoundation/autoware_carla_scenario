@@ -16,7 +16,17 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +40,7 @@ from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
 from .actor_visibility import ActorSensorConfig
 from .geometry import Pose, Trajectory
+from . import hdmap_files
 from .hdmap_files import MAP_FORMATS
 
 if TYPE_CHECKING:
@@ -56,6 +67,47 @@ DEFAULT_CAMERA_LOGICAL_ID: str = "camera_front_wide_120fov"
 
 #: Logical id of a driver LiDAR given none (:class:`DriverLidarConfig`).
 DEFAULT_LIDAR_LOGICAL_ID: str = "lidar_top"
+
+#: The time between two rows of a live T4Scene (:attr:`DriverClientConfig.t4_scene`).
+T4_SCENE_ROW_S: float = 0.1
+
+
+def _t4_scene_history_rows(seconds: float) -> int:
+    """The rows a T4Scene reaching *seconds* back holds, the current one
+    included: *seconds* must be a multiple of :data:`T4_SCENE_ROW_S` (0 is
+    the current row alone).
+
+    A value within 1e-9 s of a multiple counts as one (0.3 is not exact in
+    binary, and ``0.3 / 0.1`` is 2.9999999999999996), as
+    :func:`~autoware_carla_scenario.constants.tick_multiple` counts ticks; a
+    large value within a few float steps of one does too (10000000.1 is
+    100000000.99999999 rows).  A value between two rows is refused, naming
+    the nearest valid ones, not rounded to one of them (#3538).
+
+    Raises:
+        ValueError: If *seconds* is negative, not finite, or not a multiple of
+            :data:`T4_SCENE_ROW_S`.
+    """
+    message = (
+        f"driver.t4_scene_history_s={seconds} is not a multiple of the "
+        f"{T4_SCENE_ROW_S} s between a scene's rows (0.0, 0.1, 0.2, ...)"
+    )
+    rows = seconds / T4_SCENE_ROW_S
+    if not math.isfinite(rows):
+        raise ValueError(message)
+    whole = round(rows)
+    # Compared in rows, with a tolerance that grows with them: 1e-9 s, or
+    # a few float steps of the quotient, whichever is larger, so float error
+    # in the division never refuses a multiple.
+    if whole < 0 or abs(rows - whole) > max(1e-9 / T4_SCENE_ROW_S, abs(rows) * 1e-15):
+        if rows >= 0.0:
+            below = math.floor(rows)
+            # Rounded to the nanosecond: 3 rows are 0.30000000000000004 s.
+            low = round(below * T4_SCENE_ROW_S, 9)
+            high = round((below + 1) * T4_SCENE_ROW_S, 9)
+            message += f"; use {low} or {high}"
+        raise ValueError(message)
+    return whole + 1
 
 
 def _number(key: str, value: float) -> float:
@@ -200,12 +252,19 @@ class DriverCameraLens:
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "DriverCameraLens":
         """Return a lens built from a plain mapping (e.g. a Hydra node).
 
+        A null setting is its default, as an absent one (``linear_cde: null``
+        is ``[1.0, 0.0, 0.0]``; a null ``principal_point`` is refused as an
+        absent one is).
+
         Raises:
-            ValueError: If *mapping* holds a key this config does not define.
+            ValueError: If *mapping* holds a key this config does not define,
+                a list setting is not a list (a number, a string or a mapping;
+                #3844), or a setting is out of its domain.
         """
         from ..utils.config import checked_options as _checked  # noqa: PLC0415
+        from ..utils.config import null_as_default  # noqa: PLC0415
 
-        values = _checked(cls, mapping)
+        values = null_as_default(cls, _checked(cls, mapping))
         for key in (
             "principal_point",
             "pixeldist_to_angle_poly",
@@ -213,8 +272,17 @@ class DriverCameraLens:
             "linear_cde",
         ):
             if key in values:
+                raw = values[key]
+                # A scalar would fail iterating with a TypeError naming no
+                # key, and a string or a mapping be read item by item (#3844).
+                if isinstance(raw, (str, bytes, Mapping)) or not isinstance(
+                    raw, Sequence
+                ):
+                    raise ValueError(
+                        f"lens.{key} must be a list of numbers, got {raw!r}"
+                    )
                 # Checked before float(), which would take true as 1.0.
-                values[key] = [_number(f"lens.{key}", v) for v in values[key]]
+                values[key] = [_number(f"lens.{key}", v) for v in raw]
         return cls(**values)
 
 
@@ -417,6 +485,14 @@ class DriverClientConfig:
     an alpasim driver, ...).
     """
 
+    policy_settings: Optional[str] = None
+    """A YAML file of the keyword arguments :attr:`policy` is built with: a
+    mapping, passed to ``carla_driver_interface.policies.load_policy`` as is.
+    What it may hold is the policy's own (stl_driver's ``config`` is its
+    ``STLDriverConfig``, by field). ``None`` builds it with none. Needs
+    :attr:`policy`: a policy serving in a process of its own was built there.
+    """
+
     transport: str = "tcp"
     """How the run reaches the policy, one of :data:`DRIVER_TRANSPORTS`.
 
@@ -491,8 +567,8 @@ class DriverClientConfig:
     alpasim places the rig origin at the rear-axle centre projected to the ground while
     CARLA places the actor origin at the vehicle centre.  ``None`` derives the offset
     from the vehicle's rear wheels, else its bounding box.  The wheels' world
-    positions are read in metres (CARLA 1.0) first, then in centimetres (CARLA
-    0.9.x, mini_carla), and a unit is taken only when every rear wheel's whole
+    positions are read in metres (CARLA 1.0, mini_carla) first, then in
+    centimetres (CARLA 0.9.x), and a unit is taken only when every rear wheel's whole
     position is plausible in the actor's frame; CARLA 0.10's zero positions and
     wheels implausible in both units leave the box.  Set it explicitly (e.g.
     ``-1.4``) if the derived value looks wrong.
@@ -551,21 +627,25 @@ class DriverClientConfig:
 
     actor_occlusion: bool = False
     """Whether a road user hidden behind another, from every sensor of
-    :attr:`actor_sensors`, goes unreported.  Planar, and only road users and
-    props hide one another: not buildings or terrain.  Needs
+    :attr:`actor_sensors`, goes unreported.  Road users and props hide one
+    another by their footprints, and the map's static background, where it
+    has one, hides them too (:mod:`~.actor_visibility`).  Needs
     :attr:`actor_sensors`."""
 
     random_seed: Optional[int] = None
     """Seed handed to the policy in ``start_session``; ``None`` hands it the run's
     seed (:mod:`~autoware_carla_scenario.seed`)."""
 
-    map_dir: Optional[str] = None
+    map_dir: Union[str, bool, None] = None
     """Where the world's map is written at scenario start, as ``<map_dir>/<map_id>/``.
 
     A policy reads it from its own copy of the directory, by the ``map_id`` every
     ``CarlaRendererData`` carries, and resolves ``CarlaRendererData.traffic_lights``
-    against it (``carla_driver_interface.hdmap``).  ``None`` writes no map and sends
-    no lights.  Needs roadgen (the ``map`` extra) and :attr:`send_renderer_data`.
+    against it (``carla_driver_interface.hdmap``).  ``None``, the default, writes
+    it to the user's cache (:func:`~.hdmap_files.default_map_dir`,
+    ``~/.cache/autoware_carla_scenario/driver_maps``), where later runs reuse
+    it; ``False`` writes no map and sends no lights (#3621).  Needs
+    :attr:`send_renderer_data`.  :attr:`map_directory` is where it goes.
     """
 
     map_formats: Tuple[str, ...] = ("lanelet2",)
@@ -603,7 +683,8 @@ class DriverClientConfig:
 
     t4_scene_history_s: float = 3.0
     """How far back a scene reaches, the current row aside: its rows are 0.1 s
-    apart. A run younger than this sends the rows it has."""
+    apart, so this is a multiple of 0.1 s (within 1e-9 s), not negative.
+    A run younger than this sends the rows it has."""
 
     t4_scene_wheel_base_m: Optional[float] = None
     """The ego's wheel base (positive), written in the scenes' ego shape;
@@ -663,6 +744,12 @@ class DriverClientConfig:
                 "and driver.policy is unset; set driver.policy, or use "
                 "driver.transport=tcp (or unix) to dial a policy at driver.address"
             )
+        if self.policy_settings is not None and self.policy is None:
+            raise ValueError(
+                "driver.policy_settings builds the policy this run serves, and "
+                "driver.policy is unset; set driver.policy, or give the settings "
+                "to the policy serving at driver.address where it is started"
+            )
         if (
             self.transport == "unix"
             and self.policy is None
@@ -691,15 +778,17 @@ class DriverClientConfig:
                 "driver.actor_sensors, which is empty; add a sensor, or set "
                 "actor_occlusion=false"
             )
-        if self.lanelet2_path is not None and self.map_dir is None:
+        if self.lanelet2_path is not None and self.map_dir is False:
             raise ValueError(
                 "driver.lanelet2_path is written into the map set under "
-                "driver.map_dir, which is unset; set map_dir too"
+                "driver.map_dir, which is false (no map); leave map_dir unset "
+                "for the default directory, or name one"
             )
-        if self.t4_scene and (self.map_dir is None or not self.send_renderer_data):
+        if self.t4_scene and (self.map_dir is False or not self.send_renderer_data):
             raise ValueError(
                 "driver.t4_scene rides in renderer_data and references its map in "
-                "the map set: it needs driver.send_renderer_data and driver.map_dir"
+                "the map set: it needs driver.send_renderer_data and a map "
+                "(driver.map_dir unset, or a directory; not false)"
             )
         if (
             self.carla_protocol
@@ -728,6 +817,35 @@ class DriverClientConfig:
             # True, which the session would be handed as 1.
             check_seed("driver.random_seed", seed)
         self._check_numbers()
+
+    @property
+    def map_directory(self) -> Optional[str]:
+        """Where the map sets are written: :attr:`map_dir` when it names a
+        directory, :func:`~.hdmap_files.default_map_dir` when it is unset, and
+        ``None`` (no map) when it is ``False``.
+
+        Raises:
+            ValueError: :attr:`map_dir` unset, with no home directory and no
+                absolute ``XDG_CACHE_HOME`` to put the default one in.
+        """
+        if self.map_dir is False:
+            return None
+        if isinstance(self.map_dir, str):
+            return self.map_dir
+        try:
+            return str(hdmap_files.default_map_dir())
+        except RuntimeError as exc:
+            raise ValueError(
+                "driver.map_dir is unset, and its default directory, in the user "
+                f"cache, has no place: {exc}; set XDG_CACHE_HOME or "
+                "driver.map_dir, or driver.map_dir=false for no map"
+            ) from exc
+
+    @property
+    def t4_scene_history_rows(self) -> int:
+        """The rows a scene holds, the current one included:
+        :attr:`t4_scene_history_s` in 0.1 s rows, plus one (3.0 s is 31)."""
+        return _t4_scene_history_rows(self.t4_scene_history_s)
 
     def _check_types(self) -> None:
         """Read the switches strictly, and refuse a number field holding a
@@ -782,16 +900,27 @@ class DriverClientConfig:
                 "unix:///path/policy.sock); leave it out for the default "
                 f"localhost:50051, got {self.address!r}"
             )
-        # Null keeps its meaning (no policy served, no map written); an
-        # empty string or false is no name: policy '' failed at session
-        # start, map_dir '' wrote the map set into the working directory and
-        # map_dir false reached the export (#2241).
-        for key, optional in (("policy", self.policy), ("map_dir", self.map_dir)):
+        # Null keeps its meaning (no policy served; the map in the user
+        # cache); an empty string is no name: policy '' failed at session
+        # start, map_dir '' wrote the map set into the working directory
+        # (#2241).  map_dir false is no map (#3621); true is refused, as it
+        # names no directory and the default is null.
+        map_dir = self.map_dir
+        if isinstance(map_dir, str) and map_dir.strip().lower() == "false":
+            # A quoted 'false', as the switches read it, not a directory.
+            map_dir = False
+            object.__setattr__(self, "map_dir", False)
+        for key, optional in (
+            ("policy", self.policy),
+            ("policy_settings", self.policy_settings),
+            ("map_dir", None if map_dir is False else map_dir),
+        ):
             if optional is not None and (
                 not isinstance(optional, str) or not optional.strip()
             ):
+                also = ", or false (no map)" if key == "map_dir" else ""
                 raise ValueError(
-                    f"driver.{key} must be a non-empty string, or null, "
+                    f"driver.{key} must be a non-empty string, or null{also}, "
                     f"got {optional!r}"
                 )
         self._check_map_formats()
@@ -872,7 +1001,7 @@ class DriverClientConfig:
                 )
             tick_multiple(self.planning_timestep_s, "driver.planning_timestep_s", tick)
         if self.t4_scene:
-            tick_multiple(0.1, "T4Scene history spacing", tick)
+            tick_multiple(T4_SCENE_ROW_S, "T4Scene history spacing", tick)
         for key, value in (
             ("warmup_s", self.warmup_s),
             ("route_horizon_m", self.route_horizon_m),
@@ -881,6 +1010,9 @@ class DriverClientConfig:
         ):
             if not math.isfinite(value):
                 raise ValueError(f"driver.{key} must be finite, got {value}")
+        # The scene's rows are 0.1 s apart: a value between two would be
+        # rounded to one of them, half a row down (#3538).
+        _t4_scene_history_rows(self.t4_scene_history_s)
         for key, optional in (
             ("rear_axle_offset_m", self.rear_axle_offset_m),
             ("t4_scene_wheel_base_m", self.t4_scene_wheel_base_m),

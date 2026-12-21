@@ -16,7 +16,8 @@ service; here it is filled the way Autoware fills it behind an end-to-end planne
   :func:`plan_velocities`).
 * **Vehicle interface**: the controller's acceleration is turned into pedals by the
   vehicle's powertrain model (:class:`~..utils.powertrain.ChaosPowertrain`), as
-  Autoware's ``raw_vehicle_cmd_converter`` turns it with its accel and brake maps.
+  Autoware's ``raw_vehicle_cmd_converter`` turns it with its accel and brake maps,
+  after Autoware's slope compensation on the vehicle's pitch.
 
 ``ControlConfig.longitudinal_controller = "time_indexed"`` keeps the tracker this module
 had before: the plan read on its own clock (where the plan has the vehicle *now*), which
@@ -43,8 +44,12 @@ from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple
 import numpy as np
 import numpy.typing as npt
 
-from ..carla_release import default_max_steer_angle_deg, default_steer_exponent
-from ..utils.powertrain import ChaosPowertrain, follow_wheel_grip
+from ..carla_release import (
+    default_max_steer_angle_deg,
+    default_steer_exponent,
+    server_is_mini_carla,
+)
+from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
 from .geometry import Pose, Trajectory
 
 if TYPE_CHECKING:
@@ -61,6 +66,7 @@ __all__ = [
     "STOPPING",
     "TrajectoryFollower",
     "VehicleCommand",
+    "VehicleSteering",
     "plan_velocities",
     "steer_angle",
     "steer_command",
@@ -149,7 +155,9 @@ class ControlConfig:
     max_steer_angle_rad: float = math.radians(default_max_steer_angle_deg())
     """Wheel angle at full lock in CARLA's steering response (see :attr:`steer_exponent`):
     the server's by default, 53 degrees on CARLA 1.0, 56 on 0.10
-    (:func:`~autoware_carla_scenario.carla_release.default_max_steer_angle_deg`)."""
+    (:func:`~autoware_carla_scenario.carla_release.default_max_steer_angle_deg`).
+    On mini-carla the default map gives way to the vehicle's own response
+    (:meth:`TrajectoryFollower.follow_steering`)."""
 
     steer_exponent: float = default_steer_exponent()
     """How CARLA's ``[-1, 1]`` steer turns the wheels:
@@ -403,6 +411,27 @@ class ControlConfig:
     """Low-pass gain on the vehicle's acceleration, estimated from its speed, per
     control step (``autoware_twist2accel``'s ``accel_lowpass_gain``)."""
 
+    # -- Slope compensation (both controllers) ------------------------------------
+    enable_slope_compensation: bool = True
+    """Add what gravity takes off the vehicle on a grade, ``g sin(pitch)``, to the
+    acceleration asked of the vehicle interface, whose powertrain model knows a flat
+    road only (Autoware's ``applySlopeCompensation``, its ``raw_pitch`` source).
+    Only where the vehicle's pitch is read (:meth:`TrajectoryFollower.follow_pitch`).
+    Without it a grade is felt in full whenever the plan is anchored on the measured
+    speed: the plan follows the vehicle, so no tracking error builds up to undo it."""
+
+    lpf_pitch_gain: float = 0.8
+    """Low-pass gain on the measured pitch, per control step.  Autoware's 0.95 is for
+    a localization's noisy pitch at 33 Hz; CARLA's is exact, and at 20 Hz 0.95 would
+    lag about 1 s: a kerb climbed at a junction's exit would still be compensated
+    for on the downhill past it.  0.8 settles in about 0.2 s."""
+
+    max_pitch_rad: float = 0.1
+    """rad: the most uphill pitch compensated (the vehicle's nose up)."""
+
+    min_pitch_rad: float = -0.1
+    """rad: the most downhill pitch compensated (the vehicle's nose down)."""
+
     # -- Longitudinal "time_indexed" ----------------------------------------------
     # The plan is tracked in time: where the plan has the vehicle now, how fast and
     # how hard it is speeding up there, with a PI on what the vehicle misses of that,
@@ -480,7 +509,8 @@ class ControlConfig:
         So must ``max_steer_rate`` (a rate limit of 0 would steer not at all;
         a large one barely limits).  The pedal values (``stop_brake``,
         ``throttle_deadband``) and the low-pass gains (``lpf_vel_error_gain``,
-        ``lpf_acc_error_gain``, ``accel_lowpass_gain``) are in [0, 1], and
+        ``lpf_acc_error_gain``, ``accel_lowpass_gain``, ``lpf_pitch_gain``) are in
+        [0, 1], ``min_pitch_rad`` is at most ``max_pitch_rad``, and
         ``lookahead_gain_s`` is not negative (#2277).
 
         Each error starts with the key it is for, the ``*_deg`` alias when the
@@ -573,6 +603,7 @@ class ControlConfig:
             "lpf_vel_error_gain",
             "lpf_acc_error_gain",
             "accel_lowpass_gain",
+            "lpf_pitch_gain",
         ):
             value = getattr(config, name)
             if not 0.0 <= value <= 1.0:
@@ -585,6 +616,11 @@ class ControlConfig:
             raise ValueError(
                 "lookahead_gain_s must not be negative, got "
                 f"{config.lookahead_gain_s!r}"
+            )
+        if config.min_pitch_rad > config.max_pitch_rad:
+            raise ValueError(
+                f"{keys['min_pitch_rad']} must be at most {keys['max_pitch_rad']}, "
+                f"got {config.min_pitch_rad!r} and {config.max_pitch_rad!r} rad"
             )
         if config.max_lookahead_m < config.min_lookahead_m:
             raise ValueError(
@@ -645,6 +681,80 @@ def steer_angle(command: float, config: ControlConfig) -> float:
     """Inverse of :func:`steer_command`: the wheel angle a steer gives."""
     ratio = min(1.0, abs(command)) ** config.steer_exponent
     return math.copysign(ratio * config.max_steer_angle_rad, command)
+
+
+@dataclass(frozen=True)
+class VehicleSteering:
+    """A vehicle's own steering response, read off its physics control
+    (:meth:`from_actor`): linear in the ``[-1, 1]`` steer, full lock the front
+    wheel's ``max_steer_angle`` times the ``steering_curve`` at the speed.
+
+    mini-carla turns its wheels this way (0.15.1: 70 degrees, the curve
+    ``(0, 1), (20, 0.9), (60, 0.8), (120, 0.7)`` in km/h), not as CARLA 1.0's
+    MKZ, which :class:`ControlConfig`'s default map is measured on
+    (:meth:`TrajectoryFollower.follow_steering`).
+    """
+
+    max_steer_angle_rad: float
+    """The front wheel's ``max_steer_angle``: the full lock at a speed whose
+    curve value is 1."""
+
+    curve: Tuple[Tuple[float, float], ...] = ()
+    """``steering_curve``: ``(speed km/h, factor)`` pairs in increasing speed,
+    linearly interpolated and held beyond the ends; empty is a factor of 1."""
+
+    @classmethod
+    def from_actor(cls, actor: "carla.Actor") -> Optional["VehicleSteering"]:
+        """*actor*'s steering, or ``None`` where its physics control has no
+        front wheel with a positive, finite ``max_steer_angle`` (or none at
+        all: a fake actor)."""
+        try:
+            physics = actor.get_physics_control()  # type: ignore[attr-defined]
+            max_steer_deg = float(physics.wheels[0].max_steer_angle)
+            curve = tuple(
+                (float(point.x), float(point.y)) for point in physics.steering_curve
+            )
+        except Exception:  # noqa: BLE001 - a fake or carried actor has no physics
+            return None
+        if not (math.isfinite(max_steer_deg) and max_steer_deg > 0.0):
+            return None
+        curve = tuple(
+            sorted(point for point in curve if all(map(math.isfinite, point)))
+        )
+        return cls(math.radians(max_steer_deg), curve)
+
+    def full_lock_rad(self, speed_mps: float) -> float:
+        """The wheel angle full steer gives at *speed_mps*, rad."""
+        curve = self.curve
+        factor = 1.0
+        if curve:
+            speed_kmh = abs(speed_mps) * 3.6 if math.isfinite(speed_mps) else 0.0
+            if speed_kmh <= curve[0][0]:
+                factor = curve[0][1]
+            elif speed_kmh >= curve[-1][0]:
+                factor = curve[-1][1]
+            else:
+                for (x0, y0), (x1, y1) in zip(curve, curve[1:]):
+                    if speed_kmh <= x1:
+                        span = x1 - x0
+                        t = (speed_kmh - x0) / span if span > 0.0 else 1.0
+                        factor = y0 + t * (y1 - y0)
+                        break
+        return self.max_steer_angle_rad * factor
+
+    def command(self, angle_rad: float, speed_mps: float) -> float:
+        """The ``[-1, 1]`` steer that turns the wheels by *angle_rad* at
+        *speed_mps*, same sign (as :func:`steer_command`)."""
+        lock = self.full_lock_rad(speed_mps)
+        if not lock > 0.0:
+            return math.copysign(1.0, angle_rad) if angle_rad != 0.0 else 0.0
+        return math.copysign(min(1.0, abs(angle_rad) / lock), angle_rad)
+
+    def angle(self, command: float, speed_mps: float) -> float:
+        """Inverse of :meth:`command`: the wheel angle a steer gives."""
+        return math.copysign(
+            min(1.0, abs(command)) * self.full_lock_rad(speed_mps), command
+        )
 
 
 @dataclass(frozen=True)
@@ -1136,6 +1246,8 @@ class TrajectoryFollower:
     _previous_speed: Optional[float]
     _acceleration: float
     _stop_distance: float
+    # The low-passed pitch slope compensation reads; None before the first.
+    _pitch_rad: Optional[float]
 
     # The plan the speeds were put on (told apart by its length, its first and last
     # times and its first point), and those speeds.
@@ -1158,6 +1270,10 @@ class TrajectoryFollower:
     # Whether a negative speed at the target has been logged: once a follower,
     # not cleared by reset().
     _reverse_logged: bool
+    # The vehicle's own steering response, steered by in place of the config's
+    # default map (follow_steering); not cleared by reset().
+    _steering: Optional[VehicleSteering]
+    _steering_read: bool
     # Where pure pursuit steers from, along the rig's axis (m).
     _pursuit_origin_m: float
 
@@ -1190,6 +1306,8 @@ class TrajectoryFollower:
         self._non_finite = 0
         self._unordered = 0
         self._reverse_logged = False
+        self._steering = None
+        self._steering_read = False
         self.reset()
 
     @property
@@ -1206,6 +1324,78 @@ class TrajectoryFollower:
         powertrain = self.powertrain
         if powertrain is not None:
             self.powertrain = follow_wheel_grip(powertrain, actor)
+
+    def follow_pitch(self, actor: "carla.Actor") -> None:
+        """Read the pitch of *actor*, the vehicle this follower drives, for the
+        slope compensation (:attr:`ControlConfig.enable_slope_compensation`): a
+        follower asks every tick.  Nothing where the actor reports none."""
+        try:
+            pitch = math.radians(float(actor.get_transform().rotation.pitch))
+        except Exception:  # noqa: BLE001 - a fake actor has no transform
+            return
+        self.observe_pitch(pitch)
+
+    def observe_pitch(self, pitch_rad: float) -> None:
+        """Take *pitch_rad*, the vehicle's measured pitch, positive nose up
+        (uphill), low-passed by ``lpf_pitch_gain`` from the first one taken.  A
+        non-finite one is refused: the last one stands."""
+        if not math.isfinite(pitch_rad):
+            self._refuse_non_finite("pitch")
+        elif self._pitch_rad is None:
+            self._pitch_rad = pitch_rad
+        else:
+            gain = self._config.lpf_pitch_gain
+            self._pitch_rad = gain * self._pitch_rad + (1.0 - gain) * pitch_rad
+
+    def follow_steering(self, actor: "carla.Actor") -> None:
+        """Steer *actor*, the vehicle this follower drives, by its own steering
+        response (:class:`VehicleSteering`) on mini-carla
+        (:func:`~..carla_release.server_is_mini_carla`), whose vehicles turn
+        their wheels by their ``max_steer_angle`` and ``steering_curve``, not
+        as CARLA 1.0's MKZ the default map is measured on (#3522).  Only where
+        the config keeps the default map (``max_steer_angle_rad`` and
+        ``steer_exponent`` the server's): a map set in the config is the one
+        steered by.  Read once, on the first call; nothing on CARLA."""
+        if self._steering_read:
+            return
+        self._steering_read = True
+        config = self._config
+        if not server_is_mini_carla() or (
+            config.max_steer_angle_rad != ControlConfig.max_steer_angle_rad
+            or config.steer_exponent != ControlConfig.steer_exponent
+        ):
+            return
+        self._steering = VehicleSteering.from_actor(actor)
+        if self._steering is not None:
+            logger.debug(
+                "TrajectoryFollower: steering by the vehicle's response, "
+                "%.1f deg full lock, curve %s",
+                math.degrees(self._steering.max_steer_angle_rad),
+                self._steering.curve,
+            )
+
+    @property
+    def steering(self) -> Optional[VehicleSteering]:
+        """The vehicle's own steering response steered by
+        (:meth:`follow_steering`), or ``None``: the config's map."""
+        return self._steering
+
+    def steer_command(self, angle_rad: float, speed_mps: float) -> float:
+        """The ``[-1, 1]`` steer that turns this follower's vehicle's wheels by
+        *angle_rad* at *speed_mps*: the vehicle's own response where
+        :meth:`follow_steering` read one, else :func:`steer_command` on the
+        config's map."""
+        steering = self._steering
+        if steering is None:
+            return steer_command(angle_rad, self._config)
+        return steering.command(angle_rad, speed_mps)
+
+    def steer_angle(self, command: float, speed_mps: float) -> float:
+        """Inverse of :meth:`steer_command`: the wheel angle a steer gives."""
+        steering = self._steering
+        if steering is None:
+            return steer_angle(command, self._config)
+        return steering.angle(command, speed_mps)
 
     @property
     def control_state(self) -> int:
@@ -1244,6 +1434,7 @@ class TrajectoryFollower:
         self._previous_speed = None
         self._acceleration = 0.0
         self._stop_distance = 0.0
+        self._pitch_rad = None
         self._has_profile = False
         self._profile_key = (0, 0, 0, 0.0, 0.0)
         self._velocities = []
@@ -1439,6 +1630,7 @@ class TrajectoryFollower:
         acceleration, target_speed = self._pid_longitudinal(
             plan_in_rig, current_speed_mps, dt_s
         )
+        acceleration = self._slope_compensated(acceleration)
         throttle, brake = self._pedals(acceleration, current_speed_mps, gear)
         return VehicleCommand(
             throttle=throttle,
@@ -1554,7 +1746,7 @@ class TrajectoryFollower:
             return self._previous_steer
 
         # Rig frame is right-handed (positive angle = left); CARLA steers positive right.
-        command = -steer_command(angle, self._config)
+        command = -self.steer_command(angle, speed_mps)
 
         max_delta = self._config.max_steer_rate * max(dt_s, 0.0)
         if max_delta > 0.0:
@@ -1594,6 +1786,16 @@ class TrajectoryFollower:
             self._yaw_rate_trim,
         )
         return self._yaw_rate_trim
+
+    def _slope_compensated(self, acceleration: float) -> float:
+        """``applySlopeCompensation``: *acceleration* plus what gravity takes off the
+        vehicle at its (low-passed, clamped) pitch, forward."""
+        config = self._config
+        pitch = self._pitch_rad
+        if not config.enable_slope_compensation or pitch is None:
+            return acceleration
+        pitch = min(max(pitch, config.min_pitch_rad), config.max_pitch_rad)
+        return acceleration + GRAVITY_MPS2 * math.sin(pitch)
 
     def _pedals(
         self, acceleration: float, current_speed_mps: float, gear: int
@@ -1939,8 +2141,8 @@ class TrajectoryFollower:
         stop_dist: float,
         dt: float,
     ) -> Tuple[float, float]:
-        """``calcCtrlCmd``: ``(acceleration, speed)`` to command, without slope
-        compensation (the plan carries no pitch the follower could use)."""
+        """``calcCtrlCmd``: ``(acceleration, speed)`` to command, before the slope
+        compensation (:meth:`_slope_compensated`, applied by the caller)."""
         config = self._config
         target = trajectory[target_index]
         if self._state == STOPPED:
@@ -2226,6 +2428,7 @@ class TrajectoryFollower:
         asked, target_speed = self._time_indexed_longitudinal(
             plan_in_rig, now_us, current_speed_mps, dt_s
         )
+        asked = self._slope_compensated(asked)
         throttle, brake = self._pedals(asked, current_speed_mps, gear)
 
         return VehicleCommand(

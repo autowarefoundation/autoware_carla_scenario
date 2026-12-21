@@ -40,6 +40,7 @@ from .traffic.parameters import (
     Spread,
     VehicleParameters,
 )
+from .value_text import shown
 
 __all__ = [
     "ServerConfig",
@@ -88,12 +89,16 @@ class ServerConfig:
     #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras and LiDARs.
+    #: and cached), and refuses cameras and LiDARs.  ``in_process`` is
+    #: mini-carla running in this interpreter (the in-browser preview under
+    #: Pyodide, #3570): registered by typesafe_carla's Pyodide build in the
+    #: entry point group ``autoware_carla_scenario.in_process_simulator``,
+    #: given the run's map, and never launched.
     backend: str = "carla"
 
-    #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
-    #: simulator offers as maps as well as the run's own; *None*: only the
-    #: run's map and the built-in ``GridTown``.
+    #: With ``backend: mini_carla`` or ``in_process``, a directory of
+    #: ``<Name>.xodr`` files the simulator offers as maps as well as the
+    #: run's own; *None*: only the run's map and the built-in ``GridTown``.
     mini_carla_maps_dir: str | None = None
 
     #: Cooldown (seconds) between consecutive scenario runs.  Gives the
@@ -215,9 +220,12 @@ class MapConfig:
     overwrite_xodr: bool = False
 
     #: Lanelet IDs a sweep leaves out, typically lanelets without a matching
-    #: 3D model in CARLA that fail to spawn on.  Nothing reads it but the
-    #: sweep constraints that name it (``${map.no_3d_model_lanelet_ids}``);
-    #: ``autoware_carla_scenario.tools.detect_no_3d_model_lanelets`` finds them.
+    #: 3D model in CARLA that fail to spawn on.  Nothing reads it but what
+    #: names it (``${map.no_3d_model_lanelet_ids}``): the sweep constraints and
+    #: ``sweep.exclude``, and a declarative scenario's
+    #: ``scenario.route_exclude``, which keeps an unexpanded run's route off
+    #: them (#3835); ``autoware_carla_scenario.tools.detect_no_3d_model_lanelets``
+    #: finds them.
     no_3d_model_lanelet_ids: List[int] = field(default_factory=list)
 
     #: The CARLA content pack the map is mounted from, shared through
@@ -326,6 +334,66 @@ class EgoVehicleConfig:
     native_autoware_interface: bool = False
 
 
+#: The ``walker_type`` values naming no blueprint but a walker of the server,
+#: chosen when the pedestrian spawns: ``pedestrian_entity``'s ``ANY_WALKER``,
+#: ``ANY_CHILD`` and ``ANY_ADULT`` (spelled out: this module imports no CARLA).
+_ANY_WALKER_TYPES = ("auto", "auto:child", "auto:adult")
+
+
+def _blueprint_text(key: str, value: Any) -> str:
+    """*value* of the blueprint setting *key*, refused unless non-empty text,
+    as ``ego.vehicle_type`` is (#2294): ``''``, ``false`` or ``5`` would
+    otherwise reach CARLA's blueprint library as is."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            f"{key} must be a CARLA blueprint id (non-empty text), got {shown(value)}"
+        )
+    return value
+
+
+def vehicle_type_setting(key: str, value: Any, default: str) -> str:
+    """The vehicle blueprint setting *key* (``ego.vehicle_type``, an NPC's
+    ``vehicle_type``): *default* when null (#2143), else a ``vehicle.*``
+    blueprint id -- the only ids the vehicle spawn takes
+    (``entity._spawn.spawn_vehicle_actor``, which looks it up among the
+    server's ``vehicle.*`` blueprints) -- so a value it would refuse once
+    CARLA and the ego are up is refused before the run (#3880).
+
+    Raises:
+        ValueError: naming *key*, for a value that is not text, is blank, or
+            names no vehicle (``walker.pedestrian.0015``).
+    """
+    if value is None:
+        return default
+    text = _blueprint_text(key, value)
+    if not text.startswith("vehicle."):
+        raise ValueError(f"{key} must be a vehicle.* blueprint id, got {shown(text)}")
+    return text
+
+
+def walker_type_setting(key: str, value: Any, default: str) -> str:
+    """The pedestrian blueprint setting *key*: *default* when null (#2143),
+    else a ``walker.*`` blueprint id or one of ``auto``, ``auto:child`` and
+    ``auto:adult`` -- what ``entity.pedestrian_entity.PedestrianEntityConfig``
+    takes -- so a value it would refuse once CARLA and the ego are up
+    (``vehicle.tesla.model3``) is refused before the run (#3880).
+
+    Raises:
+        ValueError: naming *key*, for a value that is not text, is blank, or
+            names no walker.
+    """
+    if value is None:
+        return default
+    text = _blueprint_text(key, value)
+    if text not in _ANY_WALKER_TYPES and not text.startswith("walker."):
+        choices = ", ".join(repr(choice) for choice in _ANY_WALKER_TYPES)
+        raise ValueError(
+            f"{key} must be a walker.* blueprint id or one of {choices}, "
+            f"got {shown(text)}"
+        )
+    return text
+
+
 def _npc_number(key: str, value: float, default: float) -> float:
     """*value*, an NPC's float field as its mapping held it, as a ``float``.
 
@@ -356,7 +424,7 @@ class NpcVehicleConfig:
     #: Longitudinal offset along the lanelet centerline.
     spawn_s: float = 0.0
 
-    #: CARLA vehicle blueprint ID.
+    #: CARLA vehicle blueprint ID: a ``vehicle.*`` one; null is this default.
     vehicle_type: str = "vehicle.mini.cooper"
 
     #: Initial speed in km/h applied after warm-up: finite, 0 or more.
@@ -371,8 +439,11 @@ class NpcVehicleConfig:
         string or anything else that is no number (#2193; a null one is the
         default, as elsewhere, #2143): a NaN pose fails far from the
         key behind it, a negative or NaN speed leaves the NPC still with no
-        error and an infinite one breaks its physics.  Each would otherwise
-        fail the run in ``setup()``, once CARLA, the map and the ego are up.
+        error and an infinite one breaks its physics; and a ``vehicle_type``
+        that is no ``vehicle.*`` blueprint id (:func:`vehicle_type_setting`:
+        not text, blank, a walker's; null is the default, #3880).  Each would
+        otherwise fail the run in ``setup()``, once CARLA, the map and the ego
+        are up.
 
         Raises:
             ValueError: naming the field.
@@ -399,6 +470,11 @@ class NpcVehicleConfig:
                 "initial_speed_kmh must be finite and at least 0, "
                 f"got {self.initial_speed_kmh}"
             )
+        # Null is the default; anything else a vehicle.* blueprint id, which
+        # the spawn would otherwise refuse once CARLA is up (#3880).
+        self.vehicle_type = vehicle_type_setting(
+            "vehicle_type", self.vehicle_type, "vehicle.mini.cooper"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -491,6 +567,7 @@ class DriverActorSensorSpec:
     logical_id: str = "actor_sensor"
     position_x: float = 0.0
     position_y: float = 0.0
+    position_z: float = 1.6
     yaw: float = 0.0
     horizontal_fov_deg: float = 360.0
     range_m: float = 100.0
@@ -535,7 +612,8 @@ class DriverControlSpec:
     (``max_steer_angle_rad``, ``yaw_rate_trim_limit_rad``), not both: one
     angle set both ways is refused.  Each is ``None`` here, the controller's
     default (the server's full lock, 53 degrees on CARLA 1.0 and 56 on 0.10,
-    and 25 degrees), so that an override of either one works (#2241).
+    and 25 degrees; the pitch limits, ``max_pitch_*`` and ``min_pitch_*``, 0.1 and
+    -0.1 rad), so that an override of either one works (#2241).
     ``steer_exponent`` is ``None`` too, the server's (1 on CARLA 1.0, 2 on
     0.10; carla_release).
     """
@@ -614,6 +692,12 @@ class DriverControlSpec:
     ego_nearest_dist_threshold: float = 3.0
     ego_nearest_yaw_threshold: float = 1.046
     accel_lowpass_gain: float = 0.9
+    enable_slope_compensation: bool = True
+    lpf_pitch_gain: float = 0.8
+    max_pitch_deg: Optional[float] = None
+    max_pitch_rad: Optional[float] = None
+    min_pitch_deg: Optional[float] = None
+    min_pitch_rad: Optional[float] = None
     speed_kp: float = 1.0
     speed_ki: float = 0.1
     integral_limit: float = 3.0
@@ -643,6 +727,10 @@ class DriverConfig:
     #: :attr:`address` -- ``route_follower``, or ``package.module:Class`` -- or
     #: ``None`` to dial a policy already serving there.
     policy: str | None = None
+
+    #: A YAML file of the keyword arguments :attr:`policy` is built with, or
+    #: ``None`` for none.  See :attr:`DriverClientConfig.policy_settings`.
+    policy_settings: str | None = None
 
     #: How the run reaches the policy: ``tcp`` (the default), ``unix`` (a Unix
     #: socket), or ``direct`` (in-process calls carrying the same serialized
@@ -715,7 +803,9 @@ class DriverConfig:
     actor_sensors: list[DriverActorSensorSpec] = field(default_factory=list)
 
     #: Whether a road user hidden behind another from every sensor of
-    #: ``actor_sensors`` goes unreported (planar; buildings hide nothing).
+    #: ``actor_sensors`` goes unreported: road users and props hide one
+    #: another by their footprints, and the map's static background (a content
+    #: pack's point cloud map), where it has one, hides them too.
     actor_occlusion: bool = False
 
     #: Seed handed to the policy in ``start_session``; ``null`` hands it the
@@ -733,26 +823,29 @@ class DriverConfig:
 
     #: Where the world's map is written at scenario start, as
     #: ``<map_dir>/<map_id>/``, for the policy to read from its own copy; every
-    #: light is then sent with where to stop for it.  ``null`` writes no map.
-    #: Needs roadgen (the ``map`` extra).
-    map_dir: str | None = None
+    #: light is then sent with where to stop for it.  ``null`` (the default)
+    #: writes it to the user's cache
+    #: (``~/.cache/autoware_carla_scenario/driver_maps``), ``false`` writes no
+    #: map and sends no lights.  See :attr:`DriverClientConfig.map_dir`.
+    map_dir: str | bool | None = None
 
     #: The formats to write, by roadgen exporter name.
     map_formats: list[str] = field(default_factory=lambda: ["lanelet2"])
 
     #: A local Lanelet2 (``.osm``) file written into the map set as it is,
     #: instead of the one roadgen converts from the world's OpenDRIVE.  ``null``
-    #: converts it with roadgen.  Needs ``map_dir``.  It carries no roadgen
+    #: converts it with roadgen.  Needs a map (``map_dir`` not false).  It carries no roadgen
     #: trace, so stop lines resolved against it name no lanelets.
     lanelet2_path: str | None = None
 
     #: Whether every drive also carries the run so far as a T4Scene, the scene
-    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs
-    #: :attr:`map_dir` and :attr:`send_renderer_data`.  See
+    #: exchange format of tier4/T4Scene (docs/t4_scene.md).  Needs a map
+    #: (:attr:`map_dir` not false) and :attr:`send_renderer_data`.  See
     #: :attr:`DriverClientConfig.t4_scene`.
     t4_scene: bool = False
 
-    #: How far back a scene reaches, in seconds, the current row aside.
+    #: How far back a scene reaches, in seconds, the current row aside: a
+    #: multiple of the 0.1 s between its rows.
     t4_scene_history_s: float = 3.0
 
     #: The ego's wheel base in the scenes' ego shape; ``null`` leaves it out.
@@ -837,8 +930,9 @@ class SweepConfig:
     #: scenarios from the ODD"): ``count``, ``seed``, ``strategy``
     #: (``uniform`` or ``coverage``), ``odd``, ``coverage_from``, ``knobs``,
     #: and ``flaky`` (a flaky search learning from ``coverage_from``'s runs).
-    #: Empty draws nothing.
-    odd_sample: dict[str, Any] = field(default_factory=dict)
+    #: ``None`` (null) draws nothing; ``{}`` draws with every field at its
+    #: default, as ``{count: null}`` does (#3827).
+    odd_sample: dict[str, Any] | None = None
 
     #: How many times each case runs, each time with values of its own drawn
     #: from the distributions in ``constraints`` (``type: uniform`` or

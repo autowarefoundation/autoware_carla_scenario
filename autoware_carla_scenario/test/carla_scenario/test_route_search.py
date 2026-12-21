@@ -57,6 +57,15 @@ def _junction(**kw: Any) -> dict[str, Any]:
     return {"kind": "junction", **kw}
 
 
+def _ends(
+    road: tuple[Any, Any], length_max: float, **lane: Any
+) -> list[tuple[Any, float]]:
+    """``(lanelet ids, end_s)`` of each match of a lone lane segment at most
+    *length_max* m long, with *lane*'s other attributes."""
+    matches = _find(road, segments=[_lane(length={"max": length_max}, **lane)])
+    return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
+
+
 # ---------------------------------------------------------------------------
 # The search, read
 # ---------------------------------------------------------------------------
@@ -127,6 +136,18 @@ class TestParsing:
             ({"segments": [_lane(length={"min": 9, "max": 3})]}, "above its max"),
             ({"segments": [_lane(shape="wiggly")]}, "shape must be one of"),
             ({"segments": [_junction(traffic_light="maybe")]}, "traffic_light"),
+            ({"segments": [_lane(private="maybe")]}, "private"),
+            ({"segments": [_junction(private="maybe")]}, "private"),
+            (
+                {
+                    "segments": [
+                        _junction(
+                            paths=[{"approach": "left", "turn": "left", "private": 1}]
+                        )
+                    ]
+                },
+                "private",
+            ),
             ({"segments": [_lane(lanes_left={"min": 1.5})]}, "a count"),
             ({"segments": [_lane(lanes_left=1.5)]}, "lanes_left is a count"),
             ({"segments": [_lane(lanes_right=2.5)]}, "lanes_right is a count"),
@@ -135,6 +156,20 @@ class TestParsing:
                 r"segments\[0\]\.length: a range bound must be finite",
             ),
             ({"segments": [_lane()], "max_matches": 0}, "max_matches"),
+            ({"segments": [_lane()], "ego_stops": {"ds": 1}}, "ego_stops must be"),
+            ({"segments": [_lane()], "ego_stops": [{"at": 1}]}, "does not take"),
+            (
+                {"segments": [_lane()], "ego_stops": [{"dwell_s": 0}]},
+                r"ego_stops\[0\]\.dwell_s must be positive",
+            ),
+            (
+                {"segments": [_lane()], "ego_stops": [{"ds": float("nan")}]},
+                r"ego_stops\[0\]\.ds must be finite",
+            ),
+            (
+                {"segments": [_lane()], "ego_stops": [{"anchor": "kerb"}]},
+                "not a route anchor",
+            ),
             ({"segments": [_lane()], "colour": 1}, "does not take"),
         ],
     )
@@ -162,6 +197,50 @@ class TestParsing:
         # A junction segment is not grown to a default max: its min stands.
         spec = parse_route_search({"segments": [_junction(length={"min": 400})]})
         assert spec.segments[0].length.min == 400.0
+
+    @pytest.mark.parametrize("key", ["sight_left", "sight_offside"])
+    @pytest.mark.parametrize("sight", [{"min": 150}, {"min": 150, "max": 200}, 150])
+    def test_a_sight_min_beyond_the_measured_reach_is_refused(
+        self, key: str, sight: Any
+    ) -> None:
+        """#3730: a sight distance is measured 100 m down an approach at
+        most, so a longer min could never be met -- the search measured
+        every junction's point cloud and matched none.  A bare number is
+        that min too."""
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_lane(), _junction(**{key: sight})]})
+        assert str(error.value) == (
+            f"segments[1].{key}.min 150 m is above the 100 m a sight distance "
+            "is measured to"
+        )
+
+    def test_a_negative_sight_max_is_refused(self) -> None:
+        # #3730: a sight distance is never below 0.
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_junction(sight_right={"max": -5})]})
+        assert str(error.value) == "segments[0].sight_right.max must not be negative"
+
+    @pytest.mark.parametrize(
+        ("sight", "asked"),
+        [
+            ({"min": 100}, True),
+            (100, True),
+            ({"max": 0}, True),
+            (0, True),
+            # Holds every sight distance: taken, and parsed as asking nothing.
+            ({"min": 0, "max": 150}, False),
+        ],
+    )
+    def test_a_sight_the_search_can_meet_is_taken(
+        self, sight: Any, asked: bool
+    ) -> None:
+        # A lane seen all the way measures exactly 100 m, a corner blind
+        # from the start 0 m (lane_sight).
+        (junction,) = parse_route_search(
+            {"segments": [_junction(sight_left=sight)]}
+        ).segments
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.sight_left.is_set is asked
 
     @pytest.mark.parametrize(
         "length", [{"min": 300}, {"min": 400, "max": 500}, {"min": 0}, {}]
@@ -243,6 +322,8 @@ class TestParsing:
             ("max_matches", 2.5, r"^max_matches must be a whole number"),
             ("max_matches", False, r"^max_matches must be a whole number"),
             ("seed", 7.5, r"^seed must be a whole number"),
+            ("ego_spawn_d_lane", 0.5, r"^ego_spawn_d_lane must be a whole number"),
+            ("ego_spawn_d_lane", True, r"^ego_spawn_d_lane must be a whole number"),
         ],
     )
     def test_a_malformed_ego_or_count_names_its_field(
@@ -255,6 +336,65 @@ class TestParsing:
         # The authoring model refuses what the run would.
         with pytest.raises(ValueError, match=field):
             RouteSearch.model_validate(search)
+
+    def test_the_ego_may_stop_on_the_way(self) -> None:
+        """#3528: a bus stop, as a place along the route and a dwell."""
+        search = {
+            "segments": [_lane()],
+            "ego_stops": [{"anchor": "end", "ds": -30, "offset": -1, "dwell_s": 15}],
+        }
+        (stop,) = parse_route_search(search).ego_stops
+        assert (stop.anchor, stop.ds, stop.offset, stop.dwell_s) == (
+            "end",
+            -30.0,
+            -1.0,
+            15.0,
+        )
+        (default,) = parse_route_search(
+            {"segments": [_lane()], "ego_stops": [{}]}
+        ).ego_stops
+        assert (default.anchor, default.ds, default.dwell_s) == (None, 0.0, 10.0)
+        # The document keeps them, and hands them to the search.
+        sweep = RouteSearch.model_validate(search).to_sweep_dict()
+        assert sweep["ego_stops"] == [
+            {
+                "anchor": "end",
+                "ds": -30.0,
+                "offset": -1.0,
+                "dwell_s": 15.0,
+            }
+        ]
+        # A side other than the default is written.
+        search["ego_stops"][0]["side"] = "kerb"
+        assert (
+            RouteSearch.model_validate(search).to_sweep_dict()["ego_stops"][0]["side"]
+            == "kerb"
+        )
+        # None: the search is written as it was.
+        assert (
+            "ego_stops"
+            not in RouteSearch.model_validate({"segments": [_lane()]}).to_sweep_dict()
+        )
+        for bad in ({"dwell_s": 0}, {"ds": True}, {"anchor": "kerb"}):
+            with pytest.raises(ValueError):
+                RouteSearch.model_validate({"segments": [_lane()], "ego_stops": [bad]})
+
+    def test_the_ego_may_spawn_lanes_across_from_the_route(self) -> None:
+        """#3515: an ego that must change lanes to follow the route."""
+        assert parse_route_search({"segments": [_lane()]}).ego_spawn_d_lane == 0
+        for d_lane in (1, -2):
+            search = {"segments": [_lane()], "ego_spawn_d_lane": d_lane}
+            assert parse_route_search(search).ego_spawn_d_lane == d_lane
+            # The document keeps it, and hands it to the search.
+            sweep = RouteSearch.model_validate(search).to_sweep_dict()
+            assert sweep["ego_spawn_d_lane"] == d_lane
+        # On the route (the default), the search is written as it was.
+        assert (
+            "ego_spawn_d_lane"
+            not in RouteSearch.model_validate(
+                {"segments": [_lane()], "ego_spawn_d_lane": 0}
+            ).to_sweep_dict()
+        )
 
     @pytest.mark.parametrize("field", ["match_index", "max_matches", "seed"])
     @pytest.mark.parametrize("blank", ["", "  "])
@@ -456,6 +596,71 @@ class TestJunctions:
         assert match.end_s == pytest.approx(20.0)
         assert match.length == pytest.approx(out.end)
 
+    @pytest.mark.parametrize(
+        ("arrow", "has_arrow", "no_arrow"),
+        [
+            # A right-turn arrow: only the right turn from W has an arrow for it.
+            ("right", {rm.J[("W", "S")]}, {rm.J[("W", "N")], rm.J[("W", "E")]}),
+            # Straight on is "up"; a joined value names each way it shows.
+            ("up_left", {rm.J[("W", "N")], rm.J[("W", "E")]}, {rm.J[("W", "S")]}),
+            # No arrow bulb at all: every signalised way is one without.
+            (None, set(), {rm.J[("W", "N")], rm.J[("W", "E")], rm.J[("W", "S")]}),
+        ],
+    )
+    def test_a_traffic_light_with_an_arrow_for_the_turn(
+        self, arrow: str | None, has_arrow: set[int], no_arrow: set[int]
+    ) -> None:
+        lanelet_map = rm.crossroads(arrow=arrow)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+
+        def ways(value: str) -> set[int]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(traffic_light="yes", traffic_light_arrow=value),
+                    _lane(length={"max": 20}),
+                ],
+            )
+            return {m.segments[1].lanelet_ids[0] for m in matches}
+
+        assert ways("yes") == has_arrow
+        assert ways("no") == no_arrow
+
+    @pytest.mark.parametrize("value", ["yes", "no"])
+    def test_an_arrow_or_none_asks_for_a_signal(self, value: str) -> None:
+        # Only the W approach is signalised: neither answer about an arrow
+        # matches the unsignalised ways in from N, E and S (#3541).  The
+        # "yes" case is a regression guard: it passed before the fix too.
+        lanelet_map = rm.crossroads(arrow="right")
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+
+        def ways(**junction: str) -> set[int]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(**junction),
+                    _lane(length={"max": 20}),
+                ],
+            )
+            return {m.segments[1].lanelet_ids[0] for m in matches}
+
+        signalised = {rm.J[("W", "N")], rm.J[("W", "E")], rm.J[("W", "S")]}
+        assert ways(traffic_light="no")  # The map has unsignalised ways.
+        found = ways(traffic_light_arrow=value)
+        assert found and found <= signalised
+        assert found == ways(traffic_light="yes", traffic_light_arrow=value)
+        assert not ways(traffic_light="no", traffic_light_arrow=value)
+
+    def test_an_arrow_for_the_turn_is_read(self) -> None:
+        spec = parse_route_search({"segments": [_junction(traffic_light_arrow="yes")]})
+        junction = spec.segments[0]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.traffic_light_arrow == "yes"
+        with pytest.raises(ValueError, match="traffic_light_arrow"):
+            parse_route_search({"segments": [_junction(traffic_light_arrow="maybe")]})
+
     def test_unsignalised_left_turns_are_all_found(self, road: tuple[Any, Any]) -> None:
         matches = _find(
             road,
@@ -543,6 +748,12 @@ class TestJunctions:
 
 
 class TestLanes:
+    @pytest.fixture(scope="class")
+    def junction_stops(self) -> tuple[Any, Any]:
+        """The crossroads with its stop lines on the junction lanelets."""
+        lanelet_map = rm.crossroads(junction_stop_x=-10.0)
+        return lanelet_map, rm.routing_graph(lanelet_map)
+
     def test_lanes_beside_and_stop_lines(self, road: tuple[Any, Any]) -> None:
         matches = _find(
             road,
@@ -551,7 +762,7 @@ class TestLanes:
                     length={"max": 100},
                     lanes_right={"min": 1},
                     lanes_left={"max": 0},
-                    stop_line="yes",
+                    stop_line="no",
                     traffic_light_stop_line="yes",
                 ),
                 _junction(turn="straight"),
@@ -562,25 +773,82 @@ class TestLanes:
         ]
         assert matches[0].start_s == 0.0  # 100 m: the whole road
 
-    @pytest.mark.parametrize("key", ["stop_line", "traffic_light_stop_line"])
-    def test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end(
-        self, road: tuple[Any, Any], key: str
+    def test_a_last_segment_ends_at_a_stop_line_within_the_window_of_its_end(
+        self, road: tuple[Any, Any]
     ) -> None:
-        """W_IN2's stop line is 48 m along it: a segment from the start of
-        the road, W_IN1, that ends 30 m into W_IN2 has not reached it, one
-        that ends 49 m in has (#2807)."""
-
-        def ends(length_max: float, value: str) -> list[tuple[Any, float]]:
-            matches = _find(
-                road, segments=[_lane(length={"max": length_max}, **{key: value})]
-            )
-            return [(m.lanelet_ids, round(m.end_s, 6)) for m in matches]
-
+        """W_IN2's light has its stop line 48 m along it.  A segment from the
+        start of the road, W_IN1, that ends 30 m into W_IN2 is 18 m short of
+        it and has none; one ending 45 m in is 3 m short of it, so near that
+        the ego stops at the line before it reaches the end (#3776); one
+        ending 49 m in has passed it by 1 m (#2807)."""
         road_in = (rm.W_IN1, rm.W_IN2)
-        assert ends(80.0, "yes") == []
-        assert (road_in, 30.0) in ends(80.0, "no")
-        assert ends(99.0, "yes") == [(road_in, 49.0)]
-        assert (road_in, 49.0) not in ends(99.0, "no")
+        assert _ends(road, 80.0, traffic_light_stop_line="yes") == []
+        assert (road_in, 30.0) in _ends(road, 80.0, traffic_light_stop_line="no")
+        assert _ends(road, 95.0, traffic_light_stop_line="yes") == [(road_in, 45.0)]
+        assert (road_in, 45.0) not in _ends(road, 95.0, traffic_light_stop_line="no")
+        assert _ends(road, 99.0, traffic_light_stop_line="yes") == [(road_in, 49.0)]
+        assert (road_in, 49.0) not in _ends(road, 99.0, traffic_light_stop_line="no")
+        # A traffic light's stop line is no stop line no light governs.
+        assert _ends(road, 99.0, stop_line="yes") == []
+
+    @pytest.mark.parametrize(
+        ("stop_x", "reached"),
+        [(-12.0, True), (-10.0, True), (-8.5, True), (-5.0, True), (-1.0, False)],
+    )
+    def test_a_stop_line_at_the_entry_of_the_junction_it_leads_into(
+        self, stop_x: float, reached: bool
+    ) -> None:
+        """Autoware maps put the stop line on the junction lanelet: the lane
+        leading into the junction ends at it when it lies before the junction
+        lanelet's start or before the way through the junction first meets a
+        conflicting lanelet (the N-S lane, at x = -1.75), however far in
+        (#3776).  Past that it is the junction's own line."""
+        lanelet_map = rm.crossroads(junction_stop_x=stop_x)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        into_w = (rm.W_IN1, rm.W_IN2, rm.J[("W", "E")])
+
+        def found(**stops: str) -> bool:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"max": 100}, lanes_left={"max": 0}, **stops),
+                    _junction(turn="straight"),
+                ],
+            )
+            return into_w in [m.lanelet_ids for m in matches]
+
+        assert found(traffic_light_stop_line="yes") is reached
+        assert found(traffic_light_stop_line="no") is not reached
+        # The light's line is never a stop line no light governs.
+        assert found(stop_line="no")
+
+    def test_a_stop_sign_s_line_at_the_junction_entry(
+        self, junction_stops: tuple[Any, Any]
+    ) -> None:
+        matches = _find(
+            junction_stops,
+            segments=[
+                _lane(stop_line="yes", traffic_light_stop_line="no"),
+                _junction(turn="straight"),
+            ],
+        )
+        assert [m.lanelet_ids for m in matches] == [(rm.S_IN, rm.J[("S", "N")])]
+
+    def test_a_last_lane_run_to_a_junction_ends_at_its_entry_stop_line(
+        self, junction_stops: tuple[Any, Any]
+    ) -> None:
+        """A last segment run to its last lanelet's end stops where the
+        junction after it starts: at a stop line a junction lanelet owns at
+        its entry.  Cut short part-way, it reads its last lanelet only:
+        :meth:`test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end`."""
+        into_w = ((rm.W_IN1, rm.W_IN2), 50.0)  # W_IN2's end: the lit junction
+        assert into_w in _ends(junction_stops, 100.0, traffic_light_stop_line="yes")
+        assert into_w not in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
+        # S_IN runs to the stop sign's line, 0.5 m into the junction.
+        into_s = ((rm.S_IN,), 100.0)
+        assert into_s in _ends(junction_stops, 100.0, stop_line="yes")
+        assert into_s not in _ends(junction_stops, 100.0, stop_line="no")
+        assert into_s in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
 
     def test_no_lane_beside(self, road: tuple[Any, Any]) -> None:
         matches = _find(road, segments=[_lane(lanes_right={"max": 0}, stop_line="yes")])
@@ -1047,6 +1315,32 @@ class TestExpansion:
         assert len(through) < len(every)
         assert all(f"scenario.route.case_count={len(through)}" in c for c in through)
 
+    def test_exclude_matches_an_integer_against_the_float_spawn_s(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # A route match writes ego.spawn_s as a float; an exclude written as
+        # an integer still names it (#3795).
+        search = {"segments": [_junction(turn="right")], "ego_spawn_s": 5.0}
+        every = expand_sweep({"route": search}, road[0])
+        assert every
+        spawn_s = {o for c in every for o in c if o.startswith("ego.spawn_s=")}
+        assert spawn_s == {"ego.spawn_s=5.0"}
+
+        assert (
+            expand_sweep({"route": search, "exclude": {"ego.spawn_s": [5]}}, road[0])
+            == []
+        )
+        # ...and a float names the integer lanelet id it equals.
+        spawn_id = next(o for o in every[0] if o.startswith("ego.spawn_lanelet_id="))
+        kept = expand_sweep(
+            {
+                "route": search,
+                "exclude": {"ego.spawn_lanelet_id": [float(spawn_id.split("=")[1])]},
+            },
+            road[0],
+        )
+        assert not any(spawn_id in case for case in kept)
+
     def test_a_spawn_past_the_route_drops_the_case(self, road: tuple[Any, Any]) -> None:
         cases = expand_sweep(
             {"route": {"segments": [_junction(turn="right")], "ego_spawn_s": 500.0}},
@@ -1114,6 +1408,32 @@ def nishishinjuku() -> tuple[Any, Any]:
 
 
 class TestNishishinjuku:
+    def test_right_turns_with_and_without_an_arrow_for_them(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        def ways(value: str, light: str = "yes") -> set[tuple[int, ...]]:
+            matches = _find(
+                nishishinjuku,
+                segments=[
+                    _lane(length={"min": 30, "max": 60}),
+                    _junction(
+                        turn="right", traffic_light=light, traffic_light_arrow=value
+                    ),
+                    _lane(length={"min": 20, "max": 40}),
+                ],
+                max_matches=200,
+            )
+            return {m.segments[1].lanelet_ids for m in matches}
+
+        # The map has right-turn arrows at some of its signals and not others.
+        with_arrow, without = ways("yes"), ways("no")
+        assert with_arrow and without
+        assert not with_arrow & without
+        # "no" is a signalised turn without an arrow: not one of the map's
+        # unsignalised right turns as well (#3541).
+        assert ways("any", light="no")
+        assert ways("no", light="any") == without
+
     def test_a_signalised_right_turn_with_crossing_traffic(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:
@@ -1148,35 +1468,42 @@ class TestNishishinjuku:
             assert way.turn == "right"
 
     @pytest.mark.parametrize("key", ["stop_line", "traffic_light_stop_line"])
-    def test_a_last_segment_ends_at_or_past_its_stop_line(
+    def test_a_last_segment_ends_within_the_window_of_its_stop_line(
         self, nishishinjuku: tuple[Any, Any], key: str
     ) -> None:
-        """Cut by its maximum part-way into its last lanelet, the segment ends
-        no earlier than a stop line on it (#2807)."""
-        from autoware_carla_scenario.trajectory.relative_lane import _arc
-        from autoware_carla_scenario.utils.stop_line import (
-            _collect_stop_lines_from_reg_elems,
+        """A last segment asking for a stop line ends within
+        :data:`STOP_LINE_WINDOW_M` of one (a line at a junction's entry read
+        at that entry), cut short or run to a junction (#3776)."""
+        from autoware_carla_scenario.route.geometry import MapFeatures
+        from autoware_carla_scenario.route.stop_index import (
+            STOP_LINE_WINDOW_M,
+            TRAFFIC_LIGHT,
+            UNSIGNALISED_KINDS,
         )
 
         segments = [
             _lane(length={"min": 30, "max": 60}),
             _junction(),
-            _lane(length={"min": 10, "max": 20}, **{key: "yes"}),
+            _lane(length={"min": 10, "max": 80}, **{key: "yes"}),
         ]
         matches = _find(nishishinjuku, segments=segments, max_matches=1000)
         assert matches
-        layer = nishishinjuku[0].laneletLayer
+        features = MapFeatures(*nishishinjuku)
+        kinds = UNSIGNALISED_KINDS if key == "stop_line" else {TRAFFIC_LIGHT}
         for match in matches:
-            last = layer[match.lanelet_ids[-1]]
-            where = []
-            for line in _collect_stop_lines_from_reg_elems(
-                last.regulatoryElements, set()
-            ):
-                points = [(float(p.x), float(p.y)) for p in line]
-                x = sum(p[0] for p in points) / len(points)
-                y = sum(p[1] for p in points) / len(points)
-                where.append(_arc(last, x, y)[0])
-            assert min(where) <= match.end_s + 0.1, (match.lanelet_ids, match.end_s)
+            ids = match.segments[-1].lanelet_ids
+            way: list[Any] = [features.lanelet(i) for i in ids]
+            end = sum(features.length(ll) for ll in way[:-1]) + match.end_s
+            found = features.stop_lines.next_stop_line(
+                way,
+                max(0.0, end - STOP_LINE_WINDOW_M),
+                kinds=kinds,
+                then_any=True,
+                boundary=True,
+            )
+            assert found is not None, (match.lanelet_ids, match.end_s)
+            gap = max(0.0, end - STOP_LINE_WINDOW_M) + found.distance - end
+            assert abs(gap) <= STOP_LINE_WINDOW_M + 1e-6, (match.lanelet_ids, gap)
         keys = [(m.lanelet_ids, m.start_s, m.end_s) for m in matches]
         assert keys == sorted(keys)
         assert [m.index for m in matches] == list(range(len(matches)))
@@ -1198,6 +1525,71 @@ class TestNishishinjuku:
         }
         # Japan drives on the left: the opposite road is mostly on the right.
         assert "right" in sides
+
+
+class TestAPrivateArea:
+    """#3517: ``private`` keeps or drops lanelets tagged ``location=private``
+    (a car park, a filling station) -- on the route, and on a junction path."""
+
+    def test_a_route_leaving_a_private_area_for_the_road(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        from autoware_carla_scenario.route.geometry import MapFeatures
+
+        features = MapFeatures(*nishishinjuku)
+        layer = nishishinjuku[0].laneletLayer
+        matches = _find(
+            nishishinjuku,
+            segments=[
+                _lane(private="yes"),
+                _junction(private="yes"),
+                _lane(private="no", length={"min": 10, "max": 40}),
+            ],
+            max_matches=1000,
+        )
+        assert matches
+        for match in matches:
+            inside, way, out = match.segments
+            assert all(features.is_private(layer[i]) for i in inside.lanelet_ids)
+            assert all(features.is_private(layer[i]) for i in way.lanelet_ids)
+            assert not any(features.is_private(layer[i]) for i in out.lanelet_ids)
+
+    def _passing(
+        self, road: tuple[Any, Any], private: str
+    ) -> dict[tuple[int, ...], RouteMatch]:
+        segments = [
+            _lane(length={"min": 20, "max": 60}),
+            _junction(
+                private="no",
+                turn="straight",
+                paths=[{"approach": "right", "turn": "left", "private": private}],
+            ),
+            _lane(length={"min": 10, "max": 40}),
+        ]
+        return {
+            m.lanelet_ids: m for m in _find(road, segments=segments, max_matches=1000)
+        }
+
+    def test_a_path_out_of_a_private_area_across_the_egos_way(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        from autoware_carla_scenario.route.frame import RouteFrame
+        from autoware_carla_scenario.route.geometry import MapFeatures
+        from autoware_carla_scenario.route.positions import crossing_path
+        from autoware_carla_scenario.trajectory.model import RouteCrossingPose
+
+        out_of_private = self._passing(nishishinjuku, "yes")
+        assert out_of_private
+        assert set(out_of_private) <= set(self._passing(nishishinjuku, "any"))
+        features = MapFeatures(*nishishinjuku)
+        layer = nishishinjuku[0].laneletLayer
+        frame = RouteFrame(next(iter(out_of_private.values())), *nishishinjuku)
+        first, _, _ = crossing_path(frame, 0, "right", "left", None, private="yes")
+        assert features.is_private(layer[first])
+        with pytest.raises(ValueError, match="from the road"):
+            crossing_path(frame, 0, "right", "left", None, private="no")
+        with pytest.raises(ValueError, match="private"):
+            RouteCrossingPose(approach="right", private="maybe")
 
 
 # ---------------------------------------------------------------------------
@@ -1896,3 +2288,118 @@ def test_a_lane_turning_past_half_a_turn_keeps_its_side(
         "curved_left": int(shape == "curved_left"),
         "curved_right": int(shape == "curved_right"),
     }
+
+
+class TestJunctionForms:
+    """#3508: a junction by its form, and by which approaches have a way in."""
+
+    CROSSROAD = [0.0, 90.0, 180.0, 270.0]
+    T_JUNCTION = [0.0, 90.0, 180.0]
+    #: A fork: both branches run on 25 deg off straight from the stem.
+    FORK = [180.0, 25.0, -25.0]
+    #: Three arms 120 deg apart.
+    Y_JUNCTION = [180.0, 60.0, -60.0]
+
+    @staticmethod
+    def _ways(
+        arms: list[float], one_way_out: tuple[int, ...] = (), **junction: Any
+    ) -> set[int]:
+        lanelet_map = rm.junction(arms, one_way_out)
+        matches = _find(
+            (lanelet_map, rm.routing_graph(lanelet_map)),
+            segments=[_junction(**junction)],
+        )
+        return {m.segments[0].lanelet_ids[0] for m in matches}
+
+    @pytest.mark.parametrize(
+        ("arms", "form"),
+        [
+            (CROSSROAD, "crossroad"),
+            (T_JUNCTION, "t_junction"),
+            (FORK, "y_junction"),
+            (Y_JUNCTION, "y_junction"),
+        ],
+    )
+    def test_every_way_through_a_junction_has_its_form(
+        self, arms: list[float], form: str
+    ) -> None:
+        every = self._ways(arms)
+        assert every and self._ways(arms, form=form) == every
+        for other in ("crossroad", "t_junction", "y_junction"):
+            if other != form:
+                assert self._ways(arms, form=other) == set()
+
+    def test_a_one_way_arm_is_still_an_arm(self) -> None:
+        # Arm 2 only leaves the junction: the ego from arm 0 has no way in
+        # from the opposite approach, nor anything crossing from it, yet the
+        # junction is a crossroad, not a T.
+        ways: dict[str, Any] = {"one_way_out": (2,), "turn": "right"}
+        assert self._ways(self.CROSSROAD, **ways, approach_from_opposite="no") == {
+            rm.arm_path(0, 1)
+        }
+        assert self._ways(self.CROSSROAD, **ways, crossing_from_opposite="no") >= {
+            rm.arm_path(0, 1)
+        }
+        assert self._ways(self.CROSSROAD, **ways, form="t_junction") == set()
+
+    def test_a_right_turn_from_the_stem_of_a_t(self) -> None:
+        # Arm 1 (north) is the stem; turning right from it heads west.
+        assert self._ways(
+            self.T_JUNCTION,
+            turn="right",
+            form="t_junction",
+            approach_from_opposite="no",
+        ) == {rm.arm_path(1, 2)}
+
+    def test_straight_along_the_bar_of_a_t(self) -> None:
+        # From the east (arm 0) the stem is on the ego's right; from the west
+        # (arm 2) on its left.
+        straight: dict[str, Any] = {"turn": "straight", "form": "t_junction"}
+        assert self._ways(self.T_JUNCTION, **straight) == {
+            rm.arm_path(0, 2),
+            rm.arm_path(2, 0),
+        }
+        assert self._ways(self.T_JUNCTION, **straight, approach_from_left="yes") == {
+            rm.arm_path(2, 0)
+        }
+        assert self._ways(self.T_JUNCTION, **straight, approach_from_right="yes") == {
+            rm.arm_path(0, 2)
+        }
+
+    def test_approaches_of_a_crossroad_all_have_a_way_in(self) -> None:
+        every = self._ways(self.CROSSROAD)
+        for side in ("left", "right", "opposite"):
+            for want, found in (("yes", every), ("no", set())):
+                wanted: dict[str, Any] = {f"approach_from_{side}": want}
+                assert self._ways(self.CROSSROAD, **wanted) == found
+
+    def test_form_and_approaches_are_read(self) -> None:
+        spec = parse_route_search(
+            {
+                "segments": [
+                    _junction(
+                        form="t_junction",
+                        approach_from_left=True,
+                        approach_from_opposite="no",
+                    )
+                ]
+            }
+        )
+        junction = spec.segments[0]
+        assert isinstance(junction, JunctionSegmentSpec)
+        assert junction.form == "t_junction"
+        assert (
+            junction.approach_from_left,
+            junction.approach_from_right,
+            junction.approach_from_opposite,
+        ) == ("yes", "any", "no")
+        assert parse_route_search({"segments": [_junction()]}).segments[0] == (
+            JunctionSegmentSpec()
+        )
+
+    @pytest.mark.parametrize("value", ["roundabout", "T", False, ""])
+    def test_an_unknown_form_is_refused_showing_it(self, value: Any) -> None:
+        with pytest.raises(ValueError) as error:
+            parse_route_search({"segments": [_junction(form=value)]})
+        assert str(error.value).startswith("segments[0].form must be one of [")
+        assert str(error.value).endswith(f"], got {value!r}")

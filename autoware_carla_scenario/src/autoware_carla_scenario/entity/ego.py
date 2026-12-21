@@ -290,12 +290,12 @@ class EgoVehicle(BackendDriven):
         """
         return None
 
-    def driver_sample(self) -> Optional[DriverSample]:
-        """Latest input and plan when the policy uses live T4Scenes."""
-        return None
+    def driver_samples(self) -> tuple[DriverSample, ...]:
+        """Latest plan-bearing input and current observation, in time order."""
+        return ()
 
     def debug_control_output(self) -> Optional[ControlOutput]:
-        """The last target when the driver updates controls independently of plans."""
+        """The latest control target supplied by a driver."""
         return None
 
     def on_scenario_end(self, world: "carla.World") -> None:

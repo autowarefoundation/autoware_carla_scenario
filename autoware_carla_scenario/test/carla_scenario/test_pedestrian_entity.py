@@ -52,13 +52,13 @@ def _document(*, actor_kind: str = "pedestrian", action: str = "walk_straight"):
 class TestKindAndBlueprint:
     def test_a_pedestrian_gets_a_walker_blueprint(self) -> None:
         assert Entity(id="w").kind == "vehicle"
-        assert Entity(id="w", kind="pedestrian").vehicle_type.startswith("walker.")
+        assert Entity(id="w", kind="pedestrian").blueprint.startswith("walker.")
 
     def test_switching_kind_moves_the_blueprint_with_it(self) -> None:
         """Otherwise the card would keep a car's blueprint and fail to spawn."""
         entity = Entity(id="w")
         entity.kind = "pedestrian"
-        assert entity.vehicle_type.startswith("walker.")
+        assert entity.blueprint.startswith("walker.")
 
     def test_a_chosen_blueprint_is_never_overwritten(self) -> None:
         entity = Entity(

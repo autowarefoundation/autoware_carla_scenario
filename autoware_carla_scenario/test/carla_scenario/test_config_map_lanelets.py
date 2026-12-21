@@ -6,14 +6,13 @@ lanelets.  Two checks, both before anything starts and without CARLA:
 
 * ``scenario.required_map`` -- the ``map.name`` a case was written for -- is
   compared with the composed map (``required_map_refusal``, through
-  ``scenario_map_refusal``: a run, a batch, ``scenario-expand`` and the
-  viewer's sweep resolver).
+  ``scenario_map_refusal``: a run, a batch and ``scenario-expand``).
 * every lanelet id a config names is looked up in the Lanelet2 map the run
   resolved (``check_config_lanelets``).
 
 A scenario a glob picked that does not fit the map is skipped with a warning
 instead, and the rest run (``map_fit.skip_off_map_scenarios``): a batch, a
-SLURM batch, ``scenario-expand`` and the viewer's launcher.  A scenario named
+SLURM batch and ``scenario-expand``.  A scenario named
 alone is still refused; a glob whose every scenario is skipped is refused.
 """
 
@@ -26,7 +25,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi.testclient import TestClient
 from omegaconf import OmegaConf
 
 from autoware_carla_scenario import map_fit
@@ -38,8 +36,6 @@ from autoware_carla_scenario.authoring.hydra_config import (
 )
 from autoware_carla_scenario.examples import expand, run
 from autoware_carla_scenario.examples.configs import AdversityConfig
-from autoware_carla_scenario.ui import app as app_module
-from autoware_carla_scenario.ui import runner
 
 from ._exported_config import resolved_config
 from .test_route_authoring import _document as _route_document
@@ -474,47 +470,3 @@ class TestExpandSelection:
     ) -> None:
         assert expand.main(["scenario=adversity/cut_in"]) == 1
         assert "requires map 'Town10HD_Opt'" in capsys.readouterr().err
-
-
-class TestViewerSelection:
-    @pytest.fixture
-    def started(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> list[list[list[str]]]:
-        runs: list[list[list[str]]] = []
-
-        def fake_start_run(overrides_list: list[list[str]], **_: Any) -> bool:
-            runs.append(overrides_list)
-            return True
-
-        monkeypatch.setattr(runner, "start_run", fake_start_run)
-        monkeypatch.setattr(app_module, "BASE_PATH", tmp_path)
-        return runs
-
-    @pytest.fixture
-    def client(self) -> TestClient:
-        return TestClient(app_module.app, base_url="http://127.0.0.1")
-
-    def test_a_glob_s_scenarios_off_the_map_are_not_run(
-        self, started: list[list[list[str]]], client: TestClient
-    ) -> None:
-        response = client.post(
-            "/api/run", json={"scenario": "*/*", "extra_overrides": []}
-        )
-        assert response.json() == {"status": "started"}
-        [jobs] = started
-        names = [job[0].removeprefix("scenario=") for job in jobs]
-        assert names
-        assert not [name for name in names if name.startswith("adversity/")]
-
-    def test_a_glob_whose_every_scenario_is_skipped_is_refused(
-        self, started: list[list[list[str]]], client: TestClient
-    ) -> None:
-        response = client.post(
-            "/api/run", json={"scenario": "adversity/*", "extra_overrides": []}
-        )
-        assert response.status_code == 400
-        assert response.json()["message"].startswith(
-            "no scenario that scenario=adversity/* matches fits map"
-        )
-        assert started == []

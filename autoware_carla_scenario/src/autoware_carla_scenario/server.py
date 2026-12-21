@@ -3,7 +3,9 @@
 ``server.backend`` picks the simulator :class:`CarlaServerManager` launches
 when none answers: ``carla`` (``CarlaUnreal.sh``) or ``mini_carla``, the
 rendering-free traffic simulator released with typesafe_carla (the
-``mini-carla`` executable, installed with the framework; docs/mini_carla.md).
+``mini-carla`` executable, installed with the framework; docs/mini_carla.md),
+or ``in_process``, mini-carla running in this interpreter (Pyodide, #3570;
+:mod:`.in_process`), which nothing launches.
 """
 
 from __future__ import annotations
@@ -28,14 +30,17 @@ from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
 from .carla_release import (
     MINI_CARLA_CLIENT_REF,
+    MINI_CARLA_VERSION_TAG,
     backend_client_problem,
     client_server_mismatch,
+    note_server_version,
 )
 from .dotenv_file import load_run_dotenv
+from .in_process import InProcessSimulator, load_in_process_simulator
 
 # The run's own ``.env`` (the nearest one from the working directory up); the
 # environment wins over it.  ``scenario-setup`` loads the same file the same
-# way, and the viewer its VIEWER_* variables (dotenv_file, #2851).
+# way (dotenv_file, #2851).
 load_run_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -44,8 +49,15 @@ logger = logging.getLogger(__name__)
 BACKEND_CARLA = "carla"
 #: ``server.backend``: mini-carla, the simulator installed with the framework.
 BACKEND_MINI_CARLA = "mini_carla"
+#: ``server.backend``: mini-carla in this interpreter (Pyodide), registered
+#: by a package in the entry point group :data:`.in_process.ENTRY_POINT_GROUP`.
+BACKEND_IN_PROCESS = "in_process"
 #: Every ``server.backend``.
-BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA)
+BACKENDS = (BACKEND_CARLA, BACKEND_MINI_CARLA, BACKEND_IN_PROCESS)
+#: The backends that serve a map given as an ``.xodr`` under its name
+#: (:meth:`CarlaServerManager.serve_map`), rather than have it installed into
+#: a CARLA: mini-carla's, in a process or in this interpreter.
+SERVED_MAP_BACKENDS = (BACKEND_MINI_CARLA, BACKEND_IN_PROCESS)
 
 #: The variable naming the mini-carla executable to run, as the mini_carla
 #: launcher reads it; unset, the one the wheel installed beside this
@@ -60,6 +72,36 @@ def check_backend(backend: str) -> None:
         raise ValueError(
             f"server.backend must be one of {', '.join(BACKENDS)} (got {backend!r})"
         )
+
+
+def maps_dir_problem(backend: str, host: str, maps_dir: str) -> Optional[str]:
+    """Why *maps_dir* (a ``mini_carla_maps_dir``) is not a directory of
+    maps -- ``"must be a directory: <resolved path> does not exist"``, ``"...
+    is not a directory"`` or ``"... cannot be read (<error>)"`` -- or ``None``
+    when it is one, or when no simulator here reads it: a *backend* that
+    serves no maps (:data:`SERVED_MAP_BACKENDS`), or a mini-carla at a *host*
+    (bracketed or not) that is not this machine (#3556).  The in-process
+    simulator reads it in this interpreter, whatever the *host* (#3598).
+
+    ``~`` is expanded, as the served maps directory expands it.
+    """
+    if backend not in SERVED_MAP_BACKENDS:
+        return None
+    path = Path(maps_dir)
+    try:
+        path = path.expanduser()
+        if path.is_dir():
+            return None
+        reason = "is not a directory" if path.exists() else "does not exist"
+        shown = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        reason = f"cannot be read ({exc})"
+        shown = path
+    # Only a mini-carla launched here reads it: one at another host is used
+    # as it is.  Asked last, as it may ask the resolver.
+    if backend == BACKEND_MINI_CARLA and not _is_local_host(_unbracketed_host(host)):
+        return None
+    return f"must be a directory: {shown} {reason}"
 
 
 def mini_carla_executable() -> Optional[Path]:
@@ -232,7 +274,11 @@ def write_engine_settings(
 #: the rest of the group every 0.2 s -- sleeping once the launcher has
 #: exited, as ``child.wait()`` then returns at once (#2198).
 #: ``CarlaUnreal.sh`` runs UE5 as a child rather than ``exec``-ing it, which is
-#: why the whole group is signalled.
+#: why the whole group is signalled.  *argv[3]* is the server's
+#: ``-carla-rpc-port=<port>``, which the watchdog only carries: the SLURM
+#: cleanup (:func:`~autoware_carla_scenario.slurm.ports.carla_processes_on_port`,
+#: the job script) finds the server's group by it, mini-carla's too, whose
+#: own command line has no such argument (#3850).  The command is the rest.
 #:
 #: The parent is polled rather than ``prctl(PR_SET_PDEATHSIG)`` asked for (the
 #: Autoware launcher's ``_DIE_WITH_PARENT``): that one fires when the *thread*
@@ -276,7 +322,7 @@ _WATCHDOG = (
     "    os.killpg(0, signal.SIGKILL)\n"
     "if os.getppid() != parent:\n"
     "    sys.exit(143)\n"
-    "child = subprocess.Popen(sys.argv[3:])\n"
+    "child = subprocess.Popen(sys.argv[4:])\n"
     "while True:\n"
     "    try:\n"
     "        code = child.wait(timeout=1.0)\n"
@@ -292,8 +338,12 @@ _WATCHDOG = (
 _WATCHDOG_GRACE_S = 10.0
 
 
-def _dying_with_this_process(argv: List[str]) -> List[str]:
+def _dying_with_this_process(argv: List[str], port: int) -> List[str]:
     """*argv*, run under :data:`_WATCHDOG`: stopped when this process dies.
+
+    The watchdog carries the ``-carla-rpc-port=<port>`` of the server on
+    *port*, which the SLURM cleanup finds the server's process group by,
+    whatever the backend (#3850).
 
     ``-I``: the watchdog imports nothing from the run's directory or
     ``PYTHONPATH`` -- a scenario package's ``signal.py`` must not stand in for
@@ -306,6 +356,7 @@ def _dying_with_this_process(argv: List[str]) -> List[str]:
         _WATCHDOG,
         str(os.getpid()),
         str(_WATCHDOG_GRACE_S),
+        f"{_RPC_PORT_ARG}{port}",
     ] + argv
 
 
@@ -483,7 +534,9 @@ class CarlaServerManager:
     _reused: bool
     _launcher: Optional[Path]
     _maps: Dict[str, str]
+    _launched_maps: Dict[str, str]
     _work_dir: Optional[str]
+    _in_process: Optional[InProcessSimulator]
 
     def __init__(
         self,
@@ -519,9 +572,16 @@ class CarlaServerManager:
                 (``CarlaUnreal.sh``, with *extra_args*) or ``"mini_carla"``
                 (the ``mini-carla`` executable, which takes none of them; it
                 serves the maps :meth:`serve_map` names and those in
-                *mini_carla_maps_dir*).
-            mini_carla_maps_dir: With ``backend="mini_carla"``, a directory
-                of ``<Name>.xodr`` maps the simulator offers too.
+                *mini_carla_maps_dir*), or ``"in_process"``: the simulator
+                registered in this interpreter
+                (:func:`~.in_process.load_in_process_simulator`), which
+                :meth:`start` loads and gives the maps :meth:`serve_map`
+                names (and a map of *mini_carla_maps_dir* once the run is to
+                load it, :meth:`serve_from_maps_dir`), and :meth:`stop`
+                closes; nothing is launched.
+            mini_carla_maps_dir: With ``backend="mini_carla"`` or
+                ``"in_process"``, a directory of ``<Name>.xodr`` maps the
+                simulator offers too.
             engine_settings: ``[SystemSettings]`` console variables a CARLA
                 this manager launches starts with, as ``{RAY_TRACING_CVAR:
                 "0"}`` turning ray tracing off (about 1.8 GB less GPU memory
@@ -532,9 +592,16 @@ class CarlaServerManager:
                 reused.
 
         Raises:
-            ValueError: If *backend* is none of :data:`BACKENDS`.
+            ValueError: If *backend* is none of :data:`BACKENDS`, or is
+                ``"mini_carla"`` at a local *host*, or ``"in_process"``, and
+                *mini_carla_maps_dir* names no existing directory (#3556,
+                #3598).
         """
         check_backend(backend)
+        if mini_carla_maps_dir is not None:
+            problem = maps_dir_problem(backend, host, mini_carla_maps_dir)
+            if problem is not None:
+                raise ValueError(f"mini_carla_maps_dir {problem}")
         self.backend = backend
         self.mini_carla_maps_dir = mini_carla_maps_dir
         # mini-carla renders nothing and reads no Engine.ini.
@@ -542,6 +609,8 @@ class CarlaServerManager:
             dict(engine_settings or {}) if backend == BACKEND_CARLA else {}
         )
         self._maps = {}
+        # The maps the mini-carla start() last launched was given.
+        self._launched_maps = {}
         self._work_dir = None
         self.host = _unbracketed_host(host)
         self.port = port
@@ -553,6 +622,7 @@ class CarlaServerManager:
         self._process = None
         self._reused = False  # True when we connected to an existing server
         self._launcher = None  # The launcher start() last ran.
+        self._in_process = None  # The in-process simulator start() loaded.
 
     # ------------------------------------------------------------------
     # Public API
@@ -565,8 +635,10 @@ class CarlaServerManager:
         0. If the process an earlier :meth:`start` launched is still running,
            return: starting a started manager does nothing, so it stays the
            server's owner and :meth:`stop` still stops it (a queue handed the
-           server, ``ScenarioQueue(server=...)``, starts it again).  One that
-           has exited is launched again, by the steps below.
+           server, ``ScenarioQueue(server=...)``, starts it again), unless it
+           is a mini-carla launched without a map :meth:`serve_map` has
+           served since (or at another path).  One that has exited is
+           launched again, by the steps below.
         1. If *reuse_if_running* is ``True`` and the server is already
            reachable, record that we are reusing it and return immediately.
         2. If *host* is not this machine, raise: a server launched here would
@@ -599,12 +671,18 @@ class CarlaServerManager:
                 launched), the launched process exits before it answers,
                 the executable does not exist, or the server does not become
                 reachable within *timeout* seconds, or a reused mini-carla
-                does not offer a map :meth:`serve_map` serves (#3497).
+                does not offer a map :meth:`serve_map` serves (#3497), or
+                the mini-carla this manager launched and is still running
+                does not offer one it could not be given (#3555).
         """
+        if self.backend == BACKEND_IN_PROCESS:
+            self._start_in_process()
+            return
         process = self._process
         if process is not None and process.poll() is None:
             # Its own server, still running: pinged, it would answer and be
             # marked reused, which stop() and atexit never stop (#56).
+            self._check_launched_maps()
             return
         remote = not _is_local_host(self.host)
         # A remote server is the one there or none: never launched here, so
@@ -660,7 +738,7 @@ class CarlaServerManager:
             )
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - the extra's simulator
-                    _dying_with_this_process(cmd),
+                    _dying_with_this_process(cmd, self.port),
                     stdout=output,
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
@@ -670,7 +748,7 @@ class CarlaServerManager:
         else:
             self._write_engine_settings()
             self._process = subprocess.Popen(  # noqa: S603 - the user's own launcher
-                _dying_with_this_process(cmd),
+                _dying_with_this_process(cmd, self.port),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
@@ -689,12 +767,45 @@ class CarlaServerManager:
             self.stop()
             raise
 
+    def _start_in_process(self) -> None:
+        """:meth:`start` for ``backend="in_process"``: load the registered
+        simulator (once), and give it every map :meth:`serve_map` named
+        (a map of :attr:`mini_carla_maps_dir` among them once
+        :meth:`serve_from_maps_dir` has named it, #3598).
+
+        No process, no port: the client reaches it on its usual connection
+        path.  It is mini-carla, so the runs steer as on mini-carla
+        (:func:`~.carla_release.server_is_mini_carla`).
+
+        Raises:
+            InProcessSimulatorError: None is registered, more than one is,
+                or the one registered cannot be made here (natively).
+        """
+        simulator = self._in_process
+        if simulator is None:
+            simulator = load_in_process_simulator()
+            self._in_process = simulator
+            self._launched_maps = {}
+            atexit.register(self.stop)
+        for short, resolved in self._maps.items():
+            if self._launched_maps.get(short) != resolved:
+                simulator.serve_map(short, resolved)
+                self._launched_maps[short] = resolved
+        self._reused = False
+        note_server_version(MINI_CARLA_VERSION_TAG)
+
     def serve_map(self, name: str, xodr_path: str) -> None:
         """Have a mini-carla this manager launches offer *xodr_path* as the
         map *name* (its short name: ``load_world(name)`` loads it).
 
-        Only for ``backend="mini_carla"``; takes effect at the next launch.
-        A mini-carla :meth:`start` reuses instead is not given the map, so
+        Only for ``backend="mini_carla"`` and ``"in_process"``.  An
+        in-process simulator :meth:`start` has loaded is given the map at
+        once, otherwise at :meth:`start`.  A mini-carla this manager has
+        launched and is still running is given the map at once: it reads its
+        ``--maps-dir`` at each ``get_available_maps``/``load_world``, so the
+        map is linked into it (as a queue handed a started manager serves
+        its own, #3555); otherwise it takes effect at the next launch.  A
+        mini-carla :meth:`start` reuses instead is not given the map, so
         reusing one that does not offer it is refused (#3497).
 
         Raises:
@@ -702,13 +813,99 @@ class CarlaServerManager:
                 would be linked as a dangling ``<Name>.xodr`` that mini-carla
                 lists but cannot load (#3163).
         """
-        if not Path(xodr_path).expanduser().is_file():
+        # Resolved once, here: what is linked, and what start() checks the
+        # running mini-carla was given.
+        resolved = str(Path(xodr_path).expanduser().resolve())
+        if not Path(resolved).is_file():
             raise FileNotFoundError(
-                f"serve_map: xodr_path is not an existing file: "
-                f"{Path(xodr_path).expanduser().resolve()} (to serve as the "
-                f"map {name!r})"
+                f"serve_map: xodr_path is not an existing file: {resolved} "
+                f"(to serve as the map {name!r})"
             )
-        self._maps[name.split("/")[-1]] = xodr_path
+        short = name.split("/")[-1]
+        self._maps[short] = resolved
+        if self._launched_maps.get(short) == resolved:
+            return
+        simulator = self._in_process
+        if simulator is not None:
+            simulator.serve_map(short, resolved)
+            self._launched_maps[short] = resolved
+            return
+        process = self._process
+        if (
+            self.backend == BACKEND_MINI_CARLA
+            and process is not None
+            and process.poll() is None
+        ):
+            self._link_into_running(short, resolved)
+
+    def serve_from_maps_dir(self, name: str) -> None:
+        """With ``backend="in_process"``, serve the map *name* (its short
+        name) of :attr:`mini_carla_maps_dir`, as :meth:`serve_map` does,
+        unless :meth:`serve_map` has named it or the directory has no
+        ``<name>.xodr``; with any other backend, do nothing (#3598).
+
+        A mini-carla is given the whole directory at launch and reads a map
+        only when it is loaded.  The in-process simulator reads, builds and
+        loads each map it is served, so it is given one of the directory
+        only when the run is to load it (:class:`~.scenario_queue.ScenarioQueue`
+        asks for its map), and the directory's other entries, broken ones
+        included, are never read.
+
+        Raises:
+            FileNotFoundError: If the directory's ``<name>.xodr`` is not an
+                existing file (a dangling link, a directory).
+        """
+        if self.backend != BACKEND_IN_PROCESS:
+            return
+        short = name.split("/")[-1]
+        if short in self._maps:
+            return
+        entry = self._maps_dir_entries().get(short)
+        if entry is not None:
+            self.serve_map(short, str(entry))
+
+    def _link_into_running(self, name: str, resolved: str) -> None:
+        """Link *resolved* as ``<name>.xodr`` into the ``--maps-dir`` of the
+        mini-carla this manager launched and is still running, which offers
+        it from the next ``get_available_maps``/``load_world`` (#3555).
+
+        Replaced atomically, so the running server never sees the map
+        missing.  A directory that cannot be written leaves the map
+        unrecorded as given, and :meth:`start` refuses it.
+        """
+        work = self._work_dir
+        if work is None:
+            return
+        maps = Path(work) / "maps"
+        link = maps / f"{name}.xodr"
+        staged = maps / f".{name}.xodr.{os.getpid()}.tmp"
+        try:
+            if staged.is_symlink() or staged.exists():
+                staged.unlink()
+            staged.symlink_to(resolved)
+            os.replace(str(staged), str(link))
+        except OSError as exc:
+            logger.warning(
+                "Could not offer %s as the map %s to the running mini-carla at "
+                "%s: %s",
+                resolved,
+                name,
+                _host_port(self.host, self.port),
+                exc,
+            )
+            return
+        self._launched_maps[name] = resolved
+
+    def _maps_dir_entries(self) -> Dict[str, Path]:
+        """The ``<Name>.xodr`` entries of :attr:`mini_carla_maps_dir` (``~``
+        expanded), by name, in name order; none without one."""
+        extra = self.mini_carla_maps_dir
+        if extra is None:
+            return {}
+        return {
+            entry.stem: entry
+            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
+        }
 
     def _mini_carla_maps(self) -> str:
         """A directory holding the maps mini-carla is to offer, each
@@ -722,16 +919,42 @@ class CarlaServerManager:
         if maps.exists():
             shutil.rmtree(str(maps))
         maps.mkdir(parents=True)
-        offered: Dict[str, str] = {}
-        extra = self.mini_carla_maps_dir
-        if extra is not None:
-            for entry in sorted(Path(extra).expanduser().glob("*.xodr")):
-                offered[entry.stem] = str(entry.resolve())
-        for name, path in self._maps.items():
-            offered[name] = str(Path(path).expanduser().resolve())
+        offered = {
+            name: str(entry.resolve())
+            for name, entry in self._maps_dir_entries().items()
+        }
+        # Resolved by serve_map.
+        offered.update(self._maps)
         for name, target in offered.items():
             (maps / f"{name}.xodr").symlink_to(target)
+        self._launched_maps = dict(offered)
         return str(maps)
+
+    def _check_launched_maps(self) -> None:
+        """Raise when the mini-carla this manager launched, still running,
+        does not offer a map :meth:`serve_map` has served since (#3555).
+
+        :meth:`serve_map` links such a map into the running server's
+        ``--maps-dir``; only one it could not link is missing there, and
+        ``load_world`` would fail with a bare "not found".
+        """
+        if self.backend != BACKEND_MINI_CARLA:
+            return
+        stale = [
+            name
+            for name, path in self._maps.items()
+            if self._launched_maps.get(name) != path
+        ]
+        if stale:
+            raise RuntimeError(
+                f"The mini-carla this manager launched at "
+                f"{_host_port(self.host, self.port)} is already running without "
+                f"the map(s) {', '.join(stale)}: they could not be linked into "
+                "its maps directory (see the warning logged when they were "
+                "served, as ScenarioQueue(server=...) serves its map). Make "
+                "that directory writable, or serve the map before the manager "
+                "starts, or stop the manager for start() to launch it again."
+            )
 
     def _write_engine_settings(self) -> None:
         """Write :attr:`engine_settings` into CARLA's user ``Engine.ini`` for
@@ -776,8 +999,11 @@ class CarlaServerManager:
         cmd = [str(exe_path)] + self.extra_args
         # The server listens where the client will look for it.  Spelled
         # exactly so, even when extra_args names the same port otherwise
-        # (-CARLA-RPC-PORT=, a leading zero): it is the marker the SLURM
-        # cleanup finds this server's processes by (slurm.ports, slurm.scripts).
+        # (-CARLA-RPC-PORT=, a leading zero): the SLURM cleanup finds this
+        # server's processes by it (slurm.ports, slurm.scripts).  The
+        # watchdog that leads the server's group carries it too
+        # (_dying_with_this_process), for every backend: mini-carla, which
+        # refuses an argument it does not know, is found by that one alone.
         rpc_port_arg = f"{_RPC_PORT_ARG}{self.port}"
         if rpc_port_arg not in self.extra_args:
             cmd.append(rpc_port_arg)
@@ -847,7 +1073,16 @@ class CarlaServerManager:
         worker processes may still be shutting down.  We therefore poll the
         process group with signal 0 and send SIGKILL if it has not fully
         disappeared within the grace period.
+
+        An in-process simulator (``backend="in_process"``) is closed.
         """
+        simulator = self._in_process
+        if simulator is not None:
+            self._in_process = None
+            self._launched_maps = {}
+            atexit.unregister(self.stop)
+            simulator.close()
+            return
         if self._reused or self._process is None:
             self._remove_work_dir()
             return
@@ -897,7 +1132,12 @@ class CarlaServerManager:
         return self._reused
 
     def is_alive(self) -> bool:
-        """Return True if the server is reachable (regardless of who started it)."""
+        """Return True if the server is reachable (regardless of who started it).
+
+        An in-process simulator is alive from :meth:`start` to :meth:`stop`.
+        """
+        if self.backend == BACKEND_IN_PROCESS:
+            return self._in_process is not None
         if not self._reused and (
             self._process is None or self._process.poll() is not None
         ):
@@ -970,14 +1210,7 @@ class CarlaServerManager:
         """The short names of the maps :attr:`mini_carla_maps_dir` offers
         (as :meth:`_mini_carla_maps` links them), less those :meth:`serve_map`
         named."""
-        extra = self.mini_carla_maps_dir
-        if extra is None:
-            return []
-        return [
-            entry.stem
-            for entry in sorted(Path(extra).expanduser().glob("*.xodr"))
-            if entry.stem not in self._maps
-        ]
+        return [name for name in self._maps_dir_entries() if name not in self._maps]
 
     def _check_served_maps(self) -> None:
         """Raise when a reused mini-carla does not offer a map
@@ -1039,7 +1272,7 @@ class CarlaServerManager:
         match the client's (#3499).
 
         mini-carla's snapshot layout follows its ``--carla-ref`` (default
-        ``$TYPESAFE_CARLA_CARLA_REF``, else 1.0), which its version string
+        ``$TYPESAFE_CARLA_CARLA_REF``, else ue58-dev), which its version string
         does not tell. The ue58-dev client reads a 1.0 snapshot without an
         error but without its actors: none at all, and every actor at the
         origin. Every world has a spectator, which the RPC names
@@ -1145,13 +1378,20 @@ class CarlaServerManager:
         backend_problem = backend_client_problem(self.backend)
         if backend_problem is not None:
             raise RuntimeError(backend_problem)
+        # Whether it is mini-carla, which steers by its vehicles' own wheels
+        # (carla_release.server_is_mini_carla): a check that cannot read the
+        # version forgets an earlier server's, unless this one is mini-carla.
+        note_server_version(None)
         try:
             client = carla.Client(self.host, self.port)
             client.set_timeout(10.0)
             versions = (client.get_client_version(), client.get_server_version())
         except Exception as exc:  # typesafe_carla raises RuntimeError and others
             logger.debug("CARLA version check skipped: %s", exc)
+            if self.backend == BACKEND_MINI_CARLA:
+                note_server_version(MINI_CARLA_VERSION_TAG)
             return
+        note_server_version(str(versions[1]))
         problem = client_server_mismatch(*versions)
         if problem is not None:
             raise RuntimeError(problem)

@@ -61,5 +61,5 @@ Once the scenario passes (or if you hit an unresolvable issue), present to the u
 1. **Result**: Pass/fail and which condition triggered
 2. **Adjustments made**: What was changed and why (list each change)
 3. **Concerns**: Any remaining trade-offs or fragile parameters
-4. Where to look: the run's output directory and the viewer (`scenario-debugging`, "Where the Results Are")
+4. Where to look: the run's output directory (`scenario-debugging`, "Where the Results Are")
 5. Ask the user to confirm the behavior matches their intent

@@ -55,7 +55,12 @@ def two_matches(monkeypatch: pytest.MonkeyPatch) -> None:
     """A map on which the route search finds two matches."""
 
     def fake_route(
-        route: Any, lanelet_map: Any, arguments: Any = (), *, exclude: Any = None
+        route: Any,
+        lanelet_map: Any,
+        arguments: Any = (),
+        *,
+        exclude: Any = None,
+        lanelet2_path: Any = None,
     ) -> list[list[str]]:
         matches = [
             ["ego.spawn_lanelet_id=1", "scenario.route.index=0"],
@@ -298,6 +303,27 @@ def test_values_that_round_alike_are_refused() -> None:
         0.1,
         0.100000001,
     ]
+
+
+@pytest.mark.parametrize("value", [2e-10, 0.1234567891, -1.0000000004])
+def test_a_value_its_override_would_write_rounded_is_refused(value: float) -> None:
+    # Written rounded to 1e-9, 2e-10 ran as 0, a value the list does not
+    # hold (#3658).
+    with pytest.raises(
+        ValueError,
+        match=rf"sweep\.constraints\.k\.values\[0\] \({value!r}\) .*9 decimals",
+    ):
+        parse_distribution("k", _values(value, 1))
+    with pytest.raises(ValueError, match=r"sweep\.constraints\.a\.x\.values\[0\]"):
+        expand_sweep({"constraints": {"a.x": _values(value, 1)}}, None, scenario="S")
+
+
+def test_values_of_nine_decimals_or_fewer_are_written_as_listed() -> None:
+    listed = [0.1, 0.123456789, -2.5, 1e-9, 3, 1e20]
+    cases = expand_sweep({"constraints": {"a.x": _values(*listed)}}, None, scenario="S")
+    written = [c[0].split("=", 1)[1] for c in cases]
+    assert written == ["0.1", "0.123456789", "-2.5", "1e-09", "3", str(10**20)]
+    assert [float(w) for w in written] == [float(v) for v in listed]
 
 
 # -- 4. grid sections with nothing to expand ------------------------------------------

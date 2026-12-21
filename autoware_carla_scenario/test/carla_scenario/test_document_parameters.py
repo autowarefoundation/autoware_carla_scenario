@@ -30,7 +30,7 @@ from autoware_carla_scenario.authoring.hydra_config import (
     build_scenario_config,
     document_sweep_dict,
 )
-from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.models import JunctionSegment, ScenarioDocument
 from autoware_carla_scenario.authoring.parameters import (
     ExpressionError,
     evaluate_expression,
@@ -239,7 +239,8 @@ def test_an_expression_parsed_shallow_but_evaluated_deep_is_refused() -> None:
     # Parsed with room to spare, then evaluated where the stack is nearly
     # used up: evaluate_expression() refuses it rather than raising a bare
     # RecursionError.
-    parsed = parse_expression("+" * 300 + "1")
+    # Within the explicit limit (MAX_EXPRESSION_DEPTH, #3570).
+    parsed = parse_expression("+" * 150 + "1")
     limit = sys.getrecursionlimit()
 
     def depth() -> int:
@@ -470,6 +471,28 @@ def test_compile_substitutes_before_the_builders() -> None:
 def test_compile_refuses_an_override_that_breaks_the_scenario() -> None:
     with pytest.raises(CompilationError, match="a speed is never below zero"):
         compile_document(_document(), params={"vut_speed_kmh": -10})
+
+
+def test_compile_refuses_an_override_that_breaks_a_field() -> None:
+    """A value a constrained field refuses (a size of 0 or less) is a
+    CompilationError at the field, not pydantic's error (#3811)."""
+    raw = _raw()
+    raw["entities"][1]["vehicle_type"] = "auto"
+    raw["entities"][1]["size"] = {
+        "length": "${vut_width_m * 2.5}",
+        "width": "${vut_width_m}",
+    }
+    document = _document(raw)
+    compile_document(document, params={"vut_width_m": 2})
+    with pytest.raises(CompilationError) as caught:
+        compile_document(document, params={"vut_width_m": -1})
+    assert [(i.path, i.message) for i in caught.value.issues] == [
+        ("entities[1].size.length", "Input should be greater than 0."),
+        ("entities[1].size.width", "Input should be greater than 0."),
+    ]
+    assert "entities[1].size.length: Input should be greater than 0" in str(
+        caught.value
+    )
 
 
 # -- the validator ----------------------------------------------------------------
@@ -1101,6 +1124,96 @@ def test_the_export_keeps_the_route_expressions_escaped() -> None:
     assert resolved["route"]["ego_spawn_s"] == "${min(5, vut_speed_kmh / 10)}"
 
 
+def _sighted(*cases: int) -> ScenarioDocument:
+    """A blind corner by the map's buildings (``view_blocked`` 1), with the
+    view clear (0) or left to a placed obstruction (2) in the other cases."""
+    raw = yaml.safe_load(ROUTED)
+    raw["parameters"] += [
+        {"name": "view_blocked", "default": 1},
+        {"name": "sight_m", "default": 22.2, "unit": "m"},
+    ]
+    raw["sweep"]["constraints"] = {
+        "view_blocked": [{"type": "values", "values": list(cases)}]
+    }
+    raw["route"]["segments"][1]["sight_kerb"] = {
+        "min": "${sight_m if view_blocked == 0 else 0}",
+        "max": "${sight_m if view_blocked == 1 else 100}",
+    }
+    return ScenarioDocument.model_validate(raw)
+
+
+def test_a_sight_range_is_resolved_with_the_runs_values() -> None:
+    # The sight keys' bounds were copied as written: "must be a number".
+    document = _sighted(0, 1, 2)
+    assert validate_document(document).ok, _issues(document)
+    for blocked, (low, high) in {0: (22.2, 100), 1: (0, 22.2), 2: (0, 100)}.items():
+        resolved = resolve_document(document, {"view_blocked": blocked})
+        assert resolved.route is not None
+        junction = resolved.route.segments[1]
+        assert isinstance(junction, JunctionSegment)
+        sight = junction.sight_kerb
+        assert (sight.min, sight.max) == (pytest.approx(low), pytest.approx(high))
+
+
+def test_a_sight_min_no_case_can_meet_is_an_error() -> None:
+    # #3730: a sight distance is measured 100 m down an approach at most; a
+    # case asking for more measured every junction and matched none.
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][1]["sight_left"] = {"min": 150}
+    assert (
+        "route",
+        "Route search: segments[1].sight_left.min 150 m is above the 100 m a "
+        "sight distance is measured to.",
+    ) in _issues(ScenarioDocument.model_validate(raw))
+    raw["route"]["segments"][1]["sight_left"] = {"min": 100}
+    assert _issues(ScenarioDocument.model_validate(raw)) == []
+
+
+def test_a_sight_min_one_case_cannot_meet_is_named_with_its_grid_point() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["parameters"].append({"name": "gap", "default": 40, "unit": "m"})
+    raw["sweep"]["constraints"]["gap"] = [{"type": "values", "values": [40, 120]}]
+    raw["route"]["segments"][1]["sight_left"] = {"min": "${gap}"}
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(
+        p == "route"
+        and m.startswith("At ")
+        and "gap=120" in m
+        and "sight_left.min 120 m is above the 100 m" in m
+        for p, m in errors
+    ), errors
+    assert not any("gap=40" in m for _, m in errors), errors
+
+
+def test_a_sight_bound_naming_no_parameter_is_an_error() -> None:
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][1]["sight_left"] = {"max": "${nope}"}
+    errors = _issues(ScenarioDocument.model_validate(raw))
+    assert any(
+        p == "route.segments[1].sight_left.max" and "'nope'" in m for p, m in errors
+    )
+
+
+def test_only_the_cases_measuring_a_sight_need_a_point_cloud() -> None:
+    from . import _route_maps as rm
+
+    def expanded(*cases: int) -> list[list[str]]:
+        exported = {
+            k: v
+            for k, v in build_scenario_config(_sighted(*cases))["sweep"].items()
+            if k != "exclude"
+        }
+        sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+        assert isinstance(sweep, dict)
+        return expand_sweep(sweep, rm.crossroads())
+
+    # The placed obstruction's case asks for no sight distance: it runs on a
+    # map with no point cloud map, on the matches it has without the key.
+    assert len(expanded(2)) == 4
+    with pytest.raises(ValueError, match="point cloud map"):
+        expanded(1, 2)
+
+
 def test_each_combination_runs_on_its_own_routes_matches() -> None:
     from . import _route_maps as rm
 
@@ -1221,3 +1334,57 @@ def test_a_grid_section_with_no_cases_to_apply_to_is_an_error() -> None:
         check_constraint_keys(sweep)
     # Judged as the validator judges a document whose export adds cases.
     check_constraint_keys(sweep, expands=True)
+
+
+#: The ego starts where a parameter puts it along its lanelet, and stops at a
+#: stop line measured at its front bumper.
+SPAWN_S = """
+id: spawn_grid
+parameters:
+  - {name: spawn_s, default: 39, unit: m, min: 0, max: 54}
+sweep:
+  constraints:
+    spawn_s: [{type: values, values: [29, 39]}]
+entities:
+  - id: ego
+    kind: ego
+    driven_by: autoware
+    spawn: {lanelet_id: 3095, s: {value: "${spawn_s - 0}"}}
+    goal: {lanelet_id: 2924}
+assertions:
+  pass:
+    - type: temporary_stop_at_stop_lines
+      params: {entity: ego, from_lanelet: 3095, reference_point: front_bumper}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 25}
+"""
+
+
+def test_a_spawn_s_may_be_an_expression() -> None:
+    document = _document(_raw(SPAWN_S))
+    assert document.entities[0].spawn.s.value == "${spawn_s - 0}"
+    assert not [i for i in validate_document(document).errors]
+    assert resolve_document(document, {"spawn_s": 29}).entities[0].spawn.s.value == 29
+    assert resolve_document(document).entities[0].spawn.s.value == 39
+    config = build_scenario_config(document)
+    assert config["ego"]["spawn_s"] == (
+        "${scenario_document:'spawn_grid',ego.spawn.s.value,${scenario.params}}"
+    )
+
+
+def test_a_spawn_s_expression_with_an_unknown_name_names_its_field() -> None:
+    raw = _raw(SPAWN_S)
+    raw["entities"][0]["spawn"]["s"]["value"] = "${nowhere}"
+    paths = [i.path for i in validate_document(_document(raw)).errors]
+    assert "entities[0].spawn.s.value" in paths
+
+
+def test_a_temporary_stop_is_measured_where_the_document_says() -> None:
+    compiled = compile_document(_document(_raw(SPAWN_S)))
+    (stop,) = compiled.pass_conditions
+    assert stop.params["reference_point"] == "front_bumper"
+    raw = _raw(SPAWN_S)
+    del raw["assertions"]["pass"][0]["params"]["reference_point"]
+    (stop,) = compile_document(_document(raw)).pass_conditions
+    assert stop.params["reference_point"] == "origin"

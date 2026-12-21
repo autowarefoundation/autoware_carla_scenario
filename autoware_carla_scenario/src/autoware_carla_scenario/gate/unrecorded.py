@@ -18,20 +18,22 @@ Free of heavy imports.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Optional
 
 # The summary's name and the check of a stem it names: batch_report's, which
 # writes it (BATCH_RESULTS re-exported under the name it had here).
+from ..nesting import loads_json
 from ..batch_report import BATCH_RESULTS as BATCH_RESULTS
 from ..batch_report import is_plain_stem
+from ..regular_file import read_regular_text
 
 # The suffix of a run's result, beside its gate record: run_outputs's (#2198).
 from ..run_outputs import RESULT_SUFFIX as _RESULT_SUFFIX
 from .errored import (
     CASE_ERRORED,
     find_case_errored,
+    marker_mtime,
     marker_since,
     read_case_errored,
     written_since,
@@ -75,6 +77,32 @@ def _recorded_at_stem(directory: Path, entry: dict[str, Any]) -> bool:
     return _recorded_at(directory, str(stem))
 
 
+def _read_summary_text(path: Path) -> str:
+    """The text of the batch summary at *path*, read only when it is a
+    regular file (#3593).
+
+    Anything else is not read: opening a FIFO with no writer blocks, and
+    ``scenario-gate`` hung on one.  It raises ``OSError``, so
+    :func:`_summary_cases` reports it as a summary that cannot be read, as it
+    does a corrupt one: a FIFO, a socket or a device as ``not a regular
+    file``, a directory as ``Path.read_text()`` refused it (``Is a
+    directory``).  A symbolic link to a regular file is followed, as the gate
+    always has followed it: the summary is the batch's to name, unlike a
+    case's own files (``run_results.case_paths.own_file()``), and what it
+    names is opened only when it is a regular file, which cannot block.
+
+    The path is looked at before it is opened, so a FIFO there is never
+    opened; and it is opened without blocking and looked at again, so one
+    put there in between is not read either
+    (:func:`~autoware_carla_scenario.regular_file.read_regular_text`).
+
+    Raises:
+        OSError: *path* cannot be read, or is no regular file.
+        ValueError: It is not UTF-8.
+    """
+    return read_regular_text(path)
+
+
 def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     """The names of a local batch's errored cases (``"error": true`` in its
     ``batch_results.json``), which raised and so, but for one that raised
@@ -88,12 +116,14 @@ def _summary_cases(directory: Path) -> tuple[list[str], int, Optional[str]]:
     before it raised, and that record is judged, as a SLURM batch's is.  A
     pending case is counted whatever is at its stem: the batch never
     finished it.  A summary with an entry that is no JSON object cannot be
-    read, as ``batch_resume.read_resumed_batch()`` refuses it too."""
+    read, as ``batch_resume.read_resumed_batch()`` refuses it too; so can
+    one that is no regular file (a FIFO, say), which is not opened
+    (:func:`_read_summary_text`, #3593)."""
     path = directory / BATCH_RESULTS
     unrecorded: list[str] = []
     unreadable: Optional[str] = None
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        entries = loads_json(_read_summary_text(path))
     except (OSError, RecursionError, ValueError) as exc:
         unreadable = f"{path}: the batch summary cannot be read ({exc})"
         return unrecorded, 0, unreadable
@@ -314,10 +344,13 @@ def _ran_since(job: Path, since: Optional[float]) -> bool:
     let that record, newer than the marker's attempt, be judged as this
     sweep's (#2922)."""
     marker = job / CASE_ERRORED
+    # Anything at the marker's name, a FIFO or a symbolic link too, as
+    # find_case_errored() counts it (#3591).
+    written = marker_mtime(marker)
     if since is None:
-        return marker.is_file() or _has_gate_record(job) or _has_result(job)
+        return written is not None or _has_gate_record(job) or _has_result(job)
     return (
-        written_since(marker, since)
+        (written is not None and written >= since)
         or _has_file_since(job, GATE_RECORD_SUFFIX, since)
         or _has_file_since(job, _RESULT_SUFFIX, since)
     )

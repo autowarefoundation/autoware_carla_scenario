@@ -32,7 +32,7 @@ import hashlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -40,13 +40,15 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 from t4scene.protobuf import common_pb2 as common
-from t4scene.protobuf import control_output_pb2 as cc
+from t4scene import ControlOutput
 from t4scene.protobuf import control_outputs_pb2, planning_output_pb2
 from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.protobuf.arrays import array_from_proto, array_to_proto
 
 from ..atomic_file import write_bytes_atomically
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
+from ..coordinate.projection import LOCAL_XY
+from ..regular_file import open_regular
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import (
@@ -117,6 +119,7 @@ MAP_SUFFIX = T4SCENE_MAP_SUFFIX
 #: :meth:`RouteGraph.match` takes a point's heading from its neighbours.
 _ROUTE_SPACING_M = 1.0
 
+_CONTROL_FIELDS = frozenset(f.name for f in fields(ControlOutput))
 _TICK_NS = round(FIXED_DELTA_SECONDS * 1e9)
 #: The reflection ``_FLIP_Y`` (t4_scene.frames) of an *axial* vector (an
 #: angular velocity): ``x`` and ``z`` flip, as
@@ -168,6 +171,8 @@ class _Log:
     rows: dict[int, tuple[npt.NDArray[np.float64], dict[int, str]]] = field(
         default_factory=dict
     )
+    #: What the rows' times count from: the first tick's frame; for a live
+    #: log, the run's clock's first frame, which may have no row.
     first_frame: int = -1
     last_frame: int = -1
     #: The frame an entity spawned hidden was put on its place, by actor id.
@@ -203,6 +208,11 @@ class _Log:
     #: ``PerceptionFaultInjectionAction`` had it differ, by frame and actor
     #: id: only a live scene's (:mod:`~autoware_carla_scenario.t4_scene.live`).
     faults: dict[int, dict[int, PerceptionFault]] = field(default_factory=dict)
+    #: The road users ``driver.actor_sensors`` (and ``driver.actor_occlusion``)
+    #: had the policy not see on a grid frame, by frame: their ids, left out
+    #: of the row as an invisible fault's are.  Only a live scene's, and only
+    #: with sensors (#3534).
+    unseen: dict[int, frozenset[int]] = field(default_factory=dict)
 
     def feed(self, record: Mapping[str, Any]) -> None:
         """Take one trajectory-log record, as the log holds it, in order."""
@@ -274,11 +284,7 @@ class _Log:
             self.decisions.observations[int(record["frame"])] = record
         elif kind == "control":
             self.decisions.controls.outputs.add(
-                **{
-                    k: v
-                    for k, v in record.items()
-                    if k in cc.ControlOutput.DESCRIPTOR.fields_by_name
-                }
+                **{k: v for k, v in record.items() if k in _CONTROL_FIELDS}
             )
         elif kind == "route":
             self.routes.append(
@@ -291,6 +297,7 @@ class _Log:
             del self.rows[old]
             self.angular_velocities.pop(old, None)
             self.faults.pop(old, None)
+            self.unseen.pop(old, None)
 
     def states(self, frame: int) -> npt.NDArray[np.float64]:
         """The (N, 10) actor states of the tick on *frame*; none without one."""
@@ -334,7 +341,9 @@ def _read_log(path: Path, *, step_s: float) -> _Log:
     log = _Log()
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
-    with path.open("rb") as stream:
+    # Only a regular file is opened: a FIFO named as a log blocked until a
+    # writer came (#3604).
+    with open_regular(path) as stream:
         for number, line in enumerate(stream, start=1):
             if not line.strip():
                 continue
@@ -484,7 +493,7 @@ def _read_map(
     digest = hashlib.sha256(lanelet2_path.read_bytes()).hexdigest()
     network = None
     if xodr_path is not None:
-        from ..maps.road_network_cache import open_road_network  # noqa: PLC0415
+        from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         network = open_road_network(xodr_path)
     loaded = map_of(lanelet_map, digest, network)
@@ -517,6 +526,27 @@ def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
     return _Map(map_resource(lanelet_map), digest, signals, lanes)
 
 
+def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
+    """A Lanelet2 map in the run's local frame (``local_x``/``local_y``), on
+    the scenes' ``map`` frame; ``None`` -- the run's own map then -- when that
+    frame is offset from the local one."""
+    record = log.map or {}
+    if any(float(v) for v in (record.get("mgrs_offset") or ())) or float(
+        record.get("z_offset") or 0.0
+    ):
+        logger.warning(
+            "%s is in the run's local frame, which its map frame is offset from; "
+            "the scenes keep the run's own map",
+            lanelet2_path,
+        )
+        return None
+    path = lanelet2_path.resolve()
+    # Every point at its local tags as it is read, so the resource, the lanes
+    # and the route graph (which places the points there again, a no-op) are
+    # all in that frame: not a projection of the auxiliary lat/lon.
+    return _read_map(path, None, LOCAL_XY, (path.stat().st_mtime_ns, None))
+
+
 def _load_map(
     log: _Log,
     lanelet2_path: Optional[Path],
@@ -526,6 +556,11 @@ def _load_map(
     """The run's Lanelet2 map, read as the run read it (so it lands in the frame
     the log's ``mgrs_offset`` and ``z_offset`` convert the poses into);
     ``None`` when there is none to read."""
+    first = next(iter(log.decisions.observations.values()), {})
+    if first.get("local_map"):
+        # A policy's map set uses local tags, even when the run map uses
+        # another projection. --lanelet2 can relocate that same file.
+        return _local_map(log, lanelet2_path or Path(first["local_map"]))
     record = log.map or {}
     lanelet2_record = record.get("lanelet2") or {}
     if lanelet2_path is None:
@@ -763,6 +798,10 @@ def _fill_annotations(
             keep &= np.array(
                 [faults.get(int(i), _SEEN).visible for i in ids], dtype=bool
             )
+        # One the sensors had the policy not see is out of it too.
+        unseen = log.unseen.get(carla_frame)
+        if unseen:
+            keep &= np.array([int(i) not in unseen for i in ids], dtype=bool)
         states, ids, origins = states[keep], ids[keep], origins[keep]
         actors = [others[int(i)] for i in ids]
         centres, headings, angles = box_poses(frame, states, actors)
@@ -1033,14 +1072,20 @@ def ego_of(log: _Log, source: str = "the log") -> int:
     """The id of *log*'s ego.
 
     Raises:
-        ValueError: If it has none.
+        ValueError: If it has none, or more than one (#3798): which one the
+            scene is of would otherwise be down to the log's order.
     """
-    ego_id = next((i for i, actor in log.actors.items() if is_ego(actor.role)), None)
-    if ego_id is None:
+    egos = [i for i, actor in log.actors.items() if is_ego(actor.role)]
+    if not egos:
         raise ValueError(
             f"{source} has no ego (an actor whose role is 'ego' or 'hero')"
         )
-    return ego_id
+    if len(egos) > 1:
+        raise ValueError(
+            f"{source} has more than one ego (actors whose role is 'ego' or "
+            f"'hero'): {', '.join(str(i) for i in egos)}"
+        )
+    return egos[0]
 
 
 def log_to_scene(
@@ -1062,14 +1107,16 @@ def log_to_scene(
     caller keeps it; worked out here otherwise.
 
     Raises:
-        ValueError: If the log has no ego.
+        ValueError: If the log has no ego, or more than one.
     """
     ego_id = ego_of(log, source)
     ego = log.actors[ego_id]
     scene = pb.T4Scene(current_index=current_index)
     _fill_metadata(scene, log, stem)
-    # Nanoseconds since the log's first tick: one clock for every scene of a
-    # run, however late its rows start.
+    # Nanoseconds since the log's first frame: one clock for every scene of a
+    # run, however late its rows start.  A live log's scenes count from the
+    # run's clock's first frame too, once it has started; a run-up's scenes,
+    # before it, from their first tick (t4_scene.live).
     scene.timestamps_ns.CopyFrom(
         _array([(f - log.first_frame) * log.tick_ns for f in frames], "i8")
     )

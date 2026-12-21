@@ -32,6 +32,7 @@ from typing import Any
 
 # The summary's name and the check of a stem it names: batch_report's, which
 # writes it (BATCH_RESULTS re-exported under the name it had here).
+from .nesting import loads_json
 from .batch_report import BATCH_RESULTS as BATCH_RESULTS
 from .batch_report import is_plain_stem
 from .failure import Failure
@@ -142,7 +143,7 @@ def read_resumed_batch(
             "a local batch"
         )
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_json(path.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
         raise ResumeIntoError(
             f"{path}: the batch summary cannot be read ({exc})"

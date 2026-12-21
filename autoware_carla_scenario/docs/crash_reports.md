@@ -37,7 +37,8 @@ outputs/2026-11-22/10-15-00/crash_reports/20261122T011500Z-RuntimeError-1a2b3c4d
 UTF-8, and a path the locale could not decode keeps its original bytes), exports the
 environment variables that affect a run (`CARLA*`, `SCENARIO*`, `ROS_*`, ...;
 anything whose name looks like a secret is left out), and runs `scenario` with
-the case's own overrides. Run again, the case writes to an output directory of
+the case's own overrides, as its `.hydra/overrides.yaml` records them (an
+escaped `\${` stays escaped). Run again, the case writes to an output directory of
 its own. A SLURM case's runs locally, without the batch's `launcher=` and
 `launcher.*` overrides, and with `launcher=local` when the case's config
 selects SLURM (a launcher its scenario's config sets, which a single run
@@ -191,7 +192,10 @@ under the Functional Source License, which is not an open-source license.
 | `SCENARIO_CRASH_REPORT_LOG_LINES` | How many log records `log.txt` keeps; default `5000` |
 
 A value that cannot be read is reported as a warning, and its default is
-used. A crash report never stops a run.
+used. A crash report never stops a run. A size or count larger than
+`sys.maxsize` (9223372036854775807 on a 64-bit Python, whatever the unit)
+cannot be read either: it is refused with a warning and its default kept.
+A warning shows at most the first 40 characters of the value.
 
 ## Choosing what a report holds
 

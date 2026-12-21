@@ -8,8 +8,12 @@ file system: the file names a set holds, where each format is written, and
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from typing import Dict, List, Mapping, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from ..utils.cache_dir import user_cache_dir
 
 __all__ = [
     "IR_FILE",
@@ -19,8 +23,13 @@ __all__ = [
     "READ_FILE",
     "READ_TRACE_FILE",
     "SOURCE_FILE",
+    "STOP_LINES_FILE",
     "converted_by_another_roadgen",
+    "default_map_dir",
+    "file_digest",
     "map_id_for",
+    "read_json",
+    "read_manifest",
 ]
 
 #: The file listing what a map set holds; written last, so a set without it is
@@ -34,6 +43,11 @@ READ_FILE = "map.roadgen.xodr"
 READ_TRACE_FILE = "map.roadgen.xodr.read.trace.json"
 #: The projection a given Lanelet2 map is read with, copied when it sits beside it.
 PROJECTOR_FILE = "map_projector_info.yaml"
+#: The stop lines no traffic light governs, in the ``local`` frame, written
+#: beside the set's formats by a run (:mod:`.stop_signs`) and listed in the
+#: manifest's ``"stop_lines"`` with its version: not one of the formats, as it
+#: is read off the run's own Lanelet2 map.
+STOP_LINES_FILE = "stop_lines.json"
 
 #: Where each format is written, relative to the set's directory.
 MAP_FORMATS: Dict[str, str] = {
@@ -48,6 +62,45 @@ MAP_FORMATS: Dict[str, str] = {
     # reading T4Scenes (``driver.t4_scene``); never converted by roadgen.
     "t4": "t4_map.pb",
 }
+
+
+def read_json(path: Path) -> Any:
+    """The JSON document at ``path``; ``None`` if it cannot be read or parsed."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_manifest(directory: Path) -> Dict[str, Any]:
+    """The manifest of the complete set in ``directory``; empty if there is none."""
+    manifest = read_json(directory / MANIFEST_FILE)
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def file_digest(path: Path) -> bytes:
+    """The SHA-256 of the file at ``path``, read 1 MiB at a time: a map file
+    can be large, and is never held whole for this."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def default_map_dir() -> Path:
+    """Where the map sets go when ``driver.map_dir`` is unset:
+    ``$XDG_CACHE_HOME/autoware_carla_scenario/driver_maps``, or under
+    ``~/.cache`` without an absolute one (:func:`.user_cache_dir`).
+
+    Per user and kept between runs, so a map is converted once and every later
+    run reuses its set (:func:`.export_map`).
+
+    Raises:
+        RuntimeError: With no home directory and no absolute
+            ``XDG_CACHE_HOME`` (``Path.home()``'s error).
+    """
+    return user_cache_dir() / "autoware_carla_scenario" / "driver_maps"
 
 
 def map_id_for(

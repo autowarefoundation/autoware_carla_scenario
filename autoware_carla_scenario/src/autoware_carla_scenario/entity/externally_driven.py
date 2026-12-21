@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
     from ..traffic.base import LaneChangeDirection, TurnDirection
 
+from ..utils.vehicles import apply_control_after_ackermann, as_vehicle
 from .ego import EgoVehicle
 
 logger = logging.getLogger(__name__)
@@ -66,11 +67,38 @@ class ExternallyDrivenEgo(EgoVehicle):
 
     _termination_requested: bool
     _termination_reason: Optional[str]
+    #: Whether the last command applied to the vehicle was an Ackermann one,
+    #: so that the next vehicle control must not be dropped as unchanged
+    #: (:func:`~autoware_carla_scenario.utils.vehicles.apply_control_after_ackermann`).
+    #: Kept across a retried scenario's attempts: the vehicle is the same.
+    _after_ackermann: bool
 
     def __init__(self) -> None:
         super().__init__()
         self._termination_requested = False
         self._termination_reason = None
+        self._after_ackermann = False
+
+    # ------------------------------------------------------------------
+    # Control
+    # ------------------------------------------------------------------
+
+    def _send_control(
+        self, actor: "carla.Actor", control: "carla.VehicleControl"
+    ) -> None:
+        """Apply a vehicle control, which reaches CARLA after an Ackermann one."""
+        if self._after_ackermann:
+            apply_control_after_ackermann(actor, control)
+            self._after_ackermann = False
+        else:
+            as_vehicle(actor).apply_control(control)
+
+    def _send_ackermann_control(
+        self, actor: "carla.Actor", control: "carla.VehicleAckermannControl"
+    ) -> None:
+        """Apply an Ackermann control (see :meth:`_send_control`)."""
+        as_vehicle(actor).apply_ackermann_control(control)
+        self._after_ackermann = True
 
     # ------------------------------------------------------------------
     # Termination
