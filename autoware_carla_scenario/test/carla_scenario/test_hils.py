@@ -510,6 +510,22 @@ def test_relative_files_are_relative_to_the_configuration(tmp_path: Path) -> Non
     assert config.devices[1].codec == "lidar:vlp16"
 
 
+def test_a_codec_file_name_that_cannot_be_looked_up_is_kept(tmp_path: Path) -> None:
+    # Before Python 3.14, is_file() on too long a name raised an OSError out
+    # of load_config (#3899); the name is kept as it is, as a model name is.
+    name = "A" * 300 + ".dbc"
+    path = tmp_path / "hils.yaml"
+    path.write_text(
+        "devices:\n"
+        "  can:\n"
+        "    url: can://vcan0\n"
+        f"    codec: dbc:{name}\n"
+        "    messages: [{name: M, fields: {S: $speed}}]\n"
+    )
+    config = load_config(path)
+    assert config.devices[0].codec == f"dbc:{name}"
+
+
 def test_a_home_relative_file_is_expanded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
