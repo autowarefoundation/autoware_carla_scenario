@@ -50,12 +50,14 @@ runs:
       # explicit '--python' still wins where a step needs a different one.
 
     # setup-uv keys its cache on a hash of the lockfile and restores only an
-    # exact match. uv.lock records the workspace package's own version, which
-    # release.yml bumps on every merge, so the key changed with every merge
-    # and a pull request hardly ever found master's cache: on aarch64 each job
-    # compiled libsass (under mkdocs-with-pdf, which has no aarch64 wheel)
-    # from its sdist again, two minutes a job. The key is the lockfile without
-    # that line, which changes only with the dependencies. setup-uv still
+    # exact match. uv.lock records the versions of the workspace's own members
+    # (autoware-carla-scenario and stl-driver), which release.yml bumps on
+    # every merge, so the key changed with every merge and a pull request
+    # hardly ever found master's cache: on aarch64 each job compiled libsass
+    # (under mkdocs-with-pdf, which has no aarch64 wheel) from its sdist
+    # again, two minutes a job. The key is the lockfile without those lines
+    # (.github/scripts/uv-lock-digest.sh, which stl-driver.yml shares), which
+    # changes only with the dependencies. setup-uv still
     # prunes the cache before saving it ('uv cache prune --ci'), which drops
     # the wheels PyPI serves and keeps the ones built from source, such as
     # libsass: a small cache that holds what is slow to rebuild.
@@ -65,11 +67,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        digest=$(awk '
-          previous == "name = \"autoware-carla-scenario\"" && /^version = / { previous = ""; next }
-          { print; previous = $0 }
-        ' uv.lock | sha256sum | cut -c1-16)
-        echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+        echo "digest=$(.github/scripts/uv-lock-digest.sh uv.lock)" >> "${GITHUB_OUTPUT}"
 
     # v10, not v4: v4's cache client talks to GitHub's retired cache service,
     # which answers every restore with 400, so no job ever found its cache and
