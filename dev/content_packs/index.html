@@ -2620,22 +2620,32 @@ can download them (straight from S3-compatible storage, or from a public
 Hugging Face repository). A pack repository can also keep its packs on a
 Google Drive shared drive: then the drive's sharing decides, too, and each
 user reads it with their own Google account through
-<a href="https://rclone.org/">rclone</a>. There is no server to run. How to publish packs is
+<a href="https://rclone.org/">rclone</a>. There is no server to run.</p>
+<p>A pack repository can also be a public Hugging Face dataset, with its
+<code>carla-packs.toml</code> there: its name starts with <code>hf:</code>, and it takes no token,
+no GitHub account and no setup beyond the <code>pack</code> extra:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span><span class="s1">'~map'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>map.name<span class="o">=</span>KashiwanohaTwin<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>map.pack<span class="o">=</span>hf:AutowareFoundation/carla-ue5-maps/KashiwanohaPack@1.0.0
+</code></pre></div>
+<p><code>~map</code> drops the default map group, <code>map=nishishinjuku</code>, which names map files
+of its own (<code>map.lanelet2_path</code>, <code>map.xodr_path</code>): those win over the pack's.</p>
+<p>How to publish packs is
 described in carla-pack-registry's own documentation.</p>
 <h2 id="setting-it-up">Setting it up<a class="headerlink" href="#setting-it-up" title="Permanent link">&para;</a></h2>
 <p>Install the <code>pack</code> extra, and give carla-pack a GitHub token that can read the
-pack repository:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'autoware-carla-scenario[pack]'</span><span class="w">   </span><span class="c1"># or: uv add carla-pack-registry</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>gh<span class="w"> </span>auth<span class="w"> </span>login<span class="w">                     </span><span class="c1"># carla-pack uses the GitHub CLI's token as is</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>carla-pack<span class="w"> </span>whoami<span class="w">                 </span><span class="c1"># who carla-pack reads the repositories as</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>carla-pack<span class="w"> </span>ls<span class="w"> </span>tier4/carla-packs<span class="w">   </span><span class="c1"># the packs you can download</span>
+pack repository (not needed for one on Hugging Face, <code>hf:</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'autoware-carla-scenario[pack]'</span><span class="w">   </span><span class="c1"># or: uv add carla-pack-registry</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>gh<span class="w"> </span>auth<span class="w"> </span>login<span class="w">                     </span><span class="c1"># carla-pack uses the GitHub CLI's token as is</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>carla-pack<span class="w"> </span>whoami<span class="w">                 </span><span class="c1"># who carla-pack reads the repositories as</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>carla-pack<span class="w"> </span>ls<span class="w"> </span>tier4/carla-packs<span class="w">   </span><span class="c1"># the packs you can download</span>
 </code></pre></div>
 <p>If the pack repository keeps its packs on Google Drive (<code>carla-pack
 credentials OWNER/REPO</code> says "Google Drive"), also install rclone (a current
 release) and sign in with the Google account the drive is shared with, once:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>carla-pack<span class="w"> </span>drive<span class="w"> </span>login<span class="w">                     </span><span class="c1"># opens the browser; --headless on a server</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>carla-pack<span class="w"> </span>credentials<span class="w"> </span>tier4/carla-packs<span class="w">   </span><span class="c1"># checks that the drive can be read</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>carla-pack<span class="w"> </span>drive<span class="w"> </span>login<span class="w">                     </span><span class="c1"># opens the browser; --headless on a server</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>carla-pack<span class="w"> </span>credentials<span class="w"> </span>tier4/carla-packs<span class="w">   </span><span class="c1"># checks that the drive can be read</span>
 </code></pre></div>
 <p>In CI, share the drive with a Google service account and set
 <code>CARLA_PACK_RCLONE_SERVICE_ACCOUNT_FILE</code> to its JSON key instead. A run in a
@@ -2646,7 +2656,7 @@ token</code>. In CI, pass a fine-grained token that can read the pack repository
 <code>CARLA_PACK_TOKEN</code> (a workflow's own <code>GITHUB_TOKEN</code> cannot read another
 repository).</p>
 <h2 id="naming-the-pack">Naming the pack<a class="headerlink" href="#naming-the-pack" title="Permanent link">&para;</a></h2>
-<p><code>map.pack</code> takes one of two forms:</p>
+<p><code>map.pack</code> names one pack, or a pack repository to search:</p>
 <table>
 <thead>
 <tr>
@@ -2667,6 +2677,10 @@ repository).</p>
 <td><code>OWNER/REPO</code></td>
 <td>The newest pack in the repository providing <code>map.name</code></td>
 </tr>
+<tr>
+<td><code>hf:</code> before any of these</td>
+<td>The same, from a pack repository on Hugging Face</td>
+</tr>
 </tbody>
 </table>
 <p><code>map.pack_sha256</code> pins the pack to one artifact, as a lock file would. Without
@@ -2677,11 +2691,11 @@ carried on. With <code>map.pack=OWNER/REPO</code> and a server that already has
 server's own copy is checked instead: one from another mounted pack, or
 another version of the resolved pack, is refused.</p>
 <p>A map group can name it once for every scenario:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># conf/map/nishishinjuku_pack.yaml</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># @package _global_</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="nt">map</span><span class="p">:</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">NishishinjukuMap</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">pack</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tier4/carla-packs/NishishinjukuPack@1.2.0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># conf/map/nishishinjuku_pack.yaml</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># @package _global_</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="nt">map</span><span class="p">:</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">NishishinjukuMap</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">pack</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tier4/carla-packs/NishishinjukuPack@1.2.0</span>
 </code></pre></div>
 <h2 id="what-happens">What happens<a class="headerlink" href="#what-happens" title="Permanent link">&para;</a></h2>
 <ol>
@@ -2756,13 +2770,13 @@ Lanelet2 map and <code>map.source</code> gives it, the log names <code>map.sourc
 <h2 id="cache-and-offline-runs">Cache and offline runs<a class="headerlink" href="#cache-and-offline-runs" title="Permanent link">&para;</a></h2>
 <p>A pack is downloaded once: later runs take it from carla-pack's cache
 (<code>~/.cache/carla-pack</code>, <code>CARLA_PACK_CACHE_DIR</code>) and install it from there.
-Each run still asks GitHub which artifact the reference names, unless the
+Each run still asks GitHub (or Hugging Face, for <code>hf:</code>) which artifact the reference names, unless the
 pack is pinned:</p>
 <table>
 <thead>
 <tr>
 <th>Setting</th>
-<th>GitHub</th>
+<th>Pack repository (GitHub, Hugging Face)</th>
 <th>Storage (S3, Google Drive, ...)</th>
 </tr>
 </thead>
@@ -2822,28 +2836,28 @@ installed pack takes its own size on disk, beside the cached tarball.</p>
 <p>A multi-gigabyte pack is downloaded once; a dropped connection resumes where
 it stopped.</p>
 <h2 id="from-python">From Python<a class="headerlink" href="#from-python" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScenarioQueue</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.maps</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_map_paths</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.maps.pack</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapPack</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="c1"># Downloads and verifies the pack, and reads its Lanelet2 map and OpenDRIVE.</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">paths</span> <span class="o">=</span> <span class="n">resolve_map_paths</span><span class="p">(</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"NishishinjukuMap"</span><span class="p">,</span> <span class="s2">"pack"</span><span class="p">:</span> <span class="s2">"tier4/carla-packs/NishishinjukuPack@1.2.0"</span><span class="p">}</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">queue</span> <span class="o">=</span> <span class="n">ScenarioQueue</span><span class="p">(</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="n">map_name</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">xodr_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">xodr_path</span><span class="p">,</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>    <span class="n">lanelet2_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">lanelet2_path</span><span class="p">,</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>    <span class="n">map_pack</span><span class="o">=</span><span class="n">MapPack</span><span class="p">(</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>        <span class="n">paths</span><span class="o">.</span><span class="n">deploy_reference</span><span class="p">,</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>        <span class="n">sha256</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack_sha256</span><span class="p">,</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>        <span class="n">resolved</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack</span> <span class="k">if</span> <span class="n">paths</span><span class="o">.</span><span class="n">pack_repository</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="p">),</span>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="p">)</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="n">queue</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">MyScenario</span><span class="p">(</span><span class="n">ego_config</span><span class="p">))</span>
-<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="k">with</span> <span class="n">queue</span><span class="p">:</span>  <span class="c1"># starts CARLA, mounts the pack, loads the map</span>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>    <span class="n">results</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">run_all</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">ScenarioQueue</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.maps</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_map_paths</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.maps.pack</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapPack</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Downloads and verifies the pack, and reads its Lanelet2 map and OpenDRIVE.</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">paths</span> <span class="o">=</span> <span class="n">resolve_map_paths</span><span class="p">(</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"NishishinjukuMap"</span><span class="p">,</span> <span class="s2">"pack"</span><span class="p">:</span> <span class="s2">"tier4/carla-packs/NishishinjukuPack@1.2.0"</span><span class="p">}</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">)</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="n">queue</span> <span class="o">=</span> <span class="n">ScenarioQueue</span><span class="p">(</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>    <span class="n">map_name</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>    <span class="n">xodr_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">xodr_path</span><span class="p">,</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>    <span class="n">lanelet2_path</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">lanelet2_path</span><span class="p">,</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>    <span class="n">map_pack</span><span class="o">=</span><span class="n">MapPack</span><span class="p">(</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>        <span class="n">paths</span><span class="o">.</span><span class="n">deploy_reference</span><span class="p">,</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>        <span class="n">sha256</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack_sha256</span><span class="p">,</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>        <span class="n">resolved</span><span class="o">=</span><span class="n">paths</span><span class="o">.</span><span class="n">pack</span> <span class="k">if</span> <span class="n">paths</span><span class="o">.</span><span class="n">pack_repository</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>    <span class="p">),</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="p">)</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="n">queue</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">MyScenario</span><span class="p">(</span><span class="n">ego_config</span><span class="p">))</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="k">with</span> <span class="n">queue</span><span class="p">:</span>  <span class="c1"># starts CARLA, mounts the pack, loads the map</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>    <span class="n">results</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">run_all</span><span class="p">()</span>
 </code></pre></div>
 <p><code>paths.deploy_reference</code> is <code>paths.pack</code>, the pack resolved, unless
 <code>map.pack</code> names a repository, which it then is (<code>paths.pack_repository</code>).
@@ -2908,6 +2922,11 @@ token was taken from, and what to do. Its <code>code</code> is carla-pack's:</p>
 <td><code>storage_no_access</code></td>
 <td>The shared drive is not shared with your Google account (Google Drive answers that like a missing file): ask the owner to share it</td>
 </tr>
+<tr>
+<td><code>access denied. hf:OWNER/REPO does not exist on Hugging Face, is private or gated ...</code></td>
+<td><code>storage_no_access</code>, or <code>not_found</code> from a search</td>
+<td>carla-pack reads Hugging Face without a token: check the name, and that the repository is a public dataset with a <code>carla-packs.toml</code></td>
+</tr>
 </tbody>
 </table>
 <p><code>carla-pack whoami</code> shows which user and token carla-pack uses, and
@@ -2965,7 +2984,7 @@ token was taken from, and what to do. Its <code>code</code> is carla-pack's:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 8, 2026 21:58:18 UTC"><span class="timeago" datetime="2026-12-08T21:58:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 8, 2026 21:58:18 UTC">2026-12-08</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 13:10:23 UTC"><span class="timeago" datetime="2026-12-21T13:10:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 13:10:23 UTC">2026-12-21</span>
   </span>
 
     
