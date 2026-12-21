@@ -567,7 +567,7 @@ class SpawnSpec(LaneletChoice):
 
     @property
     def heading_deg(self) -> float:
-        """:attr:`heading` in degrees, as the editor shows it."""
+        """:attr:`heading` in degrees."""
         return math.degrees(self.heading)
 
 

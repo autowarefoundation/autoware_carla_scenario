@@ -54,6 +54,7 @@ export interface SpawnSpec {
   lanelet_id: number;
   s: SValue | number;
   t: number;
+  /** Radians from the lane's direction, positive anticlockwise. */
   heading: number;
   hidden?: boolean;
   [key: string]: any;
