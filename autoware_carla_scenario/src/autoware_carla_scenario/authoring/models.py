@@ -543,9 +543,10 @@ class SpawnSpec(LaneletChoice):
 
     lanelet_id: int = 0
     s: SValue = Field(default_factory=SValue)
-    #: Lateral offset from the lanelet's centreline, positive to its left.  A
-    #: vehicle is snapped to the road after it, so only a pedestrian -- which
-    #: is not -- really stands off the lane: at the kerb, say.
+    #: Lateral offset from the lanelet's centreline, positive to its left.
+    #: Vehicles and pedestrians alike stand that far off it: snapping to the
+    #: road takes only the height from the ground (a pedestrian at the kerb,
+    #: say, or a vehicle parked to one side).
     t: float = 0.0
     #: Yaw relative to the lanelet's direction of travel, in radians, positive
     #: anticlockwise.  ``pi / 2`` faces across the lane from its right-hand edge.
