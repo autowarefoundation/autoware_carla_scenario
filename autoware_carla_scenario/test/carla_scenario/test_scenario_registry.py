@@ -451,6 +451,114 @@ def test_the_registry_fixture_keeps_a_first_import_s_built_ins(
     result.assert_outcomes(passed=2)
 
 
+_FIRST_IMPORT_OF_THE_RUNNER = """\
+from autoware_carla_scenario import registry
+from autoware_carla_scenario.scenario_glob import resolve_scenario_glob
+
+
+def test_a_first_import_of_the_runner():
+    from autoware_carla_scenario.examples import run  # noqa: F401
+
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+
+
+def test_the_framework_conf_dir_is_still_registered():
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+    assert resolve_scenario_glob(
+        "intersection_passing/left*", registry.get_conf_dirs()
+    ) == ["intersection_passing/left_turn"]
+"""
+
+_A_FIRST_IMPORT_THEN_A_PATCHED_CONF_DIR = """\
+from autoware_carla_scenario import registry
+from autoware_carla_scenario.scenario_glob import resolve_scenario_glob
+
+
+def test_a_first_import_then_a_patched_conf_dir(monkeypatch, tmp_path):
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setattr(run, "_CONF_DIR", tmp_path / "conf")
+
+
+def test_the_framework_conf_dir_is_still_registered():
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+    assert resolve_scenario_glob(
+        "intersection_passing/left*", registry.get_conf_dirs()
+    ) == ["intersection_passing/left_turn"]
+"""
+
+_A_STAND_IN_FOR_THE_RUNNER = """\
+import sys
+import types
+
+from autoware_carla_scenario import registry
+
+
+def test_a_stand_in_for_the_runner(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "autoware_carla_scenario.examples.run", types.ModuleType("run")
+    )
+
+
+def test_the_framework_conf_dir_is_not_registered():
+    assert "autoware_carla_scenario.examples.run" not in sys.modules
+    assert registry._FRAMEWORK_CONF_DIR not in registry._CONF_DIRS
+"""
+
+
+@pytest.mark.parametrize(
+    "test_file",
+    [
+        pytest.param(_FIRST_IMPORT_OF_THE_RUNNER, id="first-import"),
+        # The real runner, though the test patched its attributes.
+        pytest.param(_A_FIRST_IMPORT_THEN_A_PATCHED_CONF_DIR, id="patched"),
+        # A stand-in a test put in sys.modules registered nothing: the
+        # fixture does not register the directory for it.
+        pytest.param(_A_STAND_IN_FOR_THE_RUNNER, id="stand-in"),
+    ],
+)
+def test_the_registry_fixture_keeps_a_first_import_s_conf_dir(
+    pytester: pytest.Pytester, test_file: str
+) -> None:
+    """The conftest's ``_scenario_registry_left_as_found`` keeps the
+    framework's config directory a first import of ``examples.run``
+    registered during a test (#3925).
+
+    That import does not run again in the process, so a later test that
+    expands a glob would match nothing.  Run in a process of its own, which
+    has not imported the runner yet, with this directory's conftest, under a
+    root conftest whose autouse fixture requests ``monkeypatch`` -- torn down
+    last, so a stand-in for the runner is still in ``sys.modules`` when the
+    fixture tears down.
+    """
+    pytester.makeconftest(
+        "import pytest\n"
+        "\n"
+        "\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def _monkeypatch_torn_down_last(monkeypatch):\n"
+        "    pass\n"
+    )
+    package = pytester.mkdir("carla_scenario")
+    (package / "conftest.py").write_text(
+        (Path(__file__).parent / "conftest.py").read_text()
+    )
+    (package / "test_first_import.py").write_text(test_file)
+
+    result = pytester.runpytest_subprocess(
+        "-o",
+        "addopts=",
+        "-p",
+        "no:xdist",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+    )
+
+    result.assert_outcomes(passed=2)
+
+
 class TestPluginCollisions:
     """Two packages that provide the same scenario (#2034)."""
 

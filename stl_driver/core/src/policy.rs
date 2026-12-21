@@ -26,7 +26,7 @@ use crate::perception::{
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
+use crate::rollout::{plan_xy_paced, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{
@@ -1112,7 +1112,7 @@ impl StlDriver {
         time_now_us: i64,
     ) -> Vec<PlanPoint> {
         let bounds = self.optimizer.bounds(plan.envelope);
-        let (positions, headings) = plan_xy(&plan.params, inputs, &self.config, bounds);
+        let (positions, headings) = plan_xy_paced(&plan.params, inputs, &self.config, bounds);
         trajectory(time_now_us, &positions, &headings, &self.config)
     }
 
