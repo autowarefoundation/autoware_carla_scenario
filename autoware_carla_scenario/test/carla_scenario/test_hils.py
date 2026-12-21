@@ -706,7 +706,9 @@ def test_a_config_path_for_an_unknown_user_is_a_config_error(
     with pytest.raises(HilsConfigError, match="cannot expand"):
         load_config(f"{_NO_SUCH_USER}/hils.yaml")
     assert main([f"{_NO_SUCH_USER}/hils.yaml", "--check"]) == 2
-    assert "scenario-hils: " in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert err.startswith("scenario-hils: configuration: cannot expand")
+    assert err.count("\n") == 1
 
 
 def test_a_canvas_for_an_unknown_user_is_a_config_error(tmp_path: Path) -> None:

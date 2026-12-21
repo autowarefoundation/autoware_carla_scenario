@@ -1214,7 +1214,7 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
     """
     import yaml  # noqa: PLC0415
 
-    path = _expanded(path, str(path))
+    path = _expanded(path, "configuration")
     try:
         # is_file() too: before Python 3.14 it lets a PermissionError through.
         if not path.is_file():
