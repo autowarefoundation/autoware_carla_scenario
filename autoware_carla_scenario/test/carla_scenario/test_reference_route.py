@@ -7,6 +7,7 @@ import math
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 
 from autoware_carla_scenario import metrics
@@ -464,6 +465,43 @@ def test_a_route_of_lanelets_runs_along_them_timed_by_its_speed(
 def test_a_map_route_that_is_no_route_is_refused(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="MapRoute"):
         MapRoute(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        # float() alone read True as 1.0 and "1" as 1.0 (#3949).
+        ((True, 0.0), (5.0, 0.0)),
+        ((0.0, 0.0), (5.0, np.bool_(False))),
+        (("1", "0"), ("5", "0")),
+        ((0.0, math.nan), (5.0, 0.0)),
+        ((0.0, 0.0), (math.inf, 0.0)),
+    ],
+)
+def test_a_point_that_is_not_a_finite_number_is_refused_naming_it(
+    points: tuple[tuple[Any, Any], ...],
+) -> None:
+    with pytest.raises(ValueError, match=r"MapRoute: point \d [xy]"):
+        MapRoute(points=points)
+    with pytest.raises(ValueError, match=r"ReferenceRoute: point \d [xy]"):
+        ReferenceRoute(points)
+
+
+@pytest.mark.parametrize("times", [[0.0, True], ["0", "1"], [0.0, math.nan]])
+def test_a_time_that_is_not_a_finite_number_is_refused(times: list[Any]) -> None:
+    with pytest.raises(ValueError, match=r"ReferenceRoute: time \d"):
+        ReferenceRoute([(0.0, 0.0), (1.0, 0.0)], times)
+
+
+def test_numpy_numbers_are_read_as_points_and_times() -> None:
+    points = ((np.float64(0.5), np.int64(0)), (np.float32(5.0), np.int32(2)))
+    expected = ((0.5, 0.0), (5.0, 2.0))
+    route = MapRoute(points=points)  # type: ignore[arg-type]
+    assert route.points == expected
+    assert all(type(v) is float for point in route.points for v in point)
+    timed = ReferenceRoute(points, [np.float64(0.0), np.int64(1)])  # type: ignore[arg-type,list-item]
+    assert timed.points == expected
+    assert timed.times_s == (0.0, 1.0)
 
 
 def test_a_lanelet_id_string_is_read_as_the_whole_number_it_spells() -> None:

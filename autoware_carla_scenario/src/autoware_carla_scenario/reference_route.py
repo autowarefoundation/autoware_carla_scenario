@@ -61,8 +61,8 @@ class ReferenceRoute:
             ``dist_to_gt_location`` need it.
 
     Raises:
-        ValueError: Fewer than two points, a point or time that is not
-            finite, a route of zero length, times not one per point, or
+        ValueError: Fewer than two points, a coordinate or time that is not
+            a finite number (a bool, a string), a route of zero length, times not one per point, or
             times not strictly increasing.
     """
 
@@ -75,15 +75,13 @@ class ReferenceRoute:
         times_s: Optional[Sequence[float]] = None,
     ) -> None:
         held: list[tuple[float, float]] = []
-        for point in points:
+        for i, point in enumerate(points):
             if len(point) != 2:
                 raise ValueError(
                     f"ReferenceRoute: a point is (x, y), not {tuple(point)!r}"
                 )
-            x, y = float(point[0]), float(point[1])
-            if not (math.isfinite(x) and math.isfinite(y)):
-                raise ValueError(f"ReferenceRoute: point {(x, y)!r} is not finite")
-            held.append((x, y))
+            # Not True as 1 nor "1" as 1.0, as MapRoute (#3949).
+            held.append(_coordinates("ReferenceRoute", i, point[0], point[1]))
         if len(held) < 2:
             raise ValueError("ReferenceRoute: a route needs at least two points")
         length = sum(
@@ -93,13 +91,14 @@ class ReferenceRoute:
             raise ValueError("ReferenceRoute: the route has zero length")
         times: Optional[tuple[float, ...]] = None
         if times_s is not None:
-            times = tuple(float(t) for t in times_s)
+            times = tuple(
+                finite_number_setting(f"ReferenceRoute: time {i}", t)
+                for i, t in enumerate(times_s)
+            )
             if len(times) != len(held):
                 raise ValueError(
                     f"ReferenceRoute: {len(times)} times for {len(held)} points"
                 )
-            if not all(math.isfinite(t) for t in times):
-                raise ValueError("ReferenceRoute: a time is not finite")
             if any(b <= a for a, b in zip(times, times[1:])):
                 raise ValueError("ReferenceRoute: times must strictly increase")
         object.__setattr__(self, "points", tuple(held))
@@ -133,6 +132,20 @@ class ReferenceRoute:
         xs = [p[0] for p in self.points]
         ys = [p[1] for p in self.points]
         return (float(np.interp(t, times, xs)), float(np.interp(t, times, ys)))
+
+
+def _coordinates(owner: str, index: int, x: Any, y: Any) -> tuple[float, float]:
+    """Point *index*'s ``(x, y)`` as finite floats: a number, numpy's
+    included, but not a bool nor a string, which ``float()`` alone reads as
+    1.0 (#3949).
+
+    Raises:
+        ValueError: naming *owner* and the point.
+    """
+    return (
+        finite_number_setting(f"{owner}: point {index} x", x),
+        finite_number_setting(f"{owner}: point {index} y", y),
+    )
 
 
 def _lanelet_id(value: Any) -> int:
@@ -203,7 +216,11 @@ class MapRoute:
     lateral_offset_m: float = 0.0
 
     def __post_init__(self) -> None:
-        points = tuple((float(x), float(y)) for x, y in self.points)
+        # finite_number_setting, as the numbers below: not True as 1 nor
+        # "1" as 1.0 (#3949).
+        points = tuple(
+            _coordinates("MapRoute", i, x, y) for i, (x, y) in enumerate(self.points)
+        )
         # int() alone would read 242.7 as 242 and True as 1 (#3186).
         lanelets = tuple(_lanelet_id(i) for i in self.lanelet_ids)
         if bool(points) == bool(lanelets):
@@ -218,8 +235,6 @@ class MapRoute:
                 ("lateral_offset_m", self.lateral_offset_m),
             )
         )
-        if not all(math.isfinite(v) for point in points for v in point):
-            raise ValueError("MapRoute: a value is not finite")
         if points:
             if len(points) < 2:
                 raise ValueError("MapRoute: a route needs at least two points")
