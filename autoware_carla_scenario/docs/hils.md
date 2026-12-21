@@ -718,15 +718,37 @@ time stamps are plausible. A LiDAR revolution is dated by when CARLA (or
 carla_canvas) measured it, on that clock, not by when the bridge sends it: a
 measurement that arrives ticks late (a renderer slower than the world's tick)
 is sent late, but its packets carry the time it was measured at, as the ego's
-state the other devices carry does. hilspy's codec for a rotating model dates
-each ray `azimuth / 360` of a revolution after the scan's time stamp, so the
-bridge starts each revolution at azimuth 0 (CARLA's LiDAR starts turning at
--fov/2; the rays it sweeps before it first reaches azimuth 0 make no whole
-revolution and are not sent) and dates it, as on the wall clock, by the time
-stamp that centres those times on the simulated times its rays were measured
-at: each ray then carries its tick's time give or take half a tick, in the
-order CARLA measured them. A Seyond or Cepton sensor's frame, which the codec
-dates along its own scan pattern, is dated by when its sweep started.
+state the other devices carry does.
+
+How a revolution is dated depends on how hilspy's codec dates its rays.
+hilspy names the model itself: it reads a model's name in any case, with or
+without `-` and `_`, and by aliases (`lidar:Cepton-Nova`, `lidar:ceptonnova`
+and `lidar:cepton_nova` are all `nova`), and the bridge asks it which model a
+device's codec is.
+
+- A rotating model's codec dates each ray `azimuth / 360` of a revolution
+  after the scan's time stamp; a Hesai Pandar AT128's, `(azimuth - 30) /
+  120` of a frame after it (each channel fired up to some 0.7 degrees either
+  side of that). The bridge starts each revolution there, at azimuth 0
+  (29.3 for an AT128; CARLA's LiDAR starts turning at -fov/2), and dates it
+  half a world tick after the sweep reached it: CARLA measures a tick's rays
+  at its end, from a sweep through the tick, so with a 360-degree
+  `horizontal_fov` (or an AT128's 120) each ray is dated within half a tick
+  of the time it was measured, in the order CARLA measured them, and every
+  revolution a period after the last, so that none is dated before the end
+  of the one before. A narrower field of view on a rotating model turns
+  slower than the codec dates its rays: half a tick still holds at up to two
+  ticks a revolution, but at more the dates drift further from the ticks
+  (some two and a half ticks at a 180-degree field of view and 0.01 s
+  ticks). Where the sweep starts over -- at the start, after a new episode,
+  or after an arc of a whole revolution or more (a slow tick, or carla_canvas
+  skipping frames) -- the rays swept before it next reaches the codec's zero
+  make no whole revolution and are not sent: up to a revolution's.
+- A Seyond (Falcon-K1/K2, Robin-W, Robin-E1X, Hummingbird-D1) or Cepton
+  (Nova, Nova Ultra, Vista-X90/X90 Plus/X120 Plus, Vista Ultra) frame, which
+  the codec dates along the sensor's scan pattern from its start, starts
+  where CARLA's sweep does and is dated by when that sweep started, as is a
+  model hilspy cannot name.
 
 With `clock: wall` the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives

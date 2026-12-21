@@ -163,6 +163,9 @@ class LidarRevolution:
     #: Whether :attr:`_start` was read off the points since the revolutions
     #: last started over.
     _anchored: bool
+    #: With :attr:`_start_angle`, how many degrees the sweep believed may
+    #: still be ahead of the sensor's (:meth:`_catch_up`).
+    _slack: float
     _parts: List[npt.NDArray[np.float32]]
     #: The simulated time the last revolution :meth:`add` returned started.
     _start_time: Optional[float]
@@ -199,6 +202,7 @@ class LidarRevolution:
         self._swept = 0.0
         self._start = 0.0
         self._anchored = False
+        self._slack = 0.0
         self._parts = []
         self._start_time = None
 
@@ -216,6 +220,11 @@ class LidarRevolution:
         """The horizontal angle revolutions start at, modulo the field of
         view; ``None`` where the arcs start."""
         return self._start_angle
+
+    @property
+    def tick(self) -> float:
+        """The world's tick length, seconds (``first_dt``)."""
+        return self._first_dt
 
     @property
     def period(self) -> float:
@@ -242,12 +251,23 @@ class LidarRevolution:
         before = self._swept
         swept = before + arc
         fov = self._fov
+        if (
+            self._anchored
+            and self._start_angle is not None
+            and arc + _REVOLUTION_TOLERANCE_DEG < fov
+            and len(points)
+        ):
+            # The sweep believed is ahead of the sensor's by the lag.
+            lag = self._catch_up(points, before, arc)
+            before -= lag
+            swept -= lag
         if not self._anchored and arc + _REVOLUTION_TOLERANCE_DEG < fov:
             tick = self._per_second * self._first_dt
             start, slack = _arc_start(points, arc, tick, fov)
             if start >= 0.0:
                 self._start = (start - before) % fov
                 self._anchored = True
+                self._slack = slack
                 if self._start_angle is not None:
                     # Move the revolution's start on to start_angle: the
                     # angle swept before the sweep reaches it is part of no
@@ -317,6 +337,35 @@ class LidarRevolution:
         revolution = np.concatenate(self._parts)
         self._parts = [points[~ends]]
         return revolution
+
+    def _catch_up(
+        self, points: npt.NDArray[np.float32], before: float, arc: float
+    ) -> float:
+        """Degrees the sweep believed is ahead of the sensor's, as an arc
+        swept from *before* (relative to the revolution's start) shows; 0 or
+        more.
+
+        The sweep is read off the first arc's first point, which is where the
+        arc started only if its leading rays hit something: the sweep
+        believed may be ahead by as much as the slack :func:`_arc_start`
+        gave.  Where a revolution starts at the start angle, not at that
+        point, it would put the rays at the seam into two revolutions and
+        date them late (#3989).  An arc with points before where the sweep
+        believed it started (within the slack left) shows by how much; its
+        last point bounds what may be left.
+        """
+        fov = self._fov
+        relative = (
+            _angles(points, fov) - (self._start + before) + _START_TOLERANCE_DEG
+        ) % fov - _START_TOLERANCE_DEG
+        lag = 0.0
+        early = relative >= max(arc, fov - self._slack - _START_TOLERANCE_DEG)
+        if early.any():
+            lag = min(self._slack, fov - float(relative[early].min()))
+            self._slack -= lag
+            relative = np.where(early, relative - fov, relative) + lag
+        self._slack = min(self._slack, max(0.0, arc - float(relative.max())))
+        return lag
 
     def _relative(self, points: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
         """Degrees each of *points* was measured after the revolution's start,
