@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -318,6 +319,11 @@ def _switched_lights_forgotten() -> Iterator[None]:
     world_reset._LIGHTS_SWITCHED.clear()
 
 
+#: The module whose first import registers the built-in scenarios and the
+#: framework's config directory.
+_RUNNER_MODULE = "autoware_carla_scenario.examples.run"
+
+
 @pytest.fixture(autouse=True)
 def _scenario_registry_left_as_found() -> Iterator[None]:
     """Put back the scenarios and config directories the registry held when
@@ -339,7 +345,9 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
     them again and registers the framework's config directory the restored
     list lacks; and the built-in scenarios a first import of
     ``examples.run`` registered during the test stay registered, since that
-    import does not run again.
+    import does not run again.  So does the framework's config directory the
+    same import registers: without it, a later test of the worker that
+    expands a glob through ``get_conf_dirs()`` would match nothing (#3925).
     """
     from autoware_carla_scenario import registry
 
@@ -358,6 +366,7 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
     builtins = registry._BUILTIN_SCENARIOS
     found_builtins = set(builtins)
     plugins_loaded = registry._plugins_loaded
+    runner_imported = _RUNNER_MODULE in sys.modules
     yield
     new_builtins = set(builtins) - found_builtins
     for table, copy in zip(tables, found):
@@ -366,4 +375,9 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
         table.update(copy)
         table.update(kept)
     conf_dirs[:] = found_conf_dirs
+    if not runner_imported and _RUNNER_MODULE in sys.modules:
+        # The runner's first import registered the framework's directory.
+        framework_conf_dir = registry._FRAMEWORK_CONF_DIR
+        if framework_conf_dir not in conf_dirs:
+            conf_dirs.append(framework_conf_dir)
     registry._plugins_loaded = plugins_loaded

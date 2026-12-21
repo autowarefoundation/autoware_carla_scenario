@@ -451,6 +451,56 @@ def test_the_registry_fixture_keeps_a_first_import_s_built_ins(
     result.assert_outcomes(passed=2)
 
 
+_FIRST_IMPORT_OF_THE_RUNNER = """\
+from autoware_carla_scenario import registry
+from autoware_carla_scenario.scenario_glob import resolve_scenario_glob
+
+
+def test_a_first_import_of_the_runner():
+    from autoware_carla_scenario.examples import run  # noqa: F401
+
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+
+
+def test_the_framework_conf_dir_is_still_registered():
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+    assert resolve_scenario_glob(
+        "intersection_passing/left*", registry.get_conf_dirs()
+    ) == ["intersection_passing/left_turn"]
+"""
+
+
+def test_the_registry_fixture_keeps_a_first_import_s_conf_dir(
+    pytester: pytest.Pytester,
+) -> None:
+    """The conftest's ``_scenario_registry_left_as_found`` keeps the
+    framework's config directory a first import of ``examples.run``
+    registered during a test (#3925).
+
+    That import does not run again in the process, so a later test that
+    expands a glob would match nothing.  Run in a process of its own, which
+    has not imported the runner yet, with this directory's conftest.
+    """
+    package = pytester.mkdir("carla_scenario")
+    (package / "conftest.py").write_text(
+        (Path(__file__).parent / "conftest.py").read_text()
+    )
+    (package / "test_first_import.py").write_text(_FIRST_IMPORT_OF_THE_RUNNER)
+
+    result = pytester.runpytest_subprocess(
+        "-o",
+        "addopts=",
+        "-p",
+        "no:xdist",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+    )
+
+    result.assert_outcomes(passed=2)
+
+
 class TestPluginCollisions:
     """Two packages that provide the same scenario (#2034)."""
 
