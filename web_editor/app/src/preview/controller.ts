@@ -5,7 +5,7 @@ import type { LoadedMap } from "../map/maps";
 import { sourceKey } from "../map/maps";
 import type { ScenarioDocument } from "../model/doc";
 import { dumpDocumentYaml } from "../model/yaml";
-import { app, previewStore } from "../state/app";
+import { app, onDraftClosed, previewStore } from "../state/app";
 import { PreviewClient } from "./client";
 import type { PreviewOutcome } from "./types";
 import { shownTime } from "./viewerTime";
@@ -105,6 +105,16 @@ class Controller {
       previewStore.set({ stale: true });
   }
 
+  /** Another draft was opened: the run in progress, and the outcome shown,
+   *  are of the previous one. Its run goes on in the worker (stopping it
+   *  would lose the warm Python runtime); its outcome is dropped. */
+  forget(): void {
+    this.generation++;
+    this.ranDoc = null;
+    this.ranMap = null;
+    previewStore.set({ status: "idle", message: null, outcome: null, stale: false });
+  }
+
   close(): void {
     // A run in progress goes on in the worker; its outcome is dropped.
     this.generation++;
@@ -114,3 +124,4 @@ class Controller {
 }
 
 export const preview = new Controller();
+onDraftClosed(() => preview.forget());
