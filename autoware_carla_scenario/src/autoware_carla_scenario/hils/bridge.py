@@ -314,9 +314,16 @@ class _MessageDevice:
     """A device sent periodic messages filled from the ego's signals, while a
     scenario runs."""
 
-    def __init__(self, spec: DeviceSpec, channel: "hilspy.Channel") -> None:
+    def __init__(
+        self,
+        spec: DeviceSpec,
+        channel: "hilspy.Channel",
+        error: "type[Exception]",
+    ) -> None:
         self.spec = spec
         self.channel = channel
+        # What hilspy raises when it refuses a message (``hilspy.Error``).
+        self._error = error
         self._periodics: List[Tuple[MessageSpec, "hilspy.Periodic"]] = []
         self._errors: Dict[str, Optional[str]] = {}
 
@@ -326,15 +333,15 @@ class _MessageDevice:
         Raises:
             HilsStepError: hilspy refused a message (no period and no cycle
                 time in the codec's network description, an unknown message
-                or field name); none of the device's messages is left sent.
+                or field name: its error, or a ``TypeError`` or
+                ``ValueError``); none of the device's messages is left sent.
         """
         self.stop()
         for message in self.spec.messages:
+            values = message.values(signals)
             try:
-                periodic = self.channel.every(
-                    message.period, message.name, message.values(signals)
-                )
-            except Exception as exc:  # noqa: BLE001 - refused, as a failed step
+                periodic = self.channel.every(message.period, message.name, values)
+            except (self._error, TypeError, ValueError) as exc:
                 self.stop()
                 raise HilsStepError(
                     f"{self.spec.name}: {message.name} cannot be sent "
@@ -948,7 +955,7 @@ class HilsBridge:
                 )
                 continue
             if spec.messages:
-                self._messages.append(_MessageDevice(spec, channel))
+                self._messages.append(_MessageDevice(spec, channel, self._hilspy.Error))
             if spec.inputs or spec.name in waited:
                 self._receivers[spec.name] = _Receiver(
                     spec, channel, self._on_input, waited.get(spec.name, ())

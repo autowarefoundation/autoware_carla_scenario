@@ -3174,6 +3174,52 @@ def test_a_refused_periodic_message_fails_the_run_and_the_bridge_serves_on(
         ecu.close()
 
 
+def test_a_refused_periodic_message_stops_the_devices_started_before_it(
+    world: _World, dbc: Path
+) -> None:
+    """Issue #3897: a message device listed before the refused one has its
+    periodic messages started first; the refusal stops them too."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge, HilsStepError
+
+    url, first_url = _mem(), _mem()
+    ecu, first_ecu = _Ecu(url, dbc), _Ecu(first_url, dbc)
+    document = _refused_periodic_config(url, dbc, runner={"listen": None})
+    document["devices"] = {
+        "first": {
+            "url": first_url,
+            "codec": f"dbc:{dbc}",
+            "messages": [
+                {
+                    "name": "VehicleSpeed",
+                    "period": 0.05,
+                    "fields": {"Speed": "$speed_kmh"},
+                }
+            ],
+        },
+        **document["devices"],
+    }
+    bridge = HilsBridge(parse_config(document), carla_module=_carla(world))
+    bridge.startup()
+    bridge.connect()
+    try:
+        assert [d.spec.name for d in bridge._messages] == ["first", "can"]
+        with pytest.raises(
+            HilsStepError, match="can: Wake cannot be sent periodically"
+        ):
+            bridge._begin(world.actors[0], "")
+        assert not bridge.active and bridge.ego is None
+        assert all(not d._periodics for d in bridge._messages)
+        speeds = _settled(
+            lambda: sum(1 for m in first_ecu.received if m.name == "VehicleSpeed")
+        )
+        time.sleep(0.2)
+        assert sum(1 for m in first_ecu.received if m.name == "VehicleSpeed") == speeds
+    finally:
+        bridge.close()
+        ecu.close()
+        first_ecu.close()
+
+
 def test_a_refused_periodic_message_does_not_stop_a_bridge_without_a_run(
     world: _World,
     dbc: Path,
