@@ -528,9 +528,9 @@ judged -- [How metrics are computed](#how-metrics-are-computed)):
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
 
-A `MapRoute` that is no route -- one point, points all at one place, a speed,
-start or offset that is not a number (`True` is not 1) -- is refused when it
-is built, at setup, not once the run is over.
+A `MapRoute` that is no route -- one point, points all at one place, a point,
+speed, start or offset that is not a number (`True` is not 1) -- is refused
+when it is built, at setup, not once the run is over.
 
 The scenario editor's Metric card takes its route in the same two ways
 (`Route`: None, Vertices or Lanelets, then `Route vertices`, or `Route

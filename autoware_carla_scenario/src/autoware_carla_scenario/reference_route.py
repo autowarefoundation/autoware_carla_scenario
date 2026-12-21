@@ -62,8 +62,8 @@ class ReferenceRoute:
 
     Raises:
         ValueError: Fewer than two points, a coordinate or time that is not
-            a finite number (a bool, a string), a route of zero length, times not one per point, or
-            times not strictly increasing.
+            a finite number (a bool, a string), a route of zero length,
+            times not one per point, or times not strictly increasing.
     """
 
     points: tuple[tuple[float, float], ...]
