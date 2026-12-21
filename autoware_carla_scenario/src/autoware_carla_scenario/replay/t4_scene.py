@@ -181,7 +181,9 @@ def _read_group(
     # Compared, not subtracted: np.diff wraps around past int64.
     if int(offsets[0]) != 0 or bool(np.any(offsets[1:] < offsets[:-1])):
         raise ValueError(f"{source}: {name}'s offsets must start at 0 and not decrease")
-    position_mask = np.ma.getmaskarray(positions).any(axis=1)
+    # np.asarray: numpy 2.4's stubs type ndarray.any(axis=...) as
+    # `np.bool | NDArray[np.bool]`, which cannot be indexed (#3956).
+    position_mask = np.asarray(np.ma.getmaskarray(positions).any(axis=1))
     centres = np.ma.getdata(positions).astype(np.float64) @ rotation.T + translation
     for row in range(len(grid_s)):
         start, stop = int(offsets[row]), int(offsets[row + 1])
