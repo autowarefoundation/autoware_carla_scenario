@@ -326,8 +326,8 @@ class RoutingAction(TrajectoryRun):
     the goal, the action setting its driver's speed every tick.  ``follow``
     and ``position`` move the entity along the trajectory itself, its first
     vertex the start, until it reaches the end (see
-    :class:`~._trajectory_run.TrajectoryRun` for waypoint conditions,
-    hiding and the end of a run).
+    :class:`~._trajectory_run.TrajectoryRun` for waypoint conditions and
+    the end of a run).
 
     Every mode logs when each timed waypoint was reached against when it was
     due (:meth:`take_waypoint_arrivals`, the trajectory log's
