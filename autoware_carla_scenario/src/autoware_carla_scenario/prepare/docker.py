@@ -36,12 +36,14 @@ from .host import gpu_uuids, visible_gpu_devices
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DOCKER_SETTING_KEYS",
     "PULL_POLICIES",
     "DockerBackend",
     "DockerSettings",
     "backend_log_name",
     "positive_seconds",
     "read_docker_settings",
+    "refuse_unknown_settings",
     "setting_key",
     "string_list",
     "whole_mib",
@@ -124,6 +126,49 @@ def setting_key(backend: str, key: str) -> str:
     """The name of *backend*'s setting *key* in a run's config
     (``backends.<backend>.<key>``), as an error names it."""
     return f"backends.{backend}.{key}"
+
+
+#: The keys of a backend's block that :func:`read_docker_settings` reads,
+#: shared by every container backend; a backend adds its own
+#: (:func:`refuse_unknown_settings`).
+DOCKER_SETTING_KEYS: frozenset[str] = frozenset(
+    {
+        "image",
+        "gpus",
+        "pull",
+        "startup_timeout_s",
+        "gpu_memory_mb",
+        "memory_mb",
+        "docker_args",
+    }
+)
+
+
+def refuse_unknown_settings(
+    backend: str, settings: Mapping[Any, Any], known: frozenset[str]
+) -> None:
+    """Refuse a key of *settings* (``backends.<backend>``) not in *known*,
+    the keys the backend reads: each is read key by key, so a misspelled one
+    (``startup_timeout``, ``imag``) set nothing and the default was used
+    (#3882).
+
+    Raises:
+        ValueError: naming the first unknown key
+            (``backends.<backend>.<key>``), the closest known one where there
+            is one, and the keys the block takes.
+    """
+    import difflib  # noqa: PLC0415
+
+    block = f"backends.{backend}"
+    for key, value in settings.items():
+        if key in known:
+            continue
+        close = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
+        hint = f" (did you mean {setting_key(backend, close[0])}?)" if close else ""
+        raise ValueError(
+            f"{setting_key(backend, str(key))} is no {block} setting, got "
+            f"{shown(value)}{hint}: the settings are {', '.join(sorted(known))}"
+        )
 
 
 def positive_seconds(key: str, value: Any) -> float:
