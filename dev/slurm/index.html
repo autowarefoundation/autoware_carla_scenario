@@ -3127,9 +3127,10 @@ expanded.</p>
 </tr>
 </tbody>
 </table>
-<p>Each value is checked before anything is written, and one of the wrong type is
-refused with an error naming its key (<code>launcher.&lt;key&gt;</code>), never quietly read
-as something else:</p>
+<p>Each value is checked before a scenario is built or the batch's directory
+made, and one of the wrong type is refused with an error naming its key
+(<code>launcher.&lt;key&gt;</code>), never quietly read as something else: one <code>Error: ...</code>
+line, exit 1, and no crash report:</p>
 <ul>
 <li>The counts (<code>cpus_per_task</code>, <code>array_parallelism</code>, <code>cases_per_task</code>),
   <code>signal_grace_seconds</code>, <code>port_base</code> and <code>port_slots</code> are whole numbers: <code>2</code>,
@@ -3188,6 +3189,10 @@ as something else:</p>
   unset; <code>launcher.type</code> is <code>local</code> only when it is missing or null (<code>""</code>,
   <code>false</code> or <code>0</code> is refused).</li>
 </ul>
+<p>What is refused before the manifest is written -- an output directory holding
+a batch already, a line break or a backslash in it, or one not under the
+working directory with <code>launcher.remote_cwd</code> -- ends the same way: one
+<code>Error: ...</code> line, exit 1, and no crash report.</p>
 <p><code>cases_per_task</code> trades a task's start -- CARLA takes about 50 s to start, and
 a driver policy about as long to load -- against how evenly the cases spread
 and how many a lost task takes with it.</p>
@@ -3533,7 +3538,7 @@ another's <code>auto</code> build uses it rather than build again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 20, 2026 21:04:00 UTC"><span class="timeago" datetime="2026-12-20T21:04:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 20, 2026 21:04:00 UTC">2026-12-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 04:18:25 UTC"><span class="timeago" datetime="2026-12-21T04:18:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 04:18:25 UTC">2026-12-21</span>
   </span>
 
     
