@@ -979,6 +979,66 @@ def test_a_batch_with_an_unknown_launcher_key_is_refused_before_anything_runs(
     assert not (fake_slurm.state / "sbatch.log").exists()
 
 
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("launcher.time=12h", "launcher.time is sbatch's --time"),
+        ("launcher.port_base=80", "launcher.port_base"),
+        ("+launcher.bogus=1", "Unknown launcher setting(s) ['bogus']"),
+    ],
+)
+def test_a_bad_slurm_setting_is_an_error_line_before_anything_is_built(
+    fake_slurm: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    override: str,
+    message: str,
+) -> None:
+    """#3893: a bad ``launcher.*`` setting under SLURM ends in one ``Error:``
+    line and exit status 1, as Flyte's does: no ValueError for the crash
+    reporter, no scenario built and no batch directory made."""
+    from autoware_carla_scenario.slurm import submit
+
+    run = fake_slurm.run
+    monkeypatch.setattr(
+        submit, "submit_batch", lambda **_: pytest.fail("submitted the batch")
+    )
+    monkeypatch.setattr(
+        run, "_make_batch_output_dir", lambda: pytest.fail("made the output dir")
+    )
+    monkeypatch.setattr(
+        run, "_build_batch_scenarios", lambda *_a, **_k: pytest.fail("built")
+    )
+    with pytest.raises(SystemExit) as exited:
+        run.run_batch([_CONCRETE], ["launcher=slurm", override])
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: ") and message in err, err
+    assert not (fake_slurm.state / "sbatch.log").exists()
+
+
+def test_a_slurm_batch_into_a_directory_holding_one_is_an_error_line(
+    fake_slurm: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#3893: what submit_batch refuses before it writes anything -- here a
+    directory holding a batch already -- ends in one ``Error:`` line and exit
+    status 1, not a ValueError or FileExistsError the crash reporter keeps."""
+    output = fake_slurm.batch_dir("taken")
+    layout = BatchLayout(output)
+    layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+    layout.manifest.write_text("{}")
+    fake_slurm.monkeypatch.setattr(
+        fake_slurm.run, "_make_batch_output_dir", lambda: output
+    )
+    with pytest.raises(SystemExit) as exited:
+        fake_slurm.run.run_batch([_CONCRETE], _slurm(fake_slurm), expand=True)
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: " in err and "already holds a SLURM batch" in err, err
+    assert layout.manifest.read_text() == "{}"
+    assert not (fake_slurm.state / "sbatch.log").exists()
+
+
 #: One ``map`` setting a batch's second case sets differently: each decides
 #: the map its run is on (#1241).
 _MAP_SETTINGS = [
@@ -4496,7 +4556,7 @@ def test_a_new_batch_is_refused_a_directory_that_holds_a_batch(
         return "1"
 
     monkeypatch.setattr(submit, "_run_sbatch", run_sbatch)
-    with pytest.raises(FileExistsError, match="already holds a SLURM batch"):
+    with pytest.raises(submit.SubmitRefusedError, match="already holds a SLURM batch"):
         submit.submit_batch(
             scenario_names=["s"],
             cases=[("s", [])],
