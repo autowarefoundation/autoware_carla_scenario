@@ -62,6 +62,55 @@ def test_a_moved_submitting_directory_is_the_same(
     assert same.why_not("a", "plain", "plain") is None
 
 
+def test_the_submitting_directory_itself_moved_is_the_same(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3894: a value equal to the submitting directory (``${oc.env:PWD}``)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PWD", str(tmp_path))
+    here = str(tmp_path)
+    for submit in ("/submit", "/submit/"):
+        same = SameFiles({}, submit)
+        for expected in ("/submit", "/submit/"):
+            assert same.why_not("root", expected, here) is None
+            assert same.why_not("root", expected, here + "/") is None
+            assert same.why_not("root", expected, "/elsewhere") == ""
+        assert same.why_not("root", "/submitx", here) == ""
+        assert same.why_not("root", "/submit", here + "x") == ""
+
+
+def test_the_submitting_directory_as_in_the_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PWD", str(tmp_path))
+    sub = "/home/a/mnt/node/OnePlanner"
+    here = str(tmp_path)
+    assert (
+        worker._differences(
+            {"root": sub, "f": sub + "/x"},
+            {"root": here, "f": here + "/x"},
+            same=SameFiles({}, sub),
+        )
+        == []
+    )
+
+
+def test_a_root_submitting_directory_matches_only_the_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PWD", str(tmp_path))
+    here = str(tmp_path)
+    same = SameFiles({}, "/")
+    assert same.why_not("root", "/", here) is None
+    assert same.why_not("root", "/x", here + "/x") is None
+    assert same.why_not("root", "", here) == ""
+    assert same.why_not("root", "", "") is None
+    assert same.why_not("root", "plain", here) == ""
+    assert same.why_not("root", "/", "/elsewhere") == ""
+
+
 def test_a_recorded_file_is_compared_by_content(tmp_path: Path) -> None:
     there = tmp_path / "there.osm"
     there.write_text("map")

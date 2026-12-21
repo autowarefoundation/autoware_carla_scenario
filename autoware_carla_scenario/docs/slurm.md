@@ -342,9 +342,10 @@ expanded.
 | `port_base`, `port_slots` | `20000`, `1000` | where the tasks' port slots are ([Ports](#ports)); `port_base` at least 1024, `port_slots` at least 1, and every slot's ports within 65535 |
 | `port_lock_dir` | `null` | where the slots' locks are; `null`: `/dev/shm/acs-slurm-ports-<uid>` (per user, so slots are exclusive among your own tasks only), else `/tmp/acs-slurm-ports-<uid>`, each used only if private; users sharing nodes set one group directory ([Ports](#ports)) |
 
-Each value is checked before anything is written, and one of the wrong type is
-refused with an error naming its key (`launcher.<key>`), never quietly read
-as something else:
+Each value is checked before a scenario is built or the batch's directory
+made, and one of the wrong type is refused with an error naming its key
+(`launcher.<key>`), never quietly read as something else: one `Error: ...`
+line, exit 1, and no crash report:
 
 - The counts (`cpus_per_task`, `array_parallelism`, `cases_per_task`),
   `signal_grace_seconds`, `port_base` and `port_slots` are whole numbers: `2`,
@@ -402,6 +403,11 @@ as something else:
 - `0`, `false` or `[]` is a value, checked as any other, never read as
   unset; `launcher.type` is `local` only when it is missing or null (`""`,
   `false` or `0` is refused).
+
+What is refused before the manifest is written -- an output directory holding
+a batch already, a line break or a backslash in it, or one not under the
+working directory with `launcher.remote_cwd` -- ends the same way: one
+`Error: ...` line, exit 1, and no crash report.
 
 `cases_per_task` trades a task's start -- CARLA takes about 50 s to start, and
 a driver policy about as long to load -- against how evenly the cases spread
@@ -538,7 +544,8 @@ anything is written.
 
 A value that is a path may differ and still be the same config. That is the
 case when it is the submitting directory's path seen from the job's working
-directory (`<cwd>/x` there, `<remote_cwd>/x` here), or when it names a file
+directory (`<cwd>/x` there, `<remote_cwd>/x` here; likewise `<cwd>` itself,
+say `${oc.env:PWD}`, there and `<remote_cwd>` here), or when it names a file
 with the content it had where the batch was submitted: `scenario` records the
 SHA-256 of every file an absolute path in a case's config names (the
 manifest's `files`), and the task compares the file its own config names. A
