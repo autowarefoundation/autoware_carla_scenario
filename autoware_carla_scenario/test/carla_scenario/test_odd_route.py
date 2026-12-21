@@ -1166,6 +1166,53 @@ class TestCli:
         assert odd_main(argv) == 2
         assert "NOT PLANNED: no goal" in capsys.readouterr().out
 
+    @pytest.mark.parametrize("value", ["null", "[]", "460", "abc"])
+    def test_scenario_settings_a_run_refuses_are_not_planned(
+        self, value: str, capsys: Any
+    ) -> None:
+        # The run's own check refuses them before it starts (#3885): the
+        # route is not planned, with the run's message, and not planned
+        # without a goal or failing with a bare error.
+        from autoware_carla_scenario.examples import run
+
+        name = "intersection_passing/straight"
+        overrides = [f"scenario.expected_route_lanelet_ids={value}", *self.MAP]
+        with pytest.raises(ValueError) as refused:
+            run._check_scenario_config(run._compose_config(name, overrides))
+        assert odd_main(["route", "default", name, *overrides]) == 2
+        out = capsys.readouterr().out
+        assert f"{name}: NOT PLANNED: {refused.value}" in out
+        assert "lanelets" not in out
+
+    def test_scenario_settings_a_run_refuses_in_json(self, capsys: Any) -> None:
+        name = "intersection_passing/straight"
+        argv = [
+            "route",
+            "default",
+            name,
+            "scenario.expected_route_lanelet_ids=[]",
+            "--json",
+            *self.MAP,
+        ]
+        assert odd_main(argv) == 2
+        out = json.loads(capsys.readouterr().out)
+        assert out["routes"] == []
+        assert "must name at least one lanelet" in out["not_planned"][name]
+
+    def test_valid_scenario_settings_are_planned(self, capsys: Any) -> None:
+        argv = [
+            "route",
+            "default",
+            "intersection_passing/left_turn",
+            "scenario.expected_route_lanelet_ids=[203,411,207]",
+            "--json",
+            *self.MAP,
+        ]
+        assert odd_main(argv) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["routes"][0]["lanelet_ids"] == [203, 411, 207]
+        assert out["not_planned"] == {}
+
     def test_json_claims_no_unreached_bucket_when_nothing_was_planned(
         self, capsys: Any
     ) -> None:

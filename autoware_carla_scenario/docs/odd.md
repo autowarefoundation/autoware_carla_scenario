@@ -2047,6 +2047,8 @@ that route is reported as not planned. So is an exported scenario on a map of
 its own composed on another map (`map=<id>_map` left out), before any map is
 read: its lanelet ids are its own map's
 ([Running an authored scenario](scenario_editor.md#running-an-authored-scenario)).
+So is a config whose `scenario` settings a run refuses before it starts (an
+empty `scenario.expected_route_lanelet_ids`, say), with the run's message.
 
 The ODD's attributes are then read lanelet by lanelet along the route, and
 each lanelet gets one of three verdicts:
