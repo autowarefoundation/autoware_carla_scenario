@@ -332,6 +332,12 @@ def _route(spec: str, items: Sequence[str], as_json: bool) -> int:
             # another map than its document names would plan its lanelet ids
             # on that one (#1428).  Not planned, naming map=<id>_map.
             run.check_scenario_maps([cfg])
+            # The scenario settings a run refuses before it starts, refused
+            # here by the same check (its config class's __post_init__): the
+            # route reads scenario.expected_route_lanelet_ids, which an
+            # empty, null or scalar value would otherwise plan without a
+            # goal or fail with a bare error (#3885).
+            run._check_scenario_config(cfg)
             route = run.build_planned_route(cfg, name)
             paths = resolve_map_paths(cfg.map)
             key = (paths.lanelet2_path, paths.xodr_path, paths.projector_type)
