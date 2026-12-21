@@ -381,9 +381,12 @@ def resolve_environment(
     A cause named together with a CARLA field *settings* sets that renders
     it (``time_of_day`` with ``sun_altitude_angle`` or ``sun_azimuth_angle``,
     ``cloud_cover`` with ``cloudiness``, ``fog_visibility_range_m`` with
-    ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
-    (the visibility, the cloud cover and fog visibility the run records, any
-    rule that reads it) follows the cause, CARLA renders the field, and the
+    ``fog_density``, ``rainfall_rate_mm_h`` with ``precipitation``,
+    ``precipitation_deposits`` or ``wetness``, ``wind_speed_kmh`` with
+    ``wind_intensity``) can say otherwise.  Both are kept -- what reads the cause
+    (the visibility, the cloud cover, fog visibility, rainfall rate and wind
+    speed the run records, any rule that reads it) follows the cause, CARLA
+    renders the field (and the grip follows the water set), and the
     ``time_of_day`` probe reads the sun -- and where the field is more than
     0.01 outside the range the rules give it at the causes named and the
     fields set (never a value they worked out; a quantity on the way that is
@@ -415,11 +418,15 @@ def resolve_environment(
 
 
 #: The causes a config can name with a CARLA field that renders them, and
-#: those fields (#2748).
+#: those fields (#2748): the rain's falling drops and the water it leaves on
+#: the road, which the grip follows, and the wind's intensity too (#3974).
+#: A field is compared where the rules read the cause on the way to it.
 _RENDERED_BY: dict[str, tuple[str, ...]] = {
     "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
     "cloud_cover": ("cloudiness",),
     "fog_visibility_range_m": ("fog_density",),
+    "rainfall_rate_mm_h": ("precipitation", "precipitation_deposits", "wetness"),
+    "wind_speed_kmh": ("wind_intensity",),
 }
 
 #: What follows a named cause besides CARLA's rendering of it, for the
@@ -433,6 +440,13 @@ _FOLLOWS_CAUSE: dict[str, str] = {
     "fog_visibility_range_m": (
         "how far drivers see, the ODD's fog_visibility_range_m probe and any "
         "rule that reads the fog visibility"
+    ),
+    "rainfall_rate_mm_h": (
+        "how far drivers see, the ODD's rainfall_rate_mm_h probe and any rule "
+        "that reads the rainfall rate"
+    ),
+    "wind_speed_kmh": (
+        "the ODD's wind_speed_kmh probe and any rule that reads the wind speed"
     ),
 }
 
@@ -631,9 +645,9 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             # values (a custom file's fewer labels) leave the field as set,
             # as _work_out_seen does, and never fail the run.
             try:
-                if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
-                    continue
                 follows = sorted(_ancestors(rules, quantity))
+                if CAUSE_SETTINGS[key] not in follows:
+                    continue
                 inputs = {k: known[k] for k in follows if k in known}
                 # A quantity on the way neither named nor set is spanned
                 # over its own range, not held at its median (#3918).
@@ -678,7 +692,11 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             cloudiness = float(settings["cloudiness"])
             rendered = f"cloudiness {cloudiness:g} ({cloud_cover_level(cloudiness)!r})"
         else:
-            rendered = f"fog_density {float(settings['fog_density']):g}"
+            rendered = ", ".join(
+                f"{f} {float(settings[f]):g}"
+                for f in fields
+                if settings.get(f) is not None
+            )
         logger.warning(
             "environment names %s %r but sets %s: %s follow the named %r, while "
             "CARLA renders %s",
