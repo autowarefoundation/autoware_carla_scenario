@@ -7160,6 +7160,82 @@ def test_only_the_pedestrians_near_the_ego_are_in_carla(
         backend.close()
 
 
+def _persons_backend(
+    positions: dict[str, tuple[float, float]],
+    focus: list[tuple[float, float]],
+    **pedestrians: Any,
+) -> tuple[Any, list[str]]:
+    """A backend whose SUMO persons stand at *positions* (listed in that
+    order) and whose focus points are *focus*, with no SUMO or CARLA behind
+    it; and the persons whose distance was read."""
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    read: list[str] = []
+
+    def position(person: str) -> tuple[float, float]:
+        read.append(person)
+        return positions[person]
+
+    backend = SumoTrafficBackend(
+        SumoBackendConfig(pedestrians=PedestrianConfig(enabled=True, **pedestrians))
+    )
+    backend._traci = SimpleNamespace(
+        person=SimpleNamespace(
+            getIDList=lambda: list(positions),
+            getPosition=position,
+            getSpeed=lambda person: 1.0,
+        )
+    )
+    backend._focus_points = lambda: list(focus)  # type: ignore[method-assign]
+    backend._person_carla_pose = (  # type: ignore[method-assign]
+        lambda person, angle=None: Pose2D(*positions[person], 0.0, 0.0)
+    )
+    backend._spawn_walker = (  # type: ignore[method-assign]
+        lambda world, library, person, pose: SimpleNamespace(id=person)
+    )
+    backend._walk = lambda walker, pose, speed: None  # type: ignore[method-assign]
+    return backend, read
+
+
+_WORLD = SimpleNamespace(get_blueprint_library=lambda: None)
+
+
+def test_max_persons_keeps_the_nearest_pedestrians_without_a_radius() -> None:
+    """With no radius (the default), ``max_persons`` keeps the nearest
+    persons, not the ones whose ids sort first (#3934)."""
+    positions = {"a_far": (900.0, 0.0), "m_mid": (0.0, 40.0), "z_near": (3.0, 0.0)}
+    backend, _read = _persons_backend(positions, [(0.0, 0.0)], max_persons=2)
+    assert backend._person_policy() is None
+    backend._sync_persons(_WORLD)
+    assert list(backend._persons) == ["z_near", "m_mid"]
+    # Measured from the nearest focus point: a vehicle CARLA drives by a_far.
+    backend, _read = _persons_backend(
+        positions, [(0.0, 0.0), (901.0, 0.0)], max_persons=1
+    )
+    backend._sync_persons(_WORLD)
+    assert list(backend._persons) == ["a_far"]
+
+
+def test_every_pedestrian_is_mirrored_with_no_limit_and_no_radius() -> None:
+    """Neither a limit nor a radius: every person is mirrored, and no
+    distance is measured."""
+    positions = {"a_far": (900.0, 0.0), "z_near": (3.0, 0.0)}
+    backend, read = _persons_backend(positions, [(0.0, 0.0)])
+    backend._sync_persons(_WORLD)
+    assert sorted(backend._persons) == ["a_far", "z_near"]
+    assert read == []
+
+
+def test_max_persons_keeps_the_first_listed_with_no_focus_point() -> None:
+    """No ego yet, nothing to measure from: the first persons SUMO lists, up
+    to ``max_persons``, as the cars' limit does."""
+    positions = {"z_near": (3.0, 0.0), "a_far": (900.0, 0.0), "m_mid": (0.0, 40.0)}
+    backend, read = _persons_backend(positions, [], max_persons=2)
+    backend._sync_persons(_WORLD)
+    assert list(backend._persons) == ["z_near", "a_far"]
+    assert read == []
+
+
 # ---------------------------------------------------------------------------
 # The scenario's pedestrians
 # ---------------------------------------------------------------------------

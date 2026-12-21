@@ -1605,7 +1605,8 @@ each) and are mirrored into CARLA as walkers (`blueprint`, with the role name
 `sumo:<id>`) while they are near the ego or a vehicle CARLA drives: within
 `radius_m`, kept until 1.25 times as far, at most `max_persons` of them, the
 nearest first (`null`: no limit; `0`: none). With `radius_m: null` the radii are `mesoscopic`'s when that is
-enabled; otherwise every one is mirrored. The rest walk on in SUMO only, where
+enabled; otherwise every one is mirrored, up to `max_persons`, still the
+nearest first. The rest walk on in SUMO only, where
 SUMO's traffic still sees them. A walker is put where its person was at the
 start of the step and walked at its speed (`WalkerControl`), so CARLA animates
 it; it is never published back into SUMO as one of CARLA's pedestrians. How
