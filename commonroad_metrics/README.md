@@ -24,7 +24,8 @@ uv run pytest
 ```
 
 In a checkout the framework finds it by itself (`uv run --project
-commonroad_metrics commonroad-metrics-worker`). Elsewhere, put
+commonroad_metrics commonroad-metrics-worker`, on this project's own Python:
+the framework's `UV_PYTHON` does not reach it). Elsewhere, put
 `commonroad-metrics-worker` on the `PATH`, or name the command in
 `AUTOWARE_CARLA_SCENARIO_COMMONROAD_WORKER`:
 
