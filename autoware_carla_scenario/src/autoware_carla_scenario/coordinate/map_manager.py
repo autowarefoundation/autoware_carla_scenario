@@ -270,8 +270,8 @@ class MapManager:
             lanelet2_path,
         )
 
-        # Parse the OpenDRIVE road network; its roads are built on first use,
-        # remembered per map content (maps.road_network).
+        # Parse the OpenDRIVE road network; its roads are sampled on first use
+        # (maps.road_network).
         from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         self._road_network = open_road_network(xodr_path)
@@ -366,11 +366,8 @@ class MapManager:
     @property
     def road_network(self) -> OpenDriveNetwork:
         """The loaded OpenDRIVE road network
-        (:class:`~..maps.road_network.OpenDriveNetwork`), its roads built on
-        first use of its ``roads``.
-
-        Building them takes some 15 s on a large map (3,890 roads): they are
-        remembered per map content (maps.road_network_cache).
+        (:class:`~..maps.road_network.OpenDriveNetwork`), its roads' reference
+        lines sampled on first use of its ``roads``.
         """
         if self._road_network is None:
             raise RuntimeError(

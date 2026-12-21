@@ -277,16 +277,17 @@ asked of the ones it did. See [Traffic Backends](traffic_backends.md).
 ## OpenDRIVE road network (`autoware_carla_scenario.maps.road_network`)
 
 `MapManager.road_network` is an `OpenDriveNetwork`, the one way the framework
-reads an OpenDRIVE map. The parser behind it is private to the module.
+reads an OpenDRIVE map. The document is parsed with lxml and each road's
+reference line sampled from its XML with numpy (`maps/opendrive_reader.py`).
 
 | Symbol | Description |
 |--------|-------------|
-| `OpenDriveNetwork(root, roads)` | `root`: the repaired `<OpenDRIVE>` element (junctions, controllers). `roads`: every `OpenDriveRoad` by its id, built on first use. The constructor takes a mapping or a zero-argument builder. |
+| `OpenDriveNetwork(root, roads)` | `root`: the `<OpenDRIVE>` element (junctions, controllers). `roads`: every `OpenDriveRoad` by its id, built on first use. The constructor takes a mapping or a zero-argument builder. |
 | `OpenDriveRoad(xml, reference_line, lane_sections=None)` | One `<road>`. `xml` is its element and `length` its reference line's length (where `s` runs to). `links` lists its `RoadLink`s, predecessors first. `lane_sections` default to its XML. `project(x, y) -> (s, t, heading)` and `position(s, t) -> (x, y, z, heading)` convert to and from its frame, and `lane_at(s, t)` gives the lane there. `lane_offset_at`, `lane_section_at`, `lane_edges` and `side_width` give what `lane_at` reads. |
-| `ReferenceLine(xy, z)` | A road's sampled reference line: `xy` `(N, 2)` and `z` `(N,)` with `N >= 2` (a `ValueError` otherwise). `s` and `headings` are cached; it also has `length`, `heading_at`, `project`, `position` and `curvature_at`. |
+| `ReferenceLine(xy, z)` | A road's sampled reference line (`open_road_network` samples each `<planView>` every 0.1 m or less, at least twice, with its `<elevationProfile>`): `xy` `(N, 2)` and `z` `(N,)` with `N >= 2` (a `ValueError` otherwise). `s` and `headings` are cached; it also has `length`, `heading_at`, `project`, `position` and `curvature_at`. |
 | `OpenDriveLaneSection(s, left_lanes, right_lanes)`, `OpenDriveLane(lane_id, xml)` | A lane section, each side's lanes innermost first, and a lane, with `width_at(ds)`. |
 | `RoadLink` | `(direction, element_type, element_id, contact_point)`, an attribute the XML leaves out being `None`. |
-| `open_road_network(xodr_path)` | The file at `xodr_path` as an `OpenDriveNetwork`, its roads kept per map content (`maps.road_network_cache`). |
+| `open_road_network(xodr_path)` | The file at `xodr_path` as an `OpenDriveNetwork`, its roads' reference lines sampled on first use of `roads`. |
 
 Migrating from the pyxodr `RoadNetwork` that `MapManager.road_network` returned
 before #3876:

@@ -236,7 +236,7 @@ same bytes are simply split across four layers instead of one, so that a
 rebuild transfers only the layers that changed.
 
 What is left is dominated by dependencies with no smaller variant: OpenCV,
-scipy, numpy, and the matplotlib stack that `pyxodr` requires.
+scipy and numpy.
 
 ## Pinning the CARLA client — and everything else
 
