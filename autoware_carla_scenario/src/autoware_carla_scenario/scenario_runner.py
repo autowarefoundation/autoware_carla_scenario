@@ -1609,8 +1609,10 @@ class ScenarioRunner:
             raise RuntimeError(
                 f"Environment variable '{env_var}' is not set. "
                 f"Set it to the path of the internal .xodr file for map '{map_name}' "
-                f"inside the CARLA installation "
-                f"(e.g. /opt/carla/CarlaUE5/Content/Carla/Maps/{_short_map_name(map_name)}.xodr)."
+                f"inside the CARLA installation, under the CarlaUnreal/Content "
+                f"directory beside CarlaUnreal.sh (e.g. "
+                f"~/.autoware_carla_scenario/bin/carla/CarlaUnreal/Content/Carla/Maps/"
+                f"OpenDrive/{_short_map_name(map_name)}.xodr)."
             )
         # The installation's original kept once, replaced in one rename, and
         # left alone when it holds these bytes already (#2446).
