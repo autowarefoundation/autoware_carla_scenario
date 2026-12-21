@@ -277,11 +277,13 @@ def _batch_dir_text(value: str) -> str:
     Hydra's override parser reads it, as it reads the override of a single
     run: a quoted value loses its quotes and is un-escaped (``'it\\'s'`` is
     ``it's``, as :func:`~autoware_carla_scenario.hydra_override.quote_value`
-    writes it), an unquoted one loses the whitespace around it and its
-    escapes (``a\\ b`` is ``a b``).  A ``${...}`` in it is kept as text,
-    for the caller to resolve.  The whitespace around *value* is taken off
-    first, as before.  A number or a boolean is its text, as Hydra's ``str``
-    output directory holds it.
+    writes it), an unquoted one loses the whitespace around it and the
+    escapes of Hydra's special characters (``a\\ b`` is ``a b``; ``a\\b``
+    keeps its backslash).  A ``${...}`` in it is kept as text, for the
+    caller to resolve.  The whitespace around *value* is taken off first,
+    as before (so an escaped space ending it is lost).
+    A number or a boolean is its text, as Hydra's ``str`` output directory
+    holds it.
 
     Raises:
         ValueError: Hydra cannot parse *value*, or it is a sweep
@@ -302,7 +304,9 @@ def _batch_dir_text(value: str) -> str:
     except HydraException as exc:
         reason = str(exc).strip().splitlines()
         raise ValueError(
-            f"Hydra cannot parse it ({reason[0] if reason else type(exc).__name__})"
+            f"Hydra cannot parse it ({reason[0] if reason else type(exc).__name__}); "
+            "quote a path holding characters Hydra reads itself: '...', "
+            "with a ' in it escaped as \\'"
         ) from exc
     if override.is_sweep_override():
         raise ValueError("it is a sweep, but a batch writes to one directory")
