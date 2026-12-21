@@ -249,6 +249,10 @@ class DeclarativeScenario(BaseScenario):
         # to bring it in at.
         self._declared: dict[str, Optional[tuple["carla.Transform", Lanelet2Pose]]] = {}
         self._case_count = 0
+        # Whether _case_count counts the route matches alone (a run that was
+        # not expanded counted them itself): its gate case is judged by its
+        # route, the unit of that count (#3986).
+        self._matches_counted = False
         self._gate_probe: Optional[GateProbe] = None
         self._apply_spawn_overrides()
         self._apply_param_overrides()
@@ -578,6 +582,7 @@ class DeclarativeScenario(BaseScenario):
             minimum=0,
         )
         self._case_count = 0 if case_count is None else case_count
+        self._matches_counted = False
         # The frame the ego was placed on, when the run laid the route on the
         # map itself: the scenario's route is laid on it, not again (#2266).
         placed_on: Optional[RouteFrame] = None
@@ -641,8 +646,11 @@ class DeclarativeScenario(BaseScenario):
             chosen = placed[spec.match_index]
             match = chosen.match
             # Unexpanded, the run counts the matches itself, as the
-            # expansion counts its cases.
+            # expansion counts its route cases.  It knows no grid, so the
+            # count is of matches alone, not of combinations on them: its
+            # gate case says so, and is judged by its route (#3986).
             self._case_count = len(placed)
+            self._matches_counted = True
             placed_on = chosen.frame
             (spawn_id, spawn_s), goal = chosen.spawn, chosen.goal
             placed_at = spec.ego_spawn_s
@@ -1078,6 +1086,7 @@ class DeclarativeScenario(BaseScenario):
                 drawn_parameters=_parameters_text(
                     self._params, lambda name: name in self._drawn_params
                 ),
+                matches_counted=self._matches_counted,
             ),
             passed=result.passed,
             message=result.message,
