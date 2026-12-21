@@ -5193,42 +5193,47 @@ class SumoTrafficBackend(TrafficBackend):
 
         Like the traffic: one within the near radius gets a walker, one
         beyond the far radius loses it, and one between keeps what it has;
-        the rest walk on in SUMO only.  A walker follows its person as an
-        ambient car follows its vehicle under ``teleport``: put where the
-        person was at the start of the step and walked at its speed, so
-        CARLA animates it.
+        the rest walk on in SUMO only.  At most ``pedestrians.max_persons``
+        of them, the nearest first, with a radius or without (#3934).  A
+        walker follows its person as an ambient car follows its vehicle under
+        ``teleport``: put where the person was at the start of the step and
+        walked at its speed, so CARLA animates it.
         """
         if not self._config.pedestrians.enabled:
             return
         tc = self._traci
         published = set(self._walkers.values()) | set(self._walked)
         policy = self._person_policy()
-        focus = self._focus_points() if policy is not None else []
-        wanted: list[tuple[float, str]] = []
-        for person in tc.person.getIDList():
-            if person in published:
-                continue
-            if policy is None or not focus:
-                wanted.append((0.0, person))
-                continue
-            x, y = tc.person.getPosition(person)
-            distance = min(math.hypot(x - fx, y - fy) for fx, fy in focus)
-            current = (
-                SimulationFidelity.MICROSCOPIC
-                if person in self._persons
-                else SimulationFidelity.MESOSCOPIC
-            )
-            if policy.decide(current, distance) is SimulationFidelity.MICROSCOPIC:
-                wanted.append((distance, person))
-        wanted.sort()
         limit = self._config.pedestrians.max_persons
-        if limit is not None:
-            wanted = wanted[:limit]
-        keep = {person for _d, person in wanted}
+        persons = [p for p in tc.person.getIDList() if p not in published]
+        # Measured with a radius, and with a limit even without one: the
+        # limit keeps the nearest, as the cars' does (#3934).
+        focus = self._focus_points() if policy is not None or limit is not None else []
+        if not focus:
+            # Nothing to measure from, or nothing to measure for: the first
+            # ones SUMO lists, up to the limit.
+            wanted = nearest_cut(persons, False, None, limit) or []
+        else:
+            distance: dict[str, float] = {}
+            for person in persons:
+                x, y = tc.person.getPosition(person)
+                d = min(math.hypot(x - fx, y - fy) for fx, fy in focus)
+                current = (
+                    SimulationFidelity.MICROSCOPIC
+                    if person in self._persons
+                    else SimulationFidelity.MESOSCOPIC
+                )
+                if (
+                    policy is None
+                    or policy.decide(current, d) is SimulationFidelity.MICROSCOPIC
+                ):
+                    distance[person] = d
+            wanted = nearest_by_distance(list(distance), distance, None, limit)
+        keep = set(wanted)
         for person in [p for p in self._persons if p not in keep]:
             self._forget_actor(self._persons.pop(person))
         library = None
-        for _d, person in wanted:
+        for person in wanted:
             pose = self._person_carla_pose(person)
             walker = self._persons.get(person)
             if walker is None:
