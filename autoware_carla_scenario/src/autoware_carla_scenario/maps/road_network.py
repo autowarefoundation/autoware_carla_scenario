@@ -460,14 +460,13 @@ class OpenDriveNetwork:
         #: The document's ``<OpenDRIVE>`` element: its ``<junction>``s and
         #: ``<controller>``s are read from it.
         self.root = root
-        self._build: Callable[[], Mapping[str, OpenDriveRoad]] = (
-            roads if callable(roads) else functools.partial(lambda held: held, roads)
-        )
+        self._roads = roads
 
     @functools.cached_property
     def roads(self) -> Mapping[str, OpenDriveRoad]:
         """Every road by its OpenDRIVE id, in the document's order."""
-        return self._build()
+        roads = self._roads
+        return roads if isinstance(roads, Mapping) else roads()
 
     def __repr__(self) -> str:
         if "roads" not in vars(self):
