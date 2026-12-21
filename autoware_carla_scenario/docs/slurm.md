@@ -544,7 +544,8 @@ anything is written.
 
 A value that is a path may differ and still be the same config. That is the
 case when it is the submitting directory's path seen from the job's working
-directory (`<cwd>/x` there, `<remote_cwd>/x` here), or when it names a file
+directory (`<cwd>/x` there, `<remote_cwd>/x` here; likewise `<cwd>` itself,
+say `${oc.env:PWD}`, there and `<remote_cwd>` here), or when it names a file
 with the content it had where the batch was submitted: `scenario` records the
 SHA-256 of every file an absolute path in a case's config names (the
 manifest's `files`), and the task compares the file its own config names. A
