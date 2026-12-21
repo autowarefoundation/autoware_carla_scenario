@@ -17,10 +17,10 @@ line:
   :attr:`OpenDriveRoad.lane_sections`.
 
 The types here hold plain data: an XML element, a :class:`ReferenceLine` of
-numpy arrays, tuples.  Where the data come from is one factory's business:
-today pyxodr's sampled reference lines (:func:`open_road_network`, built and
-remembered per map content by :mod:`.road_network_cache`); a future backend
-replaces only that factory.  The geometry is computed here with numpy.
+numpy arrays, tuples.  The document is parsed with lxml and each road's
+reference line and elevation sampled from its XML by
+:mod:`.opendrive_reader` (:meth:`ReferenceLine.from_xml`,
+:func:`open_road_network`); everything else is computed here with numpy.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ import numpy.typing as npt
 
 from ..kinematics.angle import normalize_angle_rad
 from ..utils.polyline import arc_lengths_2d, foot_on_segments, segment_heading
+from .opendrive_reader import sample_road
 
 if TYPE_CHECKING:
     from lxml import etree
@@ -103,6 +104,20 @@ class ReferenceLine:
         self.xy = xy
         #: The elevation (m) at each vertex, ``(N,)``.
         self.z = z
+
+    @classmethod
+    def from_xml(cls, road: etree._Element) -> ReferenceLine:
+        """The reference line of the ``<road>`` *road*: its ``<planView>``
+        sampled every :data:`.opendrive_reader.RESOLUTION` metres or less, at
+        least twice, with its ``<elevationProfile>`` at each sample
+        (:func:`.opendrive_reader.sample_road`).
+
+        Raises:
+            ValueError: If the road has no ``<planView>/<geometry>``, or one
+                cannot be read.
+        """
+        xy, z = sample_road(road)
+        return cls(xy, z)
 
     @functools.cached_property
     def s(self) -> npt.NDArray[np.float64]:
@@ -444,10 +459,9 @@ class OpenDriveNetwork:
     roads by id.
 
     *roads* may be a zero-argument callable, called on first use of
-    :attr:`roads` (building them takes some seconds on a large map).  *root*
-    is the document the roads are read from: whatever a backend repairs is
-    repaired before the network is made, so reading the root never needs the
-    roads built.
+    :attr:`roads`, so a caller that reads only the document (its controllers
+    and signals) never samples a reference line.  *root* is the document the
+    roads are read from.
     """
 
     def __init__(
@@ -474,70 +488,20 @@ class OpenDriveNetwork:
         return f"OpenDriveNetwork({len(self.roads)} roads)"
 
 
-def _unsampled_line(road: Any, road_id: str) -> ReferenceLine:
-    """A pyxodr road's reference line where pyxodr sampled fewer than two
-    points (some of a junction's connecting roads, a few centimetres long,
-    #2545): the straight line its first ``<geometry>`` starts, as long as the
-    road, at the first height pyxodr sampled, else its first
-    ``<elevation>``'s ``a``, else 0.
+def open_road_network(xodr_path: Path) -> OpenDriveNetwork:
+    """The OpenDRIVE file at *xodr_path*, parsed, its roads' reference lines
+    sampled (:meth:`ReferenceLine.from_xml`) on first use of
+    :attr:`OpenDriveNetwork.roads`, each road under its ``id`` in the
+    document's order.  The file is read once."""
+    from lxml import etree  # noqa: PLC0415
 
-    Raises:
-        ValueError: If the road has no ``<planView>/<geometry>``.
-    """
-    xml = road.road_xml
-    geometries = xml.findall("planView/geometry")
-    if not geometries:
-        raise ValueError(
-            f"OpenDRIVE road {road_id!r} has fewer than two reference-line "
-            "samples and no <planView>/<geometry> to place it by"
-        )
-    first = geometries[0]
-    x0 = float(first.attrib["x"])
-    y0 = float(first.attrib["y"])
-    heading = float(first.attrib["hdg"])
-    length = float(xml.get("length", "0.0"))
-    zs = road.z_coordinates
-    if len(zs) > 0:
-        z0 = float(zs[0])
-    else:
-        elevations = xml.findall("elevationProfile/elevation")
-        z0 = float(elevations[0].attrib.get("a", "0.0")) if elevations else 0.0
-    xy = np.array(
-        [
-            [x0, y0],
-            [x0 + length * math.cos(heading), y0 + length * math.sin(heading)],
-        ]
-    )
-    return ReferenceLine(xy, np.array([z0, z0]))
-
-
-def _from_pyxodr(backend: Any) -> OpenDriveNetwork:
-    """The network of pyxodr's *backend*, a ``RoadNetwork``
-    :func:`.road_network_cache.open_road_network` opened (and repaired), its
-    roads built -- or read from the cache -- on first use."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    root = etree.parse(str(xodr_path), parser).getroot()
 
     def build() -> dict[str, OpenDriveRoad]:
-        from .road_network_cache import load_roads  # noqa: PLC0415
+        return {
+            str(road.get("id")): OpenDriveRoad(road, ReferenceLine.from_xml(road))
+            for road in root.iterchildren("road")
+        }
 
-        load_roads(backend)
-        roads: dict[str, OpenDriveRoad] = {}
-        for road_id, road in backend.road_ids_to_object.items():
-            key = str(road_id)
-            xy = road.reference_line
-            if len(xy) >= 2:
-                line = ReferenceLine(xy, road.z_coordinates)
-            else:
-                line = _unsampled_line(road, key)
-            roads[key] = OpenDriveRoad(road.road_xml, line)
-        return roads
-
-    return OpenDriveNetwork(backend.root, build)
-
-
-def open_road_network(xodr_path: Path) -> OpenDriveNetwork:
-    """The OpenDRIVE file at *xodr_path*, parsed (and repaired where the
-    backend needs it), its roads built on first use of
-    :attr:`OpenDriveNetwork.roads`.  The file is read once."""
-    from .road_network_cache import open_road_network as parse  # noqa: PLC0415
-
-    return _from_pyxodr(parse(xodr_path))
+    return OpenDriveNetwork(root, build)

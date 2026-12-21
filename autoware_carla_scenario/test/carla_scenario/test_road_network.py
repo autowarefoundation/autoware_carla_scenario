@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from lxml import etree
 
-from autoware_carla_scenario.maps import road_network_cache
 from autoware_carla_scenario.maps.road_network import (
     OpenDriveLane,
     OpenDriveLaneSection,
@@ -18,8 +16,6 @@ from autoware_carla_scenario.maps.road_network import (
     OpenDriveRoad,
     ReferenceLine,
     RoadLink,
-    _from_pyxodr,
-    _unsampled_line,
     open_road_network,
 )
 
@@ -82,10 +78,9 @@ _XODR = """<?xml version="1.0"?>
 
 
 @pytest.fixture
-def network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OpenDriveNetwork:
+def network(tmp_path: Path) -> OpenDriveNetwork:
     path = tmp_path / "map.xodr"
     path.write_text(_XODR, encoding="utf-8")
-    monkeypatch.setattr(road_network_cache, "map_root", lambda: tmp_path / "maps")
     return open_road_network(path)
 
 
@@ -232,13 +227,14 @@ def test_a_road_carries_its_xml_and_reference_line(
 ) -> None:
     road = network.roads["1"]
     assert road.xml.tag == "road" and road.xml.get("rule") == "LHT"
-    assert road.length == pytest.approx(10.0, abs=0.2)
+    assert road.length == pytest.approx(10.0)
     line = road.reference_line
     assert line.xy.ndim == 2 and line.xy.shape[1] == 2 and len(line.xy) >= 2
     assert line.xy[0].tolist() == pytest.approx([0.0, 0.0])
-    assert line.xy[-1].tolist() == pytest.approx([10.0, 0.0], abs=0.2)
+    assert line.xy[-1].tolist() == pytest.approx([10.0, 0.0])
+    assert len(line.xy) == 101
     assert line.z.shape == (len(line.xy),)
-    assert float(line.z[0]) == pytest.approx(2.0)
+    assert (float(line.z[0]), float(line.z[-1])) == pytest.approx((2.0, 3.0))
     assert road.links == (RoadLink("successor", "road", "2", "start"),)
 
 
@@ -251,15 +247,12 @@ def test_a_road_too_short_to_sample_has_two_vertices(
     assert network.roads["2"].length == pytest.approx(0.02)
 
 
-def test_a_road_with_no_geometry_names_itself() -> None:
-    """pyxodr sampled no points and there is no <geometry> to place it by."""
-    unsampled = SimpleNamespace(
-        road_xml=etree.fromstring('<road id="9" length="0.01"/>'),
-        reference_line=np.zeros((0, 2)),
-        z_coordinates=np.zeros(0),
-    )
+def test_a_road_with_no_geometry_names_itself(tmp_path: Path) -> None:
+    path = tmp_path / "map.xodr"
+    path.write_text('<OpenDRIVE><road id="9" length="0.01"/></OpenDRIVE>')
+    network = open_road_network(path)
     with pytest.raises(ValueError, match="'9'"):
-        _unsampled_line(unsampled, "9")
+        _ = network.roads
 
 
 def test_lane_sections_hold_their_lanes_innermost_first(
@@ -274,22 +267,3 @@ def test_lane_sections_hold_their_lanes_innermost_first(
     assert second.left_lanes == ()
     assert first.right_lanes[1].xml.get("type") == "sidewalk"
     assert network.roads["1"].lane_sections is sections
-
-
-def test_the_fixture_map_reads_as_its_backend_builds_it(tmp_path: Path) -> None:
-    """Every road's samples are the backend's own, unchanged."""
-    data = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku_carla.xodr"
-    backend = road_network_cache.open_road_network(data)
-    road_network_cache.load_roads(backend, root=tmp_path)
-    network = _from_pyxodr(backend)
-    assert network.root is backend.root
-    roads = network.roads
-    assert list(roads) == [str(i) for i in backend.road_ids_to_object]
-    for road_id, built in backend.road_ids_to_object.items():
-        road = roads[str(road_id)]
-        assert road.xml is built.road_xml
-        if len(built.reference_line) >= 2:
-            assert road.reference_line.xy is built.reference_line
-            assert road.reference_line.z is built.z_coordinates
-        else:
-            assert len(road.reference_line.xy) == 2

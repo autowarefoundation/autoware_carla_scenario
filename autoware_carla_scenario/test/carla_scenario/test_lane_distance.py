@@ -1165,9 +1165,13 @@ class TestTheClosingSpeedIsTheRateOfS:
         """
         speed = 10.0
         vx, vy = self._along_lane(_OFFSET_FROM_M, speed)
-        world = _world(
-            _actor("Ego", self._on_lane(_OFFSET_FROM_M), velocity=(vx, vy)),
-            _actor("npc1", self._on_lane(_OFFSET_TO_M)),
+        ego = _actor("Ego", self._on_lane(_OFFSET_FROM_M), velocity=(vx, vy))
+        npc = _actor("npc1", self._on_lane(_OFFSET_TO_M))
+        world = _world(ego, npc)
+        # Where the condition reads them: a carla.Location holds float32s.
+        source, target = (
+            CarlaWorldPose(x=float(at.x), y=float(at.y), z=float(at.z), yaw=0.0)
+            for at in (ego.get_location(), npc.get_location())
         )
 
         def headway(threshold: float) -> TimeHeadwayCondition:
@@ -1181,17 +1185,8 @@ class TestTheClosingSpeedIsTheRateOfS:
             )
 
         measured = headway(1.0)._measure(world, 1.0)
-        separation = lane_separation(
-            self._on_lane(_OFFSET_FROM_M), self._on_lane(_OFFSET_TO_M)
-        )
-        closing = lane_closing_speed(
-            self._on_lane(_OFFSET_FROM_M),
-            vx,
-            vy,
-            self._on_lane(_OFFSET_TO_M),
-            0.0,
-            0.0,
-        )
+        separation = lane_separation(source, target)
+        closing = lane_closing_speed(source, vx, vy, target, 0.0, 0.0)
         assert measured is not None and separation is not None
         assert closing is not None
         # Toward a standing target, headway and TTC are the same question.
