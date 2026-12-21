@@ -5,13 +5,18 @@
 ``canvas`` were read key by key, so a misspelled key -- merged from a
 scenario's YAML or set with ``++`` -- set nothing, and the run went on with
 the default.  They are refused now, naming the key, as ``environment``'s are.
+
+``traffic_manager`` and ``backends.ardy`` were left out, and are refused the
+same way now (#3882).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import itertools
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -19,6 +24,8 @@ from omegaconf import OmegaConf
 
 from autoware_carla_scenario.examples import conf as conf_package
 from autoware_carla_scenario.examples import run
+from autoware_carla_scenario.pedestrian.ardy import ArdyBackend
+from autoware_carla_scenario.prepare import docker as docker_module
 from autoware_carla_scenario.scenario_config import (
     EgoVehicleConfig,
     EntityConfig,
@@ -60,6 +67,7 @@ _TYPOS = [
     ("t4scene", "enable", "enabled"),
     ("metrics", "heavvy", "heavy"),
     ("canvas", "configs", "config"),
+    ("traffic_manager", "prot", "port"),
 ]
 
 
@@ -253,3 +261,155 @@ class TestEveryShippedConfig:
         cfg = run._compose_config("intersection_passing/left_turn", [])
         worker_overrides(cfg, PortSlot(index=2, base=20020))
         run.check_config_keys(cfg)
+
+
+class _Recording(Mapping[str, Any]):
+    """*settings*, remembering each key read of it."""
+
+    def __init__(self, settings: dict[str, Any]) -> None:
+        self._settings = settings
+        self.read: set[str] = set()
+
+    def __getitem__(self, key: str) -> Any:
+        self.read.add(key)
+        return self._settings[key]
+
+    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
+        self.read.add(key)
+        return self._settings.get(key, default)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._settings)
+
+    def __len__(self) -> int:
+        return len(self._settings)
+
+
+class TestTheBackendsKeys:
+    """``backends.ardy`` was read key by key, so a misspelled key
+    (``startup_timeout``, ``imag``) set nothing and the default was used
+    (#3882)."""
+
+    def test_the_docker_keys_are_those_read_docker_settings_reads(self) -> None:
+        settings = _Recording({})
+        docker_module.read_docker_settings(
+            "fake", settings, image="fake:1", container_port=1
+        )
+        assert settings.read == docker_module.DOCKER_SETTING_KEYS
+
+    def test_ardy_s_keys_are_those_from_settings_reads(self) -> None:
+        settings = _Recording({})
+        ArdyBackend.from_settings(settings)
+        assert settings.read == ArdyBackend.setting_keys
+
+    def test_the_shipped_config_declares_every_ardy_key(self) -> None:
+        document = yaml.safe_load((_CONF_DIR / "config.yaml").read_text())
+        assert set(document["backends"]["ardy"]) == ArdyBackend.setting_keys
+
+    @pytest.mark.parametrize(
+        ("key", "value", "meant"),
+        [
+            ("startup_timeout", 60, "startup_timeout_s"),
+            ("imag", "x", "image"),
+            ("timeout", 5, "timeout_s"),
+            ("gpu_memory", 0, "gpu_memory_mb"),
+            ("hf_hom", "/hf", "hf_home"),
+        ],
+    )
+    def test_a_misspelled_ardy_key_is_refused_naming_it(
+        self, key: str, value: object, meant: str
+    ) -> None:
+        with pytest.raises(ValueError) as caught:
+            ArdyBackend.from_settings({key: value})
+        assert str(caught.value).startswith(
+            f"backends.ardy.{key} is no backends.ardy setting, got {value!r} "
+            f"(did you mean backends.ardy.{meant}?): the settings are "
+        )
+        assert ", ".join(sorted(ArdyBackend.setting_keys)) in str(caught.value)
+
+    def test_an_unknown_key_is_refused_before_the_values(self) -> None:
+        with pytest.raises(ValueError, match=r"^backends\.ardy\.colour is no "):
+            ArdyBackend.from_settings({"pull": "sometimes", "colour": "red"})
+
+    def test_every_ardy_key_is_taken(self) -> None:
+        ArdyBackend.from_settings(dict.fromkeys(ArdyBackend.setting_keys))
+
+
+class TestTheIssuesReproduction:
+    """#3882: each was accepted and the default used; ``server``'s was
+    refused already."""
+
+    @pytest.mark.parametrize(
+        ("override", "refusal"),
+        [
+            (
+                "++backends.ardy.startup_timeout=60",
+                r"^backends\.ardy\.startup_timeout is no backends\.ardy setting, "
+                r"got 60 \(did you mean backends\.ardy\.startup_timeout_s\?\)",
+            ),
+            (
+                "++backends.ardy.imag=x",
+                r"^backends\.ardy\.imag is no backends\.ardy setting, got 'x' "
+                r"\(did you mean backends\.ardy\.image\?\)",
+            ),
+            (
+                "++traffic_manager.prot=9000",
+                r"^traffic_manager\.prot is no traffic_manager setting, got 9000 "
+                r"\(did you mean traffic_manager\.port\?\): the settings are "
+                r"port$",
+            ),
+            (
+                "++server.cooldown_second=1",
+                r"^server\.cooldown_second is no server setting",
+            ),
+        ],
+    )
+    def test_a_run_refuses_it(self, override: str, refusal: str) -> None:
+        cfg = run._compose_config("intersection_passing/left_turn", [override])
+        with pytest.raises(run.RunConfigError, match=refusal):
+            run.check_run_config(cfg)
+
+    def test_a_batch_names_the_case_refused(self) -> None:
+        good = run._compose_config("intersection_passing/left_turn", [])
+        bad = run._compose_config(
+            "intersection_passing/straight", ["++backends.ardy.imag=x"]
+        )
+        with pytest.raises(
+            run.RunConfigError, match=r"^straight: backends\.ardy\.imag is no "
+        ):
+            run.check_batch_configs([good, bad], ["left_turn", "straight"])
+
+    def test_a_key_a_scenario_yaml_merges_in_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "scenario" / "typos").mkdir(parents=True)
+        for name, block in [
+            ("tm", "traffic_manager:\n  prot: 9000\n"),
+            ("ardy", "backends:\n  ardy:\n    startup_timeout: 60\n"),
+        ]:
+            (tmp_path / "scenario" / "typos" / f"{name}.yaml").write_text(
+                "# @package _global_\n"
+                "defaults:\n"
+                "  - /scenario/cut_in/left@_here_\n" + block
+            )
+        searchpath = f"hydra.searchpath=[file://{tmp_path}]"
+        cfg = run._compose_config("typos/tm", [searchpath])
+        with pytest.raises(
+            run.RunConfigError, match=r"^traffic_manager\.prot is no traffic_manager"
+        ):
+            run.check_run_config(cfg)
+        cfg = run._compose_config("typos/ardy", [searchpath])
+        with pytest.raises(
+            run.RunConfigError,
+            match=r"^backends\.ardy\.startup_timeout is no backends\.ardy setting",
+        ):
+            run.check_run_config(cfg)
+
+    def test_the_shipped_settings_are_taken(self) -> None:
+        cfg = run._compose_config(
+            "intersection_passing/left_turn",
+            [
+                "traffic_manager.port=8200",
+                "backends.ardy.startup_timeout_s=60",
+                "backends.ardy.image=my/ardy:1",
+            ],
+        )
+        run.check_run_config(cfg)

@@ -2299,7 +2299,12 @@ class TestNullEgoSettingsAreTheirDefaults:
         shipped[group][key] = None
         run.check_run_config(shipped)
 
-    @pytest.mark.parametrize("value", ["", "   ", False, 0, 7])
+    @pytest.mark.parametrize(
+        # A walker's blueprint names no vehicle: the spawn refused it only
+        # once CARLA was up (#3880).
+        "value",
+        ["", "   ", False, 0, 7, "walker.pedestrian.0015"],
+    )
     def test_a_vehicle_type_naming_no_blueprint_is_refused(self, value: object) -> None:
         from autoware_carla_scenario.examples import run
 

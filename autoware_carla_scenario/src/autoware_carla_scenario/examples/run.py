@@ -161,6 +161,7 @@ from autoware_carla_scenario.scenario_config import (
     EgoVehicleConfig,
     EntityConfig,
     MapConfig,
+    vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
@@ -437,20 +438,20 @@ _EGO_VEHICLE_TYPE_KEY = "ego.vehicle_type"
 def _ego_vehicle_type(ego_cfg: Any) -> str:
     """``ego.vehicle_type`` of the ``ego`` group *ego_cfg*: the CARLA
     blueprint the ego is spawned as, ``EgoVehicleConfig``'s when absent or
-    null.
+    null, checked as an NPC's is
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`).
 
     Raises:
         ValueError: naming the key, for a value that is not text or is blank
             (``''``, ``false``), which would otherwise reach CARLA as is
-            (#2294).
+            (#2294), or that names no vehicle (a ``walker.*`` id), which the
+            spawn refuses only once CARLA is up (#3880).
     """
-    value = _given(ego_cfg, "vehicle_type", EgoVehicleConfig.vehicle_type)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{_EGO_VEHICLE_TYPE_KEY} must be a CARLA blueprint id "
-            f"(non-empty text), got {value!r}"
-        )
-    return value
+    return vehicle_type_setting(
+        _EGO_VEHICLE_TYPE_KEY,
+        ego_cfg.get("vehicle_type"),
+        EgoVehicleConfig.vehicle_type,
+    )
 
 
 def _check_ego_vehicle_type(cfg: DictConfig) -> None:
@@ -4908,7 +4909,8 @@ def _check_backend_settings(cfg: DictConfig) -> None:
     """Refuse the ``backends`` settings of a backend this package ships
     (``backends.ardy``) as the queue's preparer would once a scenario needed
     it (``startup_timeout_s: -1``, ``pull: sometimes``, ``docker_args`` as a
-    string, ...): its ``from_settings`` only reads them -- it pulls no image
+    string, a key it does not take such as ``startup_timeout``, #3882, ...):
+    its ``from_settings`` only reads them -- it pulls no image
     and starts no container.  A backend of another package is built, and its
     settings checked, by the preparer; only a block of its that is neither
     null nor a mapping (``backends.<name>: false``) is refused here, as the
@@ -4976,6 +4978,10 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
     "metrics": frozenset({"heavy"}),
     "canvas": frozenset({"config"}),
+    # Only its port, read by _legacy_traffic_manager_options and
+    # _traffic_manager_port; the rest of the TrafficManager's settings are
+    # traffic.options' (#3882).
+    "traffic_manager": frozenset({"port"}),
 }
 
 
@@ -4999,8 +5005,11 @@ def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
 def check_config_keys(cfg: DictConfig) -> None:
     """Refuse a key of a block in :data:`CONFIG_BLOCK_KEYS` that the block
     does not take (``server.cooldown_second``, ``rerun.enable``,
-    ``background_traffic.source.vehicles_per_minut``), as ``environment``
-    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579): each
+    ``background_traffic.source.vehicles_per_minut``,
+    ``traffic_manager.prot``), as ``environment``
+    (:func:`environment_settings`) and ``sweep`` refuse theirs (#3579,
+    #3882; ``backends.ardy``'s are refused by
+    :func:`_check_backend_settings`): each
     is read key by key, so a misspelled key set nothing, and the run went on
     with the default.  Hydra's struct mode refuses a plain override of such a
     key, but neither a ``++`` one nor one a scenario's YAML merges in.
