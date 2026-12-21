@@ -1132,3 +1132,164 @@ def test_which_distributions_provide_a_package_is_read_once(
     env.summary(_Scenario())
     env.lock(_Scenario())
     assert len(calls) == 1
+
+
+def _namespace_distribution(
+    site: Path, name: str, files: list[str] | None, version: str = "1.0"
+) -> None:
+    """A real installed distribution *name* in *site*, of the namespace
+    package ``acme``, recording *files* (no RECORD when None)."""
+    info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    )
+    (info / "top_level.txt").write_text("acme\n")
+    for file in files or []:
+        if not file.endswith(".dist-info/RECORD"):
+            (site / file).parent.mkdir(parents=True, exist_ok=True)
+            (site / file).write_text("")
+    if files is not None:
+        record = [*files, f"{info.name}/RECORD"]
+        (info / "RECORD").write_text("".join(f"{f},,\n" for f in record))
+
+
+@pytest.fixture
+def acme(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """``acme-common`` and ``acme-scenarios`` share the namespace ``acme``;
+    the scenario's module ``acme.scenarios.cut_in`` is ``acme-scenarios``'s.
+    Each is on its own ``sys.path`` entry, ``acme-common``'s first, so it is
+    listed first."""
+    site = tmp_path / "site"
+    common = tmp_path / "common"
+    _namespace_distribution(common, "acme-common", ["acme/common/__init__.py"])
+    _namespace_distribution(
+        site,
+        "acme-scenarios",
+        ["acme/scenarios/__init__.py", "acme/scenarios/cut_in.py"],
+        version="2.0",
+    )
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.syspath_prepend(str(common))
+    monkeypatch.setitem(
+        sys.modules,
+        "acme.scenarios.cut_in",
+        SimpleNamespace(__file__=str(site / "acme" / "scenarios" / "cut_in.py")),
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    return site
+
+
+def _acme_environment(scenarios_source: dict[str, Any] | None = None) -> RunEnvironment:
+    return RunEnvironment(
+        [
+            {"name": "acme-common", "version": "1.0", "source": {"kind": "index"}},
+            {
+                "name": "acme-scenarios",
+                "version": "2.0",
+                "source": scenarios_source or {"kind": "index"},
+            },
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [["acme-common", "acme-scenarios"], ["acme_scenarios", "Acme.Common"]],
+)
+def test_a_namespace_package_s_scenario_is_its_own_distribution_s(
+    monkeypatch: pytest.MonkeyPatch, acme: Path, listed: list[str]
+) -> None:
+    # #3922: the first distribution listed for a namespace package may not
+    # ship the scenario; the one whose recorded files hold its module does.
+    monkeypatch.setattr(
+        environment.metadata, "packages_distributions", lambda: {"acme": listed}
+    )
+    env = _acme_environment()
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    assert "# scenario: acme-scenarios==2.0" in env.lock(_Elsewhere())
+
+
+def test_a_namespace_package_s_scenario_found_by_its_real_metadata(
+    acme: Path,
+) -> None:
+    # #3922, end to end: packages_distributions() reads the two dist-infos.
+    env = _acme_environment()
+    assert environment.metadata.packages_distributions()["acme"][:2] == [
+        "acme-common",
+        "acme-scenarios",
+    ]
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+
+
+def test_a_namespace_package_s_editable_scenario_is_found_by_its_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3922: an editable install records a .pth, not the module's file; the
+    # one whose checkout holds the module is chosen.
+    site = tmp_path / "site"
+    checkout = tmp_path / "checkout"
+    module_file = checkout / "src" / "acme" / "scenarios" / "cut_in.py"
+    module_file.parent.mkdir(parents=True)
+    module_file.write_text("")
+    _namespace_distribution(site, "acme-common", ["acme/common/__init__.py"])
+    _namespace_distribution(
+        site, "acme-scenarios", ["__editable__.acme_scenarios-2.0.pth"], "2.0"
+    )
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-common", "acme-scenarios"]},
+    )
+    monkeypatch.setitem(
+        sys.modules, "acme.scenarios.cut_in", SimpleNamespace(__file__=str(module_file))
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    env = _acme_environment({"kind": "editable", "path": str(checkout)})
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+
+
+def test_a_namespace_package_s_scenario_falls_back_to_the_first_listed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3922: with no recorded file to go by (files is None, or the module
+    # has no file, or no distribution records it), the first listed is kept.
+    site = tmp_path / "site"
+    _namespace_distribution(site, "acme-common", None)
+    _namespace_distribution(site, "acme-scenarios", None, "2.0")
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-common", "acme-scenarios", "missing-dist"]},
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    env = _acme_environment()
+    module_file = tmp_path / "cut_in.py"
+    module_file.write_text("")
+    monkeypatch.setitem(
+        sys.modules, "acme.scenarios.cut_in", SimpleNamespace(__file__=str(module_file))
+    )
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-common"]
+    monkeypatch.setitem(sys.modules, "acme.scenarios.cut_in", SimpleNamespace())
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-common"]
+
+
+def test_one_provider_s_files_are_not_read(
+    monkeypatch: pytest.MonkeyPatch, acme: Path
+) -> None:
+    # #3922: the recorded files are read only when several distributions
+    # provide the top-level package.
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-common"]},
+    )
+
+    def unread(name: str) -> Any:
+        raise AssertionError(f"read {name}'s files")
+
+    monkeypatch.setattr(environment.metadata, "distribution", unread)
+    env = _acme_environment()
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-common"]

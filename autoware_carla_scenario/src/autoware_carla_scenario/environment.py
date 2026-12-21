@@ -390,6 +390,46 @@ def _deepest_directory(file: str, directories: list[str]) -> int:
     return found
 
 
+def _records_file(name: str, file: str) -> bool:
+    """Whether the installed distribution *name* records *file* among its
+    files (``Distribution.files``, each located and resolved): which of the
+    distributions sharing a namespace package ships a module (#3922).
+
+    False when the distribution is not found or records no files (``files``
+    is None). An editable install records a ``.pth`` or a finder module, not
+    its sources, so it is never found this way."""
+    try:
+        distribution = metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        return False
+    files = distribution.files
+    if files is None:
+        return False
+    target = Path(file).resolve()
+    for recorded in files:
+        # Compare the names first: resolving every recorded file is the cost.
+        if recorded.name != target.name:
+            continue
+        if Path(str(distribution.locate_file(recorded))).resolve() == target:
+            return True
+    return False
+
+
+def _local_packages(packages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of *packages*, the editable or local ones with a directory."""
+    local: list[dict[str, Any]] = []
+    for package in packages:
+        source = package.get("source")
+        if (
+            isinstance(source, dict)
+            and source.get("kind") in ("editable", "local")
+            and isinstance(source.get("path"), str)
+            and source["path"]
+        ):
+            local.append(package)
+    return local
+
+
 def _module_file(module: str) -> Optional[str]:
     """The file the imported module *module* was loaded from, if any."""
     loaded = sys.modules.get(module)
@@ -437,6 +477,13 @@ class RunEnvironment:
         installed metadata says; else (an editable install, which that
         metadata does not list, #2226) the editable or local distribution
         whose directory holds the file the class's module was loaded from.
+
+        When several distributions provide the top-level package (a
+        namespace package, #3922), the one whose recorded files hold the
+        module's file; else (an editable install records a ``.pth`` or a
+        finder module, not its sources) the editable or local one of them
+        whose directory holds that file; else, as when the module has no
+        file, the first one listed.
         """
         module = (
             getattr(type(scenario), "__module__", "") if scenario is not None else ""
@@ -448,23 +495,28 @@ class RunEnvironment:
         if provided is None:
             provided = dict(metadata.packages_distributions())
             self._provided = provided
+        candidates: list[tuple[str, dict[str, Any]]] = []
         for name in _distribution_names(top, provided):
             found = self.by_name.get(_normalize(name))
-            if found is not None:
-                return found
+            if found is not None and all(found is not c for _, c in candidates):
+                candidates.append((name, found))
         file = _module_file(module)
+        if len(candidates) > 1 and file is not None:
+            # A namespace package shared by several distributions: the
+            # first listed may not ship the scenario (#3922). Only then are
+            # the recorded files read.
+            for name, candidate in candidates:
+                if _records_file(name, file):
+                    return candidate
+            local = _local_packages([c for _, c in candidates])
+            index = _deepest_directory(file, [p["source"]["path"] for p in local])
+            if index >= 0:
+                return local[index]
+        if candidates:
+            return candidates[0][1]
         if file is None:
             return None
-        local: list[dict[str, Any]] = []
-        for package in self.packages:
-            source = package.get("source")
-            if (
-                isinstance(source, dict)
-                and source.get("kind") in ("editable", "local")
-                and isinstance(source.get("path"), str)
-                and source["path"]
-            ):
-                local.append(package)
+        local = _local_packages(self.packages)
         index = _deepest_directory(file, [p["source"]["path"] for p in local])
         return None if index < 0 else local[index]
 
