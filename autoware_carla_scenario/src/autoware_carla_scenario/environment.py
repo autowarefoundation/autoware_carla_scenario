@@ -496,12 +496,14 @@ class RunEnvironment:
         the module's file (an editable install of a namespace package, which
         that metadata need not list: uv_build and hatchling write no
         ``top_level.txt``) -- the one of them whose recorded files hold the
-        module's file. Else the editable or local distribution whose
-        directory holds that file (an editable install records a ``.pth`` or
-        a finder module, not its sources), when several are listed or the
-        one listed has a RECORD that does not list the file; else, as when
-        the module has no file or the one listed has no readable RECORD (an
-        egg-info install, ``files`` None), the first one listed.
+        module's file, the first listed of those. Else the first listed one
+        whose files cannot rule it out (no readable RECORD: an egg-info
+        install, ``files`` None, a malformed RECORD). Else -- every listed
+        one's RECORD was read and lists the module's file nowhere -- the
+        editable or local distribution whose directory holds that file (an
+        editable install records a ``.pth`` or a finder module, not its
+        sources); else the first one listed. When the module has no file,
+        the first one listed.
         """
         module = (
             getattr(type(scenario), "__module__", "") if scenario is not None else ""
@@ -531,7 +533,7 @@ class RunEnvironment:
         if file is not None:
             # A namespace package (#3922): the first listed may not ship the
             # scenario, or an unlisted editable install may.
-            records: Optional[bool] = None
+            unknown: Optional[dict[str, Any]] = None
             for name, candidate in candidates:
                 key = (name, file)
                 if key not in self._records:
@@ -539,9 +541,13 @@ class RunEnvironment:
                 records = self._records[key]
                 if records:
                     return candidate
-            if len(candidates) == 1 and records is None:
-                # The one listed cannot be ruled out: keep it.
-                return candidates[0][1]
+                if records is None and unknown is None:
+                    unknown = candidate
+            if unknown is not None:
+                # Its files cannot rule it out (no RECORD, an egg-info
+                # install): it may ship the module, so keep it.
+                return unknown
+        # Every listed one's RECORD lists the module's file nowhere.
         if holder is not None:
             return holder
         return candidates[0][1] if candidates else None

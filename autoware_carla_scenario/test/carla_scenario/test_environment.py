@@ -1140,13 +1140,17 @@ def _namespace_distribution(
     files: list[str] | None,
     version: str = "1.0",
     top_level: bool = True,
+    egg_info: bool = False,
 ) -> None:
     """A real installed distribution *name* in *site*, of the namespace
     package ``acme``, recording *files* (no RECORD when None); without
-    *top_level*, no ``top_level.txt`` (a uv_build or hatchling editable)."""
-    info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+    *top_level*, no ``top_level.txt`` (a uv_build or hatchling editable).
+    With *egg_info*, an egg-info install: no RECORD, its *files* listed in
+    ``SOURCES.txt`` as paths of the source tree, which match nothing."""
+    suffix = "egg-info" if egg_info else "dist-info"
+    info = site / f"{name.replace('-', '_')}-{version}.{suffix}"
     info.mkdir(parents=True)
-    (info / "METADATA").write_text(
+    (info / ("PKG-INFO" if egg_info else "METADATA")).write_text(
         f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
     )
     if top_level:
@@ -1154,7 +1158,9 @@ def _namespace_distribution(
     for file in files or []:
         (site / file).parent.mkdir(parents=True, exist_ok=True)
         (site / file).write_text("")
-    if files is not None:
+    if egg_info:
+        (info / "SOURCES.txt").write_text("".join(f"src/{f}\n" for f in files or []))
+    elif files is not None:
         record = [*files, f"{info.name}/RECORD"]
         (info / "RECORD").write_text("".join(f"{f},,\n" for f in record))
 
@@ -1417,3 +1423,71 @@ def test_one_listed_distribution_without_a_record_beats_a_checkout(
     for _ in range(2):
         assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
     assert environment._records_file("acme-scenarios", str(module_file)) is None
+
+
+def _venv_in_repo(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listed: list[str]
+) -> tuple[Path, RunEnvironment]:
+    """``acme.scenarios.cut_in`` installed in a venv inside the unrelated
+    editable checkout ``repo``, of the distributions *listed* for ``acme``:
+    the site's directory, and the environment."""
+    repo = tmp_path / "repo"
+    site = repo / ".venv" / "site-packages"
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(
+        environment.metadata, "packages_distributions", lambda: {"acme": listed}
+    )
+    module_file = site / "acme" / "scenarios" / "cut_in.py"
+    monkeypatch.setitem(
+        sys.modules, "acme.scenarios.cut_in", SimpleNamespace(__file__=str(module_file))
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    env = RunEnvironment(
+        [
+            {
+                "name": "repo",
+                "version": "1",
+                "source": {"kind": "editable", "path": str(repo)},
+            },
+            {"name": "acme-common", "version": "1.0", "source": {"kind": "index"}},
+            {"name": "acme-scenarios", "version": "2.0", "source": {"kind": "index"}},
+        ]
+    )
+    return site, env
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [["acme-scenarios", "acme-common"], ["acme-common", "acme-scenarios"]],
+)
+def test_a_listed_distribution_its_files_cannot_rule_out_beats_a_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listed: list[str]
+) -> None:
+    # #3922: of acme-scenarios (egg-info: no RECORD to rule it out) and
+    # acme-common (its RECORD lists the module nowhere), acme-scenarios is
+    # the scenario's, not the repository holding the venv: the checkout
+    # wins only when every listed one's RECORD rules it out.
+    site, env = _venv_in_repo(monkeypatch, tmp_path, listed)
+    _namespace_distribution(
+        site, "acme-scenarios", ["acme/scenarios/cut_in.py"], "2.0", egg_info=True
+    )
+    _namespace_distribution(site, "acme-common", ["acme/common/__init__.py"])
+    module_file = str(site / "acme" / "scenarios" / "cut_in.py")
+    assert environment._records_file("acme-scenarios", module_file) is None
+    assert environment._records_file("acme-common", module_file) is False
+    for _ in range(2):
+        assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+
+
+def test_one_listed_egg_info_distribution_beats_a_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3922: an egg-info install's SOURCES.txt need not match the installed
+    # module; the one listed distribution is kept.
+    site, env = _venv_in_repo(monkeypatch, tmp_path, ["acme-scenarios"])
+    _namespace_distribution(
+        site, "acme-scenarios", ["acme/scenarios/cut_in.py"], "2.0", egg_info=True
+    )
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    module_file = str(site / "acme" / "scenarios" / "cut_in.py")
+    assert environment._records_file("acme-scenarios", module_file) is None
