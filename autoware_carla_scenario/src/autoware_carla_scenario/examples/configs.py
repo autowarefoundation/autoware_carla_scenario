@@ -22,8 +22,9 @@ This module defines only the *example-specific* scenario configs and the root
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from ..number_settings import finite_number_setting, number_setting
 
@@ -186,6 +187,21 @@ def _require_lanelet_id(key: str, value: int) -> int:
     return check_whole_number(f"scenario.{key}", value)
 
 
+def _require_list(key: str, value: Any) -> list[Any]:
+    """*value* of ``scenario.<key>``, a list key, as a list of its items.
+
+    A Python list or tuple, or OmegaConf's ``ListConfig``, is taken; a
+    mapping, which would be iterated over its keys, a string, iterated over
+    its characters, or a scalar is refused, naming the key (#3881).  A
+    ``None`` is the caller's to read: what null means differs by key.
+    """
+    if isinstance(value, (str, bytes, bytearray, Mapping)) or not isinstance(
+        value, Sequence
+    ):
+        raise ValueError(f"scenario.{key} must be a list, got {value!r}")
+    return list(value)
+
+
 def _require_count(key: str, value: int) -> None:
     """Refuse *value* of ``scenario.<key>`` unless it is a whole number (an
     int, not a bool, which would pass as 1 or 0) of at least 1."""
@@ -276,15 +292,23 @@ class IntersectionPassingConfig:
         and refuse a value the scenario would refuse or never act on, naming
         its key (#1815, #1816)."""
         npc_vehicles: list[NpcVehicleConfig] = []
-        for i, v in enumerate(self.npc_vehicles):
-            if not isinstance(v, dict) and not isinstance(v, NpcVehicleConfig):
+        raw_npc_vehicles: Any = self.npc_vehicles
+        # Null is the default, no NPCs (#2143, #3881).
+        for i, v in enumerate(
+            []
+            if raw_npc_vehicles is None
+            else _require_list("npc_vehicles", raw_npc_vehicles)
+        ):
+            if not isinstance(v, Mapping) and not isinstance(v, NpcVehicleConfig):
                 # A bare number or string would reach setup() as it is (#1984).
                 raise ValueError(
                     f"scenario.npc_vehicles[{i}] must be a mapping of an NPC "
                     f"vehicle's settings, got {v!r}"
                 )
             try:
-                npc_vehicles.append(NpcVehicleConfig(**v) if isinstance(v, dict) else v)
+                npc_vehicles.append(
+                    NpcVehicleConfig(**v) if isinstance(v, Mapping) else v
+                )
             except ValueError as exc:
                 # Named by its key, as a run's other refusals are (#1809).
                 raise ValueError(f"scenario.npc_vehicles[{i}].{exc}") from None
@@ -293,17 +317,25 @@ class IntersectionPassingConfig:
                 # is checked as a ValueError naming its key (#2193).
                 raise ValueError(f"scenario.npc_vehicles[{i}]: {exc}") from None
         self.npc_vehicles = npc_vehicles
-        if len(self.expected_route_lanelet_ids) == 0:
+        raw_route: Any = self.expected_route_lanelet_ids
+        # Null names no lanelet, as an empty list does: the default route is
+        # the fixture map's, no other map's (#3881).
+        route = (
+            []
+            if raw_route is None
+            else _require_list("expected_route_lanelet_ids", raw_route)
+        )
+        if len(route) == 0:
             # setup() reads the route's first and last lanelet, and builds the
             # pass condition from one per lanelet: an empty route fails only
             # once CARLA is up, naming no key.
             raise ValueError(
                 "scenario.expected_route_lanelet_ids must name at least one "
-                f"lanelet, not {self.expected_route_lanelet_ids!r}"
+                f"lanelet, not {raw_route!r}"
             )
         self.expected_route_lanelet_ids = [
             _require_lanelet_id(f"expected_route_lanelet_ids[{i}]", lanelet_id)
-            for i, lanelet_id in enumerate(self.expected_route_lanelet_ids)
+            for i, lanelet_id in enumerate(route)
         ]
         _require_bool("pass_on_last_lanelet", self.pass_on_last_lanelet)
         _require_positive("timeout_seconds", self.timeout_seconds)
