@@ -3698,6 +3698,80 @@ class TestPageAnchors:
         assert MapSource.parse(uri).path == path
 
 
+class TestPageQueries:
+    """The ``?...`` of a pasted http(s) URL is the page's: git cannot clone it
+    (#3971)."""
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://github.com/o/n?tab=readme-ov-file",
+            "https://github.com/o/n/?tab=readme-ov-file",
+            "https://github.com/o/n?tab=readme-ov-file#readme-ov-file",
+            "git+https://github.com/o/n?tab=readme-ov-file",
+            "https://github.com/o/n?",
+        ],
+    )
+    def test_a_repository_url_drops_its_query(self, uri: str) -> None:
+        from autoware_carla_scenario.maps.source import url_cache_key
+
+        source = MapSource.parse(uri)
+        plain = MapSource.parse("https://github.com/o/n")
+        assert source == plain
+        assert source.repo_url == "https://github.com/o/n"
+        assert url_cache_key(source.repo_url) == url_cache_key(plain.repo_url)
+
+    def test_with_a_ref_and_a_path(self) -> None:
+        source = MapSource.parse("https://github.com/o/n?tab=readme-ov-file@v1#maps/T")
+        assert source == MapSource(
+            repo_url="https://github.com/o/n", ref="v1", path="maps/T"
+        )
+
+    def test_with_credentials(self) -> None:
+        from autoware_carla_scenario.maps.source import url_cache_key
+
+        source = MapSource.parse("https://TOKEN@github.com/o/n?tab=readme-ov-file")
+        assert source.repo_url == "https://TOKEN@github.com/o/n"
+        assert url_cache_key(source.repo_url) == "https://github.com/o/n"
+
+    @pytest.mark.parametrize(
+        ("uri", "expected"),
+        [
+            (
+                "https://github.com/o/n/tree/main/maps/T?plain=1",
+                MapSource(repo_url="https://github.com/o/n", ref="main", path="maps/T"),
+            ),
+            (
+                "https://gitlab.com/g/s/n/-/tree/main/maps/T?ref_type=heads",
+                MapSource(
+                    repo_url="https://gitlab.com/g/s/n", ref="main", path="maps/T"
+                ),
+            ),
+            (
+                "https://huggingface.co/datasets/o/n/tree/main/m?x=1",
+                MapSource(
+                    repo_url="https://huggingface.co/datasets/o/n",
+                    ref="main",
+                    path="m",
+                ),
+            ),
+        ],
+    )
+    def test_a_web_view_with_a_query(self, uri: str, expected: MapSource) -> None:
+        assert MapSource.parse(uri) == expected
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            # Not a page: what was written reaches git as written.
+            "ssh://git@example.com/o/n?x=1",
+            "file:///srv/maps?x",
+        ],
+    )
+    def test_other_schemes_keep_it(self, uri: str) -> None:
+        assert MapSource.parse(uri).repo_url == uri
+
+
 class TestListMapsOfAFile:
     def test_a_source_naming_an_osm_lists_its_directory(
         self, origin_repo: Path, cache: GitMapCache

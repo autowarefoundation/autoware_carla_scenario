@@ -1244,11 +1244,14 @@ class TestOverwritingTheOpenDrive:
         server = _SharedServer(("Odaiba_generated",), "Odaiba_generated")
         runner = _runner_on(server)
 
-        with pytest.raises(RuntimeError, match="ODAIBA_GENERATED_PATH"):
+        with pytest.raises(RuntimeError, match="ODAIBA_GENERATED_PATH") as raised:
             runner.load_map_by_overwriting_xodr(
                 tmp_path / "odaiba.xodr", "Odaiba_generated"
             )
         assert server.loads == []
+        # The hint names the current package layout, not the old CarlaUE5 one (#3972).
+        assert "CarlaUnreal/Content/" in str(raised.value)
+        assert "CarlaUE5" not in str(raised.value)
 
 
 class TestTheResetReleasesTheRunsSensors:

@@ -1286,6 +1286,39 @@ class TestNamedConditionAgainstItsField:
                 {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 60.0},
                 ["cloud_cover 'clear'", "cloudiness 60 (", "61.6667 to 85 "],
             ),
+            # The rain and the wind against what renders them (#3974).
+            (
+                {"rainfall_rate_mm_h": 20.0, "precipitation": 0.0},
+                [
+                    "rainfall_rate_mm_h 20.0",
+                    "precipitation 0 (the rules give 87.8161 to 91.3793 at "
+                    "rainfall_rate_mm_h 20)",
+                    "rainfall_rate_mm_h probe",
+                    "CARLA renders precipitation 0",
+                ],
+            ),
+            (
+                {"rainfall_rate_mm_h": 0.0, "precipitation": 100.0},
+                ["rainfall_rate_mm_h 0.0", "precipitation 100 (", "give 0 to 0 "],
+            ),
+            # The water the rain leaves, through the precipitation it gives.
+            (
+                {"rainfall_rate_mm_h": 20.0, "wetness": 0.0},
+                ["rainfall_rate_mm_h 20.0", "wetness 0 (", "CARLA renders wetness 0"],
+            ),
+            (
+                {"rainfall_rate_mm_h": 20.0, "precipitation_deposits": 0.0},
+                ["rainfall_rate_mm_h 20.0", "precipitation_deposits 0 ("],
+            ),
+            (
+                {"wind_speed_kmh": 90.0, "wind_intensity": 0.0},
+                [
+                    "wind_speed_kmh 90.0",
+                    "wind_intensity 0 (the rules give 84 to 96 at wind_speed_kmh 90)",
+                    "wind_speed_kmh probe",
+                    "CARLA renders wind_intensity 0",
+                ],
+            ),
         ],
         ids=[
             "night-in-day-sun",
@@ -1298,6 +1331,11 @@ class TestNamedConditionAgainstItsField:
             "dawn-at-dusk-azimuth",
             "clear-above-the-rains-reach",
             "clear-below-the-rains-reach",
+            "heavy-rain-no-precipitation",
+            "no-rain-full-precipitation",
+            "heavy-rain-dry-road",
+            "heavy-rain-no-standing-water",
+            "gale-no-wind",
         ],
     )
     def test_a_disagreement_is_warned_of_once_and_kept(
@@ -1347,6 +1385,22 @@ class TestNamedConditionAgainstItsField:
             {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0},
             {"fog_visibility_range_m": 50.0},
             {"fog_density": 50.0, "rainfall_rate_mm_h": 1.0},
+            # The rain's and the wind's fields within what they give (#3974).
+            {"rainfall_rate_mm_h": 20.0, "precipitation": 90.0},
+            {"rainfall_rate_mm_h": 20.0, "wetness": 90.0},
+            {"rainfall_rate_mm_h": 20.0, "precipitation_deposits": 80.0},
+            {
+                "rainfall_rate_mm_h": 5.0,
+                "precipitation": 60.0,
+                "precipitation_deposits": 60.0,
+                "wetness": 60.0,
+            },
+            {"rainfall_rate_mm_h": 0.05, "precipitation": 0.0, "wetness": 0.0},
+            {"wind_speed_kmh": 90.0, "wind_intensity": 95.0},
+            {"wind_speed_kmh": 0.0, "wind_intensity": 0.0},
+            {"rainfall_rate_mm_h": 20.0, "wind_speed_kmh": 90.0},
+            # A field with no condition named is the config's own.
+            {"precipitation": 0.0, "wind_intensity": 0.0, "time_of_day": "day"},
         ],
     )
     def test_an_agreement_or_a_worked_out_field_is_not_warned_of(
@@ -1681,15 +1735,22 @@ class TestNamedConditionAgainstItsField:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A sampled case writes the rules' effects (the fog density, the
-        cloudiness, the sun) beside its conditions, drawn from the rules at
-        them, so within what they give."""
+        cloudiness, the sun, the rain's water, the wind) beside its
+        conditions, drawn from the rules at them, so within what they give
+        (#3974)."""
         from autoware_carla_scenario.odd import OddSampler, default_odd  # noqa: PLC0415
 
         cases = OddSampler(default_odd(), seed=7).sample(50)
         with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
             for case in cases:
                 settings = _sampled_environment(case.overrides)
-                assert "fog_density" in settings
+                for field in (
+                    "fog_density",
+                    "precipitation",
+                    "wetness",
+                    "wind_intensity",
+                ):
+                    assert field in settings
                 resolve_environment(settings)
         assert self._warnings(caplog) == []
 
