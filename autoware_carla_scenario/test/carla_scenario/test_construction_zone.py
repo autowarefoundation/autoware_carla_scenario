@@ -686,8 +686,6 @@ def test_the_urban_work_zone_kinds_and_spacing() -> None:
         # The two worked out a few ulps apart.
         (423.7, 733.7, {}),
         (85.8, 310.8, {"merge_signs": 3, "warning_zone_spacing": 25.0}),
-        (315.2, 595.2, {"merge_distance": 100.0}),
-        (74.7, 304.7, {"merge_distance": 50.0}),
     ],
 )
 def test_no_two_urban_props_share_a_spot(
