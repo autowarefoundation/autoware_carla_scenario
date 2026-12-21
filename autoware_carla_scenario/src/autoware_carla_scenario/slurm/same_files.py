@@ -19,6 +19,12 @@ from .scripts import file_sha256
 __all__ = ["SameFiles"]
 
 
+def _strip_slash(path: str) -> str:
+    """*path* without a trailing slash, except the root's own ("/" stays "/",
+    "" stays "")."""
+    return path.rstrip("/") or path[:1]
+
+
 class SameFiles:
     """Whether a string of a case's config that differs here names the same
     thing: the submitting directory's path seen from this job's working
@@ -48,6 +54,12 @@ class SameFiles:
         """``None`` when *actual* names what *expected* did; else why not
         (``""`` when there is nothing more to say than that they differ)."""
         for prefix, directory in self.prefixes:
+            # The submitting directory itself (#3894): the prefix without its
+            # final slash, which leaves "" for "/".
+            submitted = prefix[:-1] or "/"
+            here = _strip_slash(directory)
+            if _strip_slash(expected) == submitted and _strip_slash(actual) == here:
+                return None
             if expected.startswith(prefix):
                 moved = os.path.join(directory, expected[len(prefix) :])
                 if moved == actual:
