@@ -155,10 +155,10 @@ BASELINE CANDIDATE`) still sees a case that newly fails, and counts each
 cell of an old baseline once in its case coverage (the candidate's is
 judged as it would be alone); old and new runs mixed count a cell once.
 
-A run that
-was not expanded counts the matches it searched itself: those the ego can be
-placed on and that avoid `scenario.route_exclude`, as an expansion counts its
-cases. A record with no count (a run told nothing) makes the
+A run that was not expanded counts the matches it searched itself: those the
+ego can be placed on and none of whose spawn, goal or route lanelets
+`scenario.route_exclude` names -- the matches an expansion makes its route
+cases of. A record with no count (a run told nothing) makes the
 criterion fail: the share cannot be known, whatever the other records on its
 map state. Records on one map that state different counts (an edited route or
 map, or the runs of two expansions mixed) are judged against the largest, the
