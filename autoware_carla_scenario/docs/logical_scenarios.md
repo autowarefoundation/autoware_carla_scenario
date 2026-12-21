@@ -1282,7 +1282,7 @@ timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"
 
 parameters:
   - {name: vut_speed_kmh, default: 50, unit: km/h, description: VUT test speed, min: 10, max: 80}
-  - {name: impact_location_pct, default: 0, unit: "%", description: "-50 left edge .. 50 right edge", min: -50, max: 50}
+  - {name: impact_location_pct, default: 0, unit: "%", description: "-50 right edge .. 50 left edge", min: -50, max: 50}
   - {name: vut_width_m, default: 1.8, unit: m, description: VUT width}
   - {name: target_distance_m, default: 100, unit: m, description: "how far ahead of the VUT the target stands"}
 
