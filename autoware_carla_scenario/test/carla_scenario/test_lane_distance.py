@@ -38,6 +38,7 @@ from autoware_carla_scenario.coordinate.lane_distance import (
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, OpenDrivePose
 from autoware_carla_scenario.coordinate.transform import to_carla_world
+from autoware_carla_scenario.maps.road_network import OpenDriveNetwork
 
 #: The nishishinjuku fixture map, kept at the repository root.
 _CONVERTER_TEST_DATA = Path(__file__).resolve().parents[3] / "data"
@@ -1011,18 +1012,18 @@ class TestTheShortestChainAnswers:
         assert reach.through_junction is True
 
 
-class _XodrNetwork:
-    """Stands in for the OpenDRIVE road network: its roads, each with its XML."""
+def _xodr_network(xml: str) -> OpenDriveNetwork:
+    """The road network of *xml*, each road's reference line a stand-in."""
+    import numpy as np
+    from lxml import etree
 
-    def __init__(self, xml: str) -> None:
-        from types import SimpleNamespace
+    from autoware_carla_scenario.maps.road_network import OpenDriveRoad, ReferenceLine
 
-        from lxml import etree
-
-        self.roads = {
-            road.get("id"): SimpleNamespace(xml=road)
-            for road in etree.fromstring(xml).iter("road")
-        }
+    root = etree.fromstring(xml)
+    line = ReferenceLine(np.array([[0.0, 0.0], [1.0, 0.0]]), np.zeros(2))
+    return OpenDriveNetwork(
+        root, {road.get("id"): OpenDriveRoad(road, line) for road in root.iter("road")}
+    )
 
 
 _MAP_A = """<OpenDRIVE>
@@ -1053,23 +1054,23 @@ class TestCachesFollowTheLoadedNetwork:
     def test_the_link_graph_is_rebuilt_for_a_new_network(
         self, holder: MagicMock
     ) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._link_graph()[("1", "end")] == [("2", "start")]
 
-        holder.road_network = _XodrNetwork(_MAP_B)
+        holder.road_network = _xodr_network(_MAP_B)
         assert lane_distance._link_graph()[("1", "end")] == [("7", "start")]
 
     def test_the_junction_roads_are_reread_for_a_new_network(
         self, holder: MagicMock
     ) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._junction_roads() == set()
 
-        holder.road_network = _XodrNetwork(_MAP_B)
+        holder.road_network = _xodr_network(_MAP_B)
         assert lane_distance._junction_roads() == {"7"}
 
     def test_the_same_network_reuses_its_link_graph(self, holder: MagicMock) -> None:
-        holder.road_network = _XodrNetwork(_MAP_A)
+        holder.road_network = _xodr_network(_MAP_A)
         assert lane_distance._link_graph() is lane_distance._link_graph()
 
 
@@ -1078,10 +1079,9 @@ class TestRoadLengthIsTheSampledLines:
     that line's length, not the XML ``length`` (#2545)."""
 
     def test_it_is_the_reference_lines_arc_length(self, loaded_map: MapManager) -> None:
-        from autoware_carla_scenario.coordinate.transform import _road_arc_lengths
-
         for road in ("85", "144", "586"):
-            expected = float(_road_arc_lengths(loaded_map.road_network, road)[-1])
+            line = loaded_map.road_network.roads[road].reference_line
+            expected = float(line.s[-1])
             assert lane_distance._road_length(road) == pytest.approx(expected)
 
     def test_a_road_too_short_to_sample_keeps_its_xml_length(

@@ -260,8 +260,9 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   `python3-autoware-carla-scenario-pip` key) has it; the `mini-carla` extra
   is kept, and adds nothing
 - `pyxodr>=0.1.0,<0.2` — the OpenDRIVE parser behind `maps/road_network.py`,
-  the road network `MapManager` / `to_opendrive` read (to be replaced by
-  roadgen, #3876)
+  the road network `MapManager` / `to_opendrive` read; only the adapter's
+  private factory touches it, so a future backend replaces that alone
+  (#3876)
 - `lxml>=5.0` — the XML elements pyxodr's roads hold, which the road
   network cache (`maps/road_network_cache.py`) stores by position
 - `opencv-python-headless>=4.8` — JPEG (and PNG) encoding of the camera frames sent to a driver policy and to HILS devices (headless: the package makes no GUI calls)

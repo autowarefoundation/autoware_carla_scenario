@@ -367,7 +367,7 @@ class MapManager:
     def road_network(self) -> OpenDriveNetwork:
         """The loaded OpenDRIVE road network
         (:class:`~..maps.road_network.OpenDriveNetwork`), its roads built on
-        first use.
+        first use of its ``roads``.
 
         Building them takes some 15 s on a large map (3,890 roads): they are
         remembered per map content (maps.road_network_cache).
@@ -376,9 +376,6 @@ class MapManager:
             raise RuntimeError(
                 "MapManager is not initialized. Call initialize() first."
             )
-        # Built here, as they always were: what is read off the XML root
-        # afterwards is the document the roads were built from.
-        self._road_network.roads  # noqa: B018
         return self._road_network
 
     @property
@@ -611,17 +608,15 @@ class MapManager:
         query = np.array([xodr_x, xodr_y])
 
         for road in road_network.roads.values():
-            ref_line = road.reference_line  # shape (N, 2)
-            if len(ref_line) < 2:
-                continue
-            dists = np.linalg.norm(ref_line - query, axis=1)
+            line = road.reference_line
+            dists = np.linalg.norm(line.xy - query, axis=1)
             min_idx = int(np.argmin(dists))
             dist = float(dists[min_idx])
             if dist < best_dist:
                 best_dist = dist
                 # The elevation at that vertex: interpolating it at the
                 # vertex's own arc length gave the same (#2296).
-                best_z = float(road.elevations[min_idx])
+                best_z = float(line.z[min_idx])
 
         return ll2_z - best_z
 

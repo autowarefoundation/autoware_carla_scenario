@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import List
 from xml.etree import ElementTree
 
@@ -194,7 +193,7 @@ class TestFindNearestTrafficLight:
 
 def _FakeRoadNetwork(xml: str) -> OpenDriveNetwork:
     """Just enough of the OpenDRIVE road network: something with a `.root`."""
-    return OpenDriveNetwork(SimpleNamespace(root=ElementTree.fromstring(xml)))
+    return OpenDriveNetwork(ElementTree.fromstring(xml), {})
 
 
 _CONTROLLERS = """

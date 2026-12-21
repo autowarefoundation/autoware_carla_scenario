@@ -59,10 +59,9 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
-from ..kinematics.angle import normalize_angle_rad
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, OpenDrivePose
-from .transform import _road_arc_lengths, to_opendrive
+from .transform import to_opendrive
 
 if TYPE_CHECKING:
     from ..maps.road_network import OpenDriveNetwork
@@ -442,12 +441,9 @@ def _curvature_at(road_id: str, s: float) -> Optional[float]:
     """Return the curvature (1/m, positive bending left) of the loaded road
     *road_id*'s reference line at *s*, or ``None``.
 
-    Read off the sampled reference line rather than the ``<planView>``
-    geometry, because that line is what ``s`` and ``t`` are measured along
+    Read off the reference line ``s`` and ``t`` are measured along
     (:func:`.transform.to_opendrive`), whatever the geometry it was sampled
-    from -- line, arc, spiral or polynomial alike: the turn between the
-    segments either side of the one *s* falls on, over the arc length between
-    their midpoints.  A line of two points is straight.
+    from (:meth:`~..maps.road_network.ReferenceLine.curvature_at`).
 
     ``None`` without a map, for a road the network does not carry, or where
     no two segments of non-zero length are left to turn between.
@@ -456,50 +452,10 @@ def _curvature_at(road_id: str, s: float) -> Optional[float]:
         network = MapManager.get_instance().road_network
     except RuntimeError:
         return None
-    roads = network.roads
-    key = str(road_id)
-    if key not in roads:
+    road = network.roads.get(str(road_id))
+    if road is None:
         return None
-    line = roads[key].reference_line
-    count = len(line)
-    if count < 3:
-        return 0.0
-    arcs = _road_arc_lengths(network, key)
-    last = count - 2  # the last segment, numbered by the vertex it starts at
-
-    # The segment *s* falls on: the last one starting at or before it.
-    low = 0
-    high = last
-    while low < high:
-        middle = (low + high + 1) // 2
-        if float(arcs[middle]) <= s:
-            low = middle
-        else:
-            high = middle - 1
-
-    # Its neighbours either side, kept on the line at either end and stepping
-    # past any segment of zero length, which has no direction.
-    before = max(low - 1, 0)
-    after = min(low + 1, last)
-    while before >= 0 and float(arcs[before + 1] - arcs[before]) < _NEAR_ZERO:
-        before -= 1
-    while after <= last and float(arcs[after + 1] - arcs[after]) < _NEAR_ZERO:
-        after += 1
-    if before < 0 or after > last or after <= before:
-        return None
-
-    heading_before = math.atan2(
-        float(line[before + 1, 1] - line[before, 1]),
-        float(line[before + 1, 0] - line[before, 0]),
-    )
-    heading_after = math.atan2(
-        float(line[after + 1, 1] - line[after, 1]),
-        float(line[after + 1, 0] - line[after, 0]),
-    )
-    span = 0.5 * float(arcs[after] + arcs[after + 1] - arcs[before] - arcs[before + 1])
-    if span < _NEAR_ZERO:
-        return None
-    return normalize_angle_rad(heading_after - heading_before) / span
+    return road.reference_line.curvature_at(s)
 
 
 # ---------------------------------------------------------------------------
@@ -552,23 +508,17 @@ class _Reach:
 def _road_length(road_id: str) -> Optional[float]:
     """Return the length in metres of the loaded road with *road_id*, or ``None``.
 
-    The length of its sampled reference line, the line every ``s`` here is
-    measured along (:func:`.transform.to_opendrive`): the XML ``length`` can
-    differ from it by centimetres, and a distance summed over several roads
-    mixed the two at every seam (#2545).  The XML ``length`` only for a road
-    sampled at fewer than two points.
+    The length of the reference line every ``s`` here is measured along
+    (:attr:`~..maps.road_network.OpenDriveRoad.length`): the XML ``length``
+    can differ from it by centimetres, and a distance summed over several
+    roads mixed the two at every seam (#2545).
     """
     try:
         network = MapManager.get_instance().road_network
     except RuntimeError:
         return None
-    roads = network.roads
-    key = str(road_id)
-    if key not in roads:
-        return None
-    if len(roads[key].reference_line) >= 2:
-        return float(_road_arc_lengths(network, key)[-1])
-    return roads[key].length
+    road = network.roads.get(str(road_id))
+    return None if road is None else road.length
 
 
 #: The road link graph, rebuilt when a different map is loaded.
@@ -636,19 +586,16 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
     explicit: "dict[tuple[str, str], list[tuple[str, str]]]" = {}
     derived: "dict[tuple[str, str], list[tuple[str, str]]]" = {}
     for road_id, road in network.roads.items():
-        link = road.xml.find("link")
-        if link is None:
-            continue
         # A road is left by its `end` to reach a successor, by its `start` to
         # reach a predecessor.
         for kind, leaving in (("successor", "end"), ("predecessor", "start")):
-            for element in link.findall(kind):
-                if element.attrib.get("elementType") != "road":
+            for link in road.links:
+                if link.direction != kind or link.element_type != "road":
                     continue
-                other = element.attrib.get("elementId")
+                other = link.element_id
                 if other is None:
                     continue
-                entered = element.attrib.get("contactPoint", "start")
+                entered = "start" if link.contact_point is None else link.contact_point
                 explicit.setdefault((str(road_id), leaving), []).append(
                     (str(other), entered)
                 )

@@ -65,6 +65,12 @@ _METHOD_VERSION = 2
 #: The sha256 of the bytes each network open_road_network() opened was parsed from.
 _DIGESTS: weakref.WeakKeyDictionary[RoadNetwork, str] = weakref.WeakKeyDictionary()
 
+#: What open_road_network() repaired in each network's XML, for load_roads()
+#: to report when it builds the roads.
+_REPAIRS: weakref.WeakKeyDictionary[RoadNetwork, list[str]] = (
+    weakref.WeakKeyDictionary()
+)
+
 
 @functools.cache
 def _pyxodr_version() -> str:
@@ -95,14 +101,24 @@ def open_road_network(xodr_path: Path) -> RoadNetwork:
     The file is read once: the network is parsed from the same bytes its cache
     key is taken from, so the key always describes the document it is used with.
     Its options (``resolution``, ``ignored_lane_types``) are read into the key
-    when the roads are loaded.
+    when the roads are loaded.  What pyxodr cannot build is repaired in the
+    XML here (:func:`_repair`), so the root read before the roads are built is
+    the document they are built from.
     """
     content = xodr_path.read_bytes()
     # pyxodr hands its argument to lxml.etree.parse, which takes a file object
     # (pyxodr annotates it as a path).
     network = RoadNetwork(cast(Any, io.BytesIO(content)))
     _DIGESTS[network] = hashlib.sha256(content).hexdigest()
+    _REPAIRS[network] = _repair(network.root)
     return network
+
+
+def _repair(root: etree._Element) -> list[str]:
+    """Repair *root* where pyxodr cannot build it as it is; what was done."""
+    repairs = _merge_short_lane_sections(root)
+    repairs += _drop_dangling_lane_links(root)
+    return repairs
 
 
 def _is_node(value: object) -> bool:
@@ -526,10 +542,12 @@ def load_roads(network: RoadNetwork, *, root: Path | None = None) -> None:
     if network.road_ids_to_object:
         return
     # Before anything is read or built, so that a cached entry, which refers
-    # to the XML by position, is of the same document either way. Said once,
-    # when the roads are built: a cache hit repeats it only for debugging.
-    repairs = _merge_short_lane_sections(network.root)
-    repairs += _drop_dangling_lane_links(network.root)
+    # to the XML by position, is of the same document either way: when the
+    # network was opened, else now. Said once, when the roads are built: a
+    # cache hit repeats it only for debugging.
+    repairs = _REPAIRS.pop(network, None)
+    if repairs is None:
+        repairs = _repair(network.root)
     content_digest = _DIGESTS.get(network)
     if content_digest is None:
         _build_roads(network, repairs)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Generator, cast
+from typing import Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -139,13 +139,20 @@ class TestWithAHeldMap:
             _snap_opendrive_via_waypoint_xodr,
         )
 
-        road = SimpleNamespace(
-            reference_line=np.array([[0.0, 0.0], [100.0, 0.0]]),
-            elevations=np.array([0.0, 10.0]),
-            xml={"length": "100.0"},
+        from lxml import etree
+
+        from autoware_carla_scenario.maps.road_network import (
+            OpenDriveNetwork,
+            OpenDriveRoad,
+            ReferenceLine,
         )
-        network = SimpleNamespace(roads={"7": road})
-        MapManager.get_instance()._road_network = cast(Any, network)
+
+        road = OpenDriveRoad(
+            etree.fromstring('<road id="7" length="100.0"/>'),
+            ReferenceLine(np.array([[0.0, 0.0], [100.0, 0.0]]), np.array([0.0, 10.0])),
+        )
+        network = OpenDriveNetwork(etree.fromstring("<OpenDRIVE/>"), {"7": road})
+        MapManager.get_instance()._road_network = network
         tf = held_map.get_waypoint_xodr.return_value.transform
         tf.location = SimpleNamespace(x=30.0, y=1.75, z=3.0)
         tf.rotation = SimpleNamespace(yaw=0.0)

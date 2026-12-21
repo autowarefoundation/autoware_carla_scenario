@@ -4,14 +4,22 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from lxml import etree
 
 from autoware_carla_scenario.maps import road_network_cache
 from autoware_carla_scenario.maps.road_network import (
+    OpenDriveLane,
+    OpenDriveLaneSection,
     OpenDriveNetwork,
     OpenDriveRoad,
+    ReferenceLine,
+    RoadLink,
+    _from_pyxodr,
+    _unsampled_line,
     open_road_network,
 )
 
@@ -52,10 +60,10 @@ _XODR = """<?xml version="1.0"?>
       </laneSection>
     </lanes>
   </road>
-  <road id="2" junction="-1">
+  <road id="2" length="0.02" junction="-1">
     <link><predecessor elementType="road" elementId="1" contactPoint="end"/></link>
     <planView>
-      <geometry s="0" x="10" y="0" hdg="0" length="5"><line/></geometry>
+      <geometry s="0" x="10" y="0" hdg="0" length="0.02"><line/></geometry>
     </planView>
     <lanes>
       <laneSection s="0">
@@ -81,6 +89,128 @@ def network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OpenDriveNetwork
     return open_road_network(path)
 
 
+def _straight(length: float = 10.0, z: float = 0.0) -> ReferenceLine:
+    xs = np.linspace(0.0, length, 11)
+    return ReferenceLine(np.column_stack([xs, np.zeros_like(xs)]), np.full(11, z))
+
+
+def _road_xml(inner: str = "") -> etree._Element:
+    return etree.fromstring(f'<road id="9" length="10">{inner}</road>')
+
+
+class TestAReferenceLine:
+    def test_it_needs_two_vertices(self) -> None:
+        with pytest.raises(ValueError, match="two or more vertices"):
+            ReferenceLine(np.zeros((1, 2)), np.zeros(1))
+
+    def test_it_needs_one_height_per_vertex(self) -> None:
+        with pytest.raises(ValueError, match="height"):
+            ReferenceLine(np.zeros((3, 2)), np.zeros(2))
+
+    def test_s_and_headings_are_cached(self) -> None:
+        xy = np.array([[0.0, 0.0], [3.0, 4.0], [3.0, 10.0]])
+        line = ReferenceLine(xy, np.zeros(3))
+        assert line.s.tolist() == pytest.approx([0.0, 5.0, 11.0])
+        assert line.s is line.s
+        assert line.headings.tolist() == pytest.approx(
+            [np.arctan2(4.0, 3.0), np.pi / 2]
+        )
+        assert line.length == pytest.approx(11.0)
+
+    def test_project_and_position_round_trip(self) -> None:
+        line = _straight(z=1.5)
+        s, t, heading = line.project(4.0, 2.0)
+        assert (s, t, heading) == pytest.approx((4.0, 2.0, 0.0))
+        assert line.position(s, t) == pytest.approx((4.0, 2.0, 1.5, 0.0))
+
+    def test_a_straight_line_has_no_curvature(self) -> None:
+        assert _straight().curvature_at(5.0) == pytest.approx(0.0)
+        two = ReferenceLine(np.array([[0.0, 0.0], [1.0, 0.0]]), np.zeros(2))
+        assert two.curvature_at(0.5) == 0.0
+
+
+class TestARoadFromPlainData:
+    def test_its_lanes_and_lane_at(self) -> None:
+        left = OpenDriveLane(
+            1,
+            etree.fromstring(
+                '<lane id="1"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane>'
+            ),
+        )
+        right = OpenDriveLane(
+            -1,
+            etree.fromstring(
+                '<lane id="-1"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>'
+            ),
+        )
+        road = OpenDriveRoad(
+            _road_xml(), _straight(), (OpenDriveLaneSection(0.0, (left,), (right,)),)
+        )
+        assert road.length == pytest.approx(10.0)
+        assert road.lane_at(5.0, 1.0) == 1
+        assert road.lane_at(5.0, -1.0) == -1
+        assert road.lane_at(5.0, -9.0) == -1
+        assert road.lane_edges(5.0, left=False) == [(-1, pytest.approx(3.5))]
+        assert road.side_width(5.0, left=True) == pytest.approx(3.0)
+
+    def test_a_road_without_lanes_is_lane_0(self) -> None:
+        road = OpenDriveRoad(_road_xml(), _straight())
+        assert road.lane_sections == ()
+        assert road.lane_at(5.0, 1.0) == 0
+
+    def test_the_lane_offset_shifts_the_lanes(self) -> None:
+        road = OpenDriveRoad(
+            _road_xml(
+                '<lanes><laneOffset s="0" a="1" b="0" c="0" d="0"/>'
+                '<laneSection s="0"><right><lane id="-1">'
+                '<width sOffset="0" a="3" b="0" c="0" d="0"/></lane></right>'
+                "</laneSection></lanes>"
+            ),
+            _straight(),
+        )
+        assert road.lane_offset_at(5.0) == pytest.approx(1.0)
+        assert road.lane_at(5.0, 0.5) == -1
+        assert road.lane_at(5.0, 1.5) == -1  # the other side has no lanes
+
+    def test_links_keep_missing_attributes_none(self) -> None:
+        road = OpenDriveRoad(
+            _road_xml(
+                '<link><successor elementType="junction" elementId="5"/>'
+                '<predecessor elementType="road" elementId="3" contactPoint="end"/></link>'
+            ),
+            _straight(),
+        )
+        assert road.links == (
+            RoadLink("predecessor", "road", "3", "end"),
+            RoadLink("successor", "junction", "5", None),
+        )
+
+    def test_no_link_is_no_links(self) -> None:
+        assert OpenDriveRoad(_road_xml(), _straight()).links == ()
+
+
+class TestANetworkFromPlainData:
+    def test_a_mapping_of_roads(self) -> None:
+        root = etree.fromstring("<OpenDRIVE/>")
+        road = OpenDriveRoad(_road_xml(), _straight())
+        network = OpenDriveNetwork(root, {"9": road})
+        assert network.root is root
+        assert network.roads == {"9": road}
+
+    def test_a_builder_is_called_once_on_first_use(self) -> None:
+        calls: list[int] = []
+
+        def build() -> dict[str, OpenDriveRoad]:
+            calls.append(1)
+            return {}
+
+        network = OpenDriveNetwork(etree.fromstring("<OpenDRIVE/>"), build)
+        assert "not built" in repr(network) and calls == []
+        assert network.roads is network.roads
+        assert calls == [1]
+        assert "0 roads" in repr(network)
+
+
 def test_the_root_is_read_before_the_roads_are_built(
     network: OpenDriveNetwork,
 ) -> None:
@@ -97,23 +227,39 @@ def test_the_roads_are_built_once_on_first_use(network: OpenDriveNetwork) -> Non
     assert "2 roads" in repr(network)
 
 
-def test_a_road_carries_its_xml_reference_line_and_elevations(
+def test_a_road_carries_its_xml_and_reference_line(
     network: OpenDriveNetwork,
 ) -> None:
     road = network.roads["1"]
-    assert road.id == "1"
     assert road.xml.tag == "road" and road.xml.get("rule") == "LHT"
-    assert road.length == pytest.approx(10.0)
-    line = np.asarray(road.reference_line)
-    assert line.ndim == 2 and line.shape[1] == 2 and len(line) >= 2
-    assert line[0].tolist() == pytest.approx([0.0, 0.0])
-    assert line[-1].tolist() == pytest.approx([10.0, 0.0], abs=0.2)
-    assert np.asarray(road.elevations).shape == (len(line),)
-    assert float(road.elevations[0]) == pytest.approx(2.0)
+    assert road.length == pytest.approx(10.0, abs=0.2)
+    line = road.reference_line
+    assert line.xy.ndim == 2 and line.xy.shape[1] == 2 and len(line.xy) >= 2
+    assert line.xy[0].tolist() == pytest.approx([0.0, 0.0])
+    assert line.xy[-1].tolist() == pytest.approx([10.0, 0.0], abs=0.2)
+    assert line.z.shape == (len(line.xy),)
+    assert float(line.z[0]) == pytest.approx(2.0)
+    assert road.links == (RoadLink("successor", "road", "2", "start"),)
 
 
-def test_a_road_without_a_length_reads_none(network: OpenDriveNetwork) -> None:
-    assert network.roads["2"].length is None
+def test_a_road_too_short_to_sample_has_two_vertices(
+    network: OpenDriveNetwork,
+) -> None:
+    line = network.roads["2"].reference_line
+    assert len(line.xy) == 2
+    assert line.xy.ravel().tolist() == pytest.approx([10.0, 0.0, 10.02, 0.0])
+    assert network.roads["2"].length == pytest.approx(0.02)
+
+
+def test_a_road_with_no_geometry_names_itself() -> None:
+    """pyxodr sampled no points and there is no <geometry> to place it by."""
+    unsampled = SimpleNamespace(
+        road_xml=etree.fromstring('<road id="9" length="0.01"/>'),
+        reference_line=np.zeros((0, 2)),
+        z_coordinates=np.zeros(0),
+    )
+    with pytest.raises(ValueError, match="'9'"):
+        _unsampled_line(unsampled, "9")
 
 
 def test_lane_sections_hold_their_lanes_innermost_first(
@@ -122,7 +268,6 @@ def test_lane_sections_hold_their_lanes_innermost_first(
     sections = network.roads["1"].lane_sections
     assert [section.s for section in sections] == [0.0, 6.0]
     first, second = sections
-    assert first.xml.tag == "laneSection"
     assert [lane.id for lane in first.left_lanes] == [1]
     assert [lane.id for lane in first.right_lanes] == [-1, -2]
     assert [lane.id for lane in second.right_lanes] == [-1]
@@ -132,16 +277,19 @@ def test_lane_sections_hold_their_lanes_innermost_first(
 
 
 def test_the_fixture_map_reads_as_its_backend_builds_it(tmp_path: Path) -> None:
-    """Every road's samples are the backend's own, unchanged (behaviour-
-    preserving: the adapter only renames)."""
+    """Every road's samples are the backend's own, unchanged."""
     data = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku_carla.xodr"
     backend = road_network_cache.open_road_network(data)
     road_network_cache.load_roads(backend, root=tmp_path)
-    network = OpenDriveNetwork(backend)
+    network = _from_pyxodr(backend)
+    assert network.root is backend.root
     roads = network.roads
     assert list(roads) == [str(i) for i in backend.road_ids_to_object]
     for road_id, built in backend.road_ids_to_object.items():
         road = roads[str(road_id)]
-        assert road.reference_line is built.reference_line
-        assert road.elevations is built.z_coordinates
         assert road.xml is built.road_xml
+        if len(built.reference_line) >= 2:
+            assert road.reference_line.xy is built.reference_line
+            assert road.reference_line.z is built.z_coordinates
+        else:
+            assert len(road.reference_line.xy) == 2

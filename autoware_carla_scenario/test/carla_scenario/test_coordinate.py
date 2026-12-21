@@ -1719,31 +1719,37 @@ class TestZOffsetFromSpawnPoints:
 def test_the_reference_lines_kept_are_the_loaded_networks() -> None:
     """Kept per network, not per map name: a queue loads the next run's map
     into a new network, whose roads must not be measured against the last."""
-    from types import SimpleNamespace
-    from typing import Any
-
+    import lxml.etree
     import numpy as np
 
     from autoware_carla_scenario.coordinate import transform
+    from autoware_carla_scenario.maps.road_network import (
+        OpenDriveNetwork,
+        OpenDriveRoad,
+        ReferenceLine,
+    )
 
-    def network(length: float) -> Any:
-        line = np.array([[0.0, 0.0], [length, 0.0]])
-        short = np.array([[0.0, 0.0]])  # fewer than two vertices: left out
-        return SimpleNamespace(
-            roads={
-                "1": SimpleNamespace(reference_line=line),
-                "2": SimpleNamespace(reference_line=short),
-            }
+    def network(length: float) -> OpenDriveNetwork:
+        def road(road_id: str, x0: float) -> OpenDriveRoad:
+            line = np.array([[x0, 0.0], [x0 + length, 0.0]])
+            return OpenDriveRoad(
+                lxml.etree.fromstring(f'<road id="{road_id}"/>'),
+                ReferenceLine(line, np.zeros(2)),
+            )
+
+        return OpenDriveNetwork(
+            lxml.etree.fromstring("<OpenDRIVE/>"),
+            {"1": road("1", 0.0), "2": road("2", 100.0)},
         )
 
     first, second = network(10.0), network(20.0)
-    assert transform._road_arc_lengths(first, "1").tolist() == [0.0, 10.0]
     assert transform._ref_lines(first) is transform._ref_lines(first)
-    assert transform._road_arc_lengths(second, "1").tolist() == [0.0, 20.0]
-    assert transform._road_arc_lengths(second, "2").tolist() == [0.0]
-    _network, roads, stacked, starts, _arcs = transform._ref_lines(second)
-    assert [road[0] for road in roads] == ["1"] and starts == [0]
-    assert stacked.shape == (2, 2)
+    kept, roads, stacked = transform._ref_lines(second)
+    assert kept is second
+    assert [(road_id, begin) for road_id, _road, begin in roads] == [("1", 0), ("2", 2)]
+    assert roads[0][1] is second.roads["1"]
+    assert stacked.shape == (4, 2)
+    assert stacked[-1].tolist() == [120.0, 0.0]
 
 
 # ---------------------------------------------------------------------------
@@ -1848,21 +1854,6 @@ class TestRoadsTooShortToSample:
         read = project_onto_road(to_carla_world(pose), _UNSAMPLED_ROAD)
         assert read.road_id == _UNSAMPLED_ROAD
         assert (read.s, read.t, read.heading) == pytest.approx((0.005, 1.5, 0.2))
-
-    def test_a_road_with_no_geometry_names_itself(self) -> None:
-        import lxml.etree
-        import numpy as np
-
-        from autoware_carla_scenario.maps.road_network import OpenDriveRoad
-
-        road = OpenDriveRoad(
-            "9",
-            lxml.etree.fromstring('<road id="9" length="0.01"/>'),
-            np.zeros((0, 2)),
-            np.zeros(0),
-        )
-        with pytest.raises(ValueError, match="'9'"):
-            transform._unsampled_road_start(road, "9")
 
 
 # ---------------------------------------------------------------------------
@@ -2053,11 +2044,7 @@ class TestAnOffRoadOpenDriveS:
 
     @staticmethod
     def _length(map_manager) -> float:
-        road = map_manager.road_network.roads["82"]
-        return max(
-            transform._xml_length(road),
-            float(transform._road_arc_lengths(map_manager.road_network, "82")[-1]),
-        )
+        return map_manager.road_network.roads["82"].length
 
     @staticmethod
     def _warned(caplog) -> int:
@@ -2105,7 +2092,7 @@ class TestOpenDriveProjectsOntoTheReferenceLine:
     """
 
     def test_a_point_between_two_vertices(self, map_manager):
-        arcs = transform._road_arc_lengths(map_manager.road_network, "85")
+        arcs = map_manager.road_network.roads["85"].reference_line.s
         middle = len(arcs) // 2
         s = float(arcs[middle] + arcs[middle + 1]) / 2.0
         # Inside road 85 (lane 1): its right side, t < 0, is road 77's lane.
@@ -2122,22 +2109,15 @@ class TestOpenDriveProjectsOntoTheReferenceLine:
 
         errors = []
         for road_id, road in map_manager.road_network.roads.items():
-            if len(road.reference_line) < 2:
-                continue
-            s = (
-                float(
-                    transform._road_arc_lengths(map_manager.road_network, road_id)[-1]
-                )
-                / 2
-            )
+            s = road.length / 2
             for left in (True, False):
-                edges = transform._lane_edges(road, s, left)
+                edges = road.lane_edges(s, left)
                 if not edges:
                     continue
                 inner = edges[-2][1] if len(edges) > 1 else 0.0
                 lane_id, outer = edges[-1]
                 t = (
-                    transform._lane_offset_at_s(road, s)
+                    road.lane_offset_at(s)
                     + (1.0 if left else -1.0) * (inner + outer) / 2.0
                 )
                 placed = to_carla_world(OpenDrivePose(road_id, lane_id, s=s, t=t))
