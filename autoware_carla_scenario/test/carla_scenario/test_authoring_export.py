@@ -1151,6 +1151,35 @@ class TestTheDocumentDecides:
         assert (scenario._spawn_pose.lanelet_id, scenario._spawn_pose.s) == (183, 1.0)
         assert (scenario.goal_pose.lanelet_id, scenario.goal_pose.s) == (266, 2.0)
 
+    @pytest.mark.parametrize(
+        ("override", "key"),
+        [
+            ("++scenario.spawn_overrides.npc1.lanelet=999", "npc1.lanelet"),
+            ("++scenario.spawn_overrides.npc1.S=3.5", "npc1.S"),
+            ("++scenario.spawn_overrides.npc1.t=1.0", "npc1.t"),
+        ],
+    )
+    def test_an_unknown_spawn_override_field_is_refused_before_the_run(
+        self, installed: tuple[Path, Path], override: str, key: str
+    ) -> None:
+        """#3879: only ``lanelet_id`` and ``s`` are read, and a ``++``
+        override passes Hydra's struct mode: the field was dropped.  It is
+        refused by the run's pre-run check, before anything starts."""
+        from autoware_carla_scenario.examples.run import (
+            RunConfigError,
+            check_run_config,
+        )
+
+        package, _ = installed
+        check_run_config(_compose_exported(package, "map=nishishinjuku"))
+        cfg = _compose_exported(package, "map=nishishinjuku", override)
+        with pytest.raises(
+            RunConfigError,
+            match=rf"^scenario\.spawn_overrides\.{re.escape(key)} is no spawn "
+            r"override field",
+        ):
+            check_run_config(cfg)
+
     def test_a_document_without_a_goal_reads_null(
         self, installed: tuple[Path, Path]
     ) -> None:
