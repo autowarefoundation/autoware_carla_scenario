@@ -390,6 +390,54 @@ def _deepest_directory(file: str, directories: list[str]) -> int:
     return found
 
 
+def _records_file(name: str, file: str) -> Optional[bool]:
+    """Whether the installed distribution *name* records *file* among its
+    files (``Distribution.files``, each located and resolved): which of the
+    distributions sharing a namespace package ships a module (#3922).
+
+    True when it does; False when its RECORD was read and does not list
+    *file*; None when that is unknown: the distribution is not found, has no
+    RECORD (``files`` is None, or an egg-info install's ``SOURCES.txt``,
+    whose paths need not match) or its RECORD cannot be read (a malformed or
+    unreadable one raises TypeError, UnicodeDecodeError or OSError) -- the
+    scenario's package is then chosen otherwise, not the environment lost.
+    An editable install records a ``.pth`` or a finder module, not its
+    sources, so it is never found this way."""
+    try:
+        distribution = metadata.distribution(name)
+        files = distribution.files
+        if files is None:
+            return None
+        target = Path(file).resolve()
+        for recorded in files:
+            # Compare the names first: resolving every recorded file is the
+            # cost.
+            if recorded.name != target.name:
+                continue
+            if Path(str(distribution.locate_file(recorded))).resolve() == target:
+                return True
+        if distribution.read_text("RECORD") is None:
+            return None
+    except Exception:  # noqa: BLE001 - an odd distribution records nothing
+        return None
+    return False
+
+
+def _local_packages(packages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of *packages*, the editable or local ones with a directory."""
+    local: list[dict[str, Any]] = []
+    for package in packages:
+        source = package.get("source")
+        if (
+            isinstance(source, dict)
+            and source.get("kind") in ("editable", "local")
+            and isinstance(source.get("path"), str)
+            and source["path"]
+        ):
+            local.append(package)
+    return local
+
+
 def _module_file(module: str) -> Optional[str]:
     """The file the imported module *module* was loaded from, if any."""
     loaded = sys.modules.get(module)
@@ -414,11 +462,15 @@ class RunEnvironment:
     #: scenario_package(): it scans every distribution, a large part of a
     #: second, and a run asks several times (#2616).
     _provided: Optional[dict[str, list[str]]]
+    #: Whether a distribution records a module's file (_records_file), by
+    #: (distribution, file): it reads the distribution's RECORD (#3922).
+    _records: dict[tuple[str, str], Optional[bool]]
 
     def __init__(self, packages: list[dict[str, Any]]) -> None:
         self.packages = packages
         self.by_name = {p["name"]: p for p in packages}
         self._provided = None
+        self._records = {}
         self.python, self.implementation, self.platform, self.machine = _interpreter()
 
     @property
@@ -437,6 +489,21 @@ class RunEnvironment:
         installed metadata says; else (an editable install, which that
         metadata does not list, #2226) the editable or local distribution
         whose directory holds the file the class's module was loaded from.
+
+        When that is ambiguous (#3922) -- several distributions provide the
+        top-level package (a namespace package), or one does but the
+        directory of an editable or local distribution other than it holds
+        the module's file (an editable install of a namespace package, which
+        that metadata need not list: uv_build and hatchling write no
+        ``top_level.txt``) -- the one of them whose recorded files hold the
+        module's file, the first listed of those. Else the first listed one
+        whose files cannot rule it out (no readable RECORD: an egg-info
+        install, ``files`` None, a malformed RECORD). Else -- every listed
+        one's RECORD was read and lists the module's file nowhere -- the
+        editable or local distribution whose directory holds that file (an
+        editable install records a ``.pth`` or a finder module, not its
+        sources); else the first one listed. When the module has no file,
+        the first one listed.
         """
         module = (
             getattr(type(scenario), "__module__", "") if scenario is not None else ""
@@ -448,25 +515,43 @@ class RunEnvironment:
         if provided is None:
             provided = dict(metadata.packages_distributions())
             self._provided = provided
+        candidates: list[tuple[str, dict[str, Any]]] = []
         for name in _distribution_names(top, provided):
             found = self.by_name.get(_normalize(name))
-            if found is not None:
-                return found
+            if found is not None and all(found is not c for _, c in candidates):
+                candidates.append((name, found))
         file = _module_file(module)
-        if file is None:
-            return None
-        local: list[dict[str, Any]] = []
-        for package in self.packages:
-            source = package.get("source")
-            if (
-                isinstance(source, dict)
-                and source.get("kind") in ("editable", "local")
-                and isinstance(source.get("path"), str)
-                and source["path"]
-            ):
-                local.append(package)
-        index = _deepest_directory(file, [p["source"]["path"] for p in local])
-        return None if index < 0 else local[index]
+        holder: Optional[dict[str, Any]] = None
+        if file is not None:
+            local = _local_packages(self.packages)
+            index = _deepest_directory(file, [p["source"]["path"] for p in local])
+            if index >= 0:
+                holder = local[index]
+        if len(candidates) == 1 and (holder is None or holder is candidates[0][1]):
+            # Unambiguous: no RECORD is read.
+            return candidates[0][1]
+        if file is not None:
+            # A namespace package (#3922): the first listed may not ship the
+            # scenario, or an unlisted editable install may.
+            unknown: Optional[dict[str, Any]] = None
+            for name, candidate in candidates:
+                key = (name, file)
+                if key not in self._records:
+                    self._records[key] = _records_file(name, file)
+                records = self._records[key]
+                if records:
+                    return candidate
+                if records is None and unknown is None:
+                    unknown = candidate
+            if unknown is not None:
+                # Its files cannot rule it out (no RECORD, an egg-info
+                # install): it may ship the module, so keep it.
+                return unknown
+        # No distribution is listed, or every listed one's RECORD lists the
+        # module's file nowhere, or the module has no file.
+        if holder is not None:
+            return holder
+        return candidates[0][1] if candidates else None
 
     def summary(self, scenario: Any = None) -> dict[str, Any]:
         """What a result says of its environment."""
