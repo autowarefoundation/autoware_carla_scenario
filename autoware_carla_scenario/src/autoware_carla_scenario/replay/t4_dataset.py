@@ -32,7 +32,7 @@ import numpy as np
 
 from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
-__all__ = ["annotation_dir", "kind_of_category", "load_t4_dataset"]
+__all__ = ["annotation_dir", "category_words", "kind_of_category", "load_t4_dataset"]
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +55,20 @@ _CATEGORY_WORDS: tuple[tuple[str, str], ...] = (
 )
 
 
+def category_words(name: str) -> list[str]:
+    """The words of a T4 category's *name*, lower-cased (a ``-`` read as
+    ``_``), as :func:`kind_of_category` and the MCAP bag's classes read them
+    (#3928).
+
+    They are split on anything but letters, digits and ``_``, not only on
+    dots: T4 datasets name a bus ``vehicle.bus (bendy & rigid)``."""
+    return re.split(r"[^a-z0-9_]+", name.lower().replace("-", "_"))
+
+
 def kind_of_category(name: str) -> Optional[str]:
     """The kind a T4 category's *name* is replayed as, or ``None`` for one
-    that names no road user.
-
-    Its words are split on anything but letters, digits and ``_``, not only
-    on dots: T4 datasets name a bus ``vehicle.bus (bendy & rigid)``."""
-    words = re.split(r"[^a-z0-9_]+", name.lower().replace("-", "_"))
+    that names no road user; read by its words (:func:`category_words`)."""
+    words = category_words(name)
     for word, kind in _CATEGORY_WORDS:
         if word in words:
             return kind

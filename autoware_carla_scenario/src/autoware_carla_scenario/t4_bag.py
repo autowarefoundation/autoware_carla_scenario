@@ -90,7 +90,7 @@ _POINT_STEP = 20
 #: ``sensor_msgs/PointField``'s FLOAT32.
 _FLOAT32 = 7
 #: ``autoware_perception_msgs/ObjectClassification``'s label of each T4
-#: category; any other is UNKNOWN (0).
+#: category; any other is read by its words (:func:`_label`), else UNKNOWN (0).
 _LABELS = {
     "car": 1,
     "truck": 2,
@@ -101,6 +101,9 @@ _LABELS = {
     "pedestrian": 7,
     "animal": 8,
 }
+#: The words that give a recorded dataset's category its own label before the
+#: replay's kind would (``vehicle.trailer`` is a trailer, not a truck) (#3928).
+_LABEL_WORDS = ("trailer", "animal")
 #: ``TrackedObjectKinematics.AVAILABLE``: the boxes face the way they are going.
 _ORIENTATION_AVAILABLE = 2
 #: ``Shape.BOUNDING_BOX``.
@@ -301,11 +304,17 @@ def _write_samples(bag: _Bag, root: Path) -> None:
     poses = {p["token"]: p for p in _table(root, "ego_pose")}
     categories = {c["token"]: c["name"] for c in _table(root, "category")}
     labels = {
-        i["token"]: _LABELS.get(categories.get(i["category_token"], ""), 0)
+        i["token"]: _label(categories.get(i["category_token"], ""))
         for i in _table(root, "instance")
     }
     data_by_sample: dict[str, list[dict[str, Any]]] = {}
     for item in _table(root, "sample_data"):
+        # Key frames only: a recorded dataset's sweeps and camera frames
+        # between them carry their sample's token too, and would land on its
+        # topics at its stamp (#3928).  A row without ``is_key_frame`` is one;
+        # the framework's own are all key frames.
+        if item.get("is_key_frame") is False:
+            continue
         data_by_sample.setdefault(item["sample_token"], []).append(item)
     boxes_by_sample: dict[str, list[dict[str, Any]]] = {}
     for box in _table(root, "sample_annotation"):
@@ -343,6 +352,7 @@ def _write_samples(bag: _Bag, root: Path) -> None:
                     ]
                 },
             )
+        # A key frame's pose: *data* holds no other (#3928).
         _write_ego(bag, ns, poses[data[0]["ego_pose_token"]])
         for item in data:
             token = item["calibrated_sensor_token"]
@@ -382,6 +392,26 @@ def _write_samples(bag: _Bag, root: Path) -> None:
             _tracked_objects(ns, boxes_by_sample.get(sample["token"], []), labels),
         )
         logger.debug("T4 MCAP bag: sample %d of %d written", index + 1, len(samples))
+
+
+def _label(name: str) -> int:
+    """The ``ObjectClassification`` label of the T4 category *name*: its own
+    in :data:`_LABELS`; else, for a recorded dataset's dotted name
+    (``vehicle.car``, ``pedestrian.adult``, ``vehicle.trailer``), the label of
+    a word of :data:`_LABEL_WORDS` in it, else of the kind the replay reads it
+    as (:func:`~.replay.t4_dataset.kind_of_category`); else UNKNOWN (0)
+    (#3928)."""
+    label = _LABELS.get(name)
+    if label is not None:
+        return label
+    # Imported here: only a name the framework does not write needs it.
+    from .replay.t4_dataset import category_words, kind_of_category  # noqa: PLC0415
+
+    words = category_words(name)
+    for word in _LABEL_WORDS:
+        if word in words:
+            return _LABELS[word]
+    return _LABELS.get(kind_of_category(name) or "", 0)
 
 
 def _transform(

@@ -6,6 +6,8 @@ which then finds the dataset's bag (no STR005)."""
 
 from __future__ import annotations
 
+import json
+import uuid
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -364,6 +366,122 @@ def test_a_bag_is_written_from_any_finished_dataset(
     assert not _bag(root).exists()
     assert t4_bag.write_bag(root / "0", "CutInScenario") == _bag(root)
     assert len(_messages(root)[t4_bag.TF_TOPIC]) == 5
+
+
+def _write_table(root: Path, name: str, rows: list[dict[str, Any]]) -> None:
+    (root / "0" / "annotation" / f"{name}.json").write_text(json.dumps(rows))
+
+
+def test_a_recorded_datasets_bag_holds_its_key_frames_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recorded T4 dataset's non-key sweeps and camera frames carry their
+    sample's token too: they are not written, and the ego is the key frame's,
+    even with a non-key row first (#3928)."""
+    root, _ = _record(tmp_path, monkeypatch)
+    key_rows = _table(root, "sample_data")
+    key_sweeps = _sweeps(root)
+    poses = _table(root, "ego_pose")
+    pose_by_token = {p["token"]: p for p in poses}
+    non_key: list[dict[str, Any]] = []
+    for row in key_rows:
+        for later_us in (50_000, 100_000):
+            pose = dict(pose_by_token[row["ego_pose_token"]], token=uuid.uuid4().hex)
+            pose["translation"] = [v + 100.0 for v in pose["translation"]]
+            poses.append(pose)
+            other = dict(
+                row,
+                token=uuid.uuid4().hex,
+                ego_pose_token=pose["token"],
+                timestamp=row["timestamp"] + later_us,
+                is_key_frame=False,
+            )
+            if row["fileformat"] != "jpg":
+                # A sweep of its own, so a non-key cloud would show.
+                other["filename"] = row["filename"].replace(".pcd.bin", "_nk.pcd.bin")
+                np.zeros((3, 5), dtype=np.float32).tofile(
+                    root / "0" / other["filename"]
+                )
+            non_key.append(other)
+    # A key row without is_key_frame is still a key frame.
+    for row in key_rows[:2]:
+        del row["is_key_frame"]
+    _write_table(root, "ego_pose", poses)
+    _write_table(root, "sample_data", non_key + key_rows)
+
+    assert t4_bag.write_bag(root / "0", "Run") == _bag(root)
+    messages = _messages(root)
+    assert {topic: len(m) for topic, m in messages.items()} == {
+        t4_bag.TF_STATIC_TOPIC: 1,
+        t4_bag.TF_TOPIC: 5,
+        t4_bag.KINEMATIC_STATE_TOPIC: 5,
+        t4_bag.LIDAR_TOPIC: 5,
+        "/sensing/camera/cam_front/image_raw/compressed": 5,
+        "/sensing/camera/cam_front/camera_info": 5,
+        t4_bag.OBJECTS_TOPIC: 5,
+    }
+    stamps = [1000 * s["timestamp"] for s in _table(root, "sample")]
+    for topic, items in messages.items():
+        if topic != t4_bag.TF_STATIC_TOPIC:
+            assert [m.log_time_ns for m in items] == stamps, topic
+    for message, sweep in zip(messages[t4_bag.LIDAR_TOPIC], key_sweeps):
+        points = np.frombuffer(bytes(message.ros_msg.data), dtype="<f4")
+        np.testing.assert_array_equal(points.reshape(-1, 5), sweep)
+    key_poses = [
+        p for p in poses if p["token"] in {r["ego_pose_token"] for r in key_rows}
+    ]
+    for pose, odometry in zip(key_poses, messages[t4_bag.KINEMATIC_STATE_TOPIC]):
+        p = odometry.ros_msg.pose.pose.position
+        np.testing.assert_allclose([p.x, p.y, p.z], pose["translation"], atol=1e-6)
+
+
+def test_a_recorded_datasets_dotted_categories_get_their_class(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``vehicle.car`` is a CAR, not UNKNOWN (#3928)."""
+    root, _ = _record(tmp_path, monkeypatch)
+    categories = _table(root, "category")
+    for category in categories:
+        assert category["name"] == "car"
+        category["name"] = "vehicle.car"
+    _write_table(root, "category", categories)
+    assert t4_bag.write_bag(root / "0", "Run") == _bag(root)
+    arrays = _messages(root)[t4_bag.OBJECTS_TOPIC]
+    assert len(arrays) == 5
+    for array in arrays:
+        (tracked,) = array.ros_msg.objects
+        assert [c.label for c in tracked.classification] == [1]  # CAR
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        # The framework's own categories, and every exact name: as they were.
+        ("car", 1),
+        ("truck", 2),
+        ("bus", 3),
+        ("trailer", 4),
+        ("motorcycle", 5),
+        ("bicycle", 6),
+        ("pedestrian", 7),
+        ("animal", 8),
+        # A recorded dataset's dotted ones (#3928).
+        ("vehicle.car", 1),
+        ("vehicle.emergency (ambulance & police)", 1),
+        ("vehicle.truck", 2),
+        ("vehicle.bus (bendy & rigid)", 3),
+        ("vehicle.trailer", 4),
+        ("vehicle.motorcycle", 5),
+        ("vehicle.bicycle", 6),
+        ("pedestrian.adult", 7),
+        ("pedestrian.construction_worker", 7),
+        ("static_object.animal", 8),
+        ("movable_object.barrier", 0),
+        ("", 0),
+    ],
+)
+def test_a_category_is_classified_by_its_words(name: str, label: int) -> None:
+    assert t4_bag._label(name) == label
 
 
 def test_a_dataset_without_samples_gets_no_bag(tmp_path: Path) -> None:
