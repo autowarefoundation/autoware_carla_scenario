@@ -233,7 +233,7 @@ describe("the link to the bridge", () => {
     connect(pairing);
     expect(stored.size).toBe(1);
     FakeSocket.made[0].closedBy(4409, "replaced by another page");
-    expect(app.get().toast).toMatchObject({ level: "error" });
+    expect(app.get().toast).toMatchObject({ level: "info" });
     expect(app.get().toast?.text).toContain("another tab");
     vi.advanceTimersByTime(10000);
     // No reconnection, which would replace the other tab in turn.

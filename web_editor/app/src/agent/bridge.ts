@@ -186,8 +186,9 @@ function attempt(p: Pairing): void {
       savePairing(null);
       agentStore.set({ pairing: null, status: "off", busy: null });
       toast(
-        `${AGENT_LABELS[p.agent]} is now connected to another tab, so this one let go of it. Pair again here to take it back.`,
-        "error",
+        `${AGENT_LABELS[p.agent]} is now connected to another tab, so this one let go of it. To use an agent here, pair again and start it with the new command.`,
+        "info",
+        7000,
       );
       return;
     }
