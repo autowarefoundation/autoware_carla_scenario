@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import ast
 import importlib
-import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -34,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -159,97 +158,39 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def _import_root(
-    spec: importlib.machinery.ModuleSpec, entries: Collection[Path]
-) -> Path | None:
-    """The directory of *entries* (``sys.path``, resolved) the module of
-    *spec* was found in, or ``None`` for a namespace package, a module
-    without a file, or one a loader found elsewhere (an editable finder)."""
-    if not spec.has_location or spec.origin is None:
-        return None
-    origin = Path(spec.origin).resolve()
-    # A package's origin is its __init__.py, one level below the module's.
-    root = origin.parent.parent if spec.submodule_search_locations else origin.parent
-    return root if root in entries else None
-
-
-def _loaded_from(entries: Collection[Path]) -> set[Path]:
-    """The directories of *entries* an imported top-level module was loaded
-    from: Python uses them, so the check needs them too."""
-    roots: set[Path] = set()
-    for name, module in list(sys.modules.items()):
-        if "." in name:
-            continue
-        try:
-            spec = module.__spec__
-            root = None if spec is None else _import_root(spec, entries)
-        except Exception:  # noqa: BLE001, S112 - an odd module: not one of these
-            continue
-        if root is not None:
-            roots.add(root)
+def module_roots(modules: Mapping[Path, str]) -> list[Path]:
+    """The directory each module of *modules* (file -> dotted name) was
+    imported from: its file with one level per name part taken off (two for
+    a package's ``__init__.py``), its symlinks left as they are."""
+    roots: list[Path] = []
+    for path, name in modules.items():
+        depth = name.count(".") + (2 if path.name == "__init__.py" else 1)
+        if depth <= len(path.parents):
+            roots.append(path.parents[depth - 1])
     return roots
 
 
-def _shadows_a_module(path: Path, entries: Collection[Path]) -> bool:
-    """Whether *path* holds a namespace portion (a directory without
-    ``__init__.py``) of an imported top-level name Python found elsewhere.
-
-    Python ignores such a portion: a regular package or a module of the same
-    name anywhere on ``sys.path`` wins over it, whatever the order (#3954).
-    ty does not: given *path* as a search path, it resolves the name to the
-    namespace directory, and the real package's modules go unresolved. The
-    working directory is ``sys.path[0]`` under ``python -m``, and at the
-    repository's root it holds ``autoware_carla_scenario/`` -- the workspace
-    member, not the package.
-
-    Only names already imported count: the framework and the scenario's own
-    package are imported before the check runs, so a name the checked code
-    depends on is one of them, and a stray directory of another name
-    (``site/``, ``html/``) does not cost the scenario its search path. A
-    standard library name (``test/``) does not count either: ty and mypy
-    read the standard library from typeshed, not from a search path.
-    """
-    try:
-        children = list(path.iterdir())
-    except OSError:
-        return False
-    for child in children:
-        name = child.name
-        if (
-            not name.isidentifier()
-            or name in sys.stdlib_module_names
-            or name not in sys.modules
-            or not child.is_dir()
-            or (child / "__init__.py").exists()
-            or (child / "__init__.pyi").exists()
-        ):
-            continue
-        try:
-            spec = importlib.util.find_spec(name)
-        except (ImportError, ValueError):
-            continue
-        root = None if spec is None else _import_root(spec, entries)
-        if root is not None and root != path:
-            return True
-    return False
-
-
-def search_paths() -> list[Path]:
+def search_paths(first: Iterable[Path] = ()) -> list[Path]:
     """The directories of ``sys.path`` the interpreter's own layout lacks.
 
     ty and mypy find what is installed in the environment of
     ``sys.executable``, but not a directory added at run time -- by
     ``PYTHONPATH``, a test, or a scenario plugin loaded from a path -- which
-    the scenario may import from. A directory that would make them resolve a
-    name differently from Python -- to a namespace portion Python ignores
-    (:func:`_shadows_a_module`) -- is left out, unless an imported module was
-    loaded from it.
+    the scenario may import from.
+
+    The directory the framework was imported from and those of *first* (the
+    checked modules', :func:`module_roots`) come first, in ``sys.path``
+    order, when they are among these; the rest keep their order. ty names a
+    file it checks after the first search path it lies under, and an
+    earlier directory can hold the file too, under a longer name Python
+    never gives it: ``python -m`` at the repository's root puts the root
+    first on ``sys.path``, and the framework lies under it, in
+    ``autoware_carla_scenario/src/`` (#3954). Named after the root, its
+    relative imports went unresolved.
     """
     prefixes = {
         Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)
     }
-    entries = {Path(e).resolve() for e in sys.path if e}
-    loaded = _loaded_from(entries)
     found: list[Path] = []
     for entry in sys.path:
         if not entry:
@@ -259,10 +200,14 @@ def search_paths() -> list[Path]:
             continue
         if any(path == p or p in path.parents for p in prefixes):
             continue
-        if path not in loaded and _shadows_a_module(path, entries):
-            continue
         found.append(path)
-    return found
+    wanted = set()
+    for root in [package_root().parent, *first]:
+        try:
+            wanted.add(root.resolve())
+        except (OSError, RuntimeError):  # a symlink loop: not among them
+            continue
+    return [p for p in found if p in wanted] + [p for p in found if p not in wanted]
 
 
 def _run_ty(
@@ -271,8 +216,10 @@ def _run_ty(
     config: Path,
     cwd: Path,
     timeout: float,
+    first: Iterable[Path] = (),
 ) -> list[dict[str, Any]]:
-    """ty's diagnostics on *targets*, as its GitLab report lists them.
+    """ty's diagnostics on *targets*, as its GitLab report lists them;
+    *first* is passed to :func:`search_paths`.
 
     Raises:
         RuntimeError: ty did not run, or wrote no report.
@@ -292,7 +239,7 @@ def _run_ty(
         "gitlab",
         "--exit-zero",
         "--no-progress",
-        *(arg for p in search_paths() for arg in ("--extra-search-path", str(p))),
+        *(arg for p in search_paths(first) for arg in ("--extra-search-path", str(p))),
         *(str(t) for t in targets),
     ]
     done = subprocess.run(
@@ -569,7 +516,13 @@ def _check(
             driver_path.write_text(driver.source, encoding="utf-8")
             files.append(driver_path)
         try:
-            entries = _run_ty(files, config=config, cwd=scratch, timeout=timeout)
+            entries = _run_ty(
+                files,
+                config=config,
+                cwd=scratch,
+                timeout=timeout,
+                first=module_roots(modules),
+            )
         except subprocess.TimeoutExpired:
             return TypeCheckResult(
                 name,
