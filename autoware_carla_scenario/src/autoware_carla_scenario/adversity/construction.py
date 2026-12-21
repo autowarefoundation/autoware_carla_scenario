@@ -553,13 +553,15 @@ def _urban_layout(
         if zone == "merge_signs":
             # Nearest the taper first, 50 m apart, none before the start.
             # Once a sign is clamped to the start, so is every one after it.
-            # None where a sign already stands: the warning zone's first one
-            # is at the start too, on the same shoulder (#3984).
+            # None where a sign already stands, the warning zone's first one
+            # at the start, say, on the same shoulder (#3984); the two are
+            # worked out differently, so within a few ulps.
             _check_steps(zone, zone_end - zone_start, _MERGE_SIGN_SPACING_M)
+            rounding = 8.0 * math.ulp(max(abs(start), abs(end)))
             placed = [o.s for o in objects if o.kind == SIGN and o.t == shoulder]
             for index in range(settings.merge_signs):
                 s = max(start, zone_end - (index + 1) * _MERGE_SIGN_SPACING_M)
-                if s not in placed:
+                if all(abs(s - p) > rounding for p in placed):
                     placed.append(s)
                     objects.append(ConstructionObject(SIGN, zone, s, shoulder))
                 if s <= start:

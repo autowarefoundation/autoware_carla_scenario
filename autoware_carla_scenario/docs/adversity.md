@@ -602,5 +602,6 @@ self.register_pre_tick(
 | Urban work zone up to the merge taper's start inclusive, where the taper's first cone stands too | Short of it, so the two props do not overlap |
 | Urban spacings hard-coded: warning signs 30 m, work zone 10 m, merge taper 5 m; the merge taper always linear | `warning_zone_spacing`, `spacing` and half `spacing` (the same with `URBAN_CONSTRUCTION`); `taper_type="curved"` shapes the merge taper |
 | Urban warning zone of no length: one sign at the edge's start | No warning zone, no sign |
+| Urban merge signs placed whatever else stands there | None where a warning sign stands, so the two props do not overlap (#3984) |
 | Urban signs: always on the right shoulder; merge signs named by `merge_signs` texts | On the closed side's shoulder; `merge_signs` is how many, all the same prop |
 | Urban construction vehicles and workers (excavator, dump trucks, warning vehicles) | Not placed |

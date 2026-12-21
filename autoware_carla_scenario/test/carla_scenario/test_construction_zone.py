@@ -673,12 +673,30 @@ def test_the_urban_work_zone_kinds_and_spacing() -> None:
     assert [o.s for o in warned if o.zone == "merge_signs"] == []
 
 
-@pytest.mark.parametrize("length", [100.0, 200.0, 250.0, 300.0, 1000.0])
-@pytest.mark.parametrize("merge_signs", [1, 2, 3])
-def test_no_two_urban_props_share_a_spot(length: float, merge_signs: int) -> None:
-    objects = construction_layout(0.0, length, 3.5, _urban(merge_signs=merge_signs))
-    spots = [(round(o.s, 6), round(o.t, 6)) for o in objects]
-    assert len(spots) == len(set(spots))
+@pytest.mark.parametrize(
+    ("start", "end", "changes"),
+    [
+        *[
+            (0.0, end, {"merge_signs": n})
+            for end in (100.0, 200.0, 250.0, 260.0, 300.0, 1000.0)
+            for n in (1, 2, 3)
+        ],
+        # A merge sign on the warning zone's third sign, at 60 m.
+        (0.0, 260.0, {}),
+        # The two worked out a few ulps apart.
+        (423.7, 733.7, {}),
+        (85.8, 310.8, {"merge_signs": 3, "warning_zone_spacing": 25.0}),
+        (315.2, 595.2, {"merge_distance": 100.0}),
+        (74.7, 304.7, {"merge_distance": 50.0}),
+    ],
+)
+def test_no_two_urban_props_share_a_spot(
+    start: float, end: float, changes: dict[str, Any]
+) -> None:
+    objects = construction_layout(start, end, 3.5, _urban(**changes))
+    for i, a in enumerate(objects):
+        for b in objects[i + 1 :]:
+            assert not (abs(a.s - b.s) < 1e-6 and abs(a.t - b.t) < 1e-6), (a, b)
 
 
 def test_an_urban_work_zone_with_no_merge_taper_includes_its_end() -> None:
