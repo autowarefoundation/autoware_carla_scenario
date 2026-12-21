@@ -10,10 +10,11 @@ Both run against stand-in maps, so they need no fixture.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-from typing import Any
+from typing import Any, Optional
 
+import numpy as np
 import pytest
+from lxml import etree
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 import autoware_lanelet2_extension_python.projection  # noqa: F401
@@ -21,49 +22,59 @@ import lanelet2.core
 
 from autoware_carla_scenario.coordinate import stacked, transform
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose
+from autoware_carla_scenario.maps.road_network import (
+    OpenDriveLane,
+    OpenDriveLaneSection,
+    OpenDriveRoad,
+    ReferenceLine,
+)
 
 _LANE_WIDTH = 3.0
 
 
-class _Lane:
-    def __init__(self, lane_id: int) -> None:
-        self.id = lane_id
-        self.lane_xml = ET.fromstring(
+def _lane(lane_id: int) -> OpenDriveLane:
+    return OpenDriveLane(
+        lane_id,
+        etree.fromstring(
             f'<lane id="{lane_id}"><width sOffset="0" a="{_LANE_WIDTH}" '
             'b="0" c="0" d="0"/></lane>'
-        )
+        ),
+    )
 
 
-class _Section:
-    lane_section_xml = ET.fromstring('<laneSection s="0"/>')
-    left_lanes = [_Lane(1), _Lane(2)]
-    right_lanes = [_Lane(-1)]
-
-
-class _Road:
-    def __init__(self, lane_offset: float) -> None:
-        self.road_xml = ET.fromstring(
+def _road(
+    lane_offset: float,
+    sections: Optional[tuple[OpenDriveLaneSection, ...]] = None,
+) -> OpenDriveRoad:
+    """A ten-metre road due east, its lanes *sections* (two left lanes and
+    one right one by default), its lanes *lane_offset* left of its line."""
+    if sections is None:
+        sections = (OpenDriveLaneSection(0.0, (_lane(1), _lane(2)), (_lane(-1),)),)
+    return OpenDriveRoad(
+        etree.fromstring(
             f'<road><lanes><laneOffset s="0" a="{lane_offset}" b="0" c="0" '
             'd="0"/></lanes></road>'
-        )
-        self.lane_sections = [_Section()]
+        ),
+        ReferenceLine(np.array([[0.0, 0.0], [10.0, 0.0]]), np.zeros(2)),
+        sections,
+    )
 
 
 class TestTheLaneOffsetShiftsTheLanes:
     """Lanes stack from the lane offset line, not the reference line."""
 
     def test_without_an_offset_the_reference_line_divides_the_sides(self) -> None:
-        road = _Road(lane_offset=0.0)
-        assert transform._find_lane_at_t(road, 5.0, 1.0) == 1
-        assert transform._find_lane_at_t(road, 5.0, -1.0) == -1
+        road = _road(lane_offset=0.0)
+        assert road.lane_at(5.0, 1.0) == 1
+        assert road.lane_at(5.0, -1.0) == -1
 
     def test_an_offset_moves_every_band_with_it(self) -> None:
         # Shifted a lane to the left: the reference line now runs through the
         # middle of lane -1, and lane 1 starts a lane width out.
-        road = _Road(lane_offset=_LANE_WIDTH)
-        assert transform._find_lane_at_t(road, 5.0, 1.0) == -1
-        assert transform._find_lane_at_t(road, 5.0, _LANE_WIDTH + 1.0) == 1
-        assert transform._find_lane_at_t(road, 5.0, 2 * _LANE_WIDTH + 1.0) == 2
+        road = _road(lane_offset=_LANE_WIDTH)
+        assert road.lane_at(5.0, 1.0) == -1
+        assert road.lane_at(5.0, _LANE_WIDTH + 1.0) == 1
+        assert road.lane_at(5.0, 2 * _LANE_WIDTH + 1.0) == 2
 
 
 def _straight_lanelet(base_id: int, z: float) -> Any:
@@ -201,27 +212,19 @@ class TestOneRuleChoosesTheLanelet:
         assert north.heading == pytest.approx(0.0)
 
 
-class _OneSidedSection:
-    lane_section_xml = ET.fromstring('<laneSection s="0"/>')
-    left_lanes: list[_Lane] = []
-    right_lanes = [_Lane(-1), _Lane(-2)]
-
-
 class TestASideWithNoLanes:
     """Across the offset line of a one-sided road is the lane beside it, not
     the centre lane 0."""
 
     def test_the_innermost_lane_of_the_other_side(self) -> None:
-        road = _Road(lane_offset=0.0)
-        road.lane_sections = [_OneSidedSection()]  # type: ignore[list-item]
-        assert transform._find_lane_at_t(road, 5.0, 0.2) == -1
-        assert transform._find_lane_at_t(road, 5.0, -0.2) == -1
-        assert transform._find_lane_at_t(road, 5.0, -_LANE_WIDTH - 0.2) == -2
+        road = _road(0.0, (OpenDriveLaneSection(0.0, (), (_lane(-1), _lane(-2))),))
+        assert road.lane_at(5.0, 0.2) == -1
+        assert road.lane_at(5.0, -0.2) == -1
+        assert road.lane_at(5.0, -_LANE_WIDTH - 0.2) == -2
 
     def test_no_lane_on_either_side_is_lane_0(self) -> None:
-        road = _Road(lane_offset=0.0)
-        road.lane_sections = []
-        assert transform._find_lane_at_t(road, 5.0, 0.2) == 0
+        road = _road(0.0, ())
+        assert road.lane_at(5.0, 0.2) == 0
 
 
 class TestTheChoiceRule:

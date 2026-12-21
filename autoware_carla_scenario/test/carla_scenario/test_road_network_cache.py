@@ -645,9 +645,9 @@ def test_map_manager_reads_its_roads_through_the_cache(
     manager: MapManager, builds: list[RoadNetwork]
 ) -> None:
     manager.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
-    roads = manager.road_network.road_ids_to_object
+    roads = manager.road_network.roads
     assert roads
-    assert manager.road_network.road_ids_to_object is roads
+    assert manager.road_network.roads is roads
     assert len(builds) <= 1
     entries = road_network_cache.map_root() / ".derived" / "road_network"
     assert list(entries.glob("*.pickle"))

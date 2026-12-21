@@ -1,6 +1,6 @@
 """Traffic light lookups in an OpenDRIVE road network.
 
-Pure XML reading: the caller supplies the ``RoadNetwork``.  Reaching
+Pure XML reading: the caller supplies the ``OpenDriveNetwork``.  Reaching
 :class:`~..coordinate.map_manager.MapManager` for it instead would put this
 module on top of ``coordinate``, which is the package that owns the singleton
 and the CARLA conversions -- and ``coordinate`` imports this one.
@@ -19,7 +19,7 @@ from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
-    from pyxodr.road_objects.network import RoadNetwork
+    from ..maps.road_network import OpenDriveNetwork
 
 
 def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
@@ -85,7 +85,7 @@ def traffic_light_state_setting(key: str, value: Any) -> carla.TrafficLightState
 
 
 def lanelet2_traffic_light_id_to_opendrive_controller_id(
-    road_network: "RoadNetwork",
+    road_network: "OpenDriveNetwork",
     lanelet2_tl_id: int,
 ) -> Optional[int]:
     """Return the OpenDRIVE controller ID for a Lanelet2 traffic light ID.
@@ -110,7 +110,7 @@ def lanelet2_traffic_light_id_to_opendrive_controller_id(
 
 
 def get_signal_ids_for_controller(
-    road_network: "RoadNetwork", controller_id: int
+    road_network: "OpenDriveNetwork", controller_id: int
 ) -> list[str]:
     """Return the signal IDs controlled by an OpenDRIVE controller.
 

@@ -274,13 +274,38 @@ asked of the ones it did. See [Traffic Backends](traffic_backends.md).
 | `register_backend`, `build_backend`, `available_backends` | The registry a third-party backend joins through the `autoware_carla_scenario.traffic_backends` entry point. |
 | `TrafficBackendError`, `TrafficBackendUnavailable` | A backend that cannot do what the run needs; the second names a simulator that is not installed. |
 
+## OpenDRIVE road network (`autoware_carla_scenario.maps.road_network`)
+
+`MapManager.road_network` is an `OpenDriveNetwork`, the one way the framework
+reads an OpenDRIVE map. The parser behind it is private to the module.
+
+| Symbol | Description |
+|--------|-------------|
+| `OpenDriveNetwork(root, roads)` | `root`: the repaired `<OpenDRIVE>` element (junctions, controllers). `roads`: every `OpenDriveRoad` by its id, built on first use. The constructor takes a mapping or a zero-argument builder. |
+| `OpenDriveRoad(xml, reference_line, lane_sections=None)` | One `<road>`. `xml` is its element and `length` its reference line's length (where `s` runs to). `links` lists its `RoadLink`s, predecessors first. `lane_sections` default to its XML. `project(x, y) -> (s, t, heading)` and `position(s, t) -> (x, y, z, heading)` convert to and from its frame, and `lane_at(s, t)` gives the lane there. `lane_offset_at`, `lane_section_at`, `lane_edges` and `side_width` give what `lane_at` reads. |
+| `ReferenceLine(xy, z)` | A road's sampled reference line: `xy` `(N, 2)` and `z` `(N,)` with `N >= 2` (a `ValueError` otherwise). `s` and `headings` are cached; it also has `length`, `heading_at`, `project`, `position` and `curvature_at`. |
+| `OpenDriveLaneSection(s, left_lanes, right_lanes)`, `OpenDriveLane(lane_id, xml)` | A lane section, each side's lanes innermost first, and a lane, with `width_at(ds)`. |
+| `RoadLink` | `(direction, element_type, element_id, contact_point)`, an attribute the XML leaves out being `None`. |
+| `open_road_network(xodr_path)` | The file at `xodr_path` as an `OpenDriveNetwork`, its roads kept per map content (`maps.road_network_cache`). |
+
+Migrating from the pyxodr `RoadNetwork` that `MapManager.road_network` returned
+before #3876:
+
+- `road_ids_to_object[road_id]` is now `roads[road_id]`.
+- `get_roads()` has no replacement to call: `roads` builds them on first use.
+- `plot()` has no replacement; draw each `road.reference_line.xy` instead.
+- A road's `road_xml` is now `xml`, its `reference_line` array is
+  `reference_line.xy`, and its `z_coordinates` are `reference_line.z`.
+- A lane section's `lane_section_xml` is gone: `s`, `left_lanes` and
+  `right_lanes` are read off the section. A lane's `lane_xml` is now `xml`.
+
 ## Coordinate transforms (`autoware_carla_scenario.coordinate`)
 
 | Symbol | Description |
 |--------|-------------|
 | `Lanelet2Pose`, `OpenDrivePose`, `CarlaWorldPose`, `AnyPose` | Frame-tagged pose dataclasses. A `Lanelet2Pose`'s `s` runs from 0 to its lanelet's length: one outside that range (by more than 1e-6 m of float error) is clamped onto the lanelet's nearer end with a warning naming the lanelet, `s` and the length (once per lanelet and `s` a run); a NaN `s` raises `ValueError`. |
 | `CoordinateFrame`, `FrameMismatchError`, `frame_of` | Coordinate-frame tagging and validation. |
-| `MapManager` | Singleton owning the loaded `LaneletMap`, `pyxodr` road network, MGRS offset, and z offset. |
+| `MapManager` | Singleton owning the loaded `LaneletMap`, OpenDRIVE road network (`maps.road_network.OpenDriveNetwork`, below), MGRS offset, and z offset. |
 | `to_carla_world`, `to_carla_location`, `to_lanelet2`, `to_opendrive` | Pose conversion entry points (overload by input frame). |
 | `project_onto_road` | Project a `CarlaWorldPose` onto a specified OpenDRIVE road. |
 | `project_onto_lanelet` | Project a `CarlaWorldPose` onto a specified lanelet's centerline: a `Lanelet2Pose` whose `s` and `t` are read in that lanelet's own frame (the Lanelet2 counterpart of `project_onto_road`). |
