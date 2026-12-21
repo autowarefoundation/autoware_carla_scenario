@@ -1885,7 +1885,7 @@ def _raise_with_secret_looking_names(cfg: dict[str, Any]) -> None:
     access_key = "leak-access-key"  # noqa: F841
     client_secret = "leak-client-secret"  # noqa: F841, S105
     token = "leak-token"  # noqa: F841, S105
-    lane_key = "kept-lane-key"  # noqa: F841 - "key" only as the whole name
+    lane_key = "kept-lane-key"  # noqa: F841 - no "key" filter (#3968)
     author = "kept-author"  # noqa: F841 - "auth" only as the whole name
     raise RuntimeError("boom")
 
@@ -4305,3 +4305,21 @@ def test_event_locals_are_still_walked_only_ten_levels_deep() -> None:
         nested = {f"k{level}": nested}
     crash_report._scrub_dict(nested)
     assert "hunter2" in repr(nested)
+
+
+def test_key_and_sid_are_not_filtered_and_auth_only_as_the_whole_name() -> None:
+    """``key`` and ``sid`` are not in the denylist, as the docs say: a
+    control's ``key`` names a config key (#3968).  ``auth`` is, as the whole
+    name only."""
+    from autoware_carla_scenario.crash_report_scrub import (
+        _name_is_secret,
+        _scrub_argument,
+        _scrub_log_text,
+    )
+
+    for name in ("key", "KEY", "sid", "lane_key", "inside", "author", "keys"):
+        assert not _name_is_secret(name), name
+    for name in ("auth", "Auth", "api_key", "access_key", "github_token"):
+        assert _name_is_secret(name), name
+    assert _scrub_log_text("key=a sid=b auth=c") == "key=a sid=b auth=[Filtered]"
+    assert _scrub_argument("+db.key=a") == "+db.key=a"

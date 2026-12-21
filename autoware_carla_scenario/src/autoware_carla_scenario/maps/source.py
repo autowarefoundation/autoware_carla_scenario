@@ -28,7 +28,8 @@ hosts (and GitHub's ``/blob/``, HuggingFace's ``/resolve/``), and GitLab's
 ``/src/branch|tag|commit/<ref>/<path>`` ones of Gitea and Forgejo (any
 other host, ``codeberg.org`` among them).  Pasting the page
 you are looking at is the intended way in, so the anchor such a page's URL may
-end in (``#L10``, ``#readme``) is not taken for a path.
+end in (``#L10``, ``#readme``) is not taken for a path, and the query of an
+``http(s)`` URL (``?tab=readme-ov-file``) is dropped.
 
 A repository URL may carry credentials (``https://oauth2:TOKEN@host/...``).
 :func:`redacted_url` is what every message, log line and file of this package
@@ -356,10 +357,20 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
     A URL that carries no web-view segment is already a clone URL, so it comes
     back with an empty ref and path rather than being rejected: ``parse`` layers
     the explicit ``@ref#path`` on top of whatever this finds.
+
+    An ``http(s)`` URL loses its query (GitHub's README tab,
+    ``?tab=readme-ov-file``): it is the page's, git cannot clone a URL that
+    has one, and a web view is rebuilt without it all the same (#3971).
     """
     parts = urlsplit(url)
     if not parts.scheme or not parts.netloc:
         return url, "", ""
+    if parts.scheme in ("http", "https") and "?" in url:
+        # Cut the string rather than rebuild it, so that the rest is kept
+        # exactly as typed.  A '?' ends the authority, so the first one
+        # starts the query.
+        url = url.partition("?")[0]
+        parts = urlsplit(url)
 
     segments = [segment for segment in parts.path.split("/") if segment]
     # The host alone, lower-cased: no userinfo, no port, any case (#2729).

@@ -227,9 +227,12 @@ A name looks like a secret when, lowercased, it contains `token`,
 includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
 `authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
 the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
-`password_file` are filtered too. `key`, `sid` and `auth` count only as the
-whole name, so `lane_key`, `inside` and `author` are kept. Each name of the
-fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
+`password_file` are filtered too. `auth` counts only as the whole name, so
+`author` is kept. `key` and `sid` are not filtered at all, as in the Sentry
+SDK's own list: a local or a field named `key`, `lane_key` or `sid` is sent
+as it is (a scenario control's `key` names a config key, and its diagnostics
+would be lost), so name a secret `api_key`, `access_key` or `*_token`. Each
+name of the fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
 `--api-key` are filtered as `api_key` is.
 
 The rule applies to:
