@@ -12,8 +12,10 @@ from lxml import etree
 
 from autoware_carla_scenario.maps.opendrive_reader import (
     RESOLUTION,
-    elevation_at,
-    plan_view_at,
+    _elevation_at,
+    _plan_view_at,
+    cubic_records,
+    evaluate_cubics,
     sample_road,
 )
 from autoware_carla_scenario.maps.road_network import ReferenceLine, open_road_network
@@ -94,7 +96,7 @@ class TestSampling:
 
     def test_s_is_held_to_the_plan_view(self) -> None:
         road = _road(_geometry("<line/>", 2.0))
-        assert plan_view_at(road, [-1.0, 3.0]).tolist() == [[0.0, 0.0], [2.0, 0.0]]
+        assert _plan_view_at(road, [-1.0, 3.0]).tolist() == [[0.0, 0.0], [2.0, 0.0]]
 
     def test_a_road_without_geometry_names_itself(self) -> None:
         with pytest.raises(ValueError, match="road '7' has no <planView>/<geometry>"):
@@ -109,7 +111,7 @@ class TestArc:
     @pytest.mark.parametrize("curvature", [0.1, -0.1])
     def test_it_lies_on_its_circle(self, curvature: float) -> None:
         road = _road(_geometry(f'<arc curvature="{curvature}"/>', 10.0, hdg=0.3))
-        xy = plan_view_at(road, np.linspace(0.0, 10.0, 11))
+        xy = _plan_view_at(road, np.linspace(0.0, 10.0, 11))
         radius = 1.0 / curvature
         centre = np.array([-math.sin(0.3), math.cos(0.3)]) * radius
         assert np.hypot(*(xy - centre).T) == pytest.approx(np.full(11, abs(radius)))
@@ -122,7 +124,7 @@ class TestArc:
         assert xy[-1] == pytest.approx(end)
 
     def test_zero_curvature_is_a_line(self) -> None:
-        xy = plan_view_at(_road(_geometry('<arc curvature="0"/>', 4.0)), [4.0])
+        xy = _plan_view_at(_road(_geometry('<arc curvature="0"/>', 4.0)), [4.0])
         assert xy.tolist() == [[4.0, 0.0]]
 
 
@@ -140,27 +142,27 @@ class TestSpiral:
             )
         )
         s = np.linspace(0.0, length, 251)
-        xy = plan_view_at(road, s)
+        xy = _plan_view_at(road, s)
         expected = _spiral_reference(k0, k1, length, s) + [1.0, 2.0]
         assert np.abs(xy - expected).max() < 1e-6
 
     def test_its_heading_turns_by_the_mean_curvature(self) -> None:
         k0, k1, length = 0.02, 0.1, 30.0
         road = _road(_geometry(f'<spiral curvStart="{k0}" curvEnd="{k1}"/>', length))
-        a, b = plan_view_at(road, [length - 1e-4, length])
+        a, b = _plan_view_at(road, [length - 1e-4, length])
         turned = math.atan2(b[1] - a[1], b[0] - a[0])
         assert turned == pytest.approx(0.5 * (k0 + k1) * length, abs=1e-5)
 
     def test_both_ways_trace_one_curve(self) -> None:
         """From k0 to k1 forwards is k1 to k0 driven backwards."""
         length = 20.0
-        forward = plan_view_at(
+        forward = _plan_view_at(
             _road(_geometry('<spiral curvStart="0.0" curvEnd="0.1"/>', length)),
             np.linspace(0.0, length, 21),
         )
         end = forward[-1]
         end_heading = 0.5 * 0.1 * length
-        backward = plan_view_at(
+        backward = _plan_view_at(
             _road(
                 _geometry(
                     '<spiral curvStart="-0.1" curvEnd="0.0"/>',
@@ -176,17 +178,17 @@ class TestSpiral:
 
     def test_zero_curvature_is_a_line(self) -> None:
         road = _road(_geometry('<spiral curvStart="0" curvEnd="0"/>', 7.0, hdg=math.pi))
-        assert plan_view_at(road, [7.0]) == pytest.approx(np.array([[-7.0, 0.0]]))
+        assert _plan_view_at(road, [7.0]) == pytest.approx(np.array([[-7.0, 0.0]]))
 
     def test_constant_curvature_is_an_arc(self) -> None:
         spiral = _road(_geometry('<spiral curvStart="0.05" curvEnd="0.05"/>', 9.0))
         arc = _road(_geometry('<arc curvature="0.05"/>', 9.0))
         s = np.linspace(0.0, 9.0, 10)
-        assert plan_view_at(spiral, s) == pytest.approx(plan_view_at(arc, s))
+        assert _plan_view_at(spiral, s) == pytest.approx(_plan_view_at(arc, s))
 
     def test_zero_length_is_its_start(self) -> None:
         road = _road(_geometry('<spiral curvStart="0" curvEnd="0.1"/>', 0.0, x=2.0))
-        assert plan_view_at(road, [0.0]).tolist() == [[2.0, 0.0]]
+        assert _plan_view_at(road, [0.0]).tolist() == [[2.0, 0.0]]
 
 
 class TestParamPoly3:
@@ -213,17 +215,17 @@ class TestParamPoly3:
         road = _road(
             _geometry(self._shape(p_range), self._LENGTH, x=1.0, hdg=math.pi / 2)
         )
-        end = plan_view_at(road, [self._LENGTH])[0]
+        end = _plan_view_at(road, [self._LENGTH])[0]
         u_end = c["aU"] + c["bU"] + c["cU"] + c["dU"]
         v_end = c["aV"] + c["bV"] + c["cV"] + c["dV"]
         assert end.tolist() == pytest.approx([1.0 - v_end, u_end])
 
     def test_both_p_ranges_trace_one_curve(self) -> None:
         s = np.linspace(0.0, self._LENGTH, 50)
-        normalized = plan_view_at(
+        normalized = _plan_view_at(
             _road(_geometry(self._shape("normalized"), self._LENGTH)), s
         )
-        arc_length = plan_view_at(
+        arc_length = _plan_view_at(
             _road(_geometry(self._shape("arcLength"), self._LENGTH)), s
         )
         assert np.abs(normalized - arc_length).max() < 1e-9
@@ -235,7 +237,7 @@ class TestParamPoly3:
 
     def test_p_range_defaults_to_normalized(self) -> None:
         shape = '<paramPoly3 aU="0" bU="2" cU="0" dU="0" aV="0" bV="0" cV="0" dV="0"/>'
-        end = plan_view_at(_road(_geometry(shape, 2.0)), [2.0])
+        end = _plan_view_at(_road(_geometry(shape, 2.0)), [2.0])
         assert end[0].tolist() == pytest.approx([2.0, 0.0])
 
 
@@ -262,14 +264,14 @@ class TestElevation:
             '<elevation s="10" a="3" b="0" c="0.01" d="0.001"/>'
             '<elevation s="0" a="1" b="0.2" c="0" d="0"/>',
         )
-        z = elevation_at(road, [0.0, 5.0, 10.0, 12.0])
+        z = _elevation_at(road, [0.0, 5.0, 10.0, 12.0])
         assert z.tolist() == pytest.approx([1.0, 2.0, 3.0, 3.0 + 0.04 + 0.008])
 
     def test_before_the_first_record_the_first_holds(self) -> None:
         road = _road(
             _geometry("<line/>", 5.0), '<elevation s="2" a="1" b="1" c="0" d="0"/>'
         )
-        assert elevation_at(road, [0.0]).tolist() == [-1.0]
+        assert _elevation_at(road, [0.0]).tolist() == [-1.0]
 
     def test_an_s_offset_stands_in_for_s(self) -> None:
         road = _road(
@@ -277,7 +279,7 @@ class TestElevation:
             '<elevation s="0" a="0" b="0" c="0" d="0"/>'
             '<elevation sOffset="2" a="4" b="0" c="0" d="0"/>',
         )
-        assert elevation_at(road, [1.0, 3.0]).tolist() == [0.0, 4.0]
+        assert _elevation_at(road, [1.0, 3.0]).tolist() == [0.0, 4.0]
 
     def test_no_profile_is_flat_at_zero(self) -> None:
         _, z = sample_road(_road(_geometry("<line/>", 1.0)))
@@ -353,3 +355,42 @@ def test_every_road_of_the_fixture_map_reads() -> None:
         assert np.isfinite(line.z).all()
         assert _steps(line.xy).max() <= RESOLUTION + 1e-6
         assert line.length == pytest.approx(float(road.xml.get("length")), abs=0.01)
+
+
+class TestCubicRecords:
+    def _records(self, xml: str, starts: tuple[str, ...], default=None) -> np.ndarray:
+        return cubic_records(etree.fromstring(f"<r>{xml}</r>"), starts, default)
+
+    def test_the_first_start_attribute_present_else_zero(self) -> None:
+        records = self._records(
+            '<e sOffset="2" a="1" b="0" c="0" d="0"/><e a="3" b="0" c="0" d="0"/>',
+            ("s", "sOffset"),
+        )
+        assert records[:, 0].tolist() == [2.0, 0.0]
+
+    def test_a_missing_coefficient_raises_unless_defaulted(self) -> None:
+        with pytest.raises(KeyError):
+            self._records('<e s="0" a="1" b="0" c="0"/>', ("s",))
+        records = self._records('<e s="0" a="1"/>', ("s",), "0")
+        assert records.tolist() == [[0.0, 1.0, 0.0, 0.0, 0.0]]
+
+    def test_before_the_first_record_holds_it_or_is_zero(self) -> None:
+        records = self._records('<e s="2" a="1" b="1" c="0" d="0"/>', ("s",))
+        assert evaluate_cubics(records, [0.0], hold_first=True).tolist() == [-1.0]
+        assert evaluate_cubics(records, [0.0], hold_first=False).tolist() == [0.0]
+
+    def test_no_records_is_zero(self) -> None:
+        records = self._records("", ("s",))
+        assert evaluate_cubics(records, [1.0, 2.0], hold_first=True).tolist() == [0, 0]
+
+    def test_records_out_of_order_are_read_as_written(self) -> None:
+        """The last record before the first that starts past s, as a reader
+        walking the document stops."""
+        records = self._records(
+            '<e s="0" a="1" b="0" c="0" d="0"/>'
+            '<e s="5" a="2" b="0" c="0" d="0"/>'
+            '<e s="3" a="3" b="0" c="0" d="0"/>',
+            ("s",),
+        )
+        values = evaluate_cubics(records, [1.0, 4.0, 6.0], hold_first=True)
+        assert values.tolist() == [1.0, 1.0, 3.0]
