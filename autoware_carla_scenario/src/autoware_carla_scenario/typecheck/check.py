@@ -173,6 +173,23 @@ def _import_root(
     return root if root in entries else None
 
 
+def _loaded_from(entries: Collection[Path]) -> set[Path]:
+    """The directories of *entries* an imported top-level module was loaded
+    from: Python uses them, so the check needs them too."""
+    roots: set[Path] = set()
+    for name, module in list(sys.modules.items()):
+        if "." in name:
+            continue
+        try:
+            spec = module.__spec__
+            root = None if spec is None else _import_root(spec, entries)
+        except Exception:  # noqa: BLE001, S112 - an odd module: not one of these
+            continue
+        if root is not None:
+            roots.add(root)
+    return roots
+
+
 def _shadows_a_module(path: Path, entries: Collection[Path]) -> bool:
     """Whether *path* holds a namespace portion (a directory without
     ``__init__.py``) of an imported top-level name Python found elsewhere.
@@ -225,12 +242,14 @@ def search_paths() -> list[Path]:
     ``PYTHONPATH``, a test, or a scenario plugin loaded from a path -- which
     the scenario may import from. A directory that would make them resolve a
     name differently from Python -- to a namespace portion Python ignores
-    (:func:`_shadows_a_module`) -- is left out.
+    (:func:`_shadows_a_module`) -- is left out, unless an imported module was
+    loaded from it.
     """
     prefixes = {
         Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)
     }
     entries = {Path(e).resolve() for e in sys.path if e}
+    loaded = _loaded_from(entries)
     found: list[Path] = []
     for entry in sys.path:
         if not entry:
@@ -240,7 +259,7 @@ def search_paths() -> list[Path]:
             continue
         if any(path == p or p in path.parents for p in prefixes):
             continue
-        if _shadows_a_module(path, entries):
+        if path not in loaded and _shadows_a_module(path, entries):
             continue
         found.append(path)
     return found

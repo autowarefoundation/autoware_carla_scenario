@@ -269,16 +269,17 @@ def test_a_namespace_directory_python_ignores_does_not_hide_a_package(
     assert not result.warnings, _errors(result)
 
 
-@pytest.mark.parametrize("stray", ["site", "html", "test", "docs"])
+@pytest.mark.parametrize("stray", ["site", "html", "test", "docs", "yaml", "packaging"])
 def test_a_stray_directory_keeps_the_scenarios_search_path(
     stray: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # #3954's exclusion is for a namespace portion of a name the checked code
     # imports. A repository's root holding a flat-layout scenario package also
     # holds directories that are namespace portions of a standard library
-    # name (mkdocs' site/, html/, test/) or of a name nothing imports (docs/);
-    # leaving the root out for one of them left ty no way to name the
-    # scenario's modules.
+    # name (mkdocs' site/, html/, test/), of a name nothing imports (docs/)
+    # or of an imported package installed elsewhere (yaml/, packaging/).
+    # Leaving the root out for one of them left ty no way to name the
+    # scenario's modules: Python imports the scenario from it, so it stays.
     package = f"acs_ty_stray_{stray}"
     repository = tmp_path / "repository"
     (repository / package).mkdir(parents=True)

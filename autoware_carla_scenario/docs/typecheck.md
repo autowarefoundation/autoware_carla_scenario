@@ -223,16 +223,16 @@ interpreter (`sys.executable`). A directory added to `sys.path` at run time
 (`PYTHONPATH`, a scenario plugin loaded from a path) is passed to both too, so
 a package the scenario imports from there resolves.
 
-A directory is left out when it holds a directory without `__init__.py` (a
-namespace portion) of an already-imported package or module that Python found
-in another directory of `sys.path`: Python ignores such a portion, but ty
-would resolve the name to it (#3954). The framework and the scenario's own
-package are imported before the check runs, so these are the names that
-matter. A portion of a standard library name (`site/`, `test/`) or of a name
-nothing imported (`docs/`) does not count. A directory left out takes the rest
-of its contents with it. The case this is for is the working directory under
+A directory is left out only when nothing imported was loaded from it and it
+holds a directory without `__init__.py` (a namespace portion) of an
+already-imported package or module, not in the standard library, that Python
+found in another directory of `sys.path`. Python ignores such a portion, but
+ty would resolve the name to it (#3954). A directory an imported module was
+loaded from -- the one holding the scenario's own package, say -- is always
+kept, whatever else it holds. A directory left out takes the rest of its
+contents with it. The case this is for is the working directory under
 `python -m` at the repository's root, which holds `autoware_carla_scenario/`,
-the workspace member, not the package.
+the workspace member, not the package, and from which nothing is imported.
 
 ## ODDs
 
