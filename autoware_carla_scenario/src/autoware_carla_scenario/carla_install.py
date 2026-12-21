@@ -172,6 +172,51 @@ _RETRY_DELAY = 2.0
 """Seconds before the first reconnection; each failed one doubles it, up to 60."""
 
 
+_MOUNTINFO = Path("/proc/self/mountinfo")
+"""The mounts this process sees, each with its mount point in field 5."""
+
+
+def _is_mount_point(target: Path) -> bool:
+    """Whether *target*, a resolved path, is a mount point.
+
+    Read from :data:`_MOUNTINFO`, which also lists a bind mount on the same
+    filesystem (which ``os.path.ismount`` misses: same ``st_dev``) and not an
+    empty btrfs subvolume (which it takes for one: its own ``st_dev``, yet it
+    renames fine). ``os.path.ismount`` only where that file cannot be read.
+    A mount point hidden by a later mount over its parent stays listed there,
+    so it is still taken for one and refused, which is safe.
+    """
+    try:
+        lines = _MOUNTINFO.read_bytes().splitlines()
+    except OSError:
+        return os.path.ismount(target)
+    wanted = os.fsencode(str(target))
+    for line in lines:
+        fields = line.split(b" ")
+        # A space, tab, newline or backslash in a path is written as \ooo.
+        if len(fields) > 4 and wanted == re.sub(
+            rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4]
+        ):
+            return True
+    return False
+
+
+def _mount_point(target: Path, probably: bool = False) -> RuntimeError:
+    """The error for installing into *target*, a mount point.
+
+    The new tree replaces *target* by renames (``_swap_into_place``), which the
+    kernel refuses for a mount point (EBUSY) -- only once the whole package is
+    unpacked, so it is refused before the download instead. *probably* where
+    only an EBUSY says so, which other filesystems return for other reasons.
+    """
+    return RuntimeError(
+        f"{target} is {'probably ' if probably else ''}a mount point, "
+        "which cannot be replaced by the rename "
+        "that puts a finished install in place; pick a directory inside it, "
+        f"such as {target / 'carla'}"
+    )
+
+
 def install(
     url: str = RELEASE_URL, target: Optional[Path] = None, force: bool = False
 ) -> Path:
@@ -187,7 +232,9 @@ def install(
 
     Raises:
         RuntimeError: There is not room for the package, it has no launcher, or
-            *target* holds something other than a CARLA this function installed.
+            *target* holds something other than a CARLA this function installed,
+            or *target* is a mount point (refused before any download),
+            unless it holds an install made from the same download (kept).
             A previous install is left as it was, and so is anything else.
             Also raised, before any download, on a Python whose ``tarfile``
             lacks extraction filters (before 3.10.12 / 3.11.4).
@@ -209,6 +256,11 @@ def install(
     target = (target or install_dir()).expanduser().resolve()
     # Before the lock, so a directory refused gets no lock file beside it; a
     # run holding the lock only ever leaves *target* missing or stamped.
+    # A mount point holding no install would have to be replaced; one holding
+    # an install is refused only once _install finds it must replace it.
+    # First, as a new volume is not empty (lost+found) and wants this hint.
+    if _is_mount_point(target) and not (target / _STAMP).is_file():
+        raise _mount_point(target)
     if target.exists() and not (target / _STAMP).is_file() and any(target.iterdir()):
         raise RuntimeError(
             f"{target} is not empty and not a CARLA scenario-setup installed; "
@@ -262,6 +314,9 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
             return _launcher_of(target)
         if not writable:
             raise _cannot_install(target)
+        # A mount point cannot be swapped out: refused before the download.
+        if _is_mount_point(target):
+            raise _mount_point(target)
         # Checked before the download, not before finding the install current
         # (a leftover that cannot be deleted does not stop a run that keeps the
         # install): the swap needs the name free, and would otherwise fail only
@@ -297,7 +352,13 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
                     f"has it, or in {LAUNCHER.parent}/): not a CARLA Linux package"
                 )
             (staging / _STAMP).write_text(json.dumps(source, indent=2) + "\n")
-            _swap_into_place(staging, target)
+            try:
+                _swap_into_place(staging, target)
+            except OSError as exc:
+                # A mount point the check above missed; staging is deleted below.
+                if exc.errno == errno.EBUSY:
+                    raise _mount_point(target, probably=True) from exc
+                raise
         # Ctrl-C, a dead connection, a failed swap: no 30 GB left over.
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
