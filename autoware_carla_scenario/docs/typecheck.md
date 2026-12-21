@@ -224,11 +224,15 @@ interpreter (`sys.executable`). A directory added to `sys.path` at run time
 a package the scenario imports from there resolves.
 
 A directory is left out when it holds a directory without `__init__.py` (a
-namespace portion) of a name Python imports from somewhere else: Python
-ignores such a portion when a regular package or a module of that name lies
-anywhere on `sys.path`, but ty would resolve the name to it (#3954). That is
-the working directory under `python -m` at the repository's root, which holds
-`autoware_carla_scenario/`, the workspace member, not the package.
+namespace portion) of an already-imported package or module that Python found
+in another directory of `sys.path`: Python ignores such a portion, but ty
+would resolve the name to it (#3954). The framework and the scenario's own
+package are imported before the check runs, so these are the names that
+matter. A portion of a standard library name (`site/`, `test/`) or of a name
+nothing imported (`docs/`) does not count. A directory left out takes the rest
+of its contents with it. The case this is for is the working directory under
+`python -m` at the repository's root, which holds `autoware_carla_scenario/`,
+the workspace member, not the package.
 
 ## ODDs
 

@@ -269,6 +269,40 @@ def test_a_namespace_directory_python_ignores_does_not_hide_a_package(
     assert not result.warnings, _errors(result)
 
 
+@pytest.mark.parametrize("stray", ["site", "html", "test", "docs"])
+def test_a_stray_directory_keeps_the_scenarios_search_path(
+    stray: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3954's exclusion is for a namespace portion of a name the checked code
+    # imports. A repository's root holding a flat-layout scenario package also
+    # holds directories that are namespace portions of a standard library
+    # name (mkdocs' site/, html/, test/) or of a name nothing imports (docs/);
+    # leaving the root out for one of them left ty no way to name the
+    # scenario's modules.
+    package = f"acs_ty_stray_{stray}"
+    repository = tmp_path / "repository"
+    (repository / package).mkdir(parents=True)
+    (repository / package / "__init__.py").write_text("")
+    (repository / package / "helper.py").write_text("SPEED_KMH = 30.0\n")
+    (repository / package / "scenario.py").write_text(
+        _absolute(_SOURCE) + "\nfrom .helper import SPEED_KMH as SPEED_KMH\n"
+    )
+    (repository / stray).mkdir()
+    (repository / stray / "index.html").write_text("")
+    monkeypatch.syspath_prepend(str(repository))
+    try:
+        module = importlib.import_module(f"{package}.scenario")
+        assert repository.resolve() in check.search_paths()
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+    assert result.ok, _errors(result)
+    assert not result.warnings, _errors(result)
+
+
 def test_a_mypy_that_stops_is_reported_not_silent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario_copy: Any
 ) -> None:

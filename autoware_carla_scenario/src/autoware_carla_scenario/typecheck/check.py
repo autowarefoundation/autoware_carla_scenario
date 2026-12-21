@@ -159,19 +159,23 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def _import_root(spec: importlib.machinery.ModuleSpec) -> Path | None:
-    """The ``sys.path`` directory the module of *spec* was found in, or
-    ``None`` for a namespace package or a module without a file."""
+def _import_root(
+    spec: importlib.machinery.ModuleSpec, entries: Collection[Path]
+) -> Path | None:
+    """The directory of *entries* (``sys.path``, resolved) the module of
+    *spec* was found in, or ``None`` for a namespace package, a module
+    without a file, or one a loader found elsewhere (an editable finder)."""
     if not spec.has_location or spec.origin is None:
         return None
     origin = Path(spec.origin).resolve()
     # A package's origin is its __init__.py, one level below the module's.
-    return origin.parent.parent if spec.submodule_search_locations else origin.parent
+    root = origin.parent.parent if spec.submodule_search_locations else origin.parent
+    return root if root in entries else None
 
 
-def _shadows_a_module(path: Path) -> bool:
+def _shadows_a_module(path: Path, entries: Collection[Path]) -> bool:
     """Whether *path* holds a namespace portion (a directory without
-    ``__init__.py``) of a top-level name Python imports from elsewhere.
+    ``__init__.py``) of an imported top-level name Python found elsewhere.
 
     Python ignores such a portion: a regular package or a module of the same
     name anywhere on ``sys.path`` wins over it, whatever the order (#3954).
@@ -180,6 +184,13 @@ def _shadows_a_module(path: Path) -> bool:
     working directory is ``sys.path[0]`` under ``python -m``, and at the
     repository's root it holds ``autoware_carla_scenario/`` -- the workspace
     member, not the package.
+
+    Only names already imported count: the framework and the scenario's own
+    package are imported before the check runs, so a name the checked code
+    depends on is one of them, and a stray directory of another name
+    (``site/``, ``html/``) does not cost the scenario its search path. A
+    standard library name (``test/``) does not count either: ty and mypy
+    read the standard library from typeshed, not from a search path.
     """
     try:
         children = list(path.iterdir())
@@ -189,6 +200,8 @@ def _shadows_a_module(path: Path) -> bool:
         name = child.name
         if (
             not name.isidentifier()
+            or name in sys.stdlib_module_names
+            or name not in sys.modules
             or not child.is_dir()
             or (child / "__init__.py").exists()
             or (child / "__init__.pyi").exists()
@@ -198,7 +211,7 @@ def _shadows_a_module(path: Path) -> bool:
             spec = importlib.util.find_spec(name)
         except (ImportError, ValueError):
             continue
-        root = None if spec is None else _import_root(spec)
+        root = None if spec is None else _import_root(spec, entries)
         if root is not None and root != path:
             return True
     return False
@@ -217,6 +230,7 @@ def search_paths() -> list[Path]:
     prefixes = {
         Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)
     }
+    entries = {Path(e).resolve() for e in sys.path if e}
     found: list[Path] = []
     for entry in sys.path:
         if not entry:
@@ -226,7 +240,7 @@ def search_paths() -> list[Path]:
             continue
         if any(path == p or p in path.parents for p in prefixes):
             continue
-        if _shadows_a_module(path):
+        if _shadows_a_module(path, entries):
             continue
         found.append(path)
     return found
