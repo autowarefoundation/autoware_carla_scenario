@@ -1548,7 +1548,7 @@ Defines the default config group composition:
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle |
+| `ego.vehicle_type` | str | `vehicle.mini.cooper` | CARLA blueprint ID for ego vehicle: a `vehicle.*` one; `null` is the default, and anything else (blank, not text, a `walker.*` id) is refused before the run |
 | `ego.initial_speed_kmh` | float | `0.0` | Initial speed of ego vehicle (km/h); finite, `0` or more |
 | `ego.spawn_lanelet_id` | int | `242` | Lanelet ID for spawn position; a whole number (`242` or `242.0`, not `242.7`, which is refused rather than truncated) |
 | `ego.spawn_s` | float | `25.0` | Longitudinal offset along lanelet centerline (meters) |
@@ -1990,7 +1990,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 
 | Parameter | Type | Default | Shipped | Description |
 |-----------|------|---------|---------|-------------|
-| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone |
+| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone. An empty list or `null` names no lanelet and is refused, as is a value that is no list (a mapping, a string or a number), naming the key |
 | `scenario.pass_on_last_lanelet` | bool | `false` | `false` | Pass only once the ego is on the route's last lanelet itself (its lane, and so its direction), not anywhere on that lanelet's road; `false` lets a turn onto the oncoming lane of the right road pass |
 | `scenario.timeout_seconds` | float | `5.0` | per config (above) | Maximum scenario duration |
 | `scenario.min_speed_kmh` | float \| null | null | per config (above) | Minimum ego speed (fail if below; positive). `null` disables check |
@@ -2001,7 +2001,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.max_steering_reversals` | int \| null | null | null | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
 | `scenario.max_turn_indicator_changes` | int \| null | null | null | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
 | `scenario.opposite_turn_indicator_fails` | bool | `false` | `false` | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
-| `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below) |
+| `scenario.npc_vehicles` | list \| null | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below); `null` is the default, no NPCs. A value that is no list (a mapping, a string or a number) is refused, naming the key |
 
 **NPC vehicle configuration:**
 
@@ -2015,7 +2015,8 @@ npc_vehicles:
 
 Each entry is a mapping. Its `spawn_lanelet_id` is required and a whole
 number (`100` or `100.0`; not `abc`, `1.5` or `true`), its `spawn_s` must be
-finite and its `initial_speed_kmh` finite and not negative; a run or batch
+finite, its `initial_speed_kmh` finite and not negative, and its
+`vehicle_type` a `vehicle.*` blueprint id (`null`: the default); a run or batch
 refuses another value, or an entry that is no mapping (`[7]`), before
 anything starts (`Error: scenario.npc_vehicles[0].initial_speed_kmh must be
 finite and at least 0, got nan`).
@@ -2138,7 +2139,7 @@ ahead and placing NPC1 by the measured gap).
 | `scenario.npc_lanelet_id` | int | `0` | per config (above) | The lanelet beside the ego's spawn lanelet NPC1 starts on; a sweep binds it to the lane beside the pick |
 | `scenario.npc_ahead_m` | float | `10.0` | `10.0` | How far ahead of the ego NPC1 starts, along its lanelet (m) |
 | `scenario.npc_gap_m` | float \| null | null | null | The starting gap as `vehicle_ahead_gap_m` measures it (bumper to bumper, m); replaces `npc_ahead_m` when set |
-| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint |
+| `scenario.npc_vehicle_type` | str | `"vehicle.mini.cooper"` | `"vehicle.mini.cooper"` | NPC1's blueprint: a `vehicle.*` one; `null` is the default, and anything else is refused before the run |
 | `scenario.npc_initial_speed_kmh` | float | `30.0` | `30.0` | NPC1's starting speed (km/h) |
 | `scenario.cut_in_after_seconds` | float | `2.0` | `2.0` | NPC1 changes into the ego's lane this long after the start |
 | `scenario.hold_seconds` | float | `3.0` | `3.0` | The run passes once NPC1 has been on the ego's lane this long without a collision |
@@ -2178,7 +2179,7 @@ which also covers the pedestrian who turns back).
 | `scenario.turn_back_ttc_s` | float \| null | null | null | Turn back to the kerb when a vehicle's time to collision with the pedestrian is at most this (s); `null`: not by TTC |
 | `scenario.turn_back_distance_m` | float \| null | null | null | Turn back when a vehicle is at most this far from the pedestrian along the road (m); `null`: not by distance |
 | `scenario.turn_back_within_m` | float | `1.0` | `1.0` | How far onto the road, from the kerb, the pedestrian may be and still turn back (m) |
-| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult` (anything else is refused) |
+| `scenario.walker_type` | str | `"walker.pedestrian.0015"` | `"walker.pedestrian.0015"` | The pedestrian's blueprint: a `walker.*` one, or `auto`, `auto:child`, `auto:adult`; `null` is the default, and anything else is refused before the run |
 | `scenario.pass_beyond_m` | float | `10.0` | `10.0` | How far past the pedestrian's crossing line, on the ego's own lanelet, the pass point lies (m): at least 3 |
 | `scenario.timeout_seconds` | float | `25.0` | `25.0` | Maximum scenario duration |
 

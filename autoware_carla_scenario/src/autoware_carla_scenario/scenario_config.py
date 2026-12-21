@@ -39,6 +39,7 @@ from .traffic.parameters import (
     Spread,
     VehicleParameters,
 )
+from .value_text import shown
 
 __all__ = [
     "ServerConfig",
@@ -329,6 +330,66 @@ class EgoVehicleConfig:
     native_autoware_interface: bool = False
 
 
+#: The ``walker_type`` values naming no blueprint but a walker of the server,
+#: chosen when the pedestrian spawns: ``pedestrian_entity``'s ``ANY_WALKER``,
+#: ``ANY_CHILD`` and ``ANY_ADULT`` (spelled out: this module imports no CARLA).
+_ANY_WALKER_TYPES = ("auto", "auto:child", "auto:adult")
+
+
+def _blueprint_text(key: str, value: Any) -> str:
+    """*value* of the blueprint setting *key*, refused unless non-empty text,
+    as ``ego.vehicle_type`` is (#2294): ``''``, ``false`` or ``5`` would
+    otherwise reach CARLA's blueprint library as is."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            f"{key} must be a CARLA blueprint id (non-empty text), got {shown(value)}"
+        )
+    return value
+
+
+def vehicle_type_setting(key: str, value: Any, default: str) -> str:
+    """The vehicle blueprint setting *key* (``ego.vehicle_type``, an NPC's
+    ``vehicle_type``): *default* when null (#2143), else a ``vehicle.*``
+    blueprint id -- the only ids the vehicle spawn takes
+    (``entity._spawn.spawn_vehicle_actor``, which looks it up among the
+    server's ``vehicle.*`` blueprints) -- so a value it would refuse once
+    CARLA and the ego are up is refused before the run (#3880).
+
+    Raises:
+        ValueError: naming *key*, for a value that is not text, is blank, or
+            names no vehicle (``walker.pedestrian.0015``).
+    """
+    if value is None:
+        return default
+    text = _blueprint_text(key, value)
+    if not text.startswith("vehicle."):
+        raise ValueError(f"{key} must be a vehicle.* blueprint id, got {shown(text)}")
+    return text
+
+
+def walker_type_setting(key: str, value: Any, default: str) -> str:
+    """The pedestrian blueprint setting *key*: *default* when null (#2143),
+    else a ``walker.*`` blueprint id or one of ``auto``, ``auto:child`` and
+    ``auto:adult`` -- what ``entity.pedestrian_entity.PedestrianEntityConfig``
+    takes -- so a value it would refuse once CARLA and the ego are up
+    (``vehicle.tesla.model3``) is refused before the run (#3880).
+
+    Raises:
+        ValueError: naming *key*, for a value that is not text, is blank, or
+            names no walker.
+    """
+    if value is None:
+        return default
+    text = _blueprint_text(key, value)
+    if text not in _ANY_WALKER_TYPES and not text.startswith("walker."):
+        choices = ", ".join(repr(choice) for choice in _ANY_WALKER_TYPES)
+        raise ValueError(
+            f"{key} must be a walker.* blueprint id or one of {choices}, "
+            f"got {shown(text)}"
+        )
+    return text
+
+
 def _npc_number(key: str, value: float, default: float) -> float:
     """*value*, an NPC's float field as its mapping held it, as a ``float``.
 
@@ -359,7 +420,7 @@ class NpcVehicleConfig:
     #: Longitudinal offset along the lanelet centerline.
     spawn_s: float = 0.0
 
-    #: CARLA vehicle blueprint ID.
+    #: CARLA vehicle blueprint ID: a ``vehicle.*`` one; null is this default.
     vehicle_type: str = "vehicle.mini.cooper"
 
     #: Initial speed in km/h applied after warm-up: finite, 0 or more.
@@ -374,8 +435,11 @@ class NpcVehicleConfig:
         string or anything else that is no number (#2193; a null one is the
         default, as elsewhere, #2143): a NaN pose fails far from the
         key behind it, a negative or NaN speed leaves the NPC still with no
-        error and an infinite one breaks its physics.  Each would otherwise
-        fail the run in ``setup()``, once CARLA, the map and the ego are up.
+        error and an infinite one breaks its physics; and a ``vehicle_type``
+        that is no ``vehicle.*`` blueprint id (:func:`vehicle_type_setting`:
+        not text, blank, a walker's; null is the default, #3880).  Each would
+        otherwise fail the run in ``setup()``, once CARLA, the map and the ego
+        are up.
 
         Raises:
             ValueError: naming the field.
@@ -402,6 +466,11 @@ class NpcVehicleConfig:
                 "initial_speed_kmh must be finite and at least 0, "
                 f"got {self.initial_speed_kmh}"
             )
+        # Null is the default; anything else a vehicle.* blueprint id, which
+        # the spawn would otherwise refuse once CARLA is up (#3880).
+        self.vehicle_type = vehicle_type_setting(
+            "vehicle_type", self.vehicle_type, "vehicle.mini.cooper"
+        )
 
 
 # ---------------------------------------------------------------------------
