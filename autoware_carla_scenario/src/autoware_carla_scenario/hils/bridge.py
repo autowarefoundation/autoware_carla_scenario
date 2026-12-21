@@ -321,12 +321,25 @@ class _MessageDevice:
         self._errors: Dict[str, Optional[str]] = {}
 
     def start(self, signals: Mapping[str, float]) -> None:
-        """Start sending the messages, filled from *signals*."""
+        """Start sending the messages, filled from *signals*.
+
+        Raises:
+            HilsStepError: hilspy refused a message (no period and no cycle
+                time in the codec's network description, an unknown message
+                or field name); none of the device's messages is left sent.
+        """
         self.stop()
         for message in self.spec.messages:
-            periodic = self.channel.every(
-                message.period, message.name, message.values(signals)
-            )
+            try:
+                periodic = self.channel.every(
+                    message.period, message.name, message.values(signals)
+                )
+            except Exception as exc:  # noqa: BLE001 - refused, as a failed step
+                self.stop()
+                raise HilsStepError(
+                    f"{self.spec.name}: {message.name} cannot be sent "
+                    f"periodically ({exc})"
+                ) from exc
             self._periodics.append((message, periodic))
             logger.info(
                 "%s: %s every %.3f s", self.spec.name, message.name, periodic.period
@@ -1256,9 +1269,10 @@ class HilsBridge:
         ``hils.on_stale=hold`` held for the whole run (#2662).
 
         Raises:
-            HilsStepError: A channel still stops data, or CARLA cannot be
+            HilsStepError: A channel still stops data, CARLA cannot be
                 read (its map, its snapshot: the server is down or
-                restarting, #2557) -- the scenario does not start -- or a
+                restarting, #2557), or hilspy refuses a periodic message
+                (#3897) -- the scenario does not start -- or a
                 scenario_start or warmup step failed (the scenario is still
                 running, and ends as any other).
         """
@@ -1286,7 +1300,6 @@ class HilsBridge:
             raise HilsStepError(
                 f"CARLA cannot be read ({exc}); the scenario does not start"
             ) from exc
-        self._active = True
         if state is None:
             state = EgoState(
                 time=float(snapshot.timestamp.elapsed_seconds),
@@ -1295,14 +1308,23 @@ class HilsBridge:
                 rotation=(0.0, 0.0, 0.0),
             )
         self._signals = ego_signals(state)
+        # Started before the scenario is active: a message hilspy refuses
+        # (#3897) stops those already started and leaves no scenario.
+        try:
+            for message_device in self._messages:
+                message_device.start(self._signals)
+        except HilsStepError as exc:
+            for message_device in self._messages:
+                message_device.stop()
+            self._ego = None
+            raise HilsStepError(f"{exc}; the scenario does not start") from exc
+        self._active = True
         logger.info(
             "scenario %sstarts: ego %d (%s)",
             f"{scenario!r} " if scenario else "",
             ego.id,
             ego.type_id,
         )
-        for message_device in self._messages:
-            message_device.start(self._signals)
         dt = float(snapshot.delta_seconds) or FIXED_DELTA_SECONDS
         failed: List[str] = []
         try:
