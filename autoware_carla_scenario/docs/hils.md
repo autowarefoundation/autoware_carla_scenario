@@ -714,11 +714,19 @@ passed. Periodic messages go out as the clock passes their periods and a
 LiDAR revolution's packets as it reaches their times, so the ECU sees the
 traffic the simulation implies even when CARLA runs slower or faster than
 real time; the clock starts at the wall-clock time the bridge starts, so GNSS
-time stamps are plausible. A LiDAR revolution is dated by when its first ray
-fired, on that clock -- the simulated time CARLA (or carla_canvas) measured it
-at -- not by when the bridge sends it: a measurement that arrives ticks late
-(a renderer slower than the world's tick) is sent late, but its packets carry
-the time it was measured at, as the ego's state the other devices carry does.
+time stamps are plausible. A LiDAR revolution is dated by when CARLA (or
+carla_canvas) measured it, on that clock, not by when the bridge sends it: a
+measurement that arrives ticks late (a renderer slower than the world's tick)
+is sent late, but its packets carry the time it was measured at, as the ego's
+state the other devices carry does. hilspy's codec for a rotating model dates
+each ray `azimuth / 360` of a revolution after the scan's time stamp, so the
+bridge starts each revolution at azimuth 0 (CARLA's LiDAR starts turning at
+-fov/2; the rays it sweeps before it first reaches azimuth 0 make no whole
+revolution and are not sent) and dates it, as on the wall clock, by the time
+stamp that centres those times on the simulated times its rays were measured
+at: each ray then carries its tick's time give or take half a tick, in the
+order CARLA measured them. A Seyond or Cepton sensor's frame, which the codec
+dates along its own scan pattern, is dated by when its sweep started.
 
 With `clock: wall` the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives

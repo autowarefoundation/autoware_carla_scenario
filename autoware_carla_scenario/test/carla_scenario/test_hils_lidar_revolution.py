@@ -285,6 +285,57 @@ def test_each_revolution_covers_every_azimuth_once(
     assert rays_pending == list(range(len(emitted) * per_revolution, lidar.next_ray))
 
 
+@pytest.mark.parametrize("lost", [0, 1, 3])
+@pytest.mark.parametrize(
+    ("rotation_frequency", "dt"),
+    [
+        (15.0, 0.05),  # 270 degrees a tick
+        (10.0, 0.05),  # 180, dividing 360
+        (7.0, 0.05),  # 126
+        (25.0, 1.0 / 30.0),  # 300
+        (1.0, 0.05),  # 18: arcs that end before azimuth 0
+    ],
+)
+def test_revolutions_start_at_the_start_angle(
+    rotation_frequency: float, dt: float, lost: int
+) -> None:
+    # hilspy's rotating codecs date a revolution from azimuth 0, horizontal
+    # angle 180 (#3989): every revolution starts there, from the ray the
+    # sweep reaches there first, wherever the first arc that arrives starts.
+    channels, step = 2, 0.5
+    per_revolution = int(round(360.0 / step))
+    lidar = _CarlaLidar(rotation_frequency, channels, step)
+    revolution = LidarRevolution(rotation_frequency, dt, 360.0, start_angle=180.0)
+    assert revolution.start_angle == 180.0
+    time = 0.0
+    for _ in range(lost):  # measured, never delivered
+        time += dt
+        lidar.arc(dt)
+    emitted: List[FloatPoints] = []
+    starts: List[float] = []
+    for _ in range(int(round(4.0 / (rotation_frequency * dt))) + 2):
+        time += dt
+        whole = revolution.add(time, lidar.arc(dt))
+        if whole is not None:
+            emitted.append(whole)
+            assert revolution.start_time is not None
+            starts.append(revolution.start_time)
+    assert len(emitted) >= 3
+    # The first whole revolution from azimuth 0 after the first arc arrived.
+    first_ray = (lost * rotation_frequency * dt * 360.0) / step
+    first = per_revolution // 2 + per_revolution * math.ceil(
+        (first_ray - per_revolution // 2) / per_revolution
+    )
+    for index, whole in enumerate(emitted):
+        begin = first + index * per_revolution
+        for channel in range(channels):
+            assert _rays(whole, channel) == list(range(begin, begin + per_revolution))
+        # It started when the sweep reached azimuth 0 (to a ray: the arcs'
+        # starts are read off their points).
+        per_ray = step / (360.0 * rotation_frequency)
+        assert starts[index] == pytest.approx(begin * per_ray, abs=per_ray)
+
+
 def test_15_hz_at_20_hz_ticks_emits_360_degree_revolutions() -> None:
     lidar = _CarlaLidar(15.0, 1, 1.0)
     revolution = LidarRevolution(15.0, 0.05)

@@ -10,7 +10,7 @@ the other conversions.
 from __future__ import annotations
 
 import math
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -53,8 +53,9 @@ def _arc_start(
     arc: float,
     tick: float,
     fov: float,
-) -> float:
-    """Where an arc of *arc* degrees (less than *fov*) started, from its points.
+) -> Tuple[float, float]:
+    """Where an arc of *arc* degrees (less than *fov*) started, from its
+    points, and how many degrees before that it may have started.
 
     The arc's points leave out the angle it did not sweep, ``fov - arc``
     degrees or more: the point after the widest gap between them is the
@@ -71,14 +72,18 @@ def _arc_start(
     where a renderer sweeps the time since the last measurement it rendered
     (carla_canvas, after a frame it did not render); its first point is
     where it started.
+
+    Rays that hit nothing leave no point, so the arc may have started before
+    its first point by as much as the arc (or the last tick) exceeds the
+    span of its points: the second number, 0 or more.
     """
     if points.shape[0] == 0:
-        return -1.0
+        return -1.0, 0.0
     angles = np.sort(_angles(points, fov))
     gaps = np.diff(np.concatenate((angles, angles[:1] + fov)))
     widest = int(np.argmax(gaps))
     if float(gaps[widest]) + _REVOLUTION_TOLERANCE_DEG < fov - arc:
-        return -1.0
+        return -1.0, 0.0
     first = float(angles[(widest + 1) % angles.shape[0]])
     span = (float(angles[widest]) - first) % fov
     ticks = round(arc / tick)
@@ -87,8 +92,8 @@ def _arc_start(
         and abs(arc - ticks * tick) <= _WHOLE_TICKS * arc
         and span < tick + _START_TOLERANCE_DEG
     ):
-        return (first - (arc - tick)) % fov
-    return first
+        return (first - (arc - tick)) % fov, max(0.0, tick - span)
+    return first, max(0.0, arc - span)
 
 
 class LidarRevolution:
@@ -114,7 +119,11 @@ class LidarRevolution:
 
     Revolutions start where the first arc with points starts, read off its
     points, and again after a new episode or an arc of a whole revolution
-    or more; the angles swept in between are the simulated time's.  The
+    or more; the angles swept in between are the simulated time's.  Given
+    *start_angle*, they start there instead, where a codec dates a
+    revolution from: the angle swept before the sweep first reaches it (from
+    where the arcs started, as above) belongs to no whole revolution, and its
+    points are dropped.  The
     first measurements a sensor takes need not arrive (CARLA turns a LiDAR
     from the tick it is spawned on, listened to or not), so where it
     started, at horizontal angle 0, is not where the first arc that arrives
@@ -133,13 +142,20 @@ class LidarRevolution:
             world's tick length).
         horizontal_fov: The blueprint's ``horizontal_fov``, degrees, in
             (0, 360].
+        start_angle: The sensor's horizontal angle (CARLA's, from 0 when
+            spawned: azimuth plus half the field of view) every revolution
+            starts at, in degrees; ``None`` for where the arcs start.
+            ``horizontal_fov / 2`` is azimuth 0, where hilspy's rotating
+            ``lidar:MODEL`` codecs date a revolution from (#3989).
     """
 
     _fov: float
+    _start_angle: Optional[float]
     _per_second: float
     _first_dt: float
     _time: Optional[float]
-    #: Degrees swept since the current revolution started.
+    #: Degrees swept since the current revolution started (negative: the
+    #: degrees still to sweep before it starts, at :attr:`_start_angle`).
     _swept: float
     #: The sensor's horizontal angle at which the current revolution
     #: started, in degrees, modulo the field of view.
@@ -152,7 +168,11 @@ class LidarRevolution:
     _start_time: Optional[float]
 
     def __init__(
-        self, rotation_frequency: float, first_dt: float, horizontal_fov: float = 360.0
+        self,
+        rotation_frequency: float,
+        first_dt: float,
+        horizontal_fov: float = 360.0,
+        start_angle: Optional[float] = None,
     ) -> None:
         # NaN compares false with everything, so it passes the check below,
         # and an infinite frequency or tick sweeps an infinite arc.
@@ -167,7 +187,12 @@ class LidarRevolution:
             raise ValueError(
                 f"horizontal_fov must be in (0, 360] degrees, not {horizontal_fov}"
             )
+        if start_angle is not None and not math.isfinite(start_angle):
+            raise ValueError(f"start_angle must be finite, not {start_angle}")
         self._fov = horizontal_fov
+        self._start_angle = (
+            None if start_angle is None else start_angle % horizontal_fov
+        )
         self._per_second = horizontal_fov * rotation_frequency
         self._first_dt = first_dt
         self._time = None
@@ -185,6 +210,12 @@ class LidarRevolution:
         end (that arc's measurement time for an arc of a whole revolution or
         more).  ``None`` before the first."""
         return self._start_time
+
+    @property
+    def start_angle(self) -> Optional[float]:
+        """The horizontal angle revolutions start at, modulo the field of
+        view; ``None`` where the arcs start."""
+        return self._start_angle
 
     @property
     def period(self) -> float:
@@ -213,10 +244,34 @@ class LidarRevolution:
         fov = self._fov
         if not self._anchored and arc + _REVOLUTION_TOLERANCE_DEG < fov:
             tick = self._per_second * self._first_dt
-            start = _arc_start(points, arc, tick, fov)
+            start, slack = _arc_start(points, arc, tick, fov)
             if start >= 0.0:
                 self._start = (start - before) % fov
                 self._anchored = True
+                if self._start_angle is not None:
+                    # Move the revolution's start on to start_angle: the
+                    # angle swept before the sweep reaches it is part of no
+                    # whole revolution (negative degrees swept until it does).
+                    # Up to *slack* before the first point read off, the
+                    # sweep may have reached it already, its rays hitting
+                    # nothing.
+                    ahead = (
+                        self._start_angle - self._start + _START_TOLERANCE_DEG
+                    ) % fov - _START_TOLERANCE_DEG
+                    if ahead > fov - slack + before:
+                        ahead -= fov
+                    self._start = self._start_angle
+                    before -= ahead
+                    swept -= ahead
+                    self._parts = [p[self._relative(p) < before] for p in self._parts]
+        if before < 0.0:
+            if arc + _REVOLUTION_TOLERANCE_DEG < fov:
+                # Only the points the sweep took past the revolution's start
+                # are its own.
+                points = points[self._relative(points) < swept]
+            else:
+                # An arc of a whole revolution is one, wherever it started.
+                swept = arc
         if swept + _REVOLUTION_TOLERANCE_DEG < fov:
             self._parts.append(points)
             self._swept = swept
@@ -255,12 +310,19 @@ class LidarRevolution:
         # first part of the arc.  Relative to the revolution's start, the arc
         # covers [before, fov) then [0, leftover); half way through the angle
         # it did not sweep, [leftover, before), is the cut furthest from both.
-        relative = (
-            _angles(points, fov) + (_START_TOLERANCE_DEG - self._start)
-        ) % fov - _START_TOLERANCE_DEG
+        relative = self._relative(points)
         ends = relative >= 0.5 * (leftover + before)
         self._parts.append(points[ends])
         self._swept = leftover
         revolution = np.concatenate(self._parts)
         self._parts = [points[~ends]]
         return revolution
+
+    def _relative(self, points: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
+        """Degrees each of *points* was measured after the revolution's start,
+        in [-tolerance, fov - tolerance): a point a hair before the start, by
+        float rounding, is the one at it."""
+        fov = self._fov
+        return (
+            _angles(points, fov) + (_START_TOLERANCE_DEG - self._start)
+        ) % fov - _START_TOLERANCE_DEG

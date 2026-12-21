@@ -153,6 +153,19 @@ _LOG_EVERY = 100
 #: followed exactly, however many messages come.
 _HISTORY = 256
 
+#: The ``lidar:MODEL`` models, by prefix, of the sensors that scan a field of
+#: view in frames instead of rotating (Seyond, Cepton): hilspy dates their
+#: points along the frame's scan pattern, not by azimuth from 0.
+_FRAME_SCANNERS = ("falcon", "robin", "hummingbird", "nova", "vista")
+
+
+def _rotating_lidar(codec: str) -> bool:
+    """Whether *codec* (``lidar:MODEL``) is a rotating sensor's, whose
+    points hilspy dates ``azimuth / 360`` of a revolution after the scan's
+    timestamp (:func:`~.lidar_spin.ray_times`)."""
+    return not codec.partition(":")[2].lower().startswith(_FRAME_SCANNERS)
+
+
 OpenChannel = Callable[..., "hilspy.Channel"]
 
 
@@ -503,7 +516,15 @@ class _SensorDevice:
                     if "horizontal_fov" in attributes
                     else 360.0
                 )
-                revolution = LidarRevolution(frequency, dt, fov)
+                # On the simulated clock a rotating sensor's revolutions
+                # start at azimuth 0 (horizontal angle fov / 2), where the
+                # codec dates them from (#3989).
+                start_angle = (
+                    0.5 * fov
+                    if self._outbox is None and _rotating_lidar(self.spec.codec)
+                    else None
+                )
+                revolution = LidarRevolution(frequency, dt, fov, start_angle)
             with self._convert_lock:
                 self._revolution = revolution
                 self._last_start = None
@@ -638,6 +659,12 @@ class _SensorDevice:
                 )
                 self._arcs[self._next_arc] = arc
                 self._next_arc += 1
+            elif self._revolution.start_angle is not None:
+                # Each point tagged with the simulated time it was measured
+                # at (a float64, exact), to date the revolution by.
+                points = np.column_stack(
+                    [points, np.full(len(points), timestamp, np.float64)]
+                )
             # Tagged with their arc the points are float64: the revolution
             # keeps the rows as they come, whatever their float type.
             revolution = self._revolution.add(
@@ -653,11 +680,24 @@ class _SensorDevice:
                     # on the wall clock: an empty scan would still go out
                     # as a revolution of empty packets (#2855).
                     return None
-                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
-                # Date the revolution by when its first ray fired, on the
+                # Date the revolution by when CARLA measured it, on the
                 # simulated clock, not by its send: a renderer (carla_canvas)
                 # can deliver a measurement ticks after the world took it.
-                began = self._revolution.start_time
+                began: Optional[float]
+                if self._revolution.start_angle is None:
+                    # A frame-scanning sensor's: when the frame started.
+                    began = self._revolution.start_time
+                else:
+                    # A rotating sensor's revolution starts at azimuth 0,
+                    # and the codec dates each ray azimuth / 360 of a
+                    # period after the scan's timestamp: the timestamp that
+                    # centres those times on when each ray was measured,
+                    # as on the wall clock (:meth:`_spin`), keeps each tick's
+                    # rays within about half a tick of it, in tick order.
+                    rays = ray_times(revolution, self._revolution.period)
+                    began = float(np.mean(revolution[:, 4] - rays))
+                    revolution = revolution[:, :4].astype(np.float32)
+                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
                 dated = (
                     None
                     if began is None or self._clock_time is None

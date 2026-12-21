@@ -1737,8 +1737,8 @@ def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
     world: _World,
 ) -> None:
     # A renderer (carla_canvas) can deliver a measurement ticks after the
-    # world took it: the packets carry when the revolution's first ray fired,
-    # on the simulated clock, not when the bridge sends them.
+    # world took it: the packets carry when the revolution was measured, on
+    # the simulated clock, not when the bridge sends them.
     url = _mem()
     receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
     bridge = _bridge(
@@ -1776,9 +1776,98 @@ def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
         packets = _drain(receiver)
         assert sum(len(p["x"]) for p in packets) == 1000
         dated = min(float(p["timestamp"]) for p in packets)
-        # The world's 0.0 s on the clock, which started at its 0.05 s.
-        assert dated == pytest.approx(start - 0.05, abs=0.005)
+        # Azimuth 0 dated at the world's 0.025 s on the clock (which started
+        # at its 0.05 s): each half's rays centred on when it was measured.
+        assert dated == pytest.approx(start - 0.025, abs=0.005)
         assert dated < float(bridge.clock.now) - 0.15
+    finally:
+        bridge.close()
+        receiver.close()
+
+
+def _carla_arc(tick: int, arc: float, fov: float, time: float, n: int) -> Any:
+    """CARLA's ray-cast LiDAR's measurement of tick *tick* (from 0, the tick
+    it was spawned on): it turns its horizontal angle ``h`` from 0, *arc*
+    degrees a tick, and fires at yaw ``h - fov / 2``, so its first arc starts
+    at azimuth -fov/2 (180 degrees for a whole turn).  Each tick's points are
+    ``10 + tick`` m away, to tell them apart."""
+    h = (tick * arc + np.arange(n) * (arc / n)) % fov
+    yaw = np.radians(h - 0.5 * fov)
+    points = np.zeros((n, 4), np.float32)
+    points[:, 0] = (10.0 + tick) * np.cos(yaw)
+    points[:, 1] = (10.0 + tick) * np.sin(yaw)
+    points[:, 3] = 0.5
+    return types.SimpleNamespace(timestamp=time, raw_data=points.tobytes())
+
+
+@pytest.mark.parametrize("fov", [360.0, 180.0])
+def test_simulated_clock_lidar_rays_are_dated_when_carla_measured_them(
+    world: _World, fov: float
+) -> None:
+    # hilspy's rotating codecs read a scan's timestamp as the time of its ray
+    # at azimuth 0 and date each ray azimuth / 360 of a period after it.
+    # Dated by its first ray, a revolution starting where CARLA's LiDAR does,
+    # at azimuth -fov/2, had its two halves dated half a period off and
+    # swapped: the rays of the later tick before those of the earlier (#3989).
+    url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
+    bridge = _bridge(
+        {
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:vlp16",
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {
+                            "rotation_frequency": 10,
+                            "channels": 16,
+                            "horizontal_fov": fov,
+                        },
+                    },
+                }
+            }
+        },
+        world,
+    )
+    dt, ticks = 0.05, 7
+    arc = fov * 10.0 * dt  # half a revolution a tick
+    try:
+        assert bridge.clock is not None
+        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
+        for tick in range(ticks):
+            sensor.callback(_carla_arc(tick, arc, fov, dt * (tick + 1), 500))
+            world.tick()
+            bridge.step()
+        for _ in range(4):
+            world.tick()
+            bridge.step()
+        packets = _drain(receiver)
+        decoded: List[float] = []
+        measured_ticks: List[int] = []
+        for p in packets:
+            x, y = np.asarray(p["x"], np.float64), np.asarray(p["y"], np.float64)
+            decoded.extend(float(p["timestamp"]) + np.asarray(p["time"], np.float64))
+            measured_ticks.extend(np.rint(np.hypot(x, y) - 10.0).astype(int))
+        when = np.asarray(decoded)
+        tick_of = np.asarray(measured_ticks)
+        sent = sorted(set(tick_of.tolist()))
+        assert len(sent) >= 4
+        for tick in sent:
+            # Each ray within half a tick of when CARLA measured it ...
+            true = start + dt * tick  # the world's dt * (tick + 1)
+            error = when[tick_of == tick] - true
+            assert np.all(np.abs(error) <= 0.5 * dt + 2e-3), (tick, error)
+        for tick in sent[:-1]:
+            # ... and dated in the order the ticks measured them.
+            assert when[tick_of == tick].max() <= when[tick_of == tick + 1].min() + 1e-3
+        # The rays before the sweep first reached azimuth 0 make no whole
+        # revolution; the rest go out, whole revolutions of them.
+        assert sent == list(range(1, ticks))
     finally:
         bridge.close()
         receiver.close()
@@ -1832,9 +1921,10 @@ def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
         assert packets
         assert all(len(p["x"]) for p in packets)
         assert sum(len(p["x"]) for p in packets) == 1000
-        # Dated by its own start (the world's 0.20 s), not by the empty one's.
+        # Dated by its own measurements (azimuth 0 at the world's 0.225 s,
+        # centred on them), not by the empty one's.
         dated = min(float(p["timestamp"]) for p in packets)
-        assert dated == pytest.approx(start + 0.15, abs=1e-6)
+        assert dated == pytest.approx(start + 0.175, abs=1e-3)
     finally:
         bridge.close()
         receiver.close()
