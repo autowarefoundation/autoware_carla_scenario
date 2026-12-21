@@ -1001,3 +1001,221 @@ def test_the_template_refuses_no_goal_when_the_config_is_built() -> None:
     ):
         _reach_goal_config()(goal_lanelet_ids=[])
     assert _reach_goal_config()(goal_lanelet_ids=[265]).goal_lanelet_ids == [265]
+
+
+# ---------------------------------------------------------------------------
+# Blueprints (#3880)
+# ---------------------------------------------------------------------------
+
+#: (config class, field, its default) naming a vehicle's blueprint.
+VEHICLE_TYPE_FIELDS: list[tuple[type, str, str]] = [
+    (CutInConfig, "npc_vehicle_type", "vehicle.mini.cooper"),
+    (AdversityConfig, "npc_vehicle_type", "vehicle.mini.cooper"),
+]
+#: (config class, field, its default) naming a pedestrian's blueprint.
+WALKER_TYPE_FIELDS: list[tuple[type, str, str]] = [
+    (PedestrianDartOutConfig, "walker_type", "walker.pedestrian.0015"),
+    (AdversityConfig, "walker_type", "walker.pedestrian.0015"),
+]
+BLUEPRINT_FIELDS = VEHICLE_TYPE_FIELDS + WALKER_TYPE_FIELDS
+_BLUEPRINT_IDS = [f"{c.__name__}.{k}" for c, k, _ in BLUEPRINT_FIELDS]
+
+#: Values naming no blueprint at all.
+NO_BLUEPRINT = ["", "   ", 5, 1.5, False, True, ["vehicle.mini.cooper"]]
+
+
+@pytest.mark.parametrize("value", NO_BLUEPRINT, ids=repr)
+@pytest.mark.parametrize(
+    ("cls", "key", "default"), BLUEPRINT_FIELDS, ids=_BLUEPRINT_IDS
+)
+def test_a_blueprint_that_is_no_text_is_refused(
+    cls: type, key: str, default: str, value: Any
+) -> None:
+    """Refused only by the spawn, once CARLA and the ego were up (#3880)."""
+    match = _message(
+        key, rf"a CARLA blueprint id \(non-empty text\), got {re.escape(repr(value))}$"
+    )
+    with pytest.raises(ValueError, match=match):
+        cls(**{key: value})
+
+
+@pytest.mark.parametrize(
+    ("cls", "key", "default"), BLUEPRINT_FIELDS, ids=_BLUEPRINT_IDS
+)
+def test_a_null_blueprint_is_the_default(cls: type, key: str, default: str) -> None:
+    """Absent or null is the default (#2143), not a null handed to CARLA."""
+    assert getattr(cls(), key) == default
+    assert getattr(cls(**{key: None}), key) == default
+
+
+@pytest.mark.parametrize(
+    "value", ["walker.pedestrian.0015", "static.prop.creasedbox01", "auto", "tesla"]
+)
+@pytest.mark.parametrize(
+    ("cls", "key", "default"),
+    VEHICLE_TYPE_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k, _ in VEHICLE_TYPE_FIELDS],
+)
+def test_a_vehicle_blueprint_naming_no_vehicle_is_refused(
+    cls: type, key: str, default: str, value: str
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=_message(
+            key, rf"a vehicle\.\* blueprint id, got {re.escape(repr(value))}$"
+        ),
+    ):
+        cls(**{key: value})
+
+
+@pytest.mark.parametrize(
+    "value", ["vehicle.tesla.model3", "vehicle.lincoln.mkz", "vehicle.dodge.charger"]
+)
+@pytest.mark.parametrize(
+    ("cls", "key", "default"),
+    VEHICLE_TYPE_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k, _ in VEHICLE_TYPE_FIELDS],
+)
+def test_a_vehicle_blueprint_is_taken(
+    cls: type, key: str, default: str, value: str
+) -> None:
+    assert getattr(cls(**{key: value}), key) == value
+
+
+@pytest.mark.parametrize("value", ["vehicle.tesla.model3", "static.prop.box", "Auto"])
+@pytest.mark.parametrize(
+    ("cls", "key", "default"),
+    WALKER_TYPE_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k, _ in WALKER_TYPE_FIELDS],
+)
+def test_a_walker_blueprint_naming_no_walker_is_refused(
+    cls: type, key: str, default: str, value: str
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=_message(
+            key,
+            rf"a walker\.\* blueprint id or one of .*, got {re.escape(repr(value))}$",
+        ),
+    ):
+        cls(**{key: value})
+
+
+@pytest.mark.parametrize(
+    "value", ["walker.pedestrian.0001", "auto", "auto:child", "auto:adult"]
+)
+@pytest.mark.parametrize(
+    ("cls", "key", "default"),
+    WALKER_TYPE_FIELDS,
+    ids=[f"{c.__name__}.{k}" for c, k, _ in WALKER_TYPE_FIELDS],
+)
+def test_a_walker_blueprint_is_taken(
+    cls: type, key: str, default: str, value: str
+) -> None:
+    assert getattr(cls(**{key: value}), key) == value
+
+
+def test_the_walker_choices_are_the_pedestrians() -> None:
+    """The ``auto`` values the configs take are what a pedestrian takes."""
+    from autoware_carla_scenario import scenario_config
+    from autoware_carla_scenario.entity.pedestrian_entity import (
+        ANY_ADULT,
+        ANY_CHILD,
+        ANY_WALKER,
+    )
+
+    assert scenario_config._ANY_WALKER_TYPES == (ANY_WALKER, ANY_CHILD, ANY_ADULT)
+
+
+@pytest.mark.parametrize("value", [None, 5, "", "walker.pedestrian.0015"], ids=repr)
+def test_an_npc_vehicle_blueprint_is_checked_naming_its_entry(value: Any) -> None:
+    # Raw mappings, as Hydra hands them to the config.
+    npcs: list[Any] = [
+        {"spawn_lanelet_id": 1},
+        {"spawn_lanelet_id": 100, "vehicle_type": value},
+    ]
+    if value is None:
+        built = IntersectionPassingConfig(npc_vehicles=npcs)
+        assert built.npc_vehicles[1].vehicle_type == "vehicle.mini.cooper"
+        return
+    with pytest.raises(
+        ValueError, match=r"^scenario\.npc_vehicles\[1\]\.vehicle_type must be "
+    ):
+        IntersectionPassingConfig(npc_vehicles=npcs)
+
+
+@pytest.mark.parametrize(
+    ("case", "override", "key"),
+    [
+        (
+            "intersection_passing/straight_3npc",
+            "scenario.npc_vehicles.0.vehicle_type=5",
+            "scenario.npc_vehicles[0].vehicle_type",
+        ),
+        (
+            "intersection_passing/straight_3npc",
+            "scenario.npc_vehicles.0.vehicle_type=''",
+            "scenario.npc_vehicles[0].vehicle_type",
+        ),
+        (
+            "intersection_passing/straight_3npc",
+            "scenario.npc_vehicles.2.vehicle_type=walker.pedestrian.0015",
+            "scenario.npc_vehicles[2].vehicle_type",
+        ),
+        ("cut_in/left", "scenario.npc_vehicle_type=5", "scenario.npc_vehicle_type"),
+        ("cut_in/left", "scenario.npc_vehicle_type=''", "scenario.npc_vehicle_type"),
+        (
+            "cut_in/left",
+            "scenario.npc_vehicle_type=walker.pedestrian.0015",
+            "scenario.npc_vehicle_type",
+        ),
+        (
+            "pedestrian_dart_out/pedestrian_dart_out",
+            "scenario.walker_type=vehicle.tesla.model3",
+            "scenario.walker_type",
+        ),
+        (
+            "pedestrian_dart_out/pedestrian_dart_out",
+            "scenario.walker_type=false",
+            "scenario.walker_type",
+        ),
+        (
+            "adversity/jaywalking",
+            "scenario.walker_type=vehicle.tesla.model3",
+            "scenario.walker_type",
+        ),
+        (
+            "adversity/brake_check",
+            "scenario.npc_vehicle_type='  '",
+            "scenario.npc_vehicle_type",
+        ),
+    ],
+)
+def test_the_batch_check_refuses_a_blueprint(
+    case: str, override: str, key: str
+) -> None:
+    """The issue's repro: each was accepted by the pre-run check and refused
+    only in ``setup()``, once CARLA and the ego were up (#3880)."""
+    overrides = ["map=town10hd_opt"] if case.startswith("adversity/") else []
+    cfg = run._compose_config(case, [*overrides, override])
+    with pytest.raises(run.RunConfigError, match=rf"^{re.escape(key)} must be "):
+        run.check_batch_configs([cfg])
+
+
+@pytest.mark.parametrize(
+    ("case", "override"),
+    [
+        (
+            "intersection_passing/straight_3npc",
+            "scenario.npc_vehicles.0.vehicle_type=null",
+        ),
+        ("cut_in/left", "scenario.npc_vehicle_type=null"),
+        ("cut_in/left", "scenario.npc_vehicle_type=vehicle.tesla.model3"),
+        ("pedestrian_dart_out/pedestrian_dart_out", "scenario.walker_type=null"),
+        ("pedestrian_dart_out/pedestrian_dart_out", "scenario.walker_type=auto:child"),
+        ("adversity/jaywalking", "scenario.walker_type=null"),
+    ],
+)
+def test_the_batch_check_takes_a_null_or_a_blueprint(case: str, override: str) -> None:
+    overrides = ["map=town10hd_opt"] if case.startswith("adversity/") else []
+    run.check_batch_configs([run._compose_config(case, [*overrides, override])])

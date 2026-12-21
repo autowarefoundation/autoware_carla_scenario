@@ -161,6 +161,7 @@ from autoware_carla_scenario.scenario_config import (
     EgoVehicleConfig,
     EntityConfig,
     MapConfig,
+    vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SECTIONS,
@@ -437,20 +438,20 @@ _EGO_VEHICLE_TYPE_KEY = "ego.vehicle_type"
 def _ego_vehicle_type(ego_cfg: Any) -> str:
     """``ego.vehicle_type`` of the ``ego`` group *ego_cfg*: the CARLA
     blueprint the ego is spawned as, ``EgoVehicleConfig``'s when absent or
-    null.
+    null, checked as an NPC's is
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`).
 
     Raises:
         ValueError: naming the key, for a value that is not text or is blank
             (``''``, ``false``), which would otherwise reach CARLA as is
-            (#2294).
+            (#2294), or that names no vehicle (a ``walker.*`` id), which the
+            spawn refuses only once CARLA is up (#3880).
     """
-    value = _given(ego_cfg, "vehicle_type", EgoVehicleConfig.vehicle_type)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{_EGO_VEHICLE_TYPE_KEY} must be a CARLA blueprint id "
-            f"(non-empty text), got {value!r}"
-        )
-    return value
+    return vehicle_type_setting(
+        _EGO_VEHICLE_TYPE_KEY,
+        ego_cfg.get("vehicle_type"),
+        EgoVehicleConfig.vehicle_type,
+    )
 
 
 def _check_ego_vehicle_type(cfg: DictConfig) -> None:
@@ -3727,7 +3728,9 @@ def check_batch_configs(
     settings of an ``ego.entity=ros2`` case (:func:`_check_ros2_settings`), the
     ``backends`` settings of the backends this package ships
     (:func:`_check_backend_settings`), the ``scenario`` settings its config
-    class refuses (:func:`_check_scenario_config`), the ego's and entities'
+    class refuses (:func:`_check_scenario_config`), the fields of a
+    declarative scenario's ``scenario.spawn_overrides``
+    (:func:`_check_spawn_overrides`), the ego's and entities'
     numbers (``ego.initial_speed_kmh``, the spawn and goal poses,
     ``entity.spawn_retry_*_step`` and ``entity.spawn_retry_max_count``:
     :func:`_check_ego_numbers`), ``ego.vehicle_type``
@@ -3766,6 +3769,8 @@ def check_batch_configs(
         RunConfigError: naming the key of the first value refused.
     """
     check_batch_map(configs, labels)
+    # Shared with the checks of each case below (_check_spawn_overrides).
+    documents = {} if documents is None else documents
     check_scenario_maps(configs, labels, documents=documents)
     try:
         # The batch's: read off the first case enabling each writer.
@@ -3799,6 +3804,7 @@ def check_batch_configs(
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
             _check_scenario_config(cfg)
+            _check_spawn_overrides(cfg, documents)
             _odd_case(cfg)
             build_ground_projection(cfg)
             _check_ego_numbers(cfg)
@@ -5068,6 +5074,47 @@ def _check_scenario_config(cfg: DictConfig) -> None:
         raise ValueError(
             f"scenario: {config_cls.__name__} refused the settings: {exc}"
         ) from exc
+
+
+def _check_spawn_overrides(cfg: DictConfig, documents: dict[str, Any]) -> None:
+    """Refuse a field of a declarative scenario's
+    ``scenario.spawn_overrides.<entity>`` other than ``lanelet_id`` and ``s``
+    (:func:`~autoware_carla_scenario.declarative.check_spawn_override_fields`),
+    before anything starts: the scenario's config refuses it only once it is
+    built (#3879).
+
+    Only a scenario with a registered document, a declarative one, is
+    checked (an exported package registers its builder, so
+    :func:`_check_scenario_config` builds nothing of its config); another
+    scenario's ``spawn_overrides``, if it has one, is its own.  Its document
+    is loaded as :func:`check_scenario_maps` loads it, sharing *documents*;
+    one that cannot be loaded is left to the scenario's builder.  The field
+    names alone are read, the values unresolved.
+
+    Raises:
+        ValueError: naming the field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``.
+    """
+    from autoware_carla_scenario.declarative import (  # noqa: PLC0415
+        check_spawn_override_fields,
+    )
+    from autoware_carla_scenario.registry import (  # noqa: PLC0415
+        get_scenario_document,
+    )
+
+    scenario = _unresolved_block(cfg, "scenario")
+    if scenario is None or scenario.get("name") is None:
+        return
+    name = str(scenario["name"])
+    if name not in documents:
+        try:
+            documents[name] = get_scenario_document(name)
+        except Exception:  # noqa: BLE001 - the builder refuses it, by name
+            logger.debug("scenario %s: its document did not load", name, exc_info=True)
+            documents[name] = None
+    if documents[name] is None:
+        return
+    check_spawn_override_fields(scenario.get("spawn_overrides"))
 
 
 def build_scenario(

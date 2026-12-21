@@ -37,6 +37,8 @@ from ..scenario_config import (
     NpcVehicleConfig,
     ServerConfig,
     SweepConfig,
+    vehicle_type_setting,
+    walker_type_setting,
 )
 from ..seed import check_seed, check_whole_number
 
@@ -148,6 +150,23 @@ def _require_not_zero(key: str, value: float) -> None:
     number = _require_number(key, value)
     if not math.isfinite(number) or number == 0.0:
         raise ValueError(f"scenario.{key} must be finite and not 0, not {value}")
+
+
+def _require_vehicle_type(key: str, value: str, default: str) -> str:
+    """*value* of ``scenario.<key>``, a vehicle's blueprint: *default* when
+    null, else a ``vehicle.*`` blueprint id
+    (:func:`~autoware_carla_scenario.scenario_config.vehicle_type_setting`),
+    which the spawn would otherwise refuse once CARLA is up (#3880)."""
+    return vehicle_type_setting(f"scenario.{key}", value, default)
+
+
+def _require_walker_type(key: str, value: str, default: str) -> str:
+    """*value* of ``scenario.<key>``, a pedestrian's blueprint: *default*
+    when null, else a ``walker.*`` blueprint id or ``auto``, ``auto:child``
+    or ``auto:adult``
+    (:func:`~autoware_carla_scenario.scenario_config.walker_type_setting`),
+    which the pedestrian would otherwise refuse once CARLA is up (#3880)."""
+    return walker_type_setting(f"scenario.{key}", value, default)
 
 
 def _require_bool(key: str, value: bool) -> None:
@@ -614,6 +633,8 @@ class PedestrianDartOutConfig:
     turn_back_within_m: float = 1.0
 
     #: CARLA blueprint of the pedestrian: one CARLA 0.9 and 0.10 both ship.
+    #: A ``walker.*`` id, or ``auto``, ``auto:child`` or ``auto:adult``; null
+    #: is this default.
     walker_type: str = "walker.pedestrian.0015"
 
     #: How far past the pedestrian's crossing line, on the ego's own lanelet,
@@ -660,6 +681,9 @@ class PedestrianDartOutConfig:
             _require_not_negative("turn_back_distance_m", turn_back_distance_m)
         _require_not_negative("turn_back_within_m", self.turn_back_within_m)
         _require_positive("timeout_seconds", self.timeout_seconds)
+        self.walker_type = _require_walker_type(
+            "walker_type", self.walker_type, "walker.pedestrian.0015"
+        )
 
 
 @dataclass
@@ -688,7 +712,8 @@ class CutInConfig:
     #: reads exactly this at the start (``place_at_vehicle_ahead_gap``).
     npc_gap_m: float | None = None
 
-    #: NPC blueprint and starting speed.
+    #: NPC blueprint (a ``vehicle.*`` id; null is this default) and starting
+    #: speed.
     npc_vehicle_type: str = "vehicle.mini.cooper"
     npc_initial_speed_kmh: float = 30.0
 
@@ -752,6 +777,9 @@ class CutInConfig:
         # Read by their truth, so the text "false" would keep the check on.
         _require_bool("fail_on_leaving_lane", self.fail_on_leaving_lane)
         _require_bool("fail_on_any_collision", self.fail_on_any_collision)
+        self.npc_vehicle_type = _require_vehicle_type(
+            "npc_vehicle_type", self.npc_vehicle_type, "vehicle.mini.cooper"
+        )
 
 
 @dataclass
@@ -834,10 +862,11 @@ class AdversityConfig:
     #: The NPC's speed, held until the adversity takes it over (km/h).
     npc_speed_kmh: float = 30.0
 
-    #: The NPC's blueprint.
+    #: The NPC's blueprint: a ``vehicle.*`` id; null is this default.
     npc_vehicle_type: str = "vehicle.mini.cooper"
 
-    #: The pedestrian's blueprint.
+    #: The pedestrian's blueprint: a ``walker.*`` id, or ``auto``,
+    #: ``auto:child`` or ``auto:adult``; null is this default.
     walker_type: str = "walker.pedestrian.0015"
 
     #: The ego's speed, held for the run (km/h); ``None``: the traffic
@@ -924,6 +953,14 @@ class AdversityConfig:
         # Read by their truth: the text "false" would turn every light red.
         _require_bool("red_light", self.red_light)
         _require_bool("nade_challenge_npcs", self.nade_challenge_npcs)
+        # Both, whatever the kind: the case's kind is a setting a sweep may
+        # change (#3880).
+        self.npc_vehicle_type = _require_vehicle_type(
+            "npc_vehicle_type", self.npc_vehicle_type, "vehicle.mini.cooper"
+        )
+        self.walker_type = _require_walker_type(
+            "walker_type", self.walker_type, "walker.pedestrian.0015"
+        )
 
     def effective_timeout_seconds(self) -> float:
         """The fail-safe timeout the scenario registers (s).
