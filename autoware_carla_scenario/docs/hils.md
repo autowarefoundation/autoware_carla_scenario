@@ -41,7 +41,10 @@ A scenario's life, with `ego.entity=hils`:
 
 1. The runner spawns the ego and connects to the bridge (`hils.host`,
    `hils.port`): `start`, with the ego's actor id.
-2. The bridge starts the devices' periodic messages, runs the
+2. The bridge starts the devices' periodic messages (one hilspy refuses --
+   no `period` and no cycle time in the DBC, a misspelled message or field
+   -- fails the run with an `error` naming it: the messages already started
+   stop and the scenario does not start), runs the
    `scenario_start` steps (wake the ECUs, wait until they say they are ready)
    and then attaches its sensors to the ego, so the ECUs get no sensor data
    measured before the scenario is live (a sensor that fails to attach fails
