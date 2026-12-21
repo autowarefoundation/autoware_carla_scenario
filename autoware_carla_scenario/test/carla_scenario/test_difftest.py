@@ -15,13 +15,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
 import orjson
 import pytest
 
-from autoware_carla_scenario.difftest import cli
+from autoware_carla_scenario.difftest import cli, sides
 from autoware_carla_scenario.difftest.compare import (
     OUTCOME_KINDS,
     Tolerances,
@@ -1219,6 +1220,458 @@ def test_a_revision_is_exported_without_touching_the_repository(
     assert "10.0" in config.read_text()
     with pytest.raises(SideError, match="git rev-parse"):
         export_revision(parse_side("base", f"{package_repo}@nope"), tmp_path / "y")
+
+
+def test_a_revision_exports_without_its_links_out_of_it(
+    package_repo: Path, tmp_path: Path
+) -> None:
+    # A link to an absolute path refused the whole archive: a traceback and
+    # exit 1, "a case differs" (#3939). It is skipped, as is one leaving the
+    # export; one inside it is kept.
+    host = tmp_path / "host"
+    host.write_text("host\n")
+    (package_repo / "host").symlink_to(host)
+    (package_repo / "up").symlink_to(Path("..", "..", "..", "..", "up"))
+    (package_repo / "inside").symlink_to("pyproject.toml")
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "links")
+    log = tmp_path / "base.log"
+    exported = export_revision(
+        parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x", log
+    )
+    assert (exported / "pyproject.toml").is_file()
+    assert not os.path.lexists(exported / "host")
+    assert not os.path.lexists(exported / "up")
+    assert os.readlink(exported / "inside") == "pyproject.toml"
+    assert log.read_text().splitlines() == [
+        f"skipped a link out of the export: pkg/host -> {host}",
+        "skipped a link out of the export: pkg/up -> ../../../../up",
+    ]
+
+
+def _archive(*members: tuple[str, str, bytes]) -> bytes:
+    """A tar of *members*: (name, a link's target or "", a file's content);
+    a target ``hard:T`` makes a hard link to *T*."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, link, content in members:
+            info = tarfile.TarInfo(name)
+            if link.startswith("hard:"):
+                info.type = tarfile.LNKTYPE
+                info.linkname = link.removeprefix("hard:")
+                tar.addfile(info)
+            elif link:
+                info.type = tarfile.SYMTYPE
+                info.linkname = link
+                tar.addfile(info)
+            else:
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_out_of_the_export_writes_nothing_out_of_it(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # git archive writes nothing under a link, but were it to, nothing would
+    # be written through one out of the export -- on a Python without the
+    # ``data`` filter (3.10 before 3.10.12) too (#3939).
+    if not data_filter:
+        # Not tarfile's own: 3.14 extracts with it by default (#3939).
+        monkeypatch.setattr(sides, "_DATA_FILTER", None)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    destination = tmp_path / "x"
+    relative = os.path.relpath(victim, destination / "pkg")
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/a", str(victim), b""),
+        ("pkg/a/f", "", b"a"),
+        ("pkg/b", relative, b""),
+        ("pkg/b/g", "", b"b"),
+    )
+    git = sides._git
+
+    def fake_git(directory: Path, *args: str) -> bytes:
+        return archive if args[0] == "archive" else git(directory, *args)
+
+    monkeypatch.setattr(sides, "_git", fake_git)
+    side = parse_side("base", f"{package_repo}@HEAD")
+    exported = export_revision(side, destination)
+    assert not any(victim.iterdir())
+    assert not (exported / "a").is_symlink()
+    assert not (exported / "b").is_symlink()
+    # A member whose own path leaves the export is refused, as one line.
+    archive = _archive(("pkg/../../escape", "", b"e"))
+    with pytest.raises(SideError, match=r"^base: .*@HEAD: cannot unpack: "):
+        export_revision(side, tmp_path / "y")
+    assert not (tmp_path / "escape").exists()
+
+
+def _export_archive(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+    archive: bytes,
+    destination: Path | None = None,
+) -> tuple[Path, Path]:
+    """*archive* exported as ``package_repo@HEAD``'s to *destination*
+    (``tmp_path / "x"``), with or without the ``data`` filter; returns the
+    package exported and the log."""
+    if not data_filter:
+        monkeypatch.setattr(sides, "_DATA_FILTER", None)
+    git = sides._git
+
+    def fake_git(directory: Path, *args: str) -> bytes:
+        return archive if args[0] == "archive" else git(directory, *args)
+
+    monkeypatch.setattr(sides, "_git", fake_git)
+    log = tmp_path / "base.log"
+    exported = export_revision(
+        parse_side("base", f"{package_repo}@HEAD"),
+        tmp_path / "x" if destination is None else destination,
+        log,
+    )
+    return exported, log
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_leaving_the_export_once_another_is_written_is_removed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # ``x`` stays inside while ``d`` is missing, and leaves once ``d -> .``
+    # is written: no filter looks back (#3939).
+    exported, log = _export_archive(
+        package_repo,
+        tmp_path,
+        monkeypatch,
+        data_filter,
+        _archive(
+            ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+            ("pkg/x", "d/../..", b""),
+            ("pkg/d", ".", b""),
+        ),
+    )
+    root = os.path.realpath(tmp_path / "x")
+    for name in ("x", "d"):
+        if os.path.lexists(exported / name):
+            real = os.path.realpath(exported / name)
+            assert os.path.commonpath([root, real]) == root, name
+    assert os.readlink(exported / "d") == "."
+    if not data_filter:
+        # A ``data`` filter that normalises a link's target (CPython's 2025
+        # tarfile fixes) writes ``x -> ..`` instead, which stays inside.
+        assert not os.path.lexists(exported / "x")
+        assert log.read_text().splitlines() == [
+            "skipped a link out of the export: pkg/x -> d/../..",
+        ]
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_leaving_once_another_is_removed_is_removed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # ``a`` leaves once ``z -> .`` is written; ``b`` stays inside through
+    # ``a``, and leaves once ``a`` is removed: a single walk kept it (#3939).
+    (package_repo / "inside").mkdir()
+    (package_repo / "inside" / "f").write_text("f\n")
+    (package_repo / "a").symlink_to("z/../../q/r/s/t")
+    (package_repo / "b").symlink_to("a/../../../../x/pkg/inside")
+    (package_repo / "z").symlink_to(".")
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "links")
+    if not data_filter:
+        monkeypatch.setattr(sides, "_DATA_FILTER", None)
+    log = tmp_path / "base.log"
+    try:
+        exported = export_revision(
+            parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x", log
+        )
+    except SideError as exc:
+        # CPython's ``data`` filter may refuse a link leaving through others.
+        assert data_filter, exc
+        assert "cannot unpack" in str(exc)
+    else:
+        root = os.path.realpath(tmp_path / "x")
+        for name in ("a", "b", "z"):
+            if os.path.lexists(exported / name):
+                real = os.path.realpath(exported / name)
+                assert os.path.commonpath([root, real]) == root, name
+    if not data_filter:
+        assert not os.path.lexists(exported / "a")
+        assert not os.path.lexists(exported / "b")
+        assert sorted(log.read_text().splitlines()) == [
+            "skipped a link out of the export: pkg/a -> z/../../q/r/s/t",
+            "skipped a link out of the export: pkg/b -> a/../../../../x/pkg/inside",
+        ]
+
+
+def _links_out(root: Path) -> list[str]:
+    """The symbolic links under *root* that resolve out of it."""
+    real = os.path.realpath(root)
+    return [
+        str(path)
+        for path in root.rglob("*")
+        if path.is_symlink()
+        and os.path.commonpath([real, os.path.realpath(path)]) != real
+    ]
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_links_out_of_a_relative_export_are_removed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # The walk joined a relative destination to its real path: it found
+    # nothing, and removed nothing (#3939).
+    monkeypatch.chdir(tmp_path)
+    exported, log = _export_archive(
+        package_repo,
+        tmp_path,
+        monkeypatch,
+        data_filter,
+        _archive(
+            ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+            ("pkg/x", "d/../..", b""),
+            ("pkg/d", ".", b""),
+        ),
+        Path("w", "x"),
+    )
+    assert _links_out(tmp_path / "w" / "x") == []
+    if not data_filter:
+        assert not os.path.lexists(exported / "x")
+        assert log.read_text().splitlines() == [
+            "skipped a link out of the export: pkg/x -> d/../..",
+        ]
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_links_out_of_an_export_that_failed_are_removed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # The walk ran only after an extraction that succeeded (#3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/x", "d/../..", b""),
+        ("pkg/d", ".", b""),
+        ("pkg/x/evil", "", b"evil"),
+    )
+    try:
+        _export_archive(package_repo, tmp_path, monkeypatch, data_filter, archive)
+    except SideError as exc:
+        assert "cannot unpack" in str(exc)
+    else:
+        # A ``data`` filter that normalises ``x`` to ``..`` lets ``evil``
+        # in, inside.
+        assert data_filter
+    assert _links_out(tmp_path / "x") == []
+    assert not (tmp_path / "evil").exists()
+    if not data_filter:
+        assert not os.path.lexists(tmp_path / "x" / "pkg" / "x")
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["walk", "extraction"])
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_long_chain_of_links_is_not_a_traceback(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+    reverse: bool,
+) -> None:
+    # ``realpath`` recurses on Python 3.10-3.12: a RecursionError was a
+    # traceback and exit 1 (#3939). A later Python exports the chain. In
+    # order, each link is checked dangling and the walk resolves the chain;
+    # reversed, the extraction does.
+    links = [(f"pkg/l{i}", f"l{i + 1}", b"") for i in range(1500)]
+    if reverse:
+        links.reverse()
+    archive = _archive(("pkg/pyproject.toml", "", b"[project]\nname='p'\n"), *links)
+    try:
+        _export_archive(package_repo, tmp_path, monkeypatch, data_filter, archive)
+    except SideError as exc:
+        assert "cannot unpack" in str(exc)
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_loop_of_links_is_kept(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # It reaches nothing, and the ``data`` filter keeps it: the strict
+    # ``realpath`` refused it, exit 2 (#3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/s", "s", b""),
+        ("pkg/a", "b", b""),
+        ("pkg/b", "a", b""),
+    )
+    exported, log = _export_archive(
+        package_repo, tmp_path, monkeypatch, data_filter, archive
+    )
+    assert {name: os.readlink(exported / name) for name in ("s", "a", "b")} == {
+        "s": "s",
+        "a": "b",
+        "b": "a",
+    }
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_through_a_file_is_kept(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # It reaches nothing, and the ``data`` filter keeps it: the strict
+    # ``realpath`` refused it (ENOTDIR), exit 2 (#3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/a", "zz/x", b""),
+        ("pkg/zz", "", b"a file"),
+    )
+    exported, log = _export_archive(
+        package_repo, tmp_path, monkeypatch, data_filter, archive
+    )
+    assert os.readlink(exported / "a") == "zz/x"
+    assert (exported / "zz").read_bytes() == b"a file"
+    assert not log.exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os.path, "ALLOW_MISSING"), reason="realpath is not strict"
+)
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_that_cannot_be_resolved_is_refused(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # A name too long was taken for no link (CVE-2025-4517, #3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/l", "n" * 300, b""),
+    )
+    with pytest.raises(SideError, match="cannot unpack: .*too long"):
+        _export_archive(package_repo, tmp_path, monkeypatch, data_filter, archive)
+
+
+def test_the_extractions_error_wins_over_the_walks(
+    package_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def walk(destination: Path, skipped: list[str]) -> None:
+        raise OSError("the walk failed")
+
+    monkeypatch.setattr(sides, "_remove_links_out", walk)
+    archive = _archive(("pkg/../../escape", "", b"e"))
+    with pytest.raises(SideError, match="would be written out of") as raised:
+        _export_archive(package_repo, tmp_path, monkeypatch, True, archive)
+    assert "the walk failed" not in str(raised.value)
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_hard_link_is_skipped(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # One to a skipped link was extracted again from the archive, unfiltered,
+    # by tarfile (#3939). git archive writes none.
+    victim = tmp_path / "victim"
+    victim.write_text("victim\n")
+    exported, log = _export_archive(
+        package_repo,
+        tmp_path,
+        monkeypatch,
+        data_filter,
+        _archive(
+            ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+            ("pkg/a", str(victim), b""),
+            ("pkg/h", "hard:pkg/a", b""),
+            ("pkg/i", "hard:pkg/pyproject.toml", b""),
+        ),
+    )
+    assert not os.path.lexists(exported / "a")
+    assert not os.path.lexists(exported / "h")
+    assert not os.path.lexists(exported / "i")
+    assert victim.read_text() == "victim\n"
+    assert log.read_text().splitlines() == [
+        f"skipped a link out of the export: pkg/a -> {victim}",
+        "skipped a hard link: pkg/h -> pkg/a",
+        "skipped a hard link: pkg/i -> pkg/pyproject.toml",
+    ]
+
+
+def test_a_revision_with_an_absolute_link_is_installed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (package_repo / "host").symlink_to(tmp_path)
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "link")
+    installed: list[Path] = []
+
+    def install(package: Path, target: Path, log: Path) -> None:
+        installed.append(package)
+        raise SideError("stop before the run")
+
+    monkeypatch.setattr(sides, "install_package", install)
+    workdir = tmp_path / "work"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    code = cli.main(
+        [f"{package_repo}@HEAD", str(runs), "scenario=x", "--workdir", str(workdir)]
+    )
+    assert code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "scenario-difftest: stop before the run"
+    )
+    assert installed == [(workdir / "base" / "source" / "pkg").resolve()]
+    assert "pkg/host" in (workdir / "base.log").read_text()
+
+
+def test_a_side_that_cannot_be_prepared_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An OSError preparing a side was a traceback and exit 1 (#3939).
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    (workdir / "base").write_text("not a directory")
+    with pytest.raises(SideError, match=r"^base: .*pkg: cannot prepare: "):
+        run_side(parse_side("base", str(package)), ["scenario=x"], workdir, tmp_path)
+    code = cli.main(
+        [str(package), str(package), "scenario=x", "--workdir", str(workdir)]
+    )
+    assert code == 2
+    err = capsys.readouterr().err.splitlines()
+    assert err[-1].startswith("scenario-difftest: base: ")
+    assert "cannot prepare" in err[-1]
 
 
 # --- on mini-carla ------------------------------------------------------------
