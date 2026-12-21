@@ -11,7 +11,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "35.0.5"
+   "version": "35.0.6"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
@@ -81,17 +81,9 @@
    "source": "pypi",
    "version": "1.2.4"
   },
-  "pyxodr": {
-   "source": "pypi",
-   "version": "0.1.3"
-  },
   "pyyaml": {
    "source": "pyodide",
    "version": "6.0.3"
-  },
-  "rich": {
-   "source": "pyodide",
-   "version": "14.3.3"
   },
   "scipy": {
    "source": "pyodide",
@@ -101,17 +93,13 @@
    "source": "pypi",
    "version": "3.1.0"
   },
-  "shapely": {
-   "source": "pyodide",
-   "version": "2.1.2"
-  },
   "simple-lanelet2": {
    "source": "pypi",
    "version": "1.5.0"
   },
   "stl-driver": {
    "source": "local",
-   "version": "35.0.5"
+   "version": "35.0.6"
   },
   "tqdm": {
    "source": "pyodide",
@@ -142,7 +130,6 @@
   "autoware-carla-scenario-rerun"
  ],
  "skipped": {
-  "matplotlib": "pyxodr's plotting only: the worker stands matplotlib_stub.py in for it",
   "pytest": "the framework's pytest fixtures: never imported by a run",
   "z3-solver": "the sweeper's constraint solver: a preview runs one concrete document, and never imports it"
  }

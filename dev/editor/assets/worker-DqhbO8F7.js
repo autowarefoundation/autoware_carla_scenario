@@ -1,7 +1,7 @@
 async function e(e){let t=new Uint8Array(e,0,Math.min(2,e.byteLength));if(t[0]===31&&t[1]===139){let t=new Blob([e]).stream().pipeThrough(new DecompressionStream(`gzip`));return new Uint8Array(await new Response(t).arrayBuffer())}return new Uint8Array(e)}const t=64*2**20;function n(e,t){return new Promise((n,r)=>e.syncfs(t,e=>e?r(e):n()))}var r=class e{fs;log;saving=Promise.resolve();constructor(e,t){this.fs=e,this.log=t}static async open(t,r,i){let a=t.filesystems.IDBFS;if(!a||typeof indexedDB>`u`)return i(`derived cache: no IndexedDB, kept in memory`),null;let o=!1;try{t.mkdirTree(r),t.mount(a,{},r),o=!0,await n(t,!0)}catch(e){if(i(`derived cache: IndexedDB not used (${String(e)}), kept in memory`),o)try{t.unmount(r)}catch{}return null}return i(`derived cache: ${r} read from IndexedDB`),new e(t,i)}save(e){return this.saving=this.saving.then(async()=>{try{this.log(`derived cache: pruned ${e()}`),await n(this.fs,!1)}catch(e){this.log(`derived cache: not saved (${String(e)})`)}}),this.saving}settled(){return this.saving}},i=`"""The preview worker's side of Python: set up once, then run documents.
 
 The worker (\`\`worker.ts\`\`) loads Pyodide and the bundled wheels, writes this
-file, \`\`grpc_stub.py\`\` and \`\`matplotlib_stub.py\`\` into \`\`/preview/\`\` and runs it; then each run calls
+file and \`\`grpc_stub.py\`\` into \`\`/preview/\`\` and runs it; then each run calls
 :func:\`run\` with the document and the map files it wrote, and
 :func:\`prune_derived\` before the worker saves :func:\`derived_dir\` to
 IndexedDB.  The run itself is
@@ -37,23 +37,6 @@ def _install_grpc_stub() -> bool:
     return True
 
 
-def _install_matplotlib_stub() -> bool:
-    """Stand matplotlib_stub.py in for \`\`matplotlib\`\`, which pyxodr imports
-    for plotting only and the bundle leaves out (see matplotlib_stub.py).
-    Whether it did."""
-    if importlib.util.find_spec("matplotlib") is not None:
-        return False
-    stub_dir = ROOT / "stubs" / "matplotlib"
-    stub_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "matplotlib_stub.py", stub_dir / "__init__.py")
-    if str(ROOT / "stubs") not in sys.path:
-        sys.path.append(str(ROOT / "stubs"))
-    # The finder for stubs/ may have listed it before the directory above
-    # was made (find_spec, within the file system's mtime resolution).
-    importlib.invalidate_caches()
-    return True
-
-
 def setup() -> str:
     """Prepare the interpreter; what it set up, as JSON."""
     # The run's home and temporary files live in the in-memory file system.
@@ -63,15 +46,14 @@ def setup() -> str:
     return json.dumps(
         {
             "grpc_stub": _install_grpc_stub(),
-            "matplotlib_stub": _install_matplotlib_stub(),
         }
     )
 
 
 def derived_dir() -> str:
-    """Where the framework keeps what it derives from a map (the OpenDRIVE
-    roads pyxodr builds, the Lanelet2 z offset), which the worker keeps in
-    IndexedDB across page loads.  Read after :func:\`setup\`, which sets the
+    """Where the framework keeps what it derives from a map
+    (\`\`maps.cache.DERIVED_SUBDIR\`\`), which the worker keeps in IndexedDB
+    across page loads.  Read after :func:\`setup\`, which sets the
     home it lies under."""
     from autoware_carla_scenario.maps.cache import DERIVED_SUBDIR, map_root
 
@@ -80,7 +62,7 @@ def derived_dir() -> str:
 
 def prune_derived(budget_bytes: int) -> str:
     """Keep :func:\`derived_dir\` within *budget_bytes*, the least recently
-    used files (the oldest mtime: a road-network entry read is touched)
+    used files (the oldest mtime)
     removed first: walking from the newest, the first file that does not fit
     and every file older than it go, even a smaller one that would still fit.
     What it kept and removed, as JSON."""
@@ -355,76 +337,9 @@ class _Experimental:
 
 
 experimental = _Experimental()
-`,o=`"""matplotlib, as far as the preview needs it: names, and nothing to draw.
-
-pyxodr, which the framework reads OpenDRIVE maps with, imports
-\`\`matplotlib.pyplot\`\` (and \`\`patches\`\` and \`\`text\`\`) at the top of its road
-modules, for its \`\`plot*\`\` methods and their \`\`plt.Axes\`\` annotations.  The
-preview never plots, so the bundle leaves matplotlib and its dependency
-closure out (about 9 MB: web_editor/pyodide/bundle.py, \`\`EXCLUDED\`\`) and the
-worker installs this module as \`\`matplotlib\`\` when no \`\`matplotlib\`\` is
-importable (boot.py).
-
-Every name these modules are asked for is a class that cannot be used:
-subclassing it or naming it in an annotation works, and creating one or
-calling it raises, so a run that does plot fails with a message saying why.
-"""
-
-from __future__ import annotations
-
-import sys
-import types
-from typing import Any, NoReturn
-
-__version__ = "0.0.0+acs-preview-stub"
-
-#: The submodules pyxodr imports.
-SUBMODULES = ("pyplot", "patches", "text")
-
-
-def _unavailable(qualname: str) -> NoReturn:
-    raise RuntimeError(
-        f"{qualname}: matplotlib is not installed in the Scenario Editor's "
-        "preview (nothing in a preview run plots)"
-    )
-
-
-class _Unavailable:
-    """A matplotlib name: usable as a base class or an annotation only."""
-
-    _qualname = "matplotlib"
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        _unavailable(type(self)._qualname)
-
-
-def _name(module: str, attr: str) -> type:
-    qualname = f"{module}.{attr}"
-    return type(attr, (_Unavailable,), {"_qualname": qualname, "__module__": module})
-
-
-def _module(name: str) -> types.ModuleType:
-    module = types.ModuleType(name)
-    cache: dict[str, type] = {}
-
-    def __getattr__(attr: str) -> type:
-        if attr.startswith("__"):
-            raise AttributeError(attr)
-        if attr not in cache:
-            cache[attr] = _name(name, attr)
-        return cache[attr]
-
-    module.__getattr__ = __getattr__  # type: ignore[method-assign]
-    return module
-
-
-for _sub in SUBMODULES:
-    _full = f"{__name__}.{_sub}"
-    sys.modules[_full] = _module(_full)
-    globals()[_sub] = sys.modules[_full]
-`;let s=[];function c(e){s.push(e),s.length>800&&(s=s.slice(-400))}let l=null;async function u(e,t,n){l??=d(e,t,n);try{return await l}catch(e){throw l=null,e}}async function d(e,t,n=!0){t(`Loading Python (Pyodide)…`);let s=await fetch(`${e}bundle.json`);if(!s.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${s.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let l=await s.json(),u=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,l),{loadPyodide:d}=await import(
+`;let o=[];function s(e){o.push(e),o.length>800&&(o=o.slice(-400))}let c=null;async function l(e,t,n){c??=u(e,t,n);try{return await c}catch(e){throw c=null,e}}async function u(e,t,n=!0){t(`Loading Python (Pyodide)…`);let o=await fetch(`${e}bundle.json`);if(!o.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${o.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let c=await o.json(),l=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,c),{loadPyodide:u}=await import(
 /* @vite-ignore */
-`${u.indexURL}pyodide.mjs`),f=await d({...u,stdout:c,stderr:c});t(`Installing the framework and its dependencies…`),await f.loadPackage(l.roots,{messageCallback:e=>{c(e),e.startsWith(`Loading `)&&t(e)}}),f.FS.mkdirTree(`/preview/maps`),f.FS.writeFile(`/preview/boot.py`,i),f.FS.writeFile(`/preview/grpc_stub.py`,a),f.FS.writeFile(`/preview/matplotlib_stub.py`,o),f.runPython(`import sys; sys.path.insert(0, '/preview')`);let p=f.pyimport(`boot`);return c(`setup: ${p.setup()}`),n?(t(`Reading the map's cached data…`),{py:f,boot:p,cache:await r.open(f.FS,p.derived_dir(),c)}):{py:f,boot:p,cache:null}}async function f(e){if(!l)throw Error(`no run to convert again`);let{py:t,boot:n}=await l;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function p(n,r){let{py:i,boot:a,cache:o}=await u(n.wheels,r,n.cache??!0);await o?.settled(),s=[],i.FS.writeFile(`/preview/document.yaml`,n.document),i.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),i.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),r(`Running the scenario…`);let c=JSON.parse(a.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`)),l=c.recording?i.FS.readFile(c.recording).slice():null;o?.save(()=>a.prune_derived(t));let d={};if(n.returnRun){let e=i.FS;for(let t of[c.trajectory,m(c)])t&&(d[t.split(`/`).pop()]=e.readFile(t,{encoding:`utf8`}))}return{result:c,recording:l,log:s.slice(-400).join(`
-`),...n.returnRun?{run:d}:{}}}function m(e){let t=e.files.find(e=>e.endsWith(`_result.json`));return t?`${e.run_dir}/${t}`:null}function h(e,t){e.runPython(`import shutil; shutil.rmtree(${JSON.stringify(t)}, ignore_errors=True)`)}const g=`/upgrade/package`;async function _(e,t){let{py:n,boot:r}=await u(e.wheels,t,!0);h(n,g);for(let[t,r]of Object.entries(e.files)){let e=`${g}/${t}`;n.FS.mkdirTree(e.slice(0,e.lastIndexOf(`/`))),n.FS.writeFile(e,r)}t(`Upgrading the package…`),s=[];let i=r.upgrade(g,e.template),a=JSON.parse(i),o={};for(let e of[...a.added,...a.updated])o[e]=n.FS.readFile(`${g}/${e}`).slice();return{summary:i,files:o}}async function v(e){if(!l)throw Error(`no run to compare with`);let{py:t,boot:n}=await l,r=`/compare/before`;h(t,r),t.FS.mkdirTree(r);for(let[n,i]of Object.entries(e.before)){if(n.includes(`/`))throw Error(`not a file name: ${n}`);t.FS.writeFile(`${r}/${n}`,i)}return n.compare(r,`/preview/run`)}function y(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let t=e.data,n=(e,t=[])=>self.postMessage(e,t);try{let e=e=>n({type:`progress`,id:t.id,message:e});if(t.type===`upgrade`){let r=await _(t,e);n({type:`upgraded`,id:t.id,...r},Object.values(r.files).map(e=>e.buffer));return}if(t.type===`compare`){n({type:`compared`,id:t.id,comparison:await v(t)});return}if(t.type===`relabel`){let e=await f(t);n({type:`recording`,id:t.id,recording:e},[e.buffer]);return}let r=await p(t,e);n({type:`ok`,id:t.id,...r},r.recording?[r.recording.buffer]:[])}catch(e){n({type:`error`,id:t.id,message:`${y(e)}
-${s.slice(-40).join(`
+`${l.indexURL}pyodide.mjs`),d=await u({...l,stdout:s,stderr:s});t(`Installing the framework and its dependencies…`),await d.loadPackage(c.roots,{messageCallback:e=>{s(e),e.startsWith(`Loading `)&&t(e)}}),d.FS.mkdirTree(`/preview/maps`),d.FS.writeFile(`/preview/boot.py`,i),d.FS.writeFile(`/preview/grpc_stub.py`,a),d.runPython(`import sys; sys.path.insert(0, '/preview')`);let f=d.pyimport(`boot`);return s(`setup: ${f.setup()}`),n?(t(`Reading the map's cached data…`),{py:d,boot:f,cache:await r.open(d.FS,f.derived_dir(),s)}):{py:d,boot:f,cache:null}}async function d(e){if(!c)throw Error(`no run to convert again`);let{py:t,boot:n}=await c;return t.FS.readFile(n.relabel(e.trajectory,e.lightLabels)).slice()}async function f(n,r){let{py:i,boot:a,cache:s}=await l(n.wheels,r,n.cache??!0);await s?.settled(),o=[],i.FS.writeFile(`/preview/document.yaml`,n.document),i.FS.writeFile(`/preview/maps/map.xodr`,n.xodr),i.FS.writeFile(`/preview/maps/map.osm`,await e(n.osm)),r(`Running the scenario…`);let c=JSON.parse(a.run(`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`)),u=c.recording?i.FS.readFile(c.recording).slice():null;s?.save(()=>a.prune_derived(t));let d={};if(n.returnRun){let e=i.FS;for(let t of[c.trajectory,p(c)])t&&(d[t.split(`/`).pop()]=e.readFile(t,{encoding:`utf8`}))}return{result:c,recording:u,log:o.slice(-400).join(`
+`),...n.returnRun?{run:d}:{}}}function p(e){let t=e.files.find(e=>e.endsWith(`_result.json`));return t?`${e.run_dir}/${t}`:null}function m(e,t){e.runPython(`import shutil; shutil.rmtree(${JSON.stringify(t)}, ignore_errors=True)`)}const h=`/upgrade/package`;async function g(e,t){let{py:n,boot:r}=await l(e.wheels,t,!0);m(n,h);for(let[t,r]of Object.entries(e.files)){let e=`${h}/${t}`;n.FS.mkdirTree(e.slice(0,e.lastIndexOf(`/`))),n.FS.writeFile(e,r)}t(`Upgrading the package…`),o=[];let i=r.upgrade(h,e.template),a=JSON.parse(i),s={};for(let e of[...a.added,...a.updated])s[e]=n.FS.readFile(`${h}/${e}`).slice();return{summary:i,files:s}}async function _(e){if(!c)throw Error(`no run to compare with`);let{py:t,boot:n}=await c,r=`/compare/before`;m(t,r),t.FS.mkdirTree(r);for(let[n,i]of Object.entries(e.before)){if(n.includes(`/`))throw Error(`not a file name: ${n}`);t.FS.writeFile(`${r}/${n}`,i)}return n.compare(r,`/preview/run`)}function v(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let t=e.data,n=(e,t=[])=>self.postMessage(e,t);try{let e=e=>n({type:`progress`,id:t.id,message:e});if(t.type===`upgrade`){let r=await g(t,e);n({type:`upgraded`,id:t.id,...r},Object.values(r.files).map(e=>e.buffer));return}if(t.type===`compare`){n({type:`compared`,id:t.id,comparison:await _(t)});return}if(t.type===`relabel`){let e=await d(t);n({type:`recording`,id:t.id,recording:e},[e.buffer]);return}let r=await f(t,e);n({type:`ok`,id:t.id,...r},r.recording?[r.recording.buffer]:[])}catch(e){n({type:`error`,id:t.id,message:`${v(e)}
+${o.slice(-40).join(`
 `)}`})}};
