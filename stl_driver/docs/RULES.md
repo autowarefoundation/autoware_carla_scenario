@@ -669,7 +669,12 @@ it plans on the route shifted to where the ego already is, reporting
 `lane_change_held` -- until that side's indicator has been lit for
 `lane_change_lead_s` (3 s).  An ego the runtime starts beside its route
 (`route.ego_spawn_d_lane`) is shown the route's own lane, so it signals and
-then moves across the same way.
+then moves across the same way.  The hold is for the move the ego makes
+now, so it holds while a pass is waited out too: the ego then drives the
+route as published, and a lane change the route asks for -- measured, as
+the pass's move is, from the ego's own lane -- waits for its side's
+indicator however the stopped thing ahead is judged (a wall at the kerb
+reads as a parked vehicle).
 
 The command changes only when the choice does; the runtime holds the last
 one.
