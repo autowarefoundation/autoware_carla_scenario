@@ -5,6 +5,7 @@ in-process ``mem://`` bus."""
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 import os
 import threading
@@ -3111,6 +3112,163 @@ def test_an_ecu_that_does_not_answer_fails_the_run(world: _World, dbc: Path) -> 
         thread.join(timeout=5.0)
         bridge.close()
         ecu.close()
+
+
+def _refused_periodic_config(url: str, dbc: Path, **extra: Any) -> dict[str, Any]:
+    """A device whose second periodic message hilspy refuses: Wake has no
+    GenMsgCycleTime, and no period is given (issue #3897)."""
+    document = _hils_config(url, dbc, **extra)
+    document["devices"]["can"]["messages"].append({"name": "Wake", "fields": {"On": 1}})
+    return document
+
+
+def test_a_refused_periodic_message_fails_the_run_and_the_bridge_serves_on(
+    world: _World, dbc: Path
+) -> None:
+    """Issue #3897: the run gets an ``error`` naming the message, rather than
+    timing out; the periodic messages already started stop, no scenario is
+    left active, and the bridge serves the next run."""
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig, HilsEgoEntity
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    url = _mem()
+    ecu = _Ecu(url, dbc)
+    bridge = HilsBridge(
+        parse_config(_refused_periodic_config(url, dbc)), carla_module=_carla(world)
+    )
+    thread = threading.Thread(target=bridge.run, daemon=True)
+    thread.start()
+    try:
+        assert _until(lambda: bridge.link_address is not None)
+        host, port = bridge.link_address  # type: ignore[misc]
+        for _ in range(2):  # the bridge serves the next run too
+            entity = HilsEgoEntity(HilsEgoConfig(host=host, port=port))
+            entity._vehicle = world.actors[0]  # type: ignore[assignment]
+            entity.on_scenario_start(world)  # type: ignore[arg-type]
+            assert _until(
+                lambda: (
+                    entity.on_tick(world, 0.0),  # type: ignore[func-returns-value, arg-type]
+                    entity.termination_requested,
+                )[1],
+                world,
+            )
+            reason = str(entity.termination_reason)
+            assert "can: Wake cannot be sent periodically" in reason
+            assert "the scenario does not start" in reason
+            assert not entity.is_initialized
+            assert not bridge.active and bridge.ego is None
+            entity.on_scenario_end(world)  # type: ignore[arg-type]
+        assert thread.is_alive()
+        # VehicleSpeed, started before Wake was refused, is no longer sent;
+        # nor did a scenario_start step run.
+        speeds = _settled(
+            lambda: sum(1 for m in ecu.received if m.name == "VehicleSpeed")
+        )
+        time.sleep(0.2)
+        assert sum(1 for m in ecu.received if m.name == "VehicleSpeed") == speeds
+        assert ("Wake", {"On": 1}) not in ecu.names()
+    finally:
+        bridge.stop()
+        thread.join(timeout=5.0)
+        bridge.close()
+        ecu.close()
+
+
+def test_a_refused_periodic_message_stops_the_devices_started_before_it(
+    world: _World, dbc: Path
+) -> None:
+    """Issue #3897: a message device listed before the refused one has its
+    periodic messages started first; the refusal stops them too."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge, HilsStepError
+
+    url, first_url = _mem(), _mem()
+    ecu, first_ecu = _Ecu(url, dbc), _Ecu(first_url, dbc)
+    document = _refused_periodic_config(url, dbc, runner={"listen": None})
+    document["devices"] = {
+        "first": {
+            "url": first_url,
+            "codec": f"dbc:{dbc}",
+            "messages": [
+                {
+                    "name": "VehicleSpeed",
+                    "period": 0.05,
+                    "fields": {"Speed": "$speed_kmh"},
+                }
+            ],
+        },
+        **document["devices"],
+    }
+    bridge = HilsBridge(parse_config(document), carla_module=_carla(world))
+    bridge.startup()
+    bridge.connect()
+    try:
+        assert [d.spec.name for d in bridge._messages] == ["first", "can"]
+        with pytest.raises(
+            HilsStepError, match="can: Wake cannot be sent periodically"
+        ):
+            bridge._begin(world.actors[0], "")
+        assert not bridge.active and bridge.ego is None
+        assert all(not d._periodics for d in bridge._messages)
+        speeds = _settled(
+            lambda: sum(1 for m in first_ecu.received if m.name == "VehicleSpeed")
+        )
+        time.sleep(0.2)
+        assert sum(1 for m in first_ecu.received if m.name == "VehicleSpeed") == speeds
+    finally:
+        bridge.close()
+        ecu.close()
+        first_ecu.close()
+
+
+def test_a_refused_periodic_message_does_not_stop_a_bridge_without_a_run(
+    world: _World,
+    dbc: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #3897, without a run link: the ego appearing does not start a
+    scenario, and the error does not escape :meth:`HilsBridge.run`."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    caplog.set_level(logging.ERROR)
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    url = _mem()
+    ecu = _Ecu(url, dbc)
+    bridge = bridge_module.HilsBridge(
+        parse_config(_refused_periodic_config(url, dbc, runner={"listen": None})),
+        carla_module=_carla(world),
+    )
+    escaped: List[BaseException] = []
+
+    def run() -> None:
+        try:
+            bridge.run()
+        except BaseException as exc:  # noqa: BLE001 - what escapes is the bug
+            escaped.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        assert _until(lambda: bridge._world is not None)
+        assert _until(
+            lambda: "can: Wake cannot be sent periodically" in caplog.text, world
+        )
+        for _ in range(20):
+            world.tick()
+            time.sleep(0.02)
+        assert escaped == [] and thread.is_alive()
+        assert not bridge.active and bridge.ego is None
+        speeds = _settled(
+            lambda: sum(1 for m in ecu.received if m.name == "VehicleSpeed")
+        )
+        time.sleep(0.2)
+        assert sum(1 for m in ecu.received if m.name == "VehicleSpeed") == speeds
+    finally:
+        bridge.stop()
+        thread.join(timeout=5.0)
+        bridge.close()
+        ecu.close()
+    assert escaped == []
 
 
 def test_a_failed_runs_ego_does_not_start_a_scenario_of_the_bridges(

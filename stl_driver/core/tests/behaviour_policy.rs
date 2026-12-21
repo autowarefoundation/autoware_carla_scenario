@@ -572,6 +572,64 @@ fn the_side_of_a_pass_is_signalled_while_it_waits() {
     assert!(scalar(&output, "lane_change_m") < -1.5);
 }
 
+/// The ego one lane right of its route, a car parked in the route's lane
+/// ahead -- or a wall the passing rules take for one: while its pass is
+/// waited out, the move across to the route is still held until the
+/// indicator has been lit for `lane_change_lead_s`. (The pending pass let
+/// the ego drive straight for the route, the indicator lit a step before.)
+#[test]
+fn a_lane_change_waits_for_its_indicator_while_a_pass_is_pending() {
+    let route: Vec<P2> = (0..150).map(|i| [i as f64 * 2.0 - 4.0, 3.5]).collect();
+    let car = stopped_car(ahead_of_bumper() + 6.0, 3.5 + 0.9, 0.0);
+    let input = |t_s: f64| {
+        let mut input = context(&with_z(&route), 6.0, TIME_NOW_US + (t_s * 1e6) as i64);
+        input.actors = vec![car];
+        input.speed_limit_mps = 13.9;
+        input
+    };
+    let mut driver = StlDriver::new(config()).unwrap();
+    let first = driver.step(&input(0.0));
+    assert_eq!(scalar(&first, "passing"), 0.0);
+    assert_eq!(scalar(&first, "pass_obstacle_parked"), 1.0);
+    assert_eq!(first.turn_indicator, TurnIndicator::EnableLeft);
+    assert_eq!(scalar(&first, "lane_change_held"), 1.0);
+    assert!(plan_end_y(&first).abs() < 0.3, "{}", plan_end_y(&first));
+    let mut t = 0.0;
+    while t < 2.85 {
+        t += 0.1;
+        let held = driver.step(&input(t));
+        assert_eq!(scalar(&held, "passing"), 0.0, "at {t} s");
+        assert_eq!(scalar(&held, "lane_change_held"), 1.0, "at {t} s");
+        assert!(
+            plan_end_y(&held).abs() < 0.3,
+            "at {t} s: {}",
+            plan_end_y(&held)
+        );
+    }
+    let across = driver.step(&input(3.0));
+    assert!(across.scalar("lane_change_held").is_none());
+    assert!(plan_end_y(&across) > 1.5, "{}", plan_end_y(&across));
+}
+
+/// An ego on its way back to its lane after going round one car is not
+/// held where it is by the pending pass of the next: the hold is for a
+/// move out of its lane, measured from that lane.
+#[test]
+fn a_pending_pass_does_not_hold_an_ego_on_its_way_back_to_its_lane() {
+    let route = with_z(&straight_route(300.0, 2.0));
+    let mut driver = StlDriver::new(config()).unwrap();
+    // Its lane is the route's; it is 2 m right of it, coming back.
+    driver.memory_mut().lane_anchor_m = Some(0.0);
+    let shifted: Vec<[f64; 3]> = route.iter().map(|p| [p[0], p[1] + 2.0, p[2]]).collect();
+    let mut input = context(&shifted, 6.0, TIME_NOW_US);
+    input.actors = vec![stopped_car(ahead_of_bumper() + 6.0, 2.0 + 0.9, 0.0)];
+    input.speed_limit_mps = 13.9;
+    let output = driver.step(&input);
+    assert_eq!(scalar(&output, "passing"), 0.0);
+    assert_eq!(scalar(&output, "pass_obstacle_parked"), 1.0);
+    assert!(output.scalar("lane_change_held").is_none());
+}
+
 /// The way round a car parked 0.9 m left of the route, 10 m ahead, on the
 /// right, is it clear of a car at `(x, y)` moving at `velocity`?
 fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
