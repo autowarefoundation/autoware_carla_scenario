@@ -367,6 +367,8 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
     found_builtins = set(builtins)
     plugins_loaded = registry._plugins_loaded
     runner_imported = _RUNNER_MODULE in sys.modules
+    framework_conf_dir = registry._FRAMEWORK_CONF_DIR
+    runner_path = framework_conf_dir.parent / "run.py"
     yield
     new_builtins = set(builtins) - found_builtins
     for table, copy in zip(tables, found):
@@ -375,14 +377,15 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
         table.update(copy)
         table.update(kept)
     conf_dirs[:] = found_conf_dirs
-    framework_conf_dir = registry._FRAMEWORK_CONF_DIR
-    runner = sys.modules.get(_RUNNER_MODULE)
-    # The real runner, not a stand-in a test put in sys.modules (the
-    # test's monkeypatch may be torn down after this fixture): its first
-    # import, during this test, registered the framework's directory.
+    runner_file = getattr(sys.modules.get(_RUNNER_MODULE), "__file__", None)
+    # The real runner, told by its file (a test may monkeypatch its
+    # attributes), not a stand-in a test put in sys.modules -- the test's
+    # monkeypatch may be torn down after this fixture: its first import,
+    # during this test, registered the framework's directory.
     if (
         not runner_imported
-        and getattr(runner, "_CONF_DIR", None) == framework_conf_dir
+        and runner_file is not None
+        and Path(runner_file).resolve() == runner_path
         and framework_conf_dir not in conf_dirs
     ):
         conf_dirs.append(framework_conf_dir)

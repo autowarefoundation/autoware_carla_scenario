@@ -469,6 +469,24 @@ def test_the_framework_conf_dir_is_still_registered():
     ) == ["intersection_passing/left_turn"]
 """
 
+_A_FIRST_IMPORT_THEN_A_PATCHED_CONF_DIR = """\
+from autoware_carla_scenario import registry
+from autoware_carla_scenario.scenario_glob import resolve_scenario_glob
+
+
+def test_a_first_import_then_a_patched_conf_dir(monkeypatch, tmp_path):
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setattr(run, "_CONF_DIR", tmp_path / "conf")
+
+
+def test_the_framework_conf_dir_is_still_registered():
+    assert registry._FRAMEWORK_CONF_DIR in registry.get_conf_dirs()
+    assert resolve_scenario_glob(
+        "intersection_passing/left*", registry.get_conf_dirs()
+    ) == ["intersection_passing/left_turn"]
+"""
+
 _A_STAND_IN_FOR_THE_RUNNER = """\
 import sys
 import types
@@ -492,6 +510,8 @@ def test_the_framework_conf_dir_is_not_registered():
     "test_file",
     [
         pytest.param(_FIRST_IMPORT_OF_THE_RUNNER, id="first-import"),
+        # The real runner, though the test patched its attributes.
+        pytest.param(_A_FIRST_IMPORT_THEN_A_PATCHED_CONF_DIR, id="patched"),
         # A stand-in a test put in sys.modules registered nothing: the
         # fixture does not register the directory for it.
         pytest.param(_A_STAND_IN_FOR_THE_RUNNER, id="stand-in"),
