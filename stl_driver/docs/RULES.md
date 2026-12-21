@@ -677,7 +677,7 @@ oncoming lane for good.  That way back goes unsignalled, and
 `lane_change_unsignalled` is 1 in `debug_scalars` while it does.  A pass is
 not put off until its way back could be signalled instead: it needs the
 whole of `offset_settle_m` (32 m or more) past the vehicle to get back, so a
-vehicle parked anywhere within some 70 m of a turn the other way would be
+vehicle parked anywhere within some 80 m of a turn the other way would be
 waited behind for good.  (The way back was signalled, the turn's indicator
 going out a few metres before the junction.)  An ego the runtime starts beside its route
 (`route.ego_spawn_d_lane`) is shown the route's own lane, so it signals and
