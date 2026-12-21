@@ -1286,11 +1286,14 @@ uv run scenario scenario='intersection_passing/*' \
   `Error: --resume-into DIR: ...` and exit 2, before anything is built or
   removed: a directory that does not exist or holds no `batch_results.json`,
   a summary that cannot be read or lists other cases, a SLURM batch's
-  directory, a `--resume-from` past a case it has no result for, a case
-  whose stem is not its scenario class's, and a summary written before
-  batches recorded their cases' stems (resume such a batch into a new
-  directory, without `--resume-into`: which of its outputs belong to the
-  cases run again cannot be told, so nothing is removed). The summary does
+  directory, a `--resume-from` past a case it has no result for, and a
+  summary written before batches recorded their cases' stems (resume such a
+  batch into a new directory, without `--resume-into`: which of its outputs
+  belong to the cases run again cannot be told, so nothing is removed). A
+  case whose stem is not its scenario class's is refused the same way, but
+  only once the scenarios are built and statically checked and the map is
+  resolved (which may fetch it), since the check needs each case's class;
+  that is still before anything is removed or run. The summary does
   not record the command line's overrides: give the ones the batch ran with.
 - If the summary cannot be rewritten before the outputs are removed (a full
   disk, an I/O error), nothing is removed or run: the batch stops with
