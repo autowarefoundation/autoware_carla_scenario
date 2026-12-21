@@ -1167,7 +1167,8 @@ def test_the_hints_quote_a_batch_directory_with_a_space(
     assert f"scenario-slurm status {quoted}" in capsys.readouterr().err
     from autoware_carla_scenario.slurm import submit
 
-    with pytest.raises(FileExistsError) as caught:
+    # A refusal ``scenario`` prints as one ``Error:`` line (#3893).
+    with pytest.raises(submit.SubmitRefusedError) as caught:
         submit.submit_batch(
             scenario_names=["s"],
             cases=[("s", [])],
