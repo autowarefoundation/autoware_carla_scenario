@@ -2597,6 +2597,55 @@ def _batch_on_disk(tmp_path: Path, cases: int = 3) -> BatchLayout:
     return layout
 
 
+def test_resubmit_prints_a_lone_surrogate_in_a_label_as_an_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case's label read from the manifest can hold a lone surrogate (the
+    JSON escape of a file name that is not UTF-8): a strict stdout prints
+    it as a backslash escape in the resubmit line, rather than raise before
+    the cases are submitted (#3913)."""
+    import io
+    import sys
+
+    from autoware_carla_scenario.slurm import cli
+    from autoware_carla_scenario.slurm.manifest import MANIFEST_VERSION
+
+    layout = _batch_on_disk(tmp_path)
+    layout.manifest.write_text(
+        json.dumps(
+            {
+                "version": MANIFEST_VERSION,
+                "cases": [{"index": 0, "label": "caf\udce9#1"}],
+                "launcher": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(slurm_status, "squeue_states", lambda _job: {})
+    submitted: list[list[int]] = []
+
+    def submit_cases(
+        _layout: object,
+        _manifest: object,
+        _settings: object,
+        chosen: list[int],
+        **_kwargs: object,
+    ) -> int:
+        submitted.append(chosen)
+        return 1
+
+    monkeypatch.setattr(cli, "submit_cases", submit_cases)
+    monkeypatch.setattr(cli, "after_submit", lambda *_: 0)
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    assert cli.main(["resubmit", str(layout.batch_dir), "--cases", "0"]) == 0
+    stdout.flush()
+    out = buffer.getvalue().decode("utf-8")
+    assert "Resubmitting 1 case(s): caf\\udce9#1\n" in out
+    assert submitted == [[0]]
+
+
 def test_settings_keep_the_array_within_max_array_size() -> None:
     """#1347: one case a task made an array SLURM's MaxArraySize refused."""
     from autoware_carla_scenario.slurm.settings import (

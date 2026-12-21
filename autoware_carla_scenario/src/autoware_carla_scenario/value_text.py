@@ -10,14 +10,22 @@ such an integer shows it through :func:`huge_integer` (``hils.config`` does).
 
 And a text as it is shown (:func:`display_text`): a file name that is not
 UTF-8, with its lone surrogates replaced (#2767); and a text as a stream can
-write it (:func:`printable_text`), such a name as a backslash escape (#2956).
+write it (:func:`printable_text`), such a name as a backslash escape (#2956),
+which :func:`print_printable` prints to stdout (#3913).
 """
 
 from __future__ import annotations
 
+import sys
 from typing import Any, TextIO
 
-__all__ = ["display_text", "huge_integer", "printable_text", "shown"]
+__all__ = [
+    "display_text",
+    "huge_integer",
+    "print_printable",
+    "printable_text",
+    "shown",
+]
 
 
 def shown(value: Any) -> str:
@@ -73,3 +81,11 @@ def printable_text(text: str, stream: TextIO) -> str:
         return text.encode(encoding, "backslashreplace").decode(encoding)
     except LookupError:
         return text
+
+
+def print_printable(text: str) -> None:
+    """Print *text* to stdout as it can write it (:func:`printable_text`):
+    a batch's summary table and the SLURM hints name cases whose text can
+    hold a lone surrogate, which a strict stdout would refuse part way
+    through (#3913).  ``sys.stdout`` is read at each call."""
+    print(printable_text(text, sys.stdout))  # noqa: T201

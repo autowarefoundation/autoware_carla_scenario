@@ -19,6 +19,7 @@ from .atomic_file import write_text_atomically
 from .failure import Failure
 from .json_finite import finite_json
 from .rerun_report import summary_lines
+from .value_text import print_printable
 
 __all__ = [
     "BATCH_RESULTS",
@@ -357,26 +358,26 @@ def print_summary(
     failed_recordings = _failed_recordings(results, rerun_errors)
     sep = "=" * 60
     thin = "-" * 60
-    print(f"\n{sep}")  # noqa: T201
-    print("Batch Scenario Results")  # noqa: T201
-    print(sep)  # noqa: T201
+    print_printable(f"\n{sep}")
+    print_printable("Batch Scenario Results")
+    print_printable(sep)
     for index, (name, result) in enumerate(zip(names, results)):
         tag = "ERROR" if index in errored else "PASS" if result.passed else "FAIL"
-        print(f"  [{tag}] {name} ({result.elapsed_seconds:.1f}s)")  # noqa: T201
+        print_printable(f"  [{tag}] {name} ({result.elapsed_seconds:.1f}s)")
         if not result.passed:
             category = _category(result)
             if category is not None:
-                print(f"         [{category}]")  # noqa: T201
+                print_printable(f"         [{category}]")
             for line in result.message.splitlines():
-                print(f"         {line}")  # noqa: T201
+                print_printable(f"         {line}")
         if result.condition_statuses:
             max_label_len = max(len(cs.label) for cs in result.condition_statuses)
             for cs in result.condition_statuses:
                 mark = "OK" if cs.satisfied else "NG"
                 padded = cs.label.ljust(max_label_len)
-                print(f"    [{mark}] {padded} : {cs.message}")  # noqa: T201
+                print_printable(f"    [{mark}] {padded} : {cs.message}")
         if _recording(result) is not None:
-            print(f"    Rerun: {_recording(result)}")  # noqa: T201
+            print_printable(f"    Rerun: {_recording(result)}")
 
     passed = sum(1 for r in results if r.passed)
     total = len(results)
@@ -393,8 +394,8 @@ def print_summary(
             rerun_errors=failed_recordings,
             stems=stems,
         )
-        print(thin)  # noqa: T201
-        print(f"Result JSON: {json_path}")  # noqa: T201
+        print_printable(thin)
+        print_printable(f"Result JSON: {json_path}")
     finally:
         recorded = [
             i for i, result in enumerate(results) if _recording(result) is not None
@@ -406,10 +407,10 @@ def print_summary(
                 for i in sorted(failed_recordings)
             ]
             for line in summary_lines(written, len(recorded), failures):
-                print(line)  # noqa: T201
+                print_printable(line)
 
-        print(thin)  # noqa: T201
+        print_printable(thin)
         errors = f", {len(errored)} errored" if errored else ""
-        print(f"{passed}/{total} scenarios passed{errors}")  # noqa: T201
-        print(sep)  # noqa: T201
+        print_printable(f"{passed}/{total} scenarios passed{errors}")
+        print_printable(sep)
     return passed == total

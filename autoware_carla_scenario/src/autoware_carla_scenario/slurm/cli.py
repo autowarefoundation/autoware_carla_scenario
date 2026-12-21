@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .collect import collect, unfinished_cases
+from ..value_text import print_printable
 from .manifest import BatchLayout
 from .settings import SlurmSettings
 from .status import busy_reason, cancel_batch, named_cases, print_status
@@ -87,7 +88,7 @@ def _resubmit(args: argparse.Namespace) -> int:
         wait=args.wait,
     )
     labels_of = [manifest["cases"][i]["label"] for i in chosen]
-    print(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")  # noqa: T201
+    print_printable(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")
     if args.dry_run:
         return 0
     index = submit_cases(

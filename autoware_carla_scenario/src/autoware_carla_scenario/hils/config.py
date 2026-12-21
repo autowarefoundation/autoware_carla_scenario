@@ -751,6 +751,13 @@ def _codec(value: Any, base: Path, where: str) -> str:
     return codec
 
 
+def _is_raw(codec: str) -> bool:
+    """Whether *codec* is hilspy's ``raw`` (whose names it reads in any
+    case): its messages are bytes with no name, which a ``wait`` or an input
+    cannot match (#3900)."""
+    return codec.partition(":")[0].lower() == "raw"
+
+
 def _input_source(value: Any, where: str) -> InputSource:
     if isinstance(value, Mapping):
         _only(value, ("field", "scale", "offset"), where)
@@ -837,6 +844,13 @@ def _step(
                     f"got {_shown(expected)}"
                 )
         timeout = _seconds(_get(section, "timeout", 10.0), f"{where}.timeout")
+        # A raw channel's messages have no name (hilspy gives None), which
+        # the bridge's receiver skips: the wait could only time out (#3900).
+        if _is_raw(devices[device].codec):
+            raise HilsConfigError(
+                f"{where}: device {device}'s codec is raw: its messages have no "
+                "name to wait for"
+            )
         return StepSpec(
             kind="wait",
             device=device,
@@ -982,6 +996,13 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(
             f"{where}: a device with a sensor has no messages or inputs"
         )
+    # A raw channel's messages have no name (hilspy gives None), which the
+    # bridge's receiver skips: an input could never drive the ego (#3900).
+    if inputs and _is_raw(codec):
+        raise HilsConfigError(
+            f"{where}.inputs: the device's codec is raw: its messages have no "
+            "name to drive the ego by"
+        )
     if sensor is not None and sensor.is_lidar:
         _codec_rpm(options, sensor, where)
     if sensor is not None and canonical_role_name(name) == str(EGO_ROLE_NAME):
@@ -1099,7 +1120,7 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
             raise HilsConfigError(
                 'canvas: "" names no file; leave canvas out, or null, for none'
             )
-        canvas = (base / Path(canvas_text).expanduser()).resolve()
+        canvas = (base / _expanded(canvas_text, "canvas")).resolve()
     runner = _mapping(root.get("runner"), "runner")
     _only(runner, ("listen",), "runner")
     listen = runner.get("listen", f"0.0.0.0:{DEFAULT_PORT}")
@@ -1196,6 +1217,15 @@ def _loader() -> Any:
     return _Loader
 
 
+def _expanded(text: Union[str, Path], where: str) -> Path:
+    """*text* as a path with ``~`` expanded, or a :class:`HilsConfigError`
+    naming *where* when it names a user there is none of (#3908)."""
+    try:
+        return Path(text).expanduser()
+    except RuntimeError as exc:  # no such user, or no home directory
+        raise HilsConfigError(f"{where}: cannot expand {str(text)!r} ({exc})") from exc
+
+
 def load_config(path: Union[str, Path]) -> HilsConfig:
     """The configuration in the YAML file *path*.
 
@@ -1205,7 +1235,7 @@ def load_config(path: Union[str, Path]) -> HilsConfig:
     """
     import yaml  # noqa: PLC0415
 
-    path = Path(path).expanduser()
+    path = _expanded(path, "configuration")
     try:
         # is_file() too: before Python 3.14 it lets a PermissionError through.
         if not path.is_file():
