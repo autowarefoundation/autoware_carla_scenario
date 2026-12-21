@@ -48,6 +48,7 @@ from autoware_carla_scenario.slurm.manifest import (
 )
 from autoware_carla_scenario.slurm.queue import ACTIVE_STATES
 from autoware_carla_scenario.slurm.settings import SlurmSettings
+from autoware_carla_scenario.value_text import print_printable
 
 #: The fixed clock both the oracles and the readers read.
 _NOW = 1_800_000_000.25
@@ -288,7 +289,9 @@ def _old_resubmit_dry_run(layout: BatchLayout, failed: bool, force: bool) -> int
         array_parallelism=None, cases_per_task=None, wait=None
     )
     labels_of = [manifest["cases"][i]["label"] for i in chosen]
-    print(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")  # noqa: T201
+    # Printed as stdout can write it since #3913: a label's lone surrogate
+    # as a backslash escape, not a UnicodeEncodeError.
+    print_printable(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")
     return 0
 
 
