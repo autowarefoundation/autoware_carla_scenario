@@ -7,6 +7,7 @@ workflow ``scenario-upgrade.yml`` runs the action itself on a real package.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -45,6 +46,7 @@ class FakeShell(action.Shell):  # type: ignore[misc,name-defined]
         self,
         *,
         latest: str = "34.18.0",
+        driverless: Sequence[str] = (),
         changed: str = " M uv.lock\n M pyproject.toml\n",
         compare_exit: int = 0,
         preview_exit: int = 0,
@@ -53,13 +55,23 @@ class FakeShell(action.Shell):  # type: ignore[misc,name-defined]
         self.calls: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
         self.latest = latest
+        #: Releases of the framework whose stl-driver is not on PyPI.
+        self.driverless = set(driverless)
         self.changed = changed
         self.compare_exit = compare_exit
         self.preview_exit = preview_exit
         self.open_prs = open_prs or []
 
-    def latest_release(self) -> str:
-        return self.latest
+    def releases(self, distribution: str) -> set[str]:
+        assert distribution in (action.DISTRIBUTION, action.DRIVER)
+        framework = {"34.11.0", "34.12.0", "34.17.0", self.latest}
+        if distribution == action.DISTRIBUTION:
+            return framework
+        return {
+            v
+            for v in framework - self.driverless
+            if action.release_key(v) >= action.release_key("34.12.0")
+        }
 
     def run(
         self,
@@ -329,3 +341,70 @@ def test_a_map_the_document_fetches_is_previewed_without_files(tmp_path: Path) -
     for preview in previews:
         assert "--xodr" not in preview and "--osm" not in preview
     assert shell.ran("compare-runs")
+
+
+def _pypi(releases: dict[str, list[dict]]) -> bytes:
+    return json.dumps({"info": {"version": "99.0.0"}, "releases": releases}).encode()
+
+
+def test_releases_are_the_final_unyanked_ones_on_pypi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pages = {
+        "autoware-carla-scenario": _pypi(
+            {
+                "34.20.0": [{"yanked": False}],
+                "34.21.0": [{"yanked": False}, {"yanked": False}],
+                "34.22.0": [{"yanked": True}],
+                "34.23.0rc1": [{"yanked": False}],
+                "34.24.0": [],
+            }
+        ),
+        "stl-driver": _pypi({"34.20.0": [{"yanked": False}]}),
+    }
+    opened: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        opened.append(url)
+        return io.BytesIO(pages[url.split("/")[-2]])
+
+    monkeypatch.setattr(action.urllib.request, "urlopen", urlopen)
+    shell = action.Shell()
+    assert shell.releases("autoware-carla-scenario") == {"34.20.0", "34.21.0"}
+    # 34.21.0's stl-driver did not publish (#3958): latest is 34.20.0.
+    assert action.latest_release(shell) == "34.20.0"
+    assert "https://pypi.org/pypi/stl-driver/json" in opened
+
+
+def test_latest_is_the_newest_release_with_its_stl_driver(
+    tmp_path: Path, _github: Path
+) -> None:
+    shell = FakeShell(latest="34.21.0", driverless=["34.21.0"])
+    assert action.main(_argv(_package(tmp_path), tmp_path), shell) == 0
+    assert _outputs(_github)["to"] == "34.17.0"
+    _before, after = shell.ran("authoring.preview")
+    assert "stl-driver==34.17.0" in after
+    assert shell.ran("compare-runs")
+
+
+def test_latest_needs_a_release_with_its_stl_driver(tmp_path: Path) -> None:
+    shell = FakeShell(driverless=["34.12.0", "34.17.0", "34.18.0"])
+    with pytest.raises(SystemExit, match="no release of autoware-carla-scenario"):
+        action.main(_argv(_package(tmp_path, "34.11.0"), tmp_path), shell)
+
+
+@pytest.mark.parametrize(
+    ("version", "target", "missing"),
+    [("34.12.0", "34.18.0", "34.18.0"), ("34.17.0", "34.18.0", "34.17.0")],
+)
+def test_a_release_without_its_stl_driver_is_upgraded_uncompared(
+    tmp_path: Path, version: str, target: str, missing: str
+) -> None:
+    shell = FakeShell(driverless=[missing])
+    argv = _argv(_package(tmp_path, version), tmp_path, "--version", target)
+    assert action.main(argv, shell) == 0
+    assert not shell.ran("authoring.preview")
+    (upgrade,) = shell.upgrades()
+    assert f"autoware-carla-scenario=={target}" in upgrade
+    body = (tmp_path / "work" / "pr-body.md").read_text()
+    assert f"Not compared: stl-driver {missing} is not on PyPI" in body

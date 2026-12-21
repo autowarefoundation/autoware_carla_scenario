@@ -17,7 +17,8 @@ inputs:
   version:
     description: >
       The release to upgrade to (e.g. 34.18.0), or "latest": the newest on
-      PyPI. A package already on it (or a newer one) is left alone.
+      PyPI whose stl-driver (the preview's ego) is on PyPI too. A package
+      already on it (or a newer one) is left alone.
     required: false
     default: latest
   xodr:
