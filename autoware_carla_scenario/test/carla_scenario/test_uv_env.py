@@ -67,7 +67,7 @@ def _assert_scrubbed_for_the_worker(environment: dict[str, str]) -> None:
     """As :func:`_assert_scrubbed`, but without the caller's Python request,
     which the worker's own project does not take (#3920)."""
     assert not UV_PROJECT_ENV_VARS & environment.keys()
-    assert "UV_PYTHON" not in environment
+    assert not UV_PYTHON_REQUEST_VARS & environment.keys()
     for name, value in _KEPT.items():
         if name not in UV_PYTHON_REQUEST_VARS:
             assert environment[name] == value
@@ -194,8 +194,24 @@ def test_the_worker_project_runs_on_its_own_python(
         f'requires-python = "=={major}.{minor}.*"\ndependencies = []\n\n'
         "[tool.uv]\npackage = false\n"
     )
-    other = f"{major}.{minor + 1}" if minor < 20 else f"{major}.{minor - 1}"
-    monkeypatch.setenv("UV_PYTHON", other)
+    # The caller's request: another minor version's interpreter on the
+    # machine, which uv finds and the project's requires-python refuses (the
+    # issue's failure); with none, a version uv cannot find at all.
+    found = [
+        path
+        for path in (
+            shutil.which(f"python{major}.{other_minor}")
+            for other_minor in range(10, 20)
+            if other_minor != minor
+        )
+        if path is not None
+    ]
+    if found:
+        monkeypatch.setenv("UV_PYTHON", found[0])
+        expected_failure = "incompatible with the project's Python requirement"
+    else:
+        monkeypatch.setenv("UV_PYTHON", f"{major}.{minor + 1}")
+        expected_failure = "No interpreter found"
     command = [
         "uv",
         "run",
@@ -215,6 +231,7 @@ def test_the_worker_project_runs_on_its_own_python(
         check=False,
     )
     assert refused.returncode != 0, refused.stdout
+    assert expected_failure in refused.stderr, refused.stderr
     ran = subprocess.run(  # noqa: S603
         command,
         env=worker_start.worker_environment(),
