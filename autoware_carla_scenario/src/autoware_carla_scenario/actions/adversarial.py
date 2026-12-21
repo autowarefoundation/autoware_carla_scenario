@@ -502,9 +502,9 @@ class HeadOnAction(AdversarialAction):
     """Drive on at a leader coming the other way.
 
     TeraSim's Headon adversity: the Leader adversity's command, kept only
-    where the lanelets the vehicle and its leader are on start more than
-    ``thresholds.head_on_angle`` apart.  See :class:`AdversarialAction` for
-    the arguments.
+    where the lanelets the vehicle and its leader are on run more than
+    ``thresholds.head_on_angle`` apart, each where the vehicle on it is.
+    See :class:`AdversarialAction` for the arguments.
     """
 
     def __init__(
