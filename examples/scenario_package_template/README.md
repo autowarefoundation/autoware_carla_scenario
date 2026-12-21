@@ -106,6 +106,7 @@ workspace member, but is missing an entry in `tool.uv.sources`"):
 [tool.uv.workspace]
 members = [
     "autoware_carla_scenario",
+    "stl_driver",
     "examples/scenario_package_template",
 ]
 ```

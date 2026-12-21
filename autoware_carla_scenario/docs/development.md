@@ -9,6 +9,9 @@ This guide is for developers who want to contribute to the `autoware-carla-scena
 - Python 3.10 to 3.14 (`>=3.10,<3.15`)
 - uv (version 0.9.7+)
 - Git
+- A Rust toolchain (stable `cargo`, via [rustup](https://rustup.rs)): `uv sync`
+  builds the workspace's `stl_driver` member from Rust (see
+  [Installation](installation.md))
 - CARLA Simulator 1.0 (0.10.0 and the nightly with `TYPESAFE_CARLA_CARLA_REF`)
 
 ### Setting Up Your Environment
