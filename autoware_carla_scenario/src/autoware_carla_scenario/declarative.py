@@ -178,6 +178,11 @@ class DeclarativeScenarioConfig:
     params: dict[str, Any] = field(default_factory=dict)
     case_tags: list[str] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        """Refuse a spawn override's field other than ``lanelet_id`` / ``s``
+        (:func:`check_spawn_override_fields`, #3879)."""
+        check_spawn_override_fields(self.spawn_overrides)
+
 
 class DeclarativeScenario(BaseScenario):
     """A :class:`BaseScenario` whose content comes from a :class:`ScenarioDocument`.
@@ -301,7 +306,8 @@ class DeclarativeScenario(BaseScenario):
         Only null leaves a value as the document has it.  ``lanelet_id`` is a
         whole number (``int()`` alone read ``2.7`` as 2 and ``true`` as 1) and
         ``s`` a finite number, not a boolean or a blank (#2143); an override
-        that is not a mapping is refused, naming its key.
+        that is not a mapping is refused, naming its key, as is a field other
+        than those two (:func:`check_spawn_override_fields`).
 
         An unknown entity is logged and skipped, a stale override being the
         run's opinion about a document.  The ego's is refused unless every
@@ -318,6 +324,9 @@ class DeclarativeScenario(BaseScenario):
         overrides = self._config.spawn_overrides or {}
         if not overrides:
             return
+        # Checked again: the config may have been written to since it was
+        # built.
+        check_spawn_override_fields(overrides)
         # odd.sampler pulls openodd in; only a run with overrides needs it.
         from .odd.sampler import whole_number_setting  # noqa: PLC0415
 
@@ -1442,6 +1451,51 @@ def _params_setting(value: Any) -> dict[str, Any]:
             f"scenario.params must be a mapping of parameter values, got {shown(value)}"
         )
     return {str(name): raw for name, raw in value.items()}
+
+
+#: The fields of a ``scenario.spawn_overrides.<entity>`` override: all that
+#: :meth:`DeclarativeScenario._apply_spawn_overrides` reads.
+SPAWN_OVERRIDE_FIELDS: tuple[str, ...] = ("lanelet_id", "s")
+
+
+def check_spawn_override_fields(overrides: Any) -> None:
+    """Refuse a field of a ``scenario.spawn_overrides.<entity>`` override
+    other than ``lanelet_id`` and ``s`` (:data:`SPAWN_OVERRIDE_FIELDS`).
+
+    Only those two are read, so a misspelled one (``lanelet``, ``S``) or one
+    no spawn override has (``t``) was dropped, and the entity spawned where
+    the document put it (#3879).  Refused whatever entity it names, an
+    unknown one included: the fields are the same for every entity.
+
+    Only the field names are read.  An override that is null, or that is no
+    mapping, and *overrides* when it is no mapping, are left to what reads
+    them (:meth:`DeclarativeScenario._apply_spawn_overrides`, which refuses
+    an entity's override that is no mapping, naming its key).
+
+    Raises:
+        ValueError: naming the first unknown field's key,
+            ``scenario.spawn_overrides.<entity>.<field>``, the closest field
+            where there is one, and the fields.
+    """
+    if not isinstance(overrides, Mapping):
+        return
+    import difflib  # noqa: PLC0415
+
+    for entity_id, override in overrides.items():
+        if not isinstance(override, Mapping):
+            continue
+        for name, value in override.items():
+            if name in SPAWN_OVERRIDE_FIELDS:
+                continue
+            close = difflib.get_close_matches(
+                str(name).lower(), SPAWN_OVERRIDE_FIELDS, n=1, cutoff=0.6
+            )
+            hint = f" (did you mean {close[0]}?)" if close else ""
+            raise ValueError(
+                f"scenario.spawn_overrides.{entity_id}.{name!s} is no spawn "
+                f"override field, got {shown(value)}{hint}: the fields are "
+                f"{', '.join(SPAWN_OVERRIDE_FIELDS)}"
+            )
 
 
 def _check_override_mapping(key: str, override: Any) -> None:

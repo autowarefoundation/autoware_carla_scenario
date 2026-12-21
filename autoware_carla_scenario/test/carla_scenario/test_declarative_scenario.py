@@ -255,6 +255,99 @@ class TestConstruction:
             _scenario(config=config)
         assert str(error.value) == message
 
+    @pytest.mark.parametrize(
+        ("override", "message"),
+        [
+            (
+                {"lanelet": 999},
+                "scenario.spawn_overrides.npc1.lanelet is no spawn override "
+                "field, got 999 (did you mean lanelet_id?): the fields are "
+                "lanelet_id, s",
+            ),
+            (
+                {"lanelet_id": 999, "S": 3.5},
+                "scenario.spawn_overrides.npc1.S is no spawn override field, "
+                "got 3.5 (did you mean s?): the fields are lanelet_id, s",
+            ),
+            (
+                {"s": 3.5, "t": 1.0},
+                "scenario.spawn_overrides.npc1.t is no spawn override field, "
+                "got 1.0: the fields are lanelet_id, s",
+            ),
+            (
+                {"lanelet": None},
+                "scenario.spawn_overrides.npc1.lanelet is no spawn override "
+                "field, got None (did you mean lanelet_id?): the fields are "
+                "lanelet_id, s",
+            ),
+        ],
+    )
+    def test_an_unknown_spawn_override_field_is_refused_naming_it(
+        self, override: dict[str, Any], message: str
+    ) -> None:
+        """#3879: only ``lanelet_id`` and ``s`` were read, so any other field
+        was dropped and the entity spawned where the document put it.  The
+        config refuses it as it is built, before the scenario is."""
+        with pytest.raises(ValueError) as error:
+            DeclarativeScenarioConfig(name="cut_in", spawn_overrides={"npc1": override})
+        assert str(error.value) == message
+
+    def test_an_unknown_field_is_refused_for_an_unknown_entity_too(self) -> None:
+        """The fields are every entity's: a stale entity is skipped, a
+        misspelled field is not."""
+        with pytest.raises(ValueError, match=r"spawn_overrides\.ghost\.lanelet "):
+            DeclarativeScenarioConfig(
+                name="cut_in", spawn_overrides={"ghost": {"lanelet": 1}}
+            )
+
+    def test_an_unknown_field_written_after_the_config_is_refused(self) -> None:
+        config = DeclarativeScenarioConfig(name="cut_in")
+        config.spawn_overrides = {"npc1": {"lanelet": 999}}
+        with pytest.raises(ValueError, match=r"spawn_overrides\.npc1\.lanelet "):
+            _scenario(config=config)
+
+    def test_the_pre_run_check_reads_a_declarative_scenario_s_alone(self) -> None:
+        """#3879: the run refuses the field before anything starts, for a
+        scenario with a registered document; another scenario's
+        ``spawn_overrides`` is its own."""
+        from omegaconf import OmegaConf
+
+        from autoware_carla_scenario.examples.run import _check_spawn_overrides
+
+        cfg = OmegaConf.create(
+            {
+                "scenario": {
+                    "name": "no_such_scenario_3879",
+                    "spawn_overrides": {"npc1": {"lanelet": "${oops}"}},
+                }
+            }
+        )
+        documents: dict[str, Any] = {}
+        _check_spawn_overrides(cfg, documents)
+        assert documents == {"no_such_scenario_3879": None}
+        documents["no_such_scenario_3879"] = new_document()
+        with pytest.raises(
+            ValueError,
+            match=r"^scenario\.spawn_overrides\.npc1\.lanelet is no spawn "
+            r"override field, got '\$\{oops\}'",
+        ):
+            _check_spawn_overrides(cfg, documents)
+
+    def test_the_declared_null_fields_are_accepted(self) -> None:
+        """What an export declares (``{lanelet_id: null, s: null}``) and a
+        null override are the document's values."""
+        config = DeclarativeScenarioConfig(
+            name="cut_in",
+            spawn_overrides={"npc1": {"lanelet_id": None, "s": None}, "npc2": None},
+        )
+        declared = new_document().entity("npc1")
+        npc = _scenario(config=config).document.entity("npc1")
+        assert npc is not None and declared is not None
+        assert (npc.spawn.lanelet_id, npc.spawn.s.value) == (
+            declared.spawn.lanelet_id,
+            declared.spawn.s.value,
+        )
+
     def test_overrides_leave_the_caller_s_document_alone(self) -> None:
         """#2841: the overrides were written into the passed document, so
         the next case built from it ran with this case's."""
