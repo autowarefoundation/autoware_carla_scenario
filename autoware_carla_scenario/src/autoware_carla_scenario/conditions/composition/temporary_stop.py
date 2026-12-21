@@ -14,7 +14,6 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
-import numpy as np
 
 from ...coordinate.map_manager import MapManager
 from ...coordinate.poses import AnyPose, Lanelet2Pose, OpenDrivePose
@@ -564,14 +563,9 @@ class TemporaryStopCondition(CompositionCondition):
 
     @staticmethod
     def _get_road_length(road_id: str) -> float:
-        """Compute the total arc length of an OpenDRIVE road's reference line."""
-        mm = MapManager.get_instance()
-        road = mm.road_network.road_ids_to_object[road_id]
-        ref_line: np.ndarray = road.reference_line
-        if len(ref_line) < 2:
-            return 0.0
-        deltas = np.diff(ref_line, axis=0)
-        return float(np.sum(np.linalg.norm(deltas, axis=1)))
+        """The length of an OpenDRIVE road's reference line, which ``s`` runs
+        along."""
+        return MapManager.get_instance().road_network.roads[road_id].length
 
     @staticmethod
     def _find_linked_roads(road_id: str, direction: str) -> list[tuple[str, str]]:
@@ -595,22 +589,25 @@ class TemporaryStopCondition(CompositionCondition):
         """
         mm = MapManager.get_instance()
         network = mm.road_network
-        road = network.road_ids_to_object[road_id]
+        road = network.roads[road_id]
         results: list[tuple[str, str]] = []
         try:
-            link_xml = road.road_xml.find("link")
-            if link_xml is None:
-                return results
             default_contact = "end" if direction == "predecessor" else "start"
             # The end of road_id the margin leaves it through.
             leaves_at = "start" if direction == "predecessor" else "end"
-            for elem_xml in link_xml.findall(direction):
-                elem_type = elem_xml.attrib.get("elementType", "")
-                elem_id = elem_xml.attrib.get("elementId", "")
+            for link in road.links:
+                if link.direction != direction:
+                    continue
+                elem_type = link.element_type or ""
+                elem_id = link.element_id or ""
                 found: list[tuple[str, str]] = []
                 if elem_type == "road":
-                    if elem_id in network.road_ids_to_object:
-                        contact = elem_xml.attrib.get("contactPoint", default_contact)
+                    if elem_id in network.roads:
+                        contact = (
+                            default_contact
+                            if link.contact_point is None
+                            else link.contact_point
+                        )
                         found.append((elem_id, contact))
                 elif elem_type == "junction":
                     found = TemporaryStopCondition._junction_roads(
@@ -652,7 +649,7 @@ class TemporaryStopCondition(CompositionCondition):
         """
         mm = MapManager.get_instance()
         network = mm.road_network
-        roads = network.road_ids_to_object
+        roads = network.roads
         results: list[tuple[str, str]] = []
         for junction_xml in network.root.findall("junction"):
             if junction_xml.attrib.get("id", "") != junction_id:
@@ -688,19 +685,15 @@ class TemporaryStopCondition(CompositionCondition):
         without a ``contactPoint`` joins the ends that lie together
         (:meth:`_ends_meet`).
         """
-        mm = MapManager.get_instance()
-        road = mm.road_network.road_ids_to_object[road_id]
-        link_xml = road.road_xml.find("link")
-        if link_xml is None:
-            return ""
+        road = MapManager.get_instance().road_network.roads[road_id]
         answer = ""
         for direction, own_end in (("predecessor", "start"), ("successor", "end")):
-            for elem_xml in link_xml.findall(direction):
-                if elem_xml.attrib.get("elementType", "") != "road":
+            for link in road.links:
+                if link.direction != direction or link.element_type != "road":
                     continue
-                if elem_xml.attrib.get("elementId", "") != other_id:
+                if (link.element_id or "") != other_id:
                     continue
-                contact = elem_xml.attrib.get("contactPoint", "")
+                contact = link.contact_point or ""
                 if contact == "":
                     if TemporaryStopCondition._ends_meet(
                         road_id, own_end, other_id, other_end
@@ -716,12 +709,9 @@ class TemporaryStopCondition(CompositionCondition):
         """Whether the *end* (``"start"`` or ``"end"``) of road *road_id*'s
         reference line lies within :data:`_CONTACT_TOLERANCE_M` of the
         *other_end* of road *other_id*'s."""
-        mm = MapManager.get_instance()
-        roads = mm.road_network.road_ids_to_object
-        line: np.ndarray = roads[road_id].reference_line
-        other_line: np.ndarray = roads[other_id].reference_line
-        if len(line) < 1 or len(other_line) < 1:
-            return False
+        roads = MapManager.get_instance().road_network.roads
+        line = roads[road_id].reference_line.xy
+        other_line = roads[other_id].reference_line.xy
         index = 0 if end == "start" else len(line) - 1
         other_index = 0 if other_end == "start" else len(other_line) - 1
         dx = float(line[index, 0]) - float(other_line[other_index, 0])

@@ -1203,7 +1203,7 @@ def test_a_light_whose_stop_waypoint_is_before_the_line_colours_its_lanelet(
 def test_a_light_its_controller_switches_colours_the_lanelet_wherever_it_stands(
     tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
 ) -> None:
-    from autoware_carla_scenario.maps.road_network_cache import open_road_network
+    from autoware_carla_scenario.maps.road_network import open_road_network
     from autoware_carla_scenario.utils.traffic_light import (
         get_signal_ids_for_controller,
         lanelet2_traffic_light_id_to_opendrive_controller_id,
