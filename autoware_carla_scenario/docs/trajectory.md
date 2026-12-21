@@ -234,7 +234,7 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
 **When.** A trajectory with relative vertices is placed **when the action
 starts** -- the first tick of a run, against where each reference entity is at
 that tick -- and is then fixed: the vertices do not move with the reference
-entity afterwards, so the rest of the action (timing, both modes, hiding) works
+entity afterwards, so the rest of the action (timing, the modes) works
 on it exactly as on absolute vertices. A repeating action (`once=False`) places
 it again at the start of every run. A reference entity that is not in the world
 yet puts the start off until it is -- for as long as it takes: the action
