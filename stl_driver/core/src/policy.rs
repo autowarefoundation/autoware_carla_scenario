@@ -508,14 +508,10 @@ impl StlDriver {
                 indicator_scalars.set(name, v);
             }
         }
-        // The move the hold is for: the one the ego makes now. While a pass
-        // waits, the ego drives the route as published, so a lane change
-        // the route asks for -- whatever stopped thing is in view, a parked
-        // car or a wall the passing rules take for one -- is still a move
-        // across that waits for the indicator. Measured from the ego's
-        // lane, as the pass's is: an ego on its way back to its lane from
-        // going round one vehicle is not held there by the next one's
-        // pending pass.
+        // Hold the move the ego makes now. While a pass waits the ego drives
+        // the route as published, so the route's own lane change, measured
+        // from the ego's lane as a pass is, still waits for the indicator; an
+        // ego returning to its lane after one pass is not held by the next.
         let move_m = match (pending, ego_offset) {
             (true, Some(here)) => offset_here - self.memory.lane_anchor_m.unwrap_or(here),
             _ => lane_change_m,

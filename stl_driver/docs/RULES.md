@@ -674,8 +674,7 @@ now, so it holds while a pass is waited out too: the ego then drives the
 route as published, and a lane change the route asks for -- measured, as
 the pass's move is, from the ego's own lane -- waits for its side's
 indicator however the stopped thing ahead is judged (a wall at the kerb
-reads as a parked vehicle; exempting a pending pass from the hold let the
-ego set off across a lane 1.2 s after signalling).
+reads as a parked vehicle).
 
 The command changes only when the choice does; the runtime holds the last
 one.
