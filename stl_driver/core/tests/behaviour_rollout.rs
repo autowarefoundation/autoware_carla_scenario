@@ -7,8 +7,8 @@
 
 mod common;
 
-use common::comfort::{accel_params, plan_xy, rollout};
-use common::scenario::{curved_route, straight_route, Scenario};
+use common::comfort::{accel_params, plan_xy, plan_xy_paced, rollout};
+use common::scenario::{curved_route, straight_into_a_bend, straight_route, Scenario};
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
     self, knot_params, knot_step_limit, knot_times_s, speed_reference, ActorRole, Envelope, Params,
@@ -207,17 +207,6 @@ fn a_plan_that_stops_in_a_bend_keeps_the_path_heading() {
     assert!((heading[first] - heading[first - 1]).abs() < tolerance);
 }
 
-/// A straight run of 12 m, then a left bend of radius 12 m.
-fn straight_into_a_bend() -> Vec<[f64; 2]> {
-    let radius = 12.0;
-    let mut route: Vec<[f64; 2]> = (0..12).map(|i| [i as f64, 0.0]).collect();
-    route.extend((0..60).map(|i| {
-        let a = 1.5 * i as f64 / 59.0;
-        [12.0 + radius * a.sin(), radius * (1.0 - a.cos())]
-    }));
-    route
-}
-
 /// The speed along a path the vehicle drives point to point, one row per
 /// step from the plan's start, and its change per step.
 fn path_speeds(start: [f64; 2], positions: &[[f64; 2]], dt: f64) -> (Vec<f64>, Vec<f64>) {
@@ -236,9 +225,9 @@ fn path_speeds(start: [f64; 2], positions: &[[f64; 2]], dt: f64) -> (Vec<f64>, V
 
 /// The highest acceleration over a second of steps, as the controller
 /// reads a plan's (its `speed_preview_s`).
-fn mean_peak(accels: &[f64]) -> f64 {
+fn mean_peak(accels: &[f64], dt: f64) -> f64 {
     accels
-        .windows(10)
+        .windows((1.0 / dt).round() as usize)
         .map(|w| w.iter().sum::<f64>() / w.len() as f64)
         .fold(f64::MIN, f64::max)
 }
@@ -267,10 +256,10 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
 
     let (stepped, _) = plan_xy(&params, &inputs, &config);
     let (_, stepped_accel) = path_speeds(start, &stepped, dt);
-    let stepped_peak = mean_peak(&stepped_accel);
+    let stepped_peak = mean_peak(&stepped_accel, dt);
     assert!(stepped_peak > highest + 0.2, "{stepped_peak}");
 
-    let (paced, headings) = rollout::plan_xy_paced(&params, &inputs, &config, &bounds);
+    let (paced, headings) = plan_xy_paced(&params, &inputs, &config);
     assert_eq!(paced.len(), stepped.len());
     let (paced_speed, paced_accel) = path_speeds(start, &paced, dt);
     for (i, (v, want)) in paced_speed.iter().zip(&speed).enumerate() {
@@ -279,7 +268,7 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
             "row {i}: {v} vs {want}"
         );
     }
-    let paced_peak = mean_peak(&paced_accel);
+    let paced_peak = mean_peak(&paced_accel, dt);
     assert!(paced_peak <= highest + 0.02, "{paced_peak}");
     // The path is the same one, only walked at the plan's pace.
     let mut stepped_path = vec![start];
@@ -319,7 +308,7 @@ fn a_path_on_the_route_is_paced_as_it_is_stepped() {
         let mut params = constant_accel(0.5, 0.0);
         params[4..].copy_from_slice(&rollout::offset_params(offset0.unwrap_or(0.0), &bounds));
         assert_eq!(
-            rollout::plan_xy_paced(&params, &inputs, &config, &bounds),
+            plan_xy_paced(&params, &inputs, &config),
             plan_xy(&params, &inputs, &config)
         );
     }

@@ -567,8 +567,8 @@ fn hypot_r<R: Real>(dx: R, dy: R) -> R {
 }
 
 /// The planned path in the rig frame, positions and headings (`plan_xy`):
-/// shared with [`rollout`] so what the rules judge and what the vehicle is
-/// asked to drive cannot drift apart.
+/// shared with [`rollout`], the path the rules judge, before
+/// [`plan_xy_paced`] re-times it for the vehicle.
 pub fn plan_xy(
     params: &Params,
     inputs: &RolloutInputs,
@@ -579,7 +579,7 @@ pub fn plan_xy(
     let mut positions = Vec::with_capacity(state.station.len());
     let mut tangents = Vec::with_capacity(state.station.len());
     for (s, d) in state.station.iter().zip(&state.offset) {
-        let (p, t) = place(*s, *d, inputs);
+        let (_, p, t) = place(*s, *d, inputs);
         positions.push(p);
         tangents.push(t);
     }
@@ -591,29 +591,14 @@ pub fn plan_xy(
 /// the route's own length before a point is moved, m: rounding, not motion.
 const PACE_TOLERANCE_M: f64 = 1e-9;
 
-/// The path of [`plan_xy`], each point placed where the vehicle gets to
-/// moving along it at the plan's own speed: what the vehicle is asked to
-/// drive.
-///
-/// The rollout advances the station at the plan's speed, so the distance it
-/// covers is the route's. Off the route's centre the path is longer or
-/// shorter than that: across a bend at an offset, or moving across the road
-/// (a pass, its way back, a pull-in to the kerb). [`plan_xy`] still steps it
-/// by the station, so where the path stretches the points spread and a
-/// vehicle keeping to them in time speeds up harder than the plan's
-/// acceleration: by 0.2-0.4 m/s^2 pulling out round a parked car, where the
-/// shifted route bends while the ego is still beside it. Here each point
-/// is where the path's own length equals the route length the rollout
-/// covers by then, so the speed along the path is the plan's speed and its
-/// change the plan's acceleration, which `comfort` bounds.
-///
-/// Only a path that would be driven outside the comfort limits
-/// ([`pace_limits`], over a [`PACE_WINDOW_S`]) is paced; any other is
-/// [`plan_xy`]'s, bit for bit, as is a point whose path length is the
-/// route's (on the route's centre, or at an offset held along a straight). The rules judge [`plan_xy`]'s
-/// points; a paced path parts from them by no more than its extra length, a
-/// fraction of a metre over a pass, and the next step plans again from where
-/// the vehicle is.
+/// [`plan_xy`]'s path, paced: each point placed where the path's own length
+/// equals the route length the rollout covers by then, so the speed along
+/// the path is the plan's, which `comfort` bounds. The rules judge
+/// [`plan_xy`]. Pacing only a path that would be driven outside the comfort
+/// limits ([`pace_limits`]) keeps every other plan's output as it was:
+/// always on, it changes closed-loop driving for any offset or curved plan,
+/// and a gate on the envelope's inset flipped chaotically. Flipping the
+/// gate moves the points along the path by no more than its extra length.
 pub fn plan_xy_paced(
     params: &Params,
     inputs: &RolloutInputs,
@@ -629,30 +614,28 @@ pub fn plan_xy_paced(
     let offsets: Vec<f64> = std::iter::once(inputs.offset0_m)
         .chain(state.offset.iter().copied())
         .collect();
-    let placed: Vec<(P2, P2)> = stations
+    let placed: Vec<(P2, P2, P2)> = stations
         .iter()
         .zip(&offsets)
         .map(|(s, d)| place(*s, *d, inputs))
         .collect();
-    let centre: Vec<P2> = stations.iter().map(|s| place(*s, 0.0, inputs).0).collect();
-    let path_m = cumulative_length(placed.iter().map(|(p, _)| *p));
-    let route_m = cumulative_length(centre.iter().copied());
+    let centre: Vec<P2> = placed.iter().map(|(c, _, _)| *c).collect();
+    let path: Vec<P2> = placed.iter().map(|(_, p, _)| *p).collect();
+    let route_m = cumulative_length(&centre);
+    let path_m = cumulative_length(&path);
 
     let dt = config.horizon.step_s;
-    if !outpaces(&path_m, dt, pace_limits(config, bounds)) {
-        let positions: Vec<P2> = placed[1..].iter().map(|(p, _)| *p).collect();
-        let tangents: Vec<P2> = placed[1..].iter().map(|(_, t)| *t).collect();
-        let headings = headings_along(&positions, &tangents, dt);
-        return (positions, headings);
-    }
+    let pace = outpaces(&path_m, dt, pace_limits(config, bounds));
     let mut positions = Vec::with_capacity(n);
     let mut tangents = Vec::with_capacity(n);
     let mut k = 0;
     for i in 1..=n {
         let wanted = route_m[i];
-        if (path_m[i] - wanted).abs() <= PACE_TOLERANCE_M {
-            positions.push(placed[i].0);
-            tangents.push(placed[i].1);
+        // Unpaced, or where the path has run no longer than the route so far
+        // (the lengths are cumulative: up to the first point that differs).
+        if !pace || (path_m[i] - wanted).abs() <= PACE_TOLERANCE_M {
+            positions.push(placed[i].1);
+            tangents.push(placed[i].2);
             continue;
         }
         // The sample interval the wanted length falls in; past the last
@@ -668,7 +651,7 @@ pub fn plan_xy_paced(
         };
         let s = stations[k] + f * (stations[k + 1] - stations[k]);
         let d = offsets[k] + f.min(1.0) * (offsets[k + 1] - offsets[k]);
-        let (p, t) = place(s, d, inputs);
+        let (_, p, t) = place(s, d, inputs);
         positions.push(p);
         tangents.push(t);
     }
@@ -677,7 +660,8 @@ pub fn plan_xy_paced(
 }
 
 /// Over how long a path's change of speed is read, s: a vehicle keeping to
-/// a plan in time follows its speed, not each step's chord.
+/// a plan in time follows its speed, not each step's chord. It mirrors the
+/// time-indexed controller's `speed_preview_s` (1 s).
 const PACE_WINDOW_S: f64 = 1.0;
 
 /// The accelerations a path may be driven at before it is paced: the
@@ -705,24 +689,25 @@ fn outpaces(lengths: &[f64], dt: f64, (lowest, highest): (f64, f64)) -> bool {
     })
 }
 
-/// The point `d` to the left of the route at station `s`, and the route's
-/// tangent there.
-fn place(s: f64, d: f64, inputs: &RolloutInputs) -> (P2, P2) {
+/// The route's centre at station `s`, the point `d` to the left of it, and
+/// the route's tangent there: one centreline lookup.
+fn place(s: f64, d: f64, inputs: &RolloutInputs) -> (P2, P2, P2) {
     let (p, t, _) = lookup_centreline(s, inputs);
-    ([p[0] - d * t[1], p[1] + d * t[0]], t)
+    (p, [p[0] - d * t[1], p[1] + d * t[0]], t)
 }
 
-/// Length along a polyline to each of its points, 0 at the first.
-fn cumulative_length(points: impl Iterator<Item = P2>) -> Vec<f64> {
-    let mut lengths = Vec::new();
-    let mut previous: Option<P2> = None;
+/// Length along a polyline to each of its points, 0 at the first. Not
+/// `frenet::arc_lengths`: that one sums `sqrt(dx^2 + dy^2)`, this `hypot`,
+/// and the two part in the last bits.
+fn cumulative_length(points: &[P2]) -> Vec<f64> {
+    let mut lengths = Vec::with_capacity(points.len());
     let mut total = 0.0;
-    for p in points {
-        if let Some(q) = previous {
+    for (i, p) in points.iter().enumerate() {
+        if i > 0 {
+            let q = points[i - 1];
             total += (p[0] - q[0]).hypot(p[1] - q[1]);
         }
         lengths.push(total);
-        previous = Some(p);
     }
     lengths
 }
