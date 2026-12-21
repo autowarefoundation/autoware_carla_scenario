@@ -1245,16 +1245,21 @@ rules worked out. What it follows from through a quantity neither named nor
 set is spanned over every value the rules give that quantity, and that
 quantity's own such quantities in turn (#3918): `clear` at 5 mm/h gives the
 cloudiness 61.67 to 85, from the least precipitation the rain gives (40) to
-the greatest (60), not the 68.33 to 78.33 of its median. The rules interpolate
-linearly between the points they are written at, so the span's ends and
-those points find the range; where a `combine` of parts crosses between
-points it is sampled there, which approaches it. Each such quantity is
-spanned on its own, so the range may hold values no one draw gives together:
-it can miss a disagreement, never warn of a value the rules give. Outside that range by 0.01 or more (the rule files leave
-0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
-and the range; nothing is refused (#2748). Rules that write the field at no
-range there (a rule file that writes it at fewer labels) leave it
-uncompared. A field the rules work out
+the greatest (60), not the 68.33 to 78.33 of its median. Each part is bounded
+on its own -- its parameters are interpolated linearly between its points,
+so its ends lie at the span's ends or its own points -- and the parts'
+bounds are joined as `combine` joins them: for `max`, the greatest of their
+greatest values and the greatest of their least, never above the least the
+parts give together (they can cross between their points); for `min`, the
+other way round. A part with more than 4096 such corners leaves the field
+uncompared. So the range holds every value the rules give and may be wider
+(as where quantities read through the same condition are each spanned on
+their own), which can miss a disagreement but never warns of a value the
+rules give. Outside that range by 0.01 or more (the rule files leave 0.01
+between neighbouring bands, so the next band's start is outside), a warning
+names the condition, the field and the range; nothing is refused (#2748).
+Rules that write the field at no range there (a rule file that writes it at
+fewer labels) leave it uncompared. A field the rules work out
 follows the condition, and an ODD-sampled case's fields are drawn from the
 rules, so neither is warned of; nor is a case drawn `clear` in rain whose
 cloudiness its rain raises (above), since the rules give the cloudiness at

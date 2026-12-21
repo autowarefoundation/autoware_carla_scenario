@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from omegaconf import OmegaConf
+from openodd import Rules
 
 from autoware_carla_scenario.actions.environment import (
     EnvironmentAction,
@@ -1465,6 +1466,112 @@ class TestNamedConditionAgainstItsField:
                 ),
             )
             assert out["cloudiness"] == pytest.approx(end)
+
+    def test_parts_that_cross_between_their_points_are_not_warned_of(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A ``combine: max`` of a part rising with the precipitation and one
+        falling with it is least where they cross, between their points:
+        42.55 at precipitation 42.5.  The bound holds it -- the greatest of
+        the parts' least values -- so what the run itself gives is not
+        warned of (#3918)."""
+        path = tmp_path / "cross.yaml"
+        path.write_text(
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+            "  carla_precipitation:\n    parts:\n      rain:\n"
+            "        at: {rainfall_rate: [0, 10]}\n"
+            "        uniform: {low: [0, 0], high: [0, 100]}\n"
+            "  carla_cloudiness:\n    combine: max\n    parts:\n      sky:\n"
+            "        at: {cloudiness: [clear, partly_cloudy, overcast]}\n"
+            "        uniform: {low: [0, 0, 0], high: [0, 0, 0]}\n"
+            "      rain: null\n"
+            "      up:\n        at: {carla_precipitation: [0, 100]}\n"
+            "        uniform: {low: [0, 100], high: [0, 100]}\n"
+            "      down:\n        at: {carla_precipitation: [0, 100]}\n"
+            "        uniform: {low: [74, 0], high: [74, 0]}\n"
+        )
+        use_weather_rules(str(path))
+        out = resolve_environment(
+            {"rainfall_rate_mm_h": 10.0, "cloud_cover": "clear"},
+            {"carla_precipitation": 0.425, "carla_cloudiness": 0.0},
+        )
+        assert out["cloudiness"] == pytest.approx(42.55)
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(
+                {
+                    "rainfall_rate_mm_h": 10.0,
+                    "cloud_cover": "clear",
+                    "cloudiness": out["cloudiness"],
+                }
+            )
+        assert self._warnings(caplog) == []
+
+    def test_many_spanned_quantities_are_bounded_part_by_part(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Four spanned quantities, each read by a part of its own written at
+        21 points: each part is bounded at its own points, not at every
+        combination of all four (21**4), so the check stays cheap -- and
+        still warns of a value beyond them all (#3918)."""
+        points = list(range(0, 101, 5))
+        rising = [float(p) for p in points]
+        spanned = (
+            "carla_wetness",
+            "carla_precipitation_deposits",
+            "carla_wind_intensity",
+            "carla_fog_density",
+        )
+        text = (
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+            "  carla_precipitation:\n    parts:\n      rain:\n"
+            "        at: {rainfall_rate: [0, 10]}\n"
+            "        uniform: {low: [0, 0], high: [0, 50]}\n"
+        )
+        for quantity, cause in (
+            ("carla_wetness", "carla_precipitation"),
+            ("carla_precipitation_deposits", "carla_precipitation"),
+            ("carla_wind_intensity", "wind_speed"),
+            ("carla_fog_density", "fog_visibility_range"),
+        ):
+            text += (
+                f"  {quantity}:\n    parts:\n      a:\n"
+                f"        at: {{{cause}: [0, 10000]}}\n"
+                "        uniform: {low: [0, 0], high: [50, 50]}\n"
+            )
+        text += "  carla_cloudiness:\n    combine: max\n    parts:\n      rain: null\n"
+        for quantity in spanned:
+            text += (
+                f"      p_{quantity}:\n        at: {{{quantity}: {points}}}\n"
+                f"        uniform: {{low: {rising}, high: {rising}}}\n"
+            )
+        path = tmp_path / "many.yaml"
+        path.write_text(text)
+        use_weather_rules(str(path))
+        calls = 0
+        distributions = Rules.distributions
+
+        def counted(self: Rules, *args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return distributions(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Rules, "distributions", counted)
+        settings = {
+            "rainfall_rate_mm_h": 10.0,
+            "wind_speed_kmh": 10.0,
+            "fog_visibility_range_m": 500.0,
+            "cloud_cover": "clear",
+        }
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment({**settings, "cloudiness": 50.0})
+            assert self._warnings(caplog) == []
+            resolve_environment({**settings, "cloudiness": 60.0})
+        (warning,) = self._warnings(caplog)
+        assert "the rules give 0 to 50 at" in warning
+        assert 0 < calls < 200
 
     def test_odd_sampled_cases_are_not_warned_of(
         self, caplog: pytest.LogCaptureFixture

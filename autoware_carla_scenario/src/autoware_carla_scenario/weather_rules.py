@@ -469,70 +469,108 @@ def _ancestors(rules: Rules, quantity: str) -> set[str]:
     return found
 
 
-#: Values sampled inside each stretch between neighbouring points a part
-#: is written at, where a quantity a field reads is spanned over its range
-#: (:func:`_reach`): a part's ends are linear between its points, but a
-#: ``combine`` of several parts can turn inside a stretch, where two parts
-#: cross.
-_STRETCH_SAMPLES: int = 3
+#: The most corners a part's span is bounded at (:func:`_part_reach`): the
+#: points of every quantity it reads that is spanned, taken together.  A
+#: part beyond it leaves its field uncompared rather than stall the run.
+_MAX_CORNERS: int = 4096
 
 
 def _reach(
     rules: Rules,
     quantity: str,
     inputs: Mapping[str, Any],
-    spanned: Optional[dict[str, tuple[float, float]]] = None,
-) -> tuple[float, float]:
-    """``(low, high)``: every value *rules* can give *quantity* at *inputs*
-    (#3918).  A quantity it reads that *inputs* does not give -- neither
-    named nor set -- is spanned over the values the rules can give it there
-    in turn, rather than held at its median as :meth:`~openodd.Rules.range`
-    holds it.
+    spanned: Optional[dict[str, Optional[tuple[float, float]]]] = None,
+) -> Optional[tuple[float, float]]:
+    """``(low, high)`` holding every value *rules* can give *quantity* at
+    *inputs* (#3918), ``None`` where it is not bounded here.  A quantity it
+    reads that *inputs* does not give -- neither named nor set -- is spanned
+    over what the rules can give it there in turn, rather than held at its
+    median as :meth:`~openodd.Rules.range` holds it.
 
-    The rules interpolate a part's ends linearly between the points it is
-    written at, so its least and greatest values over a span lie at the
-    span's ends or at those points; the values in between are sampled
-    (:data:`_STRETCH_SAMPLES`) for a ``combine`` whose parts cross there,
-    which the samples only approach.  Quantities read through the same
-    cause are spanned each on its own, so the range may be wider than the
-    values one draw gives together: it never warns of a value they give."""
+    Each part is bounded on its own (:func:`_part_reach`) and the bounds
+    joined as ``combine`` joins the parts: ``max`` gives the greatest of the
+    parts' greatest values -- the quantity's -- and the greatest of their
+    least, which is never above the quantity's least (parts that cross
+    between their points can lift the quantity's least above it); ``min``
+    the other way round.  So the range holds every value the rules give,
+    and may be wider: as where quantities read through the same cause are
+    spanned each on its own, and one draw gives them together.  A wider
+    range can miss a disagreement; it never warns of a value the rules
+    give."""
     if spanned is None:
         spanned = {}
     free = [u for u in rules.upstream(quantity) if u not in inputs]
     if not free:
         return rules.range(quantity, inputs)
-    choices: list[list[float]] = []
+    spans: dict[str, tuple[float, float]] = {}
     for upstream in free:
         if upstream not in spanned:
             spanned[upstream] = _reach(rules, upstream, inputs, spanned)
-        choices.append(_span_values(rules, quantity, upstream, *spanned[upstream]))
-    low, high = float("inf"), float("-inf")
-    for values in itertools.product(*choices):
-        at = {**inputs, **dict(zip(free, values))}
-        part_low, part_high = rules.range(quantity, at)
-        low, high = min(low, part_low), max(high, part_high)
-    return low, high
-
-
-def _span_values(
-    rules: Rules, quantity: str, upstream: str, low: float, high: float
-) -> list[float]:
-    """The values of *upstream* from *low* to *high* that *quantity* is
-    worked out at to span it: the ends, the points *quantity*'s parts are
-    written at between them, and :data:`_STRETCH_SAMPLES` in each stretch."""
-    if high <= low:
-        return [low]
-    points = {low, high}
+        span = spanned[upstream]
+        if span is None:
+            return None
+        spans[upstream] = span
+    join = {"max": max, "min": min}.get(rules.combine(quantity))
+    if join is None:
+        return None
+    lows: list[float] = []
+    highs: list[float] = []
     for part in rules.parts(quantity):
-        for name, at in rules.part_axes(quantity, part):
-            if name == upstream:
-                points.update(p for p in at if low < p < high)
-    ordered = sorted(points)
-    values = list(ordered)
-    for start, end in zip(ordered, ordered[1:]):
-        step = (end - start) / (_STRETCH_SAMPLES + 1)
-        values.extend(start + step * i for i in range(1, _STRETCH_SAMPLES + 1))
-    return values
+        bounds = _part_reach(rules, quantity, part, inputs, spans)
+        if bounds is None:
+            return None
+        lows.append(bounds[0])
+        highs.append(bounds[1])
+    return join(lows), join(highs)
+
+
+def _part_reach(
+    rules: Rules,
+    quantity: str,
+    part: str,
+    inputs: Mapping[str, Any],
+    spans: Mapping[str, tuple[float, float]],
+) -> Optional[tuple[float, float]]:
+    """The least and greatest value *part* of *quantity* gives at *inputs*,
+    the quantities in *spans* each over its span; ``None`` where it is not
+    bounded here.  A part's parameters are interpolated linearly between its
+    points (multilinearly over several inputs) and held beyond them, so its
+    ends -- a distribution's ``low`` and ``high`` -- are least and greatest
+    at a corner: each spanned input at its span's ends or at the part's own
+    points within it."""
+    names: list[str] = []
+    choices: list[list[float]] = []
+    corners = 1
+    for name, points in rules.part_axes(quantity, part):
+        if name not in spans:
+            continue
+        low, high = spans[name]
+        values = sorted({low, high, *(p for p in points if low < p < high)})
+        names.append(name)
+        choices.append(values)
+        corners *= len(values)
+    if corners > _MAX_CORNERS:
+        logger.debug(
+            "%s's part %s not bounded: %d corners over %s",
+            quantity,
+            part,
+            corners,
+            ", ".join(names),
+        )
+        return None
+    least, greatest = float("inf"), float("-inf")
+    for corner in itertools.product(*choices):
+        at = {**inputs, **dict(zip(names, corner))}
+        for name, _, params in rules.distributions(quantity, at):
+            if name != part:
+                continue
+            end_low, end_high = params.get("low"), params.get("high")
+            if end_low is None or end_high is None:
+                return None
+            least, greatest = min(least, end_low), max(greatest, end_high)
+    if not least <= greatest:
+        return None
+    return least, greatest
 
 
 def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
@@ -541,9 +579,9 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
     at what *settings* gives of what it follows from -- the causes named and
     the fields set, never a value the rules worked out
     (:func:`resolve_environment`); a quantity on the way that is neither is
-    spanned over its own range (:func:`_reach`).  A field the rules work out follows the
-    cause, and one drawn from them (an ODD-sampled case's effects) is within
-    its range, so neither is warned of (#2748)."""
+    spanned over its own range (:func:`_reach`).  A field the rules work out
+    follows the cause, and one drawn from them (an ODD-sampled case's
+    effects) is within its range, so neither is warned of (#2748)."""
     known: dict[str, Any] = {}
     for key, cause in CAUSE_SETTINGS.items():
         if settings.get(key) is not None:
@@ -570,10 +608,14 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
                 inputs = {k: known[k] for k in follows if k in known}
                 # A quantity on the way neither named nor set is spanned
                 # over its own range, not held at its median (#3918).
-                low, high = _reach(rules, quantity, inputs)
+                reach = _reach(rules, quantity, inputs)
             except RulesError as exc:
                 logger.debug("%s not compared with %s: %s", field, key, exc)
                 continue
+            if reach is None:
+                logger.debug("%s not compared with %s: no range bounded", field, key)
+                continue
+            low, high = reach
             value = float(settings[field])
             if not low - _RANGE_SLACK <= value <= high + _RANGE_SLACK:
                 at = ", ".join(_setting_text(k, v) for k, v in inputs.items())
