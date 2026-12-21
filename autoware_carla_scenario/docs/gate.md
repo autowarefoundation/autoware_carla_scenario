@@ -169,8 +169,8 @@ count combinations times matches, the records of runs that were not expanded
 are not counted among the cases run (their routes are in another unit), and
 the report warns that it left them out. A record written before
 `matches_counted` was recorded is judged as it was. A record with no count (a
-run told nothing) makes the criterion fail: the share cannot be known, whatever the other records on its
-map state. Records on one map that state different counts (an edited route or
+run told nothing) makes the criterion fail: the share cannot be known,
+whatever the other records on its map state. Records on one map that state different counts (an edited route or
 map, or the runs of two expansions mixed) are judged against the largest, the
 smallest share the counts allow, and the report warns:
 
