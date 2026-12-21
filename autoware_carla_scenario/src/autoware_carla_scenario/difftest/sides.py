@@ -132,17 +132,21 @@ def _export_filter(
     """The extraction filter of :func:`export_revision`.
 
     ``tarfile``'s ``data`` filter, except that a symbolic link to an absolute
-    path or out of the export is skipped -- named in *skipped* -- instead of
-    refusing the whole archive (#3939): the working tree of a package may
-    hold one (a link to a file of the host, or to the repository around the
-    package), and it installs.  Skipped, not kept, nor replaced by what it
-    points at (which a ``DIR`` side's install would read): no link out of the
-    export is left in it, and a link the package needs fails its install, as
-    named in the side's log.  A hard link is skipped too: ``git archive``
-    writes none, and ``tarfile`` would extract one to a skipped member from
-    the archive again, unfiltered.  A member whose own path leaves the export
-    is refused, as by the ``data`` filter.  On a Python without the ``data``
-    filter (3.10 before 3.10.12) these checks are all there is, as
+    path or out of the export directory (which stands for the repository's
+    root) is skipped -- named in *skipped* -- instead of refusing the whole
+    archive (#3939): the working tree of a package may hold one (a link to a
+    file of the host), and it installs.  Skipped, not kept, nor replaced by
+    what it points at (which a ``DIR`` side's install would read): no link
+    out of the export directory is left in it, and a link the package needs
+    fails its install, as named in the side's log.  A link to a part of the
+    repository that is not exported (``pkg/shared -> ../common``) stays
+    inside, and is kept, dangling.  A hard link is skipped too: ``git
+    archive`` writes none, and ``tarfile`` would extract one to a skipped
+    member from the archive again, unfiltered.  A member whose own path
+    leaves the export is refused, as by the ``data`` filter, which may also
+    refuse a link that leaves only through other links: that side then
+    exits 2 rather than skipping it.  On a Python without the ``data`` filter
+    (3.10 before 3.10.12) these checks are all there is, as
     :func:`export_revision` runs them one member at a time, after the links
     before it are written.
     """
@@ -181,18 +185,24 @@ def _remove_links_out(destination: Path, skipped: list[str]) -> None:
 
     A link checked inside when it was written may leave once a later one is
     (``x -> d/../..``, then ``d -> .``): the ``data`` filter does not look
-    back, nor do the checks of a Python without it (#3939).
+    back, nor do the checks of a Python without it (#3939).  Removing one
+    may make another leave that went through it, so the walk is repeated
+    until it removes nothing.
     """
     root = os.path.realpath(destination)
-    for directory, directories, files in os.walk(destination):
-        for name in directories + files:
-            path = os.path.join(directory, name)
-            if os.path.islink(path) and _outside(root, path):
-                skipped.append(
-                    "a link out of the export: "
-                    f"{os.path.relpath(path, destination)} -> {os.readlink(path)}"
-                )
-                os.unlink(path)
+    removed = True
+    while removed:
+        removed = False
+        for directory, directories, files in os.walk(destination):
+            for name in directories + files:
+                path = os.path.join(directory, name)
+                if os.path.islink(path) and _outside(root, path):
+                    skipped.append(
+                        "a link out of the export: "
+                        f"{os.path.relpath(path, destination)} -> {os.readlink(path)}"
+                    )
+                    os.unlink(path)
+                    removed = True
 
 
 def export_revision(side: Side, destination: Path, log: Path | None = None) -> Path:
@@ -237,12 +247,13 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
                 else:
                     tar.extractall(destination, members)  # noqa: S202
         _remove_links_out(destination, skipped)
-        if log is not None and skipped:
-            with log.open("a", encoding="utf-8") as out:
-                for entry in skipped:
-                    out.write(f"skipped {entry}\n")
     except (tarfile.TarError, OSError) as exc:
         raise SideError(f"{side.name}: {side.spec}: cannot unpack: {exc}") from exc
+    if log is not None and skipped:
+        # An OSError here is :func:`run_side`'s "cannot prepare".
+        with log.open("a", encoding="utf-8") as out:
+            for entry in skipped:
+                out.write(f"skipped {entry}\n")
     package = destination / relative
     if not (package / "pyproject.toml").is_file():
         raise SideError(

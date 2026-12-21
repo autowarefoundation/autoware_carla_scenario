@@ -1372,6 +1372,48 @@ def test_a_link_leaving_the_export_once_another_is_written_is_removed(
 
 
 @pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_leaving_once_another_is_removed_is_removed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # ``a`` leaves once ``z -> .`` is written; ``b`` stays inside through
+    # ``a``, and leaves once ``a`` is removed: a single walk kept it (#3939).
+    (package_repo / "inside").mkdir()
+    (package_repo / "inside" / "f").write_text("f\n")
+    (package_repo / "a").symlink_to("z/../../q/r/s/t")
+    (package_repo / "b").symlink_to("a/../../../../x/pkg/inside")
+    (package_repo / "z").symlink_to(".")
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "links")
+    if not data_filter:
+        monkeypatch.setattr(sides, "_DATA_FILTER", None)
+    log = tmp_path / "base.log"
+    try:
+        exported = export_revision(
+            parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x", log
+        )
+    except SideError as exc:
+        # CPython's ``data`` filter may refuse a link leaving through others.
+        assert data_filter, exc
+        assert "cannot unpack" in str(exc)
+    else:
+        root = os.path.realpath(tmp_path / "x")
+        for name in ("a", "b", "z"):
+            if os.path.lexists(exported / name):
+                real = os.path.realpath(exported / name)
+                assert os.path.commonpath([root, real]) == root, name
+    if not data_filter:
+        assert not os.path.lexists(exported / "a")
+        assert not os.path.lexists(exported / "b")
+        assert sorted(log.read_text().splitlines()) == [
+            "skipped a link out of the export: pkg/a -> z/../../q/r/s/t",
+            "skipped a link out of the export: pkg/b -> a/../../../../x/pkg/inside",
+        ]
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
 def test_a_hard_link_is_skipped(
     package_repo: Path,
     tmp_path: Path,
