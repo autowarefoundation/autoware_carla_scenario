@@ -25,6 +25,7 @@ from autoware_carla_scenario.actions.environment import (
 )
 from autoware_carla_scenario.odd import probes
 from autoware_carla_scenario.odd.backend import CARLA_BACKEND
+from autoware_carla_scenario.weather_rules import _finite  # noqa: PLC2701
 from autoware_carla_scenario.weather_rules import (
     CARLA_QUANTITIES,
     DEFAULT_RULES,
@@ -1572,6 +1573,109 @@ class TestNamedConditionAgainstItsField:
         (warning,) = self._warnings(caplog)
         assert "the rules give 0 to 50 at" in warning
         assert 0 < calls < 200
+
+    @pytest.mark.parametrize("sun", [60.0, -30.0])
+    def test_a_visibility_spanned_in_the_suns_light_is_not_warned_of(
+        self, tmp_path: Path, sun: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Rules whose fog density reads the visibility, which the run works
+        out in the light the sun set renders where no time of day is named:
+        the fog density it gives at night (a sun 30 degrees down) is spanned
+        in that light too, so it is not warned of (#3918)."""
+        path = tmp_path / "light.yaml"
+        path.write_text(
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+            "  carla_fog_density:\n    combine: max\n    parts:\n      vis:\n"
+            "        at: {visibility: [15, 400]}\n"
+            "        uniform: {low: [100, 0], high: [100, 0]}\n"
+        )
+        use_weather_rules(str(path))
+        settings = {"fog_visibility_range_m": 1000.0, "sun_altitude_angle": sun}
+        out = resolve_environment(
+            settings, dict.fromkeys(("visibility", "carla_fog_density"), 0.0)
+        )
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment({**settings, "fog_density": out["fog_density"]})
+        assert self._warnings(caplog) == []
+
+    def test_a_part_with_too_many_corners_leaves_the_field_uncompared(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A part reading two spanned quantities at 70 points each has 4900
+        corners, beyond the cap: the field is left uncompared -- no
+        warning, even far outside -- without evaluating them (#3918)."""
+        points = list(range(70))
+        table = [[float(i + j) for j in points] for i in points]
+        path = tmp_path / "corners.yaml"
+        path.write_text(
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+            "  carla_precipitation:\n    parts:\n      rain:\n"
+            "        at: {rainfall_rate: [0, 10]}\n"
+            "        uniform: {low: [0, 0], high: [100, 100]}\n"
+            "  carla_wind_intensity:\n    parts:\n      wind:\n"
+            "        at: {wind_speed: [0, 100]}\n"
+            "        uniform: {low: [0, 0], high: [100, 100]}\n"
+            "  carla_cloudiness:\n    combine: max\n    parts:\n      sky:\n"
+            "        at: {cloudiness: [clear, partly_cloudy, overcast]}\n"
+            "        uniform: {low: [0, 20, 70], high: [19.99, 69.99, 100]}\n"
+            "      rain:\n"
+            f"        at: {{carla_precipitation: {points}, carla_wind_intensity: {points}}}\n"
+            f"        uniform: {{low: {table}, high: {table}}}\n"
+        )
+        use_weather_rules(str(path))
+        calls = 0
+        distributions = Rules.distributions
+
+        def counted(self: Rules, *args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return distributions(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Rules, "distributions", counted)
+        with caplog.at_level("DEBUG", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(
+                {
+                    "cloud_cover": "clear",
+                    "rainfall_rate_mm_h": 5.0,
+                    "wind_speed_kmh": 30.0,
+                    "cloudiness": 1000.0,
+                }
+            )
+        assert self._warnings(caplog) == []
+        assert "part rain not bounded: 5041 corners" in caplog.text
+        assert calls < 100
+
+    def test_a_combine_the_bound_does_not_know_leaves_the_field_uncompared(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """openodd's rules combine by ``min`` or ``max`` only; any other the
+        bound is not written for, as a later openodd might add, leaves the
+        field uncompared rather than guessed at (#3918)."""
+        monkeypatch.setattr(Rules, "combine", lambda self, quantity: "sum")
+        with caplog.at_level("DEBUG", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(
+                {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 99.0}
+            )
+        assert self._warnings(caplog) == []
+        assert "cloudiness not compared with cloud_cover" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("bounds", "kept"),
+        [
+            ((1.0, 2.0), True),
+            ((float("nan"), 2.0), False),
+            ((1.0, float("nan")), False),
+            ((float("-inf"), 2.0), False),
+            ((3.0, 2.0), False),
+        ],
+    )
+    def test_bounds_that_are_not_finite_are_not_compared_with(
+        self, bounds: tuple, kept: bool
+    ) -> None:
+        assert (_finite(bounds) == bounds) if kept else (_finite(bounds) is None)
 
     def test_odd_sampled_cases_are_not_warned_of(
         self, caplog: pytest.LogCaptureFixture

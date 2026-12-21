@@ -1251,8 +1251,10 @@ so its ends lie at the span's ends or its own points -- and the parts'
 bounds are joined as `combine` joins them: for `max`, the greatest of their
 greatest values and the greatest of their least, never above the least the
 parts give together (they can cross between their points); for `min`, the
-other way round. A part with more than 4096 such corners leaves the field
-uncompared. So the range holds every value the rules give and may be wider
+other way round. A visibility spanned so is spanned in the light the sun set
+renders too, where no time of day is named, as the run works it out. A part
+with more than 4096 such corners, a range that is not finite, or a `combine`
+other than `min` or `max` leaves the field uncompared. So the range holds every value the rules give and may be wider
 (as where quantities read through the same condition are each spanned on
 their own), which can miss a disagreement but never warns of a value the
 rules give. Outside that range by 0.01 or more (the rule files leave 0.01
