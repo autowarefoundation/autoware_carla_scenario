@@ -165,6 +165,15 @@ pub struct Limits {
     /// (`road`). The Euro NCAP road-edge limit is 0.1 m *past* it.
     #[serde(with = "crate::jsonf::num")]
     pub road_edge_margin_m: f64,
+    /// How wide an unmapped painted area between lanelets, between the road
+    /// the ego is on and road beyond it, the road is taken to go on across
+    /// when no barrier lies across it (`road`), m: a map leaves such an area
+    /// between two solid lines where a painted median widens towards a
+    /// junction, or a turn pocket splits off. Narrower than a lane, so no
+    /// lane the map left out lies in it; 0 takes the road to end at every
+    /// such area.
+    #[serde(with = "crate::jsonf::num")]
+    pub road_bridge_m: f64,
 
     // -- comfort ----------------------------------------------------------
     /// What `comfort` asserts. These bounds belong to the *specification*;
@@ -300,6 +309,7 @@ impl Default for Limits {
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
             road_edge_margin_m: 0.15,
+            road_bridge_m: 2.5,
             max_accel_mps2: 2.0,
             max_decel_mps2: 4.0,
             max_jerk_mps3: 4.0,
@@ -437,6 +447,12 @@ impl Limits {
             return Err(Error::new(format!(
                 "route_ends_within_m must be finite and not negative, got {}",
                 py_float(self.route_ends_within_m)
+            )));
+        }
+        if !self.road_bridge_m.is_finite() || self.road_bridge_m < 0.0 {
+            return Err(Error::new(format!(
+                "road_bridge_m must be finite and not negative, got {}",
+                py_float(self.road_bridge_m)
             )));
         }
         if !(self.plan_bound_inset > 0.0 && self.plan_bound_inset <= 1.0) {
