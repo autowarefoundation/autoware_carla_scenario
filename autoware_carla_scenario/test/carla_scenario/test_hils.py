@@ -181,6 +181,21 @@ def test_a_lidar_sweeping_its_field_of_view_every_tick_is_read(
     assert sensor.attributes == {k: str(v) for k, v in attributes.items()}
 
 
+@pytest.mark.parametrize(
+    "codec, blueprint",
+    [
+        ("RAW", "sensor.camera.rgb"),
+        ("Raw", "sensor.camera.depth"),
+        ("LIDAR:vlp16", "sensor.lidar.ray_cast"),
+        ("Lidar:vlp16", "sensor.lidar.ray_cast"),
+    ],
+)
+def test_a_sensor_s_codec_name_is_read_in_any_case(codec: str, blueprint: str) -> None:
+    # hilspy opens RAW and LIDAR:MODEL as raw and lidar:MODEL (#3912).
+    config = parse_config(_device(codec=codec, sensor={"blueprint": blueprint}))
+    assert config.devices[0].sensor is not None
+
+
 def _messages(fields: dict[str, Any]) -> dict[str, Any]:
     return _device(codec="nmea", messages=[{"name": "GGA", "fields": fields}])
 
