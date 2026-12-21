@@ -227,9 +227,10 @@ of it runs while the scenario does. Every message of a sample is stamped
 
 Of `sample_data`, only the key frames are written: the rows whose
 `is_key_frame` is not `false` (a missing one counts as `true`; the
-framework's own rows are all key frames, so its datasets give the same bag). A recorded dataset's sweeps and
-camera frames between key frames carry their sample's token too, but are left
-out, and the sample's `ego_pose` is a key-frame row's.
+framework's own rows are all key frames, so its datasets give the same bag).
+A recorded dataset's sweeps and camera frames between key frames carry their
+sample's token too, but are left out, and the sample's `ego_pose` is a
+key-frame row's.
 
 | Topic | Type | What it holds |
 |---|---|---|
