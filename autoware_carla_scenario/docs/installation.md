@@ -223,7 +223,9 @@ checkout of this repository that is a `.env` at its root (copy
 `autoware_carla_scenario/.env.example` there), found from anywhere inside it.
 Since the file can set `CARLA_EXECUTABLE`, the program the runner launches,
 run the framework only from a directory whose `.env` (and its parents') you
-trust. The most common variables:
+trust. The file is read as UTF-8; one that is not, or that cannot be
+read, is skipped -- none of its variables set -- with a one-line warning on
+stderr naming it, and the command carries on without it. The most common variables:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
