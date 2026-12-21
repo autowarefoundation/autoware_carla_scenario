@@ -230,6 +230,8 @@ class MapConfig:
     #:     map.pack=OWNER/REPO/PACK@VERSION   # one pack (newest without @)
     #:     map.pack=OWNER/REPO                # the newest pack providing map.name
     #:
+    #: with ``hf:`` before either for a pack repository on Hugging Face.
+    #:
     #: The pack is fetched before the run, its Lanelet2 map (the ``autoware``
     #: or ``lanelet2`` data it carries) read as ``map.directory`` would read
     #: it -- ``map.directory`` itself still wins -- and its OpenDRIVE read as

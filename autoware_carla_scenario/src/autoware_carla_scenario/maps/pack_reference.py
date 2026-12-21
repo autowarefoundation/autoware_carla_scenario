@@ -38,8 +38,13 @@ PACKS_DIR_ENV = "AUTOWARE_CARLA_SCENARIO_PACKS_DIR"
 """Overrides where packs are installed for the server (:func:`packs_dir`)."""
 
 _NAME = r"[A-Za-z0-9_.-]+"
+#: What a reference to a pack repository on the Hugging Face Hub starts with
+#: (``hf:OWNER/NAME``); without it, the repository is on GitHub.
+_HUGGING_FACE = "hf:"
 # An f-string: the literal text holds no backslash.
-_REFERENCE = re.compile(f"{_NAME}/{_NAME}(?:/{_NAME}(?:@[A-Za-z0-9_.+-]+)?)?")
+_REFERENCE = re.compile(
+    f"(?:{_HUGGING_FACE})?{_NAME}/{_NAME}(?:/{_NAME}(?:@[A-Za-z0-9_.+-]+)?)?"
+)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 #: The formats a pack's Lanelet2 map is read from, in order of preference: the
@@ -60,16 +65,18 @@ class MapPackError(RuntimeError):
 
 
 class PackAccessError(MapPackError):
-    """GitHub or the pack's storage refused access to a pack: no token, a
-    token GitHub rejects (expired, revoked), a user without Read access to
-    the pack repository, or storage credentials that expired.
+    """GitHub, Hugging Face or the pack's storage refused access to a pack: no
+    token, a token GitHub rejects (expired, revoked), a user without Read
+    access to the pack repository, a Hugging Face repository that is not
+    public, or storage credentials that expired.
 
     The message says which, where the token was taken from, and how to fix
     it; :attr:`code` is carla-pack's error code (``unauthenticated``,
     ``no_access``, ``credentials_unavailable``, ``storage_error``, and for a
     pack repository on Google Drive, read through rclone with the user's own
     Google account: ``rclone_unavailable``, ``storage_unauthenticated``,
-    ``storage_no_access``).
+    ``storage_no_access``).  A pack repository on Hugging Face that cannot be
+    read is ``storage_no_access`` too, or ``not_found`` from a search.
     """
 
     code: str
@@ -142,9 +149,9 @@ def packs_dir(configured: Optional[str] = None) -> Path:
 def check_reference(reference: str, sha256: Optional[str]) -> None:
     """Refuse a ``map.pack`` reference or a ``map.pack_sha256`` that is not one.
 
-    *reference* is ``OWNER/REPO/PACK[@VERSION]`` or ``OWNER/REPO``, none of
-    its names ``.`` or ``..``; *sha256*, when given, a SHA-256 in lowercase
-    hex.
+    *reference* is ``OWNER/REPO/PACK[@VERSION]`` or ``OWNER/REPO``, with
+    ``hf:`` before it for a pack repository on Hugging Face, none of its names
+    ``.`` or ``..``; *sha256*, when given, a SHA-256 in lowercase hex.
 
     Raises:
         ValueError: naming the setting refused.
@@ -152,12 +159,13 @@ def check_reference(reference: str, sha256: Optional[str]) -> None:
     # GitHub allows neither "." nor ".." as an owner, repository or
     # pack name, and a path built of one leaves the packs directory
     # (#2233).
-    parts = reference.replace("@", "/").split("/")
+    parts = reference.removeprefix(_HUGGING_FACE).replace("@", "/").split("/")
     if not _REFERENCE.fullmatch(reference) or any(
         part in (".", "..") for part in parts
     ):
         raise ValueError(
-            f"map.pack must be OWNER/REPO/PACK[@VERSION] or OWNER/REPO, "
+            "map.pack must be OWNER/REPO/PACK[@VERSION] or OWNER/REPO, with "
+            f"{_HUGGING_FACE} before it for a pack repository on Hugging Face, "
             f"got {reference!r}"
         )
     if sha256 is not None and not _SHA256.fullmatch(sha256):
@@ -173,6 +181,10 @@ def _short(name: str) -> str:
 
 def _repository(reference: str) -> str:
     return "/".join(reference.split("/")[:2])
+
+
+def _on_hugging_face(repository: str) -> bool:
+    return repository.startswith(_HUGGING_FACE)
 
 
 def denies_access(code: str, message: str) -> bool:
@@ -202,6 +214,19 @@ def access_refusal(
     none), and *login* the GitHub user it belongs to, when GitHub said so
     (read only when :func:`denies_access`).
     """
+    # carla-pack reads Hugging Face anonymously, so neither the GitHub token
+    # nor anything the user could sign in with is what was refused.
+    if _on_hugging_face(repository):
+        if code in STORAGE_REFUSALS or denies_access(code, message):
+            return PackAccessError(
+                f"{action}: access denied. {repository} does not exist on "
+                "Hugging Face, is private or gated, or has no carla-packs.toml. "
+                "carla-pack reads Hugging Face without a token, so the "
+                "repository must be a public dataset. "
+                f"`carla-pack ls {repository}` shows what can be read. ({message})",
+                code,
+            )
+        return None
     if code == "unauthenticated":
         if "rate limit" in message:
             fix = (
@@ -283,7 +308,7 @@ class PackFiles:
             itself -- what ``map.directory`` takes.  ``None`` when the pack has
             none for the map.
         xodr_path: The OpenDRIVE CARLA cooks the map from, or ``None``.
-        reference: The pack, ``OWNER/REPO/PACK@VERSION``.
+        reference: The pack, ``[hf:]OWNER/REPO/PACK@VERSION``.
         sha256: The pack's artifact, to deploy exactly the pack these came from.
     """
 

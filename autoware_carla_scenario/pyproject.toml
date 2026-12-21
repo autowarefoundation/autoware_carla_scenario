@@ -266,9 +266,10 @@ hils-setup = [
 # (Lanelet2, the Autoware map, OpenDRIVE) and installs it for the server to
 # mount. 0.3 reads a pack's map data by format (`Client.map_data`); 0.4
 # reads packs on Google Drive through rclone; 0.5 uses cached packs without
-# the network (a pinned SHA-256, CARLA_PACK_OFFLINE).
+# the network (a pinned SHA-256, CARLA_PACK_OFFLINE); 0.6 reads pack
+# repositories on Hugging Face (`hf:OWNER/NAME`).
 pack = [
-    "carla-pack-registry>=0.5,<0.6",
+    "carla-pack-registry>=0.6,<0.7",
 ]
 # `scenario-agent` (docs/coding_agents.md): agent-skill-installer
 # (omry/agent-skill-installer), which installs the scenario-writing skills
