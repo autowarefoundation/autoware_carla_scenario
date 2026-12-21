@@ -1486,21 +1486,56 @@ def test_links_out_of_an_export_that_failed_are_removed(
         assert not os.path.lexists(tmp_path / "x" / "pkg" / "x")
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["walk", "extraction"])
 @pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
 def test_a_long_chain_of_links_is_not_a_traceback(
     package_repo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     data_filter: bool,
+    reverse: bool,
 ) -> None:
     # ``realpath`` recurses on Python 3.10-3.12: a RecursionError was a
-    # traceback and exit 1 (#3939). A later Python exports the chain.
+    # traceback and exit 1 (#3939). A later Python exports the chain. In
+    # order, each link is checked dangling and the walk resolves the chain;
+    # reversed, the extraction does.
     links = [(f"pkg/l{i}", f"l{i + 1}", b"") for i in range(1500)]
+    if reverse:
+        links.reverse()
     archive = _archive(("pkg/pyproject.toml", "", b"[project]\nname='p'\n"), *links)
     try:
         _export_archive(package_repo, tmp_path, monkeypatch, data_filter, archive)
     except SideError as exc:
         assert "cannot unpack" in str(exc)
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_that_cannot_be_resolved_is_refused(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # A name too long was taken for no link (CVE-2025-4517, #3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/l", "n" * 300, b""),
+    )
+    with pytest.raises(SideError, match="cannot unpack: .*too long"):
+        _export_archive(package_repo, tmp_path, monkeypatch, data_filter, archive)
+
+
+def test_the_extractions_error_wins_over_the_walks(
+    package_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def walk(destination: Path, skipped: list[str]) -> None:
+        raise OSError("the walk failed")
+
+    monkeypatch.setattr(sides, "_remove_links_out", walk)
+    archive = _archive(("pkg/../../escape", "", b"e"))
+    with pytest.raises(SideError, match="would be written out of") as raised:
+        _export_archive(package_repo, tmp_path, monkeypatch, True, archive)
+    assert "the walk failed" not in str(raised.value)
 
 
 @pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])

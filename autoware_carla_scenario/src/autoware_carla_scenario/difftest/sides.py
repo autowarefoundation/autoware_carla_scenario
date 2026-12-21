@@ -121,8 +121,16 @@ _DATA_FILTER = getattr(tarfile, "data_filter", None)
 
 def _outside(root: str, path: str) -> bool:
     """Whether *path*, relative to the real directory *root*, resolves out of
-    it (through the links already written there too)."""
-    real = os.path.realpath(os.path.join(root, path))
+    it (through the links already written there too).
+
+    Raises:
+        OSError: a component cannot be read (a name too long, a loop of
+            links): ``realpath`` would take it for no link (CVE-2025-4517),
+            so it is refused rather than guessed (#3939).
+    """
+    real = os.path.realpath(
+        os.path.join(root, path), strict=getattr(os.path, "ALLOW_MISSING", False)
+    )
     return os.path.commonpath([root, real]) != root
 
 
