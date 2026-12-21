@@ -189,9 +189,12 @@ PCs), run the playbooks with the variables `--setup-vars` prints.
 The bridge waits for a CARLA server that is not up yet, and for runs, for as
 long as it runs -- a server that goes down or restarts meanwhile is waited for
 again, and a run that starts while it cannot be reached gets an `error` (its
-run fails) rather than no answer; Ctrl-C or SIGTERM end a running scenario (its `scenario_end`
-steps), run the `shutdown` steps and close the devices. A step that waits (a
-`wait` or a `sleep`) in any phase but `shutdown` ends at once on SIGTERM rather
+run fails, with the reason the last attempt to reach CARLA failed) rather than
+no answer. A connection attempt in progress is waited out first, so the error
+comes within `carla.timeout`: keep `carla.timeout` below the run's
+`hils.ready_timeout_s` for the error to reach the run before it gives up.
+Ctrl-C or SIGTERM end a running scenario (its `scenario_end` steps), run the
+`shutdown` steps and close the devices. A step that waits (a `wait` or a `sleep`) in any phase but `shutdown` ends at once on SIGTERM rather
 than wait out its timeout: a stop during `startup` ends the startup steps (the
 bridge does not reach CARLA), one during `scenario_start` or `warmup` fails the
 run's start, and in `scenario_end` the waits left are skipped while its sends

@@ -830,6 +830,8 @@ class HilsBridge:
         self._link: Optional[RunnerLink] = None
         self._client: Optional["carla.Client"] = None
         self._world: Optional["carla.World"] = None
+        #: Why the last attempt to reach CARLA failed (:meth:`run`).
+        self._connect_error: Optional[BaseException] = None
         self._map: Optional["carla.Map"] = None
         self._ego: Optional["carla.Actor"] = None
         self._signals: Dict[str, float] = {}
@@ -1624,19 +1626,12 @@ class HilsBridge:
             # CARLA has not been reached yet (run() keeps trying): the run
             # fails at once rather than wait out its ready timeout (#3898).
             cfg = self.config
-            logger.error(
-                "a run started while CARLA at %s:%d cannot be reached",
-                cfg.host,
-                cfg.port,
-            )
-            _reply(
-                link,
-                conn,
-                {
-                    "type": "error",
-                    "message": f"CARLA at {cfg.host}:{cfg.port} cannot be reached",
-                },
-            )
+            reason = f"CARLA at {cfg.host}:{cfg.port} cannot be reached"
+            if self._connect_error is not None:
+                # The cause shows: a version mismatch, a wrong address, ...
+                reason += f" ({self._connect_error})"
+            logger.error("a run started while %s", reason)
+            _reply(link, conn, {"type": "error", "message": reason})
             return
         if self._active:
             self._finish()
@@ -1871,6 +1866,7 @@ class HilsBridge:
             try:
                 self.connect()
             except RuntimeError as exc:
+                self._connect_error = exc
                 logger.log(
                     logging.DEBUG if attempts else logging.WARNING,
                     "no CARLA at %s:%d (%s); retrying every %.0f s",
@@ -1881,6 +1877,8 @@ class HilsBridge:
                 )
                 attempts += 1
                 self._serve_while_waiting(_CONNECT_RETRY_S)
+        if self._stop.is_set():
+            return
         logger.info("ready: waiting for scenarios (ego %r)", self.config.role_name)
         while not self._stop.is_set():
             self.handle_events()
