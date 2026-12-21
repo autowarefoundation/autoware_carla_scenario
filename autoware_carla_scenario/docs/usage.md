@@ -255,7 +255,11 @@ same on every supported Python version.
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it
   is
-- A summary table is printed at the end with per-scenario pass/fail status
+- A summary table is printed at the end with per-scenario pass/fail status;
+  text the terminal's encoding cannot show (such a file name's lone
+  surrogate) is printed as a backslash escape (`\udce9`) rather than ending
+  the table; a stdout that writes surrogates back as bytes (the C locale,
+  Python's UTF-8 mode) prints the file name's bytes as they are
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --
   does not end the batch: it is reported as `[ERROR]` with the error, its
