@@ -54,10 +54,11 @@ class SameFiles:
         """``None`` when *actual* names what *expected* did; else why not
         (``""`` when there is nothing more to say than that they differ)."""
         for prefix, directory in self.prefixes:
-            # the submitting directory itself (#3894); prefix[:-1] is "" for "/"
-            if _strip_slash(expected) == (prefix[:-1] or "/") and _strip_slash(
-                actual
-            ) == _strip_slash(directory):
+            # The submitting directory itself (#3894): the prefix without its
+            # final slash, which leaves "" for "/".
+            submitted = prefix[:-1] or "/"
+            here = _strip_slash(directory)
+            if _strip_slash(expected) == submitted and _strip_slash(actual) == here:
                 return None
             if expected.startswith(prefix):
                 moved = os.path.join(directory, expected[len(prefix) :])
