@@ -547,7 +547,8 @@ class RunEnvironment:
                 # Its files cannot rule it out (no RECORD, an egg-info
                 # install): it may ship the module, so keep it.
                 return unknown
-        # Every listed one's RECORD lists the module's file nowhere.
+        # No distribution is listed, or every listed one's RECORD lists the
+        # module's file nowhere, or the module has no file.
         if holder is not None:
             return holder
         return candidates[0][1] if candidates else None

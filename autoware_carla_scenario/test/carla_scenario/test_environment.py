@@ -1290,8 +1290,8 @@ def test_a_namespace_package_s_scenario_falls_back_to_the_first_listed(
 def test_one_provider_s_files_are_not_read(
     monkeypatch: pytest.MonkeyPatch, acme: Path
 ) -> None:
-    # #3922: the recorded files are read only when several distributions
-    # provide the top-level package.
+    # #3922: the recorded files are not read when one distribution provides
+    # the top-level package and no other checkout holds the module's file.
     monkeypatch.setattr(
         environment.metadata,
         "packages_distributions",
