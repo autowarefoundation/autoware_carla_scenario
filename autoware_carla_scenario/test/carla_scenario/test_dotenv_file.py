@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,17 +13,36 @@ from autoware_carla_scenario import dotenv_file
 from autoware_carla_scenario.dotenv_file import load_run_dotenv
 
 VAR = "ACS_TEST_DOTENV_FILE"
+#: Every variable a test's .env defines.
+DEFINED = (VAR, "ACS_TEST_DOTENV_FIRST", "ACS_TEST_DOTENV_NUL", "X")
 
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Run from the test's own directory, with *VAR* unset and restored
-    after the test whatever the .env sets it to (``delenv`` alone records
-    nothing for an absent variable)."""
+    """Run from the test's own directory, with every variable a test's .env
+    defines unset and restored after the test whatever the .env sets it to
+    (``delenv`` alone records nothing for an absent variable)."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
-    monkeypatch.setenv(VAR, "")
-    monkeypatch.delenv(VAR)
+    for name in DEFINED:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def _search_only_below(monkeypatch: pytest.MonkeyPatch, top: Path) -> None:
+    """Have the .env search stop at *top*: a test that finds no .env of its
+    own must not find one the basetemp's parents hold."""
+
+    def bounded() -> str:
+        here = Path.cwd()
+        for directory in (here, *here.parents):
+            if (directory / ".env").is_file():
+                return str(directory / ".env")
+            if directory == top:
+                break
+        return ""
+
+    monkeypatch.setattr(dotenv_file, "run_dotenv_path", bounded)
 
 
 def test_a_valid_dotenv_is_loaded(
@@ -67,10 +88,10 @@ def test_an_unreadable_dotenv_is_skipped_with_a_warning_naming_it(
     dotenv.write_text(f"{VAR}=x\n")
 
     # chmod 000 does not stop root, so the read fails the way it would.
-    def unreadable(path: str, **_: object) -> bool:
+    def unreadable(path: str) -> dict[str, str]:
         raise PermissionError(13, "Permission denied", path)
 
-    monkeypatch.setattr(dotenv_file, "load_dotenv", unreadable)
+    monkeypatch.setattr(dotenv_file, "_dotenv_values", unreadable)
     assert load_run_dotenv() == str(dotenv)
     assert VAR not in os.environ
     assert capsys.readouterr().err == (
@@ -82,15 +103,90 @@ def test_a_directory_named_dotenv_is_not_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / ".env").mkdir()
-    load_run_dotenv()  # find_dotenv passes over a directory
-    # Even handed one, nothing is raised or loaded.
+    _search_only_below(monkeypatch, tmp_path)
+    assert load_run_dotenv() == ""  # the search passes over a directory
+    # Even handed one, nothing is raised, loaded or warned about.
     monkeypatch.setattr(dotenv_file, "run_dotenv_path", lambda: str(tmp_path / ".env"))
     assert load_run_dotenv() == str(tmp_path / ".env")
     assert capsys.readouterr().err == ""
 
 
-def test_no_dotenv_loads_nothing(capsys: pytest.CaptureFixture[str]) -> None:
-    # tmp_path is under the basetemp, which may sit in a tree with a .env;
-    # only the absence of an error is asserted then.
+def test_no_dotenv_loads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _search_only_below(monkeypatch, tmp_path)
+    assert load_run_dotenv() == ""
+    assert capsys.readouterr().err == ""
+
+
+def test_a_value_with_a_nul_byte_skips_the_whole_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """putenv() refuses a NUL byte; the variables before it are not set
+    either, rather than half the file."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_bytes(b'ACS_TEST_DOTENV_FIRST=1\nACS_TEST_DOTENV_NUL="a\x00b"\n')
+    assert load_run_dotenv() == str(dotenv)
+    assert "ACS_TEST_DOTENV_FIRST" not in os.environ
+    assert "ACS_TEST_DOTENV_NUL" not in os.environ
+    assert capsys.readouterr().err == (
+        f"Warning: ignoring {dotenv}: the value of ACS_TEST_DOTENV_NUL "
+        "holds a NUL byte\n"
+    )
+
+
+def test_a_name_with_an_equals_sign_skips_the_whole_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """python-dotenv takes a quoted name as it is, ``=`` included, which
+    putenv() refuses."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("ACS_TEST_DOTENV_FIRST=1\n'X=Y'=2\n")
+    assert load_run_dotenv() == str(dotenv)
+    assert "ACS_TEST_DOTENV_FIRST" not in os.environ
+    assert capsys.readouterr().err == (
+        f"Warning: ignoring {dotenv}: 'X=Y' is not a variable name\n"
+    )
+
+
+def test_an_exported_variable_wins_and_is_not_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """As load_dotenv(override=False): an exported variable is left as it is
+    (so a value the file gives it that putenv() would refuse does not matter),
+    and the file's ${VAR} expands to the exported value."""
+    monkeypatch.setenv("X", "exported")
+    (tmp_path / ".env").write_bytes(b'X="a\x00b"\n' + f"{VAR}=${{X}}\n".encode())
     load_run_dotenv()
-    assert "Warning" not in capsys.readouterr().err
+    assert os.environ["X"] == "exported"
+    assert os.environ[VAR] == "exported"
+    assert capsys.readouterr().err == ""
+
+
+def test_python_dotenv_disabled_loads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "True")
+    (tmp_path / ".env").write_text(f"{VAR}=x\n")
+    assert load_run_dotenv() == str(tmp_path / ".env")
+    assert VAR not in os.environ
+
+
+def test_the_warning_reaches_a_strict_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path that is not UTF-8 (a lone surrogate) is escaped for a stderr
+    that cannot write it, not a UnicodeEncodeError in the handler."""
+    run_dir = tmp_path / os.fsdecode(b"caf\xe9")
+    run_dir.mkdir()
+    (run_dir / ".env").write_bytes(b"X=\xe9\n")
+    monkeypatch.chdir(run_dir)
+    raw = io.BytesIO()
+    stderr = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stderr", stderr)
+    load_run_dotenv()
+    stderr.flush()
+    assert raw.getvalue().decode() == (
+        f"Warning: ignoring {tmp_path}/caf\\udce9/.env: "
+        "not UTF-8 (invalid continuation byte at byte 2)\n"
+    )
