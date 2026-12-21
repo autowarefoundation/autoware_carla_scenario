@@ -156,8 +156,9 @@ cell of an old baseline once in its case coverage (the candidate's is
 judged as it would be alone); old and new runs mixed count a cell once.
 
 A run that
-was not expanded counts the matches it searched itself (those the ego cannot
-be placed on included, which an expansion skips). A record with no count (a run told nothing) makes the
+was not expanded counts the matches it searched itself: those the ego can be
+placed on and that avoid `scenario.route_exclude`, as an expansion counts its
+cases. A record with no count (a run told nothing) makes the
 criterion fail: the share cannot be known, whatever the other records on its
 map state. Records on one map that state different counts (an edited route or
 map, or the runs of two expansions mixed) are judged against the largest, the
@@ -571,19 +572,9 @@ Either way it also holds, after those:
 
 ## In the Scenario Editor
 
-The scenario inspector's **Gate** section, below the route search, turns the
-gate on (**Judge the logical scenario**) and lists one row per threshold: a
-**checkbox** says whether it is judged, a **bar** and a number beside it what
-it asks. The shares -- success rate and the coverages -- are edited in
-**percent** (`95` is `0.95` in the document); the spreads in metres and
-metres per second. Ticking a threshold judges it at a default (success rate
-90 %, case and scenario coverage 80 %, ODD coverage 50 %, lateral spread
-0.5 m, speed spread 1.0 m/s) until it is set; an unticked one is greyed out
-and not judged. While a spread is judged, how it is measured (stations per
-segment, runs per station) is listed under it. Each cover item is a row of its
-own, added by name (at 100 %) and dropped by unticking it. A value out of
-range -- a share over 100 % -- is refused with the reason, and the draft is
-left as it was.
+The Scenario Editor edits the gate as YAML: the `gate` field of the scenario
+inspector's *Logical scenario* fields, with the parameters, the sweep and the
+route search ([Scenario Editor](scenario_editor.md#the-inspector)).
 
 ## Python API
 
