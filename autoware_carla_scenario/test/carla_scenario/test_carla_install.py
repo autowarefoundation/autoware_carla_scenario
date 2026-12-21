@@ -639,7 +639,7 @@ def test_a_mount_point_the_check_misses_fails_the_swap_plainly(
         return real_rename(self, to)
 
     monkeypatch.setattr(Path, "rename", rename)
-    with pytest.raises(RuntimeError, match="mount point") as refused:
+    with pytest.raises(RuntimeError, match="is probably a mount point") as refused:
         install(url, volume, force=True)
     assert isinstance(refused.value.__cause__, OSError)
     assert not carla_install._staging(volume).exists()
@@ -673,6 +673,20 @@ def test_a_mount_point_is_refused_before_any_download(
         "volume",
     ]
     assert list(volume.iterdir()) == []
+
+
+def test_a_new_volume_gets_the_mount_point_hint_not_the_not_empty_one(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3950: a freshly formatted ext4 volume holds lost+found."""
+    volume = (tmp_path / "volume").resolve()
+    (volume / "lost+found").mkdir(parents=True)
+    _mounted(monkeypatch, tmp_path, volume)
+    with pytest.raises(RuntimeError, match="is a mount point") as refused:
+        install(_carla(tmp_path / "carla.tar.gz"), volume)
+    assert str(volume / "carla") in str(refused.value)
+    assert not carla_install._lock_path(volume).exists()
+    assert [p.name for p in volume.iterdir()] == ["lost+found"]
 
 
 def test_a_mount_point_holding_a_current_install_is_kept(

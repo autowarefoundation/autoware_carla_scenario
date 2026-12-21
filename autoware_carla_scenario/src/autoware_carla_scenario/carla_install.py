@@ -183,6 +183,8 @@ def _is_mount_point(target: Path) -> bool:
     filesystem (which ``os.path.ismount`` misses: same ``st_dev``) and not an
     empty btrfs subvolume (which it takes for one: its own ``st_dev``, yet it
     renames fine). ``os.path.ismount`` only where that file cannot be read.
+    A mount point hidden by a later mount over its parent stays listed there,
+    so it is still taken for one and refused, which is safe.
     """
     try:
         lines = _MOUNTINFO.read_bytes().splitlines()
@@ -199,15 +201,17 @@ def _is_mount_point(target: Path) -> bool:
     return False
 
 
-def _mount_point(target: Path) -> RuntimeError:
+def _mount_point(target: Path, probably: bool = False) -> RuntimeError:
     """The error for installing into *target*, a mount point.
 
     The new tree replaces *target* by renames (``_swap_into_place``), which the
     kernel refuses for a mount point (EBUSY) -- only once the whole package is
-    unpacked, so it is refused before the download instead.
+    unpacked, so it is refused before the download instead. *probably* where
+    only an EBUSY says so, which other filesystems return for other reasons.
     """
     return RuntimeError(
-        f"{target} is a mount point, which cannot be replaced by the rename "
+        f"{target} is {'probably ' if probably else ''}a mount point, "
+        "which cannot be replaced by the rename "
         "that puts a finished install in place; pick a directory inside it, "
         f"such as {target / 'carla'}"
     )
@@ -252,15 +256,16 @@ def install(
     target = (target or install_dir()).expanduser().resolve()
     # Before the lock, so a directory refused gets no lock file beside it; a
     # run holding the lock only ever leaves *target* missing or stamped.
+    # A mount point holding no install would have to be replaced; one holding
+    # an install is refused only once _install finds it must replace it.
+    # First, as a new volume is not empty (lost+found) and wants this hint.
+    if _is_mount_point(target) and not (target / _STAMP).is_file():
+        raise _mount_point(target)
     if target.exists() and not (target / _STAMP).is_file() and any(target.iterdir()):
         raise RuntimeError(
             f"{target} is not empty and not a CARLA scenario-setup installed; "
             "pick an empty or new directory"
         )
-    # A mount point holding no install would have to be replaced; one holding
-    # an install is refused only once _install finds it must replace it.
-    if _is_mount_point(target) and not (target / _STAMP).is_file():
-        raise _mount_point(target)
     with _locked(target) as writable:
         return _install(url, target, force, writable)
 
@@ -309,13 +314,13 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
             return _launcher_of(target)
         if not writable:
             raise _cannot_install(target)
+        # A mount point cannot be swapped out: refused before the download.
+        if _is_mount_point(target):
+            raise _mount_point(target)
         # Checked before the download, not before finding the install current
         # (a leftover that cannot be deleted does not stop a run that keeps the
         # install): the swap needs the name free, and would otherwise fail only
         # once the whole package is unpacked.
-        # A mount point cannot be swapped out: refused before the download.
-        if _is_mount_point(target):
-            raise _mount_point(target)
         if _replaced(target).exists():
             raise RuntimeError(
                 f"{_replaced(target)}, a previous install moved aside, cannot be "
@@ -352,7 +357,7 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
             except OSError as exc:
                 # A mount point the check above missed; staging is deleted below.
                 if exc.errno == errno.EBUSY:
-                    raise _mount_point(target) from exc
+                    raise _mount_point(target, probably=True) from exc
                 raise
         # Ctrl-C, a dead connection, a failed swap: no 30 GB left over.
         except BaseException:
