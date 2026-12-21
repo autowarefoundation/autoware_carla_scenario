@@ -224,7 +224,7 @@ interpreter (`sys.executable`). A directory added to `sys.path` at run time
 a package the scenario imports from there resolves.
 
 None of them is left out, but the directory the framework was imported from
-and those the checked modules were come first (in `sys.path` order), ahead of
+and those the checked modules were imported from come first (in `sys.path` order), ahead of
 the others, which keep their order. ty names a file it checks after the first
 search path the file lies under, and an earlier directory can hold the file
 too, under a longer name Python never gives it: `python -m` at the
