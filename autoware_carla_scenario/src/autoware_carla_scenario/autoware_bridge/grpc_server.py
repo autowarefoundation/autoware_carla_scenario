@@ -17,7 +17,7 @@ initiates, the RPCs are direction-inverted from a "framework pushes" model:
   with the session (a restarted server keeps counting, a new one starts over),
   so a client that outlives a session -- a ``scenario_bridge`` node started by
   hand for a batch -- tells the next scenario's (or attempt's) mission from a
-  re-route by the ``session_id`` alone.
+  re-route by the ``session_id``, not the version.
 * ``ReportReadiness`` - the client pushes its readiness once Autoware is
   initialized, routed, engaged, and driving.  The value is latched so
   :meth:`is_ready` can be polled once per world tick by

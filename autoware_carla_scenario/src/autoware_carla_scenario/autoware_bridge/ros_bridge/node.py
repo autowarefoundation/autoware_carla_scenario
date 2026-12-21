@@ -58,8 +58,8 @@ the server draws afresh every time it starts serving: one scenario, or one
 attempt of it.  ``mission_version`` is not reset with a session (a restarted
 server keeps counting, only one built afresh starts over), so a node that
 outlives one -- started by hand for a batch, ``autoware.launcher.type=none`` --
-tells the next session's mission from a re-route by the session alone, and
-starts over for it: when the session changes, or the server answers it has no mission
+tells the next session's mission from a re-route by the session, not the
+version, and starts over for it: when the session changes, or the server answers it has no mission
 after it had one (a new session before its mission), the node forgets
 everything it latched for the last one, goes back to its startup tick and
 stops watching for a re-route.  The new mission's startup first gets the last
