@@ -6,7 +6,8 @@ body; see its README.md.
 1. The package's release is read from ``scenario/manifest.yaml``.
 2. The scenario's preview runs on that release (mini-carla with the STL
    driver, both from PyPI), when the maps are given and the release can
-   (34.12.0 or later: the first whose STL driver is on PyPI).
+   (34.12.0 or later, and its STL driver on PyPI: the release workflow
+   publishes ``stl-driver`` in jobs of its own, which can fail alone).
 3. ``scenario-document upgrade`` re-exports the package with the target
    release: it locks it, checks the lock with ``uv sync --locked`` and runs
    the package's own tests.
@@ -36,6 +37,9 @@ from typing import Optional, Sequence
 import yaml
 
 DISTRIBUTION = "autoware-carla-scenario"
+#: The STL driver the preview runs the ego with, released with the framework
+#: under its version.
+DRIVER = "stl-driver"
 MANIFEST = "scenario/manifest.yaml"
 #: The first release whose STL driver is on PyPI, so the first whose
 #: preview runs from its release alone.
@@ -164,11 +168,27 @@ class Shell:
             raise SystemExit(f"{cmd[0]} exited {done.returncode}")
         return done
 
-    def latest_release(self) -> str:
+    def releases(self, distribution: str) -> set[str]:
+        """*distribution*'s releases on PyPI: final ones with files, not yanked."""
         with urllib.request.urlopen(
-            f"https://pypi.org/pypi/{DISTRIBUTION}/json", timeout=60
+            f"https://pypi.org/pypi/{distribution}/json", timeout=60
         ) as response:
-            return str(json.load(response)["info"]["version"])
+            data = json.load(response)
+        return {
+            version
+            for version, files in data["releases"].items()
+            if is_release(version) and files and not all(f.get("yanked") for f in files)
+        }
+
+
+def latest_release(shell: Shell) -> str:
+    """The newest release published for both the framework and its STL
+    driver, so that its preview can run: the release workflow publishes
+    ``stl-driver`` in jobs of its own, and a release can lack it."""
+    both = shell.releases(DISTRIBUTION) & shell.releases(DRIVER)
+    if not both:
+        raise SystemExit(f"no release of {DISTRIBUTION} has its {DRIVER} on PyPI")
+    return max(both, key=release_key)
 
 
 @dataclass
@@ -251,7 +271,7 @@ def warnings_of(stderr: str) -> list[str]:
 
 def upgrade(shell: Shell, opts: Options) -> Outcome:
     package = read_package(opts.package_path)
-    target = shell.latest_release() if opts.version == "latest" else opts.version
+    target = latest_release(shell) if opts.version == "latest" else opts.version
     out = Outcome(before=package.release, after=target)
     if not is_release(target):
         raise SystemExit(f"version {target!r} is not a release (e.g. 34.18.0)")
@@ -287,8 +307,15 @@ def upgrade(shell: Shell, opts: Options) -> Outcome:
             "the first whose preview runs from PyPI"
         )
     else:
-        out.uncompared = preview(
-            shell, opts, package.release, package.document, before_dir
+        # Both previews need their release's STL driver: without the
+        # target's, the one before would be run for nothing.
+        drivers = shell.releases(DRIVER)
+        missing = [v for v in (package.release, target) if v not in drivers]
+        out.uncompared = (
+            f"{DRIVER} {missing[0]} is not on PyPI, so the preview cannot run on "
+            f"{missing[0]}"
+            if missing
+            else preview(shell, opts, package.release, package.document, before_dir)
         )
 
     # 2. The upgrade.
