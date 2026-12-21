@@ -531,7 +531,7 @@ zones:
 |---|---|---|
 | warning | from the start, `warning_zone_length` (200 m) but at most 0.3 of the approach | at most three signs, every `warning_zone_spacing` (30 m) |
 | work | to the merge taper (with no merge taper, to 0.9 of the approach) | along the closed side, 0.5 m inside the lane's edge, every `spacing` (10 m); for `construction_type="cone"`, every fifth object is a barrier |
-| merge_signs | before the merge taper | `merge_signs` (2) signs, 50 m apart, none before the start |
+| merge_signs | before the merge taper | `merge_signs` (2) signs, 50 m apart, none before the start or where a warning sign stands |
 | merge_taper | the last `merge_distance` (150 m) before the end | cones every half `spacing` (5 m), from 0.3 m inside the closed side's edge across to 0.3 m inside the other edge, shutting the lane before the intersection (TeraSim's `merge_before`) |
 
 An urban zone has no taper in, buffer or termination zone, and no
@@ -602,5 +602,6 @@ self.register_pre_tick(
 | Urban work zone up to the merge taper's start inclusive, where the taper's first cone stands too | Short of it, so the two props do not overlap |
 | Urban spacings hard-coded: warning signs 30 m, work zone 10 m, merge taper 5 m; the merge taper always linear | `warning_zone_spacing`, `spacing` and half `spacing` (the same with `URBAN_CONSTRUCTION`); `taper_type="curved"` shapes the merge taper |
 | Urban warning zone of no length: one sign at the edge's start | No warning zone, no sign |
+| Urban merge signs placed whatever else stands there | None where a warning sign stands, so the two props do not overlap (#3984) |
 | Urban signs: always on the right shoulder; merge signs named by `merge_signs` texts | On the closed side's shoulder; `merge_signs` is how many, all the same prop |
 | Urban construction vehicles and workers (excavator, dump trucks, warning vehicles) | Not placed |

@@ -539,14 +539,16 @@ def test_the_layout_refuses_a_step_below_the_floats_resolution() -> None:
 @pytest.mark.usefixtures("bounded_layout")
 def test_the_urban_merge_signs_stop_at_the_start() -> None:
     """Many merge signs on a short approach: those clamped to the start are
-    one sign, and the rest are not stepped through."""
-    many = _urban(merge_signs=10**6)
-    signs = [
-        o.s
-        for o in construction_layout(0.0, 300.0, 3.5, many)
-        if o.zone == "merge_signs"
-    ]
-    assert signs == [100.0, 50.0, 0.0]
+    one sign, and the rest are not stepped through.  With a warning zone,
+    whose first sign stands at the start, none of them is (#3984)."""
+
+    def signs(**changes: Any) -> list[float]:
+        many = _urban(merge_signs=10**6, **changes)
+        layout = construction_layout(0.0, 300.0, 3.5, many)
+        return [o.s for o in layout if o.zone == "merge_signs"]
+
+    assert signs(warning_zone_length=0.0) == [100.0, 50.0, 0.0]
+    assert signs() == [100.0, 50.0]
 
 
 # -- the urban layout (#445) -------------------------------------------------------
@@ -661,9 +663,38 @@ def test_the_urban_work_zone_kinds_and_spacing() -> None:
     # the intersection when the taper is no whole number of steps (150 / 4).
     assert taper[1] - taper[0] == pytest.approx(4.0)
     assert taper[-1] == pytest.approx(298.0) and len(taper) == 38
-    # Merge signs clamped to the approach's start stand there once.
-    clamped = construction_layout(0.0, 200.0, 3.5, _urban(merge_signs=3))
+    # Merge signs clamped to the approach's start stand there once, and not
+    # at all where the warning zone's first sign stands (#3984).
+    clamped = construction_layout(
+        0.0, 200.0, 3.5, _urban(merge_signs=3, warning_zone_length=0.0)
+    )
     assert [o.s for o in clamped if o.zone == "merge_signs"] == [0.0]
+    warned = construction_layout(0.0, 200.0, 3.5, _urban(merge_signs=3))
+    assert [o.s for o in warned if o.zone == "merge_signs"] == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "changes"),
+    [
+        *[
+            (0.0, end, {"merge_signs": n})
+            for end in (100.0, 200.0, 250.0, 260.0, 300.0, 1000.0)
+            for n in (1, 2, 3)
+        ],
+        # A merge sign on the warning zone's third sign, at 60 m.
+        (0.0, 260.0, {}),
+        # The two worked out a few ulps apart.
+        (423.7, 733.7, {}),
+        (85.8, 310.8, {"merge_signs": 3, "warning_zone_spacing": 25.0}),
+    ],
+)
+def test_no_two_urban_props_share_a_spot(
+    start: float, end: float, changes: dict[str, Any]
+) -> None:
+    objects = construction_layout(start, end, 3.5, _urban(**changes))
+    for i, a in enumerate(objects):
+        for b in objects[i + 1 :]:
+            assert not (abs(a.s - b.s) < 1e-6 and abs(a.t - b.t) < 1e-6), (a, b)
 
 
 def test_an_urban_work_zone_with_no_merge_taper_includes_its_end() -> None:
