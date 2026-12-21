@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -158,13 +159,60 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def _import_root(spec: importlib.machinery.ModuleSpec) -> Path | None:
+    """The ``sys.path`` directory the module of *spec* was found in, or
+    ``None`` for a namespace package or a module without a file."""
+    if not spec.has_location or spec.origin is None:
+        return None
+    origin = Path(spec.origin).resolve()
+    # A package's origin is its __init__.py, one level below the module's.
+    return origin.parent.parent if spec.submodule_search_locations else origin.parent
+
+
+def _shadows_a_module(path: Path) -> bool:
+    """Whether *path* holds a namespace portion (a directory without
+    ``__init__.py``) of a top-level name Python imports from elsewhere.
+
+    Python ignores such a portion: a regular package or a module of the same
+    name anywhere on ``sys.path`` wins over it, whatever the order (#3954).
+    ty does not: given *path* as a search path, it resolves the name to the
+    namespace directory, and the real package's modules go unresolved. The
+    working directory is ``sys.path[0]`` under ``python -m``, and at the
+    repository's root it holds ``autoware_carla_scenario/`` -- the workspace
+    member, not the package.
+    """
+    try:
+        children = list(path.iterdir())
+    except OSError:
+        return False
+    for child in children:
+        name = child.name
+        if (
+            not name.isidentifier()
+            or not child.is_dir()
+            or (child / "__init__.py").exists()
+            or (child / "__init__.pyi").exists()
+        ):
+            continue
+        try:
+            spec = importlib.util.find_spec(name)
+        except (ImportError, ValueError):
+            continue
+        root = None if spec is None else _import_root(spec)
+        if root is not None and root != path:
+            return True
+    return False
+
+
 def search_paths() -> list[Path]:
     """The directories of ``sys.path`` the interpreter's own layout lacks.
 
     ty and mypy find what is installed in the environment of
     ``sys.executable``, but not a directory added at run time -- by
     ``PYTHONPATH``, a test, or a scenario plugin loaded from a path -- which
-    the scenario may import from.
+    the scenario may import from. A directory that would make them resolve a
+    name differently from Python -- to a namespace portion Python ignores
+    (:func:`_shadows_a_module`) -- is left out.
     """
     prefixes = {
         Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)
@@ -177,6 +225,8 @@ def search_paths() -> list[Path]:
         if not path.is_dir() or path in found:
             continue
         if any(path == p or p in path.parents for p in prefixes):
+            continue
+        if _shadows_a_module(path):
             continue
         found.append(path)
     return found

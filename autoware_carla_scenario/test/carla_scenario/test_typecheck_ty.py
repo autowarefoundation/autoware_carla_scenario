@@ -235,6 +235,40 @@ def test_an_unchanged_namespace_package_passes(scenario_copy: Any) -> None:
     assert not result.warnings, _errors(result)
 
 
+def test_a_namespace_directory_python_ignores_does_not_hide_a_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3954: `python -m` at a repository's root puts the root first on
+    # sys.path. The framework's repository holds autoware_carla_scenario/ --
+    # the workspace member, without __init__.py, with the package under its
+    # src/. Python ignores that namespace portion, as the regular package
+    # wins, but ty resolved the name to it, and every relative import of the
+    # checked modules failed. The same layout, for a scenario package:
+    package = "acs_ty_workspace_member"
+    repository = tmp_path / "repository"
+    source = repository / package / "src"
+    (source / package).mkdir(parents=True)
+    (source / package / "__init__.py").write_text("")
+    (source / package / "helper.py").write_text("SPEED_KMH = 30.0\n")
+    (source / package / "scenario.py").write_text(
+        _absolute(_SOURCE) + "\nfrom .helper import SPEED_KMH as SPEED_KMH\n"
+    )
+    monkeypatch.syspath_prepend(str(source))
+    monkeypatch.syspath_prepend(str(repository))
+    try:
+        module = importlib.import_module(f"{package}.scenario")
+        assert repository.resolve() not in check.search_paths()
+        assert source.resolve() in check.search_paths()
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+    assert result.ok, _errors(result)
+    assert not result.warnings, _errors(result)
+
+
 def test_a_mypy_that_stops_is_reported_not_silent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario_copy: Any
 ) -> None:

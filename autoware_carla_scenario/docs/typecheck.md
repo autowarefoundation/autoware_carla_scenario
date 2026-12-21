@@ -223,6 +223,13 @@ interpreter (`sys.executable`). A directory added to `sys.path` at run time
 (`PYTHONPATH`, a scenario plugin loaded from a path) is passed to both too, so
 a package the scenario imports from there resolves.
 
+A directory is left out when it holds a directory without `__init__.py` (a
+namespace portion) of a name Python imports from somewhere else: Python
+ignores such a portion when a regular package or a module of that name lies
+anywhere on `sys.path`, but ty would resolve the name to it (#3954). That is
+the working directory under `python -m` at the repository's root, which holds
+`autoware_carla_scenario/`, the workspace member, not the package.
+
 ## ODDs
 
 `scenario-odd check` checks an ODD defined in Python the same way: the driver
