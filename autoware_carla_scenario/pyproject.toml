@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "35.0.6"
+version = "36.0.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -65,14 +65,9 @@ dependencies = [
     # extra's. Its wheels are Linux x86_64 and aarch64 builds, where the CARLA
     # client (above) is too; not on Pyodide (#3570).
     "roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    # Below 0.2: maps/road_network_cache.py builds the roads pyxodr cannot
-    # build as they are by leaning on how 0.1.x builds them; check it again
-    # before allowing a newer pyxodr.
-    "pyxodr>=0.1.0,<0.2",
-    # maps/road_network_cache.py imports lxml at module level: it pickles
-    # pyxodr's roads with each lxml element they hold stored by position.
-    # pyxodr depends on lxml too, but that is pyxodr's choice, not a promise
-    # to us.
+    # Parses OpenDRIVE (maps/road_network.py, whose roads' reference lines
+    # maps/opendrive_reader.py samples with numpy) and the other XML the
+    # framework reads and writes.
     "lxml>=5.0",
     # Headless: the only OpenCV calls in this package are imencode and
     # pointPolygonTest -- there is no imshow/namedWindow anywhere, so the GUI

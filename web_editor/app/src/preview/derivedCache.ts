@@ -1,16 +1,15 @@
-// What the framework derives from a map -- the OpenDRIVE roads pyxodr builds
-// (2.7 s on the sample map, 15 s on a large one), the Lanelet2 z offset -- is
-// kept in IndexedDB, so the first preview after the page is loaded again
-// reads it instead of building it (#3692). The worker mounts Emscripten's
-// IDBFS on the framework's derived-data directory (boot.py's derived_dir),
-// reads it in once, and saves it after each run, pruned to a budget: the
-// least recently used files go first (a road-network entry read is touched).
+// What the framework derives from a map and keeps under its derived-data
+// directory (maps.cache.DERIVED_SUBDIR) is kept in IndexedDB, so the first
+// preview after the page is loaded again reads it instead of working it out
+// (#3692). The worker mounts Emscripten's IDBFS on that directory (boot.py's
+// derived_dir), reads it in once, and saves it after each run, pruned to a
+// budget: the least recently used files go first.
 //
 // IndexedDB may be missing or refuse (a private window, a full disk): then
-// the directory stays in memory, as it was before, and runs build the roads.
+// the directory stays in memory, as it was before, and runs work it out.
 
-/** The bytes kept across page loads: a few maps' roads (the sample's are
- *  16 MB). */
+/** The bytes kept across page loads: a bound on the derived-data directory,
+ *  the least recently used files dropped past it. */
 export const DERIVED_BUDGET_BYTES = 64 * 2 ** 20;
 
 /** The part of Emscripten's FS the cache uses. */

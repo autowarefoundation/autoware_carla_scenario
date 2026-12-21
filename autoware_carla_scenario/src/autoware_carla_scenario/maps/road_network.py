@@ -17,10 +17,10 @@ line:
   :attr:`OpenDriveRoad.lane_sections`.
 
 The types here hold plain data: an XML element, a :class:`ReferenceLine` of
-numpy arrays, tuples.  Where the data come from is one factory's business:
-today pyxodr's sampled reference lines (:func:`open_road_network`, built and
-remembered per map content by :mod:`.road_network_cache`); a future backend
-replaces only that factory.  The geometry is computed here with numpy.
+numpy arrays, tuples.  The document is parsed with lxml and each road's
+reference line and elevation sampled from its XML by
+:mod:`.opendrive_reader` (:func:`open_road_network`); everything else is
+computed here with numpy.
 """
 
 from __future__ import annotations
@@ -29,13 +29,14 @@ import functools
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
+from typing import TYPE_CHECKING, NamedTuple, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
 
 from ..kinematics.angle import normalize_angle_rad
 from ..utils.polyline import arc_lengths_2d, foot_on_segments, segment_heading
+from .opendrive_reader import cubic_records, evaluate_cubics, sample_road
 
 if TYPE_CHECKING:
     from lxml import etree
@@ -53,31 +54,6 @@ __all__ = [
 #: Arc length (m) below which a stretch of reference line has no direction to
 #: turn through (:meth:`ReferenceLine.curvature_at`).
 _NEAR_ZERO = 1e-9
-
-#: An OpenDRIVE ``a + b·ds + c·ds² + d·ds³`` record: where it starts, then
-#: ``a``, ``b``, ``c`` and ``d``.
-_Cubic = tuple[float, float, float, float, float]
-
-
-def _cubics(elements: list[Any], start: str) -> tuple[_Cubic, ...]:
-    """The cubic records *elements*, each starting at its *start* attribute
-    (0 where it has none)."""
-    return tuple(
-        (
-            float(element.attrib.get(start, "0.0")),
-            float(element.attrib["a"]),
-            float(element.attrib["b"]),
-            float(element.attrib["c"]),
-            float(element.attrib["d"]),
-        )
-        for element in elements
-    )
-
-
-def _evaluate(record: _Cubic, ds: float) -> float:
-    """*record* at *ds* past its start."""
-    _start, a, b, c, d = record
-    return a + b * ds + c * ds**2 + d * ds**3
 
 
 class ReferenceLine:
@@ -239,22 +215,13 @@ class OpenDriveLane:
         self.xml = xml
 
     @functools.cached_property
-    def _widths(self) -> tuple[_Cubic, ...]:
-        return _cubics(self.xml.findall("width"), "sOffset")
+    def _widths(self) -> npt.NDArray[np.float64]:
+        return cubic_records(self.xml.findall("width"), ("sOffset",))
 
     def width_at(self, ds: float) -> float:
         """The lane's width (m) *ds* past its section's start: the ``<width>``
         record in force there (the first, before any starts), 0 without one."""
-        widths = self._widths
-        if not widths:
-            return 0.0
-        active = widths[0]
-        for record in widths:
-            if record[0] <= ds:
-                active = record
-            else:
-                break
-        return _evaluate(active, ds - active[0])
+        return float(evaluate_cubics(self._widths, ds, hold_first=True)[0])
 
     def __repr__(self) -> str:
         return f"OpenDriveLane(id={self.id})"
@@ -344,8 +311,8 @@ class OpenDriveRoad:
         )
 
     @functools.cached_property
-    def _lane_offsets(self) -> tuple[_Cubic, ...]:
-        return _cubics(self.xml.findall("lanes/laneOffset"), "s")
+    def _lane_offsets(self) -> npt.NDArray[np.float64]:
+        return cubic_records(self.xml.findall("lanes/laneOffset"), ("s",))
 
     @property
     def length(self) -> float:
@@ -365,18 +332,7 @@ class OpenDriveRoad:
     def lane_offset_at(self, s: float) -> float:
         """The road's ``<laneOffset>`` at *s*: how far (m) its lanes sit left of
         the reference line.  Zero when no record is in force."""
-        offsets = self._lane_offsets
-        # The last record starting at or before s, if any, found by counting.
-        started = 0
-        for record in offsets:
-            if record[0] <= s:
-                started += 1
-            else:
-                break
-        if started == 0:
-            return 0.0
-        active = offsets[started - 1]
-        return _evaluate(active, s - active[0])
+        return float(evaluate_cubics(self._lane_offsets, s, hold_first=False)[0])
 
     def lane_section_at(self, s: float) -> Optional[OpenDriveLaneSection]:
         """The lane section in force at *s* (the first, before any starts);
@@ -444,10 +400,9 @@ class OpenDriveNetwork:
     roads by id.
 
     *roads* may be a zero-argument callable, called on first use of
-    :attr:`roads` (building them takes some seconds on a large map).  *root*
-    is the document the roads are read from: whatever a backend repairs is
-    repaired before the network is made, so reading the root never needs the
-    roads built.
+    :attr:`roads`, so a caller that reads only the document (its controllers
+    and signals) never samples a reference line.  *root* is the document the
+    roads are read from.
     """
 
     def __init__(
@@ -474,70 +429,22 @@ class OpenDriveNetwork:
         return f"OpenDriveNetwork({len(self.roads)} roads)"
 
 
-def _unsampled_line(road: Any, road_id: str) -> ReferenceLine:
-    """A pyxodr road's reference line where pyxodr sampled fewer than two
-    points (some of a junction's connecting roads, a few centimetres long,
-    #2545): the straight line its first ``<geometry>`` starts, as long as the
-    road, at the first height pyxodr sampled, else its first
-    ``<elevation>``'s ``a``, else 0.
+def open_road_network(xodr_path: Path) -> OpenDriveNetwork:
+    """The OpenDRIVE file at *xodr_path*, parsed, its roads' reference lines
+    and elevations sampled from each ``<road>`` on first use of
+    :attr:`OpenDriveNetwork.roads` (every
+    :data:`.opendrive_reader.RESOLUTION` metres or less, at least twice:
+    :func:`.opendrive_reader.sample_road`), each road under its ``id`` in
+    the document's order.  The file is read once."""
+    from lxml import etree  # noqa: PLC0415
 
-    Raises:
-        ValueError: If the road has no ``<planView>/<geometry>``.
-    """
-    xml = road.road_xml
-    geometries = xml.findall("planView/geometry")
-    if not geometries:
-        raise ValueError(
-            f"OpenDRIVE road {road_id!r} has fewer than two reference-line "
-            "samples and no <planView>/<geometry> to place it by"
-        )
-    first = geometries[0]
-    x0 = float(first.attrib["x"])
-    y0 = float(first.attrib["y"])
-    heading = float(first.attrib["hdg"])
-    length = float(xml.get("length", "0.0"))
-    zs = road.z_coordinates
-    if len(zs) > 0:
-        z0 = float(zs[0])
-    else:
-        elevations = xml.findall("elevationProfile/elevation")
-        z0 = float(elevations[0].attrib.get("a", "0.0")) if elevations else 0.0
-    xy = np.array(
-        [
-            [x0, y0],
-            [x0 + length * math.cos(heading), y0 + length * math.sin(heading)],
-        ]
-    )
-    return ReferenceLine(xy, np.array([z0, z0]))
-
-
-def _from_pyxodr(backend: Any) -> OpenDriveNetwork:
-    """The network of pyxodr's *backend*, a ``RoadNetwork``
-    :func:`.road_network_cache.open_road_network` opened (and repaired), its
-    roads built -- or read from the cache -- on first use."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    root = etree.parse(str(xodr_path), parser).getroot()
 
     def build() -> dict[str, OpenDriveRoad]:
-        from .road_network_cache import load_roads  # noqa: PLC0415
+        return {
+            str(road.get("id")): OpenDriveRoad(road, ReferenceLine(*sample_road(road)))
+            for road in root.iterchildren("road")
+        }
 
-        load_roads(backend)
-        roads: dict[str, OpenDriveRoad] = {}
-        for road_id, road in backend.road_ids_to_object.items():
-            key = str(road_id)
-            xy = road.reference_line
-            if len(xy) >= 2:
-                line = ReferenceLine(xy, road.z_coordinates)
-            else:
-                line = _unsampled_line(road, key)
-            roads[key] = OpenDriveRoad(road.road_xml, line)
-        return roads
-
-    return OpenDriveNetwork(backend.root, build)
-
-
-def open_road_network(xodr_path: Path) -> OpenDriveNetwork:
-    """The OpenDRIVE file at *xodr_path*, parsed (and repaired where the
-    backend needs it), its roads built on first use of
-    :attr:`OpenDriveNetwork.roads`.  The file is read once."""
-    from .road_network_cache import open_road_network as parse  # noqa: PLC0415
-
-    return _from_pyxodr(parse(xodr_path))
+    return OpenDriveNetwork(root, build)

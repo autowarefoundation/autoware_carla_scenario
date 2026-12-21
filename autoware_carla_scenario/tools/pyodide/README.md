@@ -107,7 +107,7 @@ uv venv -p 3.14 .venv-tools && uv pip install -p .venv-tools pip
 # acs itself (pure Python)
 (cd /home/user/autoware_carla_scenario/autoware_carla_scenario && uv build --wheel -o /home/user/pyodide-spike/wheels)
 # pure wheels from PyPI, downloaded for the offline start: hydra-core 1.3.8,
-# omegaconf 2.3.1, python-dotenv 1.2.4, pyxodr 0.1.3, sentry-sdk 3.1.0,
+# omegaconf 2.3.1, python-dotenv 1.2.4, sentry-sdk 3.1.0,
 # carla-driver-interface 2.8.0, z3-solver 5.3.3.0 (py3-none-pyemscripten_2026_0_wasm32) -> pypi/
 # optional: precompile pure wheels to .pyc (saves ~1.5 s of import)
 .venv-build/bin/pyodide py-compile pyc/

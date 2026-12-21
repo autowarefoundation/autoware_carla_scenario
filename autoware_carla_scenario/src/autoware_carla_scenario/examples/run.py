@@ -4244,6 +4244,18 @@ def run_batch(
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
             sys.exit(1)
+    elif launcher == "slurm":
+        # Likewise SLURM's, which submit_batch reads again (docs/slurm.md):
+        # a bad one is a config error, not a crash, and refused before a
+        # scenario is built or the batch's directory made (#3893).
+        from ..slurm.settings import SlurmSettings  # noqa: PLC0415
+        from ..slurm.submit import batch_launcher  # noqa: PLC0415
+
+        try:
+            SlurmSettings.from_mapping(batch_launcher(configs))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
 
     # Before anything is built: a batch asking for Rerun recordings without
     # the extra installed is refused at once (RerunUnavailableError).  Under
@@ -4352,11 +4364,11 @@ def run_batch(
         # The cases run as SLURM array tasks, each on a CARLA of its own, and
         # write their outputs here under the names this batch would give them
         # (docs/slurm.md).
-        from ..slurm.submit import submit_batch  # noqa: PLC0415
+        from ..slurm.submit import SubmitRefusedError, submit_batch  # noqa: PLC0415
 
         del scenarios
-        sys.exit(
-            submit_batch(
+        try:
+            status = submit_batch(
                 scenario_names=scenario_names,
                 cases=cases,
                 labels=labels,
@@ -4372,7 +4384,11 @@ def run_batch(
                     configs, heavy_metrics=heavy_metrics
                 ),
             )
-        )
+        except SubmitRefusedError as exc:
+            # Refused before anything is written or submitted (#3893).
+            print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+            sys.exit(1)
+        sys.exit(status)
 
     # A case that raises becomes a failed result and the batch goes on: its
     # crash report goes to the batch's directory, and runs that case again

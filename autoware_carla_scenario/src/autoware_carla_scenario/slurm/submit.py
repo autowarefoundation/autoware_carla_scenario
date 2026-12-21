@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from omegaconf import DictConfig
 
 __all__ = [
+    "SubmitRefusedError",
     "callable_path",
     "collect_script",
     "follow",
@@ -90,6 +91,12 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+class SubmitRefusedError(ValueError):
+    """A batch :func:`submit_batch` refuses before it writes or submits
+    anything: its settings or its output directory.  The user's to fix, so
+    ``scenario`` prints it as one ``Error:`` line, not a crash (#3893)."""
 
 
 def _now() -> str:
@@ -182,21 +189,27 @@ def submit_batch(
     which cases decide the batch-level settings
     (``examples.run.batch_settings_cases``): every task decides them from
     those, as a local batch does, whichever cases it runs.
-    """
-    _refuse_line_break(output_dir)
-    layout = BatchLayout(output_dir)
-    refuse_existing_batch(layout)
-    settings = SlurmSettings.from_mapping(batch_launcher(configs))
-    if wait is not None:
-        settings = settings.replace(wait=wait)
 
+    Raises:
+        SubmitRefusedError: The launcher settings or *output_dir* are
+            refused, before anything is written.
+    """
+    layout = BatchLayout(output_dir)
     cwd = os.getcwd()
     remote: dict[str, Any] = {}
-    if settings.remote_cwd is not None:
-        remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
-    else:
-        # Refused before anything is written, not at sbatch (#2601).
-        _sbatch_output_dir(layout.logs)
+    try:
+        _refuse_line_break(output_dir)
+        refuse_existing_batch(layout)
+        settings = SlurmSettings.from_mapping(batch_launcher(configs))
+        if wait is not None:
+            settings = settings.replace(wait=wait)
+        if settings.remote_cwd is not None:
+            remote["batch_dir_relative"] = relative_batch_dir(output_dir, cwd)
+        else:
+            # Refused before anything is written, not at sbatch (#2601).
+            _sbatch_output_dir(layout.logs)
+    except (ValueError, FileExistsError) as exc:
+        raise SubmitRefusedError(str(exc)) from exc
     manifest = batch_manifest(
         # Version 1 unless the jobs need what version 2 adds (remote_cwd).
         version=MANIFEST_VERSION if remote else 1,

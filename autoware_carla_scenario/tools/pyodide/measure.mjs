@@ -40,7 +40,7 @@ import autoware_carla_scenario
 import builtins, traceback
 _orig = builtins.__import__
 FIRST = {}
-WATCH = {"scipy", "matplotlib", "shapely", "PIL", "lxml", "numpy", "openodd", "lanelet2", "pydantic", "sentry_sdk", "hydra", "jinja2", "yaml", "orjson", "google", "pyxodr", "carla_driver_interface", "mypy", "cv2"}
+WATCH = {"scipy", "matplotlib", "shapely", "PIL", "lxml", "numpy", "openodd", "lanelet2", "pydantic", "sentry_sdk", "hydra", "jinja2", "yaml", "orjson", "google", "carla_driver_interface", "mypy", "cv2"}
 def _imp(name, globals=None, locals=None, fromlist=(), level=0):
     top = name.split(".")[0]
     if level == 0 and top in WATCH and top not in FIRST and top not in sys.modules:
@@ -51,7 +51,7 @@ builtins.__import__ = _imp`);
 const t3 = performance.now();
 if (process.env.BREAKDOWN) console.log(py.runPython(`import time, json
 out = {}
-for m in ["numpy", "scipy", "scipy.interpolate", "PIL.Image", "matplotlib", "matplotlib.pyplot", "shapely", "lxml.etree", "pyxodr.road_objects.network", "lanelet2", "openodd", "pydantic", "sentry_sdk", "hydra", "omegaconf", "google.protobuf", "autoware_carla_scenario.coordinate.map_manager", "autoware_carla_scenario.scenario_runner", "autoware_carla_scenario.examples.run"]:
+for m in ["numpy", "scipy", "scipy.interpolate", "PIL.Image", "matplotlib", "matplotlib.pyplot", "shapely", "lxml.etree", "lanelet2", "openodd", "pydantic", "sentry_sdk", "hydra", "omegaconf", "google.protobuf", "autoware_carla_scenario.coordinate.map_manager", "autoware_carla_scenario.scenario_runner", "autoware_carla_scenario.examples.run"]:
     t = time.perf_counter(); __import__(m); out[m] = round((time.perf_counter() - t) * 1000)
 json.dumps(out)`));
 py.runPython(`import autoware_carla_scenario.examples.run`);

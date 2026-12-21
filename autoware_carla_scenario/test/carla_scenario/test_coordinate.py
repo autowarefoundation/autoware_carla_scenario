@@ -71,7 +71,7 @@ def map_manager():
     mm = MapManager.get_instance()
     mm.initialize(XODR_PATH, OSM_PATH)
     yield mm
-    # Release lanelet2/pyxodr objects explicitly during teardown so they are
+    # Release lanelet2 objects explicitly during teardown so they are
     # destroyed while the C++ runtime is still in a valid state, not during
     # Python interpreter shutdown (which can trigger std::terminate).
     mm._lanelet_map = None
@@ -1826,8 +1826,8 @@ class TestTheHeadingAtTheEndOfALine:
         assert placed.yaw == pytest.approx(-90.0)
 
 
-#: A junction connecting road of the fixture too short for pyxodr to sample
-#: (no reference-line points; 0.01 m), and where its <geometry> starts.
+#: A junction connecting road of the fixture 0.01 m long, shorter than one
+#: sampling step, and where its <geometry> starts.
 _UNSAMPLED_ROAD = "369"
 _UNSAMPLED_START = (166.69169794612205, 207.489898838708, -1.385084921451405)
 
