@@ -2363,6 +2363,57 @@ def test_secret_named_pairs_of_the_log_are_sent_filtered_and_written_whole(
     assert "password: [Filtered]" in messages
 
 
+_TOKEN_SECRET = "S3CR3T" * 300
+_PEM_BODY = "".join(f"{'S3CR3T' * 10}QUJD{i:02d}\n" for i in range(30))
+#: A secret longer than the size limit, cut in its middle: written
+#: then sent with each ``log.txt`` and ``traceback.txt`` (#3945).
+_CUT_SECRETS = {
+    "token": f"overrides db.password={_TOKEN_SECRET} seed=1",
+    "pem": (
+        "tls private_key: '-----BEGIN RSA PRIVATE KEY-----\n"
+        f"{_PEM_BODY}-----END RSA PRIVATE KEY-----'"
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_CUT_SECRETS))
+@pytest.mark.parametrize("filename", ["log.txt", "traceback.txt"])
+def test_a_secret_cut_by_the_size_limit_is_sent_filtered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, shape: str
+) -> None:
+    """The sent file is scrubbed whole, then cut: cut first, it would start
+    in the middle of the secret, its name cut off (#3945)."""
+    limit = 1024
+    text = _CUT_SECRETS[shape] + "\n" + "".join(f"filler {i}\n" for i in range(8))
+    assert "S3CR3T" not in crash_report._scrub_log_text(text)
+    monkeypatch.setenv("SCENARIO_CRASH_REPORT_MAX_FILE_SIZE", str(limit))
+    sent: list[Any] = []
+    with _installed(tmp_path, monkeypatch):
+        sentry_sdk.get_client().transport.upstream = _recorded_sends(sent)  # type: ignore[union-attr]
+        if filename == "log.txt":
+            logging.getLogger("autoware_carla_scenario.test").warning("%s", text)
+            report = crash_report.capture(_caught())
+        else:
+            report = crash_report.capture(_caught(text))
+    assert report is not None
+    # Written: cut in the middle of the secret, which it keeps (#2725).
+    written = (report / filename).read_text()
+    assert len(written.encode()) <= limit
+    assert "bytes cut" in written and "S3CR3TS3CR3T" in written
+    assert "password=" not in written and "BEGIN" not in written
+    (envelope,) = sent
+    files = {
+        item.headers["filename"]: item.get_bytes().decode()
+        for item in envelope.items
+        if item.type == "attachment"
+    }
+    data = files[filename]
+    assert "S3CR3T" not in data, data
+    assert "END RSA" not in data
+    assert len(data.encode()) <= limit
+    assert "filler 7" in data
+
+
 def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
     assert (
         crash_report._scrub_text("{'token': 'unclosed, 'x': 1}")

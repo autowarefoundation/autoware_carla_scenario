@@ -325,7 +325,9 @@ from the sent `context.json` and sends a `repro.sh` written without the
 
 Each line of a text is filtered by two passes (#3088). A report sends no
 more of any text than with the first pass alone -- after the URL redaction
-and size limit that follow too:
+and size limit that follow too, except that the sent `log.txt` and
+`traceback.txt` are cut after both passes (#3945), which can keep a line
+more of their start:
 
 | Pass | Filters | Decides |
 | --- | --- | --- |
@@ -377,7 +379,11 @@ write:
   `config.yaml`. A longer file is cut to the limit, with a line saying how many
   bytes were dropped (the room that line takes included); under a limit too
   small to hold that line, the file is cut without it. `log.txt` and `traceback.txt` keep their end, where the error is;
-  `config.yaml` keeps its start. At the default length, `log.txt` fits in this
+  `config.yaml` keeps its start. A sent file is scrubbed before it is cut:
+  the sent `log.txt` and `traceback.txt` are scrubbed whole and cut after
+  (#3945), as `config.yaml` is, so a cut in the middle of a secret value or
+  of a quoted key never leaves part of it whose name was cut off; the files
+  written are cut as they are. At the default length, `log.txt` fits in this
   limit, and a config is a few kilobytes. `context.json` and `repro.sh` are
   small and never cut: cut, they would be neither JSON nor a script. The
   Sentry SDK bounds `event.json` itself: it shortens long values and caps how

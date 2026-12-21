@@ -213,6 +213,10 @@ _REPORTED = "_autoware_carla_scenario_crash_reported"
 _DEFAULT_REPORT_DIR = Path("outputs") / CRASH_REPORTS_DIRNAME
 #: Each item's file of a report.
 _ITEM_FILES = {"config.yaml": "config", "log.txt": "log", "repro.sh": "repro"}
+#: The files a report attaches whole and cuts keeping their end, where the
+#: error is: as written (:meth:`_Reporter.write_envelope`) and, scrubbed
+#: first, as sent (:func:`_sent_log_text`, #3945).
+_END_KEPT_FILES = ("log.txt", "traceback.txt")
 
 
 def read_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -645,6 +649,18 @@ _YAML_PAIR = re.compile(
 )
 
 
+def _sent_log_text(data: bytes, limit: int | None) -> bytes:
+    """``log.txt`` or ``traceback.txt`` as a report sends it: *data*, the
+    whole file, with every secret-named pair filtered
+    (:func:`_scrub_log_text`, #2725, #2939), then cut to *limit* keeping its
+    end -- as ``config.yaml`` is scrubbed before its cut
+    (:func:`_sent_config_yaml`).  Cut first, the file could start in the
+    middle of a secret value whose name, or a quoted key's opening line, was
+    cut off, which the scrub could then no longer find (#3945)."""
+    text = _scrub_log_text(data.decode("utf-8", "replace"))
+    return _truncate(text.encode(), limit, keep_end=True)
+
+
 def _scrub_frames(stacktrace: object) -> None:
     if isinstance(stacktrace, dict):
         for frame in stacktrace.get("frames") or ():
@@ -894,8 +910,8 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
     """*envelope* with only what :attr:`Settings.send_items` sends, and
     ``context.json`` and ``repro.sh`` with every secret-named argument's value
     ``[Filtered]`` (:func:`_scrubbed_context`), and ``log.txt`` and
-    ``traceback.txt`` with every secret-named pair's (:func:`_scrub_log_text`,
-    #2725, #2939)."""
+    ``traceback.txt`` with every secret-named pair's and then cut
+    (:func:`_sent_log_text`, #2725, #2939, #3945)."""
     left_out = settings.items - settings.send_items
     sent = Envelope(headers=dict(envelope.headers))
     context: dict[str, Any] | None = None
@@ -919,10 +935,10 @@ def _for_sending(envelope: Envelope, settings: Settings) -> Envelope:
         data = item.get_bytes()
         if name == "context.json" and context is not None:
             data = json.dumps(context, indent=2).encode()
-        elif name in ("log.txt", "traceback.txt"):
+        elif name in _END_KEPT_FILES:
             # The file written keeps every line whole (#2725); an exception's
             # message can quote a secret-named override too (#2939).
-            data = _scrub_log_text(data.decode("utf-8", "replace")).encode()
+            data = _sent_log_text(data, settings.max_file_size)
         elif name == "repro.sh":
             if context is None:
                 continue  # nothing to write it again from: not sent
@@ -1107,11 +1123,10 @@ class _Reporter:
         return files
 
     def log_text(self) -> bytes:
-        """``log.txt``, cut to :attr:`Settings.max_file_size` from its start."""
+        """``log.txt``, whole: cut to :attr:`Settings.max_file_size` from its
+        start as written and as sent (:data:`_END_KEPT_FILES`)."""
         text = redacted_url(self.log_buffer.text().decode("utf-8", "replace"))
-        return _truncate(
-            text.encode("utf-8", "replace"), self.settings.max_file_size, keep_end=True
-        )
+        return text.encode("utf-8", "replace")
 
     def attach_log_buffer(self) -> None:
         """Put :attr:`log_buffer` on the root logger, unless it is there or
@@ -1141,7 +1156,10 @@ class _Reporter:
         for item in envelope.items:
             name = item.headers.get("filename")
             if item.type == "attachment" and name:
-                _write(directory / _safe_name(str(name)), item.get_bytes())
+                data = item.get_bytes()
+                if name in _END_KEPT_FILES:
+                    data = _truncate(data, self.settings.max_file_size, keep_end=True)
+                _write(directory / _safe_name(str(name)), data)
         self.written[event_id] = directory
         logger.error("Crash report written to %s", directory)
 
@@ -1566,11 +1584,8 @@ def capture(exc: BaseException, *, message: str | None = None) -> Path | None:
     try:
         trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         files = reporter.context_files()
-        files["traceback.txt"] = _truncate(
-            redacted_url(trace).encode("utf-8", "replace"),
-            reporter.settings.max_file_size,
-            keep_end=True,
-        )
+        # Whole: cut as written and as sent (_END_KEPT_FILES).
+        files["traceback.txt"] = redacted_url(trace).encode("utf-8", "replace")
         with sentry_sdk.new_scope() as scope:
             for name, data in files.items():
                 scope.add_attachment(bytes=data, filename=name)
