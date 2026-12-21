@@ -39,7 +39,6 @@ from typing import (
     Sequence,
     Set,
     Tuple,
-    cast,
 )
 
 from ..constants import FIXED_DELTA_SECONDS
@@ -80,7 +79,7 @@ from ..rerun_lidar import active_recorder
 from ..rerun_sensor_mount import CameraMount
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..t4 import active_recording, offer_driver_sensors, withdraw_driver_sensors
-from ._policy_warmup import PolicyWarmup, _CarriedActor
+from ._policy_warmup import PolicyWarmup
 from .bridged_ego import BridgeHandshake
 from .externally_driven import ExternallyDrivenEgo
 from .externally_driven import tire_steering_angle as _tire_steering_angle
@@ -1047,13 +1046,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             logger.exception("recording LiDAR %s's sweep failed", logical_id)
 
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
-        """Return the ego's state at the current simulation time."""
-        if self._warmup is not None:
-            # Duck-typed as the actor it carries.
-            actor = cast(
-                "carla.Actor",
-                _CarriedActor(actor, self._warmup, self._rear_axle_offset_m),
-            )
+        """Return the ego's state at the current simulation time: its own
+        motion as CARLA measures it, through the run-up as after it."""
         return self._acceleration(
             ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
         )

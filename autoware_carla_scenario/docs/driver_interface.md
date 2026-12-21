@@ -532,8 +532,12 @@ everything arrives at its first-frame pose at its initial speed.
   lane by its initial speed times `warmup_s`, keeping its offset from the lane
   centre and its heading relative to the lane, and driven onto its pose. One with
   no initial speed stands on its pose. One whose lane ends sooner than that
-  waits at the lane's end until it is due to leave; the ego reports a speed of
-  zero to the policy while it waits, and its initial speed once it moves.
+  waits at the lane's end until it is due to leave.
+- The ego reports its own motion to the policy, as CARLA measures it, as it does
+  once the scenario runs: zero while it waits at a lane's end, and on a bend too
+  tight for its initial speed the speed it falls back to, not its path's. Keep
+  `warmup_s` short enough that the run-up stays on a road the ego could drive at
+  that speed: the policy's history is what the run-up drove.
 - Every pedestrian with an initial speed is moved in a straight line along its
   heading; one with none stands where it starts.
 - The traffic lights are frozen, so the run-up spends none of their phases, and
