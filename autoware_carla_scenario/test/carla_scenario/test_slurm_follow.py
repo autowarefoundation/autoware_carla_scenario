@@ -58,6 +58,7 @@ from autoware_carla_scenario.slurm.queue import (
 )
 from autoware_carla_scenario.slurm.scripts import CLI_MODULE
 from autoware_carla_scenario.slurm.settings import SlurmSettings
+from autoware_carla_scenario.value_text import print_printable
 
 from .test_slurm_batch_readers import _write, nested, write_batch
 
@@ -292,7 +293,9 @@ def _old_resubmit(args: Any) -> int:
         wait=args.wait,
     )
     labels_of = [manifest["cases"][i]["label"] for i in chosen]
-    print(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")  # noqa: T201
+    # Printed as stdout can write it since #3913: a label's lone surrogate
+    # as a backslash escape, not a UnicodeEncodeError.
+    print_printable(f"Resubmitting {len(chosen)} case(s): {', '.join(labels_of)}")
     if args.dry_run:
         return 0
     index = cli.submit_cases(
