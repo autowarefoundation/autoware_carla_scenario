@@ -493,6 +493,35 @@ def test_pair_window_s_must_be_positive(window: float) -> None:
         )
 
 
+def _vp_source(**overrides: Any) -> dict[str, Any]:
+    return {
+        "name": "vp",
+        "kind": "steer_accel",
+        "steering_topic": "/s",
+        "acceleration_topic": "/a",
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize("window", [1e300, 2e299, float("inf"), float("nan")])
+def test_pair_window_s_too_large_for_nanoseconds_is_rejected(window: float) -> None:
+    """#3005: finite, but window * 1e9 overflows to infinity, so opening the
+    transport (``cyclone._source_drain``) raised a bare ``OverflowError`` once
+    the ego had spawned."""
+    with pytest.raises(
+        ValueError,
+        match=r"^command source 'vp': pair_window_s must be positive and finite",
+    ):
+        CommandSourceConfig.from_mapping(_vp_source(pair_window_s=window))
+
+
+@pytest.mark.parametrize("window", [1e-9, 0.03, 1, 1e299])
+def test_pair_window_s_that_fits_in_nanoseconds_is_kept(window: float) -> None:
+    source = CommandSourceConfig.from_mapping(_vp_source(pair_window_s=window))
+    assert source.pair_window_s == window
+    assert math.isfinite(window * 1_000_000_000)
+
+
 # ---------------------------------------------------------------------------
 # Value types and the domain (#1468): refused as the config is built, naming
 # the key, not once the ego has spawned and joined the domain
@@ -648,6 +677,30 @@ def test_a_camera_refuses_a_number_that_is_no_number(key: str, value: Any) -> No
 def test_rear_axle_offset_m_refuses_what_is_no_number(value: Any) -> None:
     with pytest.raises(ValueError, match=r"^rear_axle_offset_m must be a number"):
         Ros2EgoConfig.from_mapping({"rear_axle_offset_m": value})
+
+
+@pytest.mark.parametrize(
+    "key", ["stale_s", "pair_window_s", "steering_sign", "speed_horizon_s", "jerk_mps3"]
+)
+def test_a_source_refuses_an_int_too_big_for_a_float(key: str) -> None:
+    """#3005: ``float(10**400)`` raises ``OverflowError``, which named no key."""
+    with pytest.raises(
+        ValueError, match=rf"^command source 'vp': {key} must be (positive and )?finite"
+    ):
+        CommandSourceConfig.from_mapping(_vp_source(**{key: 10**400}))
+
+
+@pytest.mark.parametrize("value", [10**400, -(10**400)], ids=["huge", "-huge"])
+def test_rear_axle_offset_m_refuses_an_int_too_big_for_a_float(value: int) -> None:
+    """#3005: ``float(10**400)`` raises ``OverflowError``, which named no key."""
+    with pytest.raises(ValueError, match=r"^rear_axle_offset_m must be finite"):
+        Ros2EgoConfig.from_mapping({"rear_axle_offset_m": value})
+
+
+@pytest.mark.parametrize("value", [0, -1.2, 1.5, 10**300])
+def test_rear_axle_offset_m_takes_a_finite_number(value: float) -> None:
+    config = Ros2EgoConfig.from_mapping({"rear_axle_offset_m": value})
+    assert config.rear_axle_offset_m == value
 
 
 def test_shipped_ros2_configs_build() -> None:

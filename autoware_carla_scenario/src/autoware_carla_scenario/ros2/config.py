@@ -51,6 +51,10 @@ ON_STALE_ACTIONS: Tuple[str, ...] = ("hold", "brake")
 #: this in magnitude.
 FLOAT32_MAX: float = 3.4028234663852886e38
 
+#: Nanoseconds per second: the transport pairs the halves of a
+#: ``steer_accel`` source within ``pair_window_s`` in nanoseconds.
+_NS_PER_S: int = 1_000_000_000
+
 
 # A mapping (a Hydra node) is not coerced: a field annotated float may hold a
 # quoted "0.3" or a bool, which math.isfinite() would refuse with a TypeError
@@ -61,6 +65,16 @@ def _check_number(owner: str, key: str, value: float) -> None:
     """Refuse *value* unless it is an int or a float, not a bool."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{owner}: {key} must be a number, got {value!r}")
+
+
+def _finite(value: float, scale: float = 1.0) -> bool:
+    """Whether *value* times *scale* is finite, as a float.  False for an int
+    no float can hold (``10**400``), which ``float()`` refuses with an
+    ``OverflowError`` naming no key (#3005)."""
+    try:
+        return math.isfinite(float(value) * scale)
+    except OverflowError:
+        return False
 
 
 def _whole_number(owner: str, key: str, value: int) -> int:
@@ -247,9 +261,9 @@ class CommandSourceConfig:
         # stale_s * US_PER_S as a float, not stale_s: a finite value above
         # about 1.8e302 (the float maximum over US_PER_S) overflows to
         # infinity in microseconds, and stale_us would raise OverflowError on
-        # the arbiter's first tick.  float() first, so a whole number that
-        # large is refused here too instead of raising OverflowError.
-        if not math.isfinite(float(self.stale_s) * US_PER_S) or self.stale_s <= 0.0:
+        # the arbiter's first tick.  An int too big for a float (10**400) makes
+        # float() raise OverflowError, which _finite takes as not finite.
+        if not _finite(self.stale_s, US_PER_S) or self.stale_s <= 0.0:
             raise ValueError(
                 f"command source {self.name!r}: stale_s must be positive and "
                 f"finite, got {self.stale_s}"
@@ -258,8 +272,10 @@ class CommandSourceConfig:
         if window is not None:
             _check_number(owner, "pair_window_s", window)
         # A zero window never pairs two halves written apart, so the source
-        # would never drive (#2664).
-        if window is not None and (not math.isfinite(window) or window <= 0.0):
+        # would never drive (#2664).  In nanoseconds, as the transport pairs
+        # them: a finite window above about 1.8e299 overflows to infinity
+        # there, and opening the transport would raise OverflowError (#3005).
+        if window is not None and (not _finite(window, _NS_PER_S) or window <= 0.0):
             raise ValueError(
                 f"command source {self.name!r}: pair_window_s must be positive and "
                 f"finite, got {window}"
@@ -269,7 +285,7 @@ class CommandSourceConfig:
             ("speed_horizon_s", self.speed_horizon_s),
             ("jerk_mps3", self.jerk_mps3),
         ):
-            if not math.isfinite(value):
+            if not _finite(value):
                 raise ValueError(
                     f"command source {self.name!r}: {key} must be finite, got {value}"
                 )
@@ -571,7 +587,7 @@ class Ros2EgoConfig:
             isinstance(offset, bool) or not isinstance(offset, (int, float))
         ):
             raise ValueError(f"rear_axle_offset_m must be a number, got {offset!r}")
-        if offset is not None and not math.isfinite(offset):
+        if offset is not None and not _finite(offset):
             raise ValueError(f"rear_axle_offset_m must be finite, got {offset}")
         names = [source.name for source in self.sources]
         if len(set(names)) != len(names):
