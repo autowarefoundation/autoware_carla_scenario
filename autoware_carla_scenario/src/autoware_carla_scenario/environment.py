@@ -395,23 +395,27 @@ def _records_file(name: str, file: str) -> bool:
     files (``Distribution.files``, each located and resolved): which of the
     distributions sharing a namespace package ships a module (#3922).
 
-    False when the distribution is not found or records no files (``files``
-    is None). An editable install records a ``.pth`` or a finder module, not
-    its sources, so it is never found this way."""
+    False when the distribution is not found, records no files (``files``
+    is None) or its RECORD cannot be read (a malformed or unreadable one
+    raises TypeError, UnicodeDecodeError or OSError): the scenario's package
+    is then chosen otherwise, not the environment lost. An editable install
+    records a ``.pth`` or a finder module, not its sources, so it is never
+    found this way."""
     try:
         distribution = metadata.distribution(name)
-    except metadata.PackageNotFoundError:
+        files = distribution.files
+        if files is None:
+            return False
+        target = Path(file).resolve()
+        for recorded in files:
+            # Compare the names first: resolving every recorded file is the
+            # cost.
+            if recorded.name != target.name:
+                continue
+            if Path(str(distribution.locate_file(recorded))).resolve() == target:
+                return True
+    except Exception:  # noqa: BLE001 - an odd distribution records nothing
         return False
-    files = distribution.files
-    if files is None:
-        return False
-    target = Path(file).resolve()
-    for recorded in files:
-        # Compare the names first: resolving every recorded file is the cost.
-        if recorded.name != target.name:
-            continue
-        if Path(str(distribution.locate_file(recorded))).resolve() == target:
-            return True
     return False
 
 
@@ -454,11 +458,15 @@ class RunEnvironment:
     #: scenario_package(): it scans every distribution, a large part of a
     #: second, and a run asks several times (#2616).
     _provided: Optional[dict[str, list[str]]]
+    #: Whether a distribution records a module's file (_records_file), by
+    #: (distribution, file): it reads the distribution's RECORD (#3922).
+    _records: dict[tuple[str, str], bool]
 
     def __init__(self, packages: list[dict[str, Any]]) -> None:
         self.packages = packages
         self.by_name = {p["name"]: p for p in packages}
         self._provided = None
+        self._records = {}
         self.python, self.implementation, self.platform, self.machine = _interpreter()
 
     @property
@@ -478,12 +486,16 @@ class RunEnvironment:
         metadata does not list, #2226) the editable or local distribution
         whose directory holds the file the class's module was loaded from.
 
-        When several distributions provide the top-level package (a
-        namespace package, #3922), the one whose recorded files hold the
+        When that is ambiguous (#3922) -- several distributions provide the
+        top-level package (a namespace package), or one does but the
+        directory of an editable or local distribution other than it holds
+        the module's file (an editable install of a namespace package, which
+        that metadata need not list: uv_build and hatchling write no
+        ``top_level.txt``) -- the one of them whose recorded files hold the
         module's file; else (an editable install records a ``.pth`` or a
-        finder module, not its sources) the editable or local one of them
-        whose directory holds that file; else, as when the module has no
-        file, the first one listed.
+        finder module, not its sources) the editable or local distribution
+        whose directory holds it; else, as when the module has no file, the
+        first one listed.
         """
         module = (
             getattr(type(scenario), "__module__", "") if scenario is not None else ""
@@ -501,24 +513,27 @@ class RunEnvironment:
             if found is not None and all(found is not c for _, c in candidates):
                 candidates.append((name, found))
         file = _module_file(module)
-        if len(candidates) > 1 and file is not None:
-            # A namespace package shared by several distributions: the
-            # first listed may not ship the scenario (#3922). Only then are
-            # the recorded files read.
-            for name, candidate in candidates:
-                if _records_file(name, file):
-                    return candidate
-            local = _local_packages([c for _, c in candidates])
+        holder: Optional[dict[str, Any]] = None
+        if file is not None:
+            local = _local_packages(self.packages)
             index = _deepest_directory(file, [p["source"]["path"] for p in local])
             if index >= 0:
-                return local[index]
-        if candidates:
+                holder = local[index]
+        if len(candidates) == 1 and (holder is None or holder is candidates[0][1]):
+            # Unambiguous: no RECORD is read.
             return candidates[0][1]
-        if file is None:
-            return None
-        local = _local_packages(self.packages)
-        index = _deepest_directory(file, [p["source"]["path"] for p in local])
-        return None if index < 0 else local[index]
+        if file is not None:
+            # A namespace package (#3922): the first listed may not ship the
+            # scenario, or an unlisted editable install may.
+            for name, candidate in candidates:
+                key = (name, file)
+                if key not in self._records:
+                    self._records[key] = _records_file(name, file)
+                if self._records[key]:
+                    return candidate
+        if holder is not None:
+            return holder
+        return candidates[0][1] if candidates else None
 
     def summary(self, scenario: Any = None) -> dict[str, Any]:
         """What a result says of its environment."""

@@ -1135,16 +1135,22 @@ def test_which_distributions_provide_a_package_is_read_once(
 
 
 def _namespace_distribution(
-    site: Path, name: str, files: list[str] | None, version: str = "1.0"
+    site: Path,
+    name: str,
+    files: list[str] | None,
+    version: str = "1.0",
+    top_level: bool = True,
 ) -> None:
     """A real installed distribution *name* in *site*, of the namespace
-    package ``acme``, recording *files* (no RECORD when None)."""
+    package ``acme``, recording *files* (no RECORD when None); without
+    *top_level*, no ``top_level.txt`` (a uv_build or hatchling editable)."""
     info = site / f"{name.replace('-', '_')}-{version}.dist-info"
     info.mkdir(parents=True)
     (info / "METADATA").write_text(
         f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
     )
-    (info / "top_level.txt").write_text("acme\n")
+    if top_level:
+        (info / "top_level.txt").write_text("acme\n")
     for file in files or []:
         if not file.endswith(".dist-info/RECORD"):
             (site / file).parent.mkdir(parents=True, exist_ok=True)
@@ -1293,3 +1299,85 @@ def test_one_provider_s_files_are_not_read(
     monkeypatch.setattr(environment.metadata, "distribution", unread)
     env = _acme_environment()
     assert env.scenario_package(_Elsewhere()) is env.by_name["acme-common"]
+
+
+def test_an_unlisted_editable_scenario_of_a_namespace_package_is_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #3922: uv_build and hatchling editables record only a .pth and write
+    # no top_level.txt, so packages_distributions() lists acme-common alone
+    # for acme; the checkout holding the module is still the scenario's.
+    site = tmp_path / "site"
+    checkout = tmp_path / "checkout"
+    module_file = checkout / "src" / "acme" / "scenarios" / "cut_in.py"
+    module_file.parent.mkdir(parents=True)
+    module_file.write_text("")
+    _namespace_distribution(site, "acme-common", ["acme/common/__init__.py"])
+    _namespace_distribution(
+        site, "acme-scenarios", ["_acme_scenarios.pth"], "2.0", top_level=False
+    )
+    monkeypatch.syspath_prepend(str(site))
+    assert environment.metadata.packages_distributions()["acme"] == ["acme-common"]
+    monkeypatch.setitem(
+        sys.modules, "acme.scenarios.cut_in", SimpleNamespace(__file__=str(module_file))
+    )
+    monkeypatch.setattr(_Elsewhere, "__module__", "acme.scenarios.cut_in")
+    env = _acme_environment({"kind": "editable", "path": str(checkout)})
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    assert "# scenario: acme-scenarios==2.0" in env.lock(_Elsewhere())
+
+
+def test_a_listed_distribution_recording_the_module_beats_a_checkout(
+    monkeypatch: pytest.MonkeyPatch, acme: Path, tmp_path: Path
+) -> None:
+    # #3922: a checkout holding the installed module (a venv inside an
+    # editable repository) does not take it from the one distribution that
+    # records it; that RECORD is read once.
+    reads: list[str] = []
+    records_file = environment._records_file
+
+    def counted(name: str, file: str) -> bool:
+        reads.append(name)
+        return records_file(name, file)
+
+    monkeypatch.setattr(environment, "_records_file", counted)
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-scenarios"]},
+    )
+    env = RunEnvironment(
+        [
+            {
+                "name": "repo",
+                "version": "1",
+                "source": {"kind": "editable", "path": str(tmp_path)},
+            },
+            {"name": "acme-scenarios", "version": "2.0", "source": {"kind": "index"}},
+        ]
+    )
+    for _ in range(2):
+        assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    assert reads == ["acme-scenarios"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [b"acme/common/__init__.py,,\n\n", b"acme/common/__init__.py,,,,\n", b"\xff\xfe"],
+)
+def test_an_unreadable_record_is_no_file_s(
+    monkeypatch: pytest.MonkeyPatch, acme: Path, record: bytes
+) -> None:
+    # #3922: a malformed or undecodable RECORD (files raises TypeError or
+    # UnicodeDecodeError) records nothing; the environment is not lost.
+    info = acme.parent / "common" / "acme_common-1.0.dist-info"
+    (info / "RECORD").write_bytes(record)
+    assert not environment._records_file("acme-common", __file__)
+    monkeypatch.setattr(
+        environment.metadata,
+        "packages_distributions",
+        lambda: {"acme": ["acme-common", "acme-scenarios"]},
+    )
+    env = _acme_environment()
+    assert env.scenario_package(_Elsewhere()) is env.by_name["acme-scenarios"]
+    assert "# scenario: acme-scenarios==2.0" in env.lock(_Elsewhere())
