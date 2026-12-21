@@ -390,8 +390,8 @@ def resolve_environment(
     ``time_of_day`` probe reads the sun -- and where the field is more than
     0.01 outside the range the rules give it at the causes named and the
     fields set (never a value they worked out; a quantity on the way that is
-    neither is spanned over its own range, #3918), a warning names the two
-    (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
+    neither is spanned over its own range, #3918, as is another field
+    rendering the same cause, #3976), a warning names the two (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
     Raises:
@@ -622,7 +622,9 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
     at what *settings* gives of what it follows from -- the causes named and
     the fields set, never a value the rules worked out
     (:func:`resolve_environment`); a quantity on the way that is neither is
-    spanned over its own range (:func:`_reach`).  A field the rules work out
+    spanned over its own range (:func:`_reach`), and so is another field
+    rendering the same cause, which is compared with the cause itself
+    (#3976).  A field the rules work out
     follows the cause, and one drawn from them (an ODD-sampled case's
     effects) is within its range, so neither is warned of (#2748)."""
     known: dict[str, Any] = {}
@@ -637,6 +639,7 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
         if named is None:
             continue
         outside: list[str] = []
+        group = {CARLA_QUANTITIES[f] for f in fields}
         for field in fields:
             if settings.get(field) is None:
                 continue
@@ -648,7 +651,13 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
                 follows = sorted(_ancestors(rules, quantity))
                 if CAUSE_SETTINGS[key] not in follows:
                     continue
-                inputs = {k: known[k] for k in follows if k in known}
+                # A field that follows the cause through another field of
+                # its group (the wetness through the precipitation) is
+                # compared at the cause, that field spanned: a set one may
+                # itself disagree with the cause, and is named for it on its
+                # own, so only what disagrees with the cause is named
+                # (#3976).
+                inputs = {k: known[k] for k in follows if k in known and k not in group}
                 # A quantity on the way neither named nor set is spanned
                 # over its own range, not held at its median (#3918).
                 light = None if "time_of_day" in known else _sun_light(settings)

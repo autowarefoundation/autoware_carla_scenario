@@ -1396,6 +1396,16 @@ class TestNamedConditionAgainstItsField:
                 "wetness": 60.0,
             },
             {"rainfall_rate_mm_h": 0.05, "precipitation": 0.0, "wetness": 0.0},
+            # Each water field within what the rain gives, though not what
+            # the precipitation set gives: each is compared at the rain
+            # (#3976).
+            {"rainfall_rate_mm_h": 20.0, "precipitation": 88.0, "wetness": 92.0},
+            {
+                "rainfall_rate_mm_h": 20.0,
+                "precipitation": 91.0,
+                "precipitation_deposits": 76.0,
+                "wetness": 84.0,
+            },
             {"wind_speed_kmh": 90.0, "wind_intensity": 95.0},
             {"wind_speed_kmh": 0.0, "wind_intensity": 0.0},
             {"rainfall_rate_mm_h": 20.0, "wind_speed_kmh": 90.0},
@@ -1419,6 +1429,40 @@ class TestNamedConditionAgainstItsField:
             )
         (warning,) = self._warnings(caplog)
         assert "at cloud_cover 'clear', rainfall_rate_mm_h 20)" in warning
+
+    @pytest.mark.parametrize(
+        ("settings", "named", "agrees"),
+        [
+            (
+                {"rainfall_rate_mm_h": 20.0, "precipitation": 0.0, "wetness": 90.0},
+                "precipitation 0 (the rules give 87.8161 to 91.3793 at "
+                "rainfall_rate_mm_h 20)",
+                "wetness 90 (",
+            ),
+            (
+                {"rainfall_rate_mm_h": 20.0, "precipitation": 90.0, "wetness": 0.0},
+                "wetness 0 (the rules give 82.8161 to 92.4569 at "
+                "rainfall_rate_mm_h 20)",
+                "precipitation 90 (",
+            ),
+        ],
+        ids=["dry-precipitation-wet-road", "rain-on-a-dry-road"],
+    )
+    def test_a_field_is_compared_with_the_rain_not_the_precipitation_set(
+        self,
+        settings: dict,
+        named: str,
+        agrees: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The wetness follows the rain through the precipitation; with both
+        set, it is compared at the rain, the precipitation spanned, so the
+        warning names only the field that disagrees with the rain (#3976)."""
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(dict(settings))
+        (warning,) = self._warnings(caplog)
+        assert named in warning
+        assert agrees not in warning
 
     @pytest.mark.parametrize(
         ("rules", "settings"),
