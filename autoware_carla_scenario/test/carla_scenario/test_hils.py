@@ -193,7 +193,24 @@ def test_a_lidar_sweeping_its_field_of_view_every_tick_is_read(
 def test_a_sensor_s_codec_name_is_read_in_any_case(codec: str, blueprint: str) -> None:
     # hilspy opens RAW and LIDAR:MODEL as raw and lidar:MODEL (#3912).
     config = parse_config(_device(codec=codec, sensor={"blueprint": blueprint}))
-    assert config.devices[0].sensor is not None
+    device = config.devices[0]
+    assert device.sensor is not None
+    if device.sensor.is_lidar:
+        assert device.options["rpm"] == 600.0  # still the sensor's 10 Hz
+
+
+@pytest.mark.parametrize(
+    "codec, blueprint, refusal",
+    [
+        ("RAW", "sensor.lidar.ray_cast", "lidar:MODEL codec"),
+        ("LIDAR:vlp16", "sensor.camera.rgb", "sent raw"),
+    ],
+)
+def test_a_sensor_s_codec_of_the_other_kind_is_refused_in_any_case(
+    codec: str, blueprint: str, refusal: str
+) -> None:
+    with pytest.raises(HilsConfigError, match=refusal):
+        parse_config(_device(codec=codec, sensor={"blueprint": blueprint}))
 
 
 def _messages(fields: dict[str, Any]) -> dict[str, Any]:

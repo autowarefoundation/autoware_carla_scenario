@@ -677,7 +677,7 @@ def _sensor(value: Any, codec: str, where: str) -> SensorSpec:
             _get(section, "intensity_scale", 255.0), f"{where}.intensity_scale"
         ),
     )
-    # In any case, as hilspy reads a codec name (#3912).
+    # Compared in any letter case, as hilspy reads a codec name (#3912).
     codec_name = codec.split(":", 1)[0].lower()
     if spec.is_lidar:
         if codec_name != "lidar":
