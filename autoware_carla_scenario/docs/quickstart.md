@@ -65,7 +65,7 @@ missing or out of date.
 | --- | --- |
 | `--force` | Download again even if the install is current |
 | `--url URL` | Install another CARLA Linux package (`.tar.gz`), e.g. a release: a URL, or a local path (`~/Downloads/CARLA.tar.gz`, `./CARLA.tar.gz`) to install an archive already downloaded |
-| `--dir DIR` | Unpack into `DIR` (new or empty, not a mount point: use a directory inside one, such as `/mnt/vol/carla`) instead; then point `CARLA_EXECUTABLE` at the launcher it prints |
+| `--dir DIR` | Unpack into `DIR` (new or empty; not a mount point unless it already holds a current install: use a directory inside one, such as `/mnt/vol/carla`) instead; then point `CARLA_EXECUTABLE` at the launcher it prints |
 
 `AUTOWARE_CARLA_SCENARIO_HOME` moves `~/.autoware_carla_scenario` as a whole.
 

@@ -607,6 +607,33 @@ def test_a_mount_point_is_refused_before_any_download(
     assert list(volume.iterdir()) == []
 
 
+def test_a_mount_point_holding_a_current_install_is_kept(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3950: a volume already holding the install passes the up-to-date check;
+    one that would have to be replaced is refused before the download."""
+    volume = (tmp_path / "volume").resolve()
+    url = _carla(tmp_path / "carla.tar.gz")
+    launcher = install(url, volume)
+    real_ismount = os.path.ismount
+    monkeypatch.setattr(
+        os.path, "ismount", lambda p: Path(p) == volume or real_ismount(p)
+    )
+    unpacked: list[Path] = []
+
+    def unpack(stream: object, destination: Path) -> None:
+        unpacked.append(destination)
+        raise AssertionError("downloaded")
+
+    monkeypatch.setattr(carla_install, "_unpack", unpack)
+    assert install(url, volume) == launcher
+    with pytest.raises(RuntimeError, match="mount point"):
+        install(url, volume, force=True)
+    assert unpacked == []
+    assert not carla_install._staging(volume).exists()
+    assert launcher.is_file()
+
+
 def test_an_interrupted_download_leaves_nothing_behind(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

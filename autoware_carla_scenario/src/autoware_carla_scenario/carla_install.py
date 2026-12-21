@@ -172,6 +172,20 @@ _RETRY_DELAY = 2.0
 """Seconds before the first reconnection; each failed one doubles it, up to 60."""
 
 
+def _mount_point(target: Path) -> RuntimeError:
+    """The error for installing into *target*, a mount point.
+
+    The new tree replaces *target* by renames (``_swap_into_place``), which the
+    kernel refuses for a mount point (EBUSY) -- only once the whole package is
+    unpacked, so it is refused before the download instead.
+    """
+    return RuntimeError(
+        f"{target} is a mount point, which cannot be replaced by the rename "
+        "that puts a finished install in place; pick a directory inside it, "
+        f"such as {target / 'carla'}"
+    )
+
+
 def install(
     url: str = RELEASE_URL, target: Optional[Path] = None, force: bool = False
 ) -> Path:
@@ -188,7 +202,8 @@ def install(
     Raises:
         RuntimeError: There is not room for the package, it has no launcher, or
             *target* holds something other than a CARLA this function installed,
-            or *target* is a mount point (refused before any download).
+            or *target* is a mount point that is not a current install
+            (refused before any download).
             A previous install is left as it was, and so is anything else.
             Also raised, before any download, on a Python whose ``tarfile``
             lacks extraction filters (before 3.10.12 / 3.11.4).
@@ -215,14 +230,10 @@ def install(
             f"{target} is not empty and not a CARLA scenario-setup installed; "
             "pick an empty or new directory"
         )
-    if os.path.ismount(target):
-        # The new tree replaces *target* by renames, which the kernel refuses
-        # for a mount point (EBUSY) -- only once the whole package is unpacked.
-        raise RuntimeError(
-            f"{target} is a mount point, which cannot be replaced by the rename "
-            f"that puts a finished install in place; pick a directory inside it, "
-            f"such as {target / 'carla'}"
-        )
+    # A mount point holding no install would have to be replaced; one holding
+    # an install is refused only once _install finds it must replace it.
+    if os.path.ismount(target) and not (target / _STAMP).is_file():
+        raise _mount_point(target)
     with _locked(target) as writable:
         return _install(url, target, force, writable)
 
@@ -275,6 +286,8 @@ def _install(url: str, target: Path, force: bool, writable: bool = True) -> Path
         # (a leftover that cannot be deleted does not stop a run that keeps the
         # install): the swap needs the name free, and would otherwise fail only
         # once the whole package is unpacked.
+        if os.path.ismount(target):
+            raise _mount_point(target)
         if _replaced(target).exists():
             raise RuntimeError(
                 f"{_replaced(target)}, a previous install moved aside, cannot be "
