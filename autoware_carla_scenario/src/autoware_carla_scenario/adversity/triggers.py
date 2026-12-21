@@ -80,7 +80,7 @@ from .idm import (
     car_following_acceleration,
     free_flow_acceleration,
 )
-from .location import AdversityLocation, location_matches
+from .location import DEFAULT_LOOKAHEAD_M, AdversityLocation, location_matches
 from .observation import (
     AgentSnapshot,
     LanePosition,
@@ -664,9 +664,11 @@ def adversity_command(
 ) -> Optional[AdversarialCommand]:
     """What agent *name* of *scene* does as *kind* at *location* now, or None.
 
-    The location gate first -- a vehicle by its lane, a pedestrian by the road
-    nearest it, from its projection on that road (#2024) -- so a vehicle outside it costs no look around; then the
-    kind's trigger.
+    The location gate first -- a vehicle by the lanes ahead of it on its lane;
+    a pedestrian by the road nearest it, from its projection on that road
+    (#2024), ahead and behind alike, since that road may lead out of the
+    junction as well as into it (#3890) -- so an agent outside it costs no
+    look around; then the kind's trigger.
     """
     anywhere = location is AdversityLocation.ANY
     if kind in PEDESTRIAN_KINDS:
@@ -676,7 +678,11 @@ def adversity_command(
         if not anywhere:
             road = walker.nearest_road
             if road is None or not location_matches(
-                location, scene.features, road.lanelet, road.s
+                location,
+                scene.features,
+                road.lanelet,
+                road.s,
+                behind=DEFAULT_LOOKAHEAD_M,
             ):
                 return None
         if kind is AdversityKind.JAYWALKING:
