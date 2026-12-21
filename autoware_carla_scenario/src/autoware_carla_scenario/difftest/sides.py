@@ -28,6 +28,7 @@ mini-carla on ``server.port`` and stops it when it ends.
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import shlex
@@ -123,14 +124,25 @@ def _outside(root: str, path: str) -> bool:
     """Whether *path*, relative to the real directory *root*, resolves out of
     it (through the links already written there too).
 
+    A path through a loop of links (``s -> s``) is not out: the kernel
+    cannot open it, so it reaches nothing, and the ``data`` filter keeps
+    such a link too.
+
     Raises:
-        OSError: a component cannot be read (a name too long, a loop of
-            links): ``realpath`` would take it for no link (CVE-2025-4517),
-            so it is refused rather than guessed (#3939).
+        OSError: a component cannot be read (a name too long):
+            ``realpath`` would take it for no link (CVE-2025-4517), so it
+            is refused rather than guessed (#3939).  Only where
+            ``os.path.ALLOW_MISSING`` exists; elsewhere ``realpath`` is not
+            strict, and this is not checked.
     """
-    real = os.path.realpath(
-        os.path.join(root, path), strict=getattr(os.path, "ALLOW_MISSING", False)
-    )
+    try:
+        real = os.path.realpath(
+            os.path.join(root, path), strict=getattr(os.path, "ALLOW_MISSING", False)
+        )
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return False
+        raise
     return os.path.commonpath([root, real]) != root
 
 

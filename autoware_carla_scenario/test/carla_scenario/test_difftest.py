@@ -1510,6 +1510,35 @@ def test_a_long_chain_of_links_is_not_a_traceback(
 
 
 @pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_loop_of_links_is_kept(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # It reaches nothing, and the ``data`` filter keeps it: the strict
+    # ``realpath`` refused it, exit 2 (#3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/s", "s", b""),
+        ("pkg/a", "b", b""),
+        ("pkg/b", "a", b""),
+    )
+    exported, log = _export_archive(
+        package_repo, tmp_path, monkeypatch, data_filter, archive
+    )
+    assert {name: os.readlink(exported / name) for name in ("s", "a", "b")} == {
+        "s": "s",
+        "a": "b",
+        "b": "a",
+    }
+    assert not log.exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os.path, "ALLOW_MISSING"), reason="realpath is not strict"
+)
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
 def test_a_link_that_cannot_be_resolved_is_refused(
     package_repo: Path,
     tmp_path: Path,
