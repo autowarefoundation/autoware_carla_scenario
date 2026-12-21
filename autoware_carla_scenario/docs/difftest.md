@@ -37,7 +37,7 @@ scenario-difftest ../pkg@v1.4 ../pkg@v1.5 scenario=reach_goal/default \
 | Given | Is |
 |---|---|
 | `DIR` with a `pyproject.toml` | a scenario package's working tree, as it is |
-| `DIR@REV` | the package in `DIR` at git revision `REV` (a branch, a tag, a commit) of the repository holding it; `DIR` may be a subdirectory of it. Read with `git archive`: the repository is not touched (no checkout, no worktree). A symbolic link in it to an absolute path, or out of the exported files, is skipped and named in `{workdir}/{side}.log`, so nothing is written out of the export (#3939) |
+| `DIR@REV` | the package in `DIR` at git revision `REV` (a branch, a tag, a commit) of the repository holding it; `DIR` may be a subdirectory of it. Read with `git archive`: the repository is not touched (no checkout, no worktree). A symbolic link in it to an absolute path or out of the exported files, and a hard link (`git archive` writes none), are skipped and named in `{workdir}/{side}.log`: no link out of the export is left in it, so neither unpacking nor installing it writes through one, and a package that needs such a link fails to install (#3939) |
 | any other `DIR` | runs already made (a batch's, a `--multirun`'s or a single run's directory), compared as they are |
 
 A package side is installed **without its dependencies** into a directory of

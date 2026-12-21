@@ -114,6 +114,11 @@ def _git(directory: Path, *args: str) -> bytes:
     return done.stdout
 
 
+#: ``tarfile``'s ``data`` filter, or None on a Python without one (3.10
+#: before 3.10.12), where :func:`export_revision` checks the members itself.
+_DATA_FILTER = getattr(tarfile, "data_filter", None)
+
+
 def _outside(root: str, path: str) -> bool:
     """Whether *path*, relative to the real directory *root*, resolves out of
     it (through the links already written there too)."""
@@ -126,37 +131,42 @@ def _export_filter(
 ) -> Callable[[tarfile.TarInfo, str], tarfile.TarInfo | None]:
     """The extraction filter of :func:`export_revision`.
 
-    ``tarfile``'s ``data`` filter, except that a link to an absolute path or
-    out of the export is skipped -- named in *skipped* -- instead of refusing
-    the whole archive (#3939): the working tree of a package may hold one (a
-    link to a file of the host, or to the repository around the package), and
-    it installs.  Skipped, not kept, nor replaced by what it points at (which
-    a ``DIR`` side's install would read): nothing is written out of the
-    export, neither by the extraction nor by the install building in it, and
-    a link the package needs fails its install, as named in the side's log.
-    A member whose own path leaves
-    the export is refused, as by the ``data`` filter; ``git archive`` writes
-    none.  On a Python without the ``data`` filter (3.10 before 3.10.12)
-    these checks are all there is, as :func:`export_revision` runs them one
-    member at a time, after the links before it are written.
+    ``tarfile``'s ``data`` filter, except that a symbolic link to an absolute
+    path or out of the export is skipped -- named in *skipped* -- instead of
+    refusing the whole archive (#3939): the working tree of a package may
+    hold one (a link to a file of the host, or to the repository around the
+    package), and it installs.  Skipped, not kept, nor replaced by what it
+    points at (which a ``DIR`` side's install would read): no link out of the
+    export is left in it, and a link the package needs fails its install, as
+    named in the side's log.  A hard link is skipped too: ``git archive``
+    writes none, and ``tarfile`` would extract one to a skipped member from
+    the archive again, unfiltered.  A member whose own path leaves the export
+    is refused, as by the ``data`` filter.  On a Python without the ``data``
+    filter (3.10 before 3.10.12) these checks are all there is, as
+    :func:`export_revision` runs them one member at a time, after the links
+    before it are written.
     """
 
     def keep(member: tarfile.TarInfo, destination: str) -> tarfile.TarInfo | None:
         root = os.path.realpath(destination)
         if os.path.isabs(member.name) or _outside(root, member.name):
             raise tarfile.TarError(f"{member.name!r} would be written out of {root}")
-        if member.issym() or member.islnk():
-            # A symbolic link's target is relative to its directory, a hard
-            # link's to the archive's root.
-            base = os.path.dirname(member.name) if member.issym() else ""
-            if os.path.isabs(member.linkname) or _outside(
-                root, os.path.join(base, member.linkname)
-            ):
-                skipped.append(f"{member.name} -> {member.linkname}")
-                return None
-        if hasattr(tarfile, "data_filter"):
-            return tarfile.data_filter(member, destination)
-        if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+        if member.islnk():
+            skipped.append(f"a hard link: {member.name} -> {member.linkname}")
+            return None
+        if member.issym() and (
+            os.path.isabs(member.linkname)
+            or _outside(
+                root, os.path.join(os.path.dirname(member.name), member.linkname)
+            )
+        ):
+            skipped.append(
+                f"a link out of the export: {member.name} -> {member.linkname}"
+            )
+            return None
+        if _DATA_FILTER is not None:
+            return _DATA_FILTER(member, destination)  # type: ignore[no-any-return]
+        if not (member.isfile() or member.isdir() or member.issym()):
             raise tarfile.TarError(
                 f"{member.name!r} is not a file, a directory or a link"
             )
@@ -165,12 +175,33 @@ def _export_filter(
     return keep
 
 
+def _remove_links_out(destination: Path, skipped: list[str]) -> None:
+    """Remove from *destination* every symbolic link that resolves out of it,
+    naming each in *skipped*.
+
+    A link checked inside when it was written may leave once a later one is
+    (``x -> d/../..``, then ``d -> .``): the ``data`` filter does not look
+    back, nor do the checks of a Python without it (#3939).
+    """
+    root = os.path.realpath(destination)
+    for directory, directories, files in os.walk(destination):
+        for name in directories + files:
+            path = os.path.join(directory, name)
+            if os.path.islink(path) and _outside(root, path):
+                skipped.append(
+                    "a link out of the export: "
+                    f"{os.path.relpath(path, destination)} -> {os.readlink(path)}"
+                )
+                os.unlink(path)
+
+
 def export_revision(side: Side, destination: Path, log: Path | None = None) -> Path:
     """The package of *side* (``DIR@REV``) as of its revision, written under
     *destination*; returns the package's directory there.
 
-    A link to an absolute path or out of *destination* is skipped (#3939),
-    and named in *log* when one is given (:func:`_export_filter`).
+    A link to an absolute path or out of *destination*, and a hard link, are
+    skipped (#3939), and named in *log* when one is given
+    (:func:`_export_filter`, :func:`_remove_links_out`).
 
     Raises:
         SideError: git failed, the archive could not be unpacked (#3939), or
@@ -188,22 +219,28 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
     try:
         destination.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            if hasattr(tarfile, "data_filter"):
+            if _DATA_FILTER is not None:
                 tar.extractall(destination, filter=keep)
             else:
                 # Python 3.10 before 3.10.12: no ``filter``.  A generator,
                 # so that each member is checked after the ones before it
-                # are written.
+                # are written.  ``fully_trusted`` where a test takes this
+                # branch on a Python that has filters: 3.14 would apply its
+                # default, ``data``, instead of these checks alone.
                 members = (
                     member
                     for member in tar.getmembers()
                     if keep(member, str(destination)) is not None
                 )
-                tar.extractall(destination, members=members)  # noqa: S202
+                if hasattr(tarfile, "fully_trusted_filter"):
+                    tar.extractall(destination, members, filter="fully_trusted")  # noqa: S202
+                else:
+                    tar.extractall(destination, members)  # noqa: S202
+        _remove_links_out(destination, skipped)
         if log is not None and skipped:
             with log.open("a", encoding="utf-8") as out:
-                for link in skipped:
-                    out.write(f"skipped a link out of the export: {link}\n")
+                for entry in skipped:
+                    out.write(f"skipped {entry}\n")
     except (tarfile.TarError, OSError) as exc:
         raise SideError(f"{side.name}: {side.spec}: cannot unpack: {exc}") from exc
     package = destination / relative
