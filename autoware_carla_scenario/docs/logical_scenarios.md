@@ -245,8 +245,8 @@ right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic))
 * The goal stays on the route, so the ego changes lanes to reach it. A match
   on which the spawn has no such lane, or from which the routing graph has no
   route to the goal (lane changes included -- a solid line refuses one), is a
-  match the ego cannot be placed on: an expansion skips it, an unexpanded run
-  fails naming it.
+  match the ego cannot be placed on: an expansion and an unexpanded run alike
+  skip it.
 * Route s, anchors and `route_progress` are measured on the route as ever:
   the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
   To require that the ego has changed lanes, also ask that it came close to
