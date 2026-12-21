@@ -537,7 +537,11 @@ function EntityInspector({ doc, entity }: { doc: ScenarioDocument; entity: Entit
               }
             />
           </Row>
-          <Row label="Heading" unit="°" help="Relative to the lanelet">
+          <Row
+            label="Heading"
+            unit="rad"
+            help="Turned from the lane's direction, counter-clockwise."
+          >
             <NumberInput
               value={spawn.heading}
               onChange={(v) =>
