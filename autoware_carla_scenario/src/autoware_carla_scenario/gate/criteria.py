@@ -321,27 +321,35 @@ def _case_coverage(
     return share, f"{covered} of {total} case(s) on {maps} map(s)"
 
 
-def _case_count_warnings(records: Sequence[GateRecord]) -> list[str]:
+def _case_count_warnings(
+    records: Sequence[GateRecord], drawn: Optional[set[str]] = None
+) -> list[str]:
     """One warning per map whose records state different case counts (each
     above 0): the runs did not search the same cases -- an edited route or
     map, or runs of two expansions mixed -- and :func:`_case_coverage` takes
     the largest.  And one per map where records of runs that were not
     expanded are left out of the case coverage, beside expanded records
-    keyed by grid cell (#3986)."""
+    keyed by grid cell (#3986), as :func:`_case_coverage` keys them with
+    *drawn* (:func:`drawn_names` of *records* when it is ``None``); none
+    when the coverage is not known."""
     stated: dict[str, set[int]] = {}
     unexpanded: set[str] = set()
     by_cell: set[str] = set()
-    drawn = drawn_names(records)
+    unknown = False
+    if drawn is None:
+        drawn = drawn_names(records)
     for record in records:
         case = record.case
         if case.case_count > 0:
             stated.setdefault(case.map, set()).add(case.case_count)
+        else:
+            unknown = True
         if case.matches_counted:
             unexpanded.add(case.map)
         elif case.key_among(drawn)[0] != case.map:
             by_cell.add(case.map)
     warnings: list[str] = []
-    for name in sorted(unexpanded & by_cell):
+    for name in [] if unknown else sorted(unexpanded & by_cell):
         warnings.append(
             f"the runs on {name or '?'} mix expanded runs, which count grid "
             "cells, with runs that were not expanded, which count route "

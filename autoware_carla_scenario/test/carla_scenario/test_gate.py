@@ -748,6 +748,27 @@ class TestJudge:
         assert not any("different case counts" in w for w in warnings)
         assert any("leaves the latter out" in w for w in warnings)
 
+    def test_unexpanded_runs_counted_are_not_warned_of(self) -> None:
+        """An old record whose drawn parameter is judged away (a comparison's
+        baseline) keys by route, so the unexpanded run beside it counts: no
+        warning that it was left out.  Nor any when the coverage is not
+        known."""
+        gate = {"min_case_coverage": 0.0}
+        old = _record(gate=gate, lanelets=(1,), case_count=3, parameters="seed=3")
+        unexpanded = _record(
+            gate=gate, lanelets=(2,), case_count=3, matches_counted=True
+        )
+        verdict = judge([old, unexpanded], None, {"seed"})
+        (_, case) = verdict.criteria
+        assert case.detail == "2 of 3 case(s) on 1 map(s)"
+        assert not any("leaves the latter out" in w for w in verdict.warnings)
+        told_nothing = _record(
+            gate=gate, lanelets=(3,), case_count=0, parameters="seed=4"
+        )
+        cell = _record(gate=gate, lanelets=(1,), case_count=3, parameters="v=1")
+        verdict = judge([cell, unexpanded, told_nothing])
+        assert not any("leaves the latter out" in w for w in verdict.warnings)
+
     def test_an_unexpanded_run_without_a_grid_counts_beside_an_expansion(
         self,
     ) -> None:

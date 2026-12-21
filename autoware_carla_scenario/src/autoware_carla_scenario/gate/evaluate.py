@@ -458,7 +458,7 @@ def judge(
         )
     if gate.min_case_coverage is not None:
         value, detail = _case_coverage(records, drawn)
-        warnings.extend(_case_count_warnings(records))
+        warnings.extend(_case_count_warnings(records, drawn))
         out.append(
             _criterion("min_case_coverage", value, ">=", gate.min_case_coverage, detail)
         )
