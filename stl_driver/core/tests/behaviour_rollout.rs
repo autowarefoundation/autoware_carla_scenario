@@ -207,6 +207,124 @@ fn a_plan_that_stops_in_a_bend_keeps_the_path_heading() {
     assert!((heading[first] - heading[first - 1]).abs() < tolerance);
 }
 
+/// A straight run of 12 m, then a left bend of radius 12 m.
+fn straight_into_a_bend() -> Vec<[f64; 2]> {
+    let radius = 12.0;
+    let mut route: Vec<[f64; 2]> = (0..12).map(|i| [i as f64, 0.0]).collect();
+    route.extend((0..60).map(|i| {
+        let a = 1.5 * i as f64 / 59.0;
+        [12.0 + radius * a.sin(), radius * (1.0 - a.cos())]
+    }));
+    route
+}
+
+/// The speed along a path the vehicle drives point to point, one row per
+/// step from the plan's start, and its change per step.
+fn path_speeds(start: [f64; 2], positions: &[[f64; 2]], dt: f64) -> (Vec<f64>, Vec<f64>) {
+    let mut previous = start;
+    let speeds: Vec<f64> = positions
+        .iter()
+        .map(|p| {
+            let v = (p[0] - previous[0]).hypot(p[1] - previous[1]) / dt;
+            previous = *p;
+            v
+        })
+        .collect();
+    let accels = speeds.windows(2).map(|w| (w[1] - w[0]) / dt).collect();
+    (speeds, accels)
+}
+
+/// The highest acceleration over a second of steps, as the controller
+/// reads a plan's (its `speed_preview_s`).
+fn mean_peak(accels: &[f64]) -> f64 {
+    accels
+        .windows(10)
+        .map(|w| w.iter().sum::<f64>() / w.len() as f64)
+        .fold(f64::MIN, f64::max)
+}
+
+#[test]
+fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does() {
+    // Held 2 m outside a bend (to the right of a left turn), the path is
+    // longer than the route by a sixth: stepped by the route's station, its
+    // points spread at the bend and a vehicle keeping to them in time speeds
+    // up beyond `comfort`. Paced, the path's speed is the plan's.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let highest = bounds.highest;
+    let inputs = Scenario {
+        route: straight_into_a_bend(),
+        offset0_m: Some(-2.0),
+        accel0_mps2: highest,
+        ..Scenario::at(3.0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(highest, highest);
+    params[4..].copy_from_slice(&rollout::offset_params(-2.0, &bounds));
+    let speed = rollout(&params, &inputs, &config).column(col::SPEED);
+    let start = [0.0, -2.0];
+
+    let (stepped, _) = plan_xy(&params, &inputs, &config);
+    let (_, stepped_accel) = path_speeds(start, &stepped, dt);
+    let stepped_peak = mean_peak(&stepped_accel);
+    assert!(stepped_peak > highest + 0.2, "{stepped_peak}");
+
+    let (paced, headings) = rollout::plan_xy_paced(&params, &inputs, &config, &bounds);
+    assert_eq!(paced.len(), stepped.len());
+    let (paced_speed, paced_accel) = path_speeds(start, &paced, dt);
+    for (i, (v, want)) in paced_speed.iter().zip(&speed).enumerate() {
+        assert!(
+            (v - want).abs() <= 0.01 * want.max(1.0),
+            "row {i}: {v} vs {want}"
+        );
+    }
+    let paced_peak = mean_peak(&paced_accel);
+    assert!(paced_peak <= highest + 0.02, "{paced_peak}");
+    // The path is the same one, only walked at the plan's pace.
+    let mut stepped_path = vec![start];
+    stepped_path.extend(&stepped);
+    for (p, h) in paced.iter().zip(&headings) {
+        let off = stepped_path
+            .windows(2)
+            .map(|w| distance_to_segment(*p, w[0], w[1]))
+            .fold(f64::INFINITY, f64::min);
+        assert!(off < 0.02, "{p:?} is {off} m off the path");
+        assert!(h.is_finite());
+    }
+}
+
+fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let squared = (dx * dx + dy * dy).max(1e-12);
+    let f = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / squared).clamp(0.0, 1.0);
+    (p[0] - a[0] - f * dx).hypot(p[1] - a[1] - f * dy)
+}
+
+#[test]
+fn a_path_on_the_route_is_paced_as_it_is_stepped() {
+    let config = config();
+    let bounds = Envelope::Comfort.bounds(&config);
+    for (route, offset0) in [
+        (straight_into_a_bend(), None),
+        (curved_route(30.0, 1.2), None),
+        (straight_route(300.0, 2.0), Some(1.0)),
+    ] {
+        let inputs = Scenario {
+            route,
+            offset0_m: offset0,
+            ..Scenario::at(5.0)
+        }
+        .inputs(&config);
+        let mut params = constant_accel(0.5, 0.0);
+        params[4..].copy_from_slice(&rollout::offset_params(offset0.unwrap_or(0.0), &bounds));
+        assert_eq!(
+            rollout::plan_xy_paced(&params, &inputs, &config, &bounds),
+            plan_xy(&params, &inputs, &config)
+        );
+    }
+}
+
 #[test]
 fn a_plan_entirely_at_rest_points_along_the_route() {
     let config = config();
