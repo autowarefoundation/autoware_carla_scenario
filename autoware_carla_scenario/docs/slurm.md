@@ -345,10 +345,7 @@ expanded.
 Each value is checked before a scenario is built or the batch's directory
 made, and one of the wrong type is refused with an error naming its key
 (`launcher.<key>`), never quietly read as something else: one `Error: ...`
-line, exit 1, and no crash report. So is what is refused before the manifest
-is written -- an output directory holding a batch already, a line break or a
-backslash in it, or one not under the working directory with
-`launcher.remote_cwd`:
+line, exit 1, and no crash report:
 
 - The counts (`cpus_per_task`, `array_parallelism`, `cases_per_task`),
   `signal_grace_seconds`, `port_base` and `port_slots` are whole numbers: `2`,
@@ -406,6 +403,11 @@ backslash in it, or one not under the working directory with
 - `0`, `false` or `[]` is a value, checked as any other, never read as
   unset; `launcher.type` is `local` only when it is missing or null (`""`,
   `false` or `0` is refused).
+
+What is refused before the manifest is written -- an output directory holding
+a batch already, a line break or a backslash in it, or one not under the
+working directory with `launcher.remote_cwd` -- ends the same way: one
+`Error: ...` line, exit 1, and no crash report.
 
 `cases_per_task` trades a task's start -- CARLA takes about 50 s to start, and
 a driver policy about as long to load -- against how evenly the cases spread
