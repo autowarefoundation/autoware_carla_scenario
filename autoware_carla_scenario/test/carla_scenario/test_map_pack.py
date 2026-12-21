@@ -99,7 +99,7 @@ class FakeClient:
         return self.root / str(self._formats[map_name][fmt]["path"])
 
 
-def _registry(client: FakeClient, **extra: Any) -> SimpleNamespace:
+def _registry(client: Any, **extra: Any) -> SimpleNamespace:
     return SimpleNamespace(
         Client=lambda: client, CarlaPackError=FakeCarlaPackError, **extra
     )
@@ -147,14 +147,34 @@ def town(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClient:
 
 
 @pytest.mark.parametrize(
-    "reference", ["acme/packs", "acme/packs/TownPack", "acme/packs/TownPack@1.2.0-rc.1"]
+    "reference",
+    [
+        "acme/packs",
+        "acme/packs/TownPack",
+        "acme/packs/TownPack@1.2.0-rc.1",
+        "hf:acme/packs",
+        "hf:acme/packs/TownPack",
+        "hf:acme/packs/TownPack@1.2.0-rc.1",
+    ],
 )
 def test_a_pack_or_a_repository_is_a_reference(reference: str) -> None:
     assert MapPack(reference).is_repository == (reference.count("/") == 1)
 
 
 @pytest.mark.parametrize(
-    "reference", ["TownPack", "acme/packs/TownPack/extra", "https://github.com/a/b", ""]
+    "reference",
+    [
+        "TownPack",
+        "acme/packs/TownPack/extra",
+        "https://github.com/a/b",
+        "",
+        "hf:",
+        "hf:TownPack",
+        "hf:acme/packs/TownPack/extra",
+        "HF:acme/packs",
+        "hf:hf:acme/packs",
+        "gl:acme/packs",
+    ],
 )
 def test_a_malformed_reference_is_refused(reference: str) -> None:
     with pytest.raises(ValueError, match="map.pack"):
@@ -163,7 +183,20 @@ def test_a_malformed_reference_is_refused(reference: str) -> None:
 
 @pytest.mark.parametrize(
     "reference",
-    ["../..", "./r", "o/..", "o/r/..", "o/r/.", "o/r/p@..", "o/r/p@.", "../r/p@1"],
+    [
+        "../..",
+        "./r",
+        "o/..",
+        "o/r/..",
+        "o/r/.",
+        "o/r/p@..",
+        "o/r/p@.",
+        "../r/p@1",
+        "hf:../r",
+        "hf:./r/p",
+        "hf:o/../p",
+        "hf:o/r/..",
+    ],
 )
 def test_a_dot_or_dot_dot_component_is_refused(reference: str) -> None:
     """GitHub never allows "." or ".." as a name, and carla-pack would build
@@ -171,6 +204,7 @@ def test_a_dot_or_dot_dot_component_is_refused(reference: str) -> None:
     with pytest.raises(
         ValueError,
         match=rf"^map\.pack must be OWNER/REPO/PACK\[@VERSION\] or OWNER/REPO, "
+        rf"with hf: before it for a pack repository on Hugging Face, "
         rf"got {re.escape(repr(reference))}$",
     ):
         MapPack(reference)
@@ -423,6 +457,50 @@ def test_google_drive_refusals_are_access_errors(town: FakeClient, code: str) ->
         in error
     )
     assert error.endswith("run `carla-pack drive login`")
+
+
+@pytest.mark.parametrize(
+    ("reference", "message", "code"),
+    [
+        ("hf:acme/maps/TownPack", "cannot read carla-packs.toml", "storage_no_access"),
+        ("hf:acme/maps", "not readable: hf:acme/maps (storage_no_access)", "not_found"),
+    ],
+)
+def test_an_unreadable_hugging_face_repository_blames_no_github_access(
+    monkeypatch: pytest.MonkeyPatch, reference: str, message: str, code: str
+) -> None:
+    """carla-pack reads Hugging Face without a token: no GitHub user or token
+    is what was refused."""
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise FakeCarlaPackError(message, code)
+
+    whoami = MagicMock()
+    client = SimpleNamespace(
+        token_source="gh auth token", whoami=whoami, resolve=refuse, find_map=refuse
+    )
+    monkeypatch.setattr(pack_module, "_registry", lambda: _registry(client))
+    with pytest.raises(PackAccessError) as raised:
+        MapPack(reference).files("Town")
+    error = str(raised.value)
+    assert raised.value.code == code
+    assert "hf:acme/maps does not exist on Hugging Face" in error
+    assert message in error
+    assert "GitHub" not in error
+    whoami.assert_not_called()
+
+
+def test_a_pack_missing_from_hugging_face_is_not_an_access_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing(*_: Any, **__: Any) -> Any:
+        raise FakeCarlaPackError("no release of hf:acme/maps/X matches", "not_found")
+
+    client = SimpleNamespace(token_source=None, resolve=missing)
+    monkeypatch.setattr(pack_module, "_registry", lambda: _registry(client))
+    with pytest.raises(MapPackError, match="no release of hf:acme/maps/X") as raised:
+        MapPack("hf:acme/maps/X").files("Town")
+    assert not isinstance(raised.value, PackAccessError)
 
 
 def test_a_rejected_token_while_mounting_is_an_access_error(
@@ -827,6 +905,21 @@ def test_a_batch_must_share_its_pack() -> None:
     b = OmegaConf.create({"map": {"name": "Town", "pack": f"{REF}@2.0.0"}})
     with pytest.raises(run.RunConfigError, match="map.pack"):
         run.check_batch_map([a, b])
+
+
+def test_the_real_carla_pack_takes_a_hugging_face_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline with an empty cache nothing is found, but the reference itself
+    is one carla-pack knows (its ``usage`` error is a malformed one)."""
+    registry = pytest.importorskip("carla_pack_registry")
+    monkeypatch.setenv("CARLA_PACK_OFFLINE", "1")
+    monkeypatch.setenv("CARLA_PACK_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("CARLA_PACK_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CARLA_PACK_TOKEN", "unused")
+    with pytest.raises(registry.CarlaPackError) as raised:
+        registry.Client().resolve("hf:acme/maps/TownPack@1.0.0")
+    assert raised.value.args[1] == "offline"
 
 
 def test_the_real_carla_pack_takes_the_arguments_the_fakes_do() -> None:

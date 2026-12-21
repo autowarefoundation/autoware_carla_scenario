@@ -36,7 +36,7 @@ dev = [
     { name = "autoware-carla-scenario-rerun", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-t4", specifier = ">=0.1,<0.2" },
     { name = "black", specifier = ">=25.11.0" },
-    { name = "carla-pack-registry", specifier = ">=0.5,<0.6" },
+    { name = "carla-pack-registry", specifier = ">=0.6,<0.7" },
     { name = "colorama", marker = "python_full_version < '3.13'", specifier = ">=0.4.6" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", specifier = ">=1.23" },
@@ -287,7 +287,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "36.1.0"
+version = "36.2.0"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -387,7 +387,7 @@ requires-dist = [
     { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
     { name = "carla-driver-interface", specifier = ">=2.9.0,<3" },
-    { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.5,<0.6" },
+    { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.6,<0.7" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
     { name = "grpcio", marker = "sys_platform != 'emscripten'", specifier = ">=1.60" },
@@ -649,15 +649,15 @@ wheels = [
 
 [[package]]
 name = "carla-pack-registry"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a4/b0/2d6bab12d7bea606207d1610449673723f8e7f565c099fdc3fee3963aa31/carla_pack_registry-0.5.0.tar.gz", hash = "sha256:40c6849503f011315aee3916de54be2f2dc6845eb22d8fc2741d4d2165795fdd", size = 131171, upload-time = "2026-11-25T03:16:42.367Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/13/03/65b1ebc920c5cba79fb4fcaad0686c0b5304cf1825382dce200117c31767/carla_pack_registry-0.6.0.tar.gz", hash = "sha256:257dfe032fc2b896573cb1e37ede9192df56280b7f9efc3ac01e619aeef14ad4", size = 143553, upload-time = "2026-12-21T07:15:22.492Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/a5/9fa82f060773939f1ebbb86e1610ac7ec2a5500f27262c3c31e355e00464/carla_pack_registry-0.5.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:23ebb35098f803b27080084b9b8b83e94f89815daf814afce07295e19461d98b", size = 3274698, upload-time = "2026-11-25T03:16:35.003Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/11/4a49984b38adf07fb7d182ffa8711957caf8f77f978042249f4d7d7db551/carla_pack_registry-0.5.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c35f78df4e93de4089b55b49ebd7e0cee3bd0c3c334b8625d635d9baf8b5c141", size = 3100971, upload-time = "2026-11-25T03:16:36.66Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/9a/9d02375b6099bc5956748f956a6f3ea48ecacf95cc0af26c1eedd99a3b4f/carla_pack_registry-0.5.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:2751b2b121e189551e8f3d90fdbcaa66e618013b34aa11b567816402d4937bf5", size = 3172160, upload-time = "2026-11-25T03:16:37.955Z" },
-    { url = "https://files.pythonhosted.org/packages/bc/87/e7b176a1049775468b966c7ecffdc81f7b8f6a20c59ce893c3bb87ad6f1b/carla_pack_registry-0.5.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:b41248695ecce322c3db8d0d6343c6ea41bc8e4f5af40b8efcab72a13be846ed", size = 3391906, upload-time = "2026-11-25T03:16:39.501Z" },
-    { url = "https://files.pythonhosted.org/packages/8a/2f/a4285d7d91f75d2efb0ca8f78069307114cbe9f1a7053f6792f564092041/carla_pack_registry-0.5.0-cp310-abi3-win_amd64.whl", hash = "sha256:d4215f6ded3bceadaf3744d9dc310ef78fc7d86baf0d6ea9c1ad60137bd2223d", size = 3079095, upload-time = "2026-11-25T03:16:40.978Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/6d/9533515c841fe0c1f9fe9ee606a7bbb8106214c4dee4c0ff844033e818e0/carla_pack_registry-0.6.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3bab5d2474b127bdb4604cc1a5f41748ee48c1df36616002b1a20f61e43e4298", size = 3301494, upload-time = "2026-12-21T07:15:14.612Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/2d/b371c55f932721d9408c363adc78a592f713c86bde02bb88554b78554da1/carla_pack_registry-0.6.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:e9088b20110c49eda94ecdb5c7ca6f298d46e1aba1a066a34caa1ace1a2db143", size = 3127621, upload-time = "2026-12-21T07:15:16.443Z" },
+    { url = "https://files.pythonhosted.org/packages/91/b5/e79d25f2abcc7ad5046dbb1c615f695ff21f2ffa8708835e0d3a009da480/carla_pack_registry-0.6.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:ec51690f9ce6b82d6e4d09e302d400c924f542aa53c8f091ab05543cad737790", size = 3195522, upload-time = "2026-12-21T07:15:18.051Z" },
+    { url = "https://files.pythonhosted.org/packages/12/98/7da7f9ef7824a8a5eecbbd6859696fca339c01899cf6d93d46dda2304e94/carla_pack_registry-0.6.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f638ab05da61c51a938aab6cf70bb999b834ddadfd8d9a965ce7c728e87a3859", size = 3420752, upload-time = "2026-12-21T07:15:19.654Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/67/f305c82a98b5fc0de60170bfe235e8c958520307bb870f98ca9d27ca7623/carla_pack_registry-0.6.0-cp310-abi3-win_amd64.whl", hash = "sha256:83f61b5506ba987fe739cda971dbac0e1e1d70601464720efefbafd6642f068e", size = 3112449, upload-time = "2026-12-21T07:15:21.272Z" },
 ]
 
 [[package]]
@@ -5036,7 +5036,7 @@ wheels = [
 
 [[package]]
 name = "stl-driver"
-version = "36.1.0"
+version = "36.2.0"
 source = { editable = "stl_driver" }
 dependencies = [
     { name = "carla-driver-interface" },
