@@ -325,13 +325,28 @@ def _case_count_warnings(records: Sequence[GateRecord]) -> list[str]:
     """One warning per map whose records state different case counts (each
     above 0): the runs did not search the same cases -- an edited route or
     map, or runs of two expansions mixed -- and :func:`_case_coverage` takes
-    the largest."""
+    the largest.  And one per map where records of runs that were not
+    expanded are left out of the case coverage, beside expanded records
+    keyed by grid cell (#3986)."""
     stated: dict[str, set[int]] = {}
+    unexpanded: set[str] = set()
+    by_cell: set[str] = set()
+    drawn = drawn_names(records)
     for record in records:
         case = record.case
         if case.case_count > 0:
             stated.setdefault(case.map, set()).add(case.case_count)
+        if case.matches_counted:
+            unexpanded.add(case.map)
+        elif case.key_among(drawn)[0] != case.map:
+            by_cell.add(case.map)
     warnings: list[str] = []
+    for name in sorted(unexpanded & by_cell):
+        warnings.append(
+            f"the runs on {name or '?'} mix expanded runs, which count grid "
+            "cells, with runs that were not expanded, which count route "
+            "matches; the case coverage leaves the latter out"
+        )
     for name in sorted(stated):
         counts = stated[name]
         if len(counts) > 1:

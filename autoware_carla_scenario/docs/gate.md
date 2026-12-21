@@ -166,10 +166,10 @@ parameters on one of three matches covers 1 of 3 cases, not 3 of 3, however
 many combinations it ran; its runs are still told apart by their parameters
 when a baseline is compared with a candidate. On a map where expanded runs
 count combinations times matches, the records of runs that were not expanded
-are not counted among the cases run (their routes are in another unit; the
-report warns of the two counts). A record written before `matches_counted`
-was recorded is judged as it was. A record with no count (a run told nothing) makes the
-criterion fail: the share cannot be known, whatever the other records on its
+are not counted among the cases run (their routes are in another unit), and
+the report warns that it left them out. A record written before
+`matches_counted` was recorded is judged as it was. A record with no count (a
+run told nothing) makes the criterion fail: the share cannot be known, whatever the other records on its
 map state. Records on one map that state different counts (an edited route or
 map, or the runs of two expansions mixed) are judged against the largest, the
 smallest share the counts allow, and the report warns:

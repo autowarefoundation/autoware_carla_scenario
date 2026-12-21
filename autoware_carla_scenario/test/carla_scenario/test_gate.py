@@ -720,10 +720,33 @@ class TestJudge:
         )
         (_, case) = judge([*expanded, unexpanded]).criteria
         assert case.detail == "2 of 6 case(s) on 1 map(s)"
-        assert any(
-            "different case counts" in w
-            for w in judge([*expanded, unexpanded]).warnings
-        )
+        warnings = judge([*expanded, unexpanded]).warnings
+        assert any("different case counts" in w for w in warnings)
+        assert any("leaves the latter out" in w for w in warnings)
+
+    def test_unexpanded_runs_left_out_are_warned_of_with_equal_counts(
+        self,
+    ) -> None:
+        """One combination on three matches counts as many cases as the
+        matches: the counts agree, but the unexpanded runs are still left
+        out, and the report says so."""
+        gate = {"min_case_coverage": 0.0}
+        records = [
+            _record(gate=gate, lanelets=(1,), case_count=3, parameters="speed=10"),
+            *(
+                _record(
+                    gate=gate,
+                    lanelets=(lanelet,),
+                    case_count=3,
+                    parameters="speed=10",
+                    matches_counted=True,
+                )
+                for lanelet in (2, 3)
+            ),
+        ]
+        warnings = judge(records).warnings
+        assert not any("different case counts" in w for w in warnings)
+        assert any("leaves the latter out" in w for w in warnings)
 
     def test_an_unexpanded_run_without_a_grid_counts_beside_an_expansion(
         self,
