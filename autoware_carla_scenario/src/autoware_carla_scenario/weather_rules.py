@@ -49,6 +49,7 @@ vehicle's (:func:`vehicle_range`); everything else is the default rules'.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections.abc import Mapping
 from pathlib import Path
@@ -384,7 +385,8 @@ def resolve_environment(
     rule that reads it) follows the cause, CARLA renders the field, and the
     ``time_of_day`` probe reads the sun -- and where the field is more than
     0.01 outside the range the rules give it at the causes named and the
-    fields set (never a value they worked out), a warning names the two
+    fields set (never a value they worked out; a quantity on the way that is
+    neither is spanned over its own range, #3918), a warning names the two
     (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
@@ -467,12 +469,79 @@ def _ancestors(rules: Rules, quantity: str) -> set[str]:
     return found
 
 
+#: Values sampled inside each stretch between neighbouring points a part
+#: is written at, where a quantity a field reads is spanned over its range
+#: (:func:`_reach`): a part's ends are linear between its points, but a
+#: ``combine`` of several parts can turn inside a stretch, where two parts
+#: cross.
+_STRETCH_SAMPLES: int = 3
+
+
+def _reach(
+    rules: Rules,
+    quantity: str,
+    inputs: Mapping[str, Any],
+    spanned: Optional[dict[str, tuple[float, float]]] = None,
+) -> tuple[float, float]:
+    """``(low, high)``: every value *rules* can give *quantity* at *inputs*
+    (#3918).  A quantity it reads that *inputs* does not give -- neither
+    named nor set -- is spanned over the values the rules can give it there
+    in turn, rather than held at its median as :meth:`~openodd.Rules.range`
+    holds it.
+
+    The rules interpolate a part's ends linearly between the points it is
+    written at, so its least and greatest values over a span lie at the
+    span's ends or at those points; the values in between are sampled
+    (:data:`_STRETCH_SAMPLES`) for a ``combine`` whose parts cross there,
+    which the samples only approach.  Quantities read through the same
+    cause are spanned each on its own, so the range may be wider than the
+    values one draw gives together: it never warns of a value they give."""
+    if spanned is None:
+        spanned = {}
+    free = [u for u in rules.upstream(quantity) if u not in inputs]
+    if not free:
+        return rules.range(quantity, inputs)
+    choices: list[list[float]] = []
+    for upstream in free:
+        if upstream not in spanned:
+            spanned[upstream] = _reach(rules, upstream, inputs, spanned)
+        choices.append(_span_values(rules, quantity, upstream, *spanned[upstream]))
+    low, high = float("inf"), float("-inf")
+    for values in itertools.product(*choices):
+        at = {**inputs, **dict(zip(free, values))}
+        part_low, part_high = rules.range(quantity, at)
+        low, high = min(low, part_low), max(high, part_high)
+    return low, high
+
+
+def _span_values(
+    rules: Rules, quantity: str, upstream: str, low: float, high: float
+) -> list[float]:
+    """The values of *upstream* from *low* to *high* that *quantity* is
+    worked out at to span it: the ends, the points *quantity*'s parts are
+    written at between them, and :data:`_STRETCH_SAMPLES` in each stretch."""
+    if high <= low:
+        return [low]
+    points = {low, high}
+    for part in rules.parts(quantity):
+        for name, at in rules.part_axes(quantity, part):
+            if name == upstream:
+                points.update(p for p in at if low < p < high)
+    ordered = sorted(points)
+    values = list(ordered)
+    for start, end in zip(ordered, ordered[1:]):
+        step = (end - start) / (_STRETCH_SAMPLES + 1)
+        values.extend(start + step * i for i in range(1, _STRETCH_SAMPLES + 1))
+    return values
+
+
 def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
     """Warn where a cause *settings* names and a CARLA field it sets itself
     that renders it disagree: the field is outside the range *rules* give it
     at what *settings* gives of what it follows from -- the causes named and
     the fields set, never a value the rules worked out
-    (:func:`resolve_environment`).  A field the rules work out follows the
+    (:func:`resolve_environment`); a quantity on the way that is neither is
+    spanned over its own range (:func:`_reach`).  A field the rules work out follows the
     cause, and one drawn from them (an ODD-sampled case's effects) is within
     its range, so neither is warned of (#2748)."""
     known: dict[str, Any] = {}
@@ -499,7 +568,9 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
                     continue
                 follows = sorted(_ancestors(rules, quantity))
                 inputs = {k: known[k] for k in follows if k in known}
-                low, high = rules.range(quantity, inputs)
+                # A quantity on the way neither named nor set is spanned
+                # over its own range, not held at its median (#3918).
+                low, high = _reach(rules, quantity, inputs)
             except RulesError as exc:
                 logger.debug("%s not compared with %s: %s", field, key, exc)
                 continue

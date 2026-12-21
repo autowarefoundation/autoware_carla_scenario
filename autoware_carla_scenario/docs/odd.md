@@ -1241,7 +1241,16 @@ keeps both, and the two can disagree. Before the run, each field the config
 sets itself is compared with the range the run's weather rules (the default
 ones, or `environment.rules`) give it at what the config gives of what it
 follows from -- the conditions named and the fields set, never a value the
-rules worked out. Outside that range by 0.01 or more (the rule files leave
+rules worked out. What it follows from through a quantity neither named nor
+set is spanned over every value the rules give that quantity, and that
+quantity's own such quantities in turn (#3918): `clear` at 5 mm/h gives the
+cloudiness 61.67 to 85, from the least precipitation the rain gives (40) to
+the greatest (60), not the 68.33 to 78.33 of its median. The rules interpolate
+linearly between the points they are written at, so the span's ends and
+those points find the range; where a `combine` of parts crosses between
+points it is sampled there, which approaches it. Each such quantity is
+spanned on its own, so the range may hold values no one draw gives together:
+it can miss a disagreement, never warn of a value the rules give. Outside that range by 0.01 or more (the rule files leave
 0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
 and the range; nothing is refused (#2748). Rules that write the field at no
 range there (a rule file that writes it at fewer labels) leave it

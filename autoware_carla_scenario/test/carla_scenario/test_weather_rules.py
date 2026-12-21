@@ -1274,6 +1274,16 @@ class TestNamedConditionAgainstItsField:
                 {"time_of_day": "dawn", "sun_azimuth_angle": 180.0},
                 ["time_of_day 'dawn'", "sun_azimuth_angle 180 ("],
             ),
+            # Beyond what any precipitation 5 mm/h gives raises the
+            # cloudiness to: 61.67 (precipitation 40) to 85 (60) (#3918).
+            (
+                {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 90.0},
+                ["cloud_cover 'clear'", "cloudiness 90 (", "61.6667 to 85 "],
+            ),
+            (
+                {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 60.0},
+                ["cloud_cover 'clear'", "cloudiness 60 (", "61.6667 to 85 "],
+            ),
         ],
         ids=[
             "night-in-day-sun",
@@ -1284,6 +1294,8 @@ class TestNamedConditionAgainstItsField:
             "dusk-at-day-start",
             "night-at-dusk-start",
             "dawn-at-dusk-azimuth",
+            "clear-above-the-rains-reach",
+            "clear-below-the-rains-reach",
         ],
     )
     def test_a_disagreement_is_warned_of_once_and_kept(
@@ -1317,6 +1329,11 @@ class TestNamedConditionAgainstItsField:
             # cloudiness at the rain too.
             {"cloud_cover": "clear", "precipitation": 60.0, "cloudiness": 80.0},
             {"cloud_cover": "clear", "rainfall_rate_mm_h": 20.0, "cloudiness": 92.0},
+            # The precipitation the rain gives, set by nobody, is spanned
+            # over its range (40 to 60 at 5 mm/h), not held at its median
+            # (#3918): what its least and greatest give the cloudiness.
+            {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 61.7},
+            {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0, "cloudiness": 84.9},
             # The 0.01 the rule files leave between bands, which the labels
             # read back do not.
             {"cloud_cover": "clear", "cloudiness": 19.995},
@@ -1397,6 +1414,57 @@ class TestNamedConditionAgainstItsField:
         for key, value in settings.items():
             assert out[key] == value
         assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize(
+        ("cloudiness", "warned"),
+        [(35.5, False), (41.0, False), (64.5, False), (30.0, True), (70.0, True)],
+    )
+    def test_a_chain_neither_named_nor_set_is_spanned_through(
+        self,
+        tmp_path: Path,
+        cloudiness: float,
+        warned: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Rules a run reads that raise the cloudiness with the wetness, which
+        follows the precipitation, which follows the rain: neither set, each
+        is spanned over its range in turn -- the precipitation 40 to 60 at
+        5 mm/h, so the wetness and the cloudiness 35 to 65, not the 50 of
+        the median precipitation's median wetness (#3918)."""
+        path = tmp_path / "chain.yaml"
+        path.write_text(
+            "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+            "  carla_cloudiness:\n    combine: max\n    parts:\n      sky:\n"
+            "        at: {cloudiness: [clear, partly_cloudy, overcast]}\n"
+            "        uniform:\n          low: [0, 20, 70]\n"
+            "          high: [19.99, 69.99, 100]\n"
+            "      rain:\n        at: {carla_wetness: [0, 100]}\n"
+            "        uniform:\n          low: [0, 100]\n          high: [0, 100]\n"
+        )
+        use_weather_rules(str(path))
+        settings = {
+            "cloud_cover": "clear",
+            "rainfall_rate_mm_h": 5.0,
+            "cloudiness": cloudiness,
+        }
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment(settings)
+        warnings = self._warnings(caplog)
+        if warned:
+            (warning,) = warnings
+            assert "the rules give 35 to 65 at" in warning
+        else:
+            assert warnings == []
+        # The ends are what the run itself gives at the least and greatest
+        # quantiles.
+        for q, end in ((0.0, 35.0), (1.0, 65.0)):
+            out = resolve_environment(
+                {"cloud_cover": "clear", "rainfall_rate_mm_h": 5.0},
+                dict.fromkeys(
+                    ("carla_precipitation", "carla_wetness", "carla_cloudiness"), q
+                ),
+            )
+            assert out["cloudiness"] == pytest.approx(end)
 
     def test_odd_sampled_cases_are_not_warned_of(
         self, caplog: pytest.LogCaptureFixture
