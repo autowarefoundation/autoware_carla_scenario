@@ -251,7 +251,7 @@ def _split_batch_output_dir(
     ``hydra.sweep.dir=``; the last one given counts, ``None`` when none is.
     Every ``hydra.run.dir`` and ``hydra.sweep.dir`` override (``+``, ``++``
     and ``~`` ones too) is taken off: neither is a case's setting.  The value
-    is as given (:func:`_batch_dir_text` strips it).
+    is as given (:func:`_batch_dir_text` reads it as Hydra does).
     """
     wanted = _SWEEP_DIR_KEY if multirun else _RUN_DIR_KEY
     value: str | None = None
@@ -272,9 +272,46 @@ def _split_batch_output_dir(
 
 
 def _batch_dir_text(value: str) -> str:
-    """*value* (a ``hydra.*.dir=`` override's) without the whitespace and
-    quotes around it."""
-    return value.strip().strip("'\"")
+    """*value* (a ``hydra.*.dir=`` override's) as Hydra reads it (#3979).
+
+    Hydra's override parser reads it, as it reads the override of a single
+    run: a quoted value loses its quotes and is un-escaped (``'it\\'s'`` is
+    ``it's``, as :func:`~autoware_carla_scenario.hydra_override.quote_value`
+    writes it), an unquoted one loses the whitespace around it and its
+    escapes (``a\\ b`` is ``a b``).  A ``${...}`` in it is kept as text,
+    for the caller to resolve.  The whitespace around *value* is taken off
+    first, as before.  A number or a boolean is its text, as Hydra's ``str``
+    output directory holds it.
+
+    Raises:
+        ValueError: Hydra cannot parse *value*, or it is a sweep
+            (``a,b``), ``null``, a list or a dict: no single directory.
+    """
+    # Hydra is imported here, not at the top: examples.run, which imports
+    # it anyway, keeps what needs Hydra (and crash_report imports this
+    # module without it).
+    from hydra.errors import HydraException  # noqa: PLC0415
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    try:
+        override = OverridesParser.create().parse_override(
+            f"{_RUN_DIR_KEY}={value.strip()}"
+        )
+    except HydraException as exc:
+        reason = str(exc).strip().splitlines()
+        raise ValueError(
+            f"Hydra cannot parse it ({reason[0] if reason else type(exc).__name__})"
+        ) from exc
+    if override.is_sweep_override():
+        raise ValueError("it is a sweep, but a batch writes to one directory")
+    parsed = override.value()
+    if isinstance(parsed, str):
+        return parsed
+    if isinstance(parsed, (bool, int, float)):
+        return str(parsed)
+    raise ValueError(f"it is {override.get_value_element_as_str()}, not a directory")
 
 
 def _errored_case(case: str, type_name: str, message: str) -> str:
