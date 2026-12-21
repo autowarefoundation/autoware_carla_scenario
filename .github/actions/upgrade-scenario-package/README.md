@@ -53,13 +53,15 @@ jobs:
 What to know before using it:
 
 - **Version.** The action upgrades to `version`, by default `latest`, the
-  newest release on PyPI. That is independent of the ref you pin the action
-  to.
+  newest release on PyPI whose STL driver (`stl-driver`, published by jobs
+  of its own) is on PyPI too. That is independent of the ref you pin the
+  action to.
 - **Package location.** If the package is not at the repository's root,
   give its folder as `package-path`.
 - **Which runs are compared.** The comparison needs the package's release to
-  be 34.12.0 or later, the first whose STL driver is on PyPI. It also needs a
-  package that depends on a release, not on a git commit or a local path.
+  be 34.12.0 or later, the first whose STL driver is on PyPI, and both
+  releases' `stl-driver` to be on PyPI. It also needs a package that depends
+  on a release, not on a git commit or a local path.
   Otherwise the upgrade runs uncompared, and the pull request says why.
 - **Allow Actions to open pull requests.** By default the workflow's
   `GITHUB_TOKEN` may not open pull requests. Turn on *Settings → Actions →
