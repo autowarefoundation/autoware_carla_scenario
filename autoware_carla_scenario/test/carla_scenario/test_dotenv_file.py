@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
 from autoware_carla_scenario import dotenv_file
 from autoware_carla_scenario.dotenv_file import load_run_dotenv
@@ -232,3 +233,17 @@ def test_an_export_line_is_loaded(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("export ACS_TEST_DOTENV_EXPORTED=v\n")
     load_run_dotenv()
     assert os.environ["ACS_TEST_DOTENV_EXPORTED"] == "v"
+
+
+#: The example .env the docs tell a checkout to copy to its root.
+EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+
+
+def test_the_example_dotenv_sets_nothing() -> None:
+    """Copied as it is, the example overrides neither the CARLA
+    ``scenario-setup`` installed nor a map's path with a placeholder (#3972)."""
+    assert dotenv_values(EXAMPLE) == {}
+    text = EXAMPLE.read_text(encoding="utf-8")
+    assert "# CARLA_EXECUTABLE=" in text
+    assert "CarlaUnreal.sh" in text
+    assert "CarlaUE5" not in text
