@@ -1987,7 +1987,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 
 | Parameter | Type | Default | Shipped | Description |
 |-----------|------|---------|---------|-------------|
-| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone |
+| `scenario.expected_route_lanelet_ids` | list[int] | `[460, 265]` | per config | Lanelet IDs whose OpenDRIVE roads the ego must have been on, each road read halfway along its lanelet, any lane of it counting. A junction's lanelets are left out (their roads overlap), so a shipped route -- the junction lanelet, then the one out of it -- checks the exit lanelet's road alone. An empty list or `null` names no lanelet and is refused, as is a value that is no list (a mapping, a string or a number), naming the key |
 | `scenario.pass_on_last_lanelet` | bool | `false` | `false` | Pass only once the ego is on the route's last lanelet itself (its lane, and so its direction), not anywhere on that lanelet's road; `false` lets a turn onto the oncoming lane of the right road pass |
 | `scenario.timeout_seconds` | float | `5.0` | per config (above) | Maximum scenario duration |
 | `scenario.min_speed_kmh` | float \| null | null | per config (above) | Minimum ego speed (fail if below; positive). `null` disables check |
@@ -1998,7 +1998,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.max_steering_reversals` | int \| null | null | null | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
 | `scenario.max_turn_indicator_changes` | int \| null | null | null | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
 | `scenario.opposite_turn_indicator_fails` | bool | `false` | `false` | Fail once the ego, not yet on the road of the route's last lanelet (any of its lanes), has shown the other side's indicator for `turn_indicator_grace_seconds`: a left turn signalled right. Out of the junction, the other side's indicator is the next turn's. Needs a `turn_direction` of `left` or `right` |
-| `scenario.npc_vehicles` | list | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below) |
+| `scenario.npc_vehicles` | list \| null | `[]` | 3 vehicles (`straight_3npc`), else `[]` | NPC vehicle configurations (see below); `null` is the default, no NPCs. A value that is no list (a mapping, a string or a number) is refused, naming the key |
 
 **NPC vehicle configuration:**
 

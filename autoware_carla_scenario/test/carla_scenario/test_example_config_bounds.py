@@ -629,6 +629,70 @@ def test_a_whole_route_lanelet_id_is_taken_as_an_int() -> None:
     assert all(type(i) is int for i in config.expected_route_lanelet_ids)
 
 
+def test_null_npc_vehicles_is_no_npc() -> None:
+    """Null is the default, as an absent key is (#2143, #3881)."""
+    assert IntersectionPassingConfig(npc_vehicles=None).npc_vehicles == []  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"spawn_lanelet_id": 3}, "abc", 7, 1.5, True],
+    ids=repr,
+)
+def test_npc_vehicles_that_is_no_list_is_refused_by_its_key(value: Any) -> None:
+    """A mapping was iterated over its keys, naming ``npc_vehicles[0]``
+    (#3881)."""
+    with pytest.raises(
+        ValueError,
+        match=rf"^scenario\.npc_vehicles must be a list, got {re.escape(repr(value))}$",
+    ):
+        IntersectionPassingConfig(npc_vehicles=value)
+
+
+def test_a_null_route_is_refused_by_its_key() -> None:
+    """Null names no lanelet, as ``[]`` does; it was a bare ``TypeError``
+    (#3881)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^scenario\.expected_route_lanelet_ids must name at least one "
+            r"lanelet, not None$"
+        ),
+    ):
+        IntersectionPassingConfig(expected_route_lanelet_ids=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{460: 265}, {"a": 1}, "460", 460, 460.0, True],
+    ids=repr,
+)
+def test_a_route_that_is_no_list_is_refused_by_its_key(value: Any) -> None:
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^scenario\.expected_route_lanelet_ids must be a list, got "
+            rf"{re.escape(repr(value))}$"
+        ),
+    ):
+        IntersectionPassingConfig(expected_route_lanelet_ids=value)
+
+
+def test_a_list_config_is_taken_for_the_list_keys() -> None:
+    """OmegaConf's ``ListConfig`` (and a tuple) is a list, its NPC entries
+    ``DictConfig`` mappings."""
+    config = IntersectionPassingConfig(
+        expected_route_lanelet_ids=OmegaConf.create([460, 265]),  # type: ignore[arg-type]
+        npc_vehicles=OmegaConf.create([{"spawn_lanelet_id": 3}]),  # type: ignore[arg-type]
+    )
+    assert config.expected_route_lanelet_ids == [460, 265]
+    assert [npc.spawn_lanelet_id for npc in config.npc_vehicles] == [3]
+    route: Any = (460, 265)
+    assert IntersectionPassingConfig(
+        expected_route_lanelet_ids=route
+    ).expected_route_lanelet_ids == [460, 265]
+
+
 # ---------------------------------------------------------------------------
 # The batch check refuses them before anything starts
 # ---------------------------------------------------------------------------
@@ -732,6 +796,63 @@ def test_a_number_from_hydra_passes_the_batch_check(
     case, overrides = _CASES[scenario]
     cfg = run._compose_config(case, [*overrides, f"scenario.timeout_seconds={timeout}"])
     assert cfg.scenario.timeout_seconds == float(timeout)
+    run.check_batch_configs([cfg])
+
+
+#: A key replaced by a mapping: Hydra merges no mapping into a list.
+_REPLACED_BY_A_MAPPING = {
+    key: [f"~scenario.{key}", f"+scenario.{key}={{{value}}}"]
+    for key, value in (
+        ("npc_vehicles", "spawn_lanelet_id:3"),
+        ("expected_route_lanelet_ids", "a:460"),
+    )
+}
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            _REPLACED_BY_A_MAPPING["npc_vehicles"],
+            "scenario.npc_vehicles must be a list, got {'spawn_lanelet_id': 3}",
+        ),
+        (["scenario.npc_vehicles=7"], "scenario.npc_vehicles must be a list, got 7"),
+        (
+            ["scenario.npc_vehicles=abc"],
+            "scenario.npc_vehicles must be a list, got 'abc'",
+        ),
+        (
+            ["scenario.expected_route_lanelet_ids=null"],
+            "scenario.expected_route_lanelet_ids must name at least one lanelet, "
+            "not None",
+        ),
+        (
+            ["scenario.expected_route_lanelet_ids=460"],
+            "scenario.expected_route_lanelet_ids must be a list, got 460",
+        ),
+        (
+            _REPLACED_BY_A_MAPPING["expected_route_lanelet_ids"],
+            "scenario.expected_route_lanelet_ids must be a list, got {'a': 460}",
+        ),
+    ],
+    ids=str,
+)
+def test_the_batch_check_refuses_a_list_key_that_is_no_list(
+    extra: list[str], message: str
+) -> None:
+    """The issue's overrides, on a composed example config (#3881)."""
+    case, overrides = _CASES["intersection_passing"]
+    cfg = run._compose_config(case, [*overrides, *extra])
+    with pytest.raises(run.RunConfigError, match=rf"^{re.escape(message)}$"):
+        run.check_batch_configs([cfg])
+
+
+@pytest.mark.parametrize(
+    "case", ["intersection_passing/straight", "intersection_passing/straight_3npc"]
+)
+def test_null_npc_vehicles_passes_the_batch_check(case: str) -> None:
+    """Null is no NPCs, the default (#2143, #3881)."""
+    cfg = run._compose_config(case, ["scenario.npc_vehicles=null"])
     run.check_batch_configs([cfg])
 
 
