@@ -469,9 +469,36 @@ def test_the_framework_conf_dir_is_still_registered():
     ) == ["intersection_passing/left_turn"]
 """
 
+_A_STAND_IN_FOR_THE_RUNNER = """\
+import sys
+import types
 
+from autoware_carla_scenario import registry
+
+
+def test_a_stand_in_for_the_runner(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "autoware_carla_scenario.examples.run", types.ModuleType("run")
+    )
+
+
+def test_the_framework_conf_dir_is_not_registered():
+    assert "autoware_carla_scenario.examples.run" not in sys.modules
+    assert registry._FRAMEWORK_CONF_DIR not in registry._CONF_DIRS
+"""
+
+
+@pytest.mark.parametrize(
+    "test_file",
+    [
+        pytest.param(_FIRST_IMPORT_OF_THE_RUNNER, id="first-import"),
+        # A stand-in a test put in sys.modules registered nothing: the
+        # fixture does not register the directory for it.
+        pytest.param(_A_STAND_IN_FOR_THE_RUNNER, id="stand-in"),
+    ],
+)
 def test_the_registry_fixture_keeps_a_first_import_s_conf_dir(
-    pytester: pytest.Pytester,
+    pytester: pytest.Pytester, test_file: str
 ) -> None:
     """The conftest's ``_scenario_registry_left_as_found`` keeps the
     framework's config directory a first import of ``examples.run``
@@ -479,13 +506,24 @@ def test_the_registry_fixture_keeps_a_first_import_s_conf_dir(
 
     That import does not run again in the process, so a later test that
     expands a glob would match nothing.  Run in a process of its own, which
-    has not imported the runner yet, with this directory's conftest.
+    has not imported the runner yet, with this directory's conftest, under a
+    root conftest whose autouse fixture requests ``monkeypatch`` -- torn down
+    last, so a stand-in for the runner is still in ``sys.modules`` when the
+    fixture tears down.
     """
+    pytester.makeconftest(
+        "import pytest\n"
+        "\n"
+        "\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def _monkeypatch_torn_down_last(monkeypatch):\n"
+        "    pass\n"
+    )
     package = pytester.mkdir("carla_scenario")
     (package / "conftest.py").write_text(
         (Path(__file__).parent / "conftest.py").read_text()
     )
-    (package / "test_first_import.py").write_text(_FIRST_IMPORT_OF_THE_RUNNER)
+    (package / "test_first_import.py").write_text(test_file)
 
     result = pytester.runpytest_subprocess(
         "-o",

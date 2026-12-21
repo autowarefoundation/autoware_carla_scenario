@@ -375,9 +375,15 @@ def _scenario_registry_left_as_found() -> Iterator[None]:
         table.update(copy)
         table.update(kept)
     conf_dirs[:] = found_conf_dirs
-    if not runner_imported and _RUNNER_MODULE in sys.modules:
-        # The runner's first import registered the framework's directory.
-        framework_conf_dir = registry._FRAMEWORK_CONF_DIR
-        if framework_conf_dir not in conf_dirs:
-            conf_dirs.append(framework_conf_dir)
+    framework_conf_dir = registry._FRAMEWORK_CONF_DIR
+    runner = sys.modules.get(_RUNNER_MODULE)
+    # The real runner, not a stand-in a test put in sys.modules (the
+    # test's monkeypatch may be torn down after this fixture): its first
+    # import, during this test, registered the framework's directory.
+    if (
+        not runner_imported
+        and getattr(runner, "_CONF_DIR", None) == framework_conf_dir
+        and framework_conf_dir not in conf_dirs
+    ):
+        conf_dirs.append(framework_conf_dir)
     registry._plugins_loaded = plugins_loaded
